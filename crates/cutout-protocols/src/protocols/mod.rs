@@ -12,6 +12,11 @@
 //!   emitting typed `SessionOutput`s.
 
 pub mod bms;
+pub mod inmotion_v1;
+pub mod inmotion_v2;
+pub mod kingsong;
+pub mod ninebot_one;
+pub mod ninebot_z;
 
 use core::fmt;
 use cutout_core::{
