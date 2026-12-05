@@ -925,8 +925,7 @@ pub(super) fn append_events(
         return Ok(());
     }
     let mut transaction = connection.transaction()?;
-    let mut committed = 0_usize;
-    for event in events {
+    for (committed, event) in events.iter().enumerate() {
         let savepoint = transaction.savepoint()?;
         let appended = append_in_transaction(
             &savepoint,
@@ -952,7 +951,6 @@ pub(super) fn append_events(
                 return Err(error);
             }
         }
-        committed += 1;
     }
     transaction.commit()?;
     Ok(())
@@ -1757,28 +1755,6 @@ pub(super) fn write_submission_export(
     id: LiveCaptureId,
     path: &Path,
 ) -> Result<LiveSubmissionExport, StorageError> {
-    let header: Option<(String, Vec<u8>, u64)> = connection
-        .query_row(
-            "SELECT state, header_json, next_sequence
-             FROM live_capture_sessions WHERE capture_id = ?1",
-            [id.as_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((state, header_json, next_sequence)) = header else {
-        return Err(StorageError::NotFound);
-    };
-    if state == "active" || next_sequence == 0 {
-        return Err(StorageError::LiveCaptureNotActive);
-    }
-    let header =
-        std::str::from_utf8(&header_json).map_err(|_| StorageError::InvalidStoredValue {
-            field: "live capture header",
-            value: "not utf-8".to_owned(),
-        })?;
-    let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-    let mut digest = Sha256::new();
-    let mut bytes = 0_u64;
     fn push(
         file: &mut impl Write,
         digest: &mut Sha256,
@@ -1796,6 +1772,30 @@ pub(super) fn write_submission_export(
         *bytes = next;
         Ok(())
     }
+
+    let header: Option<(String, Vec<u8>, u64)> = connection
+        .query_row(
+            "SELECT state, header_json, next_sequence
+             FROM live_capture_sessions WHERE capture_id = ?1",
+            [id.as_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((state, header_json, next_sequence)) = header else {
+        return Err(StorageError::NotFound);
+    };
+    if state == "active" || next_sequence == 0 {
+        return Err(StorageError::LiveCaptureNotActive);
+    }
+
+    let header =
+        std::str::from_utf8(&header_json).map_err(|_| StorageError::InvalidStoredValue {
+            field: "live capture header",
+            value: "not utf-8".to_owned(),
+        })?;
+    let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut digest = Sha256::new();
+    let mut bytes = 0_u64;
     push(&mut file, &mut digest, &mut bytes, header.as_bytes())?;
     push(&mut file, &mut digest, &mut bytes, b"\n")?;
     let mut statement = connection.prepare(

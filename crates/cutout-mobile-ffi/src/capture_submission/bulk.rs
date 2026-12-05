@@ -542,7 +542,7 @@ impl persistence::CommittedReviewSend for FfiCommittedSend {
                     &token,
                     transport.as_ref(),
                     Arc::new(move |mut progress| {
-                        progress.current = offset + progress.current;
+                        progress.current += offset;
                         progress.total = total;
                         progress.sent += base.sent;
                         progress.cleaned += base.cleaned;

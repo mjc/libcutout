@@ -925,6 +925,13 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::task::{Wake, Waker};
 
+        struct Flag(AtomicBool);
+        impl Wake for Flag {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
         let queue = Arc::new(ObservationQueue::default());
         let first = queue.admit(None);
         let later = queue.admit(None);
@@ -934,12 +941,6 @@ mod tests {
             panic!("both admissions fit");
         };
 
-        struct Flag(AtomicBool);
-        impl Wake for Flag {
-            fn wake(self: Arc<Self>) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
         let flag = Arc::new(Flag(AtomicBool::new(false)));
         let waker = Waker::from(Arc::clone(&flag));
         let mut context = Context::from_waker(&waker);

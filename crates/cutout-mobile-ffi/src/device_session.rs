@@ -72,7 +72,7 @@ impl From<cutout_core::VescDrivetrainTarget> for MobileVescDrivetrainTargetDto {
             cutout_core::RequestTarget::Local => Self::Local,
             cutout_core::RequestTarget::VescCanController { controller_id } => Self::Can {
                 controller_id: controller_id.get(),
-                controller_uuid: value.controller_uuid().map(Vec::from).unwrap_or_default(),
+                controller_uuid: value.controller_uuid().map_or_default(Vec::from),
             },
         }
     }
@@ -515,14 +515,13 @@ impl From<DeviceConnectionStep> for MobileDeviceSessionStepDto {
             .connection
             .token
             .as_ref()
-            .map(|token| {
+            .map_or_default(|token| {
                 value
                     .configured_vesc_drivetrains
                     .iter()
                     .map(|profile| MobileVescDrivetrainContextDto::from_profile(*profile, token))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         Self {
             session: value.session.into(),
             result: cutout_protocols::ConcreteSessionStepResultDto::from(value.result).into(),

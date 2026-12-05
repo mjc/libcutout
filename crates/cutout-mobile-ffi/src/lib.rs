@@ -10992,12 +10992,11 @@ impl MobileRideMapCore {
                 .as_ref()
                 .ok()
                 .and_then(Option::as_ref)
-                .map(|snapshot| {
+                .map_or(at_ms, |snapshot| {
                     snapshot
                         .last_monotonic_ms
                         .saturating_sub(snapshot.monotonic_epoch_offset_ms)
-                })
-                .unwrap_or(at_ms);
+                });
             return Ok(PendingVerifiedMapAdmission {
                 admission_id: None,
                 completion: None,
@@ -11261,7 +11260,7 @@ impl MobileRideMapCoreInner {
                 elapsed_time,
             },
             live_activity_statistics,
-            live_speed: recording.speed.map(Into::into).unwrap_or_default(),
+            live_speed: recording.speed.map_or_default(Into::into),
             segment_count: recording.segment_count,
             associated_vehicle: recording.associated_vehicle,
             recorded_bounds_available: lifecycle.has_recorded_bounds(),

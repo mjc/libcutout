@@ -113,7 +113,15 @@ pub struct CaptureSubmissionBatchCandidate {
 enum PlannedSource {
     LiveCapture {
         id: LiveCaptureId,
+        #[allow(
+            dead_code,
+            reason = "retained for deferred capture preview reconciliation"
+        )]
         digest: String,
+        #[allow(
+            dead_code,
+            reason = "retained for deferred capture preview reconciliation"
+        )]
         bytes: u64,
         status_fingerprint: Option<String>,
         evidence_fingerprint: String,
@@ -351,6 +359,7 @@ struct DeferredCanonicalPreview {
     digest: String,
 }
 
+#[allow(dead_code, reason = "retained for deferred capture preview path")]
 enum DeferredPreview {
     Live(Box<DeferredLivePreview>),
     Canonical(Box<DeferredCanonicalPreview>),
@@ -429,7 +438,7 @@ fn review(
 ) -> Result<CaptureSubmissionBatchPlan, CaptureSubmissionError> {
     let limit = QueryLimit::new(BATCH_HISTORY_PAGE_SIZE)?;
     let mut inventory = ReviewInventory::default();
-    let mut sent = HashSet::new();
+    let mut dispatched = HashSet::new();
     let notify = ReviewNotify {
         cancel: cancel.as_ref(),
         on_candidate,
@@ -441,7 +450,7 @@ fn review(
         &mut inventory,
         &notify,
         &cancel,
-        &mut sent,
+        &mut dispatched,
         send,
     )?;
     collect_canonical_history(
@@ -450,10 +459,17 @@ fn review(
         &mut inventory,
         &notify,
         &cancel,
-        &mut sent,
+        &mut dispatched,
         send,
     )?;
-    finish_previews(database, &mut inventory, &notify, &cancel, &mut sent, send);
+    finish_previews(
+        database,
+        &mut inventory,
+        &notify,
+        &cancel,
+        &mut dispatched,
+        send,
+    );
     if !cancel.load(Ordering::Acquire) {
         collect_managed_files(
             database,
@@ -461,11 +477,11 @@ fn review(
             &mut inventory,
             &notify,
         )?;
-        flush_committed(database, &inventory, &cancel, &mut sent, send);
+        flush_committed(database, &inventory, &cancel, &mut dispatched, send);
     }
     let mut generation = send.arm_generation();
     loop {
-        flush_committed(database, &inventory, &cancel, &mut sent, send);
+        flush_committed(database, &inventory, &cancel, &mut dispatched, send);
         if !send.complete(generation) {
             break;
         }
@@ -522,13 +538,17 @@ fn row_result<T>(
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "live history review coordinates paging, evidence checks, and streaming dispatch"
+)]
 fn collect_live_history(
     database: &RideDatabase,
     limit: QueryLimit,
     inventory: &mut ReviewInventory,
     notify: &ReviewNotify<'_>,
     cancel_flag: &Arc<AtomicBool>,
-    sent: &mut HashSet<String>,
+    dispatched: &mut HashSet<String>,
     send: &mut dyn CommittedReviewSend,
 ) -> Result<(), CaptureSubmissionError> {
     let mut live_cursor = None;
@@ -644,7 +664,7 @@ fn collect_live_history(
             publish(&candidate, notify);
             inventory.candidates.push(candidate);
         }
-        flush_committed(database, inventory, cancel_flag, sent, send);
+        flush_committed(database, inventory, cancel_flag, dispatched, send);
         live_cursor = page.next_cursor;
         if live_cursor.is_none() || notify.cancel.load(Ordering::Acquire) {
             break;
@@ -660,7 +680,7 @@ fn collect_canonical_history(
     inventory: &mut ReviewInventory,
     notify: &ReviewNotify<'_>,
     cancel_flag: &Arc<AtomicBool>,
-    sent: &mut HashSet<String>,
+    dispatched: &mut HashSet<String>,
     send: &mut dyn CommittedReviewSend,
 ) -> Result<(), CaptureSubmissionError> {
     let mut capture_cursor: Option<PevcapCaptureCursor> = None;
@@ -695,7 +715,7 @@ fn collect_canonical_history(
             publish(&candidate, notify);
             inventory.candidates.push(candidate);
         }
-        flush_committed(database, inventory, cancel_flag, sent, send);
+        flush_committed(database, inventory, cancel_flag, dispatched, send);
         capture_cursor = page.next_cursor;
         if capture_cursor.is_none() || notify.cancel.load(Ordering::Acquire) {
             break;
@@ -844,7 +864,7 @@ fn flush_committed(
     database: &RideDatabase,
     inventory: &ReviewInventory,
     cancel: &Arc<AtomicBool>,
-    sent: &mut HashSet<String>,
+    dispatched: &mut HashSet<String>,
     send: &mut dyn CommittedReviewSend,
 ) {
     if !send.armed() || cancel.load(Ordering::Acquire) {
@@ -855,7 +875,7 @@ fn flush_committed(
         .iter()
         .filter(|candidate| {
             candidate.eligibility == CaptureSubmissionBatchEligibility::Eligible
-                && !sent.contains(&candidate.source_artifact_id)
+                && !dispatched.contains(&candidate.source_artifact_id)
         })
         .map(|candidate| candidate.source_artifact_id.clone())
         .collect::<Vec<_>>();
@@ -864,7 +884,7 @@ fn flush_committed(
     }
     let plan = snapshot_plan(database, inventory, cancel);
     let _summary = send.send(database, &plan, &source_ids);
-    sent.extend(source_ids);
+    dispatched.extend(source_ids);
 }
 
 fn has_unsent_eligible(inventory: &ReviewInventory, sent: &HashSet<String>) -> bool {
@@ -902,7 +922,7 @@ fn finish_previews(
     inventory: &mut ReviewInventory,
     notify: &ReviewNotify<'_>,
     cancel: &Arc<AtomicBool>,
-    sent: &mut HashSet<String>,
+    dispatched: &mut HashSet<String>,
     send: &mut dyn CommittedReviewSend,
 ) {
     let jobs = std::mem::take(&mut inventory.previews);
@@ -913,7 +933,7 @@ fn finish_previews(
                 break 'jobs;
             }
             // Captures already accepted start uploading before the next payload read.
-            flush_committed(database, inventory, cancel, sent, send);
+            flush_committed(database, inventory, cancel, dispatched, send);
             if notify.cancel.load(Ordering::Acquire) {
                 break 'jobs;
             }
@@ -923,7 +943,7 @@ fn finish_previews(
                     inventory,
                     notify,
                     cancel,
-                    sent,
+                    dispatched,
                     send,
                     accept_pause,
                     job,
@@ -933,7 +953,7 @@ fn finish_previews(
                     inventory,
                     notify,
                     cancel,
-                    sent,
+                    dispatched,
                     send,
                     accept_pause,
                     job,
@@ -950,7 +970,7 @@ fn finish_previews(
                     }
                 }
                 PreviewControl::Done => {
-                    flush_committed(database, inventory, cancel, sent, send);
+                    flush_committed(database, inventory, cancel, dispatched, send);
                     break;
                 }
             }
@@ -961,52 +981,58 @@ fn finish_previews(
 fn pause_current_preview(
     notify: &ReviewNotify<'_>,
     inventory: &ReviewInventory,
-    sent: &HashSet<String>,
+    dispatched: &HashSet<String>,
     send: &mut dyn CommittedReviewSend,
     accept_pause: bool,
 ) -> bool {
     notify.cancel.load(Ordering::Acquire)
-        || (accept_pause && has_unsent_eligible(inventory, sent) && send.yield_preview())
+        || (accept_pause && has_unsent_eligible(inventory, dispatched) && send.yield_preview())
 }
 
 fn note_paused_read(
     database: &RideDatabase,
     inventory: &ReviewInventory,
     cancel: &Arc<AtomicBool>,
-    sent: &mut HashSet<String>,
+    dispatched: &mut HashSet<String>,
     send: &mut dyn CommittedReviewSend,
 ) -> PreviewControl {
     if cancel.load(Ordering::Acquire) {
         return PreviewControl::Leave;
     }
-    let before = unsent_eligible_count(inventory, sent);
-    flush_committed(database, inventory, cancel, sent, send);
+    let before = unsent_eligible_count(inventory, dispatched);
+    flush_committed(database, inventory, cancel, dispatched, send);
     if cancel.load(Ordering::Acquire) {
         return PreviewControl::Leave;
     }
     PreviewControl::Retry {
-        made_progress: unsent_eligible_count(inventory, sent) < before,
+        made_progress: unsent_eligible_count(inventory, dispatched) < before,
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "preview step threads review state, cancellation, and streaming sender"
+)]
 fn preview_live_job(
     database: &RideDatabase,
     inventory: &mut ReviewInventory,
     notify: &ReviewNotify<'_>,
     cancel: &Arc<AtomicBool>,
-    sent: &mut HashSet<String>,
+    dispatched: &mut HashSet<String>,
     send: &mut dyn CommittedReviewSend,
     accept_pause: bool,
     job: &DeferredLivePreview,
 ) -> PreviewControl {
     let read = wait_for_queue(notify.cancel, || {
         read_live_preview(database, job.id, &job.evidence, &mut || {
-            pause_current_preview(notify, inventory, sent, send, accept_pause)
+            pause_current_preview(notify, inventory, dispatched, send, accept_pause)
         })
     });
     match read {
         Ok(None) => PreviewControl::Leave,
-        Ok(Some(PreviewBody::Paused)) => note_paused_read(database, inventory, cancel, sent, send),
+        Ok(Some(PreviewBody::Paused)) => {
+            note_paused_read(database, inventory, cancel, dispatched, send)
+        }
         Ok(Some(PreviewBody::Ready(summary))) => {
             apply_live_preview(
                 inventory,
@@ -1034,12 +1060,16 @@ fn preview_live_job(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "preview step threads review state, cancellation, and streaming sender"
+)]
 fn preview_canonical_job(
     database: &RideDatabase,
     inventory: &mut ReviewInventory,
     notify: &ReviewNotify<'_>,
     cancel: &Arc<AtomicBool>,
-    sent: &mut HashSet<String>,
+    dispatched: &mut HashSet<String>,
     send: &mut dyn CommittedReviewSend,
     accept_pause: bool,
     job: &DeferredCanonicalPreview,
@@ -1051,12 +1081,14 @@ fn preview_canonical_job(
             job.capture.artifact_size,
             job.capture.encoding,
             &job.evidence,
-            &mut || pause_current_preview(notify, inventory, sent, send, accept_pause),
+            &mut || pause_current_preview(notify, inventory, dispatched, send, accept_pause),
         )
     });
     match read {
         Ok(None) => PreviewControl::Leave,
-        Ok(Some(PreviewBody::Paused)) => note_paused_read(database, inventory, cancel, sent, send),
+        Ok(Some(PreviewBody::Paused)) => {
+            note_paused_read(database, inventory, cancel, dispatched, send)
+        }
         Ok(Some(PreviewBody::Ready(summary))) => {
             let preview = if summary.summary.bytes != job.capture.artifact_size
                 || summary.summary.sha256 != job.digest
@@ -1229,8 +1261,7 @@ fn collect_managed_file(
     file_digests: &mut HashMap<String, String>,
     notify: &ReviewNotify<'_>,
 ) -> Result<(), CaptureSubmissionError> {
-    let Some((fingerprint, digest)) = inspect_managed_file(&path, &mut inventory.candidates)?
-    else {
+    let Some((fingerprint, digest)) = inspect_managed_file(&path, &mut inventory.candidates) else {
         return Ok(());
     };
     let locator = ManagedFileLocator {
@@ -1254,47 +1285,45 @@ fn collect_managed_file(
 fn inspect_managed_file(
     path: &Path,
     candidates: &mut Vec<CaptureSubmissionBatchCandidate>,
-) -> Result<Option<(normalization::FileFingerprint, String)>, CaptureSubmissionError> {
+) -> Option<(normalization::FileFingerprint, String)> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(_) => {
             candidates.push(unavailable_file_candidate(path));
-            return Ok(None);
+            return None;
         }
     };
     if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
         candidates.push(unavailable_file_candidate(path));
-        return Ok(None);
+        return None;
     }
     let fingerprint = normalization::FileFingerprint::from_metadata(&metadata);
     let Ok(mut file) = File::open(path) else {
         candidates.push(unavailable_file_candidate(path));
-        return Ok(None);
+        return None;
     };
     let Ok(opened) = file.metadata() else {
         candidates.push(unavailable_file_candidate(path));
-        return Ok(None);
+        return None;
     };
     if !normalization::same_file_identity(
         fingerprint,
         normalization::FileFingerprint::from_metadata(&opened),
     ) {
         candidates.push(unavailable_file_candidate(path));
-        return Ok(None);
+        return None;
     }
     let Ok(digest) = hash_file(&mut file, fingerprint.len()) else {
         candidates.push(unavailable_file_candidate(path));
-        return Ok(None);
+        return None;
     };
-    match file_path_still_matches(path, &file, fingerprint) {
-        Ok(true) => {}
-        Ok(false) | Err(_) => {
-            candidates.push(unavailable_file_candidate(path));
-            return Ok(None);
-        }
+    if let Ok(true) = file_path_still_matches(path, &file, fingerprint) {
+        Some((fingerprint, digest))
+    } else {
+        candidates.push(unavailable_file_candidate(path));
+        None
     }
-    Ok(Some((fingerprint, digest)))
 }
 
 fn register_managed_alias(
@@ -1347,14 +1376,11 @@ fn add_managed_capture_candidate(
     else {
         return Ok(());
     };
-    let status = match status_read {
-        Ok(status) => status,
-        Err(_) => {
-            let candidate = unavailable_file_candidate(&locator.path);
-            publish(&candidate, notify);
-            inventory.candidates.push(candidate);
-            return Ok(());
-        }
+    let Ok(status) = status_read else {
+        let candidate = unavailable_file_candidate(&locator.path);
+        publish(&candidate, notify);
+        inventory.candidates.push(candidate);
+        return Ok(());
     };
     if status.as_ref().is_some_and(valid_receipt) {
         return Ok(());
@@ -1634,8 +1660,10 @@ fn candidate_from_parts(
     } else if evidence.note.is_empty() {
         None
     } else {
-        let mut categories = CaptureSubmissionCategories::default();
-        categories.notes = true;
+        let categories = CaptureSubmissionCategories {
+            notes: true,
+            ..CaptureSubmissionCategories::default()
+        };
         Some(categories)
     };
     CaptureSubmissionBatchCandidate {
@@ -1749,6 +1777,7 @@ fn read_canonical_preview(
     Ok(PreviewBody::Ready(reviewed))
 }
 
+#[allow(dead_code, reason = "retained for deferred capture preview path")]
 fn preview_live_capture(
     database: &RideDatabase,
     id: LiveCaptureId,
@@ -1762,6 +1791,7 @@ fn preview_live_capture(
     inspect_payload(&path, CoreEncoding::Jsonl, evidence)
 }
 
+#[allow(dead_code, reason = "retained for deferred capture preview path")]
 fn preview_canonical_capture(
     database: &RideDatabase,
     digest: &str,
@@ -2271,11 +2301,9 @@ async fn send_selected<T: CaptureSubmissionTransport>(
         .collect::<Vec<_>>();
     // Stored captures go out before a loose file of the same bytes, so the
     // file is recognized from the receipt instead of being parsed and uploaded.
-    selected.sort_by_key(|id| {
-        u8::from(matches!(
-            sender.plan.sources.get(id),
-            Some(PlannedSource::ManagedFile { .. })
-        ))
+    selected.sort_by_key(|id| match sender.plan.sources.get(id) {
+        Some(PlannedSource::ManagedFile { .. }) => 1_u8,
+        _ => 0_u8,
     });
     sender.total = selected.len();
     let mut index = 0;
@@ -3163,12 +3191,6 @@ mod tests {
 
     #[test]
     fn send_all_during_review_includes_captures_checked_later() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-        finished_capture(&database, directory.path(), 21);
-        finished_capture(&database, directory.path(), 22);
-        let armed = Arc::new(AtomicBool::new(false));
-        let arm = Arc::clone(&armed);
         struct SendAll {
             armed: Arc<AtomicBool>,
             transport: BatchTransport,
@@ -3209,6 +3231,12 @@ mod tests {
                 false
             }
         }
+        let directory = tempfile::tempdir().unwrap();
+        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        finished_capture(&database, directory.path(), 21);
+        finished_capture(&database, directory.path(), 22);
+        let armed = Arc::new(AtomicBool::new(false));
+        let arm = Arc::clone(&armed);
         let mut sender = SendAll {
             armed: Arc::clone(&armed),
             transport: BatchTransport::default(),
@@ -3239,17 +3267,6 @@ mod tests {
 
     #[test]
     fn send_all_during_a_payload_read_uploads_captures_already_eligible() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
-        // Older, so the history page reads it after the one-event capture.
-        finished_capture_with_events(
-            &database,
-            directory.path(),
-            10,
-            LIVE_CAPTURE_EXPORT_PAGE_SIZE + 1,
-        );
-        finished_capture(&database, directory.path(), 40);
-        let pages_before = LIVE_EXPORT_PAGES_READ.load(Ordering::Acquire);
         struct SendDuringRead {
             armed: bool,
             transport: BatchTransport,
@@ -3304,6 +3321,17 @@ mod tests {
                 false
             }
         }
+        let directory = tempfile::tempdir().unwrap();
+        let database = RideDatabase::open(&directory.path().join("ride.sqlite")).unwrap();
+        // Older, so the history page reads it after the one-event capture.
+        finished_capture_with_events(
+            &database,
+            directory.path(),
+            10,
+            LIVE_CAPTURE_EXPORT_PAGE_SIZE + 1,
+        );
+        finished_capture(&database, directory.path(), 40);
+        let pages_before = LIVE_EXPORT_PAGES_READ.load(Ordering::Acquire);
         let mut sender = SendDuringRead {
             armed: true,
             transport: BatchTransport::default(),
@@ -4411,6 +4439,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end persistence test verifies evidence counts across rides, BMS, and music"
+    )]
     fn reviewed_send_discloses_evidence_counts_and_keeps_rides_bms_and_music() {
         use crate::BmsVoltageSampleRecord;
         use cutout_core::{CaptureAttachments, CaptureScreenshot, CaptureSubmissionIntegrity};

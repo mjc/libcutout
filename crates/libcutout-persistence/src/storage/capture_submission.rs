@@ -496,6 +496,10 @@ pub(super) enum SourceRecord {
 
 /// Keeps a capture sendable when writer provenance was never published.
 /// Missing provenance stays unknown. An active or empty capture is rejected earlier.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "keeps provenance validation fallible for future submission policy checks"
+)]
 pub(super) fn validate_live_capture_submission_provenance(
     entry: &LiveCaptureHistoryEntry,
 ) -> Result<(), CaptureSubmissionError> {

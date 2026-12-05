@@ -4,7 +4,7 @@ use crate::{
     MobileVehicleKindDto,
 };
 
-fn database() -> std::sync::Arc<crate::RideDatabaseHandle> {
+fn database() -> Arc<crate::RideDatabaseHandle> {
     let path = std::env::temp_dir().join(format!(
         "cutout-phone-drive-{}.sqlite",
         uuid::Uuid::new_v4()
@@ -78,7 +78,7 @@ fn eligible_eskate_attempt(
 fn phone_drive_ffi_loads_preferences_only_for_the_eligible_target() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
@@ -102,7 +102,7 @@ fn phone_drive_ffi_loads_preferences_only_for_the_eligible_target() {
 fn phone_drive_ffi_rejects_stale_device_attempts_without_publishing_into_replacement() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let first = eligible_eskate_attempt(&handle, "board-a", 1_000);
@@ -172,9 +172,9 @@ fn phone_drive_ffi_rejects_stale_device_attempts_without_publishing_into_replace
 fn phone_drive_ffi_discards_a_completed_sql_load_after_attempt_replacement() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
-    let handle = std::sync::Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
+    let handle = Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
     let first = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
         .set_phone_drive_settings_presented(first.clone(), true)
@@ -207,7 +207,7 @@ fn phone_drive_ffi_discards_a_completed_sql_load_after_attempt_replacement() {
     });
 
     read_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(5))
         .expect("the real SQLite read must finish before the controlled pause");
     assert!(
         handle.inner.try_lock().is_ok(),
@@ -246,7 +246,7 @@ fn phone_drive_ffi_discards_a_completed_sql_load_after_attempt_replacement() {
 fn phone_drive_ffi_invalid_atomic_save_preserves_the_last_complete_device_record() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
@@ -293,7 +293,7 @@ fn phone_drive_ffi_invalid_atomic_save_preserves_the_last_complete_device_record
 fn phone_drive_ffi_rejects_activation_after_the_requested_input_generation_is_cancelled() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
@@ -348,7 +348,7 @@ fn phone_drive_ffi_rejects_activation_after_the_requested_input_generation_is_ca
 fn phone_drive_ffi_stores_an_unarmed_hold_and_clears_the_session() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
@@ -416,10 +416,14 @@ fn phone_drive_ffi_stores_an_unarmed_hold_and_clears_the_session() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "integration test exercises stall and recovery"
+)]
 fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let path = std::env::temp_dir().join(format!(
         "cutout-phone-drive-stall-{}.sqlite",
         uuid::Uuid::new_v4()
@@ -472,10 +476,9 @@ fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() 
     handle.phone_drive_evidence.wait_until_idle();
 
     let gate = rusqlite::Connection::open(&path).unwrap();
-    gate.busy_timeout(std::time::Duration::from_secs(2))
-        .unwrap();
+    gate.busy_timeout(Duration::from_secs(2)).unwrap();
     gate.execute_batch("BEGIN EXCLUSIVE").unwrap();
-    let observer = std::sync::Arc::clone(&handle);
+    let observer = Arc::clone(&handle);
     let press_token = token;
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let pressing = std::thread::spawn(move || {
@@ -492,17 +495,14 @@ fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() 
         done_tx.send(step).unwrap();
     });
     let step = done_rx
-        .recv_timeout(std::time::Duration::from_millis(200))
+        .recv_timeout(Duration::from_millis(200))
         .unwrap_or_else(|error| {
             gate.execute_batch("COMMIT").ok();
             panic!("admitted phone-drive write waited on evidence storage: {error}");
         });
     assert_eq!(handle.lock_inner().take_phone_drive_evidence(), Vec::new());
     assert!(
-        handle
-            .phone_drive_evidence
-            .flushing
-            .load(std::sync::atomic::Ordering::Acquire)
+        handle.phone_drive_evidence.flushing.load(Ordering::Acquire)
             || !handle.phone_drive_evidence.queued().is_empty()
     );
     gate.execute_batch("COMMIT").unwrap();
@@ -538,7 +538,7 @@ fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() 
 fn phone_drive_ffi_retries_a_queued_fact_when_a_tick_records_nothing() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
@@ -570,8 +570,8 @@ fn phone_drive_ffi_retries_a_queued_fact_when_a_tick_records_nothing() {
 
 #[test]
 fn phone_drive_evidence_outbox_keeps_the_newest_facts_with_their_devices() {
-    let outbox = super::PhoneDriveEvidenceOutbox::new();
-    let limit = super::PHONE_DRIVE_EVIDENCE_OUTBOX_LIMIT;
+    let outbox = PhoneDriveEvidenceOutbox::new();
+    let limit = PHONE_DRIVE_EVIDENCE_OUTBOX_LIMIT;
     let older = (0..limit)
         .map(|index| phone_drive_intent_at(u64::try_from(index).unwrap()))
         .collect();
@@ -593,39 +593,39 @@ fn phone_drive_evidence_outbox_keeps_the_newest_facts_with_their_devices() {
 
 #[test]
 fn phone_drive_evidence_outbox_retries_a_failed_fact_for_its_original_device() {
-    let outbox = std::sync::Arc::new(super::PhoneDriveEvidenceOutbox::new());
+    let outbox = Arc::new(PhoneDriveEvidenceOutbox::new());
     outbox.push("board-a", vec![phone_drive_intent_at(5)]);
-    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let first_seen = std::sync::Arc::clone(&seen);
-    let failed = std::sync::atomic::AtomicBool::new(false);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let first_seen = Arc::clone(&seen);
+    let failed = AtomicBool::new(false);
     outbox.kick_with(move |identity, _fact| {
         first_seen
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(identity.to_owned());
-        failed.swap(true, std::sync::atomic::Ordering::AcqRel)
+        failed.swap(true, Ordering::AcqRel)
     });
     outbox.wait_until(false);
     assert_eq!(
         seen.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .as_slice(),
         ["board-a"]
     );
     assert_eq!(outbox.queued()[0].device_identity, "board-a");
 
-    let second_seen = std::sync::Arc::clone(&seen);
+    let second_seen = Arc::clone(&seen);
     outbox.kick_with(move |identity, _fact| {
         second_seen
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .push(identity.to_owned());
         true
     });
     outbox.wait_until_idle();
     assert_eq!(
         seen.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .as_slice(),
         ["board-a", "board-a"]
     );
@@ -633,12 +633,12 @@ fn phone_drive_evidence_outbox_retries_a_failed_fact_for_its_original_device() {
 
 #[test]
 fn phone_drive_evidence_outbox_returns_while_its_store_is_blocked() {
-    let outbox = std::sync::Arc::new(super::PhoneDriveEvidenceOutbox::new());
+    let outbox = Arc::new(PhoneDriveEvidenceOutbox::new());
     outbox.push("board-a", vec![phone_drive_intent_at(4)]);
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let (returned_tx, returned_rx) = std::sync::mpsc::channel();
-    let flushing = std::sync::Arc::clone(&outbox);
+    let flushing = Arc::clone(&outbox);
     let kicked = std::thread::spawn(move || {
         flushing.kick_with(move |identity, _fact| {
             assert_eq!(identity, "board-a");
@@ -649,10 +649,10 @@ fn phone_drive_evidence_outbox_returns_while_its_store_is_blocked() {
         returned_tx.send(()).unwrap();
     });
     started_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
+        .recv_timeout(Duration::from_secs(1))
         .expect("store started");
     returned_rx
-        .recv_timeout(std::time::Duration::from_millis(200))
+        .recv_timeout(Duration::from_millis(200))
         .expect("queueing returned while the store was blocked");
     release_tx.send(()).unwrap();
     kicked.join().unwrap();
@@ -672,9 +672,9 @@ fn phone_drive_intent_at(milliseconds: u64) -> core::PhoneDriveEvidence {
 fn phone_drive_ffi_rejects_a_save_completion_after_same_attempt_cancellation() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
-    let handle = std::sync::Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
+    let handle = Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
         .set_phone_drive_settings_presented(token.clone(), true)
@@ -708,7 +708,7 @@ fn phone_drive_ffi_rejects_a_save_completion_after_same_attempt_cancellation() {
     });
 
     stored_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(5))
         .expect("actual SQL write must finish before the controlled owner-publication pause");
     let durable = database.inner.phone_drive_preferences("board-a").unwrap();
     assert_eq!(durable.mode(), core::PhoneControlMode::Buttons);
@@ -735,7 +735,7 @@ fn phone_drive_ffi_rejects_a_save_completion_after_same_attempt_cancellation() {
 fn phone_drive_ffi_concurrent_loads_and_saves_keep_one_complete_record() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
     let handle = CutoutSessionStateHandle::with_database(database.clone());
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
@@ -797,9 +797,9 @@ fn phone_drive_ffi_concurrent_loads_and_saves_keep_one_complete_record() {
 fn phone_drive_ffi_modal_cancellation_does_not_wait_for_configuration_storage() {
     let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let database = database();
-    let handle = std::sync::Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
+    let handle = Arc::new(CutoutSessionStateHandle::with_database(database.clone()));
     let token = eligible_eskate_attempt(&handle, "board-a", 1_000);
     handle
         .set_phone_drive_settings_presented(token.clone(), true)
@@ -808,7 +808,7 @@ fn phone_drive_ffi_modal_cancellation_does_not_wait_for_configuration_storage() 
     let configuration_gate = handle
         .configuration_updates
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(PoisonError::into_inner);
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let worker_handle = handle.clone();
@@ -819,9 +819,8 @@ fn phone_drive_ffi_modal_cancellation_does_not_wait_for_configuration_storage() 
             .unwrap();
     });
     started_rx.recv().unwrap();
-    let completed_while_storage_ordering_was_held = done_rx
-        .recv_timeout(std::time::Duration::from_secs(1))
-        .is_ok();
+    let completed_while_storage_ordering_was_held =
+        done_rx.recv_timeout(Duration::from_secs(1)).is_ok();
     drop(configuration_gate);
     worker.join().unwrap();
     assert!(

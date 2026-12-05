@@ -1628,18 +1628,18 @@ impl PevcapWriteDisposition {
     /// every chunk is submitted. An empty write is rejected.
     #[must_use]
     pub fn aggregate(chunks: &[Self]) -> Self {
-        if chunks.is_empty() || chunks.iter().any(|chunk| *chunk == Self::Rejected) {
+        if chunks.is_empty() || chunks.contains(&Self::Rejected) {
             return Self::Rejected;
         }
-        let cancelled = chunks.iter().any(|chunk| *chunk == Self::Cancelled);
-        let submitted = chunks.iter().any(|chunk| *chunk == Self::Submitted);
+        let cancelled = chunks.contains(&Self::Cancelled);
+        let submitted = chunks.contains(&Self::Submitted);
         if cancelled && submitted {
             return Self::Rejected;
         }
         if cancelled {
             return Self::Cancelled;
         }
-        if chunks.iter().any(|chunk| *chunk == Self::Queued) {
+        if chunks.contains(&Self::Queued) {
             return Self::Queued;
         }
         Self::Submitted
