@@ -15,10 +15,15 @@ pub mod bms;
 pub mod inmotion_v1;
 pub mod inmotion_v2;
 pub mod kingsong;
+pub mod lenzod;
+pub mod ninebot_es;
 pub mod ninebot_one;
 pub mod ninebot_z;
 pub mod onewheel_fm;
 pub mod vesc_float;
+pub mod xbot;
+pub mod xiaomi_m365;
+pub mod zydtech;
 
 use core::fmt;
 use cutout_core::{
