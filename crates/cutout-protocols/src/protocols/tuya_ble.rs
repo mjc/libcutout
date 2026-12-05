@@ -10,6 +10,7 @@
 //! - Keeps DP meanings unbound until matched to a qualified exact product schema.
 //! - Never infers `VehicleKind`, board-vs-remote role, or OEM vehicle model.
 
+use arrayvec::ArrayVec;
 use cutout_core::{Capabilities, GattChannel, MonotonicTimestamp, SessionOutput, VehicleKind};
 
 use crate::NotificationBufferState;
@@ -51,7 +52,7 @@ pub const TUYA_OPCODE_DP_REPORT_8006: u16 = 0x8006;
 /// DP report opcode (v4 extended).
 pub const TUYA_OPCODE_DP_REPORT_8007: u16 = 0x8007;
 
-const SUBSCRIBE_CHANNELS: &[GattChannel] = &[TUYA_FD50_NOTIFY_CHANNEL];
+const SUBSCRIBE_CHANNELS: &[GattChannel] = &[TUYA_FD50_NOTIFY_CHANNEL, TUYA_A201_NOTIFY_CHANNEL];
 const MAX_VARINT_BYTES: usize = 4;
 const MAX_FRAME_BYTES: usize = 2048;
 const MAX_FRAGMENTS: u32 = 128;
@@ -73,7 +74,7 @@ pub struct TuyaReassembledFrame {
     /// Frame sequence nibble (`header & 0x0F`).
     pub frame_seq: u8,
     /// Exact reassembled body bytes (`len == total_len`).
-    pub body: Vec<u8>,
+    pub body: ArrayVec<u8, MAX_FRAME_BYTES>,
 }
 
 /// Decodes a bounded base-128 varint (at most 4 bytes) and returns `(value, bytes_consumed)`.
@@ -114,7 +115,7 @@ pub struct TuyaFragmentReassembler {
     version: u8,
     frame_seq: u8,
     active: bool,
-    buffer: Vec<u8>,
+    buffer: ArrayVec<u8, MAX_FRAME_BYTES>,
 }
 
 impl TuyaFragmentReassembler {
@@ -165,7 +166,10 @@ impl TuyaFragmentReassembler {
             self.expected_index = 1;
             self.active = true;
             self.buffer.clear();
-            self.buffer.extend_from_slice(data);
+            if self.buffer.try_extend_from_slice(data).is_err() {
+                self.reset();
+                return None;
+            }
         } else {
             if !self.active || packet_index != self.expected_index || packet_index >= MAX_FRAGMENTS
             {
@@ -176,7 +180,10 @@ impl TuyaFragmentReassembler {
                 self.reset();
                 return None;
             }
-            self.buffer.extend_from_slice(rest);
+            if self.buffer.try_extend_from_slice(rest).is_err() {
+                self.reset();
+                return None;
+            }
             self.expected_index = self.expected_index.saturating_add(1);
         }
 
@@ -501,7 +508,7 @@ mod tests {
         let frame = result.expect("complete frame after final fragment");
         assert_eq!(frame.version, 3);
         assert_eq!(frame.frame_seq, 5);
-        assert_eq!(frame.body, body);
+        assert_eq!(frame.body.as_slice(), body.as_slice());
 
         // Out-of-order fragment index (0 then 2) must reset and reject.
         let mut bad = TuyaFragmentReassembler::default();

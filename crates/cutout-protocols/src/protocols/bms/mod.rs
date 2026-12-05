@@ -67,6 +67,8 @@ pub struct StandaloneBmsSnapshot {
     pub fault_flags: Option<u64>,
     /// Individual series cell voltages in millivolts (up to 48S).
     pub cell_voltages: ArrayVec<Voltage, MAX_STANDALONE_BMS_CELLS>,
+    /// Starting 0-based series cell index for multi-page protocols such as Greenway page 2.
+    pub cell_voltage_offset: u16,
     /// Temperature sensor readings in millicelsius (up to 12 sensors).
     pub temperatures: ArrayVec<Temperature, MAX_STANDALONE_BMS_TEMPERATURES>,
 }
@@ -139,6 +141,7 @@ impl StandaloneBmsSnapshot {
         }
 
         // Emit cell voltages in 15-cell pages so BmsObservationSummary stabilizes all cells up to 48S.
+        let base_page = usize::from(self.cell_voltage_offset) / BATTERY_CELL_VOLTAGE_VALUES_MAX;
         for (page_idx, chunk) in self
             .cell_voltages
             .chunks(BATTERY_CELL_VOLTAGE_VALUES_MAX)
@@ -148,10 +151,12 @@ impl StandaloneBmsSnapshot {
             for &cell in chunk {
                 let _ = page_cells.try_push(cell);
             }
-            let selector_num = u8::try_from(page_idx.saturating_add(1)).unwrap_or(u8::MAX);
-            let first_cell =
+            let selector_num = u8::try_from(base_page.saturating_add(page_idx).saturating_add(1))
+                .unwrap_or(u8::MAX);
+            let first_cell = self.cell_voltage_offset.saturating_add(
                 u16::try_from(page_idx.saturating_mul(BATTERY_CELL_VOLTAGE_VALUES_MAX))
-                    .unwrap_or(u16::MAX);
+                    .unwrap_or(u16::MAX),
+            );
             let page_meta = BatteryPageMetadata::cell_voltage(
                 ProtocolSelector::new(selector_num),
                 VerificationStatus::SourceVerified,

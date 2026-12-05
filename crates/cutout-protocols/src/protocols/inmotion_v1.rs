@@ -208,21 +208,23 @@ impl InMotionV1FrameDecoder {
                     }
                     self.reset();
                 } else if raw == ESCAPE_BYTE {
-                    self.push_body_byte(TRAILER_BYTE);
-                    self.state = V1State::InBody;
-                    self.pending_escape = true;
-                } else {
-                    self.push_body_byte(TRAILER_BYTE);
-                    self.push_body_byte(raw);
+                    if self.push_body_byte(TRAILER_BYTE) {
+                        self.state = V1State::InBody;
+                        self.pending_escape = true;
+                    }
+                } else if self.push_body_byte(TRAILER_BYTE) && self.push_body_byte(raw) {
                     self.state = V1State::InBody;
                 }
             }
         }
     }
 
-    fn push_body_byte(&mut self, byte: u8) {
+    fn push_body_byte(&mut self, byte: u8) -> bool {
         if self.body.try_push(byte).is_err() {
             self.reset();
+            false
+        } else {
+            true
         }
     }
 }
@@ -446,5 +448,20 @@ mod tests {
             );
         }
         assert_eq!(out.len(), 0);
+    }
+
+    #[test]
+    fn inmotion_v1_overflow_during_saw_trailer1_resets_cleanly_to_wait_header() {
+        let mut dec = InMotionV1FrameDecoder::default();
+        let mut stream = vec![0xaa, 0xaa];
+        stream.extend(std::iter::repeat_n(0x11, 255));
+        // 0x55 enters SawTrailer1; 0x22 fills byte 256 (0x55) then overflows on 0x22 -> resets.
+        stream.extend_from_slice(&[0x55, 0x22]);
+        let valid = fast_info_frame_with_escapes();
+        stream.extend_from_slice(&valid);
+
+        let mut decoded = Vec::new();
+        dec.feed_bytes(&stream, |frame| decoded.push(frame));
+        assert_eq!(decoded.len(), 1);
     }
 }

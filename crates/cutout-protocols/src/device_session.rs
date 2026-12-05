@@ -204,6 +204,20 @@ impl DeviceSession {
         }
     }
 
+    /// Returns `true` when a catalog session lacks an inherent `VehicleKind` and allows user classification.
+    #[must_use]
+    pub(crate) fn is_catalog_vehicle_kind_configurable(&self) -> bool {
+        match &self.engine {
+            DeviceSessionEngine::ReadOnly(session) => {
+                session.vehicle_kind() == VehicleKind::Unknown
+            }
+            DeviceSessionEngine::Veteran(_)
+            | DeviceSessionEngine::Begode(_)
+            | DeviceSessionEngine::Vesc(_)
+            | DeviceSessionEngine::Backfire(_) => false,
+        }
+    }
+
     pub(crate) fn phone_drive_step(&self) -> Option<DeviceSessionStep> {
         self.engine.as_vesc().map(VescSettingsSession::current_step)
     }
@@ -378,14 +392,23 @@ impl DeviceSession {
             resolution.staged.confidence == IdentityConfidence::Model
                 && model.protocol_family == protocol
         });
+        let is_read_only_catalog = match &engine {
+            DeviceSessionEngine::ReadOnly(_) => true,
+            DeviceSessionEngine::Veteran(_)
+            | DeviceSessionEngine::Begode(_)
+            | DeviceSessionEngine::Vesc(_)
+            | DeviceSessionEngine::Backfire(_) => false,
+        };
         Some(Self {
             identity: DeviceSessionIdentity {
                 protocol,
                 classification: VehicleClassification::from_protocol(vehicle_kind),
-                classification_requirement: if vehicle_kind == VehicleKind::Unknown {
-                    VehicleClassificationRequirement::Pending
-                } else {
+                classification_requirement: if vehicle_kind != VehicleKind::Unknown {
                     VehicleClassificationRequirement::Resolved
+                } else if is_read_only_catalog {
+                    VehicleClassificationRequirement::UserSelectionRequired
+                } else {
+                    VehicleClassificationRequirement::Pending
                 },
                 vesc_application: None,
                 vesc_application_query: None,

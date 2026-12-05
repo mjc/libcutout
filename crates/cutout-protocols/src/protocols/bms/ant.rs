@@ -170,32 +170,37 @@ pub fn decode_ant_status(frame: &AntFrame) -> Option<StandaloneBmsSnapshot> {
     if frame.reply_cmd != (ANT_CMD_STATUS | 0x10) {
         return None;
     }
-    let raw = frame.raw.as_slice();
-    let temp_count = usize::from(*raw.get(8)?).min(6);
-    let cell_count = usize::from(*raw.get(9)?)
-        .min(32)
-        .min(MAX_STANDALONE_BMS_CELLS);
-    let dynamic_base = (temp_count.saturating_add(cell_count)).saturating_mul(2);
+    // Exclude trailing 2-byte CRC and 2-byte AA 55 tail so short frames never read trailer bytes.
+    let body = frame.raw.get(..frame.raw.len().checked_sub(4)?)?;
+    let raw_temp_count = usize::from(*body.get(8)?);
+    let raw_cell_count = usize::from(*body.get(9)?);
+    let temp_count = raw_temp_count.min(6);
+    let cell_count = raw_cell_count.min(32).min(MAX_STANDALONE_BMS_CELLS);
+    let dynamic_base = (raw_temp_count.checked_add(raw_cell_count)?).checked_mul(2)?;
 
     let voltage_mv =
-        i32::from(wire::le_u16(raw, dynamic_base.checked_add(38)?)?).saturating_mul(10);
+        i32::from(wire::le_u16(body, dynamic_base.checked_add(38)?)?).saturating_mul(10);
     let current_ma =
-        i32::from(wire::le_i16(raw, dynamic_base.checked_add(40)?)?).saturating_mul(100);
-    let soc_pct = u8::try_from(wire::le_u16(raw, dynamic_base.checked_add(42)?)?).ok()?;
-    let health_pct = u8::try_from(wire::le_u16(raw, dynamic_base.checked_add(44)?)?).ok()?;
-    let chg_mos = *raw.get(dynamic_base.checked_add(46)?)? == 0x01;
-    let dsg_mos = *raw.get(dynamic_base.checked_add(47)?)? == 0x01;
-    let balancer = (*raw.get(dynamic_base.checked_add(48)?)? & 0x04) != 0;
-    let design_mah = wire::le_u32(raw, dynamic_base.checked_add(50)?)? / 1_000;
-    let remaining_mah = wire::le_u32(raw, dynamic_base.checked_add(54)?)? / 1_000;
+        i32::from(wire::le_i16(body, dynamic_base.checked_add(40)?)?).saturating_mul(100);
+    let soc = u8::try_from(wire::le_u16(body, dynamic_base.checked_add(42)?)?)
+        .ok()
+        .and_then(BatteryLevel::try_from_percent);
+    let health_pct = u8::try_from(wire::le_u16(body, dynamic_base.checked_add(44)?)?)
+        .ok()
+        .filter(|&pct| pct <= 100);
+    let chg_mos = *body.get(dynamic_base.checked_add(46)?)? == 0x01;
+    let dsg_mos = *body.get(dynamic_base.checked_add(47)?)? == 0x01;
+    let balancer = (*body.get(dynamic_base.checked_add(48)?)? & 0x04) != 0;
+    let design_mah = wire::le_u32(body, dynamic_base.checked_add(50)?)? / 1_000;
+    let remaining_mah = wire::le_u32(body, dynamic_base.checked_add(54)?)? / 1_000;
 
     let mut snap = StandaloneBmsSnapshot {
         pack_voltage: Some(Voltage::from_millivolts(voltage_mv)),
         pack_current: Some(source_verified(current_from_positive_charge_milliamps(
             current_ma,
         ))),
-        soc: BatteryLevel::try_from_percent(soc_pct),
-        soh_percent: Some(health_pct),
+        soc,
+        soh_percent: health_pct,
         remaining_capacity_mah: Some(remaining_mah),
         design_capacity_mah: Some(design_mah),
         charge_mosfet_enabled: Some(chg_mos),
@@ -206,20 +211,20 @@ pub fn decode_ant_status(frame: &AntFrame) -> Option<StandaloneBmsSnapshot> {
 
     for idx in 0..cell_count {
         let offset = 34_usize.saturating_add(idx.saturating_mul(2));
-        if let Some(mv) = wire::le_u16(raw, offset) {
+        if let Some(mv) = wire::le_u16(body, offset) {
             let _ = snap
                 .cell_voltages
                 .try_push(Voltage::from_millivolts(i32::from(mv)));
         }
     }
 
-    let temp_start = 34_usize.saturating_add(cell_count.saturating_mul(2));
+    let temp_start = 34_usize.saturating_add(raw_cell_count.saturating_mul(2));
     for idx in 0..temp_count
         .saturating_add(2)
         .min(MAX_STANDALONE_BMS_TEMPERATURES)
     {
         let offset = temp_start.saturating_add(idx.saturating_mul(2));
-        if let Some(deg_c) = wire::le_i16(raw, offset) {
+        if let Some(deg_c) = wire::le_i16(body, offset) {
             let _ = snap.temperatures.try_push(Temperature::from_millicelsius(
                 i32::from(deg_c).saturating_mul(1_000),
             ));
@@ -373,5 +378,29 @@ mod tests {
             &[&veteran_prefix],
         );
         assert_eq!(events.len(), 0);
+    }
+
+    #[test]
+    fn ant_status_uses_unclamped_dynamic_base_and_preserves_sentinel_soc() {
+        let raw_temp_count = 8_usize; // Exceeds MAX 6 temperature storage cap.
+        let raw_cell_count = 4_usize;
+        let dynamic_base = (raw_temp_count + raw_cell_count) * 2;
+        let mut frame = vec![0_u8; 34 + dynamic_base + 58];
+        frame[0..2].copy_from_slice(&ANT_HEAD);
+        frame[2] = ANT_CMD_STATUS | 0x10;
+        frame[8] = u8::try_from(raw_temp_count).unwrap();
+        frame[9] = u8::try_from(raw_cell_count).unwrap();
+        frame[dynamic_base + 38..dynamic_base + 40].copy_from_slice(&5120_u16.to_le_bytes());
+        frame[dynamic_base + 40..dynamic_base + 42].copy_from_slice(&(-12_i16).to_le_bytes());
+        frame[dynamic_base + 42..dynamic_base + 44].copy_from_slice(&0xffff_u16.to_le_bytes());
+        frame[dynamic_base + 44..dynamic_base + 46].copy_from_slice(&0xffff_u16.to_le_bytes());
+        let crc = crc16_modbus_le_bytes(&frame[1..]);
+        frame.extend_from_slice(&crc);
+        frame.extend_from_slice(&ANT_TAIL);
+        let parsed = parse_complete_ant_frame(&frame, frame.len()).expect("valid ANT frame");
+        let snap = decode_ant_status(&parsed).expect("sentinel SOC must not drop frame");
+        assert_eq!(snap.pack_voltage, Some(Voltage::from_millivolts(51_200)));
+        assert_eq!(snap.soc, None);
+        assert_eq!(snap.soh_percent, None);
     }
 }

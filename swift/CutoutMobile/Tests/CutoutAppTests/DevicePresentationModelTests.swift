@@ -391,4 +391,22 @@ final class DevicePresentationModelTests: XCTestCase {
             "NF2557"
         )
     }
+
+    @MainActor
+    func testConnectionSelectionAcceptsCatalogCandidateWithoutLegacyRoute() throws {
+        let candidate = DevicePickerDiscoveryCandidate(
+            platformIdentifier: "fiido-1",
+            displayName: "Fiido",
+            productCategory: "Electric bicycle",
+            evidence: "protocol reply",
+            detail: "Catalog protocol",
+            support: .supported(connectionRoute: nil, electricUnicycleModel: nil),
+            symbolName: "bicycle",
+            protocolFamily: .catalog
+        )
+        let selection = try XCTUnwrap(DevicePresentationModel.connectionSelection(from: candidate))
+        XCTAssertEqual(selection.platformIdentifier, "fiido-1")
+        XCTAssertEqual(selection.protocolFamily, .catalog)
+        XCTAssertNil(selection.route)
+    }
 }

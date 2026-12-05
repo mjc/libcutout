@@ -199,6 +199,9 @@ pub fn decode_greenway_frame(frame: &GreenwayFrame) -> Option<StandaloneBmsSnaps
             }
         }
         GREENWAY_REG_CELLS_1 | GREENWAY_REG_CELLS_2 => {
+            if frame.register == GREENWAY_REG_CELLS_2 {
+                snap.cell_voltage_offset = 16;
+            }
             for idx in 0..(p.len() / 2).min(16) {
                 if let Some(mv) = wire::le_u16(p, idx.saturating_mul(2))
                     && mv > 0
@@ -350,5 +353,22 @@ mod tests {
         );
         assert_eq!(events.len(), 0);
         assert_eq!(GreenwayBmsCodec::default().inherent_vehicle_kind(), None);
+    }
+
+    #[test]
+    fn greenway_cells_page2_carries_16_cell_index_offset() {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&3850_u16.to_le_bytes());
+        payload.extend_from_slice(&3860_u16.to_le_bytes());
+        let frame_bytes = build_greenway_response(GREENWAY_REG_CELLS_2, &payload);
+        let mut reassembler = GreenwayFrameReassembler::default();
+        let mut parsed = None;
+        for byte in frame_bytes {
+            parsed = reassembler.feed_byte(byte).expect("valid frame byte");
+        }
+        let frame = parsed.expect("cells page 2 frame");
+        let snap = decode_greenway_frame(&frame).expect("cells page 2 snapshot");
+        assert_eq!(snap.cell_voltage_offset, 16);
+        assert_eq!(snap.cell_voltages.len(), 2);
     }
 }

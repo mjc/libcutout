@@ -742,11 +742,10 @@ impl DeviceConnectionSession {
             | ConnectionReadiness::Failed
             | ConnectionReadiness::Conflicted => return None,
         }
-        if self
-            .device
-            .as_ref()
-            .is_some_and(|device| device.identity().protocol != ProtocolFamily::Vesc)
-        {
+        if self.device.as_ref().is_some_and(|device| {
+            device.identity().protocol != ProtocolFamily::Vesc
+                && !device.is_catalog_vehicle_kind_configurable()
+        }) {
             return None;
         }
         cutout_core::VehicleClassification::user_provided(kind)
@@ -760,9 +759,12 @@ impl DeviceConnectionSession {
         kind: cutout_core::VehicleKind,
     ) -> Option<VehicleKindSelection> {
         let classification = self.validate_vehicle_kind(token, kind)?;
-        let identity = self.device.as_ref()?.identity();
+        let device = self.device.as_ref()?;
+        let identity = device.identity();
+        let allows_vesc_selection = identity.protocol == ProtocolFamily::Vesc
+            && identity.vesc_application == Some(crate::VescApplicationDiscovery::Absent);
         if !self.state.connection.is_verified(token)
-            || identity.vesc_application != Some(crate::VescApplicationDiscovery::Absent)
+            || (!allows_vesc_selection && !device.is_catalog_vehicle_kind_configurable())
         {
             return None;
         }
@@ -1009,7 +1011,9 @@ impl DeviceConnectionSession {
         }
         let identity_before = device.identity();
         let framing_before = device.notification_buffer_state();
-        let result = device.ingest_typed(input);
+        let is_catalog = device.catalog_protocol_id().is_some();
+        let mut result = device.ingest_typed(input);
+        Self::filter_catalog_subscribe_outputs(is_catalog, &self.state.identity.gatt, &mut result);
         if let Some(operation) = device.take_failed_setting_operation() {
             self.state
                 .settings
@@ -1026,31 +1030,17 @@ impl DeviceConnectionSession {
         };
         let telemetry = device.current_snapshot();
         let diagnostics = device.diagnostics();
+        let identity_after = device.identity();
         if let SessionInputDto::Notification { monotonic_ms, .. } = input {
             let received_at = MonotonicTimestamp::new(monotonic_ms.milliseconds);
             let profile = device.control_profile();
-            for output in &result.outputs {
-                let SessionOutput::Event(DeviceEvent::ReadOnlyResponse(response)) = output else {
-                    continue;
-                };
-                let ReadOnlyResponse::Settings(readback) = response else {
-                    continue;
-                };
-                profile.apply_action_readback(&mut self.state.actions, *readback, received_at);
-                for observation in profile.normalize_readback(*readback) {
-                    if let Some(value) = observation.value {
-                        self.state
-                            .settings
-                            .observe_measured(observation.id, value, received_at);
-                    } else {
-                        self.state
-                            .settings
-                            .invalidate_readback(observation.id, received_at);
-                    }
-                }
-            }
+            Self::apply_notification_readbacks(
+                &mut self.state,
+                &profile,
+                &result.outputs,
+                received_at,
+            );
         }
-        let identity_after = device.identity();
         self.observe_phone_drive_fault(&result.outputs);
         if let SessionInputDto::LinkDown = input {
             self.cancel_phone_drive(cutout_core::PhoneDriveCancelReason::ConnectionChanged);
@@ -1068,6 +1058,55 @@ impl DeviceConnectionSession {
             configured_vesc_drivetrains: self.configured_vesc_drivetrains(token),
             diagnostics,
         })
+    }
+
+    fn filter_catalog_subscribe_outputs(
+        is_catalog: bool,
+        gatt: &[cutout_core::GattFingerprint],
+        step: &mut crate::DeviceSessionStep,
+    ) {
+        if !is_catalog || gatt.is_empty() {
+            return;
+        }
+        step.outputs.retain(|output| {
+            let SessionOutput::Transport(cutout_core::TransportAction::Subscribe { ref channel }) =
+                *output
+            else {
+                return true;
+            };
+            gatt.iter().any(|fp| {
+                fp.characteristic == *channel
+                    && (fp.roles.supports_notify() || fp.roles.supports_indicate())
+            })
+        });
+    }
+
+    fn apply_notification_readbacks(
+        state: &mut CutoutSessionState,
+        profile: &crate::DeviceControlProfile,
+        outputs: &[SessionOutput],
+        received_at: MonotonicTimestamp,
+    ) {
+        for output in outputs {
+            let SessionOutput::Event(DeviceEvent::ReadOnlyResponse(response)) = output else {
+                continue;
+            };
+            let ReadOnlyResponse::Settings(readback) = response else {
+                continue;
+            };
+            profile.apply_action_readback(&mut state.actions, *readback, received_at);
+            for observation in profile.normalize_readback(*readback) {
+                if let Some(value) = observation.value {
+                    state
+                        .settings
+                        .observe_measured(observation.id, value, received_at);
+                } else {
+                    state
+                        .settings
+                        .invalidate_readback(observation.id, received_at);
+                }
+            }
+        }
     }
 
     /// Reads bounded raw-page evidence with its current connection and model identity.

@@ -111,7 +111,7 @@ impl<'a> ProtoWireReader<'a> {
     fn read_varint(&mut self) -> Result<u64, ProtoWireError> {
         let mut value = 0_u64;
         let mut shift = 0_u32;
-        for _ in 0..10 {
+        for idx in 0..10 {
             let byte = *self
                 .bytes
                 .get(self.offset)
@@ -120,6 +120,9 @@ impl<'a> ProtoWireReader<'a> {
                 .offset
                 .checked_add(1)
                 .ok_or(ProtoWireError::InvalidVarint)?;
+            if idx == 9 && (byte & 0xfe) != 0 {
+                return Err(ProtoWireError::InvalidVarint);
+            }
             let part = u64::from(byte & 0x7f)
                 .checked_shl(shift)
                 .ok_or(ProtoWireError::InvalidVarint)?;
@@ -143,5 +146,21 @@ impl<'a> ProtoWireReader<'a> {
             .ok_or(ProtoWireError::TruncatedField)?;
         self.offset = end;
         Ok(slice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_varint_rejects_tenth_byte_overflow_bits() {
+        let max_valid = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+        let mut ok_reader = ProtoWireReader::new(&max_valid, 32).expect("valid reader");
+        assert_eq!(ok_reader.read_varint(), Ok(1_u64 << 63));
+
+        let overflow = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+        let mut bad_reader = ProtoWireReader::new(&overflow, 32).expect("valid reader");
+        assert_eq!(bad_reader.read_varint(), Err(ProtoWireError::InvalidVarint));
     }
 }

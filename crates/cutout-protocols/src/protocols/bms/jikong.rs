@@ -278,6 +278,7 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
     }
 
     fn reset(&mut self) {
+        self.layout = Jk02Layout::default();
         self.reassembler.reset();
     }
 
@@ -398,5 +399,15 @@ mod tests {
             &[&begode],
         );
         assert_eq!(events.len(), 0);
+    }
+
+    #[test]
+    fn jikong_reset_restores_default_32s_layout() {
+        let mut codec = JikongBmsCodec {
+            layout: Jk02Layout::Cells24S,
+            reassembler: JikongFrameReassembler::default(),
+        };
+        codec.reset();
+        assert_eq!(codec.layout, Jk02Layout::Cells32S);
     }
 }

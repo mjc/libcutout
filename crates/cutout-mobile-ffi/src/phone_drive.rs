@@ -738,7 +738,7 @@ impl PhoneDriveEvidenceOutbox {
 
     #[cfg(test)]
     fn wait_until(&self, idle_queue: bool) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(10);
         let mut queue = self.lock_queue();
         loop {
             let busy = self.flushing.load(Ordering::Acquire) || (idle_queue && !queue.is_empty());

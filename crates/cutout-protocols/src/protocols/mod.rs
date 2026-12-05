@@ -131,6 +131,11 @@ pub trait ReadOnlyProtocolCodec: fmt::Debug + Send {
         NotificationBufferState::Empty
     }
 
+    /// Returns `true` when decoded traffic satisfies any multi-frame protocol corroboration rule.
+    fn is_corroborated(&self) -> bool {
+        true
+    }
+
     /// Clears partial reassembly buffers and transient link state on disconnect.
     fn reset(&mut self);
 
@@ -306,6 +311,7 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
 /// any [`ReadOnlyProtocolCodec`] inside [`HostSession`] without central enum fan-out.
 pub(crate) trait CatalogSessionBackend: ProtocolSession + fmt::Debug + Send {
     fn notification_buffer_state(&self) -> NotificationBufferState;
+    fn is_corroborated(&self) -> bool;
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend>;
 }
 
@@ -314,6 +320,10 @@ impl<C: ReadOnlyProtocolCodec + Clone + 'static> CatalogSessionBackend
 {
     fn notification_buffer_state(&self) -> NotificationBufferState {
         self.codec.notification_buffer_state()
+    }
+
+    fn is_corroborated(&self) -> bool {
+        self.codec.is_corroborated()
     }
 
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend> {
@@ -330,22 +340,30 @@ impl Clone for BoxedCatalogReactor {
     }
 }
 
-/// Stateful per-(protocol, service, channel) wire probe used by `DeviceDetectionSession`.
+/// Cloneable [`ProtocolSession`] reactor for any statically registered catalog protocol.
+#[derive(Clone, Debug)]
+pub struct CatalogProtocolReactor(BoxedCatalogReactor);
+
+impl ProtocolSession for CatalogProtocolReactor {
+    fn observe_host_time(&mut self, at: MonotonicTimestamp) {
+        self.0.observe_host_time(at);
+    }
+
+    fn handle(&mut self, input: SessionInput<'_>, output: &mut Vec<SessionOutput>) {
+        self.0.handle(input, output);
+    }
+}
+
+/// Stateful per-descriptor detector probe used by `DeviceDetectionSession`.
 #[derive(Clone, Debug)]
 pub(crate) struct CatalogDetectorProbe {
     descriptor: &'static ProtocolDescriptor,
-    service: GattChannel,
-    channel: GattChannel,
     reactor: BoxedCatalogReactor,
     tick_ms: u64,
 }
 
 impl CatalogDetectorProbe {
-    fn new(
-        descriptor: &'static ProtocolDescriptor,
-        service: GattChannel,
-        channel: GattChannel,
-    ) -> Self {
+    fn new(descriptor: &'static ProtocolDescriptor) -> Self {
         let (backend, _) = (descriptor.construct_backend)();
         let mut reactor = BoxedCatalogReactor(backend);
         let mut boot_outputs = Vec::new();
@@ -358,29 +376,27 @@ impl CatalogDetectorProbe {
         );
         Self {
             descriptor,
-            service,
-            channel,
             reactor,
             tick_ms: 0,
         }
     }
 
-    pub(crate) fn matches_key(
-        &self,
-        id: ProtocolId,
-        service: GattChannel,
-        channel: GattChannel,
-    ) -> bool {
-        self.descriptor.id == id && self.service == service && self.channel == channel
+    pub(crate) fn matches_id(&self, id: ProtocolId) -> bool {
+        self.descriptor.id == id
     }
 
-    pub(crate) fn probe_notification(&mut self, bytes: &[u8]) -> bool {
+    pub(crate) fn probe_notification(
+        &mut self,
+        service: GattChannel,
+        channel: GattChannel,
+        bytes: &[u8],
+    ) -> bool {
         self.tick_ms = self.tick_ms.saturating_add(1);
         let mut outputs = Vec::new();
         self.reactor.handle(
             SessionInput::Notification {
-                channel: self.channel,
-                service: Some(self.service),
+                channel,
+                service: Some(service),
                 bytes,
                 monotonic_ms: MonotonicTimestamp::new(self.tick_ms),
             },
@@ -405,7 +421,7 @@ impl CatalogDetectorProbe {
                 _ => {}
             }
         }
-        produced_valid && !had_rejection
+        produced_valid && !had_rejection && self.reactor.0.is_corroborated()
     }
 }
 
@@ -445,6 +461,15 @@ impl CatalogProtocolSession {
     #[must_use]
     pub fn by_id(id: &str) -> Option<Self> {
         find_protocol_descriptor(id).map(ProtocolDescriptor::open_session)
+    }
+
+    /// Opens a cloneable bare [`ProtocolSession`] reactor by typed catalog [`ProtocolId`].
+    #[must_use]
+    pub fn open_protocol_session(id: ProtocolId) -> Option<CatalogProtocolReactor> {
+        find_protocol_descriptor(id.as_str()).map(|descriptor| {
+            let (backend, _) = (descriptor.construct_backend)();
+            CatalogProtocolReactor(BoxedCatalogReactor(backend))
+        })
     }
 
     /// Opens a read-only session from a static [`ProtocolDescriptor`].
@@ -578,6 +603,9 @@ pub struct ProtocolDescriptor {
     pub notify_channels: &'static [GattChannel],
     /// Full 128-bit GATT write characteristic UUIDs (empty for passive-only protocols).
     pub write_channels: &'static [GattChannel],
+    /// Explicit `(service, notify_channel)` bindings when multiple services and notify channels
+    /// do not form a simple single-service or 1:1 positional map.
+    pub notify_bindings: &'static [(GattChannel, GattChannel)],
     /// Current verification status (`SourceVerified` until hardware capture proves otherwise).
     pub verification: VerificationStatus,
     /// Constructor returning a bare transport-independent read-only [`ProtocolSession`].
@@ -593,6 +621,27 @@ impl ProtocolDescriptor {
         CatalogProtocolSession::from_descriptor(self)
     }
 
+    /// Returns `true` when `(service, channel)` is a declared paired notification binding
+    /// rather than an accidental cross-product between separate protocol profiles.
+    #[must_use]
+    pub fn allows_notify_pair(&self, service: GattChannel, channel: GattChannel) -> bool {
+        if !self.notify_bindings.is_empty() {
+            return self.notify_bindings.contains(&(service, channel));
+        }
+        if self.service_channels.len() == 1 {
+            return self.service_channels.contains(&service)
+                && self.notify_channels.contains(&channel);
+        }
+        if self.service_channels.len() == self.notify_channels.len() {
+            return self
+                .service_channels
+                .iter()
+                .zip(self.notify_channels.iter())
+                .any(|(&svc, &ch)| svc == service && ch == channel);
+        }
+        false
+    }
+
     /// Returns true when `gatt` exposes this protocol's pinned `(service, channel)`
     /// binding with notification capability.
     #[must_use]
@@ -605,8 +654,7 @@ impl ProtocolDescriptor {
         let Some(service) = service else {
             return false;
         };
-        self.service_channels.contains(&service)
-            && self.notify_channels.contains(&channel)
+        self.allows_notify_pair(service, channel)
             && gatt.iter().any(|fingerprint| {
                 fingerprint.service == service
                     && fingerprint.characteristic == channel
@@ -614,14 +662,10 @@ impl ProtocolDescriptor {
             })
     }
 
-    /// Opens a stateful per-channel detector probe for incremental wire admission.
+    /// Opens a stateful per-descriptor detector probe for incremental wire admission.
     #[must_use]
-    pub(crate) fn open_detector_probe(
-        &'static self,
-        service: GattChannel,
-        channel: GattChannel,
-    ) -> CatalogDetectorProbe {
-        CatalogDetectorProbe::new(self, service, channel)
+    pub(crate) fn open_detector_probe(&'static self) -> CatalogDetectorProbe {
+        CatalogDetectorProbe::new(self)
     }
 }
 

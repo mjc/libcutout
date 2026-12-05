@@ -18,8 +18,8 @@ pub use gatt::*;
 mod backfire;
 pub mod protocols;
 pub use protocols::{
-    CatalogProtocolSession, GenericReadOnlySession, PROTOCOL_DESCRIPTORS, ProtocolDescriptor,
-    ProtocolEndpointRole, ProtocolId, ReadOnlyProtocolCodec, WireFrameError,
+    CatalogProtocolReactor, CatalogProtocolSession, GenericReadOnlySession, PROTOCOL_DESCRIPTORS,
+    ProtocolDescriptor, ProtocolEndpointRole, ProtocolId, ReadOnlyProtocolCodec, WireFrameError,
     current_from_positive_charge_ma, current_from_positive_discharge_ma, find_protocol_descriptor,
     protocols_by_role, protocols_for_notify_channel, protocols_for_service,
 };

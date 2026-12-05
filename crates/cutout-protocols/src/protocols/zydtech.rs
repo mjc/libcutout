@@ -63,7 +63,8 @@ impl ZydtechReport {
     /// Parses one complete 25-byte `Zydtech` ePF-1 frame with `CRC16/MODBUS` LE.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != FRAME_LEN || bytes.get(..3) != Some(&HEADER[..]) {
+        if bytes.len() != FRAME_LEN || bytes.get(..3) != Some(&HEADER[..]) || *bytes.get(3)? != 0x01
+        {
             return None;
         }
         let body = bytes.get(..23)?;
@@ -289,5 +290,16 @@ mod tests {
             &mut out,
         );
         assert_eq!(out.len(), 0);
+    }
+
+    #[test]
+    fn zydtech_rejects_non_packet_type_1_even_with_valid_crc() {
+        let mut other = [0_u8; FRAME_LEN];
+        other[0..3].copy_from_slice(&HEADER);
+        other[3] = 0x02;
+        other[5] = 50;
+        let crc = crc16_modbus(&other[..23]);
+        other[23..25].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(ZydtechReport::decode(&other), None);
     }
 }

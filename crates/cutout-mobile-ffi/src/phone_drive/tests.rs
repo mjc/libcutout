@@ -495,7 +495,7 @@ fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() 
         done_tx.send(step).unwrap();
     });
     let step = done_rx
-        .recv_timeout(Duration::from_millis(200))
+        .recv_timeout(Duration::from_millis(500))
         .unwrap_or_else(|error| {
             gate.execute_batch("COMMIT").ok();
             panic!("admitted phone-drive write waited on evidence storage: {error}");

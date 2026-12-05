@@ -390,6 +390,64 @@ impl ReadOnlyProtocolCodec for XbotCodec {
     }
 }
 
+/// Catalog codec wrapper defaulting [`XbotCodec`] to Variant 3 whole-frame XOR (`0x34`).
+#[derive(Clone, Debug)]
+pub struct XbotVariant3Codec(XbotCodec);
+
+impl Default for XbotVariant3Codec {
+    fn default() -> Self {
+        Self(XbotCodec::with_mode(XbotWireMode::XorKey(
+            XBOT_VARIANT3_XOR_KEY,
+        )))
+    }
+}
+
+impl ReadOnlyProtocolCodec for XbotVariant3Codec {
+    fn protocol_id(&self) -> &'static str {
+        self.0.protocol_id()
+    }
+
+    fn display_name(&self) -> &'static str {
+        self.0.display_name()
+    }
+
+    fn endpoint_role(&self) -> ProtocolEndpointRole {
+        self.0.endpoint_role()
+    }
+
+    fn inherent_vehicle_kind(&self) -> Option<VehicleKind> {
+        self.0.inherent_vehicle_kind()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.0.capabilities()
+    }
+
+    fn subscribe_channels(&self) -> &'static [GattChannel] {
+        self.0.subscribe_channels()
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.0.notification_buffer_state()
+    }
+
+    fn ingest_notification(
+        &mut self,
+        channel: GattChannel,
+        service: Option<GattChannel>,
+        bytes: &[u8],
+        monotonic_ms: MonotonicTimestamp,
+        output: &mut Vec<SessionOutput>,
+    ) {
+        self.0
+            .ingest_notification(channel, service, bytes, monotonic_ms, output);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

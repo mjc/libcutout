@@ -80,7 +80,7 @@ use crate::protocols::{
         VESC_FLOAT_NOTIFY_CHANNEL, VESC_FLOAT_SERVICE_CHANNEL, VESC_FLOAT_WRITE_CHANNEL,
         VescFloatCodec,
     },
-    xbot::{XBOT_NOTIFY_CHANNEL, XBOT_SERVICE_CHANNEL, XbotCodec},
+    xbot::{XBOT_NOTIFY_CHANNEL, XBOT_SERVICE_CHANNEL, XbotVariant3Codec},
     xiaomi_m365::{M365_NOTIFY_CHANNEL, M365_SERVICE_CHANNEL, M365_WRITE_CHANNEL, XiaomiM365Codec},
     zero_gen3::{
         ZERO_GEN3_CREDITS_NOTIFY_CHANNEL, ZERO_GEN3_CREDITS_WRITE_CHANNEL,
@@ -113,6 +113,32 @@ const fn descriptor<C: ReadOnlyProtocolCodec + Clone + Default + 'static>(
     notify_channels: &'static [GattChannel],
     write_channels: &'static [GattChannel],
 ) -> ProtocolDescriptor {
+    descriptor_with_bindings::<C>(
+        id,
+        display_name,
+        endpoint_role,
+        inherent_vehicle_kind,
+        service_channels,
+        notify_channels,
+        write_channels,
+        &[],
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Static table helper centralizes descriptor construction."
+)]
+const fn descriptor_with_bindings<C: ReadOnlyProtocolCodec + Clone + Default + 'static>(
+    id: &'static str,
+    display_name: &'static str,
+    endpoint_role: ProtocolEndpointRole,
+    inherent_vehicle_kind: Option<VehicleKind>,
+    service_channels: &'static [GattChannel],
+    notify_channels: &'static [GattChannel],
+    write_channels: &'static [GattChannel],
+    notify_bindings: &'static [(GattChannel, GattChannel)],
+) -> ProtocolDescriptor {
     ProtocolDescriptor {
         id: ProtocolId::new(id),
         display_name,
@@ -121,6 +147,7 @@ const fn descriptor<C: ReadOnlyProtocolCodec + Clone + Default + 'static>(
         service_channels,
         notify_channels,
         write_channels,
+        notify_bindings,
         verification: VerificationStatus::SourceVerified,
         construct_session: build_session::<C>,
         construct_backend: build_backend::<C>,
@@ -203,7 +230,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[INMOTION_V2_NOTIFY_CHANNEL],
         &[INMOTION_V2_WRITE_CHANNEL],
     ),
-    descriptor::<InMotionV1Codec>(
+    descriptor_with_bindings::<InMotionV1Codec>(
         "inmotion-v1",
         "InMotion V1 Legacy EUC",
         ProtocolEndpointRole::WholeVehicle,
@@ -211,6 +238,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[INMOTION_V1_NOTIFY_SERVICE, INMOTION_V1_WRITE_SERVICE],
         &[INMOTION_V1_NOTIFY_CHANNEL],
         &[INMOTION_V1_WRITE_CHANNEL],
+        &[(INMOTION_V1_NOTIFY_SERVICE, INMOTION_V1_NOTIFY_CHANNEL)],
     ),
     descriptor::<NinebotOneCodec>(
         "ninebot-one",
@@ -292,7 +320,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[LENZOD_NOTIFY_CHANNEL],
         &[LENZOD_WRITE_CHANNEL],
     ),
-    descriptor::<XbotCodec>(
+    descriptor::<XbotVariant3Codec>(
         "xbot-v3",
         "XBOT / LebiTEC Variant 3 Scooter",
         ProtocolEndpointRole::WholeVehicle,
@@ -395,7 +423,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[],
     ),
     // --- E-Motos & Aftermarket Controllers (3) ---
-    descriptor::<StarkVargCodec>(
+    descriptor_with_bindings::<StarkVargCodec>(
         "stark-varg",
         "Stark VARG E-Moto",
         ProtocolEndpointRole::WholeVehicle,
@@ -412,6 +440,12 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
             STARK_STATUS_CHANNEL,
         ],
         &[],
+        &[
+            (STARK_BATTERY_SERVICE, STARK_SOC_CHANNEL),
+            (STARK_DRIVE_SERVICE, STARK_SPEED_RPM_CHANNEL),
+            (STARK_DRIVE_SERVICE, STARK_MAP_CHANNEL),
+            (STARK_STATUS_SERVICE, STARK_STATUS_CHANNEL),
+        ],
     ),
     descriptor::<ZeroGen3Codec>(
         "zero-gen3",

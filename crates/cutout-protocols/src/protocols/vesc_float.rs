@@ -237,11 +237,35 @@ impl VescCustomFrameDecoder {
     pub fn feed_bytes(&mut self, bytes: &[u8], mut on_payload: impl FnMut(&[u8])) {
         self.buffer.feed_with_predicate(
             bytes,
-            |b| b == 0x02 || b == 0x03,
+            |b| b == 0x02 || b == 0x03 || b == 0x04,
             |buf| {
                 let Some(&kind) = buf.first() else {
                     return FrameScan::NeedMore;
                 };
+                if kind == 0x04 {
+                    let Some(len_bytes) = buf.get(1..4) else {
+                        return FrameScan::NeedMore;
+                    };
+                    let Ok(len_arr): Result<[u8; 3], _> = len_bytes.try_into() else {
+                        return FrameScan::Invalid;
+                    };
+                    let payload_len = usize::try_from(u32::from_be_bytes([
+                        0, len_arr[0], len_arr[1], len_arr[2],
+                    ]))
+                    .unwrap_or(usize::MAX);
+                    let total_len = 4_usize.saturating_add(payload_len).saturating_add(3);
+                    if total_len > MAX_FRAME_LEN {
+                        return FrameScan::Invalid;
+                    }
+                    if buf.len() < total_len {
+                        return FrameScan::NeedMore;
+                    }
+                    // Skip valid or bounded 0x04 extended VESC frames without re-scanning inner bytes.
+                    return FrameScan::Complete {
+                        frame: ArrayVec::new(),
+                        consumed: total_len,
+                    };
+                }
                 let (header_len, payload_len) = if kind == 0x02 {
                     let Some(&len) = buf.get(1) else {
                         return FrameScan::NeedMore;

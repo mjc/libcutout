@@ -261,6 +261,10 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
         self.decoder.buffer_state()
     }
 
+    fn is_corroborated(&self) -> bool {
+        Self::is_corroborated(self)
+    }
+
     fn ingest_notification(
         &mut self,
         _channel: GattChannel,

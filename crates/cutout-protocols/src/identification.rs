@@ -500,18 +500,17 @@ impl DeviceDetectionSession {
             let probe = if let Some(existing) = self
                 .catalog_probes
                 .iter_mut()
-                .find(|existing| existing.matches_key(descriptor.id, service_channel, channel))
+                .find(|existing| existing.matches_id(descriptor.id))
             {
                 existing
             } else {
-                self.catalog_probes
-                    .push(descriptor.open_detector_probe(service_channel, channel));
+                self.catalog_probes.push(descriptor.open_detector_probe());
                 let Some(last) = self.catalog_probes.last_mut() else {
                     continue;
                 };
                 last
             };
-            if probe.probe_notification(bytes) {
+            if probe.probe_notification(service_channel, channel, bytes) {
                 let _ = matches.try_push(descriptor.id);
             }
         }
@@ -914,18 +913,33 @@ impl DeviceDetectionSession {
     }
 }
 
+fn is_ebike_oem_protocol(id: ProtocolId) -> bool {
+    crate::find_protocol_descriptor(id.as_str()).is_some_and(|desc| {
+        desc.endpoint_role == crate::ProtocolEndpointRole::WholeVehicle
+            && desc.inherent_vehicle_kind == Some(cutout_core::VehicleKind::Ebike)
+    })
+}
+
 fn reconcile_channel_protocol(
     current: ProtocolFamilyState,
     observed_builtin: ProtocolFamilyState,
     catalog_matches: &[ProtocolId],
 ) -> (ProtocolFamilyState, ProtocolFamilyState, bool) {
-    // VESC custom-app packages (such as Float) are compatible with an already-confirmed VESC
-    // session and must not trigger a false conflict.
+    // VESC custom-app packages (such as Float) and FreeSK8/Robogotchi UART bridges coexist with
+    // a VESC controller session and must not trigger a false conflict. Standard BLE cycling
+    // sensors (CSC/CPS/FTMS/BAS) similarly coexist with an active OEM e-bike protocol.
     let vesc_active =
         current == ProtocolFamilyState::Vesc || observed_builtin == ProtocolFamilyState::Vesc;
+    let ebike_oem_active = match current {
+        ProtocolFamilyState::Catalog(id) => is_ebike_oem_protocol(id),
+        _ => false,
+    };
     let mut filtered_catalog = ArrayVec::<ProtocolId, 8>::new();
     for &id in catalog_matches {
-        if vesc_active && id == "vesc-float" {
+        if vesc_active && (id == "vesc-float" || id == "robogotchi-bridge") {
+            continue;
+        }
+        if ebike_oem_active && id == "ble-cycling-sensors" {
             continue;
         }
         let _ = filtered_catalog.try_push(id);
@@ -1111,6 +1125,17 @@ impl ProtocolFamilyState {
             (current, Self::Unknown) => current,
             (Self::Unknown, observed) => observed,
             (current, observed) if current == observed => current,
+            (Self::Catalog(id), Self::Vesc) | (Self::Vesc, Self::Catalog(id))
+                if id == "vesc-float" || id == "robogotchi-bridge" =>
+            {
+                Self::Vesc
+            }
+            (Self::Catalog(oem), Self::Catalog(sensor))
+            | (Self::Catalog(sensor), Self::Catalog(oem))
+                if sensor == "ble-cycling-sensors" && is_ebike_oem_protocol(oem) =>
+            {
+                Self::Catalog(oem)
+            }
             (
                 Self::VeteranLeaperkimNosfet
                 | Self::BegodeGotway

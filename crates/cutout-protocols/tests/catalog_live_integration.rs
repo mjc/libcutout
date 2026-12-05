@@ -4,14 +4,15 @@
 use cutout_core::{
     ConnectionReadiness, CutoutSessionState, GattChannel, GattFingerprint, GattRoles,
     MonotonicMillisDto, MonotonicTimestamp, ProtocolFamily, ProtocolId, SessionInputDto,
-    VehicleKind, VerificationStatus,
+    VehicleClassificationRequirement, VehicleKind, VerificationStatus,
 };
 use cutout_protocols::{
-    BACKFIRE_SERVICE_CHANNEL, BACKFIRE_TELEMETRY_CHANNEL, BEGODE_FRAME_LEN,
+    BACKFIRE_SERVICE_CHANNEL, BACKFIRE_TELEMETRY_CHANNEL, BEGODE_FRAME_LEN, CatalogProtocolSession,
     DeviceConnectionSession, DeviceDetectionEvent, DeviceDetectionSession, DeviceSession,
     NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, ProtocolFamilyState,
     discovery_subscription_channels,
     protocols::{
+        ReadOnlyProtocolCodec,
         bms::{
             ennoid::{ENNOID_NOTIFY_CHANNEL, ENNOID_SERVICE_CHANNEL, VESC_COMM_BMS_GET_VALUES},
             jbd::{JBD_NOTIFY_CHANNEL, JBD_SERVICE_CHANNEL},
@@ -19,10 +20,12 @@ use cutout_protocols::{
         kingsong::{KINGSONG_DATA_CHANNEL, KINGSONG_SERVICE_CHANNEL},
         shimano_steps::{SHIMANO_STEPS_NOTIFY_CHANNEL, SHIMANO_STEPS_SERVICE_CHANNEL},
         stark_varg::{STARK_DRIVE_SERVICE, STARK_SPEED_RPM_CHANNEL},
+        tuya_ble::{TUYA_A201_NOTIFY_CHANNEL, TUYA_FD50_NOTIFY_CHANNEL, TuyaBleTransportCodec},
         vesc_float::{
             FLOAT_CMD_GET_RTDATA, FLOAT_PACKAGE_INTERFACE_ID, VESC_COMM_CUSTOM_APP_DATA,
             VESC_FLOAT_NOTIFY_CHANNEL, VESC_FLOAT_SERVICE_CHANNEL, encode_vesc_frame,
         },
+        xbot::{XBOT_NOTIFY_CHANNEL, XBOT_SERVICE_CHANNEL, XBOT_VARIANT3_XOR_KEY},
         zydtech::{ZYDTECH_NOTIFY_CHANNEL, ZYDTECH_SERVICE_CHANNEL},
     },
 };
@@ -299,7 +302,27 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
         ProtocolFamily::Catalog(ProtocolId::new("stark-varg"))
     );
 
-    // 3. Shimano STEPS Ebike (requires 2 frames to corroborate, proving stateful probe!)
+    // 3. ENNOID VESC-BMS on NUS (0x60 COMM_BMS_GET_VALUES does not collide with standard VESC)
+    let mut state = CutoutSessionState::default();
+    let mut detector = DeviceDetectionSession::new();
+    let nus_gatt = [notify_fp(ENNOID_SERVICE_CHANNEL, ENNOID_NOTIFY_CHANNEL)];
+    let _ = detector.observe(&mut state, DeviceDetectionEvent::Gatt { gatt: &nus_gatt });
+    let res = detector.observe(
+        &mut state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: ENNOID_NOTIFY_CHANNEL,
+            service: Some(ENNOID_SERVICE_CHANNEL),
+            bytes: &ennoid_bms_frame(),
+        },
+    );
+    assert_eq!(
+        res.protocol,
+        ProtocolFamilyState::Catalog(ProtocolId::new("ennoid-vesc-bms"))
+    );
+}
+
+#[test]
+fn shimano_steps_requires_two_frame_corroboration_before_resolving() {
     let mut state = CutoutSessionState::default();
     let mut detector = DeviceDetectionSession::new();
     let shimano_gatt = [notify_fp(
@@ -317,7 +340,7 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
     shimano_frame[2..4].copy_from_slice(&234_u16.to_le_bytes());
     shimano_frame[4] = 3;
     shimano_frame[5] = 78;
-    let _ = detector.observe(
+    let first_shimano = detector.observe(
         &mut state,
         DeviceDetectionEvent::NotificationOnChannel {
             channel: SHIMANO_STEPS_NOTIFY_CHANNEL,
@@ -325,6 +348,7 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
             bytes: &shimano_frame,
         },
     );
+    assert_eq!(first_shimano.protocol, ProtocolFamilyState::Unknown);
     let res = detector.observe(
         &mut state,
         DeviceDetectionEvent::NotificationOnChannel {
@@ -341,24 +365,6 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
     assert_eq!(
         shimano_session.identity().vehicle_kind(),
         VehicleKind::Ebike
-    );
-
-    // 4. ENNOID VESC-BMS on NUS (0x60 COMM_BMS_GET_VALUES does not collide with standard VESC)
-    let mut state = CutoutSessionState::default();
-    let mut detector = DeviceDetectionSession::new();
-    let nus_gatt = [notify_fp(ENNOID_SERVICE_CHANNEL, ENNOID_NOTIFY_CHANNEL)];
-    let _ = detector.observe(&mut state, DeviceDetectionEvent::Gatt { gatt: &nus_gatt });
-    let res = detector.observe(
-        &mut state,
-        DeviceDetectionEvent::NotificationOnChannel {
-            channel: ENNOID_NOTIFY_CHANNEL,
-            service: Some(ENNOID_SERVICE_CHANNEL),
-            bytes: &ennoid_bms_frame(),
-        },
-    );
-    assert_eq!(
-        res.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("ennoid-vesc-bms"))
     );
 }
 
@@ -473,4 +479,218 @@ fn discovery_subscription_channels_includes_pinned_catalog_notify_bindings() {
         subscribed,
         vec![JBD_NOTIFY_CHANNEL, SHIMANO_STEPS_NOTIFY_CHANNEL]
     );
+}
+
+#[test]
+fn unknown_vehicle_kind_catalog_protocol_supports_user_classification_selection() {
+    let mut connection = DeviceConnectionSession::default();
+    connection.begin_attempt("jbd-pack".to_owned(), MonotonicTimestamp::new(10));
+    let token = connection.snapshot().connection.token.expect("token");
+    connection.session_state_mut().connection.connected(&token);
+    let gatt = [notify_fp(JBD_SERVICE_CHANNEL, JBD_NOTIFY_CHANNEL)];
+    let _ = connection.observe_for_attempt(&token, DeviceDetectionEvent::Gatt { gatt: &gatt });
+    let _ = connection.observe_for_attempt(
+        &token,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: JBD_NOTIFY_CHANNEL,
+            service: Some(JBD_SERVICE_CHANNEL),
+            bytes: &jbd_basic_info_frame(),
+        },
+    );
+    connection.resolve(&token, false, MonotonicTimestamp::new(20));
+
+    let unresolved_kind = connection.snapshot().identity.expect("jbd identity");
+    assert_eq!(unresolved_kind.vehicle_kind(), VehicleKind::Unknown);
+    assert_eq!(
+        unresolved_kind.classification_requirement,
+        VehicleClassificationRequirement::UserSelectionRequired
+    );
+    let selection = connection
+        .prepare_vehicle_kind_selection(&token, VehicleKind::Ebike)
+        .expect("unknown-kind catalog protocol must accept user classification");
+    assert!(connection.apply_vehicle_kind_selection(selection));
+    let resolved_kind = connection.snapshot().identity.expect("resolved identity");
+    assert_eq!(resolved_kind.vehicle_kind(), VehicleKind::Ebike);
+    assert_eq!(
+        resolved_kind.classification_requirement,
+        VehicleClassificationRequirement::Resolved
+    );
+
+    // Protocols with an inherent VehicleKind (like KingSong EUC) reject user overrides.
+    let mut ks_conn = DeviceConnectionSession::default();
+    ks_conn.begin_attempt("ks-unit".to_owned(), MonotonicTimestamp::new(10));
+    let ks_token = ks_conn.snapshot().connection.token.expect("ks token");
+    ks_conn.session_state_mut().connection.connected(&ks_token);
+    let ks_gatt = [notify_fp(KINGSONG_SERVICE_CHANNEL, KINGSONG_DATA_CHANNEL)];
+    let _ = ks_conn.observe_for_attempt(&ks_token, DeviceDetectionEvent::Gatt { gatt: &ks_gatt });
+    let _ = ks_conn.observe_for_attempt(
+        &ks_token,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: KINGSONG_DATA_CHANNEL,
+            service: Some(KINGSONG_SERVICE_CHANNEL),
+            bytes: &kingsong_live_a9_frame(),
+        },
+    );
+    ks_conn.resolve(&ks_token, false, MonotonicTimestamp::new(20));
+    assert_eq!(
+        ks_conn
+            .snapshot()
+            .identity
+            .expect("ks identity")
+            .classification_requirement,
+        VehicleClassificationRequirement::Resolved
+    );
+    assert!(
+        ks_conn
+            .prepare_vehicle_kind_selection(&ks_token, VehicleKind::Scooter)
+            .is_none()
+    );
+}
+
+#[test]
+fn xbot_catalog_session_decodes_variant3_xor_frames_and_tuya_subscribes_both_channels() {
+    let mut raw = [0x55, 0xaa, 0x04, 0x20, 0x61, 0x06, 0x18, 0x10, 0x00, 0x00];
+    let sum: u16 = raw[2..8].iter().map(|&b| u16::from(b)).sum();
+    raw[8..10].copy_from_slice(&(!sum).to_le_bytes());
+    let xor_bytes: Vec<u8> = raw.iter().map(|&b| b ^ XBOT_VARIANT3_XOR_KEY).collect();
+
+    let mut session = CatalogProtocolSession::by_id("xbot-v3").expect("xbot catalog session");
+    let _ = session.ingest_checked(&SessionInputDto::Notification {
+        channel: XBOT_NOTIFY_CHANNEL.as_bytes(),
+        service: Some(XBOT_SERVICE_CHANNEL.as_bytes()),
+        bytes: xor_bytes,
+        monotonic_ms: MonotonicMillisDto { milliseconds: 50 },
+    });
+    assert_eq!(
+        session.current_snapshot().voltage.map(|v| v.value),
+        Some(41_200)
+    );
+
+    let tuya = TuyaBleTransportCodec::default();
+    assert_eq!(
+        tuya.subscribe_channels(),
+        &[TUYA_FD50_NOTIFY_CHANNEL, TUYA_A201_NOTIFY_CHANNEL]
+    );
+}
+
+#[test]
+fn paired_gatt_bindings_coexistence_and_link_up_filtering_work_without_conflicts() {
+    use cutout_core::TransportAction;
+    use cutout_protocols::protocols::{
+        ble_cycling::{
+            BLE_CPS_MEASUREMENT_CHANNEL, BLE_CSC_MEASUREMENT_CHANNEL, BLE_CSC_SERVICE_CHANNEL,
+        },
+        fiido::{FIIDO_ADULT_SERVICE_CHANNEL, FIIDO_AIR_NOTIFY_CHANNEL},
+        find_protocol_descriptor,
+    };
+
+    // 1. Multi-profile descriptors reject mismatched service/channel Cartesian combinations.
+    let fiido = find_protocol_descriptor("fiido-ebike").expect("fiido descriptor");
+    assert!(!fiido.allows_notify_pair(FIIDO_ADULT_SERVICE_CHANNEL, FIIDO_AIR_NOTIFY_CHANNEL));
+
+    // 2. LinkUp filters multi-service Subscribe actions to channels actually exposed by GATT.
+    let mut ble_conn = DeviceConnectionSession::default();
+    ble_conn.begin_attempt("csc-only".to_owned(), MonotonicTimestamp::new(10));
+    let csc_token = ble_conn.snapshot().connection.token.expect("csc token");
+    ble_conn
+        .session_state_mut()
+        .connection
+        .connected(&csc_token);
+    let csc_only_gatt = [notify_fp(
+        BLE_CSC_SERVICE_CHANNEL,
+        BLE_CSC_MEASUREMENT_CHANNEL,
+    )];
+    let _ = ble_conn.observe_for_attempt(
+        &csc_token,
+        DeviceDetectionEvent::Gatt {
+            gatt: &csc_only_gatt,
+        },
+    );
+    // Two 7-byte CSC wheel measurements establish wheel delta speed and resolve ble-cycling-sensors.
+    let csc_1 = [0x01, 1, 0, 0, 0, 0, 4];
+    let csc_2 = [0x01, 2, 0, 0, 0, 0, 8];
+    let first_csc = ble_conn
+        .observe_for_attempt(
+            &csc_token,
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel: BLE_CSC_MEASUREMENT_CHANNEL,
+                service: Some(BLE_CSC_SERVICE_CHANNEL),
+                bytes: &csc_1,
+            },
+        )
+        .expect("first csc observation");
+    assert_eq!(first_csc.protocol, ProtocolFamilyState::Unknown);
+    let csc_res = ble_conn
+        .observe_for_attempt(
+            &csc_token,
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel: BLE_CSC_MEASUREMENT_CHANNEL,
+                service: Some(BLE_CSC_SERVICE_CHANNEL),
+                bytes: &csc_2,
+            },
+        )
+        .expect("csc detection");
+    assert_eq!(
+        csc_res.protocol,
+        ProtocolFamilyState::Catalog(ProtocolId::new("ble-cycling-sensors"))
+    );
+    ble_conn.resolve(&csc_token, false, MonotonicTimestamp::new(20));
+    let link_step = ble_conn
+        .ingest(
+            &csc_token,
+            &SessionInputDto::LinkUp {
+                monotonic_ms: MonotonicMillisDto { milliseconds: 30 },
+                max_write_len: None,
+            },
+        )
+        .expect("link up step");
+    let subscribed: Vec<GattChannel> = link_step
+        .result
+        .outputs
+        .iter()
+        .filter_map(|out| match out {
+            cutout_core::SessionOutput::Transport(TransportAction::Subscribe { channel }) => {
+                Some(*channel)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(subscribed, vec![BLE_CSC_MEASUREMENT_CHANNEL]);
+    assert!(!subscribed.contains(&BLE_CPS_MEASUREMENT_CHANNEL));
+}
+
+#[test]
+fn vesc_float_before_vesc_promotes_without_conflict() {
+    // 3. vesc-float arriving BEFORE standard VESC converges to Vesc instead of Conflict.
+    let mut vesc_state = CutoutSessionState::default();
+    let mut vesc_det = DeviceDetectionSession::new();
+    let nus_gatt = [notify_fp(
+        NORDIC_UART_SERVICE_CHANNEL,
+        NORDIC_UART_NOTIFY_CHANNEL,
+    )];
+    let _ = vesc_det.observe(
+        &mut vesc_state,
+        DeviceDetectionEvent::Gatt { gatt: &nus_gatt },
+    );
+    let first_float = vesc_det.observe(
+        &mut vesc_state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: VESC_FLOAT_NOTIFY_CHANNEL,
+            service: Some(VESC_FLOAT_SERVICE_CHANNEL),
+            bytes: &vesc_float_rtdata_frame(),
+        },
+    );
+    assert_eq!(
+        first_float.protocol,
+        ProtocolFamilyState::Catalog(ProtocolId::new("vesc-float"))
+    );
+    let promoted = vesc_det.observe(
+        &mut vesc_state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: NORDIC_UART_NOTIFY_CHANNEL,
+            service: Some(NORDIC_UART_SERVICE_CHANNEL),
+            bytes: &VESC_VALUES,
+        },
+    );
+    assert_eq!(promoted.protocol, ProtocolFamilyState::Vesc);
 }

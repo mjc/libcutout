@@ -1635,7 +1635,9 @@ public final class CutoutSessionCore: NSObject {
             let detectedProtocol = testScript.candidate.protocolFamily
             switch testScript.candidate.support {
             case .supported(let supportedRoute, let supportedModel):
-                if supportedRoute == nil && detectedProtocol != .vesc && detectedProtocol != .backfire {
+                if supportedRoute == nil && detectedProtocol != .vesc && detectedProtocol != .backfire
+                    && detectedProtocol != .catalog
+                {
                     return false
                 }
                 route = supportedRoute
@@ -1650,7 +1652,7 @@ public final class CutoutSessionCore: NSObject {
                 return false
             }
             let selectedModel = model ?? candidateModel
-            if route == .electricUnicycle, selectedModel == nil {
+            if route == .electricUnicycle, selectedModel == nil, detectedProtocol != .catalog {
                 return false
             }
 
@@ -3966,8 +3968,10 @@ extension CutoutSessionCore {
             )
         }
         var didSubscribe = false
-        for channelBytes in mobilePassiveObservationChannels(fingerprints: fingerprints) {
+        for channelBytes in mobileDiscoverySubscriptionChannels(fingerprints: fingerprints) {
             guard let channel = BluetoothUuid(channelBytes),
+                channel != .bluetooth16(0xffe1),
+                channel != .vescNordicUartNotify,
                 let characteristic = subscribedCharacteristics[channel]
             else { continue }
             let requiresNotify = mobileSubscriptionRequiresNotify(channel: channel.bytes)
@@ -4250,7 +4254,7 @@ extension CutoutSessionCore {
         switch DevicePickerCandidateSupport(candidate) {
         case .supported(let route, let model):
             let family = resolution.protocolFamily
-            if route == nil && family != .vesc && family != .backfire {
+            if route == nil && family != .vesc && family != .backfire && family != .catalog {
                 return false
             }
             // The Rust candidate is the authoritative result of protocol detection. Resolve

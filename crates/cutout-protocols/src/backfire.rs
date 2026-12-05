@@ -220,10 +220,7 @@ pub fn discovery_subscription_channels(fingerprints: &[GattFingerprint]) -> Vec<
             .any(|known| known.as_bytes() == &service);
         let pinned_catalog = fingerprint.roles.supports_notify()
             && crate::PROTOCOL_DESCRIPTORS.iter().any(|descriptor| {
-                descriptor.service_channels.contains(&fingerprint.service)
-                    && descriptor
-                        .notify_channels
-                        .contains(&fingerprint.characteristic)
+                descriptor.allows_notify_pair(fingerprint.service, fingerprint.characteristic)
             });
         if ((blanket
             && fingerprint.characteristic != BACKFIRE_TELEMETRY_CHANNEL

@@ -324,6 +324,16 @@ fn replay_pevcap_stream(
     header: &PevcapHeader,
     profile: SessionProfile,
 ) -> Result<PevcapReplayReport> {
+    if profile == SessionProfile::Auto
+        && let Some(ProtocolFamily::Catalog(id)) = header
+            .resolved_identity
+            .as_ref()
+            .and_then(|identity| identity.protocol_family)
+    {
+        let reactor = cutout_protocols::CatalogProtocolSession::open_protocol_session(id)
+            .ok_or_else(|| anyhow::anyhow!("unknown catalog protocol {}", id.as_str()))?;
+        return replay_pevcap_stream_with_session(path, format, reactor);
+    }
     let selected = selected_pevcap_replay_profile_from_header(header, profile)?;
     if selected.is_falcon() {
         let voltage_profile = select_falcon_replay_voltage_profile_from_header(header);
@@ -834,11 +844,17 @@ fn dashboard_state_from_aero_pevcap_parts(
         if let Some(firmware) = &identity.firmware {
             state.device.firmware.clone_from(&firmware.value);
         }
-        if match identity.protocol_family {
-            Some(ProtocolFamily::VeteranLeaperkimNosfet) => true,
-            _ => false,
-        } {
-            "NOSFET".clone_into(&mut state.device.make);
+        match identity.protocol_family {
+            Some(ProtocolFamily::VeteranLeaperkimNosfet) => {
+                "NOSFET".clone_into(&mut state.device.make);
+            }
+            Some(ProtocolFamily::Catalog(id)) => {
+                id.display_name().clone_into(&mut state.device.make);
+            }
+            Some(
+                ProtocolFamily::BegodeGotway | ProtocolFamily::Vesc | ProtocolFamily::Backfire,
+            )
+            | None => {}
         }
     }
 
@@ -6764,6 +6780,51 @@ mod tests {
                 .contains("requires resolved model identity")
         );
         assert_eq!(retained, bytes);
+    }
+
+    #[test]
+    fn pevcap_public_auto_replay_dispatches_catalog_protocol_without_model() {
+        let (mut capture, path, args) = public_vesc_auto_replay_fixture();
+        capture.header.annotations.clear();
+        capture.header.resolved_identity = Some(PevcapResolvedIdentity {
+            protocol_family: Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::new(
+                "kingsong",
+            ))),
+            model: None,
+            firmware: None,
+        });
+        let mut ks_frame = [0_u8; 20];
+        ks_frame[0] = 0xaa;
+        ks_frame[1] = 0x55;
+        ks_frame[2..4].copy_from_slice(&6720_u16.to_le_bytes());
+        ks_frame[4..6].copy_from_slice(&2450_u16.to_le_bytes());
+        ks_frame[8..10].copy_from_slice(&12_345_u16.to_le_bytes());
+        ks_frame[16] = 0xa9;
+        ks_frame[17] = 0x14;
+        ks_frame[18] = 0x5a;
+        ks_frame[19] = 0x5a;
+        capture.records = vec![PevcapRecord::inbound_notification(
+            ms(100),
+            cutout_protocols::protocols::kingsong::KINGSONG_DATA_CHANNEL,
+            cutout_protocols::protocols::kingsong::KINGSONG_SERVICE_CHANNEL,
+            ks_frame.to_vec(),
+        )];
+
+        assert!(!auto_pevcap_uses_vesc(&capture.header).expect("catalog protocol is not VESC"));
+        for encoding in [PevcapEncoding::Jsonl, PevcapEncoding::Binary] {
+            let mut format_args = args.clone();
+            format_args.input_format = match encoding {
+                PevcapEncoding::Jsonl => PevcapFormat::Jsonl,
+                PevcapEncoding::Binary => PevcapFormat::Binary,
+            };
+            let bytes = capture.encode(encoding).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            let result = pevcap_replay(&format_args);
+            let retained = fs::read(&path).unwrap();
+            fs::remove_file(&path).unwrap();
+            result.expect("catalog protocol PEVCAP auto-replay succeeds without resolved model");
+            assert_eq!(retained, bytes, "replay must preserve the capture");
+        }
     }
 
     #[test]

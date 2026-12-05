@@ -1075,3 +1075,43 @@ fn expanded_standalone_bms_extended_codecs_do_not_allocate() {
         true,
     );
 }
+
+#[test]
+fn tuya_ble_transport_hot_path_does_not_allocate() {
+    // Tuya BLE Transport multi-fragment frame (FD50).
+    let tuya_frag0: [u8; 7] = [0x00, 0x05, 0x31, 0xaa, 0xbb, 0xcc, 0xdd];
+    let tuya_frag1: [u8; 2] = [0x01, 0xee];
+    let mut tuya = cutout_protocols::GenericReadOnlySession::new(
+        cutout_protocols::protocols::tuya_ble::TuyaBleTransportCodec::default(),
+    );
+    let mut tuya_output = Vec::with_capacity(8);
+    tuya.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(1),
+            max_write_len: Some(write_len(185)),
+        }),
+        &mut tuya_output,
+    );
+    tuya_output.clear();
+    assert_no_allocations("Tuya BLE transport fragments", || {
+        tuya.handle(
+            SessionInput::Notification {
+                channel: cutout_protocols::protocols::tuya_ble::TUYA_FD50_NOTIFY_CHANNEL,
+                service: Some(cutout_protocols::protocols::tuya_ble::TUYA_FD50_SERVICE_CHANNEL),
+                bytes: &tuya_frag0,
+                monotonic_ms: ms(2),
+            },
+            &mut tuya_output,
+        );
+        tuya.handle(
+            SessionInput::Notification {
+                channel: cutout_protocols::protocols::tuya_ble::TUYA_FD50_NOTIFY_CHANNEL,
+                service: Some(cutout_protocols::protocols::tuya_ble::TUYA_FD50_SERVICE_CHANNEL),
+                bytes: &tuya_frag1,
+                monotonic_ms: ms(3),
+            },
+            &mut tuya_output,
+        );
+    });
+    assert!(tuya.codec().last_frame().is_some());
+}

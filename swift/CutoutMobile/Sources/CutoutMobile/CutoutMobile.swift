@@ -2024,7 +2024,9 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         connectedPlatformIdentifier: String? = nil
     ) {
         let telemetry = displayState.telemetry ?? TelemetrySnapshot()
-        guard telemetry.hasVisibleRideValues || identity?.protocol == .vesc || identity?.protocol == .backfire
+        guard
+            telemetry.hasVisibleRideValues || identity?.protocol == .vesc || identity?.protocol == .backfire
+                || identity?.protocol == .catalog
         else { return nil }
         let recording = displayState.logicalRide
         let statistics = recording.flatMap {
@@ -2040,18 +2042,26 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         let routeDistance =
             (recording?.summary.pointCount ?? 0) > 0
             ? statistics.map { Distance(value: $0.distanceMillimetres) } : nil
-        let boardDistances = identity?.protocol == .backfire
+        let tripDistance: Distance? =
+            switch identity?.protocol {
+            case .backfire:
+                telemetry.tripDistance
+            case .catalog:
+                telemetry.tripDistance ?? routeDistance
+            default:
+                routeDistance
+            }
         self.init(
             title: title ?? Self.defaultTitle,
             vehicleKind: identity?.vehicleKind ?? .unknown,
-            application: identity?.protocol == .backfire ? .absent : (identity?.vescApplication ?? .pending),
+            application: application,
             controllerState: .unknown,
             operatingState: telemetry.operatingState,
             operatingMode: telemetry.vescOperatingMode ?? .unknown,
             warning: telemetry.vescWarning ?? .unknown,
             stopReason: telemetry.vescStopReason ?? .none,
             boardSpeed: telemetry.speed,
-            tripDistance: boardDistances ? telemetry.tripDistance : routeDistance,
+            tripDistance: tripDistance,
             odometer: boardDistances ? telemetry.distance : nil,
             rideDuration: statistics.map { MonotonicMilliseconds($0.durationMilliseconds) },
             dutyCycle: telemetry.pwm,
@@ -2069,7 +2079,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
             motorTemperature: telemetry.motorTemperature,
             footpad: telemetry.footpad,
             lastUpdate: telemetry.at ?? displayState.lastUpdate,
-            isVescProtocol: identity?.protocol != .backfire
+            isVescProtocol: identity?.protocol != .backfire && identity?.protocol != .catalog
         )
     }
 

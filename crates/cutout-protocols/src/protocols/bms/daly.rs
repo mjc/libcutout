@@ -207,7 +207,9 @@ pub fn decode_daly_d2_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> {
     let voltage_mv = i32::from(wire::be_u16(p, 80)?).saturating_mul(100);
     let current_ma = (i32::from(wire::be_u16(p, 82)?) - 30_000).saturating_mul(100);
     let soc_tenths = wire::be_u16(p, 84)?;
-    let soc_pct = u8::try_from(soc_tenths / 10).ok()?;
+    let soc = u8::try_from(soc_tenths / 10)
+        .ok()
+        .and_then(BatteryLevel::try_from_percent);
     let remaining_mah = u32::from(wire::be_u16(p, 96)?).saturating_mul(100);
     let cell_count = usize::from(wire::be_u16(p, 98)?)
         .min(32)
@@ -227,7 +229,7 @@ pub fn decode_daly_d2_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> {
         pack_current: Some(source_verified(current_from_positive_charge_milliamps(
             current_ma,
         ))),
-        soc: BatteryLevel::try_from_percent(soc_pct),
+        soc,
         remaining_capacity_mah: Some(remaining_mah),
         cycle_count: Some(cycles),
         charge_mosfet_enabled: Some(chg_mos),
@@ -266,7 +268,9 @@ pub fn decode_daly_x81_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> 
     let p = frame.payload.as_slice();
     let voltage_mv = i32::from(wire::be_u16(p, 112)?).saturating_mul(100);
     let current_ma = (i32::from(wire::be_u16(p, 114)?) - 30_000).saturating_mul(100);
-    let soc_pct = u8::try_from(wire::be_u16(p, 116)? / 10).ok()?;
+    let soc = u8::try_from(wire::be_u16(p, 116)? / 10)
+        .ok()
+        .and_then(BatteryLevel::try_from_percent);
     let cell_count = usize::from(wire::be_u16(p, 120)?).min(MAX_STANDALONE_BMS_CELLS);
     let temp_count = usize::from(wire::be_u16(p, 122)?)
         .min(8)
@@ -277,7 +281,7 @@ pub fn decode_daly_x81_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> 
         pack_current: Some(source_verified(current_from_positive_charge_milliamps(
             current_ma,
         ))),
-        soc: BatteryLevel::try_from_percent(soc_pct),
+        soc,
         ..StandaloneBmsSnapshot::default()
     };
 

@@ -161,6 +161,10 @@ impl ReadOnlyProtocolCodec for ShimanoStepsCodec {
         SUBSCRIBE_CHANNELS
     }
 
+    fn is_corroborated(&self) -> bool {
+        Self::is_corroborated(self)
+    }
+
     fn reset(&mut self) {
         self.valid_live_frames = 0;
         self.last_mode = None;

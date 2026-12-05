@@ -175,6 +175,10 @@ impl ReadOnlyProtocolCodec for BoschLdiCodec {
         SUBSCRIBE_CHANNELS
     }
 
+    fn is_corroborated(&self) -> bool {
+        Self::is_corroborated(self)
+    }
+
     fn reset(&mut self) {
         self.observed_field_mask = 0;
         self.valid_notification_count = 0;
