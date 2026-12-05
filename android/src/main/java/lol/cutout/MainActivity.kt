@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private val preferences by lazy { getSharedPreferences("cutout.presentation", MODE_PRIVATE) }
     private var musicHidden = false
     private var moreIdentity: String? = null
+    private var loadedDisplayKey: String? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
     private val backCallback = OnBackInvokedCallback { navigateBack() }
@@ -92,7 +93,8 @@ class MainActivity : Activity() {
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         ride = RideDashboardView(this, onDisconnect = { client.disconnect() }, onChooseDevice = { showPage(R.string.devices) },
-            onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind)
+            onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind,
+            onOpenDisplaySettings = ::openRideDisplaySettings)
         observations += app.locations.observePhoneSpeed(ride::renderPhoneSpeed)
         picker = DevicePickerPanel(this, onScan = ::scanOrRequestPermission,
             onOpenSettings = ::openAppSettings,
@@ -257,6 +259,15 @@ class MainActivity : Activity() {
         navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
         navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
         navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
+        val displayIdentity = value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier
+        val displayVehicleKind = value.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+        val nextDisplayKey = displayIdentity?.let { "$it:${displayVehicleKind.name}" }
+        if (nextDisplayKey != loadedDisplayKey) {
+            loadedDisplayKey = nextDisplayKey
+            if (displayIdentity != null) {
+                ride.loadDisplayPreferences(app, displayIdentity, displayVehicleKind)
+            }
+        }
         ride.render(value, value.chargeEstimate)
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         settings.render(value.settings)
@@ -266,6 +277,20 @@ class MainActivity : Activity() {
         if (page == R.string.more && moreIdentity != latest.session?.identity?.toString()) renderMore()
         updateNavigation()
         if (resumed) maintainForegroundWork()
+    }
+
+    private fun openRideDisplaySettings() {
+        val deviceIdentity = latest.session?.connection?.token?.platformIdentifier
+            ?: latest.selectedVehicleIdentifier
+            ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
+        val vehicleKind = latest.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+        RideDisplaySettingsDialog.show(
+            context = this,
+            app = app,
+            deviceIdentity = deviceIdentity,
+            vehicleKind = vehicleKind,
+            onPreferencesSaved = { saved -> ride.applyDisplayPreferences(saved) },
+        )
     }
 
     private fun chooseVehicleKind() {
@@ -357,7 +382,8 @@ class MainActivity : Activity() {
                     onMusic = { musicReturnPage = R.string.setup; showPage(R.string.music_settings) },
                     onCaptures = { showPage(R.string.captures) },
                     onLocation = ::requestLocation, onNotifications = ::requestNotifications,
-                    onOpenUrl = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) })
+                    onOpenUrl = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
+                    onRideDisplay = ::openRideDisplaySettings)
                 setup = panel; addPanel(id, panel)
             }
             R.string.music -> addPanel(id, MusicPanel(this, app.music,

@@ -11,7 +11,109 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import org.json.JSONObject
+import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import java.util.Locale
+
+/** Resolved Dark and Daylight color tokens for the configurable Ride cockpit. */
+data class RideCockpitPalette(
+    val canvas: Int,
+    val card: Int,
+    val stroke: Int,
+    val ink: Int,
+    val muted: Int,
+    val accent: Int,
+    val safe: Int,
+    val caution: Int,
+    val alert: Int,
+    val dark: Boolean,
+) {
+    companion object {
+        fun resolve(palette: MobileRidePaletteDto, dark: Boolean): RideCockpitPalette = when (palette) {
+            MobileRidePaletteDto.TRAIL_PINE -> if (dark) {
+                RideCockpitPalette(
+                    canvas = Color.parseColor("#0C120F"),
+                    card = Color.parseColor("#141D18"),
+                    stroke = Color.parseColor("#27352D"),
+                    ink = Color.parseColor("#F3F0E6"),
+                    muted = Color.parseColor("#A9B4AD"),
+                    accent = Color.parseColor("#5BE38A"),
+                    safe = Color.parseColor("#5BE38A"),
+                    caution = Color.parseColor("#F5B731"),
+                    alert = Color.parseColor("#F05252"),
+                    dark = true,
+                )
+            } else {
+                RideCockpitPalette(
+                    canvas = Color.parseColor("#F6F5F0"),
+                    card = Color.parseColor("#FFFFFF"),
+                    stroke = Color.parseColor("#CFD6D1"),
+                    ink = Color.parseColor("#0F1F17"),
+                    muted = Color.parseColor("#4A5951"),
+                    accent = Color.parseColor("#126B36"),
+                    safe = Color.parseColor("#126B36"),
+                    caution = Color.parseColor("#B46900"),
+                    alert = Color.parseColor("#B81D24"),
+                    dark = false,
+                )
+            }
+            MobileRidePaletteDto.GRAPHITE_SIGNAL -> if (dark) {
+                RideCockpitPalette(
+                    canvas = Color.parseColor("#111312"),
+                    card = Color.parseColor("#1B1F1D"),
+                    stroke = Color.parseColor("#343B37"),
+                    ink = Color.parseColor("#F8F7EF"),
+                    muted = Color.parseColor("#AEB5B0"),
+                    accent = Color.parseColor("#FFDF58"),
+                    safe = Color.parseColor("#5BE38A"),
+                    caution = Color.parseColor("#FFDF58"),
+                    alert = Color.parseColor("#F05252"),
+                    dark = true,
+                )
+            } else {
+                RideCockpitPalette(
+                    canvas = Color.parseColor("#FAF9F4"),
+                    card = Color.parseColor("#FFFFFF"),
+                    stroke = Color.parseColor("#D8DBD3"),
+                    ink = Color.parseColor("#111312"),
+                    muted = Color.parseColor("#565B58"),
+                    accent = Color.parseColor("#8A5700"),
+                    safe = Color.parseColor("#126B36"),
+                    caution = Color.parseColor("#B46900"),
+                    alert = Color.parseColor("#B81D24"),
+                    dark = false,
+                )
+            }
+            MobileRidePaletteDto.SYSTEM_ADAPTIVE -> RideCockpitPalette(
+                canvas = if (dark) Color.BLACK else Color.WHITE,
+                card = Color.parseColor(if (dark) "#1C1C1E" else "#F2F2F7"),
+                stroke = Color.parseColor(if (dark) "#38383A" else "#D1D1D6"),
+                ink = if (dark) Color.WHITE else Color.BLACK,
+                muted = Color.parseColor(if (dark) "#AEAEB2" else "#636366"),
+                accent = if (dark) Color.rgb(255, 204, 0) else Color.rgb(122, 74, 0),
+                safe = if (dark) Color.rgb(48, 209, 88) else Color.rgb(18, 107, 54),
+                caution = if (dark) Color.rgb(255, 159, 10) else Color.rgb(180, 105, 0),
+                alert = if (dark) Color.rgb(255, 69, 58) else Color.rgb(184, 29, 36),
+                dark = dark,
+            )
+        }
+
+        fun resolve(palette: MobileRidePaletteDto, ui: CutoutUi): RideCockpitPalette = when (palette) {
+            MobileRidePaletteDto.SYSTEM_ADAPTIVE -> RideCockpitPalette(
+                canvas = ui.background,
+                card = ui.card,
+                stroke = ui.stroke,
+                ink = ui.foreground,
+                muted = ui.muted,
+                accent = ui.brand,
+                safe = ui.green,
+                caution = ui.orange,
+                alert = ui.red,
+                dark = ui.dark,
+            )
+            else -> resolve(palette, ui.dark)
+        }
+    }
+}
 
 /** Native equivalents of PevDashboardColors and the shared SwiftUI surface treatment. */
 class CutoutUi(val context: Context) {

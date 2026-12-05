@@ -16,6 +16,7 @@ class SetupPanel(
     private val onLocation: () -> Unit,
     private val onNotifications: () -> Unit,
     private val onOpenUrl: (String) -> Unit,
+    private val onRideDisplay: () -> Unit = {},
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
     private val page = ui.column()
@@ -51,6 +52,10 @@ class SetupPanel(
         page.addView(ui.title(context.getString(R.string.setup)))
         page.addView(ui.space(20))
         page.addView(autostart)
+        page.addView(ui.space(12))
+        page.addView(ui.action(context.getString(R.string.ride_display_settings), onClick = onRideDisplay).apply {
+            tag = "setup.ride-display"
+        })
         page.addView(ui.space(20))
         page.addView(ui.action(context.getString(R.string.music), onClick = onMusic))
         page.addView(ui.space(20))
