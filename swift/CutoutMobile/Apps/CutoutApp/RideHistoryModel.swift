@@ -35,6 +35,21 @@ protocol RideHistoryQuerying: Sendable {
         limit: UInt32,
         filter: MobileRideHistoryFilterDto?
     ) throws -> MobileRideMapHistoryPageDto
+    func storedPointsAfter(
+        rideId: String,
+        afterCursor: UInt64?,
+        limit: UInt32
+    ) throws -> MobileRideMapPointBatchDto
+}
+
+extension RideHistoryQuerying {
+    func storedPointsAfter(
+        rideId: String,
+        afterCursor: UInt64?,
+        limit: UInt32
+    ) throws -> MobileRideMapPointBatchDto {
+        MobileRideMapPointBatchDto(points: [], nextCursor: nil, hasMore: false)
+    }
 }
 
 extension MobileRideMapState: RideHistoryQuerying {}
@@ -102,6 +117,8 @@ final class RideHistoryModel {
     private(set) var detailMusicTimelineUnavailable = false
     private(set) var detailMusicState: MobileMusicHistoryStateDto?
     private(set) var detailMusicError: MobileRideMapError?
+    private(set) var detailTimeline: MobileRideDetailTimelineDto?
+    private(set) var detailTimelineOriginWallClockMs: UInt64 = 0
     private(set) var detailProjectionRideID: String?
     private(set) var detailCameraRegion: MobileRideMapCameraRegion?
     private(set) var detailEndpointMetadata = MobileRideMapRouteEndpointMetadata.empty
@@ -390,7 +407,30 @@ final class RideHistoryModel {
                                     error: Self.mapError(error)
                                 )
                             }
-                            return (projection, musicHistory)
+                            let detailSamples: ([MobileRideMapPointDto], UInt64)
+                            do {
+                                var collected = [MobileRideMapPointDto]()
+                                var nextCursor: UInt64?
+                                let maxPages = 4
+                                for _ in 0..<maxPages {
+                                    if Task.isCancelled { break }
+                                    let batch = try state.storedPointsAfter(
+                                        rideId: request.rideID,
+                                        afterCursor: nextCursor,
+                                        limit: 500
+                                    )
+                                    collected.append(contentsOf: batch.points)
+                                    if !batch.hasMore || batch.nextCursor == nil {
+                                        break
+                                    }
+                                    nextCursor = batch.nextCursor
+                                }
+                                let originWallMs = RideDetailTimelineBuilder.originWallClockMs(for: collected)
+                                detailSamples = (collected, originWallMs)
+                            } catch {
+                                detailSamples = ([], 0)
+                            }
+                            return (projection, musicHistory, detailSamples)
                         }
                     },
                     onCancel: {
@@ -399,7 +439,7 @@ final class RideHistoryModel {
                 guard let self,
                     self.admits(request, isCancelled: Task.isCancelled)
                 else { return }
-                let (projection, musicHistory) = result
+                let (projection, musicHistory, detailSamples) = result
                 self.cameraFitVersion &+= 1
                 self.detailCameraFitVersion &+= 1
                 self.routeError = nil
@@ -419,6 +459,19 @@ final class RideHistoryModel {
                 self.detailMusicTimelineUnavailable = musicHistory.error != nil
                 self.detailMusicState = musicHistory.state
                 self.detailMusicError = musicHistory.error
+                if !detailSamples.0.isEmpty {
+                    let rideCreatedAt =
+                        self.rides.first(where: { $0.rideID == request.rideID })?.createdAtMilliseconds ?? 0
+                    self.detailTimeline = RideDetailTimelineBuilder.buildTimeline(
+                        from: detailSamples.0,
+                        rideCreatedAtMs: rideCreatedAt
+                    )
+                    self.detailTimelineOriginWallClockMs =
+                        detailSamples.1 > 0 ? detailSamples.1 : rideCreatedAt
+                } else {
+                    self.detailTimeline = nil
+                    self.detailTimelineOriginWallClockMs = 0
+                }
                 self.detailProjectionRideID = request.rideID
                 self.detailRoutePresence = projection.presence
                 self.replaceDetailDisplayPoints(
@@ -448,6 +501,8 @@ final class RideHistoryModel {
                 self.detailMusicTimelineUnavailable = true
                 self.detailMusicState = nil
                 self.detailMusicError = mappedError
+                self.detailTimeline = nil
+                self.detailTimelineOriginWallClockMs = 0
                 self.detailProjectionRideID = nil
                 self.detailRoutePresence = .emptyRide
                 self.replaceDisplayPoints([], truncated: false)
@@ -528,6 +583,8 @@ final class RideHistoryModel {
         replaceDisplayPoints([], truncated: false)
         detailRoutePresence = .emptyRide
         clearMusicMetadata()
+        detailTimeline = nil
+        detailTimelineOriginWallClockMs = 0
         detailProjectionRideID = nil
         detailSourcePointsOmittedByBudget = false
         detailSourceSegmentsOmittedByBudget = false

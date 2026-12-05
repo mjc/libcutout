@@ -71,6 +71,23 @@ final class CutoutAppModel {
     @ObservationIgnored private var activeCockpitDeviceIdentity: String?
     @ObservationIgnored private var activeCockpitVehicleKind: MobileVehicleKindDto = .unknown
 
+    private struct GarageUpsertThrottleState: Equatable {
+        let platformIdentifier: String
+        let lastUpsertMonotonicMs: UInt64
+        let lastBatteryPercent: UInt8?
+        let lastVoltageMv: UInt32?
+        let lastVehicleKind: MobileVehicleKindDto
+        let lastDisplayName: String
+    }
+
+    private(set) var garageVehicles: [MobileGarageVehicleDto] = []
+    private(set) var garageError: String?
+    private let garageDatabaseOverride: RideDatabaseHandle?
+    private let usesDefaultPersistenceStore: Bool
+    @ObservationIgnored private var garageTask: Task<Void, Never>?
+    @ObservationIgnored private var garageGeneration: UInt64 = 0
+    @ObservationIgnored private var lastGarageUpsert: GarageUpsertThrottleState?
+
     var selectedRideTitle: String? { device.selectedRideTitle }
 
     /// The private-send review survives leaving the sheet. A finished send starts a new one.
@@ -439,6 +456,133 @@ final class CutoutAppModel {
             values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry),
             observedAtMs: observedAt
         )
+        maybePersistGarageSnapshot(from: displayState, force: false)
+    }
+
+    @discardableResult
+    func refreshGarageVehicles() -> Task<Void, Never> {
+        enqueueGarageOperation { database in
+            try database.listGarageVehicles()
+        }
+    }
+
+    @discardableResult
+    func renameGarageVehicle(platformIdentifier: String, nickname: String?) -> Task<Void, Never> {
+        let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedNickname = trimmed?.isEmpty == false ? trimmed : nil
+        return enqueueGarageOperation { database in
+            try database.renameGarageVehicle(
+                platformIdentifier: platformIdentifier,
+                nickname: normalizedNickname
+            )
+            return try database.listGarageVehicles()
+        }
+    }
+
+    @discardableResult
+    func removeGarageVehicle(platformIdentifier: String) -> Task<Void, Never> {
+        if lastGarageUpsert?.platformIdentifier == platformIdentifier {
+            lastGarageUpsert = nil
+        }
+        return enqueueGarageOperation { database in
+            try database.removeGarageVehicle(platformIdentifier: platformIdentifier)
+            return try database.listGarageVehicles()
+        }
+    }
+
+    private func enqueueGarageOperation(
+        _ operation: @escaping @Sendable (RideDatabaseHandle) throws -> [MobileGarageVehicleDto]
+    ) -> Task<Void, Never> {
+        garageGeneration &+= 1
+        let generation = garageGeneration
+        let priorTask = garageTask
+        let overrideDatabase = garageDatabaseOverride
+        let usesDefaultStore = usesDefaultPersistenceStore
+        let task = Task { @MainActor [weak self] in
+            _ = await priorTask?.value
+            guard let self, !Task.isCancelled else { return }
+            do {
+                let database: RideDatabaseHandle?
+                if let overrideDatabase {
+                    database = overrideDatabase
+                } else if usesDefaultStore {
+                    database = try await RustPersistenceStore.open()
+                } else {
+                    database = nil
+                }
+                guard let database else { return }
+                let updated = try await Task.detached(priority: .userInitiated) {
+                    try operation(database)
+                }.value
+                guard !Task.isCancelled, self.garageGeneration == generation else { return }
+                self.garageVehicles = updated
+                self.garageError = nil
+            } catch {
+                guard !Task.isCancelled, self.garageGeneration == generation else { return }
+                self.garageError = error.localizedDescription
+            }
+        }
+        garageTask = task
+        return task
+    }
+
+    private func maybePersistGarageSnapshot(from displayState: RideDisplayState, force: Bool) {
+        guard garageDatabaseOverride != nil || usesDefaultPersistenceStore else { return }
+        guard phase == .live, !isRecordOnlyCapture,
+            let platformIdentifier = device.selectedRideIdentifier, !platformIdentifier.isEmpty,
+            let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
+        else { return }
+
+        let batteryPercent = (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated)?.value
+        let voltageMv = telemetry.voltage?.value
+        let odometerMm = telemetry.distance?.value
+        let vehicleKind = currentCockpitVehicleKind
+        let candidateName = (device.rideMapVehicleName ?? device.selectedRideTitle ?? platformIdentifier)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = candidateName.isEmpty ? platformIdentifier : candidateName
+        let nowMonotonicMs = core.now().rawValue
+
+        let shouldPersist: Bool
+        if force {
+            shouldPersist = true
+        } else if let previous = lastGarageUpsert {
+            shouldPersist =
+                previous.platformIdentifier != platformIdentifier
+                || previous.lastBatteryPercent != batteryPercent
+                || previous.lastVehicleKind != vehicleKind
+                || previous.lastDisplayName != displayName
+                || nowMonotonicMs >= previous.lastUpsertMonotonicMs + 30_000
+        } else {
+            shouldPersist = true
+        }
+        guard shouldPersist else { return }
+
+        lastGarageUpsert = GarageUpsertThrottleState(
+            platformIdentifier: platformIdentifier,
+            lastUpsertMonotonicMs: nowMonotonicMs,
+            lastBatteryPercent: batteryPercent,
+            lastVoltageMv: voltageMv,
+            lastVehicleKind: vehicleKind,
+            lastDisplayName: displayName
+        )
+
+        let nowWallClockMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+        let hasBatteryReading = batteryPercent != nil || voltageMv != nil
+        let record = MobileGarageVehicleUpsertDto(
+            platformIdentifier: platformIdentifier,
+            displayName: displayName,
+            nickname: nil,
+            vehicleKind: vehicleKind,
+            lastConnectedAtMs: nowWallClockMs,
+            lastBatteryPercent: batteryPercent,
+            lastVoltageMv: voltageMv,
+            lastOdometerMm: odometerMm,
+            batteryObservedAtMs: hasBatteryReading ? nowWallClockMs : nil
+        )
+        _ = enqueueGarageOperation { database in
+            try database.upsertGarageVehicle(record: record)
+            return try database.listGarageVehicles()
+        }
     }
 
     private static func cockpitVehicleKind(
@@ -551,6 +695,7 @@ final class CutoutAppModel {
         restorationMarkerLoadTask?.cancel()
         rideDisplayPreferencesLoadTask?.cancel()
         rideDisplayPreferencesSaveTask?.cancel()
+        garageTask?.cancel()
         websiteScreenshotRideFeed?.cancel()
         stopMusicMonitoring()
     }
@@ -590,6 +735,10 @@ final class CutoutAppModel {
         }
         let selectedDeviceStore = DevicePickerSelectionStore()
         let restoredDeviceSelection = await selectedDeviceStore.load()
+        let initialGarageVehicles =
+            (try? await Task.detached(priority: .userInitiated) {
+                try database.listGarageVehicles()
+            }.value) ?? []
         try Task.checkCancellation()
         #if DEBUG && os(iOS) && targetEnvironment(simulator)
             let websiteScreenshotRideFeed = try await CutoutWebsiteScreenshotFixture.prepareRideTrackingIfRequested(
@@ -623,7 +772,10 @@ final class CutoutAppModel {
             musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore(),
             phoneAlarmDelivery: makePhoneRideAlarmDelivery(),
             rideHistoryQueryProvider: historyQueryProvider,
-            websiteScreenshotRideFeed: websiteScreenshotRideFeed
+            websiteScreenshotRideFeed: websiteScreenshotRideFeed,
+            garageDatabase: database,
+            usesDefaultPersistenceStore: true,
+            initialGarageVehicles: initialGarageVehicles
         )
     }
 
@@ -643,7 +795,8 @@ final class CutoutAppModel {
             musicProviderSelectionStore: MusicProviderSelectionStore(),
             musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore(),
             phoneAlarmDelivery: makePhoneRideAlarmDelivery(),
-            rideHistoryQueryProvider: nil
+            rideHistoryQueryProvider: nil,
+            usesDefaultPersistenceStore: true
         )
     }
 
@@ -658,7 +811,8 @@ final class CutoutAppModel {
         appleMusicMonitor: (any AppleMusicMonitorDriving)? = nil,
         phoneAlarmDelivery: any PhoneRideAlarmDelivering = makePhoneRideAlarmDelivery(),
         rideHistoryQueryProvider: RideHistoryQueryProvider? = nil,
-        rideHistoryDateProvider: @escaping RideHistoryDateProvider = { Date() }
+        rideHistoryDateProvider: @escaping RideHistoryDateProvider = { Date() },
+        garageDatabase: RideDatabaseHandle? = nil
     ) {
         self.init(
             core: core,
@@ -672,7 +826,9 @@ final class CutoutAppModel {
             appleMusicMonitor: appleMusicMonitor,
             phoneAlarmDelivery: phoneAlarmDelivery,
             rideHistoryQueryProvider: rideHistoryQueryProvider,
-            rideHistoryDateProvider: rideHistoryDateProvider
+            rideHistoryDateProvider: rideHistoryDateProvider,
+            garageDatabase: garageDatabase,
+            usesDefaultPersistenceStore: false
         )
     }
 
@@ -690,7 +846,10 @@ final class CutoutAppModel {
         phoneAlarmDelivery: any PhoneRideAlarmDelivering,
         rideHistoryQueryProvider: RideHistoryQueryProvider?,
         rideHistoryDateProvider: @escaping RideHistoryDateProvider = { Date() },
-        websiteScreenshotRideFeed: Task<Void, Never>? = nil
+        websiteScreenshotRideFeed: Task<Void, Never>? = nil,
+        garageDatabase: RideDatabaseHandle? = nil,
+        usesDefaultPersistenceStore: Bool = false,
+        initialGarageVehicles: [MobileGarageVehicleDto] = []
     ) {
         let rideHistory = RideHistoryModel(
             stateProvider: rideHistoryQueryProvider ?? { core.rideMapStateHandle },
@@ -714,6 +873,9 @@ final class CutoutAppModel {
         self.permitsStoredDeviceAutoPairing = permitsStoredDeviceAutoPairing
         self.core = core
         self.websiteScreenshotRideFeed = websiteScreenshotRideFeed
+        self.garageDatabaseOverride = garageDatabase
+        self.usesDefaultPersistenceStore = usesDefaultPersistenceStore
+        self.garageVehicles = initialGarageVehicles
         chargingStops = ChargingStopPromptModel(
             state: core.rideMapStateHandle, session: core.rideSessionStateHandle,
             now: { core.now().rawValue }
@@ -938,6 +1100,9 @@ final class CutoutAppModel {
         }
         core.start()
         music.start(sceneIsActive: sceneIsActive)
+        if garageDatabaseOverride != nil || usesDefaultPersistenceStore {
+            _ = refreshGarageVehicles()
+        }
     }
 
     private func beginStartupMarkerLoad() {
@@ -1165,6 +1330,7 @@ final class CutoutAppModel {
             permitsStoredDeviceAutoPairing = false
             return false
         case .accepted(let selectedRow):
+            lastGarageUpsert = nil
             rideCockpitTracker.reset()
             refreshRideDisplayPreferencesForActiveDevice()
             retireStartupRestoration()
@@ -1313,7 +1479,14 @@ final class CutoutAppModel {
             rideMapCheckpointError = .storageError(error.localizedDescription)
             return false
         }
+        if phase == .live,
+            let displayStateForGarage = latestPlatformDisplayState
+                ?? (device.displayState.telemetry != nil ? device.displayState : nil)
+        {
+            maybePersistGarageSnapshot(from: displayStateForGarage, force: true)
+        }
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
+        lastGarageUpsert = nil
         rideCockpitTracker.reset()
         applyPhoneAlarmActions(core.rideSessionStateHandle.deactivatePhoneAlarmDevice())
         phoneAlarmSettings = nil

@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 import Foundation
 import MapKit
 import SwiftUI
@@ -49,6 +50,7 @@ struct RideMapHistoryContentView: View {
 
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
+    @State private var rollupPeriod: MobileRideHistoryPeriodDto = .last30Days
 
     private var vehicleOptions: [RideMapVehicleOption] {
         Self.uniqueVehicleIdentities(
@@ -195,6 +197,13 @@ struct RideMapHistoryContentView: View {
                                     loadMore: loadMore
                                 )
                             } else {
+                                RideHistoryPeriodRollupCard(
+                                    items: rollupItems,
+                                    period: $rollupPeriod
+                                )
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 10)
+
                                 RideMapHistoryRouteSection(
                                     displayPoints: displayPoints,
                                     routeID: selectedRideID ?? "history",
@@ -242,6 +251,35 @@ struct RideMapHistoryContentView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ride-map.history-viewport")
             }
+        }
+        .onChange(of: rollupPeriod) { _, updatedPeriod in
+            if updatedPeriod == .allTime, dateFilter != .allTime {
+                setDateFilter(.allTime)
+            }
+        }
+        .onChange(of: dateFilter, initial: true) { _, updatedFilter in
+            switch updatedFilter {
+            case .last30Days:
+                if rollupPeriod == .allTime {
+                    rollupPeriod = .last30Days
+                }
+            case .allTime:
+                if rollupPeriod == .last30Days {
+                    rollupPeriod = .allTime
+                }
+            }
+        }
+    }
+
+    private var rollupItems: [MobileRideHistoryRollupInputDto] {
+        rides.map { ride in
+            let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
+            return MobileRideHistoryRollupInputDto(
+                startedAtMs: ride.createdAtMilliseconds,
+                distanceMm: distanceMm,
+                durationMs: ride.summary.durationMilliseconds,
+                maxSpeedMmPerS: nil
+            )
         }
     }
 

@@ -199,13 +199,22 @@ struct DevicePickerRouteView: View {
     let pair: (DevicePickerRow) -> Void
     let navigate: (CutoutAppRoute) -> Void
     let openSetup: () -> Void
+    var garageVehicles: [MobileGarageVehicleDto] = []
+    var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
+    var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
+    var removeGarageVehicle: (String) -> Void = { _ in }
 
     var body: some View {
         DevicePickerView(
             scanState: device.scanState,
             connectionPhase: device.phase,
             pair: pair,
-            openSetup: openSetup
+            openSetup: openSetup,
+            connectionState: device.connectionState,
+            garageVehicles: garageVehicles,
+            connectGarageVehicle: connectGarageVehicle,
+            renameGarageVehicle: renameGarageVehicle,
+            removeGarageVehicle: removeGarageVehicle
         )
 
     }

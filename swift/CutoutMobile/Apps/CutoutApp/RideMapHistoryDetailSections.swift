@@ -1,3 +1,4 @@
+import CoreLocation
 import CutoutMobile
 import CutoutMobileFFI
 import MapKit
@@ -121,6 +122,8 @@ struct RideMapHistoryDetailMap: View {
     @Binding var isApplyingCamera: Bool
     @State private var fittedRouteID: String?
     let cameraDidChange: (MKCoordinateRegion) -> Void
+    var scrubCursorCoordinate: CLLocationCoordinate2D? = nil
+    var scrubCursorInGap: Bool = false
 
     var body: some View {
         ZStack {
@@ -139,7 +142,9 @@ struct RideMapHistoryDetailMap: View {
                 cameraFitID: cameraFitID,
                 mapPosition: $mapPosition,
                 isApplyingCamera: $isApplyingCamera,
-                cameraDidChange: cameraDidChange
+                cameraDidChange: cameraDidChange,
+                scrubCursorCoordinate: scrubCursorCoordinate,
+                scrubCursorInGap: scrubCursorInGap
             )
 
             if state == .loading {
@@ -227,8 +232,81 @@ struct RideMapHistoryDetailSummary: View {
     let shareText: String
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
+    let detailTimeline: MobileRideDetailTimelineDto?
+    let timelineListeningEvents: [MobileRideDetailListeningEventInputDto]
+    @Binding var cursorElapsedMs: UInt64
+    let activeListeningEventIndex: Int?
+    let onSelectListeningEvent: ((Int, MobileMusicRideEventDto) -> Void)?
     @State private var isMusicHistoryForgetConfirmationPresented = false
     @State private var isMusicHistoryForgetErrorPresented = false
+
+    init(
+        distance: String,
+        elapsedTime: String = "--",
+        elapsedTimeSpokenValue: String? = nil,
+        movingTime: String,
+        movingTimeSpokenValue: String? = nil,
+        averageSpeed: String,
+        recordedAt: String,
+        vehicle: String,
+        telemetryState: MobileRideMapTelemetryStateDto,
+        displayPointCount: Int,
+        recordedPointCount: UInt64,
+        pointsTruncated: Bool,
+        segmentCount: UInt64,
+        segments: [MobileRideMapSegmentDisplayMetadata],
+        segmentsOmittedByBudget: Bool,
+        canonicalBackgroundGapCount: UInt64,
+        musicTimeline: [MobileMusicRideEventDto],
+        musicTimelineUnavailable: Bool,
+        musicHistoryState: MobileMusicHistoryStateDto?,
+        musicHistoryError: MobileRideMapError?,
+        musicHistoryCanForget: Bool,
+        forgetMusicHistory: @escaping @MainActor () async -> Bool,
+        state: RideMapHistoryRouteState,
+        loadRoutePreview: @escaping () -> Void,
+        shareText: String,
+        mapPosition: Binding<MapCameraPosition>,
+        isApplyingCamera: Binding<Bool>,
+        detailTimeline: MobileRideDetailTimelineDto? = nil,
+        timelineListeningEvents: [MobileRideDetailListeningEventInputDto] = [],
+        cursorElapsedMs: Binding<UInt64> = .constant(0),
+        activeListeningEventIndex: Int? = nil,
+        onSelectListeningEvent: ((Int, MobileMusicRideEventDto) -> Void)? = nil
+    ) {
+        self.distance = distance
+        self.elapsedTime = elapsedTime
+        self.elapsedTimeSpokenValue = elapsedTimeSpokenValue
+        self.movingTime = movingTime
+        self.movingTimeSpokenValue = movingTimeSpokenValue
+        self.averageSpeed = averageSpeed
+        self.recordedAt = recordedAt
+        self.vehicle = vehicle
+        self.telemetryState = telemetryState
+        self.displayPointCount = displayPointCount
+        self.recordedPointCount = recordedPointCount
+        self.pointsTruncated = pointsTruncated
+        self.segmentCount = segmentCount
+        self.segments = segments
+        self.segmentsOmittedByBudget = segmentsOmittedByBudget
+        self.canonicalBackgroundGapCount = canonicalBackgroundGapCount
+        self.musicTimeline = musicTimeline
+        self.musicTimelineUnavailable = musicTimelineUnavailable
+        self.musicHistoryState = musicHistoryState
+        self.musicHistoryError = musicHistoryError
+        self.musicHistoryCanForget = musicHistoryCanForget
+        self.forgetMusicHistory = forgetMusicHistory
+        self.state = state
+        self.loadRoutePreview = loadRoutePreview
+        self.shareText = shareText
+        self._mapPosition = mapPosition
+        self._isApplyingCamera = isApplyingCamera
+        self.detailTimeline = detailTimeline
+        self.timelineListeningEvents = timelineListeningEvents
+        self._cursorElapsedMs = cursorElapsedMs
+        self.activeListeningEventIndex = activeListeningEventIndex
+        self.onSelectListeningEvent = onSelectListeningEvent
+    }
 
     private var showsMusicHistory: Bool {
         if musicTimelineUnavailable || musicHistoryError != nil || musicHistoryCanForget { return true }
@@ -271,6 +349,14 @@ struct RideMapHistoryDetailSummary: View {
                     movingTime: movingTime, movingTimeSpokenValue: movingTimeSpokenValue,
                     averageSpeed: averageSpeed
                 )
+                if let detailTimeline, !detailTimeline.points.isEmpty {
+                    RideDetailSyncedTimelineView(
+                        timeline: detailTimeline,
+                        listeningEvents: timelineListeningEvents,
+                        cursorElapsedMs: $cursorElapsedMs
+                    )
+                    .padding(.top, 4)
+                }
                 RideMapRouteTruthView(
                     displayedPointCount: displayPointCount,
                     recordedPointCount: recordedPointCount,
@@ -379,7 +465,11 @@ struct RideMapHistoryDetailSummary: View {
             Label(state.detailTitle, systemImage: state.detailSymbol)
                 .font(.caption.weight(.semibold))
         case .timeline(let events):
-            MusicTimelineRows(events: events)
+            MusicTimelineRows(
+                events: events,
+                activeEventIndex: activeListeningEventIndex,
+                onSelectEvent: onSelectListeningEvent
+            )
         }
     }
 

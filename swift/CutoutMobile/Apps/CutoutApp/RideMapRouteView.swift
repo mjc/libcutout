@@ -378,6 +378,8 @@ struct RideMapRouteView: View {
                     forgetMusicHistory: { await model.music.forgetHistory(for: $0) }
                 ),
                 projectionRideID: history.detailProjectionRideID,
+                detailTimeline: history.detailTimeline,
+                detailTimelineOriginWallClockMs: history.detailTimelineOriginWallClockMs,
                 cameraRegion: history.detailCameraRegion,
                 endpointMetadata: history.detailEndpointMetadata,
                 segments: history.detailSegments,

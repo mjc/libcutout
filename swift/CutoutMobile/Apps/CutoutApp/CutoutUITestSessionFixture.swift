@@ -965,6 +965,14 @@ import Foundation
             return try base.storedHistoryPage(cursor: cursor, limit: min(limit, 2), filter: filter)
         }
 
+        func storedPointsAfter(
+            rideId: String,
+            afterCursor: UInt64?,
+            limit: UInt32
+        ) throws -> MobileRideMapPointBatchDto {
+            try base.storedPointsAfter(rideId: rideId, afterCursor: afterCursor, limit: limit)
+        }
+
         private func shouldFailRefresh(
             cursor: MobileRideCursorDto?,
             filter: MobileRideHistoryFilterDto?

@@ -1657,6 +1657,228 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Ride display" } },
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Pantalla de viaje" } }
       }
+    },
+    "garage.section.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Garage" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Garaje" } }
+      }
+    },
+    "garage.action.connect" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Conectar" } }
+      }
+    },
+    "garage.action.connecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connecting" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Conectando" } }
+      }
+    },
+    "garage.action.retry" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Retry" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Reintentar" } }
+      }
+    },
+    "garage.action.rename" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rename nickname" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cambiar apodo" } }
+      }
+    },
+    "garage.action.remove" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove from garage" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Quitar del garaje" } }
+      }
+    },
+    "garage.menu.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Options for %@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Opciones para %@" } }
+      }
+    },
+    "garage.rename.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rename vehicle" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Renombrar vehículo" } }
+      }
+    },
+    "garage.rename.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nickname" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Apodo" } }
+      }
+    },
+    "garage.rename.save" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardar" } }
+      }
+    },
+    "garage.rename.clear" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear nickname" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Borrar apodo" } }
+      }
+    },
+    "garage.rename.cancel" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cancelar" } }
+      }
+    },
+    "garage.saved_just_now" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved just now" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardado ahora" } }
+      }
+    },
+    "garage.saved_minutes_ago" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved %lldm ago" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardado hace %lld min" } }
+      }
+    },
+    "garage.saved_hours_ago" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved %lldh ago" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardado hace %lld h" } }
+      }
+    },
+    "garage.saved_days_ago" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved %lldd ago" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardado hace %lld d" } }
+      }
+    },
+    "garage.saved_earlier" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved earlier" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardado antes" } }
+      }
+    },
+    "garage.odometer" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Odo %1$@ %2$@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Odómetro %1$@ %2$@" } }
+      }
+    },
+    "ride_analytics.rollup.period_label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Summary period" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Período de resumen" } }
+      }
+    },
+    "ride_analytics.period.7d" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "7D" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "7D" } }
+      }
+    },
+    "ride_analytics.period.30d" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "30D" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "30D" } }
+      }
+    },
+    "ride_analytics.period.all" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "All" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Todo" } }
+      }
+    },
+    "ride_analytics.rollup.rides" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rides" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Viajes" } }
+      }
+    },
+    "ride_analytics.rollup.distance" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Distance" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Distancia" } }
+      }
+    },
+    "ride_analytics.rollup.time" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Time" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tiempo" } }
+      }
+    },
+    "ride_analytics.rollup.longest" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Longest" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Más largo" } }
+      }
+    },
+    "ride_analytics.rollup.peak_speed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Peak speed" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Vel. máx." } }
+      }
+    },
+    "ride_analytics.rollup.avg_speed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Avg speed" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Vel. media" } }
+      }
+    },
+    "ride_analytics.timeline.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ride timeline" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Línea de tiempo" } }
+      }
+    },
+    "ride_analytics.timeline.scrubber" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ride timeline cursor" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cursor de línea de tiempo" } }
+      }
+    },
+    "ride_analytics.cursor.elapsed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Elapsed" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Transcurrido" } }
+      }
+    },
+    "ride_analytics.cursor.speed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Speed" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad" } }
+      }
+    },
+    "ride_analytics.cursor.headroom" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Headroom" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen" } }
+      }
+    },
+    "ride_analytics.cursor.battery" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Battery" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Batería" } }
+      }
+    },
+    "ride_analytics.cursor.gap" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Gap" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Pausa" } }
+      }
+    },
+    "music.timeline.jump_hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Jump timeline to this track" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Ir a este momento en el viaje" } }
+      }
+    },
+    "music.timeline.playing_at_cursor" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Playing" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Sonando" } }
+      }
     }
   },
   "version" : "1.0"

@@ -110,6 +110,14 @@ final class GatedRideHistoryQuery: RideHistoryQuerying, @unchecked Sendable {
         return page
     }
 
+    func storedPointsAfter(
+        rideId: String,
+        afterCursor: UInt64?,
+        limit: UInt32
+    ) throws -> MobileRideMapPointBatchDto {
+        try base.storedPointsAfter(rideId: rideId, afterCursor: afterCursor, limit: limit)
+    }
+
     func projectStoredHistoryContext(
         filter: MobileRideHistoryFilterDto,
         selectedRideID: String?,

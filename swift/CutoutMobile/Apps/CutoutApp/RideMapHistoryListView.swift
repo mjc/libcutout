@@ -10,11 +10,21 @@ struct RideMapHistoryListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(localizedAppText("ride_map.history_recent"))
-                .font(.title3.weight(.bold))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 12)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline) {
+                Text(localizedAppText("ride_map.history_recent"))
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Text("\(rides.count)")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(PevColors.muted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(PevColors.pageBackground, in: Capsule())
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 12)
 
             LazyVStack(spacing: 8) {
                 ForEach(rides, id: \.rideID) { ride in

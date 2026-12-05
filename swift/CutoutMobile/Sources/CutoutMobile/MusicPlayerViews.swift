@@ -211,17 +211,23 @@ enum MusicSettingsPresentation {
 
 private struct MusicTimelineRow: View {
     let event: MobileMusicRideEventDto
+    var isActive = false
+    var onSelect: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.timelineItemTitle)
-                    .lineLimit(1)
-                Text(event.timelineSubtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let onSelect {
+                Button(action: onSelect) {
+                    rowContent
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(pevLocalizedText("music.timeline.jump_hint"))
+            } else {
+                rowContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 8)
             if let url = event.spotifyContentURL {
                 SpotifyContentLink(url: url)
             }
@@ -232,7 +238,45 @@ private struct MusicTimelineRow: View {
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
         }
+        .padding(.horizontal, isActive ? 10 : 0)
+        .padding(.vertical, isActive ? 8 : 2)
+        .background {
+            if isActive {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(PevDashboardColors.brand.opacity(0.14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(PevDashboardColors.brand.opacity(0.55), lineWidth: 1)
+                    )
+            }
+        }
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 8) {
+            if isActive {
+                Image(systemName: "music.note")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(PevDashboardColors.brand)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.timelineItemTitle)
+                    .font(isActive ? .subheadline.weight(.semibold) : .body)
+                    .lineLimit(1)
+                Text(event.timelineSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if isActive {
+                Spacer(minLength: 4)
+                Text(pevLocalizedText("music.timeline.playing_at_cursor"))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(PevDashboardColors.brand)
+            }
+        }
     }
 }
 
@@ -251,14 +295,27 @@ private struct SpotifyContentLink: View {
 
 public struct MusicTimelineRows: View {
     public let events: [MobileMusicRideEventDto]
+    public let activeEventIndex: Int?
+    public let onSelectEvent: ((Int, MobileMusicRideEventDto) -> Void)?
 
-    public init(events: [MobileMusicRideEventDto]) {
+    public init(
+        events: [MobileMusicRideEventDto],
+        activeEventIndex: Int? = nil,
+        onSelectEvent: ((Int, MobileMusicRideEventDto) -> Void)? = nil
+    ) {
         self.events = events.listeningHistoryEvents
+        self.activeEventIndex = activeEventIndex
+        self.onSelectEvent = onSelectEvent
     }
 
     public var body: some View {
-        ForEach(events, id: \.timelineID) { event in
-            MusicTimelineRow(event: event)
+        ForEach(Array(events.enumerated()), id: \.element.timelineID) { index, event in
+            MusicTimelineRow(
+                event: event,
+                isActive: activeEventIndex == index,
+                onSelect: onSelectEvent.map { handler in { handler(index, event) } }
+            )
+            .accessibilityIdentifier("music.timeline-row.\(index)")
         }
     }
 }

@@ -288,6 +288,17 @@ struct ContentView: View {
         guard model.pair(platformIdentifier: row.id) else { return }
     }
 
+    private func connectGarageVehicle(_ vehicle: MobileGarageVehicleDto) {
+        if let row = model.devicePickerScanState?.rows.first(where: { $0.id == vehicle.platformIdentifier }),
+            row.canConnect
+        {
+            pair(row)
+            return
+        }
+        connectionAnnouncements.beginUserInitiatedAttempt()
+        _ = model.pair(platformIdentifier: vehicle.platformIdentifier)
+    }
+
     private func selectTarget(_ target: PevNavigationTarget) {
         navigate(
             to: route.destination(
@@ -561,7 +572,15 @@ struct ContentView: View {
                 device: model.device,
                 pair: pair,
                 navigate: navigate,
-                openSetup: { presentedSheet = .setup }
+                openSetup: { presentedSheet = .setup },
+                garageVehicles: model.garageVehicles,
+                connectGarageVehicle: connectGarageVehicle,
+                renameGarageVehicle: { id, nickname in
+                    model.renameGarageVehicle(platformIdentifier: id, nickname: nickname)
+                },
+                removeGarageVehicle: { id in
+                    model.removeGarageVehicle(platformIdentifier: id)
+                }
             )
             .accessibilityLabel(localizedAppText("picker.title"))
         }
