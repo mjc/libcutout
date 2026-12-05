@@ -64,7 +64,21 @@ class MainActivity : Activity() {
     private var loadedDisplayKey: String? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
+    private var garageVehiclesById: Map<String, MobileGarageVehicleDto> = emptyMap()
+    private var activeGarageSnapshot: GarageSnapshotState? = null
+    private var lastPersistedGarageSnapshot: GarageSnapshotState? = null
     private val backCallback = OnBackInvokedCallback { navigateBack() }
+
+    private data class GarageSnapshotState(
+        val platformIdentifier: String,
+        val displayName: String,
+        val vehicleKind: MobileVehicleKindDto,
+        val batteryPercent: UByte?,
+        val voltageMv: UInt?,
+        val odometerMm: ULong?,
+        val batteryObservedAtMs: ULong?,
+        val persistedAtMs: ULong,
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,7 +113,9 @@ class MainActivity : Activity() {
         picker = DevicePickerPanel(this, onScan = ::scanOrRequestPermission,
             onOpenSettings = ::openAppSettings,
             onOpenConfiguration = { setupReturnPage = page; showPage(R.string.setup) },
-            onConnect = { client.connect(it); showPage(R.string.ride) })
+            onConnect = { client.connect(it); showPage(R.string.ride) },
+            onRenameGarageVehicle = ::renameGarageVehicle,
+            onRemoveGarageVehicle = ::removeGarageVehicle)
         settings = SettingsPanel(this, client.settingsDraftOwnerId,
             onOpenPhoneAlarms = { showPage(R.string.phone_alarm_title) },
             onChooseVehicleKind = ::chooseVehicleKind,
@@ -142,6 +158,7 @@ class MainActivity : Activity() {
         }
         observations += app.soundCloudMusic.observe { if (resumed) maintainForegroundWork() }
         render(client.latestPresentation)
+        loadGarageVehicles()
         showPage(page)
     }
 
@@ -154,6 +171,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume(); resumed = true
         client.observe(::render)
+        loadGarageVehicles()
         client.diagnostics.deduplicateManagedCaptureFiles()
         app.music.sceneDidBecomeActive()
         app.music.refreshSessions()
@@ -269,6 +287,7 @@ class MainActivity : Activity() {
             }
         }
         ride.render(value, value.chargeEstimate)
+        persistGarageSnapshotIfNeeded(value)
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         settings.render(value.settings)
         settings.renderVehicleSetup(value)
@@ -277,6 +296,121 @@ class MainActivity : Activity() {
         if (page == R.string.more && moreIdentity != latest.session?.identity?.toString()) renderMore()
         updateNavigation()
         if (resumed) maintainForegroundWork()
+    }
+
+    private fun applyGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
+        if (isFinishing || isDestroyed) return
+        garageVehiclesById = vehicles.associateBy { it.platformIdentifier }
+        picker.setGarageVehicles(vehicles)
+    }
+
+    private fun loadGarageVehicles() {
+        app.rides.withDatabase({ it.listGarageVehicles() }) { result ->
+            result.onSuccess(::applyGarageVehicles)
+        }
+    }
+
+    private fun renameGarageVehicle(platformIdentifier: String, nickname: String?) {
+        app.rides.withDatabase({ db ->
+            db.renameGarageVehicle(platformIdentifier, nickname)
+            db.listGarageVehicles()
+        }) { result ->
+            result.onSuccess(::applyGarageVehicles)
+        }
+    }
+
+    private fun removeGarageVehicle(platformIdentifier: String) {
+        app.rides.withDatabase({ db ->
+            db.removeGarageVehicle(platformIdentifier)
+            db.listGarageVehicles()
+        }) { result ->
+            result.onSuccess(::applyGarageVehicles)
+        }
+    }
+
+    private fun persistGarageSnapshotIfNeeded(value: BlePresentation) {
+        val session = value.session
+        val connection = session?.connection
+        val token = connection?.token
+        val isVerified = connection?.readiness == MobileConnectionReadinessDto.VERIFIED
+        val nowMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
+
+        if (!isVerified || token == null) {
+            val active = activeGarageSnapshot ?: return
+            activeGarageSnapshot = null
+            val prevPersisted = lastPersistedGarageSnapshot
+            lastPersistedGarageSnapshot = null
+            if (prevPersisted != active || nowMs != active.persistedAtMs) {
+                upsertGarageSnapshot(active.copy(persistedAtMs = nowMs))
+            }
+            return
+        }
+
+        val id = token.platformIdentifier
+        val previousActive = activeGarageSnapshot?.takeIf { it.platformIdentifier == id }
+        val displayName = session.identity?.model?.takeIf(String::isNotBlank)
+            ?: value.devices.firstOrNull { it.id == id }?.name?.takeIf(String::isNotBlank)
+            ?: garageVehiclesById[id]?.displayName
+            ?: previousActive?.displayName
+            ?: id
+        val vehicleKind = session.identity?.vehicleKind
+            ?: previousActive?.vehicleKind
+            ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+        val incomingBattery = (value.telemetry?.batteryLevelReported?.value?.value
+            ?: value.telemetry?.batteryLevelEstimated?.value?.value)
+            ?.toInt()
+            ?.coerceIn(0, 100)
+            ?.toUByte()
+        val incomingVoltage = value.telemetry?.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
+        val incomingOdometer = value.telemetry?.distance?.value?.value
+
+        val current = GarageSnapshotState(
+            platformIdentifier = id,
+            displayName = displayName,
+            vehicleKind = vehicleKind,
+            batteryPercent = incomingBattery ?: previousActive?.batteryPercent,
+            voltageMv = incomingVoltage ?: previousActive?.voltageMv,
+            odometerMm = incomingOdometer ?: previousActive?.odometerMm,
+            batteryObservedAtMs = if (incomingBattery != null) nowMs else previousActive?.batteryObservedAtMs,
+            persistedAtMs = lastPersistedGarageSnapshot?.takeIf { it.platformIdentifier == id }?.persistedAtMs ?: nowMs,
+        )
+        activeGarageSnapshot = current
+
+        val prev = lastPersistedGarageSnapshot
+        val shouldPersist = prev == null ||
+            prev.platformIdentifier != id ||
+            prev.displayName != current.displayName ||
+            prev.vehicleKind != current.vehicleKind ||
+            (current.batteryPercent != null && current.batteryPercent != prev.batteryPercent) ||
+            ((current.voltageMv != prev.voltageMv || current.odometerMm != prev.odometerMm) &&
+                nowMs - prev.persistedAtMs >= 30_000uL)
+
+        if (shouldPersist) {
+            val persisted = current.copy(persistedAtMs = nowMs)
+            lastPersistedGarageSnapshot = persisted
+            activeGarageSnapshot = persisted
+            upsertGarageSnapshot(persisted)
+        }
+    }
+
+    private fun upsertGarageSnapshot(snapshot: GarageSnapshotState) {
+        val record = MobileGarageVehicleUpsertDto(
+            platformIdentifier = snapshot.platformIdentifier,
+            displayName = snapshot.displayName,
+            nickname = null,
+            vehicleKind = snapshot.vehicleKind,
+            lastConnectedAtMs = snapshot.persistedAtMs,
+            lastBatteryPercent = snapshot.batteryPercent,
+            lastVoltageMv = snapshot.voltageMv,
+            lastOdometerMm = snapshot.odometerMm,
+            batteryObservedAtMs = snapshot.batteryObservedAtMs,
+        )
+        app.rides.withDatabase({ db ->
+            db.upsertGarageVehicle(record)
+            db.listGarageVehicles()
+        }) { result ->
+            result.onSuccess(::applyGarageVehicles)
+        }
     }
 
     private fun openRideDisplaySettings() {
@@ -339,8 +473,9 @@ class MainActivity : Activity() {
             R.string.map -> {
                 val panel = RideMapPanel(this, app.rides, app.charging, ::requestLocation, ::shareRide, app.music::historyPolicyForNewRide,
                     resolveVehicleName = { identifier ->
-                        latest.session?.takeIf { it.connection?.token?.platformIdentifier == identifier }?.identity?.model
+                        latest.session?.takeIf { it.connection.token?.platformIdentifier == identifier }?.identity?.model
                             ?: latest.devices.firstOrNull { it.id == identifier }?.name
+                            ?: garageVehiclesById[identifier]?.let { it.nickname?.takeIf(String::isNotBlank) ?: it.displayName }
                     }, onOpenLocationSettings = ::openAppSettings, mapSurfaceFactory = app::createRideMapSurface)
                 map = panel; addPanel(id, panel)
                 panel.restoreUiState(restoredMapUiState)

@@ -68,6 +68,8 @@ interface RideMapSurface {
         get() = null
         set(value) {}
     fun showCurrentLocation(latitude: Double, longitude: Double)
+    fun showDetailCursorMarker(latitude: Double, longitude: Double) = Unit
+    fun clearDetailCursorMarker() = Unit
     fun clearRoute()
     fun currentMapCenter(): LatLng?
     fun currentCameraPosition(): CameraPosition?
@@ -111,6 +113,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private var map: MapLibreMap? = null
     private var latestProjection: MobileRideMapRouteProjectionDto? = null
     private var actualLocation: LatLng? = null
+    private var detailCursorPoint: LatLng? = null
     private var styleLoaded = false
     private var hostStarted = false
     private var hostResumed = false
@@ -225,8 +228,20 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         if (firstLocation && latestProjection == null) focusActualLocationIfAvailable()
     }
 
+    override fun showDetailCursorMarker(latitude: Double, longitude: Double) {
+        if (!latitude.isFinite() || !longitude.isFinite() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
+        detailCursorPoint = LatLng(latitude, longitude)
+        map?.style?.getSourceAs<GeoJsonSource>(DETAIL_CURSOR_SOURCE)?.setGeoJson(locationFeatureCollection(detailCursorPoint))
+    }
+
+    override fun clearDetailCursorMarker() {
+        detailCursorPoint = null
+        map?.style?.getSourceAs<GeoJsonSource>(DETAIL_CURSOR_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+    }
+
     override fun clearRoute() {
         latestProjection = null
+        clearDetailCursorMarker()
         val style = map?.style ?: return
         style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
         style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
@@ -370,6 +385,13 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
             PropertyFactory.circleRadius(6f), PropertyFactory.circleColor(ui.cyan),
             PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2f),
         ))
+        if (style.getSource(DETAIL_CURSOR_SOURCE) == null) {
+            style.addSource(GeoJsonSource(DETAIL_CURSOR_SOURCE, locationFeatureCollection(detailCursorPoint)))
+        }
+        if (style.getLayer(DETAIL_CURSOR_LAYER) == null) style.addLayer(CircleLayer(DETAIL_CURSOR_LAYER, DETAIL_CURSOR_SOURCE).withProperties(
+            PropertyFactory.circleRadius(8f), PropertyFactory.circleColor(ui.yellow),
+            PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2.5f),
+        ))
     }
 
     private fun fit(region: MobileRideMapCameraRegionDto?) {
@@ -495,6 +517,8 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         private const val CHARGING_LAYER = "cutout-charging-spots-circles"
         private const val USER_LOCATION_SOURCE = "cutout-user-location"
         private const val USER_LOCATION_LAYER = "cutout-user-location-dot"
+        private const val DETAIL_CURSOR_SOURCE = "cutout-ride-detail-cursor"
+        private const val DETAIL_CURSOR_LAYER = "cutout-ride-detail-cursor-marker"
         private const val EMPTY_ROUTES = "{\"type\":\"FeatureCollection\",\"features\":[]}"
         private const val LIGHT_STYLE = "https://tiles.openfreemap.org/styles/positron"
         private const val DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"

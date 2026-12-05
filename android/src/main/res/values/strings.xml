@@ -103,4 +103,39 @@
     <string name="ride_tile_gps_speed">GPS Spd</string>
     <string name="ride_tile_cell_spread">Cell Δ</string>
     <string name="ride_cockpit_cell_spread_value">Δ %1$d mV</string>
+
+    <string name="garage_section_title">Garage</string>
+    <string name="garage_connecting">Connecting</string>
+    <string name="garage_retry">Retry</string>
+    <string name="garage_odometer">Odo %1$s</string>
+    <string name="garage_saved_just_now">Saved just now</string>
+    <string name="garage_saved_minutes_ago">Saved %1$dm ago</string>
+    <string name="garage_saved_hours_ago">Saved %1$dh ago</string>
+    <string name="garage_saved_days_ago">Saved %1$dd ago</string>
+    <string name="garage_vehicle_actions">Actions for %1$s</string>
+    <string name="garage_rename">Rename</string>
+    <string name="garage_rename_title">Rename vehicle</string>
+    <string name="garage_nickname_hint">Nickname</string>
+    <string name="garage_save_nickname">Save</string>
+    <string name="garage_remove">Remove</string>
+    <string name="garage_remove_confirm">Remove %1$s from your garage?</string>
+
+    <string name="ride_history_period_7d">7D</string>
+    <string name="ride_history_period_30d">30D</string>
+    <string name="ride_history_period_all">All</string>
+    <string name="ride_history_rollup_rides">Rides</string>
+    <string name="ride_history_rollup_distance">Distance</string>
+    <string name="ride_history_rollup_time">Time</string>
+    <string name="ride_history_rollup_longest">Longest</string>
+    <string name="ride_history_rollup_peak_speed">Peak speed</string>
+    <string name="ride_history_rollup_avg_speed">Avg speed</string>
+
+    <string name="ride_detail_timeline_title">Ride timeline</string>
+    <string name="ride_detail_timeline_scrubber">Ride timeline scrubber</string>
+    <string name="ride_detail_cursor_elapsed">Elapsed</string>
+    <string name="ride_detail_cursor_speed">Speed</string>
+    <string name="ride_detail_cursor_headroom">Headroom</string>
+    <string name="ride_detail_cursor_battery">Battery</string>
+    <string name="ride_detail_cursor_gap">Gap</string>
+    <string name="ride_detail_listening_active">Playing at cursor</string>
 </resources>
