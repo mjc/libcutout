@@ -14,23 +14,17 @@ use cutout_core::{
 use crate::DeviceSessionStep;
 
 /// Service `0000f1f0-0000-1000-8000-00805f9b34fb`.
-pub const BACKFIRE_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf0, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BACKFIRE_SERVICE_CHANNEL: GattChannel = crate::SHARED_F1F0_SERVICE_CHANNEL;
 
 /// Write characteristic `0000f1f1-0000-1000-8000-00805f9b34fb`.
 ///
 /// Present in the archived controller and intentionally unused. No payload is pinned.
-pub const BACKFIRE_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BACKFIRE_WRITE_CHANNEL: GattChannel = crate::SHARED_F1F1_WRITE_CHANNEL;
 
 /// Telemetry characteristic `0000f1f2-0000-1000-8000-00805f9b34fb`.
 ///
 /// The archived map marks it readable. Discovery observes it only through notify.
-pub const BACKFIRE_TELEMETRY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf2, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BACKFIRE_TELEMETRY_CHANNEL: GattChannel = crate::SHARED_F1F2_NOTIFY_CHANNEL;
 
 const FRAME_LEN: usize = 25;
 const BODY_LEN: usize = 23;

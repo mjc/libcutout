@@ -1,15 +1,14 @@
 //! Per-protocol family modules for Personal Electric Vehicles (PEVs), standalone Smart BMS units,
-//! and BLE telemetry bridges.
+//! standard cycling sensors, and BLE telemetry bridges.
 //!
-//! Each protocol family lives in its own isolated submodule under `protocols/<family>/`
-//! (or `protocols/bms/<family>/` and `protocols/bridges/<family>/`) following a consistent layout:
-//!
-//! - `frame.rs` — bounded, allocation-free wire framing, escaping, and integrity verification
-//!   reusing [`crate::wire_crc`].
-//! - `telemetry.rs` — pure semantic decoding of accepted frames into typed `cutout_core` quantities
-//!   with explicit `VerificationStatus`, `ValueQuality`, and raw-field preservation.
-//! - `session.rs` — read-only [`ReadOnlyProtocolCodec`] adapter wrapped in [`GenericReadOnlySession`]
-//!   emitting typed `SessionOutput`s.
+//! All codecs share:
+//! - [`stream::BoundedStreamBuffer`] for allocation-free inline reassembly matching
+//!   Veteran, Begode, VESC, and Refloat hot paths.
+//! - [`proto_wire::ProtoWireReader`] for allocation-free, wire-aware protobuf presence decoding.
+//! - [`ReadOnlyProtocolCodec`] + [`GenericReadOnlySession`] emitting the same `LinkUp`,
+//!   `LinkDown`, `Tick`, readback, and `ControlRefusal` contracts as `ReadOnlySession`.
+//! - [`CatalogProtocolSession`] exposing the same `HostSession`-backed `ingest_typed` /
+//!   `current_snapshot` / `diagnostics` surface as [`crate::DeviceSession`].
 
 pub mod ble_cycling;
 pub mod bms;
@@ -28,8 +27,10 @@ pub mod ninebot_es;
 pub mod ninebot_one;
 pub mod ninebot_z;
 pub mod onewheel_fm;
+pub mod proto_wire;
 pub mod shimano_steps;
 pub mod stark_varg;
+pub mod stream;
 pub mod tenways;
 pub mod tuya_ble;
 pub mod vesc_float;
@@ -38,14 +39,90 @@ pub mod xiaomi_m365;
 pub mod zero_gen3;
 pub mod zydtech;
 
-pub use catalog::{PROTOCOL_DESCRIPTORS, find_protocol_descriptor};
+pub use catalog::{
+    PROTOCOL_DESCRIPTORS, find_protocol_descriptor, protocols_by_role,
+    protocols_for_notify_channel, protocols_for_service,
+};
 
+use arrayvec::ArrayString;
 use core::fmt;
 use cutout_core::{
-    Capabilities, CommandKind, ControlRefusal, ControlRefusalReason, DeviceEvent, GattChannel,
-    Measured, MonotonicTimestamp, ProtocolSession, SessionInput, SessionOutput, TransportAction,
-    ValueQuality, ValueSource, VehicleKind, VerificationStatus,
+    BatteryCurrent, BatteryReadback, Capabilities, CommandKind, ControlRefusal,
+    ControlRefusalReason, DeviceEvent, FaultHistoryReadback, GattChannel, HostSession, Measured,
+    MonotonicTimestamp, ParserDiagnosticsDto, ProtocolSession, ReadOnlyResponse, SafetyClass,
+    SessionInput, SessionInputDto, SessionOutput, SettingsReadback, TelemetrySnapshotDto,
+    TransportAction, ValueQuality, ValueSource, VehicleKind, VerificationStatus,
 };
+use thiserror::Error;
+
+use crate::{ConcreteSessionStepResultDto, DeviceSessionStep, NotificationBufferState};
+
+/// Typed stable lowercase machine identifier for a registered protocol family.
+///
+/// Mirrors `ParserKey`, `SessionKey`, and `ModelKey` in `cutout-core`.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ProtocolId(&'static str);
+
+impl ProtocolId {
+    /// Creates a typed protocol identifier from a static lowercase kebab-case slug.
+    #[must_use]
+    pub const fn new(value: &'static str) -> Self {
+        Self(value)
+    }
+
+    /// Returns the underlying identifier string slice.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+impl AsRef<str> for ProtocolId {
+    fn as_ref(&self) -> &str {
+        self.0
+    }
+}
+
+impl fmt::Display for ProtocolId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl PartialEq<str> for ProtocolId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for ProtocolId {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+/// Typed failure emitted when validating or decoding a protocol wire frame.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum WireFrameError {
+    /// Leading sync/header bytes did not match the protocol envelope.
+    #[error("invalid wire frame header")]
+    InvalidHeader,
+    /// Trailing delimiter/footer bytes did not match the protocol envelope.
+    #[error("invalid wire frame footer")]
+    InvalidFooter,
+    /// Frame checksum or CRC failed verification.
+    #[error("wire frame checksum mismatch")]
+    ChecksumMismatch,
+    /// Declared length violated the protocol envelope bounds.
+    #[error("invalid wire frame length")]
+    InvalidLength,
+    /// Frame exceeded the bounded maximum size.
+    #[error("wire frame exceeded maximum length")]
+    OversizedFrame,
+    /// Input buffer ended before the complete frame arrived.
+    #[error("truncated wire frame")]
+    Truncated,
+}
 
 /// Logical endpoint role of a protocol stream, kept separate from physical [`VehicleKind`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -65,8 +142,8 @@ pub enum ProtocolEndpointRole {
 /// Uniform read-only protocol codec contract implemented by every protocol family.
 ///
 /// Wrapping any codec in [`GenericReadOnlySession`] produces a synchronous,
-/// transport-independent [`ProtocolSession`] without adding match arms across
-/// core, FFI, or native clients.
+/// transport-independent [`ProtocolSession`] with lifecycle, tick, buffer-state,
+/// and readback refusal semantics matching [`crate::ReadOnlySession`].
 pub trait ReadOnlyProtocolCodec: fmt::Debug + Send {
     /// Stable lowercase machine identifier for this protocol (for example `"jbd-bms"`).
     fn protocol_id(&self) -> &'static str;
@@ -90,8 +167,16 @@ pub trait ReadOnlyProtocolCodec: fmt::Debug + Send {
     /// GATT characteristics to subscribe to when the transport link comes up.
     fn subscribe_channels(&self) -> &'static [GattChannel];
 
+    /// Whether this codec currently retains bytes belonging to an unfinished wire frame.
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        NotificationBufferState::Empty
+    }
+
     /// Clears partial reassembly buffers and transient link state on disconnect.
     fn reset(&mut self);
+
+    /// Gives the codec a chance to emit bounded periodic read work on host ticks.
+    fn on_tick(&mut self, _monotonic_ms: MonotonicTimestamp, _output: &mut Vec<SessionOutput>) {}
 
     /// Ingests one BLE notification chunk and appends any resulting typed outputs.
     fn ingest_notification(
@@ -115,11 +200,14 @@ pub trait ReadOnlyProtocolCodec: fmt::Debug + Send {
 
 /// Generic, read-only [`ProtocolSession`] reactor for any [`ReadOnlyProtocolCodec`].
 ///
-/// Subscribes on link-up, resets partial buffers on link-down, forwards notifications
+/// Emits `DeviceEvent::LinkUp`, `DeviceEvent::LinkDown`, and `DeviceEvent::Tick`,
+/// subscribes on link-up, resets partial buffers on link-down, forwards notifications
 /// to the codec, and explicitly refuses every write/control/actuation command.
 #[derive(Clone, Debug)]
 pub struct GenericReadOnlySession<C> {
     codec: C,
+    connected: bool,
+    last_host_time: MonotonicTimestamp,
 }
 
 impl<C: Default> Default for GenericReadOnlySession<C> {
@@ -132,7 +220,11 @@ impl<C> GenericReadOnlySession<C> {
     /// Wraps a protocol codec in a generic read-only session.
     #[must_use]
     pub const fn new(codec: C) -> Self {
-        Self { codec }
+        Self {
+            codec,
+            connected: false,
+            last_host_time: MonotonicTimestamp::new(0),
+        }
     }
 
     /// Returns a shared reference to the underlying protocol codec.
@@ -142,16 +234,38 @@ impl<C> GenericReadOnlySession<C> {
     }
 
     /// Returns a mutable reference to the underlying protocol codec.
+    #[must_use]
     pub const fn codec_mut(&mut self) -> &mut C {
         &mut self.codec
+    }
+
+    /// Returns whether the transport link is currently marked up.
+    #[must_use]
+    pub const fn is_connected(&self) -> bool {
+        self.connected
+    }
+}
+
+impl<C: ReadOnlyProtocolCodec> GenericReadOnlySession<C> {
+    /// Returns whether the underlying codec currently buffers an incomplete wire frame.
+    #[must_use]
+    pub fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.codec.notification_buffer_state()
     }
 }
 
 impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
+    fn observe_host_time(&mut self, at: MonotonicTimestamp) {
+        self.last_host_time = at;
+    }
+
     fn handle(&mut self, input: SessionInput<'_>, output: &mut Vec<SessionOutput>) {
         match input {
-            SessionInput::LinkUp(_) => {
+            SessionInput::LinkUp(info) => {
+                self.connected = true;
+                self.last_host_time = info.monotonic_ms;
                 self.codec.reset();
+                output.push(SessionOutput::Event(DeviceEvent::LinkUp(info)));
                 for &channel in self.codec.subscribe_channels() {
                     output.push(SessionOutput::Transport(TransportAction::Subscribe {
                         channel,
@@ -159,7 +273,16 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
                 }
             }
             SessionInput::LinkDown => {
+                self.connected = false;
                 self.codec.reset();
+                output.push(SessionOutput::Event(DeviceEvent::LinkDown));
+            }
+            SessionInput::Tick { monotonic_ms } => {
+                self.last_host_time = monotonic_ms;
+                if self.connected {
+                    self.codec.on_tick(monotonic_ms, output);
+                }
+                output.push(SessionOutput::Event(DeviceEvent::Tick { monotonic_ms }));
             }
             SessionInput::Notification {
                 channel,
@@ -167,34 +290,231 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
                 bytes,
                 monotonic_ms,
             } => {
+                self.last_host_time = monotonic_ms;
                 self.codec
                     .ingest_notification(channel, service, bytes, monotonic_ms, output);
             }
             SessionInput::Command(command) => {
                 let kind = command.kind();
-                if self.codec.capabilities().supports_command_kind(kind) {
+                let safety_class = command.safety_class();
+                if safety_class == SafetyClass::ReadOnly
+                    && self.codec.capabilities().supports_command_kind(kind)
+                {
                     self.codec
-                        .encode_read_command(kind, MonotonicTimestamp::new(0), output);
+                        .encode_read_command(kind, self.last_host_time, output);
+                } else if safety_class == SafetyClass::ReadOnly {
+                    match kind {
+                        CommandKind::RequestSettings => {
+                            output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                                ReadOnlyResponse::Settings(SettingsReadback::unsupported()),
+                            )));
+                        }
+                        CommandKind::RequestFaultHistory => {
+                            output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                                ReadOnlyResponse::FaultHistory(FaultHistoryReadback::unsupported()),
+                            )));
+                        }
+                        CommandKind::RequestBatteryInfo => {
+                            output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                                ReadOnlyResponse::Battery(BatteryReadback::unsupported()),
+                            )));
+                        }
+                        _ => {
+                            output.push(SessionOutput::Event(DeviceEvent::ControlRefusal(
+                                ControlRefusal {
+                                    command: kind,
+                                    safety_class,
+                                    reason: ControlRefusalReason::UnsupportedCommand,
+                                },
+                            )));
+                        }
+                    }
                 } else {
                     output.push(SessionOutput::Event(DeviceEvent::ControlRefusal(
                         ControlRefusal {
                             command: kind,
-                            safety_class: command.safety_class(),
+                            safety_class,
                             reason: ControlRefusalReason::UnsupportedCommand,
                         },
                     )));
                 }
             }
-            SessionInput::Tick { .. } => {}
         }
+    }
+}
+
+/// Internal object-safe session backend enabling [`CatalogProtocolSession`] to host
+/// any [`ReadOnlyProtocolCodec`] inside [`HostSession`] without central enum fan-out.
+pub(crate) trait CatalogSessionBackend: ProtocolSession + fmt::Debug + Send {
+    fn notification_buffer_state(&self) -> NotificationBufferState;
+}
+
+impl<C: ReadOnlyProtocolCodec> CatalogSessionBackend for GenericReadOnlySession<C> {
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.codec.notification_buffer_state()
+    }
+}
+
+#[derive(Debug)]
+struct BoxedCatalogReactor(Box<dyn CatalogSessionBackend>);
+
+impl ProtocolSession for BoxedCatalogReactor {
+    fn observe_host_time(&mut self, at: MonotonicTimestamp) {
+        self.0.observe_host_time(at);
+    }
+
+    fn handle(&mut self, input: SessionInput<'_>, output: &mut Vec<SessionOutput>) {
+        self.0.handle(input, output);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CatalogSessionMetadata {
+    protocol_id: ProtocolId,
+    display_name: &'static str,
+    endpoint_role: ProtocolEndpointRole,
+    inherent_vehicle_kind: Option<VehicleKind>,
+    capabilities: Capabilities,
+    verification: VerificationStatus,
+}
+
+/// First-class `HostSession`-backed read-only session for any cataloged protocol family.
+///
+/// Matches the `ingest_typed` / `ingest_checked` / `current_snapshot` / `diagnostics`
+/// ergonomics of [`crate::DeviceSession`] and `BackfireSession` so callers drive all 30
+/// read-only PEV, BMS, sensor, and bridge protocols identically to Veteran, Begode, and VESC.
+#[derive(Debug)]
+pub struct CatalogProtocolSession {
+    host: HostSession<BoxedCatalogReactor>,
+    metadata: CatalogSessionMetadata,
+}
+
+impl CatalogProtocolSession {
+    /// Opens a read-only session by its catalog identifier (for example `"kingsong"` or `"jbd-bms"`).
+    #[must_use]
+    pub fn by_id(id: &str) -> Option<Self> {
+        find_protocol_descriptor(id).map(ProtocolDescriptor::open_session)
+    }
+
+    /// Opens a read-only session from a static [`ProtocolDescriptor`].
+    #[must_use]
+    pub fn from_descriptor(descriptor: &'static ProtocolDescriptor) -> Self {
+        let (backend, capabilities) = (descriptor.construct_backend)();
+        Self {
+            host: HostSession::new(BoxedCatalogReactor(backend)),
+            metadata: CatalogSessionMetadata {
+                protocol_id: descriptor.id,
+                display_name: descriptor.display_name,
+                endpoint_role: descriptor.endpoint_role,
+                inherent_vehicle_kind: descriptor.inherent_vehicle_kind,
+                capabilities,
+                verification: descriptor.verification,
+            },
+        }
+    }
+
+    /// Wraps any explicitly configured [`ReadOnlyProtocolCodec`] (for example
+    /// `XbotCodec::with_mode(...)` or `BleCyclingSensorCodec::with_wheel_circumference_mm(...)`).
+    #[must_use]
+    pub fn from_codec<C: ReadOnlyProtocolCodec + 'static>(codec: C) -> Self {
+        let metadata = CatalogSessionMetadata {
+            protocol_id: ProtocolId::new(codec.protocol_id()),
+            display_name: codec.display_name(),
+            endpoint_role: codec.endpoint_role(),
+            inherent_vehicle_kind: codec.inherent_vehicle_kind(),
+            capabilities: codec.capabilities(),
+            verification: VerificationStatus::SourceVerified,
+        };
+        Self {
+            host: HostSession::new(BoxedCatalogReactor(Box::new(GenericReadOnlySession::new(
+                codec,
+            )))),
+            metadata,
+        }
+    }
+
+    /// Returns this session's typed protocol identifier.
+    #[must_use]
+    pub const fn protocol_id(&self) -> ProtocolId {
+        self.metadata.protocol_id
+    }
+
+    /// Returns this session's human-readable display name.
+    #[must_use]
+    pub const fn display_name(&self) -> &'static str {
+        self.metadata.display_name
+    }
+
+    /// Returns this session's logical endpoint role.
+    #[must_use]
+    pub const fn endpoint_role(&self) -> ProtocolEndpointRole {
+        self.metadata.endpoint_role
+    }
+
+    /// Returns the physical vehicle kind implied by the protocol, or `VehicleKind::Unknown`.
+    #[must_use]
+    pub const fn vehicle_kind(&self) -> VehicleKind {
+        match self.metadata.inherent_vehicle_kind {
+            Some(kind) => kind,
+            None => VehicleKind::Unknown,
+        }
+    }
+
+    /// Returns this session's verification provenance (`SourceVerified` until hardware proof).
+    #[must_use]
+    pub const fn verification(&self) -> VerificationStatus {
+        self.metadata.verification
+    }
+
+    /// Returns the read-only capabilities supported by this session.
+    #[must_use]
+    pub const fn capabilities(&self) -> Capabilities {
+        self.metadata.capabilities
+    }
+
+    /// Returns whether the codec currently retains bytes belonging to an unfinished frame.
+    #[must_use]
+    pub fn notification_buffer_state(&mut self) -> NotificationBufferState {
+        self.host.session_mut().0.notification_buffer_state()
+    }
+
+    /// Drives one typed input through `HostSession`, returning outputs, refusal, and BMS summaries.
+    #[must_use]
+    pub fn ingest_typed(&mut self, input: &SessionInputDto) -> DeviceSessionStep {
+        if let SessionInputDto::CommandAt { monotonic_ms, .. } = input {
+            self.host.ingest(SessionInput::Tick {
+                monotonic_ms: MonotonicTimestamp::new(monotonic_ms.milliseconds),
+            });
+        }
+        let capabilities = self.metadata.capabilities;
+        self.host.ingest(input.as_session_input());
+        DeviceSessionStep::drain(&mut self.host, input, capabilities)
+    }
+
+    /// Drives one typed input and projects the step into the FFI-ready result DTO.
+    #[must_use]
+    pub fn ingest_checked(&mut self, input: &SessionInputDto) -> ConcreteSessionStepResultDto {
+        self.ingest_typed(input).into()
+    }
+
+    /// Returns the latest projected telemetry snapshot.
+    #[must_use]
+    pub fn current_snapshot(&self) -> TelemetrySnapshotDto {
+        self.host.current_snapshot().into()
+    }
+
+    /// Returns parser diagnostics for this session.
+    #[must_use]
+    pub fn diagnostics(&self) -> ParserDiagnosticsDto {
+        self.host.diagnostics().into()
     }
 }
 
 /// Static catalog descriptor for a registered PEV protocol family.
 #[derive(Clone, Copy, Debug)]
 pub struct ProtocolDescriptor {
-    /// Stable lowercase identifier (for example `"jbd-bms"`).
-    pub id: &'static str,
+    /// Stable typed lowercase identifier (for example `ProtocolId::new("jbd-bms")`).
+    pub id: ProtocolId,
     /// Human-readable display name.
     pub display_name: &'static str,
     /// Logical endpoint role.
@@ -209,8 +529,53 @@ pub struct ProtocolDescriptor {
     pub write_channels: &'static [GattChannel],
     /// Current verification status (`SourceVerified` until hardware capture proves otherwise).
     pub verification: VerificationStatus,
-    /// Constructor returning a transport-independent read-only [`ProtocolSession`].
+    /// Constructor returning a bare transport-independent read-only [`ProtocolSession`].
     pub construct_session: fn() -> Box<dyn ProtocolSession + Send>,
+    /// Constructor returning a `CatalogSessionBackend` and its capabilities for [`CatalogProtocolSession`].
+    pub(crate) construct_backend: fn() -> (Box<dyn CatalogSessionBackend>, Capabilities),
+}
+
+impl ProtocolDescriptor {
+    /// Opens a `HostSession`-backed [`CatalogProtocolSession`] for this protocol descriptor.
+    #[must_use]
+    pub fn open_session(&'static self) -> CatalogProtocolSession {
+        CatalogProtocolSession::from_descriptor(self)
+    }
+}
+
+/// Converts a signed milliamp reading where positive means discharging (leaving battery)
+/// and negative means charging/regen (entering battery).
+#[must_use]
+pub const fn current_from_positive_discharge_ma(milliamps: i32) -> BatteryCurrent {
+    if milliamps >= 0 {
+        BatteryCurrent::current_out(milliamps.unsigned_abs())
+    } else {
+        BatteryCurrent::current_in(milliamps.unsigned_abs())
+    }
+}
+
+/// Converts a signed milliamp reading where positive means charging (entering battery)
+/// and negative means discharging (leaving battery).
+#[must_use]
+pub const fn current_from_positive_charge_ma(milliamps: i32) -> BatteryCurrent {
+    if milliamps >= 0 {
+        BatteryCurrent::current_in(milliamps.unsigned_abs())
+    } else {
+        BatteryCurrent::current_out(milliamps.unsigned_abs())
+    }
+}
+
+/// Copies a trimmed UTF-8 slice into an inline [`ArrayString`] without heap allocation.
+#[allow(dead_code)]
+#[must_use]
+pub(crate) fn bounded_array_string<const N: usize>(value: &str) -> ArrayString<N> {
+    let mut out = ArrayString::new();
+    for ch in value.chars() {
+        if out.try_push(ch).is_err() {
+            break;
+        }
+    }
+    out
 }
 
 /// Shared checked wire-byte readers for protocol parsers (zero indexing, zero panics).
@@ -278,6 +643,13 @@ pub(crate) mod wire {
         let end = start.checked_add(4)?;
         let raw: [u8; 4] = bytes.get(start..end)?.try_into().ok()?;
         Some(i32::from_le_bytes(raw))
+    }
+
+    /// Reads a big-endian finite `f32` at `start..start + 4`.
+    #[must_use]
+    pub(crate) fn be_f32(bytes: &[u8], start: usize) -> Option<f32> {
+        let value = f32::from_bits(be_u32(bytes, start)?);
+        value.is_finite().then_some(value)
     }
 
     /// Trims trailing NUL bytes and ASCII whitespace from a fixed-width wire string field.
