@@ -53,6 +53,8 @@ pub use music_privacy::spotify_content_url;
 pub use spotify_playback::*;
 mod ride_activity_work;
 pub use ride_activity_work::*;
+mod ride_cockpit;
+pub use ride_cockpit::*;
 mod capture_start;
 pub use capture_start::*;
 mod diagnostic_consent;

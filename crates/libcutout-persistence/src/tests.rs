@@ -11,6 +11,9 @@ mod phone_control_preferences_tests;
 #[path = "storage/phone_drive_evidence_tests.rs"]
 mod phone_drive_evidence_tests;
 
+#[path = "storage/ride_display_tests.rs"]
+mod ride_display_tests;
+
 use crate::{
     CaptureMetadata as LiveCaptureMetadata, CaptureWriteOutcome, CaptureWriter as LiveCaptureWriter,
 };

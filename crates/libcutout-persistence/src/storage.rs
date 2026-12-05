@@ -76,6 +76,7 @@ pub(crate) use normalization::pause_legacy_archive_for_test;
 #[cfg(test)]
 pub(crate) use normalization::test_compaction_completed_for;
 mod phone_control;
+mod ride_display;
 mod ride_inactivity;
 mod ride_write;
 mod service;
@@ -3763,6 +3764,44 @@ impl RideDatabase {
         })
     }
 
+    /// Loads per-device ride display preferences, falling back to vehicle-class defaults.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid or stored values are corrupt.
+    pub fn ride_display_preferences(
+        &self,
+        device_identity: &str,
+        vehicle_kind: cutout_core::VehicleKind,
+    ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::LoadForDevice {
+                device_identity,
+                vehicle_kind,
+                reply,
+            })
+        })
+    }
+
+    /// Atomically persists per-device ride display preferences.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid or the database cannot commit.
+    pub fn save_ride_display_preferences(
+        &self,
+        device_identity: &str,
+        preferences: cutout_core::RideDisplayPreferences,
+    ) -> Result<(), StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::SaveForDevice {
+                device_identity,
+                preferences,
+                reply,
+            })
+        })
+    }
+
     /// Loads the saved phone-drive mode and limits for one stable device identity.
     ///
     /// A device with no explicit saved settings receives the disabled default. Legacy global
@@ -5835,6 +5874,7 @@ struct LiveCaptureEventWrite {
 
 enum Command {
     PhoneControl(phone_control::Command),
+    RideDisplay(ride_display::Command),
     DeviceVehicle(device_vehicle::Command),
     DeviceDrivetrain(device_drivetrain::Command),
     CaptureSubmission(capture_submission::Command),

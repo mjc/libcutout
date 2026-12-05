@@ -1,0 +1,861 @@
+//! Rust-owned ride cockpit preferences, rolling headroom trace, and live session peaks.
+
+use std::collections::VecDeque;
+
+use crate::{
+    MonotonicTimestamp, Power, Speed, TelemetrySnapshot, Temperature, VehicleKind,
+    rider_dashboard::{RiderMetricValue, pwm_headroom_permille},
+};
+
+/// Rolling time window retained by the live headroom trace in milliseconds.
+pub const HEADROOM_TRACE_WINDOW_MS: u64 = 10_000;
+
+/// Silent interval between samples that breaks the headroom trace into an explicit gap.
+pub const HEADROOM_TRACE_GAP_THRESHOLD_MS: u64 = 1_500;
+
+/// Minimum interval between stored points in the rolling headroom trace.
+pub const HEADROOM_TRACE_COALESCE_MS: u64 = 100;
+
+/// Maximum retained samples inside one rolling headroom buffer.
+pub const MAX_HEADROOM_TRACE_SAMPLES: usize = 128;
+
+/// Minimum configurable remaining-headroom alarm marker in permille (5%).
+pub const MIN_ALARM_HEADROOM_PERMILLE: u16 = 50;
+
+/// Maximum configurable remaining-headroom alarm marker in permille (50%).
+pub const MAX_ALARM_HEADROOM_PERMILLE: u16 = 500;
+
+/// Default remaining-headroom alarm marker in permille (20%, i.e. 80% PWM).
+pub const DEFAULT_ALARM_HEADROOM_PERMILLE: u16 = 200;
+
+/// Maximum number of telemetry tiles retained in one ride display configuration.
+pub const MAX_RIDE_TELEMETRY_TILES: usize = 12;
+
+/// Configurable primary Ride instrument presentation.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum RideFaceStyle {
+    /// Combined rolling headroom trace and segmented load envelope strip.
+    #[default]
+    Fused,
+    /// Rolling 10-second headroom trace with explicit dropout gaps.
+    TrailMap,
+    /// Full-width 20-segment horizontal load envelope with alarm gate.
+    EnvelopeRibbon,
+    /// Oversized speed over a broad diagonal closing headroom field.
+    RoadSign,
+    /// Visually still rectangular speed window over a solid state plate.
+    MechanicalCounter,
+}
+
+impl RideFaceStyle {
+    /// Stable storage key for SQLite persistence.
+    #[must_use]
+    pub const fn storage_key(self) -> &'static str {
+        match self {
+            Self::Fused => "fused",
+            Self::TrailMap => "trail_map",
+            Self::EnvelopeRibbon => "envelope_ribbon",
+            Self::RoadSign => "road_sign",
+            Self::MechanicalCounter => "mechanical_counter",
+        }
+    }
+
+    /// Parses a storage key back into a face style.
+    #[must_use]
+    pub fn from_storage_key(key: &str) -> Option<Self> {
+        match key {
+            "fused" => Some(Self::Fused),
+            "trail_map" => Some(Self::TrailMap),
+            "envelope_ribbon" => Some(Self::EnvelopeRibbon),
+            "road_sign" => Some(Self::RoadSign),
+            "mechanical_counter" => Some(Self::MechanicalCounter),
+            _ => None,
+        }
+    }
+}
+
+/// Configurable visual palette for the Ride cockpit (each supports Dark and Daylight).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum RidePalette {
+    /// Pine-black and warm bone in Dark; off-white and deep forest in Daylight.
+    #[default]
+    TrailPine,
+    /// Matte graphite and signal yellow in Dark; warm chalk and near-black in Daylight.
+    GraphiteSignal,
+    /// Adaptive OS high-contrast palette.
+    SystemAdaptive,
+}
+
+impl RidePalette {
+    /// Stable storage key for SQLite persistence.
+    #[must_use]
+    pub const fn storage_key(self) -> &'static str {
+        match self {
+            Self::TrailPine => "trail_pine",
+            Self::GraphiteSignal => "graphite_signal",
+            Self::SystemAdaptive => "system_adaptive",
+        }
+    }
+
+    /// Parses a storage key back into a palette.
+    #[must_use]
+    pub fn from_storage_key(key: &str) -> Option<Self> {
+        match key {
+            "trail_pine" => Some(Self::TrailPine),
+            "graphite_signal" => Some(Self::GraphiteSignal),
+            "system_adaptive" => Some(Self::SystemAdaptive),
+            _ => None,
+        }
+    }
+}
+
+/// Configurable secondary telemetry tile displayed on the Ride instrument deck.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum RideTelemetryTileKind {
+    /// Pack voltage in volts.
+    PackVoltage,
+    /// Battery/input current in amps.
+    BatteryCurrent,
+    /// Motor/phase current in amps.
+    MotorCurrent,
+    /// Electrical power in watts or kilowatts.
+    Power,
+    /// Hottest available vehicle temperature.
+    Temperature,
+    /// Controller/board temperature.
+    ControllerTemperature,
+    /// Motor temperature.
+    MotorTemperature,
+    /// Vehicle pitch angle in degrees.
+    Pitch,
+    /// Vehicle roll angle in degrees.
+    Roll,
+    /// Cumulative vehicle odometer distance.
+    Odometer,
+    /// Current trip distance.
+    TripDistance,
+    /// Phone GPS speed alongside wheel speed.
+    GpsSpeed,
+    /// BMS cell voltage spread in millivolts.
+    CellSpread,
+}
+
+impl RideTelemetryTileKind {
+    /// Stable storage token for comma-separated persistence.
+    #[must_use]
+    pub const fn storage_key(self) -> &'static str {
+        match self {
+            Self::PackVoltage => "pack_voltage",
+            Self::BatteryCurrent => "battery_current",
+            Self::MotorCurrent => "motor_current",
+            Self::Power => "power",
+            Self::Temperature => "temperature",
+            Self::ControllerTemperature => "controller_temperature",
+            Self::MotorTemperature => "motor_temperature",
+            Self::Pitch => "pitch",
+            Self::Roll => "roll",
+            Self::Odometer => "odometer",
+            Self::TripDistance => "trip_distance",
+            Self::GpsSpeed => "gps_speed",
+            Self::CellSpread => "cell_spread",
+        }
+    }
+
+    /// Parses a storage token back into a tile kind.
+    #[must_use]
+    pub fn from_storage_key(key: &str) -> Option<Self> {
+        match key {
+            "pack_voltage" => Some(Self::PackVoltage),
+            "battery_current" => Some(Self::BatteryCurrent),
+            "motor_current" => Some(Self::MotorCurrent),
+            "power" => Some(Self::Power),
+            "temperature" => Some(Self::Temperature),
+            "controller_temperature" => Some(Self::ControllerTemperature),
+            "motor_temperature" => Some(Self::MotorTemperature),
+            "pitch" => Some(Self::Pitch),
+            "roll" => Some(Self::Roll),
+            "odometer" => Some(Self::Odometer),
+            "trip_distance" => Some(Self::TripDistance),
+            "gps_speed" => Some(Self::GpsSpeed),
+            "cell_spread" => Some(Self::CellSpread),
+            _ => None,
+        }
+    }
+}
+
+/// Validated per-vehicle or default Ride cockpit display configuration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RideDisplayPreferences {
+    /// Selected primary headroom instrument face.
+    pub face_style: RideFaceStyle,
+    /// Selected Dark/Daylight visual palette.
+    pub palette: RidePalette,
+    /// Ordered, deduplicated secondary telemetry tiles.
+    pub tiles: Vec<RideTelemetryTileKind>,
+    /// Whether the live session peaks strip (ride distance, max speed, peak PWM, used %) is shown.
+    pub show_session_strip: bool,
+    /// Whether the segmented load envelope strip is shown alongside the trace in Fused mode.
+    pub show_envelope_ribbon: bool,
+    /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
+    pub alarm_headroom_permille: u16,
+}
+
+impl Default for RideDisplayPreferences {
+    fn default() -> Self {
+        Self::default_for_vehicle(VehicleKind::ElectricUnicycle)
+    }
+}
+
+impl RideDisplayPreferences {
+    /// Returns capability-appropriate defaults for one physical vehicle class.
+    #[must_use]
+    pub fn default_for_vehicle(vehicle_kind: VehicleKind) -> Self {
+        let tiles = match vehicle_kind {
+            VehicleKind::ElectricUnicycle => vec![
+                RideTelemetryTileKind::PackVoltage,
+                RideTelemetryTileKind::BatteryCurrent,
+                RideTelemetryTileKind::Power,
+                RideTelemetryTileKind::Temperature,
+                RideTelemetryTileKind::Pitch,
+                RideTelemetryTileKind::Roll,
+                RideTelemetryTileKind::Odometer,
+                RideTelemetryTileKind::TripDistance,
+                RideTelemetryTileKind::GpsSpeed,
+            ],
+            VehicleKind::Onewheel => vec![
+                RideTelemetryTileKind::PackVoltage,
+                RideTelemetryTileKind::MotorCurrent,
+                RideTelemetryTileKind::Power,
+                RideTelemetryTileKind::ControllerTemperature,
+                RideTelemetryTileKind::MotorTemperature,
+                RideTelemetryTileKind::Pitch,
+                RideTelemetryTileKind::Odometer,
+                RideTelemetryTileKind::TripDistance,
+                RideTelemetryTileKind::GpsSpeed,
+            ],
+            VehicleKind::Eskate => vec![
+                RideTelemetryTileKind::PackVoltage,
+                RideTelemetryTileKind::BatteryCurrent,
+                RideTelemetryTileKind::MotorCurrent,
+                RideTelemetryTileKind::ControllerTemperature,
+                RideTelemetryTileKind::MotorTemperature,
+                RideTelemetryTileKind::TripDistance,
+                RideTelemetryTileKind::Odometer,
+            ],
+            VehicleKind::Scooter
+            | VehicleKind::Ebike
+            | VehicleKind::Emoto
+            | VehicleKind::Unknown => {
+                vec![
+                    RideTelemetryTileKind::PackVoltage,
+                    RideTelemetryTileKind::BatteryCurrent,
+                    RideTelemetryTileKind::Power,
+                    RideTelemetryTileKind::Temperature,
+                    RideTelemetryTileKind::TripDistance,
+                    RideTelemetryTileKind::Odometer,
+                    RideTelemetryTileKind::GpsSpeed,
+                ]
+            }
+        };
+
+        Self {
+            face_style: RideFaceStyle::Fused,
+            palette: RidePalette::TrailPine,
+            tiles,
+            show_session_strip: true,
+            show_envelope_ribbon: true,
+            alarm_headroom_permille: DEFAULT_ALARM_HEADROOM_PERMILLE,
+        }
+    }
+
+    /// Deduplicates tiles, enforces the tile cap, and clamps the alarm headroom gate.
+    #[must_use]
+    pub fn normalized(self) -> Self {
+        let mut tiles = Vec::with_capacity(self.tiles.len().min(MAX_RIDE_TELEMETRY_TILES));
+        for tile in self.tiles {
+            if tiles.len() >= MAX_RIDE_TELEMETRY_TILES {
+                break;
+            }
+            if !tiles.contains(&tile) {
+                tiles.push(tile);
+            }
+        }
+        Self {
+            face_style: self.face_style,
+            palette: self.palette,
+            tiles,
+            show_session_strip: self.show_session_strip,
+            show_envelope_ribbon: self.show_envelope_ribbon,
+            alarm_headroom_permille: self
+                .alarm_headroom_permille
+                .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE),
+        }
+    }
+
+    /// Encodes the ordered tile list into a compact comma-separated string.
+    #[must_use]
+    pub fn encode_tiles_csv(&self) -> String {
+        self.tiles
+            .iter()
+            .map(|tile| tile.storage_key())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Decodes a comma-separated tile list, rejecting unknown tokens.
+    #[must_use]
+    pub fn decode_tiles_csv(csv: &str) -> Option<Vec<RideTelemetryTileKind>> {
+        if csv.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut tiles = Vec::new();
+        for token in csv.split(',') {
+            let tile = RideTelemetryTileKind::from_storage_key(token)?;
+            if tiles.len() < MAX_RIDE_TELEMETRY_TILES && !tiles.contains(&tile) {
+                tiles.push(tile);
+            }
+        }
+        Some(tiles)
+    }
+}
+
+/// Direction of remaining headroom over the recent rolling trace.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HeadroomTrend {
+    /// No fresh headroom trace is available.
+    #[default]
+    Unavailable,
+    /// Headroom is at or below the configured alarm threshold.
+    NearLimit,
+    /// Headroom has dropped meaningfully over the recent window.
+    Dipping,
+    /// Headroom has climbed meaningfully over the recent window.
+    Recovering,
+    /// Headroom is holding steady above the alarm threshold.
+    Steady,
+}
+
+/// One projected point inside the rolling headroom trace window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeadroomTracePoint {
+    /// Milliseconds from the start of the window (`0..=HEADROOM_TRACE_WINDOW_MS`).
+    pub offset_ms: u32,
+    /// Remaining headroom in permille (`0..=1_000`).
+    pub headroom_permille: u16,
+    /// False when preceded by a dropout gap longer than [`HEADROOM_TRACE_GAP_THRESHOLD_MS`].
+    pub connected_to_previous: bool,
+}
+
+/// Projected 10-second rolling headroom trace ready for native rendering.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HeadroomTraceProjection {
+    /// Total time window covered by `offset_ms`.
+    pub window_ms: u32,
+    /// Ordered trace points within `[now - window_ms, now]`.
+    pub points: Vec<HeadroomTracePoint>,
+    /// Latest fresh headroom permille when available and not stale.
+    pub latest_headroom_permille: Option<u16>,
+    /// Duration in milliseconds since the last sample when it exceeds the gap threshold.
+    pub trailing_gap_ms: Option<u32>,
+    /// True when the latest sample is older than the caller's freshness threshold.
+    pub is_stale: bool,
+    /// Summary trend derived from recent samples and the alarm gate.
+    pub trend: HeadroomTrend,
+    /// Configured remaining-headroom alarm threshold in permille.
+    pub alarm_threshold_permille: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct StoredHeadroomSample {
+    at_ms: u64,
+    headroom_permille: u16,
+}
+
+/// Bounded rolling buffer for live remaining-headroom samples.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HeadroomTraceBuffer {
+    samples: VecDeque<StoredHeadroomSample>,
+}
+
+impl HeadroomTraceBuffer {
+    /// Creates an empty headroom trace buffer.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            samples: VecDeque::new(),
+        }
+    }
+
+    /// Clears all retained samples (e.g. on disconnect or new session).
+    pub fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    /// Records one monotonic remaining-headroom sample in permille (`0..=1_000`).
+    ///
+    /// Out-of-order timestamps older than the latest retained sample are ignored so stale
+    /// callbacks cannot corrupt the trace.
+    pub fn record(&mut self, at: MonotonicTimestamp, headroom_permille: u16) {
+        let at_ms = at.as_milliseconds();
+        let clamped = headroom_permille.min(1_000);
+        if let Some(last) = self.samples.back_mut() {
+            if at_ms < last.at_ms {
+                return;
+            }
+            if at_ms.saturating_sub(last.at_ms) < HEADROOM_TRACE_COALESCE_MS {
+                // Keep the lowest headroom observed within the coalescing slice so brief spikes
+                // toward cutout remain visible on the trace.
+                last.at_ms = at_ms;
+                last.headroom_permille = last.headroom_permille.min(clamped);
+                return;
+            }
+        }
+        self.samples.push_back(StoredHeadroomSample {
+            at_ms,
+            headroom_permille: clamped,
+        });
+        self.trim_for(at_ms);
+    }
+
+    /// Extracts remaining headroom from a telemetry snapshot and records it when available.
+    pub fn observe_snapshot(
+        &mut self,
+        snapshot: &TelemetrySnapshot,
+        fallback_at: MonotonicTimestamp,
+    ) {
+        let RiderMetricValue::Available(headroom) = pwm_headroom_permille(snapshot.pwm) else {
+            return;
+        };
+        let at = snapshot.at_ms.unwrap_or(fallback_at);
+        self.record(at, headroom);
+    }
+
+    /// Projects the rolling window ending at `now`, surfacing explicit dropout gaps and staleness.
+    #[must_use]
+    pub fn project(
+        &self,
+        now: MonotonicTimestamp,
+        stale_after_ms: u64,
+        alarm_threshold_permille: u16,
+    ) -> HeadroomTraceProjection {
+        let now_ms = now.as_milliseconds();
+        let window_start = now_ms.saturating_sub(HEADROOM_TRACE_WINDOW_MS);
+        let alarm_threshold = alarm_threshold_permille
+            .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE);
+        let window_ms = u32::try_from(HEADROOM_TRACE_WINDOW_MS).unwrap_or(u32::MAX);
+
+        let mut points = Vec::new();
+        let mut previous_at_ms: Option<u64> = None;
+        for sample in &self.samples {
+            if sample.at_ms < window_start || sample.at_ms > now_ms {
+                continue;
+            }
+            let offset = sample.at_ms.saturating_sub(window_start);
+            let offset_ms = u32::try_from(offset).unwrap_or(window_ms);
+            let connected = previous_at_ms.is_some_and(|prev| {
+                sample.at_ms.saturating_sub(prev) <= HEADROOM_TRACE_GAP_THRESHOLD_MS
+            });
+            points.push(HeadroomTracePoint {
+                offset_ms,
+                headroom_permille: sample.headroom_permille,
+                connected_to_previous: connected,
+            });
+            previous_at_ms = Some(sample.at_ms);
+        }
+
+        let latest_sample = self.samples.back().copied();
+        let age_ms = latest_sample.map(|sample| now_ms.saturating_sub(sample.at_ms));
+        let is_stale = age_ms.is_some_and(|age| age > stale_after_ms);
+        let trailing_gap_ms = age_ms.and_then(|age| {
+            if age > HEADROOM_TRACE_GAP_THRESHOLD_MS {
+                Some(u32::try_from(age.min(HEADROOM_TRACE_WINDOW_MS)).unwrap_or(window_ms))
+            } else {
+                None
+            }
+        });
+        let latest_headroom_permille = if is_stale {
+            None
+        } else {
+            latest_sample.map(|sample| sample.headroom_permille)
+        };
+        let trend = compute_trend(&points, latest_headroom_permille, alarm_threshold);
+
+        HeadroomTraceProjection {
+            window_ms,
+            points,
+            latest_headroom_permille,
+            trailing_gap_ms,
+            is_stale,
+            trend,
+            alarm_threshold_permille: alarm_threshold,
+        }
+    }
+
+    fn trim_for(&mut self, now_ms: u64) {
+        let cutoff = now_ms.saturating_sub(HEADROOM_TRACE_WINDOW_MS);
+        while let Some(front) = self.samples.front() {
+            if front.at_ms < cutoff || self.samples.len() > MAX_HEADROOM_TRACE_SAMPLES {
+                let _ = self.samples.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+fn compute_trend(
+    points: &[HeadroomTracePoint],
+    latest_headroom_permille: Option<u16>,
+    alarm_threshold_permille: u16,
+) -> HeadroomTrend {
+    let Some(latest) = latest_headroom_permille else {
+        return HeadroomTrend::Unavailable;
+    };
+    if latest <= alarm_threshold_permille {
+        return HeadroomTrend::NearLimit;
+    }
+    let Some(last_point) = points.last() else {
+        return HeadroomTrend::Steady;
+    };
+    // Compare against the oldest point in the latest connected segment (up to 3s back).
+    let lookback_start = last_point.offset_ms.saturating_sub(3_000);
+    let mut reference = last_point.headroom_permille;
+    for point in points.iter().rev() {
+        if point.offset_ms < lookback_start {
+            break;
+        }
+        reference = point.headroom_permille;
+        if !point.connected_to_previous {
+            break;
+        }
+    }
+    let delta = i32::from(latest) - i32::from(reference);
+    if delta <= -60 {
+        HeadroomTrend::Dipping
+    } else if delta >= 60 {
+        HeadroomTrend::Recovering
+    } else {
+        HeadroomTrend::Steady
+    }
+}
+
+/// Live peaks and energy usage accumulated over the current connected ride session.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RideSessionPeaks {
+    /// Highest observed speed magnitude during this session.
+    pub max_speed: Option<Speed>,
+    /// Lowest observed remaining headroom permille (`0..=1_000`).
+    pub min_headroom_permille: Option<u16>,
+    /// Highest observed PWM/duty usage permille (`0..=1_000`).
+    pub peak_pwm_permille: Option<u16>,
+    /// First observed battery percentage during this session.
+    pub start_battery_percent: Option<u8>,
+    /// Latest observed battery percentage during this session.
+    pub latest_battery_percent: Option<u8>,
+    /// Highest observed electrical power magnitude.
+    pub max_power: Option<Power>,
+    /// Highest observed vehicle temperature.
+    pub max_temperature: Option<Temperature>,
+}
+
+impl RideSessionPeaks {
+    /// Saturated battery percentage depleted since the first reading in this session.
+    #[must_use]
+    pub fn battery_used_percent(&self) -> Option<u8> {
+        let start = self.start_battery_percent?;
+        let latest = self.latest_battery_percent?;
+        Some(start.saturating_sub(latest))
+    }
+}
+
+/// Stateful tracker that updates [`RideSessionPeaks`] from live telemetry snapshots.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RideSessionPeaksTracker {
+    peaks: RideSessionPeaks,
+}
+
+impl RideSessionPeaksTracker {
+    /// Creates an empty session peaks tracker.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            peaks: RideSessionPeaks {
+                max_speed: None,
+                min_headroom_permille: None,
+                peak_pwm_permille: None,
+                start_battery_percent: None,
+                latest_battery_percent: None,
+                max_power: None,
+                max_temperature: None,
+            },
+        }
+    }
+
+    /// Clears all session peaks (e.g. on disconnect or new session).
+    pub fn reset(&mut self) {
+        self.peaks = RideSessionPeaks::default();
+    }
+
+    /// Returns the accumulated session peaks.
+    #[must_use]
+    pub const fn snapshot(&self) -> RideSessionPeaks {
+        self.peaks
+    }
+
+    /// Updates session peaks from one truthful telemetry snapshot.
+    pub fn observe(&mut self, snapshot: &TelemetrySnapshot) {
+        if let Some(speed) = snapshot.speed {
+            let abs_mm_s = speed.value.as_millimetres_per_second().saturating_abs();
+            let candidate = Speed::from_millimetres_per_second(abs_mm_s);
+            let replace = self.peaks.max_speed.is_none_or(|current| {
+                abs_mm_s > current.as_millimetres_per_second().saturating_abs()
+            });
+            if replace {
+                self.peaks.max_speed = Some(candidate);
+            }
+        }
+
+        if let RiderMetricValue::Available(headroom) = pwm_headroom_permille(snapshot.pwm) {
+            let used = 1_000_u16.saturating_sub(headroom);
+            self.peaks.min_headroom_permille = Some(
+                self.peaks
+                    .min_headroom_permille
+                    .map_or(headroom, |current| current.min(headroom)),
+            );
+            self.peaks.peak_pwm_permille = Some(
+                self.peaks
+                    .peak_pwm_permille
+                    .map_or(used, |current| current.max(used)),
+            );
+        }
+
+        let battery = snapshot
+            .battery_level_reported
+            .or(snapshot.battery_level_estimated)
+            .map(|reading| reading.value.as_percent());
+        if let Some(percent) = battery {
+            if self.peaks.start_battery_percent.is_none() {
+                self.peaks.start_battery_percent = Some(percent);
+            }
+            self.peaks.latest_battery_percent = Some(percent);
+        }
+
+        let computed_power =
+            snapshot
+                .voltage
+                .zip(snapshot.battery_current)
+                .and_then(|(voltage, current)| {
+                    Power::from_pack_voltage_current(voltage.value, current.value)
+                });
+        let power = computed_power.or_else(|| snapshot.power.map(|reading| reading.value));
+        if let Some(power) = power {
+            let abs_mw = power.as_milliwatts().unsigned_abs();
+            let replace = self
+                .peaks
+                .max_power
+                .is_none_or(|current| abs_mw > current.as_milliwatts().unsigned_abs());
+            if replace {
+                self.peaks.max_power = Some(power);
+            }
+        }
+
+        let hottest = [
+            snapshot.controller_temperature,
+            snapshot.motor_temperature,
+            snapshot.battery_temperature,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|reading| reading.value)
+        .max_by_key(|temperature| temperature.as_millicelsius());
+        if let Some(temp) = hottest {
+            let replace = self
+                .peaks
+                .max_temperature
+                .is_none_or(|current| temp.as_millicelsius() > current.as_millicelsius());
+            if replace {
+                self.peaks.max_temperature = Some(temp);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BatteryCurrent, BatteryLevel, DutyCycle, Measured, Voltage};
+
+    fn measured<T>(value: T) -> Measured<T> {
+        Measured::reported(value)
+    }
+
+    #[test]
+    fn vehicle_defaults_match_physical_class_capabilities() {
+        let euc = RideDisplayPreferences::default_for_vehicle(VehicleKind::ElectricUnicycle);
+        assert_eq!(euc.face_style, RideFaceStyle::Fused);
+        assert_eq!(euc.palette, RidePalette::TrailPine);
+        assert!(euc.tiles.contains(&RideTelemetryTileKind::Pitch));
+        assert!(euc.tiles.contains(&RideTelemetryTileKind::Roll));
+        assert!(euc.tiles.contains(&RideTelemetryTileKind::GpsSpeed));
+
+        let onewheel = RideDisplayPreferences::default_for_vehicle(VehicleKind::Onewheel);
+        assert!(
+            onewheel
+                .tiles
+                .contains(&RideTelemetryTileKind::MotorCurrent)
+        );
+        assert!(
+            onewheel
+                .tiles
+                .contains(&RideTelemetryTileKind::ControllerTemperature)
+        );
+        assert!(
+            onewheel
+                .tiles
+                .contains(&RideTelemetryTileKind::MotorTemperature)
+        );
+
+        let eskate = RideDisplayPreferences::default_for_vehicle(VehicleKind::Eskate);
+        assert!(!eskate.tiles.contains(&RideTelemetryTileKind::Pitch));
+        assert!(
+            eskate
+                .tiles
+                .contains(&RideTelemetryTileKind::BatteryCurrent)
+        );
+    }
+
+    #[test]
+    fn preferences_normalize_deduplicates_tiles_and_clamps_alarm_gate() {
+        let prefs = RideDisplayPreferences {
+            face_style: RideFaceStyle::TrailMap,
+            palette: RidePalette::GraphiteSignal,
+            tiles: vec![
+                RideTelemetryTileKind::PackVoltage,
+                RideTelemetryTileKind::Power,
+                RideTelemetryTileKind::PackVoltage,
+            ],
+            show_session_strip: false,
+            show_envelope_ribbon: true,
+            alarm_headroom_permille: 950,
+        }
+        .normalized();
+
+        assert_eq!(
+            prefs.tiles,
+            vec![
+                RideTelemetryTileKind::PackVoltage,
+                RideTelemetryTileKind::Power
+            ]
+        );
+        assert_eq!(prefs.alarm_headroom_permille, MAX_ALARM_HEADROOM_PERMILLE);
+
+        let csv = prefs.encode_tiles_csv();
+        assert_eq!(
+            RideDisplayPreferences::decode_tiles_csv(&csv),
+            Some(prefs.tiles)
+        );
+        assert_eq!(
+            RideDisplayPreferences::decode_tiles_csv("unknown_tile"),
+            None
+        );
+    }
+
+    #[test]
+    fn headroom_trace_records_explicit_dropout_gaps_and_staleness() {
+        let mut trace = HeadroomTraceBuffer::new();
+        trace.record(MonotonicTimestamp::from_milliseconds(1_000), 700);
+        trace.record(MonotonicTimestamp::from_milliseconds(1_500), 650);
+        // 2.5s silent gap -> next sample must not connect across the dropout.
+        trace.record(MonotonicTimestamp::from_milliseconds(4_000), 420);
+        trace.record(MonotonicTimestamp::from_milliseconds(4_500), 390);
+        // Backwards timestamp must be ignored.
+        trace.record(MonotonicTimestamp::from_milliseconds(3_000), 999);
+
+        let live = trace.project(MonotonicTimestamp::from_milliseconds(4_700), 3_000, 200);
+        assert!(!live.is_stale);
+        assert_eq!(live.trailing_gap_ms, None);
+        assert_eq!(live.latest_headroom_permille, Some(390));
+        assert_eq!(live.points.len(), 4);
+        assert!(!live.points[0].connected_to_previous);
+        assert!(live.points[1].connected_to_previous);
+        assert!(!live.points[2].connected_to_previous);
+        assert!(live.points[3].connected_to_previous);
+        assert_eq!(live.trend, HeadroomTrend::Steady);
+
+        // Advance clock past staleness threshold -> clears live headroom and surfaces trailing gap.
+        let stale = trace.project(MonotonicTimestamp::from_milliseconds(8_500), 3_000, 200);
+        assert!(stale.is_stale);
+        assert_eq!(stale.latest_headroom_permille, None);
+        assert_eq!(stale.trailing_gap_ms, Some(4_000));
+        assert_eq!(stale.trend, HeadroomTrend::Unavailable);
+    }
+
+    #[test]
+    fn headroom_trace_detects_dipping_recovering_and_near_limit_trends() {
+        let mut trace = HeadroomTraceBuffer::new();
+        trace.record(MonotonicTimestamp::from_milliseconds(1_000), 600);
+        trace.record(MonotonicTimestamp::from_milliseconds(2_000), 480);
+        let dipping = trace.project(MonotonicTimestamp::from_milliseconds(2_100), 3_000, 200);
+        assert_eq!(dipping.trend, HeadroomTrend::Dipping);
+
+        trace.record(MonotonicTimestamp::from_milliseconds(2_600), 150);
+        let near = trace.project(MonotonicTimestamp::from_milliseconds(2_700), 3_000, 200);
+        assert_eq!(near.trend, HeadroomTrend::NearLimit);
+
+        // Start a fresh segment after a gap so recovery measures within the new segment.
+        trace.record(MonotonicTimestamp::from_milliseconds(5_000), 400);
+        trace.record(MonotonicTimestamp::from_milliseconds(6_000), 540);
+        let recovering = trace.project(MonotonicTimestamp::from_milliseconds(6_100), 3_000, 200);
+        assert_eq!(recovering.trend, HeadroomTrend::Recovering);
+    }
+
+    #[test]
+    fn headroom_trace_coalescing_preserves_lowest_headroom_dip() {
+        let mut trace = HeadroomTraceBuffer::new();
+        trace.record(MonotonicTimestamp::from_milliseconds(1_000), 500);
+        trace.record(MonotonicTimestamp::from_milliseconds(1_030), 220);
+        trace.record(MonotonicTimestamp::from_milliseconds(1_060), 480);
+
+        let proj = trace.project(MonotonicTimestamp::from_milliseconds(1_080), 3_000, 200);
+        assert_eq!(proj.points.len(), 1);
+        assert_eq!(proj.points[0].headroom_permille, 220);
+    }
+
+    #[test]
+    fn session_peaks_tracker_accumulates_peaks_and_battery_used() {
+        let mut tracker = RideSessionPeaksTracker::new();
+        tracker.observe(&TelemetrySnapshot {
+            speed: Some(measured(Speed::from_millimetres_per_second(8_000))),
+            pwm: Some(measured(DutyCycle::from_permille(420))),
+            battery_level_reported: Some(measured(BatteryLevel::from_percent(92))),
+            voltage: Some(measured(Voltage::from_millivolts(116_000))),
+            battery_current: Some(measured(BatteryCurrent::current_out(15_000))),
+            controller_temperature: Some(measured(Temperature::from_millicelsius(38_000))),
+            ..TelemetrySnapshot::default()
+        });
+        tracker.observe(&TelemetrySnapshot {
+            speed: Some(measured(Speed::from_millimetres_per_second(-14_500))),
+            pwm: Some(measured(DutyCycle::from_permille(710))),
+            battery_level_reported: Some(measured(BatteryLevel::from_percent(78))),
+            controller_temperature: Some(measured(Temperature::from_millicelsius(46_000))),
+            ..TelemetrySnapshot::default()
+        });
+
+        let peaks = tracker.snapshot();
+        assert_eq!(
+            peaks.max_speed,
+            Some(Speed::from_millimetres_per_second(14_500))
+        );
+        assert_eq!(peaks.min_headroom_permille, Some(290));
+        assert_eq!(peaks.peak_pwm_permille, Some(710));
+        assert_eq!(peaks.battery_used_percent(), Some(14));
+        assert_eq!(
+            peaks.max_temperature,
+            Some(Temperature::from_millicelsius(46_000))
+        );
+        assert!(peaks.max_power.is_some());
+
+        tracker.reset();
+        assert_eq!(tracker.snapshot(), RideSessionPeaks::default());
+    }
+}
