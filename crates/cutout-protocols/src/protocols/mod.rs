@@ -12,6 +12,7 @@
 //!   emitting typed `SessionOutput`s.
 
 pub mod bms;
+pub mod bridges;
 pub mod inmotion_v1;
 pub mod inmotion_v2;
 pub mod kingsong;
@@ -20,6 +21,7 @@ pub mod ninebot_es;
 pub mod ninebot_one;
 pub mod ninebot_z;
 pub mod onewheel_fm;
+pub mod tuya_ble;
 pub mod vesc_float;
 pub mod xbot;
 pub mod xiaomi_m365;
