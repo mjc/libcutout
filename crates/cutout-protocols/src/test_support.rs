@@ -6,11 +6,124 @@
 //! these helpers.
 
 use cutout_core::{
-    DeviceEvent, GattChannel, HostSession, MonotonicTimestamp, ProtocolFamily, ProtocolSession,
-    SessionInput, SessionOutput, TelemetryDelta,
+    ControlRefusalReason, DeviceCommand, DeviceEvent, GattChannel, HostSession, LightState,
+    MonotonicTimestamp, ProtocolFamily, ProtocolSession, SessionInput, SessionOutput,
+    TelemetryDelta,
 };
 
+use crate::protocols::{GenericReadOnlySession, ReadOnlyProtocolCodec};
 use crate::{NotificationBufferState, ReadOnlyNotificationDecoder};
+
+/// Runs a `ReadOnlyProtocolCodec` over a sequence of notification chunks and returns
+/// all emitted `DeviceEvent`s with timestamps normalized to 0.
+#[allow(dead_code)]
+pub(crate) fn collect_codec_events<C: ReadOnlyProtocolCodec>(
+    codec: &mut C,
+    channel: GattChannel,
+    service: Option<GattChannel>,
+    chunks: &[&[u8]],
+) -> Vec<DeviceEvent> {
+    let mut events = Vec::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let mut out = Vec::new();
+        let ts = MonotonicTimestamp::new(100 + u64::try_from(index).unwrap_or(0));
+        codec.ingest_notification(channel, service, chunk, ts, &mut out);
+        for item in out {
+            if let SessionOutput::Event(event) = item {
+                events.push(event);
+            }
+        }
+    }
+    strip_timestamps(events)
+}
+
+/// Runs the full standard behavioral matrix on any streaming `ReadOnlyProtocolCodec`:
+/// 1-byte chunking, 20-byte MTU chunking, 3x coalesced burst, garbage+corrupt recovery,
+/// `reset()` partial-buffer discard, and refusal of write/control commands.
+#[allow(dead_code)]
+pub(crate) fn assert_streaming_codec_matrix<C: ReadOnlyProtocolCodec + Default>(
+    channel: GattChannel,
+    service: Option<GattChannel>,
+    valid_frame: &[u8],
+    corrupt_frame: &[u8],
+) -> Vec<DeviceEvent> {
+    let whole = collect_codec_events(&mut C::default(), channel, service, &[valid_frame]);
+    assert_ne!(
+        whole.len(),
+        0,
+        "valid golden frame must emit at least one semantic event"
+    );
+
+    let single_bytes: Vec<&[u8]> = valid_frame.chunks(1).collect();
+    let by_byte = collect_codec_events(&mut C::default(), channel, service, &single_bytes);
+    assert_eq!(
+        by_byte, whole,
+        "1-byte fragmentation must match whole frame"
+    );
+
+    let mtu_chunks: Vec<&[u8]> = valid_frame.chunks(20).collect();
+    let by_mtu = collect_codec_events(&mut C::default(), channel, service, &mtu_chunks);
+    assert_eq!(
+        by_mtu, whole,
+        "20-byte BLE MTU fragmentation must match whole frame"
+    );
+
+    let mut burst = Vec::with_capacity(valid_frame.len() * 3);
+    burst.extend_from_slice(valid_frame);
+    burst.extend_from_slice(valid_frame);
+    burst.extend_from_slice(valid_frame);
+    let burst_events = collect_codec_events(&mut C::default(), channel, service, &[&burst]);
+    assert_eq!(
+        burst_events.len(),
+        whole.len() * 3,
+        "3x coalesced burst must decode all 3 frames"
+    );
+
+    let mut noisy = Vec::new();
+    noisy.extend_from_slice(&[0xff, 0x00, 0x13, 0x37, 0x99]);
+    noisy.extend_from_slice(corrupt_frame);
+    noisy.extend_from_slice(valid_frame);
+    let recovered: Vec<_> = collect_codec_events(&mut C::default(), channel, service, &[&noisy])
+        .into_iter()
+        .filter(|e| {
+            !matches!(
+                e,
+                DeviceEvent::Diagnostics(_) | DeviceEvent::DiagnosticError(_)
+            )
+        })
+        .collect();
+    assert_eq!(
+        recovered, whole,
+        "decoder must recover from leading garbage + corrupt frame and decode following valid frame"
+    );
+
+    let mut reset_codec = C::default();
+    let half = valid_frame.len() / 2;
+    let _ = collect_codec_events(&mut reset_codec, channel, service, &[&valid_frame[..half]]);
+    reset_codec.reset();
+    let after_reset = collect_codec_events(&mut reset_codec, channel, service, &[valid_frame]);
+    assert_eq!(
+        after_reset, whole,
+        "valid frame after reset() must decode cleanly"
+    );
+
+    let mut session = GenericReadOnlySession::<C>::default();
+    let mut cmd_out = Vec::new();
+    session.handle(
+        SessionInput::Command(DeviceCommand::SetLights(LightState::On)),
+        &mut cmd_out,
+    );
+    assert!(
+        cmd_out.iter().any(|out| matches!(
+            out,
+            SessionOutput::Event(DeviceEvent::ControlRefusal(refusal))
+                if refusal.reason == ControlRefusalReason::UnsupportedCommand
+        )),
+        "read-only protocol session must refuse write/control commands"
+    );
+
+    whole
+}
 
 /// Collects only `DeviceEvent` outputs produced while feeding a sequence of notification chunks.
 pub(crate) fn collect_events<D: ReadOnlyNotificationDecoder>(
