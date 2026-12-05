@@ -16,6 +16,9 @@
 mod gatt;
 pub use gatt::*;
 mod backfire;
+pub mod protocols;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub use backfire::{
     BACKFIRE_SERVICE_CHANNEL, BACKFIRE_TELEMETRY_CHANNEL, BACKFIRE_WRITE_CHANNEL,
     capture_subscription_permitted, discovery_read_permitted, discovery_subscription_channels,
