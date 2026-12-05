@@ -1,10 +1,26 @@
-//! Ride history period rollups and gap-preserving ride detail timeline projections.
+//! Ride history period rollups, weekly series, personal records, route thumbnails,
+//! and gap-preserving ride detail timeline and aggregate projections.
+
+use crate::VehicleKind;
 
 /// Silent gap threshold in milliseconds that breaks continuity on the ride detail timeline.
 pub const RIDE_DETAIL_GAP_THRESHOLD_MS: u64 = 5_000;
 
 const SEVEN_DAYS_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 const THIRTY_DAYS_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+const FIFTY_SIX_DAYS_MS: u64 = 8 * SEVEN_DAYS_MS;
+const WEEKLY_BUCKET_COUNT: usize = 8;
+const ELEVATION_STEP_DEADBAND_MM: i128 = 1_500;
+const PEAK_PWM_BAND_DELTA_PERMILLE: u16 = 50;
+const THUMBNAIL_MIN_POINTS: u32 = 2;
+const THUMBNAIL_MAX_POINTS: u32 = 64;
+const THUMBNAIL_MIN_PERMILLE: f64 = 60.0;
+const THUMBNAIL_MAX_PERMILLE: f64 = 940.0;
+const THUMBNAIL_CENTER_PERMILLE: f64 = 500.0;
+const THUMBNAIL_SPAN_PERMILLE: f64 = THUMBNAIL_MAX_PERMILLE - THUMBNAIL_MIN_PERMILLE;
+const INTENSITY_RELATIVE_MIN_PEAK_MM_S: i32 = 9_000;
+const INTENSITY_FALLBACK_CRUISE_MAX_MM_S: u64 = 5_500;
+const INTENSITY_FALLBACK_FAST_MAX_MM_S: u64 = 10_000;
 
 /// Time window used to aggregate ride history metrics.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -511,6 +527,693 @@ pub fn project_ride_detail_cursor(
     }
 }
 
+/// Aggregated ride metrics for one 7-day bucket in an 8-week series.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RideHistoryWeeklyBucket {
+    /// Bucket index (`0` = oldest 7-day window, `7` = current trailing 7-day window).
+    pub week_index: u8,
+    /// Inclusive window start timestamp in Unix epoch milliseconds.
+    pub week_start_ms: u64,
+    /// Window end timestamp in Unix epoch milliseconds (inclusive on bucket `7`).
+    pub week_end_ms: u64,
+    /// Number of rides started inside this bucket.
+    pub ride_count: u32,
+    /// Total recorded distance across rides in this bucket in millimetres.
+    pub total_distance_mm: u64,
+    /// Total recorded active duration across rides in this bucket in milliseconds.
+    pub total_duration_ms: u64,
+}
+
+/// Computes an 8-week trailing ride series spanning `[now - 56d, now]`.
+///
+/// Always returns 8 buckets ordered oldest (`0`) to current (`7`). Bucket `i` covers
+/// `[window_start + i*7d, window_start + (i+1)*7d)` except bucket `7`, which includes
+/// `now_wall_clock_ms`. Rides outside the 56-day window or after `now_wall_clock_ms` are excluded.
+#[must_use]
+pub fn compute_weekly_ride_series(
+    now_wall_clock_ms: u64,
+    items: &[RideHistoryRollupItem],
+) -> Vec<RideHistoryWeeklyBucket> {
+    let window_start = now_wall_clock_ms.saturating_sub(FIFTY_SIX_DAYS_MS);
+    let mut buckets = Vec::with_capacity(WEEKLY_BUCKET_COUNT);
+    for idx in 0..WEEKLY_BUCKET_COUNT {
+        let week_index = u8::try_from(idx).unwrap_or(7);
+        let offset_start = u64::from(week_index).saturating_mul(SEVEN_DAYS_MS);
+        let offset_end = u64::from(week_index.saturating_add(1)).saturating_mul(SEVEN_DAYS_MS);
+        let week_start_ms = window_start
+            .saturating_add(offset_start)
+            .min(now_wall_clock_ms);
+        let week_end_ms = if week_index == 7 {
+            now_wall_clock_ms
+        } else {
+            window_start
+                .saturating_add(offset_end)
+                .min(now_wall_clock_ms)
+        };
+        buckets.push(RideHistoryWeeklyBucket {
+            week_index,
+            week_start_ms,
+            week_end_ms,
+            ride_count: 0,
+            total_distance_mm: 0,
+            total_duration_ms: 0,
+        });
+    }
+
+    for item in items {
+        if item.started_at_ms < window_start || item.started_at_ms > now_wall_clock_ms {
+            continue;
+        }
+        let elapsed_in_window = item.started_at_ms - window_start;
+        let bucket_idx = usize::try_from((elapsed_in_window / SEVEN_DAYS_MS).min(7)).unwrap_or(7);
+        if let Some(bucket) = buckets.get_mut(bucket_idx) {
+            bucket.ride_count = bucket.ride_count.saturating_add(1);
+            bucket.total_distance_mm = bucket.total_distance_mm.saturating_add(item.distance_mm);
+            bucket.total_duration_ms = bucket.total_duration_ms.saturating_add(item.duration_ms);
+        }
+    }
+
+    buckets
+}
+
+/// Candidate ride summary evaluated by [`compute_ride_personal_records`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RideHistoryRecordCandidate {
+    /// Stable ride identifier.
+    pub ride_id: String,
+    /// Physical vehicle category for this ride, if known.
+    pub vehicle_kind: Option<VehicleKind>,
+    /// Recorded ride distance in millimetres.
+    pub distance_mm: u64,
+    /// Peak speed observed during the ride in millimetres per second, if known.
+    pub max_speed_mm_per_s: Option<i32>,
+    /// Total elevation gain observed during the ride in millimetres, if known.
+    pub elevation_gain_mm: Option<u64>,
+}
+
+/// Truthful personal records across matching candidate rides.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RideHistoryPersonalRecords {
+    /// Identifier of the longest ride (`distance_mm > 0`), if any.
+    pub longest_ride_id: Option<String>,
+    /// Distance of the longest ride in millimetres, if any.
+    pub longest_ride_mm: Option<u64>,
+    /// Identifier of the fastest ride (`abs(max_speed) > 0`), if any.
+    pub fastest_ride_id: Option<String>,
+    /// Peak speed magnitude of the fastest ride in millimetres per second, if any.
+    pub fastest_speed_mm_per_s: Option<i32>,
+    /// Identifier of the ride with the most elevation gain (`elevation_gain_mm > 0`), if any.
+    pub most_climb_ride_id: Option<String>,
+    /// Elevation gain of the top climbing ride in millimetres, if any.
+    pub most_climb_mm: Option<u64>,
+}
+
+/// Computes personal records across `candidates`, optionally filtered by `vehicle_kind_filter`.
+///
+/// Omits records whose metric is missing or zero, and uses deterministic first-wins tie-breaking.
+#[must_use]
+pub fn compute_ride_personal_records(
+    candidates: &[RideHistoryRecordCandidate],
+    vehicle_kind_filter: Option<VehicleKind>,
+) -> RideHistoryPersonalRecords {
+    let mut records = RideHistoryPersonalRecords::default();
+
+    for candidate in candidates {
+        if let Some(filter) = vehicle_kind_filter
+            && candidate.vehicle_kind != Some(filter)
+        {
+            continue;
+        }
+
+        if candidate.distance_mm > 0
+            && records
+                .longest_ride_mm
+                .is_none_or(|best| candidate.distance_mm > best)
+        {
+            records.longest_ride_mm = Some(candidate.distance_mm);
+            records.longest_ride_id = Some(candidate.ride_id.clone());
+        }
+
+        if let Some(speed) = candidate.max_speed_mm_per_s {
+            let abs_speed = speed.saturating_abs();
+            if abs_speed > 0
+                && records
+                    .fastest_speed_mm_per_s
+                    .is_none_or(|best| abs_speed > best)
+            {
+                records.fastest_speed_mm_per_s = Some(abs_speed);
+                records.fastest_ride_id = Some(candidate.ride_id.clone());
+            }
+        }
+
+        if let Some(climb) = candidate.elevation_gain_mm
+            && climb > 0
+            && records.most_climb_mm.is_none_or(|best| climb > best)
+        {
+            records.most_climb_mm = Some(climb);
+            records.most_climb_ride_id = Some(candidate.ride_id.clone());
+        }
+    }
+
+    records
+}
+
+/// Relative or thresholded speed intensity band for route coloring and breakdown shares.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum RideSpeedIntensityTier {
+    /// Speed reading is absent.
+    #[default]
+    Unknown,
+    /// Low-intensity cruising speed.
+    Cruise,
+    /// Moderate-to-brisk riding speed.
+    Fast,
+    /// High-intensity push near the ride peak or high absolute speed.
+    Send,
+}
+
+/// Classifies one instantaneous speed against an optional ride peak speed.
+///
+/// Returns [`RideSpeedIntensityTier::Unknown`] when `speed_mm_per_s` is `None`. When
+/// `reference_peak_mm_per_s` has magnitude at least `9_000` mm/s, classifies `< 45%` of peak as
+/// `Cruise`, `< 78%` as `Fast`, and `>= 78%` as `Send`; otherwise uses fallback thresholds of
+/// `5_500` mm/s and `10_000` mm/s.
+#[must_use]
+pub fn classify_speed_intensity_tier(
+    speed_mm_per_s: Option<i32>,
+    reference_peak_mm_per_s: Option<i32>,
+) -> RideSpeedIntensityTier {
+    let Some(speed) = speed_mm_per_s else {
+        return RideSpeedIntensityTier::Unknown;
+    };
+    let speed_abs = u64::from(speed.unsigned_abs());
+
+    if let Some(peak) = reference_peak_mm_per_s {
+        let peak_abs_i32 = peak.saturating_abs();
+        if peak_abs_i32 >= INTENSITY_RELATIVE_MIN_PEAK_MM_S {
+            let peak_abs = u64::from(peak_abs_i32.unsigned_abs());
+            let scaled_speed = speed_abs.saturating_mul(100);
+            if scaled_speed < peak_abs.saturating_mul(45) {
+                return RideSpeedIntensityTier::Cruise;
+            }
+            if scaled_speed < peak_abs.saturating_mul(78) {
+                return RideSpeedIntensityTier::Fast;
+            }
+            return RideSpeedIntensityTier::Send;
+        }
+    }
+
+    if speed_abs < INTENSITY_FALLBACK_CRUISE_MAX_MM_S {
+        RideSpeedIntensityTier::Cruise
+    } else if speed_abs < INTENSITY_FALLBACK_FAST_MAX_MM_S {
+        RideSpeedIntensityTier::Fast
+    } else {
+        RideSpeedIntensityTier::Send
+    }
+}
+
+/// Classifies each speed sample in a route relative to the route's peak speed magnitude.
+#[must_use]
+pub fn classify_route_intensity_tiers(
+    speeds_mm_per_s: &[Option<i32>],
+) -> Vec<RideSpeedIntensityTier> {
+    let reference_peak = speeds_mm_per_s
+        .iter()
+        .flatten()
+        .map(|speed| speed.saturating_abs())
+        .max();
+    speeds_mm_per_s
+        .iter()
+        .map(|speed| classify_speed_intensity_tier(*speed, reference_peak))
+        .collect()
+}
+
+/// Input GPS and speed sample used to construct a compact route thumbnail polyline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RouteThumbnailInputPoint {
+    /// WGS84 latitude scaled by `1e7`.
+    pub latitude_e7: i32,
+    /// WGS84 longitude scaled by `1e7`.
+    pub longitude_e7: i32,
+    /// Instantaneous speed in millimetres per second, if known.
+    pub speed_mm_per_s: Option<i32>,
+    /// Canonical route segment identifier.
+    pub segment_id: u32,
+}
+
+/// Normalized route thumbnail vertex in top-down `0..=1_000` permille screen coordinates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RouteThumbnailPoint {
+    /// Horizontal screen coordinate (`60..=940` when bounded, `500` when degenerate).
+    pub x_permille: u16,
+    /// Vertical top-down screen coordinate (`60..=940` when bounded; higher latitude = smaller `y`).
+    pub y_permille: u16,
+    /// Classified speed intensity tier at this point.
+    pub intensity: RideSpeedIntensityTier,
+    /// `false` for the first point or across a segment boundary.
+    pub connected_to_previous: bool,
+}
+
+/// Builds a bounded, aspect-preserving route thumbnail polyline centered in `[60..=940]` permille.
+///
+/// Caps output length to `max_points.clamp(2, 64)` via deterministic downsampling that preserves
+/// endpoints and segment boundaries when budget permits. Applies `cos(mid_lat)` longitude scaling
+/// and handles empty, single-point, and identical-coordinate inputs safely.
+#[must_use]
+pub fn build_route_thumbnail_polyline(
+    points: &[RouteThumbnailInputPoint],
+    max_points: u32,
+) -> Vec<RouteThumbnailPoint> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+
+    let reference_peak = points
+        .iter()
+        .filter_map(|point| point.speed_mm_per_s)
+        .map(i32::saturating_abs)
+        .max();
+
+    let budget = usize::try_from(max_points.clamp(THUMBNAIL_MIN_POINTS, THUMBNAIL_MAX_POINTS))
+        .unwrap_or(THUMBNAIL_MAX_POINTS as usize);
+    let selected_indices = select_thumbnail_indices(points, budget);
+
+    let (min_lat, max_lat, min_lon, max_lon) = thumbnail_coordinate_bounds(points);
+    let center_lat = f64::midpoint(f64::from(min_lat), f64::from(max_lat));
+    let center_lon = f64::midpoint(f64::from(min_lon), f64::from(max_lon));
+    let center_lat_rad = (center_lat / 10_000_000.0).to_radians();
+    let cos_mid_lat = center_lat_rad.cos().abs().max(0.01);
+
+    let lat_span = f64::from(max_lat) - f64::from(min_lat);
+    let lon_span_scaled = (f64::from(max_lon) - f64::from(min_lon)) * cos_mid_lat;
+    let max_span = lat_span.max(lon_span_scaled);
+
+    let mut projected = Vec::with_capacity(selected_indices.len());
+    let mut prev_selected_idx: Option<usize> = None;
+
+    for idx in selected_indices {
+        let point = points[idx];
+        let (x_permille, y_permille) = if max_span <= 0.0 {
+            (500, 500)
+        } else {
+            let scale = THUMBNAIL_SPAN_PERMILLE / max_span;
+            let dx = (f64::from(point.longitude_e7) - center_lon) * cos_mid_lat * scale;
+            let dy = (f64::from(point.latitude_e7) - center_lat) * scale;
+            (
+                clamp_thumbnail_permille(THUMBNAIL_CENTER_PERMILLE + dx),
+                clamp_thumbnail_permille(THUMBNAIL_CENTER_PERMILLE - dy),
+            )
+        };
+
+        let connected_to_previous = prev_selected_idx.is_some_and(|prev_idx| {
+            points[prev_idx + 1..=idx]
+                .iter()
+                .all(|step| step.segment_id == points[prev_idx].segment_id)
+        });
+
+        projected.push(RouteThumbnailPoint {
+            x_permille,
+            y_permille,
+            intensity: classify_speed_intensity_tier(point.speed_mm_per_s, reference_peak),
+            connected_to_previous,
+        });
+        prev_selected_idx = Some(idx);
+    }
+
+    projected
+}
+
+fn select_thumbnail_indices(points: &[RouteThumbnailInputPoint], budget: usize) -> Vec<usize> {
+    let n = points.len();
+    if n <= budget {
+        return (0..n).collect();
+    }
+
+    let mut selected = vec![false; n];
+    selected[0] = true;
+    selected[n - 1] = true;
+    let mut selected_count: usize = 2;
+
+    let mut boundaries = Vec::new();
+    for idx in 1..n {
+        if points[idx].segment_id != points[idx - 1].segment_id {
+            if !selected[idx] {
+                boundaries.push(idx);
+            }
+            if !selected[idx - 1] {
+                boundaries.push(idx - 1);
+            }
+        }
+    }
+    boundaries.sort_unstable();
+    boundaries.dedup();
+
+    let remaining_after_endpoints = budget.saturating_sub(selected_count);
+    if boundaries.len() <= remaining_after_endpoints {
+        for idx in boundaries {
+            if !selected[idx] {
+                selected[idx] = true;
+                selected_count += 1;
+            }
+        }
+    } else if remaining_after_endpoints > 0 {
+        for slot in 0..remaining_after_endpoints {
+            let pick = slot * boundaries.len() / remaining_after_endpoints;
+            let idx = boundaries[pick];
+            if !selected[idx] {
+                selected[idx] = true;
+                selected_count += 1;
+            }
+        }
+    }
+
+    let mut chosen: Vec<usize> = selected
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &is_set)| is_set.then_some(idx))
+        .collect();
+
+    while chosen.len() < budget {
+        let mut best_pos = None;
+        let mut best_gap = 1_usize;
+        for window_idx in 0..chosen.len().saturating_sub(1) {
+            let gap = chosen[window_idx + 1] - chosen[window_idx];
+            if gap > best_gap {
+                best_gap = gap;
+                best_pos = Some(window_idx);
+            }
+        }
+        let Some(pos) = best_pos else {
+            break;
+        };
+        let midpoint = chosen[pos] + best_gap / 2;
+        chosen.insert(pos + 1, midpoint);
+    }
+
+    let _ = selected_count;
+    chosen
+}
+
+fn thumbnail_coordinate_bounds(points: &[RouteThumbnailInputPoint]) -> (i32, i32, i32, i32) {
+    let first = points[0];
+    let mut min_lat = first.latitude_e7;
+    let mut max_lat = first.latitude_e7;
+    let mut min_lon = first.longitude_e7;
+    let mut max_lon = first.longitude_e7;
+
+    for point in &points[1..] {
+        min_lat = min_lat.min(point.latitude_e7);
+        max_lat = max_lat.max(point.latitude_e7);
+        min_lon = min_lon.min(point.longitude_e7);
+        max_lon = max_lon.max(point.longitude_e7);
+    }
+
+    (min_lat, max_lat, min_lon, max_lon)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "value is rounded and clamped to 60.0..=940.0 before conversion to u16"
+)]
+fn clamp_thumbnail_permille(value: f64) -> u16 {
+    value
+        .round()
+        .clamp(THUMBNAIL_MIN_PERMILLE, THUMBNAIL_MAX_PERMILLE) as u16
+}
+
+/// One ordered or unordered telemetry sample supplied to [`compute_ride_detail_aggregates`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RideDetailAggregateSample {
+    /// Elapsed time since the start of the ride in milliseconds.
+    pub elapsed_ms: u64,
+    /// Instantaneous speed in millimetres per second, if known.
+    pub speed_mm_per_s: Option<i32>,
+    /// PWM / duty usage in permille (`0..=1_000`), if known.
+    pub pwm_permille: Option<u16>,
+    /// Altitude in millimetres, if known.
+    pub altitude_mm: Option<i64>,
+    /// Hottest vehicle temperature in millicelsius, if known.
+    pub temperature_mc: Option<i32>,
+    /// Battery percentage (`0..=100`), if known.
+    pub battery_percent: Option<u8>,
+    /// Vehicle pitch angle in millidegrees, if known.
+    pub pitch_millidegrees: Option<i32>,
+    /// Acceleration magnitude in milli-g, if known.
+    pub accel_milli_g: Option<u32>,
+    /// Canonical route segment identifier.
+    pub segment_id: u32,
+}
+
+/// Truthful peak telemetry aggregates and speed intensity shares for a completed ride.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RideDetailTelemetryAggregates {
+    /// Highest observed speed magnitude in millimetres per second, if known.
+    pub max_speed_mm_per_s: Option<i32>,
+    /// Mean of known speed magnitudes in millimetres per second, if any speed samples exist.
+    pub average_speed_mm_per_s: Option<i32>,
+    /// Highest observed PWM / duty usage in permille (`0..=1_000`), if known.
+    pub max_pwm_permille: Option<u16>,
+    /// Longest contiguous duration within `50` permille of `max_pwm_permille` across connected
+    /// samples (`segment_id` matches and delta <= [`RIDE_DETAIL_GAP_THRESHOLD_MS`]).
+    pub peak_pwm_held_ms: Option<u64>,
+    /// Sum of positive altitude steps `>= 1_500` mm within connected samples, or `None` if fewer
+    /// than two altitude samples exist.
+    pub elevation_gain_mm: Option<u64>,
+    /// Sum of negative altitude steps `>= 1_500` mm within connected samples, or `None` if fewer
+    /// than two altitude samples exist.
+    pub elevation_loss_mm: Option<u64>,
+    /// Highest observed temperature in millicelsius, if known.
+    pub max_temperature_mc: Option<i32>,
+    /// First observed battery percentage (`0..=100`), if known.
+    pub battery_start_percent: Option<u8>,
+    /// Last observed battery percentage (`0..=100`), if known.
+    pub battery_end_percent: Option<u8>,
+    /// Saturated battery percentage depleted from start to end, if both are known.
+    pub battery_used_percent: Option<u8>,
+    /// Highest observed pitch angle magnitude in millidegrees, if known.
+    pub max_pitch_millidegrees: Option<i32>,
+    /// Highest observed acceleration in milli-g, if known.
+    pub max_accel_milli_g: Option<u32>,
+    /// Share of samples classified as `Cruise` in permille (`0..=1_000`).
+    pub cruise_share_permille: u16,
+    /// Share of samples classified as `Fast` in permille (`0..=1_000`).
+    pub fast_share_permille: u16,
+    /// Share of samples classified as `Send` in permille (`0..=1_000`).
+    pub send_share_permille: u16,
+    /// Share of samples classified as `Unknown` in permille (`0..=1_000`).
+    pub unknown_share_permille: u16,
+}
+
+/// Computes truthful peak telemetry aggregates and intensity shares for one ride's samples.
+#[must_use]
+pub fn compute_ride_detail_aggregates(
+    samples: &[RideDetailAggregateSample],
+) -> RideDetailTelemetryAggregates {
+    if samples.is_empty() {
+        return RideDetailTelemetryAggregates::default();
+    }
+
+    let mut ordered = samples.to_vec();
+    ordered.sort_by_key(|sample| sample.elapsed_ms);
+
+    let mut max_speed_mm_per_s: Option<i32> = None;
+    let mut speed_sum: u128 = 0;
+    let mut speed_count: u128 = 0;
+    let mut max_pwm_permille: Option<u16> = None;
+    let mut max_temperature_mc: Option<i32> = None;
+    let mut battery_start_percent: Option<u8> = None;
+    let mut battery_end_percent: Option<u8> = None;
+    let mut max_pitch_millidegrees: Option<i32> = None;
+    let mut max_accel_milli_g: Option<u32> = None;
+
+    for sample in &ordered {
+        if let Some(speed) = sample.speed_mm_per_s {
+            let abs_speed = speed.saturating_abs();
+            max_speed_mm_per_s =
+                Some(max_speed_mm_per_s.map_or(abs_speed, |best| best.max(abs_speed)));
+            speed_sum = speed_sum.saturating_add(u128::from(speed.unsigned_abs()));
+            speed_count += 1;
+        }
+        if let Some(pwm) = sample.pwm_permille {
+            let clamped = pwm.min(1_000);
+            max_pwm_permille = Some(max_pwm_permille.map_or(clamped, |best| best.max(clamped)));
+        }
+        if let Some(temp) = sample.temperature_mc {
+            max_temperature_mc = Some(max_temperature_mc.map_or(temp, |best| best.max(temp)));
+        }
+        if let Some(percent) = sample.battery_percent {
+            let clamped = percent.min(100);
+            if battery_start_percent.is_none() {
+                battery_start_percent = Some(clamped);
+            }
+            battery_end_percent = Some(clamped);
+        }
+        if let Some(pitch) = sample.pitch_millidegrees {
+            let abs_pitch = pitch.saturating_abs();
+            max_pitch_millidegrees =
+                Some(max_pitch_millidegrees.map_or(abs_pitch, |best| best.max(abs_pitch)));
+        }
+        if let Some(accel) = sample.accel_milli_g {
+            max_accel_milli_g = Some(max_accel_milli_g.map_or(accel, |best| best.max(accel)));
+        }
+    }
+
+    let average_speed_mm_per_s = speed_sum
+        .checked_div(speed_count)
+        .map(|avg| i32::try_from(avg).unwrap_or(i32::MAX));
+
+    let peak_pwm_held_ms =
+        max_pwm_permille.map(|max_pwm| compute_peak_pwm_held_ms(&ordered, max_pwm));
+    let (elevation_gain_mm, elevation_loss_mm) = compute_elevation_totals(&ordered);
+    let battery_used_percent = battery_start_percent
+        .zip(battery_end_percent)
+        .map(|(start, end)| start.saturating_sub(end));
+    let (cruise_share_permille, fast_share_permille, send_share_permille, unknown_share_permille) =
+        compute_intensity_shares(&ordered, max_speed_mm_per_s);
+
+    RideDetailTelemetryAggregates {
+        max_speed_mm_per_s,
+        average_speed_mm_per_s,
+        max_pwm_permille,
+        peak_pwm_held_ms,
+        elevation_gain_mm,
+        elevation_loss_mm,
+        max_temperature_mc,
+        battery_start_percent,
+        battery_end_percent,
+        battery_used_percent,
+        max_pitch_millidegrees,
+        max_accel_milli_g,
+        cruise_share_permille,
+        fast_share_permille,
+        send_share_permille,
+        unknown_share_permille,
+    }
+}
+
+fn compute_peak_pwm_held_ms(ordered: &[RideDetailAggregateSample], max_pwm_permille: u16) -> u64 {
+    let threshold = max_pwm_permille.saturating_sub(PEAK_PWM_BAND_DELTA_PERMILLE);
+    let mut best_held_ms: u64 = 0;
+    let mut run_start_ms: Option<u64> = None;
+    let mut prev_in_run: Option<&RideDetailAggregateSample> = None;
+
+    for sample in ordered {
+        let in_peak_band = sample
+            .pwm_permille
+            .is_some_and(|pwm| pwm.min(1_000) >= threshold);
+        if in_peak_band {
+            let continues = prev_in_run.is_some_and(|prev| {
+                sample.segment_id == prev.segment_id
+                    && sample.elapsed_ms.saturating_sub(prev.elapsed_ms)
+                        <= RIDE_DETAIL_GAP_THRESHOLD_MS
+            });
+            if continues {
+                if let Some(start) = run_start_ms {
+                    best_held_ms = best_held_ms.max(sample.elapsed_ms.saturating_sub(start));
+                }
+            } else {
+                run_start_ms = Some(sample.elapsed_ms);
+            }
+            prev_in_run = Some(sample);
+        } else {
+            run_start_ms = None;
+            prev_in_run = None;
+        }
+    }
+
+    best_held_ms
+}
+
+fn compute_elevation_totals(ordered: &[RideDetailAggregateSample]) -> (Option<u64>, Option<u64>) {
+    let mut altitude_count: usize = 0;
+    let mut gain_mm: u64 = 0;
+    let mut loss_mm: u64 = 0;
+    let mut prev_sample: Option<&RideDetailAggregateSample> = None;
+    let mut prev_altitude: Option<(u64, u32, i64)> = None;
+
+    for sample in ordered {
+        let contiguous = prev_sample.is_some_and(|prev| {
+            sample.segment_id == prev.segment_id
+                && sample.elapsed_ms.saturating_sub(prev.elapsed_ms) <= RIDE_DETAIL_GAP_THRESHOLD_MS
+        });
+        if !contiguous {
+            prev_altitude = None;
+        }
+
+        if let Some(altitude_mm) = sample.altitude_mm {
+            altitude_count += 1;
+            if let Some((prev_alt_ms, prev_alt_seg, prev_alt_mm)) = prev_altitude
+                && sample.segment_id == prev_alt_seg
+                && sample.elapsed_ms.saturating_sub(prev_alt_ms) <= RIDE_DETAIL_GAP_THRESHOLD_MS
+            {
+                let delta = i128::from(altitude_mm) - i128::from(prev_alt_mm);
+                if delta >= ELEVATION_STEP_DEADBAND_MM {
+                    gain_mm = gain_mm.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX));
+                } else if delta <= -ELEVATION_STEP_DEADBAND_MM {
+                    loss_mm = loss_mm.saturating_add(u64::try_from(-delta).unwrap_or(u64::MAX));
+                }
+            }
+            prev_altitude = Some((sample.elapsed_ms, sample.segment_id, altitude_mm));
+        }
+
+        prev_sample = Some(sample);
+    }
+
+    if altitude_count < 2 {
+        (None, None)
+    } else {
+        (Some(gain_mm), Some(loss_mm))
+    }
+}
+
+fn compute_intensity_shares(
+    ordered: &[RideDetailAggregateSample],
+    max_speed_mm_per_s: Option<i32>,
+) -> (u16, u16, u16, u16) {
+    let total = ordered.len();
+    if total == 0 {
+        return (0, 0, 0, 0);
+    }
+
+    let mut counts = [0_usize; 4];
+    for sample in ordered {
+        match classify_speed_intensity_tier(sample.speed_mm_per_s, max_speed_mm_per_s) {
+            RideSpeedIntensityTier::Cruise => counts[0] += 1,
+            RideSpeedIntensityTier::Fast => counts[1] += 1,
+            RideSpeedIntensityTier::Send => counts[2] += 1,
+            RideSpeedIntensityTier::Unknown => counts[3] += 1,
+        }
+    }
+
+    let mut shares = [0_u16; 4];
+    let mut remainders = [0_usize; 4];
+    let mut sum_shares: u16 = 0;
+
+    for idx in 0..4 {
+        let numerator = counts[idx].saturating_mul(1_000);
+        let base = u16::try_from(numerator / total).unwrap_or(1_000);
+        shares[idx] = base;
+        remainders[idx] = numerator % total;
+        sum_shares = sum_shares.saturating_add(base);
+    }
+
+    let mut leftover = 1_000_u16.saturating_sub(sum_shares);
+    while leftover > 0 {
+        let mut best_idx = 0_usize;
+        for idx in 1..4 {
+            if remainders[idx] > remainders[best_idx] {
+                best_idx = idx;
+            }
+        }
+        shares[best_idx] = shares[best_idx].saturating_add(1);
+        remainders[best_idx] = 0;
+        leftover -= 1;
+    }
+
+    (shares[0], shares[1], shares[2], shares[3])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -923,5 +1626,353 @@ mod tests {
         assert!(!bounded.points[0].connected_to_previous);
         assert!(!bounded.points[1].connected_to_previous);
         assert!(project_ride_detail_cursor(&bounded, &[], 20_500).in_gap);
+    }
+
+    #[test]
+    fn weekly_series_returns_8_buckets_and_enforces_window_boundaries() {
+        let now = 1_800_000_000_000_u64;
+        let items = [
+            // Exactly at window start (56 days ago): included in bucket 0.
+            RideHistoryRollupItem {
+                started_at_ms: now - FIFTY_SIX_DAYS_MS,
+                distance_mm: 1_000_000,
+                duration_ms: 100_000,
+                max_speed_mm_per_s: Some(8_000),
+            },
+            // Just before window start: excluded.
+            RideHistoryRollupItem {
+                started_at_ms: now - FIFTY_SIX_DAYS_MS - 1,
+                distance_mm: 9_000_000,
+                duration_ms: 900_000,
+                max_speed_mm_per_s: None,
+            },
+            // Bucket 6 boundary (just before bucket 7 starts).
+            RideHistoryRollupItem {
+                started_at_ms: now - SEVEN_DAYS_MS - 1,
+                distance_mm: 2_500_000,
+                duration_ms: 250_000,
+                max_speed_mm_per_s: None,
+            },
+            // Bucket 7 start (inclusive).
+            RideHistoryRollupItem {
+                started_at_ms: now - SEVEN_DAYS_MS,
+                distance_mm: 3_000_000,
+                duration_ms: 300_000,
+                max_speed_mm_per_s: None,
+            },
+            // Exact now (inclusive in bucket 7).
+            RideHistoryRollupItem {
+                started_at_ms: now,
+                distance_mm: 4_000_000,
+                duration_ms: 400_000,
+                max_speed_mm_per_s: None,
+            },
+            // Future ride after now: excluded.
+            RideHistoryRollupItem {
+                started_at_ms: now + 1,
+                distance_mm: 8_000_000,
+                duration_ms: 800_000,
+                max_speed_mm_per_s: None,
+            },
+        ];
+
+        let buckets = compute_weekly_ride_series(now, &items);
+        assert_eq!(buckets.len(), 8);
+        assert_eq!(buckets[0].week_index, 0);
+        assert_eq!(buckets[0].week_start_ms, now - FIFTY_SIX_DAYS_MS);
+        assert_eq!(buckets[0].ride_count, 1);
+        assert_eq!(buckets[0].total_distance_mm, 1_000_000);
+
+        assert_eq!(buckets[6].ride_count, 1);
+        assert_eq!(buckets[6].total_distance_mm, 2_500_000);
+
+        assert_eq!(buckets[7].week_index, 7);
+        assert_eq!(buckets[7].week_start_ms, now - SEVEN_DAYS_MS);
+        assert_eq!(buckets[7].week_end_ms, now);
+        assert_eq!(buckets[7].ride_count, 2);
+        assert_eq!(buckets[7].total_distance_mm, 7_000_000);
+        assert_eq!(buckets[7].total_duration_ms, 700_000);
+
+        // Saturating subtraction safety when now < 56d.
+        let early = compute_weekly_ride_series(
+            5_000,
+            &[RideHistoryRollupItem {
+                started_at_ms: 2_500,
+                distance_mm: 1_500,
+                duration_ms: 500,
+                max_speed_mm_per_s: None,
+            }],
+        );
+        assert_eq!(early.len(), 8);
+        assert_eq!(early[0].ride_count, 1);
+        assert_eq!(early[7].week_end_ms, 5_000);
+    }
+
+    #[test]
+    fn personal_records_enforce_non_zero_truthfulness_filtering_and_first_wins_ties() {
+        let candidates = [
+            RideHistoryRecordCandidate {
+                ride_id: "zero-ride".to_owned(),
+                vehicle_kind: Some(VehicleKind::ElectricUnicycle),
+                distance_mm: 0,
+                max_speed_mm_per_s: Some(0),
+                elevation_gain_mm: Some(0),
+            },
+            RideHistoryRecordCandidate {
+                ride_id: "euc-a".to_owned(),
+                vehicle_kind: Some(VehicleKind::ElectricUnicycle),
+                distance_mm: 25_000_000,
+                max_speed_mm_per_s: Some(-16_000),
+                elevation_gain_mm: Some(320_000),
+            },
+            // Exact tie on all metrics -> first-wins keeps euc-a.
+            RideHistoryRecordCandidate {
+                ride_id: "euc-b-tie".to_owned(),
+                vehicle_kind: Some(VehicleKind::ElectricUnicycle),
+                distance_mm: 25_000_000,
+                max_speed_mm_per_s: Some(16_000),
+                elevation_gain_mm: Some(320_000),
+            },
+            RideHistoryRecordCandidate {
+                ride_id: "onewheel-top".to_owned(),
+                vehicle_kind: Some(VehicleKind::Onewheel),
+                distance_mm: 40_000_000,
+                max_speed_mm_per_s: Some(18_000),
+                elevation_gain_mm: Some(500_000),
+            },
+        ];
+
+        // Zero-only ride yields all None.
+        let only_zero = compute_ride_personal_records(&candidates[..1], None);
+        assert_eq!(only_zero, RideHistoryPersonalRecords::default());
+
+        // Filtered to EUC: ignores onewheel-top and keeps euc-a on ties.
+        let euc_records =
+            compute_ride_personal_records(&candidates, Some(VehicleKind::ElectricUnicycle));
+        assert_eq!(euc_records.longest_ride_id.as_deref(), Some("euc-a"));
+        assert_eq!(euc_records.longest_ride_mm, Some(25_000_000));
+        assert_eq!(euc_records.fastest_ride_id.as_deref(), Some("euc-a"));
+        assert_eq!(euc_records.fastest_speed_mm_per_s, Some(16_000));
+        assert_eq!(euc_records.most_climb_ride_id.as_deref(), Some("euc-a"));
+        assert_eq!(euc_records.most_climb_mm, Some(320_000));
+
+        // Unfiltered picks onewheel-top.
+        let all_records = compute_ride_personal_records(&candidates, None);
+        assert_eq!(all_records.longest_ride_id.as_deref(), Some("onewheel-top"));
+        assert_eq!(all_records.fastest_ride_id.as_deref(), Some("onewheel-top"));
+        assert_eq!(
+            all_records.most_climb_ride_id.as_deref(),
+            Some("onewheel-top")
+        );
+    }
+
+    #[test]
+    fn speed_intensity_tiers_handle_relative_peak_and_fallback_thresholds() {
+        assert_eq!(
+            classify_speed_intensity_tier(None, Some(20_000)),
+            RideSpeedIntensityTier::Unknown
+        );
+        // Peak >= 9_000 uses 45% / 78% of peak.
+        assert_eq!(
+            classify_speed_intensity_tier(Some(8_999), Some(20_000)),
+            RideSpeedIntensityTier::Cruise
+        );
+        assert_eq!(
+            classify_speed_intensity_tier(Some(9_000), Some(20_000)),
+            RideSpeedIntensityTier::Fast
+        );
+        assert_eq!(
+            classify_speed_intensity_tier(Some(15_600), Some(20_000)),
+            RideSpeedIntensityTier::Send
+        );
+        // Peak < 9_000 uses fallback 5_500 / 10_000.
+        assert_eq!(
+            classify_speed_intensity_tier(Some(5_499), Some(8_999)),
+            RideSpeedIntensityTier::Cruise
+        );
+        assert_eq!(
+            classify_speed_intensity_tier(Some(5_500), Some(8_999)),
+            RideSpeedIntensityTier::Fast
+        );
+        assert_eq!(
+            classify_speed_intensity_tier(Some(10_000), None),
+            RideSpeedIntensityTier::Send
+        );
+
+        let tiers =
+            classify_route_intensity_tiers(&[None, Some(4_000), Some(12_000), Some(20_000)]);
+        assert_eq!(
+            tiers,
+            vec![
+                RideSpeedIntensityTier::Unknown,
+                RideSpeedIntensityTier::Cruise,
+                RideSpeedIntensityTier::Fast,
+                RideSpeedIntensityTier::Send,
+            ]
+        );
+    }
+
+    #[test]
+    fn route_thumbnail_handles_empty_degenerate_aspect_ratio_and_downsampling() {
+        assert_eq!(build_route_thumbnail_polyline(&[], 32), Vec::new());
+
+        let single = build_route_thumbnail_polyline(
+            &[RouteThumbnailInputPoint {
+                latitude_e7: 400_000_000,
+                longitude_e7: -1_050_000_000,
+                speed_mm_per_s: Some(6_000),
+                segment_id: 0,
+            }],
+            32,
+        );
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].x_permille, 500);
+        assert_eq!(single[0].y_permille, 500);
+        assert!(!single[0].connected_to_previous);
+
+        // North-south span: higher latitude must produce smaller y_permille.
+        let vertical = build_route_thumbnail_polyline(
+            &[
+                RouteThumbnailInputPoint {
+                    latitude_e7: 400_000_000,
+                    longitude_e7: -1_050_000_000,
+                    speed_mm_per_s: Some(5_000),
+                    segment_id: 0,
+                },
+                RouteThumbnailInputPoint {
+                    latitude_e7: 400_100_000,
+                    longitude_e7: -1_050_000_000,
+                    speed_mm_per_s: Some(11_000),
+                    segment_id: 0,
+                },
+            ],
+            16,
+        );
+        assert_eq!(vertical[0].x_permille, 500);
+        assert_eq!(vertical[0].y_permille, 940);
+        assert_eq!(vertical[1].x_permille, 500);
+        assert_eq!(vertical[1].y_permille, 60);
+        assert!(vertical[1].connected_to_previous);
+
+        // Downsampling caps at 10 while keeping segment discontinuity.
+        let mut dense = Vec::new();
+        for idx in 0..80_i32 {
+            dense.push(RouteThumbnailInputPoint {
+                latitude_e7: 400_000_000 + idx * 1_000,
+                longitude_e7: -1_050_000_000 + idx * 500,
+                speed_mm_per_s: Some(4_000 + idx * 150),
+                segment_id: u32::from(idx >= 40),
+            });
+        }
+        let thumb = build_route_thumbnail_polyline(&dense, 10);
+        assert_eq!(thumb.len(), 10);
+        assert!(!thumb[0].connected_to_previous);
+        assert!(
+            thumb
+                .iter()
+                .skip(1)
+                .any(|point| !point.connected_to_previous)
+        );
+        for point in &thumb {
+            assert!((60..=940).contains(&point.x_permille));
+            assert!((60..=940).contains(&point.y_permille));
+        }
+    }
+
+    #[test]
+    fn detail_aggregates_compute_peaks_held_pwm_elevation_and_exact_shares() {
+        assert_eq!(
+            compute_ride_detail_aggregates(&[]),
+            RideDetailTelemetryAggregates::default()
+        );
+
+        let samples = [
+            RideDetailAggregateSample {
+                elapsed_ms: 0,
+                speed_mm_per_s: Some(4_000),
+                pwm_permille: Some(790),
+                altitude_mm: Some(1_600_000),
+                temperature_mc: Some(32_000),
+                battery_percent: Some(90),
+                pitch_millidegrees: Some(-1_200),
+                accel_milli_g: Some(180),
+                segment_id: 0,
+            },
+            RideDetailAggregateSample {
+                elapsed_ms: 2_000,
+                speed_mm_per_s: Some(12_000),
+                pwm_permille: Some(830),
+                altitude_mm: Some(1_602_000), // +2_000 mm (>= 1_500)
+                temperature_mc: Some(39_000),
+                battery_percent: Some(88),
+                pitch_millidegrees: Some(3_400),
+                accel_milli_g: Some(410),
+                segment_id: 0,
+            },
+            RideDetailAggregateSample {
+                elapsed_ms: 4_500,
+                speed_mm_per_s: Some(16_000),
+                pwm_permille: Some(860),      // max PWM = 860, band >= 810
+                altitude_mm: Some(1_603_000), // +1_000 mm (< 1_500, ignored)
+                temperature_mc: Some(44_500),
+                battery_percent: Some(87),
+                pitch_millidegrees: Some(-4_100),
+                accel_milli_g: Some(520),
+                segment_id: 0,
+            },
+            // Gap > 5_000 ms + segment change: breaks PWM hold and elevation continuity.
+            RideDetailAggregateSample {
+                elapsed_ms: 12_000,
+                speed_mm_per_s: Some(10_000),
+                pwm_permille: Some(850),
+                altitude_mm: Some(1_610_000), // across gap: ignored
+                temperature_mc: Some(41_000),
+                battery_percent: Some(85),
+                pitch_millidegrees: Some(1_000),
+                accel_milli_g: Some(250),
+                segment_id: 1,
+            },
+            RideDetailAggregateSample {
+                elapsed_ms: 14_000,
+                speed_mm_per_s: None,
+                pwm_permille: Some(400),
+                altitude_mm: Some(1_608_200), // -1_800 mm (>= 1_500 loss)
+                temperature_mc: Some(40_000),
+                battery_percent: Some(84),
+                pitch_millidegrees: Some(500),
+                accel_milli_g: Some(150),
+                segment_id: 1,
+            },
+        ];
+
+        let agg = compute_ride_detail_aggregates(&samples);
+        assert_eq!(agg.max_speed_mm_per_s, Some(16_000));
+        assert_eq!(agg.average_speed_mm_per_s, Some(10_500));
+        assert_eq!(agg.max_pwm_permille, Some(860));
+        assert_eq!(agg.peak_pwm_held_ms, Some(2_500));
+        assert_eq!(agg.elevation_gain_mm, Some(2_000));
+        assert_eq!(agg.elevation_loss_mm, Some(1_800));
+        assert_eq!(agg.max_temperature_mc, Some(44_500));
+        assert_eq!(agg.battery_start_percent, Some(90));
+        assert_eq!(agg.battery_end_percent, Some(84));
+        assert_eq!(agg.battery_used_percent, Some(6));
+        assert_eq!(agg.max_pitch_millidegrees, Some(4_100));
+        assert_eq!(agg.max_accel_milli_g, Some(520));
+        assert_eq!(
+            agg.cruise_share_permille
+                + agg.fast_share_permille
+                + agg.send_share_permille
+                + agg.unknown_share_permille,
+            1_000
+        );
+        assert_eq!(agg.cruise_share_permille, 200);
+        assert_eq!(agg.fast_share_permille, 400);
+        assert_eq!(agg.send_share_permille, 200);
+        assert_eq!(agg.unknown_share_permille, 200);
+
+        // Single altitude sample -> None for gain/loss.
+        let one_alt = compute_ride_detail_aggregates(&samples[..1]);
+        assert_eq!(one_alt.elevation_gain_mm, None);
+        assert_eq!(one_alt.elevation_loss_mm, None);
     }
 }
