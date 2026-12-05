@@ -3,11 +3,14 @@ package lol.cutout
 import android.content.Context
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.RelativeLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.ImageButton
@@ -72,6 +75,7 @@ interface RideMapSurface {
     fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String? = null)
     /** Places a compact, interactive selection card over the map while charging mode is active. */
     fun showChargingPopup(view: View?) = Unit
+    fun setBottomOverlayInset(px: Int) = Unit
     fun recenter()
     fun setActive(value: Boolean)
     fun onHostStart()
@@ -119,6 +123,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private var chargingSpots: List<MobileChargingSpotDto> = emptyList()
     private var selectedChargingSpotId: String? = null
     private var chargingPopup: View? = null
+    private var bottomOverlayInsetPx = 0
     private var pendingCameraPosition: CameraPosition? = null
     override var onCameraGesture: (() -> Unit)? = null
     private var pendingFollow = false
@@ -255,14 +260,36 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         chargingPopup?.let(::removeView)
         chargingPopup = view
         view?.let {
-            addView(it, LayoutParams(-1, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                leftMargin = ui.dp(16)
-                rightMargin = ui.dp(16)
-                bottomMargin = ui.dp(16)
-            })
+            addView(it, chargingPopupLayoutParams())
             it.bringToFront()
         }
     }
+
+    override fun setBottomOverlayInset(px: Int) {
+        val next = px.coerceAtLeast(0)
+        if (bottomOverlayInsetPx == next) return
+        bottomOverlayInsetPx = next
+        chargingPopup?.let { popup ->
+            val current = popup.layoutParams as? LayoutParams
+            val desired = chargingPopupLayoutParams()
+            if (current == null || current.bottomMargin != desired.bottomMargin || current.rightMargin != desired.rightMargin) {
+                popup.layoutParams = desired
+            }
+        }
+        val retryParams = retry.layoutParams as? LayoutParams
+        val desiredRetryBottom = next + ui.dp(12)
+        if (retryParams != null && retryParams.bottomMargin != desiredRetryBottom) {
+            retryParams.bottomMargin = desiredRetryBottom
+            retry.layoutParams = retryParams
+        }
+    }
+
+    private fun chargingPopupLayoutParams() =
+        LayoutParams(-1, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            leftMargin = ui.dp(16)
+            rightMargin = if (bottomOverlayInsetPx > 0) ui.dp(84) else ui.dp(16)
+            bottomMargin = bottomOverlayInsetPx + ui.dp(12)
+        }
 
     override fun recenter() {
         pendingFollow = false
@@ -491,23 +518,43 @@ class RideMapPanel(
     private val ui = CutoutUi(context)
     private val mapView = mapSurfaceFactory(context)
     private val history = RideHistoryController(runtime)
-    private val content = ui.column()
+    private val content = RelativeLayout(context)
+    private val headerId = View.generateViewId()
+    private val mapSlotId = View.generateViewId()
+    private val liveDrawerId = View.generateViewId()
+    private val historyPageId = View.generateViewId()
+    private val chargingPageId = View.generateViewId()
+    private val chargingDrawerId = View.generateViewId()
+    private val recenterId = View.generateViewId()
+    private val headerContainer = ui.column().apply { id = headerId }
     private val modes = ui.row()
     private val livePage = ui.column()
     private val liveScroll = ScrollView(context).apply { isFillViewport = false }
-    private val historyPage = RideHistoryPanel(context, history, mapView, onExport)
-    private val liveStatus = ui.text(context.getString(R.string.ride_map_idle), 15f, false, ui.muted)
+    private val liveDrawer = OpaqueBottomDrawer(context, ui, "ride_map_live_drawer", maxHeightFraction = 0.64f).apply {
+        id = liveDrawerId
+    }
+    private val historyPage = RideHistoryPanel(context, history, mapView, onExport).apply {
+        id = historyPageId
+    }
+    private val liveStatusDot = View(context).apply { visibility = View.GONE }
+    private val liveStatus = ui.text(context.getString(R.string.ride_map_idle), 15f, true, ui.muted)
+    private val liveStatusRow = ui.row()
     private val liveActions = ui.row()
     private val liveSummary = ui.column().apply {
-        background = ui.rounded(24)
+        background = ui.rounded(18, ui.card, outlined = true)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
     }
     private val liveMetrics = ui.row()
     private val liveMetricValues = mutableListOf<TextView>()
     private val liveMetricLabels = mutableListOf<TextView>()
     private val liveVehicle = ui.text("", 12f, true, ui.muted)
-    private val liveWarning = ui.text("", 13f, false, ui.muted)
-    private val locationAction = ui.action(context.getString(R.string.ride_map_request_location)) {
+    private val liveWarning = ui.text("", 13f, true, ui.highContrastCaution)
+    private val locationAction = ui.gloveButton(
+        context.getString(R.string.ride_map_request_location),
+        fill = ui.card,
+        textColor = ui.foreground,
+        borderColor = ui.drawerBorder,
+    ) {
         val recovery = lastPresentation.locationAcquisition?.recoveryAction ?: lastPresentation.snapshot?.locationAcquisition?.recoveryAction
         if (recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS) onOpenLocationSettings() else onRequestLocation()
     }
@@ -515,9 +562,13 @@ class RideMapPanel(
     private var liveRideId: String? = null
     private var latestLiveProjection: MobileRideMapRouteProjectionDto? = null
     private val recenter = ImageButton(context).apply {
+        id = recenterId
         tag = "ride_map_recenter"
-        setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12))
-        background = ui.rounded(14)
+        minimumWidth = ui.dp(56)
+        minimumHeight = ui.dp(56)
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        background = ui.opaqueFloatingSurface()
+        elevation = ui.dp(6).toFloat()
         setOnClickListener {
             if (mode == Mode.CHARGING) {
                 chargingPage.centerOnUserLocation()
@@ -531,8 +582,17 @@ class RideMapPanel(
     private lateinit var mapSlot: FrameLayout
     private enum class Mode { LIVE, HISTORY, CHARGING }
     private var mode = Mode.LIVE
-    private val chargingPage = ChargingMapPanel(context, chargingClient, mapView, onRequestLocation).apply {
+    private val chargingPage = ChargingMapPanel(
+        context,
+        chargingClient,
+        mapView,
+        onRequestLocation,
+        onJumpToLiveMap = { setMode(Mode.LIVE) },
+    ).apply {
+        id = chargingPageId
         tag = "ride_map_charging_page"
+        setHostedMapOverlay(true)
+        mapBottomDrawer.id = chargingDrawerId
     }
     private var lastProjectionRevision: ULong? = null
     private var lastProjectedRideId: String? = null
@@ -546,7 +606,7 @@ class RideMapPanel(
         orientation = VERTICAL
         setBackgroundColor(ui.background)
         isSaveEnabled = true
-        content.setPadding(ui.dp(18), ui.dp(8), ui.dp(18), 0)
+        content.setPadding(0, ui.dp(8), 0, 0)
         addView(content, LayoutParams(-1, -1))
         modes.tag = "ride_map_mode_picker"
         modes.background = ui.rounded(11, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
@@ -556,27 +616,33 @@ class RideMapPanel(
             LayoutParams(0, ui.dp(44), 1f).apply { leftMargin = ui.dp(2) })
         modes.addView(modeButton(R.string.charging_mode, Mode.CHARGING),
             LayoutParams(0, ui.dp(44), 1f).apply { leftMargin = ui.dp(2) })
-        content.addView(ui.title(context.getString(R.string.ride_map_title)))
-        content.addView(modes, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
-        mapSlot = FrameLayout(context).apply { tag = "ride_map_surface_slot" }
-        mapSlot.addView(mapView.view, FrameLayout.LayoutParams(-1, -1))
-        mapSlot.addView(recenter, FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.TOP or Gravity.END).apply {
-            setMargins(0, ui.dp(10), ui.dp(10), 0)
+        headerContainer.setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(10))
+        headerContainer.addView(ui.title(context.getString(R.string.ride_map_title)))
+        headerContainer.addView(modes, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        content.addView(headerContainer, RelativeLayout.LayoutParams(-1, -2).apply {
+            addRule(RelativeLayout.ALIGN_PARENT_TOP)
         })
+        mapSlot = FrameLayout(context).apply {
+            id = mapSlotId
+            tag = "ride_map_surface_slot"
+        }
+        mapSlot.addView(mapView.view, FrameLayout.LayoutParams(-1, -1))
         mapView.onCameraGesture = { followsLatestPoint = false; updateCameraControl() }
-        // Swift's live/history route map occupies 46% of the measured presentation viewport,
-        // clamped to 160–360dp. Charging mode places its controls before the map instead.
-        content.addView(mapSlot, LayoutParams(-1, 0).apply { topMargin = ui.dp(10) })
         liveScroll.addView(livePage, FrameLayout.LayoutParams(-1, -2))
-        content.addView(liveScroll, LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(10) })
-        content.addView(historyPage, LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(10) })
-        content.addView(chargingPage, LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(10) })
-        livePage.addView(liveStatus, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        livePage.addView(liveSummary, LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        liveDrawer.addView(liveScroll, LayoutParams(-1, -2))
+        liveDrawer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateBottomOverlayInset() }
+        chargingPage.mapBottomDrawer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateBottomOverlayInset() }
+        liveStatusRow.addView(liveStatusDot, LayoutParams(ui.dp(10), ui.dp(10)).apply { marginEnd = ui.dp(8) })
+        liveStatusRow.addView(liveStatus, LayoutParams(0, -2, 1f))
+        livePage.addView(liveStatusRow, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+        livePage.addView(liveSummary, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         val labels = listOf(R.string.live_map_distance, R.string.live_map_elapsed, R.string.live_map_moving, R.string.speed)
         labels.forEach { label ->
             val metric = ui.column()
-            val value = ui.text("—", 21f, true).apply { tag = "live_map_metric_$label" }
+            val value = ui.text("—", 21f, true).apply {
+                tag = "live_map_metric_$label"
+                fontFeatureSettings = "tnum"
+            }
             liveMetricValues += value
             metric.addView(value)
             metric.addView(ui.text(context.getString(label), 12f, false, ui.muted).also { liveMetricLabels += it })
@@ -589,10 +655,10 @@ class RideMapPanel(
                 if (index > 0) topMargin = ui.dp(10)
             }
         }
-        liveSummary.addView(liveVehicle, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        liveSummary.addView(liveVehicle, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         livePage.addView(liveWarning, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        livePage.addView(locationAction, LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(8) })
-        livePage.addView(liveActions, LayoutParams(-1, -2).apply { topMargin = ui.dp(8); bottomMargin = ui.dp(10) })
+        livePage.addView(locationAction, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        livePage.addView(liveActions, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
         historyPage.visibility = View.GONE
         chargingPage.visibility = View.GONE
         chargingPage.onLayoutModeChanged = ::updatePresentationOrder
@@ -671,21 +737,20 @@ class RideMapPanel(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (mode != Mode.CHARGING) updateMapHeight(h)
+        if (mode == Mode.HISTORY) updateMapHeight(h)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        if (mode != Mode.CHARGING && ::mapSlot.isInitialized) {
+        if (mode == Mode.HISTORY && ::mapSlot.isInitialized) {
             // onSizeChanged runs after this parent's first child measure, too late to affect
             // the map slot's dimensions in that pass. Set the slot from the measured viewport
             // and remeasure once so the first rendered frame uses the Swift viewport formula.
             val viewportHeightPx = getMeasuredHeight()
-            val params = mapSlot.layoutParams as? LayoutParams
+            val params = mapSlot.layoutParams as? RelativeLayout.LayoutParams
             val desired = if (mapSlot.visibility == View.GONE) 0 else currentMapHeight(viewportHeightPx)
-            if (params != null && (params.height != desired || params.weight != 0f)) {
+            if (params != null && params.height != desired) {
                 params.height = desired
-                params.weight = 0f
                 mapSlot.layoutParams = params
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
@@ -693,56 +758,114 @@ class RideMapPanel(
     }
 
     private fun updateMapHeight(availableHeightPx: Int) {
-        val params = mapSlot.layoutParams as? LayoutParams ?: return
+        if (mode != Mode.HISTORY) return
+        val params = mapSlot.layoutParams as? RelativeLayout.LayoutParams ?: return
         val desired = if (mapSlot.visibility == View.GONE) 0 else currentMapHeight(availableHeightPx)
-        if (params.height == desired && params.weight == 0f) return
+        if (params.height == desired) return
         params.height = desired
-        params.weight = 0f
         mapSlot.layoutParams = params
     }
 
     private fun updatePresentationOrder() {
-        if (!::mapSlot.isInitialized || content.childCount < 2) return
-        content.removeViews(2, content.childCount - 2)
-        val pageSpacing = ui.dp(10)
+        if (!::mapSlot.isInitialized || content.childCount < 1) return
+        content.removeViews(1, content.childCount - 1)
         val mapIsVisible = shouldShowMap()
-        val mapLayout = when (mode) {
-            Mode.CHARGING -> if (mapIsVisible) LayoutParams(-1, 0, 1f) else LayoutParams(-1, 0)
-            else -> LayoutParams(-1, currentMapHeight(height))
-        }.apply { topMargin = pageSpacing }
-        mapSlot.layoutParams = mapLayout
+        val chargingDrawer = chargingPage.mapBottomDrawer
+        (chargingDrawer.parent as? ViewGroup)?.removeView(chargingDrawer)
         mapSlot.visibility = if (mapIsVisible) View.VISIBLE else View.GONE
 
         when (mode) {
             Mode.LIVE -> {
-                content.addView(mapSlot, mapLayout)
-                liveScroll.visibility = View.VISIBLE
+                liveDrawer.visibility = View.VISIBLE
+                liveDrawer.maxHeightFraction = if (mapIsVisible) 0.64f else 0.96f
                 historyPage.visibility = View.GONE
                 chargingPage.visibility = View.GONE
-                content.addView(liveScroll, LayoutParams(-1, 0, 1f).apply { topMargin = pageSpacing })
-                content.addView(historyPage, LayoutParams(-1, 0, 1f).apply { topMargin = pageSpacing })
-                content.addView(chargingPage, LayoutParams(-1, 0, 1f).apply { topMargin = pageSpacing })
+                val mapLayout = RelativeLayout.LayoutParams(-1, -1).apply {
+                    addRule(RelativeLayout.BELOW, headerId)
+                    addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+                }
+                content.addView(mapSlot, mapLayout)
+                content.addView(liveDrawer, RelativeLayout.LayoutParams(-1, -2).apply {
+                    addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+                })
+                recenter.visibility = if (mapIsVisible) View.VISIBLE else View.GONE
+                content.addView(recenter, RelativeLayout.LayoutParams(ui.dp(56), ui.dp(56)).apply {
+                    addRule(RelativeLayout.ABOVE, liveDrawerId)
+                    addRule(RelativeLayout.ALIGN_PARENT_END)
+                    rightMargin = ui.dp(16)
+                    bottomMargin = ui.dp(12)
+                })
+                content.addView(historyPage, RelativeLayout.LayoutParams(-1, -2))
+                content.addView(chargingPage, RelativeLayout.LayoutParams(-1, -2))
             }
             Mode.HISTORY -> {
-                content.addView(mapSlot, mapLayout)
-                liveScroll.visibility = View.GONE
+                liveDrawer.visibility = View.GONE
                 historyPage.visibility = View.VISIBLE
                 chargingPage.visibility = View.GONE
-                content.addView(liveScroll, LayoutParams(-1, 0, 1f).apply { topMargin = pageSpacing })
-                content.addView(historyPage, LayoutParams(-1, 0, 1f).apply { topMargin = pageSpacing })
-                content.addView(chargingPage, LayoutParams(-1, 0, 1f).apply { topMargin = pageSpacing })
+                val mapLayout = RelativeLayout.LayoutParams(-1, currentMapHeight(height)).apply {
+                    addRule(RelativeLayout.BELOW, headerId)
+                }
+                content.addView(mapSlot, mapLayout)
+                historyPage.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), 0)
+                content.addView(historyPage, RelativeLayout.LayoutParams(-1, -1).apply {
+                    addRule(RelativeLayout.BELOW, if (mapIsVisible) mapSlotId else headerId)
+                    addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+                })
+                recenter.visibility = if (mapIsVisible) View.VISIBLE else View.GONE
+                content.addView(recenter, RelativeLayout.LayoutParams(ui.dp(56), ui.dp(56)).apply {
+                    addRule(RelativeLayout.ALIGN_BOTTOM, mapSlotId)
+                    addRule(RelativeLayout.ALIGN_PARENT_END)
+                    rightMargin = ui.dp(16)
+                    bottomMargin = ui.dp(12)
+                })
+                content.addView(liveDrawer, RelativeLayout.LayoutParams(-1, -2))
+                content.addView(chargingPage, RelativeLayout.LayoutParams(-1, -2))
             }
             Mode.CHARGING -> {
-                liveScroll.visibility = View.GONE
+                liveDrawer.visibility = View.GONE
                 historyPage.visibility = View.GONE
                 chargingPage.visibility = View.VISIBLE
-                val chargingHeight = if (mapIsVisible) LayoutParams(-1, -2) else LayoutParams(-1, 0, 1f)
-                content.addView(chargingPage, chargingHeight.apply { topMargin = pageSpacing })
+                val chargingParams = RelativeLayout.LayoutParams(-1, if (mapIsVisible) -2 else -1).apply {
+                    addRule(RelativeLayout.BELOW, headerId)
+                    if (!mapIsVisible) addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+                }
+                content.addView(chargingPage, chargingParams)
+                val mapLayout = RelativeLayout.LayoutParams(-1, -1).apply {
+                    addRule(RelativeLayout.BELOW, chargingPageId)
+                    addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+                }
                 content.addView(mapSlot, mapLayout)
-                content.addView(liveScroll, LayoutParams(-1, 0, 1f))
-                content.addView(historyPage, LayoutParams(-1, 0, 1f))
+                if (mapIsVisible) {
+                    chargingDrawer.visibility = View.VISIBLE
+                    content.addView(chargingDrawer, RelativeLayout.LayoutParams(-1, -2).apply {
+                        addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+                    })
+                    recenter.visibility = View.VISIBLE
+                    content.addView(recenter, RelativeLayout.LayoutParams(ui.dp(56), ui.dp(56)).apply {
+                        addRule(RelativeLayout.ABOVE, chargingDrawerId)
+                        addRule(RelativeLayout.ALIGN_PARENT_END)
+                        rightMargin = ui.dp(16)
+                        bottomMargin = ui.dp(12)
+                    })
+                } else {
+                    recenter.visibility = View.GONE
+                    content.addView(recenter, RelativeLayout.LayoutParams(ui.dp(56), ui.dp(56)))
+                }
+                content.addView(liveDrawer, RelativeLayout.LayoutParams(-1, -2))
+                content.addView(historyPage, RelativeLayout.LayoutParams(-1, -2))
             }
         }
+        updateBottomOverlayInset()
+    }
+
+    private fun updateBottomOverlayInset() {
+        val inset = when {
+            mode == Mode.LIVE && liveDrawer.visibility == View.VISIBLE -> liveDrawer.height
+            mode == Mode.CHARGING && chargingPage.isMapMode && chargingPage.mapBottomDrawer.visibility == View.VISIBLE ->
+                chargingPage.mapBottomDrawer.height
+            else -> 0
+        }
+        mapView.setBottomOverlayInset(inset)
     }
 
     private fun shouldShowMap(): Boolean = when (mode) {
@@ -755,7 +878,13 @@ class RideMapPanel(
         val desired = if (shouldShowMap()) View.VISIBLE else View.GONE
         if (mapSlot.visibility != desired) {
             mapSlot.visibility = desired
-            if (mode != Mode.CHARGING) updateMapHeight(height)
+            if (mode == Mode.LIVE) {
+                recenter.visibility = desired
+                liveDrawer.maxHeightFraction = if (desired == View.VISIBLE) 0.64f else 0.96f
+            } else if (mode == Mode.HISTORY) {
+                recenter.visibility = desired
+                updatePresentationOrder()
+            }
         }
     }
 
@@ -809,6 +938,7 @@ class RideMapPanel(
     private fun render(value: RideMapPresentation) {
         lastPresentation = value
         val snapshot = value.snapshot
+        chargingPage.renderRecordingState(snapshot)
         liveStatus.text = when {
             value.error != null -> value.error
             !value.ready -> context.getString(R.string.ride_map_loading)
@@ -822,6 +952,24 @@ class RideMapPanel(
                 MobileRideLifecycleStateDto.IMPORTED -> R.string.live_map_imported
                 else -> R.string.ride_map_idle
             })
+        }
+        val statusColor = when {
+            value.error != null -> ui.highContrastRed
+            snapshot?.state == MobileRideLifecycleStateDto.ACTIVE -> ui.highContrastGreen
+            snapshot?.state == MobileRideLifecycleStateDto.PAUSED -> ui.highContrastCaution
+            snapshot?.state == MobileRideLifecycleStateDto.STOPPED || snapshot?.state == MobileRideLifecycleStateDto.INTERRUPTED -> ui.highContrastRed
+            else -> null
+        }
+        if (statusColor != null) {
+            liveStatusDot.visibility = View.VISIBLE
+            liveStatusDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(statusColor)
+            }
+            liveStatus.setTextColor(ui.foreground)
+        } else {
+            liveStatusDot.visibility = View.GONE
+            liveStatus.setTextColor(ui.muted)
         }
         renderSummary(snapshot)
         // Rust still admits every operation. With no ride, Swift offers Start once storage is ready.
@@ -907,8 +1055,8 @@ class RideMapPanel(
         liveVehicle.text = snapshot.associatedVehicle?.let { resolveVehicleName(it)?.takeIf(String::isNotBlank)
             ?: context.getString(R.string.ride_map_vehicle_name_unavailable) } ?: context.getString(R.string.ride_map_gps_only)
         liveVehicle.setTextColor(when (snapshot.telemetryState) {
-            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_FRESH -> ui.green
-            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY, MobileRideMapCoreTelemetryStateDto.ASSOCIATED_STALE -> ui.yellow
+            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_FRESH -> ui.highContrastGreen
+            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY, MobileRideMapCoreTelemetryStateDto.ASSOCIATED_STALE -> ui.highContrastCaution
             else -> ui.muted
         })
         val telemetryDescription = when (snapshot.telemetryState) {
@@ -942,8 +1090,12 @@ class RideMapPanel(
         }
         recenter.contentDescription = context.getString(title)
         recenter.isSelected = mode == Mode.LIVE && supportsFollow() && followsLatestPoint
-        recenter.setImageDrawable(CutoutIcon(if (mode == Mode.LIVE && !supportsFollow()) CutoutSymbol.FIT_ROUTE else CutoutSymbol.POSITION, ui.brand))
+        val border = if (recenter.isSelected) ui.brand else ui.drawerBorder
+        val iconColor = if (recenter.isSelected) ui.brand else ui.foreground
+        recenter.background = ui.opaqueFloatingSurface(radiusDp = 16, fill = ui.drawerFill, borderColor = border, borderWidthDp = 2f)
+        recenter.setImageDrawable(CutoutIcon(if (mode == Mode.LIVE && !supportsFollow()) CutoutSymbol.FIT_ROUTE else CutoutSymbol.POSITION, iconColor))
         recenter.isEnabled = mode != Mode.LIVE || latestLiveProjection?.points?.isNotEmpty() == true
+        recenter.alpha = if (recenter.isEnabled) 1f else 0.55f
     }
 
     private fun renderActions(actions: List<uniffi.cutout_mobile_ffi.MobileRideEventDto>) {
@@ -962,8 +1114,34 @@ class RideMapPanel(
         liveActions.removeAllViews()
         val stacked = resources.configuration.fontScale >= 1.3f || (resources.configuration.screenWidthDp < 360 && desired.size > 2)
         liveActions.orientation = if (stacked) VERTICAL else HORIZONTAL
+        val yellowBorder = if (ui.dark) Color.parseColor("#D4A800") else Color.parseColor("#8A5700")
+        val greenFill = ui.highContrastGreen
+        val greenText = if (ui.dark) Color.BLACK else Color.WHITE
+        val greenBorder = if (ui.dark) Color.rgb(32, 168, 68) else Color.rgb(12, 74, 37)
+        val stopFill = if (ui.dark) Color.rgb(220, 48, 38) else Color.rgb(184, 29, 36)
+        val stopBorder = if (ui.dark) Color.rgb(255, 105, 97) else Color.rgb(138, 18, 24)
+        val discardTint = if (ui.dark) Color.rgb(255, 92, 82) else Color.rgb(184, 29, 36)
         desired.forEachIndexed { index, (event, title) ->
-            val action = ui.action(context.getString(title), event == uniffi.cutout_mobile_ffi.MobileRideEventDto.START) {
+            val (fill, textColor, borderColor, borderDp) = when (event) {
+                MobileRideEventDto.START, MobileRideEventDto.PAUSE, MobileRideEventDto.SAVE ->
+                    ActionStyle(ui.yellow, Color.BLACK, yellowBorder, 1.5f)
+                MobileRideEventDto.RESUME ->
+                    ActionStyle(greenFill, greenText, greenBorder, 1.5f)
+                MobileRideEventDto.STOP ->
+                    ActionStyle(stopFill, Color.WHITE, stopBorder, 1.5f)
+                MobileRideEventDto.DISCARD ->
+                    ActionStyle(ui.drawerFill, discardTint, discardTint, 2f)
+                else ->
+                    ActionStyle(ui.card, ui.foreground, ui.drawerBorder, 1.5f)
+            }
+            val action = ui.gloveButton(
+                title = context.getString(title),
+                fill = fill,
+                textColor = textColor,
+                borderColor = borderColor,
+                borderWidthDp = borderDp,
+                minHeightDp = 56,
+            ) {
                 if (event == uniffi.cutout_mobile_ffi.MobileRideEventDto.START) onRequestLocation()
                 val completion: (Result<uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto>) -> Unit = { result ->
                     result.onFailure { liveStatus.text = it.message ?: context.getString(R.string.ride_map_error_title) }
@@ -983,20 +1161,12 @@ class RideMapPanel(
                     else -> Unit
                 }
             }.apply { tag = "ride_map_action_${event.name.lowercase()}" }
-            when (event) {
-                MobileRideEventDto.PAUSE, MobileRideEventDto.RESUME, MobileRideEventDto.SAVE -> {
-                    action.background = ui.rounded(14, ui.yellow, false); action.setTextColor(Color.BLACK)
-                }
-                MobileRideEventDto.STOP -> {
-                    action.background = ui.rounded(14, ui.red, false); action.setTextColor(Color.WHITE)
-                }
-                MobileRideEventDto.DISCARD -> action.setTextColor(ui.red)
-                else -> Unit
-            }
             liveActions.addView(action, (if (stacked) LayoutParams(-1, -2) else LayoutParams(0, -2, 1f)).apply {
-                if (index > 0) { if (stacked) topMargin = ui.dp(8) else leftMargin = ui.dp(8) }
+                if (index > 0) { if (stacked) topMargin = ui.dp(12) else leftMargin = ui.dp(14) }
             })
         }
     }
+
+    private data class ActionStyle(val fill: Int, val textColor: Int, val borderColor: Int, val borderDp: Float)
 
 }

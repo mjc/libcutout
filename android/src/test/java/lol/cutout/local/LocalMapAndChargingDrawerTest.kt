@@ -1,0 +1,442 @@
+package lol.cutout.local
+
+import android.app.Activity
+import android.content.Context
+import android.content.DialogInterface
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.TextView
+import lol.cutout.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.geometry.LatLng
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowSystemClock
+import uniffi.cutout_mobile_ffi.*
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LocalMapAndChargingDrawerTest {
+    @Test
+    fun liveMapRecordingControlsMeetFiftySixDpTargetAndPreserveActionsAndDialogs() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = host.get()
+        val runtime = RideMapRuntime(activity)
+        val charging = AndroidChargingClient(activity, runtime)
+        val panel = RideMapPanel(
+            activity,
+            runtime,
+            charging,
+            onRequestLocation = {},
+            onExport = {},
+            mapSurfaceFactory = { FakeMapSurface(it) },
+        )
+        activity.setContentView(panel)
+        val ui = CutoutUi(activity)
+        val minTargetPx = ui.dp(56)
+        val minGapPx = ui.dp(12)
+        try {
+            assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+
+            val start = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_start"))
+            assertTrue("Start button must be at least 56dp tall", start.height >= minTargetPx)
+            assertTrue("Start minimumHeight must be at least 56dp", start.minimumHeight >= minTargetPx)
+
+            assertTrue(start.performClick())
+            val active = await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
+            assertEquals(MobileRideLifecycleStateDto.ACTIVE, active?.state)
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+
+            val pause = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_pause"))
+            val stopWhileActive = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_stop"))
+            assertTrue("Pause button must be at least 56dp tall", pause.height >= minTargetPx)
+            assertTrue("Stop button must be at least 56dp tall", stopWhileActive.height >= minTargetPx)
+            assertTrue("Pause and Stop must have generous spacing", stopWhileActive.left - pause.right >= minGapPx)
+
+            assertTrue(pause.performClick())
+            val paused = await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
+            assertEquals(MobileRideLifecycleStateDto.PAUSED, paused?.state)
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+
+            val resume = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_resume"))
+            val stopWhilePaused = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_stop"))
+            assertTrue("Resume button must be at least 56dp tall", resume.height >= minTargetPx)
+            assertTrue("Stop button must be at least 56dp tall", stopWhilePaused.height >= minTargetPx)
+
+            assertTrue(stopWhilePaused.performClick())
+            val stopped = await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
+            assertEquals(MobileRideLifecycleStateDto.STOPPED, stopped?.state)
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+
+            val save = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_save"))
+            val discard = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_discard"))
+            assertTrue("Save button must be at least 56dp tall", save.height >= minTargetPx)
+            assertTrue("Discard button must be at least 56dp tall", discard.height >= minTargetPx)
+            assertTrue("Save and Discard must have generous spacing", discard.left - save.right >= minGapPx)
+
+            assertTrue(discard.performClick())
+            val confirmation = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(confirmation.isShowing)
+            confirmation.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            shadowOf(activity.mainLooper).idle()
+            assertNull(await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) })
+        } finally {
+            cleanupRide(runtime)
+            shadowOf(activity.mainLooper).idle()
+            panel.onHostDestroy()
+            charging.close()
+            runtime.close()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun liveMapShowsOpaqueBottomDrawerAndFiftySixDpRecenterAboveDrawer() {
+        for (dark in listOf(false, true)) {
+            val host = Robolectric.buildActivity(Activity::class.java).setup()
+            val activity = host.get()
+            val context = configuredContext(activity, dark)
+            val runtime = RideMapRuntime(context)
+            val charging = AndroidChargingClient(context, runtime)
+            val panel = RideMapPanel(
+                context,
+                runtime,
+                charging,
+                onRequestLocation = {},
+                onExport = {},
+                mapSurfaceFactory = { FakeMapSurface(it) },
+            )
+            activity.setContentView(panel)
+            val ui = CutoutUi(context)
+            val minTargetPx = ui.dp(56)
+            try {
+                assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+                shadowOf(activity.mainLooper).idle()
+
+                await<MobileRideMapCoreSnapshotDto> { done -> runtime.startGpsRide(completed = done) }
+                val baseWallMs = System.currentTimeMillis()
+                await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                    runtime.submitLocationCallback(
+                        samples = listOf(sample(40.7128, -74.0060, baseWallMs.toULong())),
+                        completed = done,
+                    )
+                }
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+                await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                    runtime.submitLocationCallback(
+                        samples = listOf(sample(40.7138, -74.0050, (baseWallMs + 10_000L).toULong())),
+                        completed = done,
+                    )
+                }
+                shadowOf(activity.mainLooper).idle()
+                await<Unit> { done -> runtime.withCore({ }, done) }
+                shadowOf(activity.mainLooper).idle()
+                layoutPanel(panel)
+
+                val slot = checkNotNull(panel.findViewWithTag<View>("ride_map_surface_slot"))
+                val drawer = checkNotNull(panel.findViewWithTag<View>("ride_map_live_drawer"))
+                val recenter = checkNotNull(panel.findViewWithTag<ImageButton>("ride_map_recenter"))
+
+                assertEquals(View.VISIBLE, slot.visibility)
+                assertEquals(panel.width, slot.width)
+                assertEquals(panel.height, slot.bottom)
+
+                assertEquals(View.VISIBLE, drawer.visibility)
+                assertEquals(panel.width, drawer.width)
+                assertEquals(panel.height, drawer.bottom)
+                assertOpaqueTopRoundedDrawer(drawer)
+
+                assertEquals(View.VISIBLE, recenter.visibility)
+                assertTrue("Recenter button must be at least 56dp wide", recenter.width >= minTargetPx)
+                assertTrue("Recenter button must be at least 56dp tall", recenter.height >= minTargetPx)
+                assertTrue("Recenter must sit cleanly above the bottom drawer", recenter.bottom <= drawer.top)
+                assertTrue("Recenter must anchor at bottom-end", recenter.right > panel.width / 2)
+                assertOpaqueSurface(recenter.background)
+            } finally {
+                cleanupRide(runtime)
+                shadowOf(activity.mainLooper).idle()
+                panel.onHostDestroy()
+                charging.close()
+                runtime.close()
+                host.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun chargingMapDrawerControlsAreFiftySixDpAndRecenterSitsAboveOpaqueDrawer() {
+        for (dark in listOf(false, true)) {
+            val host = Robolectric.buildActivity(Activity::class.java).setup()
+            val activity = host.get()
+            val context = configuredContext(activity, dark)
+            val runtime = RideMapRuntime(context)
+            val charging = AndroidChargingClient(context, runtime)
+            val panel = RideMapPanel(
+                context,
+                runtime,
+                charging,
+                onRequestLocation = {},
+                onExport = {},
+                mapSurfaceFactory = { FakeMapSurface(it) },
+            )
+            activity.setContentView(panel)
+            val ui = CutoutUi(context)
+            val minTargetPx = ui.dp(56)
+            val minGapPx = ui.dp(12)
+            try {
+                assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+                shadowOf(activity.mainLooper).idle()
+                assertTrue(panel.findViewWithTag<Button>("ride_map_mode_charging").performClick())
+                shadowOf(activity.mainLooper).idle()
+                layoutPanel(panel)
+
+                val drawer = checkNotNull(panel.findViewWithTag<View>("charging_bottom_drawer"))
+                val addSpot = checkNotNull(panel.findViewWithTag<Button>("charging_drawer_add_spot"))
+                val filter = checkNotNull(panel.findViewWithTag<Button>("charging_drawer_filter"))
+                val recenter = checkNotNull(panel.findViewWithTag<ImageButton>("ride_map_recenter"))
+
+                assertEquals(View.VISIBLE, drawer.visibility)
+                assertEquals(panel.height, drawer.bottom)
+                assertOpaqueTopRoundedDrawer(drawer)
+
+                assertTrue("Charging Add spot must be at least 56dp tall", addSpot.height >= minTargetPx)
+                assertTrue("Charging Filters must be at least 56dp tall", filter.height >= minTargetPx)
+                assertTrue("Charging drawer actions must have generous spacing", filter.left - addSpot.right >= minGapPx)
+
+                assertEquals(View.VISIBLE, recenter.visibility)
+                assertTrue("Charging recenter must be at least 56dp wide", recenter.width >= minTargetPx)
+                assertTrue("Charging recenter must be at least 56dp tall", recenter.height >= minTargetPx)
+                assertTrue("Charging recenter must sit above the charging drawer", recenter.bottom <= drawer.top)
+                assertOpaqueSurface(recenter.background)
+            } finally {
+                cleanupRide(runtime)
+                shadowOf(activity.mainLooper).idle()
+                panel.onHostDestroy()
+                charging.close()
+                runtime.close()
+                host.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun chargingPersistentRecordingBannerShowsWhenActiveOrPausedAndJumpsToLiveMap() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = host.get()
+        val runtime = RideMapRuntime(activity)
+        val charging = AndroidChargingClient(activity, runtime)
+        val panel = RideMapPanel(
+            activity,
+            runtime,
+            charging,
+            onRequestLocation = {},
+            onExport = {},
+            mapSurfaceFactory = { FakeMapSurface(it) },
+        )
+        activity.setContentView(panel)
+        try {
+            assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+            shadowOf(activity.mainLooper).idle()
+
+            val chargingTab = checkNotNull(panel.findViewWithTag<Button>("ride_map_mode_charging"))
+            val liveTab = checkNotNull(panel.findViewWithTag<Button>("ride_map_mode_live"))
+            val chargingPage = checkNotNull(panel.findViewWithTag<ChargingMapPanel>("ride_map_charging_page"))
+            val banner = checkNotNull(chargingPage.findViewWithTag<View>("charging_recording_banner"))
+
+            assertTrue(chargingTab.performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+            assertEquals("Banner must stay hidden when idle", View.GONE, banner.visibility)
+
+            await<MobileRideMapCoreSnapshotDto> { done -> runtime.startGpsRide(completed = done) }
+            val baseWallMs = System.currentTimeMillis()
+            await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                runtime.submitLocationCallback(
+                    samples = listOf(sample(40.7128, -74.0060, baseWallMs.toULong())),
+                    completed = done,
+                )
+            }
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(15))
+            await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                runtime.submitLocationCallback(
+                    samples = listOf(sample(40.7160, -74.0060, (baseWallMs + 15_000L).toULong())),
+                    completed = done,
+                )
+            }
+            shadowOf(activity.mainLooper).idle()
+            await<Unit> { done -> runtime.withCore({ }, done) }
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+
+            assertEquals("Banner must appear while recording in Charging mode", View.VISIBLE, banner.visibility)
+            val activeText = collectText(banner).joinToString(" ")
+            assertTrue("Banner should display active status", activeText.contains(activity.getString(R.string.live_map_recording)))
+            assertTrue("Banner should display distance unit", activeText.contains(activity.getString(R.string.distance_unit)))
+            assertOpaqueSurface(banner.background)
+
+            await<MobileRideMapCoreSnapshotDto> { done -> runtime.pause(done) }
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+            assertEquals("Banner must remain visible while paused", View.VISIBLE, banner.visibility)
+            val pausedText = collectText(banner).joinToString(" ")
+            assertTrue("Banner should display paused status", pausedText.contains(activity.getString(R.string.live_map_paused)))
+
+            assertTrue(banner.performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+            assertTrue("Tapping banner must switch back to Live Map tab", liveTab.isSelected)
+            assertEquals(View.GONE, chargingPage.visibility)
+            val currentAfterJump = await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
+            assertEquals("Jumping to Live Map must not interrupt the recording", MobileRideLifecycleStateDto.PAUSED, currentAfterJump?.state)
+
+            assertTrue(chargingTab.performClick())
+            shadowOf(activity.mainLooper).idle()
+            await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
+            shadowOf(activity.mainLooper).idle()
+            assertEquals("Banner must hide once recording stops", View.GONE, banner.visibility)
+        } finally {
+            cleanupRide(runtime)
+            shadowOf(activity.mainLooper).idle()
+            panel.onHostDestroy()
+            charging.close()
+            runtime.close()
+            host.pause().stop().destroy()
+        }
+    }
+
+    private fun cleanupRide(runtime: RideMapRuntime) {
+        val current = runCatching {
+            await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
+        }.getOrNull() ?: return
+        if (current.state == MobileRideLifecycleStateDto.ACTIVE || current.state == MobileRideLifecycleStateDto.PAUSED) {
+            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) } }
+        }
+        val afterStop = runCatching {
+            await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
+        }.getOrNull()
+        if (afterStop != null && MobileRideEventDto.DISCARD in afterStop.allowedActions) {
+            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) } }
+        }
+    }
+
+    private fun assertOpaqueTopRoundedDrawer(drawer: View) {
+        val drawable = drawer.background as? GradientDrawable
+            ?: error("Drawer background must be an opaque GradientDrawable, got ${drawer.background}")
+        val fillColor = drawable.color?.defaultColor ?: error("Drawer background must have an explicit solid color")
+        assertEquals("Drawer fill must be fully opaque (alpha 255)", 255, Color.alpha(fillColor))
+        val radii = drawable.cornerRadii
+        assertNotNull("Drawer must specify top corner radii", radii)
+        assertTrue("Top corners must be rounded", radii!![0] > 0f && radii[2] > 0f)
+        assertEquals("Bottom corners must sit flush at 0", 0f, radii[4], 0.01f)
+        assertEquals("Bottom corners must sit flush at 0", 0f, radii[6], 0.01f)
+    }
+
+    private fun assertOpaqueSurface(drawable: android.graphics.drawable.Drawable?) {
+        val base = when (drawable) {
+            is LayerDrawable -> drawable.getDrawable(0)
+            else -> drawable
+        } as? GradientDrawable ?: error("Expected GradientDrawable surface, got $drawable")
+        val fillColor = base.color?.defaultColor ?: error("Surface must have a solid fill color")
+        assertEquals("Surface fill must be fully opaque (alpha 255)", 255, Color.alpha(fillColor))
+    }
+
+    private fun collectText(view: View): List<String> = buildList {
+        if (view is TextView && !view.text.isNullOrBlank()) add(view.text.toString())
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) addAll(collectText(view.getChildAt(index)))
+        }
+    }
+
+    private fun layoutPanel(panel: View) {
+        val density = panel.resources.displayMetrics.density
+        val width = (393 * density).toInt()
+        val height = (852 * density).toInt()
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        panel.layout(0, 0, width, height)
+    }
+
+    private fun configuredContext(context: Context, dark: Boolean): Context {
+        val configuration = Configuration(context.resources.configuration)
+        val nightMask = Configuration.UI_MODE_NIGHT_MASK
+        configuration.uiMode = (configuration.uiMode and nightMask.inv()) or
+            (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+        return context.createConfigurationContext(configuration)
+    }
+
+    private fun sample(
+        lat: Double,
+        lon: Double,
+        wallClockMs: ULong,
+    ): MobilePhoneLocationSampleDto = MobilePhoneLocationSampleDto(
+        wallClockUnixMs = wallClockMs,
+        sourceTimestampUnixSeconds = null,
+        latitudeDegrees = lat,
+        longitudeDegrees = lon,
+        altitudeMeters = 12.0,
+        horizontalAccuracyMeters = 4.0,
+        verticalAccuracyMeters = 5.0,
+        speedMetersPerSecond = 8.0,
+        speedAccuracyMetersPerSecond = 0.2,
+        courseDegrees = 45.0,
+        courseAccuracyDegrees = 2.0,
+    )
+
+    private fun now(): ULong = SystemClock.elapsedRealtime().toULong()
+
+    private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
+        val latch = CountDownLatch(1)
+        val result = AtomicReference<Result<T>?>()
+        start { result.set(it); latch.countDown() }
+        check(awaitWithMainLooper(latch, 15, TimeUnit.SECONDS)) { "Live map callback did not settle" }
+        return checkNotNull(result.get()).getOrThrow()
+    }
+
+    private class FakeMapSurface(context: Context) : FrameLayout(context), RideMapSurface {
+        override val view: View get() = this
+        override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
+        override var onChargingSpotSelected: ((String) -> Unit)? = null
+        override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
+        override fun showCurrentLocation(latitude: Double, longitude: Double) = Unit
+        override fun clearRoute() = Unit
+        override fun currentMapCenter(): LatLng? = LatLng(40.7128, -74.0060)
+        override fun currentCameraPosition(): CameraPosition? = null
+        override fun restoreCameraPosition(position: CameraPosition?) = Unit
+        override fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String?) = Unit
+        override fun recenter() = Unit
+        override fun setActive(value: Boolean) = Unit
+        override fun onHostStart() = Unit
+        override fun onHostResume() = Unit
+        override fun onHostPause() = Unit
+        override fun onHostStop() = Unit
+        override fun onHostDestroy() = Unit
+        override fun onHostLowMemory() = Unit
+    }
+}
