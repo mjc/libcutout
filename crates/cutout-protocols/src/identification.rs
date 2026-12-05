@@ -7,14 +7,15 @@ pub use cutout_core::{
 };
 use cutout_core::{
     BluetoothServiceUuid, CutoutSessionState, GattChannel, GattFingerprint, ModelRegistryEntry,
-    MonotonicTimestamp, ProtocolFamily,
+    MonotonicTimestamp, ProtocolFamily, ProtocolId,
 };
 
+use crate::protocols::{CatalogDetectorProbe, PROTOCOL_DESCRIPTORS};
 use crate::{
     BegodeBanner, BegodeBannerParse, BegodeFrame, BegodeFrameParseResult, BegodeFrameReassembler,
-    DeviceFamily, ProtocolFamilyClassification, VescReadOnlyStreamDecoder,
-    VescReadOnlyStreamResult, VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler,
-    VeteranTelemetry, classify_begode_ascii_banner,
+    ProtocolFamilyClassification, VescReadOnlyStreamDecoder, VescReadOnlyStreamResult,
+    VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler, VeteranTelemetry,
+    classify_begode_ascii_banner,
 };
 
 /// Protocol-owned result of requesting identification queries.
@@ -182,6 +183,7 @@ pub struct DeviceDetectionSession {
     begode_reassembler: BegodeFrameReassembler,
     veteran_reassembler: VeteranFrameReassembler,
     vesc_decoder: VescReadOnlyStreamDecoder,
+    catalog_probes: Vec<CatalogDetectorProbe>,
     next_begode_query: usize,
 }
 
@@ -270,6 +272,10 @@ pub enum ProtocolFamilyState {
     /// A CRC-valid Backfire telemetry report has been confirmed on its notify characteristic.
     Backfire,
 
+    /// A validated wire frame from a registered read-only catalog protocol has been confirmed
+    /// on its pinned GATT service and notify characteristic.
+    Catalog(ProtocolId),
+
     /// Strong wire evidence reported incompatible protocol families.
     Conflict,
 }
@@ -314,6 +320,7 @@ impl DeviceDetectionResolution {
             | ProtocolFamilyState::BegodeGotway
             | ProtocolFamilyState::Vesc
             | ProtocolFamilyState::Backfire
+            | ProtocolFamilyState::Catalog(_)
             | ProtocolFamilyState::Conflict => false,
         }
     }
@@ -429,6 +436,7 @@ impl DeviceDetectionSession {
             begode_reassembler: BegodeFrameReassembler::default(),
             veteran_reassembler: VeteranFrameReassembler::default(),
             vesc_decoder: VescReadOnlyStreamDecoder::default(),
+            catalog_probes: Vec::new(),
             next_begode_query: 0,
         }
     }
@@ -450,6 +458,7 @@ impl DeviceDetectionSession {
             DeviceDetectionEvent::Gatt { gatt } => {
                 state.identity_mut().gatt.clear();
                 state.identity_mut().gatt.extend_from_slice(gatt);
+                self.catalog_probes.clear();
                 self.refresh_resolution(state, None, None, current.protocol);
             }
             DeviceDetectionEvent::Notification { bytes } => {
@@ -460,17 +469,7 @@ impl DeviceDetectionSession {
                 service,
                 bytes,
             } => {
-                let admits = crate::backfire::admits_from_notification(
-                    state.identity().gatt.as_slice(),
-                    service,
-                    channel,
-                    bytes,
-                );
-                if admits {
-                    self.observe_backfire(state, &current);
-                } else {
-                    self.observe_notification(state, bytes, &current);
-                }
+                self.observe_channel_notification(state, service, channel, bytes, &current);
             }
             DeviceDetectionEvent::ProbeWrite { probe } => {
                 let _ = self.observe_probe_write_at(state, probe, MonotonicTimestamp::default());
@@ -481,6 +480,150 @@ impl DeviceDetectionSession {
         }
 
         self.resolution(state)
+    }
+
+    fn probe_catalog_matches(
+        &mut self,
+        gatt: &[GattFingerprint],
+        service: Option<GattChannel>,
+        channel: GattChannel,
+        bytes: &[u8],
+    ) -> ArrayVec<ProtocolId, 8> {
+        let mut matches = ArrayVec::new();
+        let Some(service_channel) = service else {
+            return matches;
+        };
+        for descriptor in PROTOCOL_DESCRIPTORS {
+            if !descriptor.supports_notify_binding(gatt, Some(service_channel), channel) {
+                continue;
+            }
+            let probe = if let Some(existing) = self
+                .catalog_probes
+                .iter_mut()
+                .find(|existing| existing.matches_key(descriptor.id, service_channel, channel))
+            {
+                existing
+            } else {
+                self.catalog_probes
+                    .push(descriptor.open_detector_probe(service_channel, channel));
+                let Some(last) = self.catalog_probes.last_mut() else {
+                    continue;
+                };
+                last
+            };
+            if probe.probe_notification(bytes) {
+                let _ = matches.try_push(descriptor.id);
+            }
+        }
+        matches
+    }
+
+    fn observe_channel_notification(
+        &mut self,
+        state: &mut CutoutSessionState,
+        service: Option<GattChannel>,
+        channel: GattChannel,
+        bytes: &[u8],
+        current: &DeviceDetectionResolution,
+    ) {
+        let gatt = state.identity().gatt.clone();
+        let admits_backfire =
+            crate::backfire::admits_from_notification(gatt.as_slice(), service, channel, bytes);
+        let catalog_matches = self.probe_catalog_matches(gatt.as_slice(), service, channel, bytes);
+
+        let mut veteran_frame = None;
+        let mut begode_frame = None;
+        let mut veteran_protocol_model = ProtocolModelIdentityEvidence::Missing;
+        for byte in bytes {
+            if let Ok(VeteranFrameParseResult::Complete(frame)) =
+                self.veteran_reassembler.feed_byte_result(*byte)
+            {
+                let observed_model = VeteranTelemetry::decode(&frame)
+                    .map_or(ProtocolModelIdentityEvidence::Missing, |telemetry| {
+                        telemetry.firmware.protocol_model_identity()
+                    });
+                veteran_protocol_model =
+                    merge_protocol_model_evidence(veteran_protocol_model, observed_model);
+                veteran_frame = Some(frame);
+            }
+            if let Ok(BegodeFrameParseResult::Complete(frame)) =
+                self.begode_reassembler.feed_byte_result(*byte)
+            {
+                begode_frame = Some(*frame.as_slice());
+            }
+        }
+        let vesc_reply = match self.vesc_decoder.feed_result(bytes) {
+            Ok(VescReadOnlyStreamResult::Replies { ref replies, .. }) if !replies.is_empty() => {
+                true
+            }
+            _ => false,
+        };
+
+        let observed_builtin = [
+            veteran_frame
+                .as_ref()
+                .map(|_| ProtocolFamilyState::VeteranLeaperkimNosfet),
+            begode_frame
+                .as_ref()
+                .map(|_| ProtocolFamilyState::BegodeGotway),
+            vesc_reply.then_some(ProtocolFamilyState::Vesc),
+            admits_backfire.then_some(ProtocolFamilyState::Backfire),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(
+            ProtocolFamilyState::Unknown,
+            ProtocolFamilyState::merge_observed,
+        );
+        let (frame_observation, observed_protocol, catalog_empty) =
+            reconcile_channel_protocol(current.protocol, observed_builtin, &catalog_matches);
+
+        if admits_backfire
+            && veteran_frame.is_none()
+            && begode_frame.is_none()
+            && !vesc_reply
+            && catalog_empty
+        {
+            self.observe_backfire(state, current);
+            return;
+        }
+        if let ProtocolFamilyState::Catalog(_) = frame_observation
+            && veteran_frame.is_none()
+            && begode_frame.is_none()
+            && !vesc_reply
+            && !admits_backfire
+        {
+            retire_probes(state, observed_protocol);
+            let decision = NotificationDecision {
+                protocol: observed_protocol,
+                banner_model: IdentityBannerEvidence::Missing,
+                protocol_model: ProtocolModelIdentityEvidence::Missing,
+                firmware_banner: false,
+                imu_banner: false,
+                malformed_probe: None,
+            };
+            self.apply_notification_decision(state, &[], current, decision);
+            return;
+        }
+
+        let bytes = veteran_frame.as_ref().map_or_else(
+            || {
+                begode_frame
+                    .as_ref()
+                    .map_or(bytes, |frame| frame.as_slice())
+            },
+            VeteranFrame::as_slice,
+        );
+        retire_probes(state, observed_protocol);
+        let mut decision = NotificationDecision::from_bytes(current.protocol, bytes, vesc_reply);
+        decision.protocol = observed_protocol;
+        if veteran_protocol_model != ProtocolModelIdentityEvidence::Missing {
+            decision.protocol_model = veteran_protocol_model;
+        }
+        if observed_protocol == ProtocolFamilyState::Conflict {
+            decision.protocol_model = ProtocolModelIdentityEvidence::Missing;
+        }
+        self.apply_notification_decision(state, bytes, current, decision);
     }
 
     fn observe_notification(
@@ -732,6 +875,7 @@ impl DeviceDetectionSession {
             ProtocolFamilyState::BegodeGotway => Some(ProtocolFamily::BegodeGotway),
             ProtocolFamilyState::Vesc => Some(ProtocolFamily::Vesc),
             ProtocolFamilyState::Backfire => Some(ProtocolFamily::Backfire),
+            ProtocolFamilyState::Catalog(id) => Some(ProtocolFamily::Catalog(id)),
             ProtocolFamilyState::Unknown | ProtocolFamilyState::Conflict => None,
         };
         let advertised_name = identity
@@ -770,6 +914,44 @@ impl DeviceDetectionSession {
     }
 }
 
+fn reconcile_channel_protocol(
+    current: ProtocolFamilyState,
+    observed_builtin: ProtocolFamilyState,
+    catalog_matches: &[ProtocolId],
+) -> (ProtocolFamilyState, ProtocolFamilyState, bool) {
+    // VESC custom-app packages (such as Float) are compatible with an already-confirmed VESC
+    // session and must not trigger a false conflict.
+    let vesc_active =
+        current == ProtocolFamilyState::Vesc || observed_builtin == ProtocolFamilyState::Vesc;
+    let mut filtered_catalog = ArrayVec::<ProtocolId, 8>::new();
+    for &id in catalog_matches {
+        if vesc_active && id == "vesc-float" {
+            continue;
+        }
+        let _ = filtered_catalog.try_push(id);
+    }
+
+    let catalog_observation = match filtered_catalog.as_slice() {
+        [] => ProtocolFamilyState::Unknown,
+        [single] => ProtocolFamilyState::Catalog(*single),
+        multiple => match current {
+            ProtocolFamilyState::Unknown => ProtocolFamilyState::Unknown,
+            ProtocolFamilyState::Catalog(existing) if multiple.contains(&existing) => {
+                ProtocolFamilyState::Catalog(existing)
+            }
+            _ => ProtocolFamilyState::Conflict,
+        },
+    };
+
+    let frame_observation = match (observed_builtin, catalog_observation) {
+        (ProtocolFamilyState::Unknown, catalog) => catalog,
+        (builtin, ProtocolFamilyState::Unknown) => builtin,
+        (builtin, catalog) => builtin.merge_observed(catalog),
+    };
+    let merged = current.merge_observed(frame_observation);
+    (frame_observation, merged, filtered_catalog.is_empty())
+}
+
 fn protocol_state(
     protocol_family: Option<ProtocolFamily>,
     protocol_conflict: bool,
@@ -782,6 +964,7 @@ fn protocol_state(
         Some(ProtocolFamily::BegodeGotway) => ProtocolFamilyState::BegodeGotway,
         Some(ProtocolFamily::Vesc) => ProtocolFamilyState::Vesc,
         Some(ProtocolFamily::Backfire) => ProtocolFamilyState::Backfire,
+        Some(ProtocolFamily::Catalog(id)) => ProtocolFamilyState::Catalog(id),
         None => ProtocolFamilyState::Unknown,
     }
 }
@@ -798,13 +981,15 @@ fn resolve_staged_identity(
             evidence: IdentityEvidence::empty().with_passive_family_match(),
             protocol_model: ProtocolModelIdentityEvidence::Missing,
         },
-        ProtocolFamilyState::Backfire => StagedIdentityResolution {
-            model: None,
-            outcome: StagedIdentityOutcome::FamilyOnly,
-            confidence: IdentityConfidence::FamilyOnly,
-            evidence: IdentityEvidence::empty().with_passive_family_match(),
-            protocol_model: ProtocolModelIdentityEvidence::Missing,
-        },
+        ProtocolFamilyState::Backfire | ProtocolFamilyState::Catalog(_) => {
+            StagedIdentityResolution {
+                model: None,
+                outcome: StagedIdentityOutcome::FamilyOnly,
+                confidence: IdentityConfidence::FamilyOnly,
+                evidence: IdentityEvidence::empty().with_passive_family_match(),
+                protocol_model: ProtocolModelIdentityEvidence::Missing,
+            }
+        }
         ProtocolFamilyState::Unknown
         | ProtocolFamilyState::VeteranLeaperkimNosfet
         | ProtocolFamilyState::BegodeGotway
@@ -817,6 +1002,7 @@ fn retire_probes(state: &mut CutoutSessionState, observed: ProtocolFamilyState) 
         ProtocolFamilyState::VeteranLeaperkimNosfet
         | ProtocolFamilyState::Vesc
         | ProtocolFamilyState::Backfire
+        | ProtocolFamilyState::Catalog(_)
         | ProtocolFamilyState::Conflict => true,
         ProtocolFamilyState::Unknown | ProtocolFamilyState::BegodeGotway => false,
     };
@@ -888,7 +1074,8 @@ impl<'a> NotificationDecision<'a> {
             | ProtocolFamilyState::VeteranLeaperkimNosfet
             | ProtocolFamilyState::BegodeGotway
             | ProtocolFamilyState::Vesc
-            | ProtocolFamilyState::Backfire => protocol_model,
+            | ProtocolFamilyState::Backfire
+            | ProtocolFamilyState::Catalog(_) => protocol_model,
         };
 
         NotificationDecision {
@@ -925,8 +1112,16 @@ impl ProtocolFamilyState {
             (Self::Unknown, observed) => observed,
             (current, observed) if current == observed => current,
             (
-                Self::VeteranLeaperkimNosfet | Self::BegodeGotway | Self::Vesc | Self::Backfire,
-                Self::VeteranLeaperkimNosfet | Self::BegodeGotway | Self::Vesc | Self::Backfire,
+                Self::VeteranLeaperkimNosfet
+                | Self::BegodeGotway
+                | Self::Vesc
+                | Self::Backfire
+                | Self::Catalog(_),
+                Self::VeteranLeaperkimNosfet
+                | Self::BegodeGotway
+                | Self::Vesc
+                | Self::Backfire
+                | Self::Catalog(_),
             ) => Self::Conflict,
         }
     }
@@ -934,10 +1129,10 @@ impl ProtocolFamilyState {
     fn into_classification(self) -> ProtocolFamilyClassification {
         match self {
             Self::VeteranLeaperkimNosfet => {
-                ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero)
+                ProtocolFamilyClassification::Known(ProtocolFamily::VeteranLeaperkimNosfet)
             }
-            Self::BegodeGotway => ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
-            Self::Unknown | Self::Conflict | Self::Vesc | Self::Backfire => {
+            Self::BegodeGotway => ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
+            Self::Unknown | Self::Conflict | Self::Vesc | Self::Backfire | Self::Catalog(_) => {
                 ProtocolFamilyClassification::Pending
             }
         }
@@ -1272,12 +1467,7 @@ const fn protocol_family_from_classification(
     classification: ProtocolFamilyClassification,
 ) -> Option<ProtocolFamily> {
     match classification {
-        ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero) => {
-            Some(ProtocolFamily::VeteranLeaperkimNosfet)
-        }
-        ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon) => {
-            Some(ProtocolFamily::BegodeGotway)
-        }
+        ProtocolFamilyClassification::Known(family) => Some(family),
         ProtocolFamilyClassification::Pending | ProtocolFamilyClassification::Unknown => None,
     }
 }
@@ -1361,7 +1551,7 @@ mod tests {
     use crate::{
         BEGODE_DATA_CHANNEL, BEGODE_FALCON_REGISTRY_ENTRY, BEGODE_SERVICE_CHANNEL,
         DeviceDetectionEvent, DeviceDetectionResolution,
-        DeviceDetectionSession as ProtocolDetectionSession, DeviceFamily, IdentityBannerEvidence,
+        DeviceDetectionSession as ProtocolDetectionSession, IdentityBannerEvidence,
         IdentityConfidence, IdentityEvidence, ModelBanner, NOSFET_AERO_REGISTRY_ENTRY,
         PendingProbe, ProtocolFamilyClassification, ProtocolFamilyState,
         ProtocolModelIdentityEvidence, StagedIdentityInput, StagedIdentityOutcome,
@@ -1585,7 +1775,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: None,
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::Missing,
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1603,7 +1793,7 @@ mod tests {
         let input = StagedIdentityInput {
             advertised_name: Some("Begode_Falcon"),
             gatt: &BEGODE_GATT,
-            stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+            stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
             banner_model: IdentityBannerEvidence::model("Falcon"),
             protocol_model: ProtocolModelIdentityEvidence::Missing,
         };
@@ -1622,7 +1812,7 @@ mod tests {
         let resolution = identify_known_model(&StagedIdentityInput {
             advertised_name: Some("Begode_Falcon"),
             gatt: &BEGODE_GATT,
-            stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+            stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
             banner_model: IdentityBannerEvidence::model("Falcon"),
             protocol_model: ProtocolModelIdentityEvidence::Missing,
         });
@@ -1674,7 +1864,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Begode_Falcon"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::Malformed,
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1694,7 +1884,9 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Falcon"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero),
+                stream_family: ProtocolFamilyClassification::Known(
+                    ProtocolFamily::VeteranLeaperkimNosfet,
+                ),
                 banner_model: IdentityBannerEvidence::model("Falcon"),
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1713,7 +1905,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Begode_Master"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::model("Master"),
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1745,7 +1937,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Falcon"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::model("Falcon"),
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1777,7 +1969,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Shared"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::Missing,
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },

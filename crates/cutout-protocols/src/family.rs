@@ -1,18 +1,10 @@
-/// Protocol device family used by capture-backed fixtures.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DeviceFamily {
-    /// NOSFET/Aero/Veteran family.
-    NosfetAero,
-
-    /// Begode/Falcon family.
-    BegodeFalcon,
-}
+use cutout_core::ProtocolFamily;
 
 /// Classification of a notification stream by protocol family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProtocolFamilyClassification {
     /// The bytes identified a known family.
-    Known(DeviceFamily),
+    Known(ProtocolFamily),
 
     /// The bytes were insufficient to make a decision.
     Pending,
@@ -30,10 +22,10 @@ impl ProtocolFamilyClassifier {
     #[must_use]
     pub fn classify(bytes: &[u8]) -> ProtocolFamilyClassification {
         if matches_prefix(bytes, &[0xdc, 0x5a, 0x5c]) {
-            return ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero);
+            return ProtocolFamilyClassification::Known(ProtocolFamily::VeteranLeaperkimNosfet);
         }
         if matches_prefix(bytes, &[0x55, 0xaa]) {
-            return ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon);
+            return ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway);
         }
         if complete_or_pending(bytes, &[0xdc, 0x5a, 0x5c])
             || complete_or_pending(bytes, &[0x55, 0xaa])
@@ -67,15 +59,15 @@ mod tests {
         );
         assert_eq!(
             ProtocolFamilyClassifier::classify(&[0xdc, 0x5a, 0x5c]),
-            ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero)
+            ProtocolFamilyClassification::Known(ProtocolFamily::VeteranLeaperkimNosfet)
         );
         assert_eq!(
             ProtocolFamilyClassifier::classify(&[0x55, 0xaa, 0x19]),
-            ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon)
+            ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway)
         );
         assert_eq!(
             ProtocolFamilyClassifier::classify(&[0x55, 0xaa, 0x19, 0xc1]),
-            ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon)
+            ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway)
         );
         assert_eq!(
             ProtocolFamilyClassifier::classify(&[0x01, 0x02, 0x03]),
@@ -91,11 +83,11 @@ mod tests {
         );
         assert_eq!(
             ProtocolFamilyClassifier::classify(&[0x55, 0xaa]),
-            ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon)
+            ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway)
         );
         assert_eq!(
             ProtocolFamilyClassifier::classify(&[0x55, 0xaa, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a,]),
-            ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon)
+            ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway)
         );
     }
 }

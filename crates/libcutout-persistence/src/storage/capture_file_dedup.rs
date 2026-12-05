@@ -337,10 +337,7 @@ fn matches_published_capture(
             .checked_add(1)
             .ok_or(StorageError::InvalidDatabaseIdentity)?;
     }
-    if total != expected_size || database.pevcap_capture_chunk(digest, sequence)?.is_some() {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(total == expected_size && database.pevcap_capture_chunk(digest, sequence)?.is_none())
 }
 
 fn read_chunk(file: &mut File, buffer: &mut [u8]) -> Result<usize, StorageError> {

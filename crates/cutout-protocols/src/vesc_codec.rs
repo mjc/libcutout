@@ -23,7 +23,9 @@ pub const VESC_MAX_STREAM_REPLIES: usize = 4;
 
 const VESC_FRAME_START_SHORT: u8 = 2;
 const VESC_FRAME_START_LONG: u8 = 3;
+const VESC_FRAME_START_EXTENDED_24: u8 = 4;
 const VESC_FRAME_END: u8 = 3;
+const VESC_COMM_FW_VERSION: u8 = 0;
 const VESC_COMM_GET_VALUES: u8 = 4;
 const VESC_COMM_GET_STATS: u8 = 128;
 const VESC_COMM_GET_MCCONF: u8 = 14;
@@ -897,6 +899,72 @@ pub enum VescCodecError {
     /// Reply was for a command not exposed by the read-only adapter.
     #[error("unsupported VESC reply")]
     UnsupportedReply,
+
+    /// Extended 24-bit length VESC frame (`04 L:u24BE`) is refused cleanly.
+    #[error("unsupported extended 24-bit VESC frame")]
+    UnsupportedExtendedFrame,
+}
+
+/// Controller hardware identity fields preserved from `COMM_FW_VERSION` (`0x00`).
+///
+/// Preserves controller-level strings (for example `EBMX_X9000`) and 12-byte STM32
+/// UUIDs without inferring a physical `VehicleKind` or OEM vehicle model.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VescHardwareIdentity {
+    /// Major firmware version byte.
+    pub major: u8,
+    /// Minor firmware version byte.
+    pub minor: u8,
+    /// NUL-terminated hardware name string, when present and valid ASCII/UTF-8.
+    pub hardware_name: Option<ArrayString<32>>,
+    /// 12-byte controller UUID following the hardware name, when present.
+    pub uuid: Option<[u8; 12]>,
+    /// Optional pairing-done flag byte.
+    pub pairing_done: Option<u8>,
+    /// Optional test version number byte.
+    pub test_version_number: Option<u8>,
+}
+
+/// Extracts `VescHardwareIdentity` from a complete validated `COMM_FW_VERSION` (`0x00`) frame.
+#[must_use]
+pub fn decode_fw_version_hardware_identity(frame: &[u8]) -> Option<VescHardwareIdentity> {
+    let (payload_start, payload_len, _total_len) = frame_parts(frame).ok()??;
+    let payload = frame.get(payload_start..payload_start.checked_add(payload_len)?)?;
+    if payload.first().copied() != Some(VESC_COMM_FW_VERSION) || payload.len() < 3 {
+        return None;
+    }
+    let major = *payload.get(1)?;
+    let minor = *payload.get(2)?;
+    let rest = payload.get(3..)?;
+    let nul_pos = rest.iter().position(|&b| b == 0)?;
+    let name_bytes = rest.get(..nul_pos)?;
+    let hardware_name = core::str::from_utf8(name_bytes)
+        .ok()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(bounded_hardware_name);
+    let after_name = rest.get(nul_pos.checked_add(1)?..)?;
+    let uuid: Option<[u8; 12]> = after_name.get(..12).and_then(|s| s.try_into().ok());
+    let pairing_done = after_name.get(12).copied();
+    let test_version_number = after_name.get(13).copied();
+    Some(VescHardwareIdentity {
+        major,
+        minor,
+        hardware_name,
+        uuid,
+        pairing_done,
+        test_version_number,
+    })
+}
+
+fn bounded_hardware_name(value: &str) -> ArrayString<32> {
+    let mut out = ArrayString::new();
+    for ch in value.chars() {
+        if out.try_push(ch).is_err() {
+            break;
+        }
+    }
+    out
 }
 
 /// Private VESC codec adapter with libcutout-owned public types.
@@ -946,6 +1014,7 @@ pub struct VescReadOnlyStreamDecoder {
     buffer: [u8; VESC_MAX_FRAME_LEN],
     read_position: usize,
     write_position: usize,
+    last_hardware_identity: Option<VescHardwareIdentity>,
 }
 
 impl Default for VescReadOnlyStreamDecoder {
@@ -962,7 +1031,14 @@ impl VescReadOnlyStreamDecoder {
             buffer: [0; VESC_MAX_FRAME_LEN],
             read_position: 0,
             write_position: 0,
+            last_hardware_identity: None,
         }
+    }
+
+    /// Returns the most recently observed controller hardware identity from `COMM_FW_VERSION`.
+    #[must_use]
+    pub const fn last_hardware_identity(&self) -> Option<&VescHardwareIdentity> {
+        self.last_hardware_identity.as_ref()
     }
 
     /// Feeds bytes into the stream decoder and returns a typed parser result.
@@ -1002,6 +1078,9 @@ impl VescReadOnlyStreamDecoder {
                     let frame = frame.get(..len).ok_or(VescCodecError::DecodeFailed)?;
                     if replies.is_full() {
                         break;
+                    }
+                    if let Some(hw) = decode_fw_version_hardware_identity(frame) {
+                        self.last_hardware_identity = Some(hw);
                     }
                     match decode_frame(frame) {
                         Ok(reply) => {
@@ -1190,6 +1269,18 @@ fn decode_typed_reply(frame: &[u8]) -> Result<Option<VescReadOnlyReply>, VescCod
         return Err(VescCodecError::DecodeFailed);
     };
     match command_id {
+        VESC_COMM_FW_VERSION => {
+            let Some(hw) = decode_fw_version_hardware_identity(frame) else {
+                return Ok(None);
+            };
+            Ok(Some(VescReadOnlyReply::FirmwareInfo {
+                major: hw.major,
+                minor: hw.minor,
+                test_version_number: hw.test_version_number.unwrap_or(0),
+                commit_hash: ArrayString::new(),
+                user_commit_hash: ArrayString::new(),
+            }))
+        }
         93 => {
             let (&index, bytes) = body.split_first().ok_or(VescCodecError::DecodeFailed)?;
             if bytes.len() > VESC_MAX_FRAME_LEN - 4 {
@@ -1471,6 +1562,24 @@ fn recoverable_frame_len(bytes: &[u8]) -> Option<usize> {
             let length = bytes.get(1..3)?.try_into().ok()?;
             (3, usize::from(u16::from_be_bytes(length)))
         }
+        VESC_FRAME_START_EXTENDED_24 => {
+            let len_bytes: [u8; 3] = bytes.get(1..4)?.try_into().ok()?;
+            let payload_len = usize::try_from(u32::from_be_bytes([
+                0,
+                len_bytes[0],
+                len_bytes[1],
+                len_bytes[2],
+            ]))
+            .ok()?;
+            let total_len = 4_usize.checked_add(payload_len)?.checked_add(3)?;
+            if total_len > VESC_MAX_FRAME_LEN {
+                // Consume the buffered oversized 04 frame bytes cleanly without allocating
+                // from the 24-bit length or re-scanning inner bytes as fake short frames.
+                return Some(bytes.len());
+            }
+            return (bytes.len() >= total_len && bytes.get(total_len - 1) == Some(&VESC_FRAME_END))
+                .then_some(total_len);
+        }
         _ => return None,
     };
     let total_len = header_len.checked_add(payload_len)?.checked_add(3)?;
@@ -1500,6 +1609,32 @@ fn frame_parts(bytes: &[u8]) -> Result<Option<(usize, usize, usize)>, VescCodecE
                 .map(u16::from_be_bytes)
                 .map_err(|_| VescCodecError::DecodeFailed)?;
             (3, usize::from(len))
+        }
+        VESC_FRAME_START_EXTENDED_24 => {
+            // Wait for 3-byte 24-bit length header, then refuse cleanly as unsupported
+            // without falling into the 16-bit decoder or allocating from the 24-bit value.
+            if bytes.len() < 4 {
+                return Ok(None);
+            }
+            let len_bytes: [u8; 3] = bytes
+                .get(1..4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or(VescCodecError::DecodeFailed)?;
+            let payload_len = usize::try_from(u32::from_be_bytes([
+                0,
+                len_bytes[0],
+                len_bytes[1],
+                len_bytes[2],
+            ]))
+            .map_err(|_| VescCodecError::UnsupportedExtendedFrame)?;
+            let total_len = 4_usize
+                .checked_add(payload_len)
+                .and_then(|n| n.checked_add(3))
+                .ok_or(VescCodecError::UnsupportedExtendedFrame)?;
+            if total_len <= VESC_MAX_FRAME_LEN && bytes.len() < total_len {
+                return Ok(None);
+            }
+            return Err(VescCodecError::UnsupportedExtendedFrame);
         }
         _ => return Err(VescCodecError::DecodeFailed),
     };
@@ -2836,5 +2971,110 @@ mod tests {
         output
             .try_extend_from_slice(bytes)
             .expect("fixture bytes fit");
+    }
+
+    #[test]
+    fn preserves_comm_fw_version_hardware_name_and_uuid() {
+        let mut payload = vec![VESC_COMM_FW_VERSION, 6, 5];
+        payload.extend_from_slice(b"EBMX_X9000\0");
+        let expected_uuid = [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x20, 0x30, 0x40,
+        ];
+        payload.extend_from_slice(&expected_uuid);
+        payload.push(0); // pairing_done
+        payload.push(2); // test_version_number
+        let crc = vesc_crc16(&payload).to_be_bytes();
+        let mut frame = vec![VESC_FRAME_START_SHORT, u8::try_from(payload.len()).unwrap()];
+        frame.extend_from_slice(&payload);
+        frame.extend_from_slice(&crc);
+        frame.push(VESC_FRAME_END);
+
+        let mut decoder = VescReadOnlyStreamDecoder::new();
+        let res = decoder.feed_result(&frame).expect("decode fw version");
+        assert_eq!(res.into_replies().len(), 1);
+        let hw = decoder
+            .last_hardware_identity()
+            .expect("hardware identity must be preserved");
+        assert_eq!(hw.major, 6);
+        assert_eq!(hw.minor, 5);
+        assert_eq!(hw.hardware_name.as_deref(), Some("EBMX_X9000"));
+        assert_eq!(hw.uuid, Some(expected_uuid));
+        assert_eq!(hw.test_version_number, Some(2));
+    }
+
+    #[test]
+    fn refuses_extended_24bit_frames_without_oom_or_embedded_short_frame_promotion() {
+        // Build a valid short FW_VERSION frame and embed it INSIDE a 04 L:u24BE extended frame.
+        let inner_payload = vec![VESC_COMM_FW_VERSION, 6, 2, b'X', 0];
+        let inner_crc = vesc_crc16(&inner_payload).to_be_bytes();
+        let mut embedded_short = vec![
+            VESC_FRAME_START_SHORT,
+            u8::try_from(inner_payload.len()).unwrap(),
+        ];
+        embedded_short.extend_from_slice(&inner_payload);
+        embedded_short.extend_from_slice(&inner_crc);
+        embedded_short.push(VESC_FRAME_END);
+
+        // Bounded 04 frame carrying the embedded short frame inside its payload.
+        let ext_len = u32::try_from(embedded_short.len()).unwrap();
+        let ext_len_be = ext_len.to_be_bytes();
+        let mut bounded_04 = vec![
+            VESC_FRAME_START_EXTENDED_24,
+            ext_len_be[1],
+            ext_len_be[2],
+            ext_len_be[3],
+        ];
+        bounded_04.extend_from_slice(&embedded_short);
+        bounded_04.extend_from_slice(&vesc_crc16(&embedded_short).to_be_bytes());
+        bounded_04.push(VESC_FRAME_END);
+
+        let mut decoder = VescReadOnlyStreamDecoder::new();
+        let err = decoder.feed_result(&bounded_04);
+        assert!(
+            err.is_err(),
+            "04 L:u24BE frame must be refused without promoting embedded short frame"
+        );
+        assert_eq!(decoder.last_hardware_identity(), None);
+
+        // Oversized 24-bit length (1 MiB declared) must refuse cleanly without OOM.
+        let mut huge_04 = vec![VESC_FRAME_START_EXTENDED_24, 0x10, 0x00, 0x00];
+        huge_04.extend_from_slice(&embedded_short);
+        let err_huge = decoder.feed_result(&huge_04);
+        assert!(err_huge.is_err());
+        assert_eq!(decoder.last_hardware_identity(), None);
+    }
+
+    #[test]
+    fn validates_254_255_256_byte_envelope_boundaries() {
+        // 254-byte payload in 02 short frame -> valid frame_parts
+        let p254 = vec![0xaa_u8; 254];
+        let mut f254 = vec![VESC_FRAME_START_SHORT, 254];
+        f254.extend_from_slice(&p254);
+        f254.extend_from_slice(&vesc_crc16(&p254).to_be_bytes());
+        f254.push(VESC_FRAME_END);
+        assert_eq!(frame_parts(&f254), Ok(Some((2, 254, 259))));
+
+        // 255-byte payload in 02 short frame -> valid frame_parts
+        let p255 = vec![0xbb_u8; 255];
+        let mut f255_short = vec![VESC_FRAME_START_SHORT, 255];
+        f255_short.extend_from_slice(&p255);
+        f255_short.extend_from_slice(&vesc_crc16(&p255).to_be_bytes());
+        f255_short.push(VESC_FRAME_END);
+        assert_eq!(frame_parts(&f255_short), Ok(Some((2, 255, 260))));
+
+        // 255-byte payload in 03 long frame -> valid frame_parts (receiver accepts CRC-valid long form)
+        let mut f255_long = vec![VESC_FRAME_START_LONG, 0x00, 0xff];
+        f255_long.extend_from_slice(&p255);
+        f255_long.extend_from_slice(&vesc_crc16(&p255).to_be_bytes());
+        f255_long.push(VESC_FRAME_END);
+        assert_eq!(frame_parts(&f255_long), Ok(Some((3, 255, 261))));
+
+        // 256-byte payload in 03 long frame -> valid frame_parts
+        let p256 = vec![0xcc_u8; 256];
+        let mut f256_long = vec![VESC_FRAME_START_LONG, 0x01, 0x00];
+        f256_long.extend_from_slice(&p256);
+        f256_long.extend_from_slice(&vesc_crc16(&p256).to_be_bytes());
+        f256_long.push(VESC_FRAME_END);
+        assert_eq!(frame_parts(&f256_long), Ok(Some((3, 256, 262))));
     }
 }

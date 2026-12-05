@@ -8306,7 +8306,7 @@ fn validate_existing_pevcap_confirmation(
     // The file hash already matches this digest. Reuse the stored bytes.
     // Decoding them again would reject a submission whose event-row count
     // differs from an earlier import's record count.
-    if matches!(publication, CapturePublication::SubmissionSnapshot { .. }) {
+    if let CapturePublication::SubmissionSnapshot { .. } = publication {
         if receipt.artifact_digest != preview.artifact_digest {
             return Err(StorageError::PevcapPreviewChanged);
         }

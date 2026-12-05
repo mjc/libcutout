@@ -107,9 +107,7 @@ fn acquire(
             StorageError::WorkerStart(error.to_string())
         })?;
     diagnostic_recording_available.store(true, Ordering::Release);
-    let marker_writes = previous
-        .map(|database| Arc::clone(&database.marker_writes))
-        .unwrap_or_default();
+    let marker_writes = previous.map_or_default(|database| Arc::clone(&database.marker_writes));
     let handle = RideDatabase {
         sender: sender.clone(),
         service_id,

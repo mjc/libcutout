@@ -101,7 +101,7 @@ impl RideRecordingApplication {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct RecoveryContext {
     ride_id: RideId,
     lifecycle: RideLifecycleState,

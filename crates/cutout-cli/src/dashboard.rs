@@ -2394,12 +2394,7 @@ impl fmt::Display for OptionalU16 {
 }
 
 fn family_name(family: ProtocolFamily) -> &'static str {
-    match family {
-        ProtocolFamily::VeteranLeaperkimNosfet => "VeteranLeaperkimNosfet",
-        ProtocolFamily::BegodeGotway => "BegodeGotway",
-        ProtocolFamily::Vesc => "Vesc",
-        ProtocolFamily::Backfire => "Backfire",
-    }
+    family.canonical_name()
 }
 
 fn optional_family_name(family: Option<ProtocolFamily>) -> &'static str {

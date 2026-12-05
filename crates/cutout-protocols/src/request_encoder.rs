@@ -760,7 +760,7 @@ pub(crate) fn request_payload(bytes: &[u8]) -> WritePayload {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DeviceFamily, ProtocolProbe, load_request_fixtures};
+    use crate::{ProtocolProbe, load_request_fixtures};
     use core::mem::size_of;
 
     #[test]
@@ -1664,7 +1664,7 @@ mod tests {
 
         let matched_probes = fixtures
             .iter()
-            .filter(|fixture| fixture.family == DeviceFamily::BegodeFalcon)
+            .filter(|fixture| fixture.family == cutout_core::ProtocolFamily::BegodeGotway)
             .filter_map(|fixture| match fixture.probe {
                 ProtocolProbe::Falcon(probe) => Some((probe, fixture)),
                 ProtocolProbe::Aero(_) => None,

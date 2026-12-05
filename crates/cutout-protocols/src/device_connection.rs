@@ -936,7 +936,8 @@ impl DeviceConnectionSession {
             let identity = device.identity();
             if (identification_complete
                 || identity.model.is_some()
-                || identity.protocol == ProtocolFamily::Vesc)
+                || identity.protocol == ProtocolFamily::Vesc
+                || identity.protocol.catalog_id().is_some())
                 && self.state.connection.finish_detection(token, true)
             {
                 self.device = Some(device);

@@ -746,9 +746,10 @@ impl PhoneDriveEvidenceOutbox {
                 return;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                panic!("phone-drive evidence was still queued");
-            }
+            assert!(
+                !remaining.is_zero(),
+                "phone-drive evidence was still queued"
+            );
             let (guard, wait) = self
                 .idle
                 .wait_timeout(queue, remaining)

@@ -447,6 +447,10 @@ fn existing(
     }
     decode(stored.receipt.as_deref().ok_or(Error::Unavailable)?).map(Some)
 }
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "keeps storage quota check fallible for future server limits"
+)]
 fn check_storage(_connection: &Connection, _actor: &Actor, _additional: u64) -> Result<(), Error> {
     Ok(())
 }

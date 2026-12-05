@@ -676,8 +676,10 @@ fn event_from(
 #[cfg(test)]
 #[test]
 fn failed_deletion_publishes_a_policy_that_committed_while_it_was_queued() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::Disabled);
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::Disabled),
+        ..RecordingState::default()
+    };
     let policy_epoch = reserve_music_cache(&mut state);
     let deletion_epoch = reserve_music_cache(&mut state);
     state.pending_music_deletion_epoch = Some(deletion_epoch);
@@ -706,8 +708,10 @@ fn failed_deletion_publishes_a_policy_that_committed_while_it_was_queued() {
 #[cfg(test)]
 #[test]
 fn failed_deletion_keeps_an_unpolled_policy_receipt_able_to_publish() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::HumanReadable);
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::HumanReadable),
+        ..RecordingState::default()
+    };
     let policy_epoch = reserve_music_cache(&mut state);
     let deletion_epoch = reserve_music_cache(&mut state);
     state.pending_music_deletion_epoch = Some(deletion_epoch);
@@ -734,10 +738,12 @@ fn failed_deletion_keeps_an_unpolled_policy_receipt_able_to_publish() {
 #[cfg(test)]
 #[test]
 fn failed_deletion_keeps_a_newer_published_policy() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::Disabled);
-    state.music_cache_epoch = 1;
-    state.published_music_cache_epoch = 1;
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::Disabled),
+        music_cache_epoch: 1,
+        published_music_cache_epoch: 1,
+        ..RecordingState::default()
+    };
     let older_policy = reserve_music_cache(&mut state);
     let (deletion_epoch, previous, previous_epoch) = queue_selected_music_deletion(&mut state);
     settle_policy_success(&mut state, older_policy, MusicHistoryPolicy::OpaqueItem);
@@ -761,10 +767,12 @@ fn failed_deletion_keeps_a_newer_published_policy() {
 #[cfg(test)]
 #[test]
 fn overlapping_failed_deletions_restore_the_policy_from_before_either() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::HumanReadable);
-    state.music_cache_epoch = 1;
-    state.published_music_cache_epoch = 1;
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::HumanReadable),
+        music_cache_epoch: 1,
+        published_music_cache_epoch: 1,
+        ..RecordingState::default()
+    };
     let (first_epoch, first_previous, first_previous_epoch) =
         queue_selected_music_deletion(&mut state);
     let (second_epoch, second_previous, second_previous_epoch) =
@@ -797,10 +805,12 @@ fn overlapping_failed_deletions_restore_the_policy_from_before_either() {
 #[cfg(test)]
 #[test]
 fn failed_second_deletion_restores_the_policy_published_between_deletions() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::Disabled);
-    state.music_cache_epoch = 1;
-    state.published_music_cache_epoch = 1;
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::Disabled),
+        music_cache_epoch: 1,
+        published_music_cache_epoch: 1,
+        ..RecordingState::default()
+    };
     let older_policy = reserve_music_cache(&mut state);
     let (first_epoch, first_previous, first_previous_epoch) =
         queue_selected_music_deletion(&mut state);
@@ -841,10 +851,12 @@ fn failed_second_deletion_restores_the_policy_published_between_deletions() {
 #[cfg(test)]
 #[test]
 fn successful_deletion_disables_the_cache_when_it_owns_the_fence() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::HumanReadable);
-    state.music_cache_epoch = 1;
-    state.published_music_cache_epoch = 1;
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::HumanReadable),
+        music_cache_epoch: 1,
+        published_music_cache_epoch: 1,
+        ..RecordingState::default()
+    };
     let (epoch, previous, previous_epoch) = queue_selected_music_deletion(&mut state);
     settle_deletion(&mut state, epoch, previous, previous_epoch, &Ok(()));
     assert_eq!(
@@ -857,10 +869,12 @@ fn successful_deletion_disables_the_cache_when_it_owns_the_fence() {
 #[cfg(test)]
 #[test]
 fn successful_earlier_deletion_stays_disabled_when_a_later_deletion_fails() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::HumanReadable);
-    state.music_cache_epoch = 1;
-    state.published_music_cache_epoch = 1;
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::HumanReadable),
+        music_cache_epoch: 1,
+        published_music_cache_epoch: 1,
+        ..RecordingState::default()
+    };
     let (first_epoch, first_previous, first_previous_epoch) =
         queue_selected_music_deletion(&mut state);
     let (second_epoch, second_previous, second_previous_epoch) =
@@ -894,10 +908,12 @@ fn successful_earlier_deletion_stays_disabled_when_a_later_deletion_fails() {
 #[cfg(test)]
 #[test]
 fn failed_later_deletion_then_earlier_success_stays_disabled() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::HumanReadable);
-    state.music_cache_epoch = 1;
-    state.published_music_cache_epoch = 1;
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::HumanReadable),
+        music_cache_epoch: 1,
+        published_music_cache_epoch: 1,
+        ..RecordingState::default()
+    };
     let (first_epoch, first_previous, first_previous_epoch) =
         queue_selected_music_deletion(&mut state);
     let (second_epoch, second_previous, second_previous_epoch) =
@@ -926,10 +942,12 @@ fn failed_later_deletion_then_earlier_success_stays_disabled() {
 #[cfg(test)]
 #[test]
 fn newer_published_policy_survives_an_earlier_successful_deletion() {
-    let mut state = RecordingState::default();
-    state.music_history_policy = Some(MusicHistoryPolicy::OpaqueItem);
-    state.music_cache_epoch = 1;
-    state.published_music_cache_epoch = 1;
+    let mut state = RecordingState {
+        music_history_policy: Some(MusicHistoryPolicy::OpaqueItem),
+        music_cache_epoch: 1,
+        published_music_cache_epoch: 1,
+        ..RecordingState::default()
+    };
     let (first_epoch, first_previous, first_previous_epoch) =
         queue_selected_music_deletion(&mut state);
     let newer_policy = reserve_music_cache(&mut state);

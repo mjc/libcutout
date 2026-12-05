@@ -30,6 +30,7 @@ pub fn capture_resolved_identity(
     };
     Some(MobileResolvedIdentityDto {
         protocol_family: Some(protocol_family),
+        catalog_protocol_id: None,
         model: Some(MobileVerifiedStringDto {
             value: model.into(),
             verification: MobileVerificationStatusDto::HardwareVerified,
@@ -39,7 +40,7 @@ pub fn capture_resolved_identity(
 }
 
 fn map_identity_write(
-    write: Result<CaptureIdentityWrite, CaptureAnnotationError>,
+    write: &Result<CaptureIdentityWrite, CaptureAnnotationError>,
 ) -> MobileCaptureWriteOutcomeDto {
     match write {
         Ok(CaptureIdentityWrite::Unchanged | CaptureIdentityWrite::Accepted) => {
@@ -47,7 +48,9 @@ fn map_identity_write(
         }
         Err(CaptureAnnotationError::CapacityReached) => MobileCaptureWriteOutcomeDto::Rejected,
         Err(CaptureAnnotationError::AdmissionLost { dropped_messages }) => {
-            MobileCaptureWriteOutcomeDto::AdmissionLost { dropped_messages }
+            MobileCaptureWriteOutcomeDto::AdmissionLost {
+                dropped_messages: *dropped_messages,
+            }
         }
         Err(CaptureAnnotationError::NotRecording | CaptureAnnotationError::WriterFailed) => {
             MobileCaptureWriteOutcomeDto::Failed
@@ -104,7 +107,7 @@ impl CutoutSessionStateHandle {
             .reconcile_capture_identity(owner_id, token, change, evidence, detail)?;
         match write {
             Ok(CaptureIdentityWrite::Unchanged) => None,
-            other => Some(map_identity_write(other)),
+            other => Some(map_identity_write(&other)),
         }
     }
 }
@@ -121,7 +124,8 @@ impl MobilePevcapCaptureBuilder {
         detail: Option<String>,
     ) -> MobileCaptureWriteOutcomeDto {
         map_identity_write(
-            self.writer
+            &self
+                .writer
                 .update_resolved_identity(identity.into(), evidence, detail),
         )
     }
@@ -140,7 +144,7 @@ impl MobilePevcapCaptureBuilder {
             .update_resolved_identity(identity, evidence, detail)
         {
             Ok(CaptureIdentityWrite::Unchanged) => None,
-            other => Some(map_identity_write(other)),
+            other => Some(map_identity_write(&other)),
         }
     }
 }
@@ -702,6 +706,7 @@ mod tests {
         let before = builder.metadata();
         let identity = MobileResolvedIdentityDto {
             protocol_family: Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet),
+            catalog_protocol_id: None,
             model: None,
             firmware: None,
         };
@@ -729,6 +734,7 @@ mod tests {
         );
         let identity = MobileResolvedIdentityDto {
             protocol_family: Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet),
+            catalog_protocol_id: None,
             model: None,
             firmware: None,
         };
