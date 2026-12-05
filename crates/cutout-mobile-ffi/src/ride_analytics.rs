@@ -1,17 +1,22 @@
-//! UniFFI bindings for ride history period rollups and gap-preserving ride detail cursor
-//! projections.
+//! `UniFFI` bindings for ride history period rollups, weekly series, personal records,
+//! route thumbnails, and gap-preserving ride detail timeline and aggregate projections.
 
 use cutout_core::{
-    RideDetailCursorState, RideDetailListeningEventInput, RideDetailSampleInput,
-    RideDetailTimelinePoint, RideDetailTimelineTrack, RideHistoryPeriod, RideHistoryPeriodRollup,
-    RideHistoryRollupItem, build_bounded_ride_detail_timeline, build_ride_detail_timeline,
-    compute_ride_history_rollup, project_ride_detail_cursor,
+    RideDetailAggregateSample, RideDetailCursorState, RideDetailListeningEventInput,
+    RideDetailSampleInput, RideDetailTelemetryAggregates, RideDetailTimelinePoint,
+    RideDetailTimelineTrack, RideHistoryPeriod, RideHistoryPeriodRollup,
+    RideHistoryPersonalRecords, RideHistoryRecordCandidate, RideHistoryRollupItem,
+    RideHistoryWeeklyBucket, RideSpeedIntensityTier, RouteThumbnailInputPoint, RouteThumbnailPoint,
+    VehicleKind, build_bounded_ride_detail_timeline, build_ride_detail_timeline,
+    build_route_thumbnail_polyline, classify_route_intensity_tiers, compute_ride_detail_aggregates,
+    compute_ride_history_rollup, compute_ride_personal_records, compute_weekly_ride_series,
+    project_ride_detail_cursor,
 };
 use libcutout_persistence as persistence;
 
 use crate::{
-    MobileRideDatabaseError, MobileRideHistoryFilterDto, MobileRideIdDto, RideDatabaseHandle,
-    map_ride_database_error, mobile_history_query, parse_mobile_ride_id,
+    MobileRideDatabaseError, MobileRideHistoryFilterDto, MobileRideIdDto, MobileVehicleKindDto,
+    RideDatabaseHandle, map_ride_database_error, mobile_history_query, parse_mobile_ride_id,
 };
 
 /// Time window used to aggregate ride history metrics.
@@ -580,6 +585,349 @@ pub fn mobile_project_ride_detail_cursor(
     project_ride_detail_cursor(&core_timeline, &core_events, cursor_elapsed_ms).into()
 }
 
+/// Aggregated ride metrics for one 7-day bucket in an 8-week series.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideHistoryWeeklyBucketDto {
+    /// Bucket index (`0` = oldest 7-day window, `7` = current trailing 7-day window).
+    pub week_index: u8,
+    /// Inclusive window start timestamp in Unix epoch milliseconds.
+    pub week_start_ms: u64,
+    /// Window end timestamp in Unix epoch milliseconds.
+    pub week_end_ms: u64,
+    /// Number of rides started inside this bucket.
+    pub ride_count: u32,
+    /// Total recorded distance across rides in this bucket in millimetres.
+    pub total_distance_mm: u64,
+    /// Total recorded active duration across rides in this bucket in milliseconds.
+    pub total_duration_ms: u64,
+}
+
+impl From<RideHistoryWeeklyBucket> for MobileRideHistoryWeeklyBucketDto {
+    fn from(value: RideHistoryWeeklyBucket) -> Self {
+        Self {
+            week_index: value.week_index,
+            week_start_ms: value.week_start_ms,
+            week_end_ms: value.week_end_ms,
+            ride_count: value.ride_count,
+            total_distance_mm: value.total_distance_mm,
+            total_duration_ms: value.total_duration_ms,
+        }
+    }
+}
+
+/// Computes an 8-week trailing ride series spanning `[now - 56d, now]`.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes Vec arguments by value"
+)]
+pub fn mobile_compute_weekly_ride_series(
+    now_wall_clock_ms: u64,
+    items: Vec<MobileRideHistoryRollupInputDto>,
+) -> Vec<MobileRideHistoryWeeklyBucketDto> {
+    let core_items: Vec<RideHistoryRollupItem> = items.into_iter().map(Into::into).collect();
+    compute_weekly_ride_series(now_wall_clock_ms, &core_items)
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// Candidate ride summary evaluated by [`mobile_compute_ride_personal_records`].
+#[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideHistoryRecordCandidateDto {
+    /// Stable ride identifier.
+    pub ride_id: String,
+    /// Physical vehicle category for this ride, if known.
+    pub vehicle_kind: Option<MobileVehicleKindDto>,
+    /// Recorded ride distance in millimetres.
+    pub distance_mm: u64,
+    /// Peak speed observed during the ride in millimetres per second, if known.
+    pub max_speed_mm_per_s: Option<i32>,
+    /// Total elevation gain observed during the ride in millimetres, if known.
+    pub elevation_gain_mm: Option<u64>,
+}
+
+impl From<MobileRideHistoryRecordCandidateDto> for RideHistoryRecordCandidate {
+    fn from(value: MobileRideHistoryRecordCandidateDto) -> Self {
+        Self {
+            ride_id: value.ride_id,
+            vehicle_kind: value.vehicle_kind.map(VehicleKind::from),
+            distance_mm: value.distance_mm,
+            max_speed_mm_per_s: value.max_speed_mm_per_s,
+            elevation_gain_mm: value.elevation_gain_mm,
+        }
+    }
+}
+
+/// Truthful personal records across matching candidate rides.
+#[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideHistoryPersonalRecordsDto {
+    /// Identifier of the longest ride (`distance_mm > 0`), if any.
+    pub longest_ride_id: Option<String>,
+    /// Distance of the longest ride in millimetres, if any.
+    pub longest_ride_mm: Option<u64>,
+    /// Identifier of the fastest ride (`abs(max_speed) > 0`), if any.
+    pub fastest_ride_id: Option<String>,
+    /// Peak speed magnitude of the fastest ride in millimetres per second, if any.
+    pub fastest_speed_mm_per_s: Option<i32>,
+    /// Identifier of the ride with the most elevation gain (`elevation_gain_mm > 0`), if any.
+    pub most_climb_ride_id: Option<String>,
+    /// Elevation gain of the top climbing ride in millimetres, if any.
+    pub most_climb_mm: Option<u64>,
+}
+
+impl From<RideHistoryPersonalRecords> for MobileRideHistoryPersonalRecordsDto {
+    fn from(value: RideHistoryPersonalRecords) -> Self {
+        Self {
+            longest_ride_id: value.longest_ride_id,
+            longest_ride_mm: value.longest_ride_mm,
+            fastest_ride_id: value.fastest_ride_id,
+            fastest_speed_mm_per_s: value.fastest_speed_mm_per_s,
+            most_climb_ride_id: value.most_climb_ride_id,
+            most_climb_mm: value.most_climb_mm,
+        }
+    }
+}
+
+/// Computes personal records across `candidates`, optionally filtered by `vehicle_kind_filter`.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes Vec arguments by value"
+)]
+pub fn mobile_compute_ride_personal_records(
+    candidates: Vec<MobileRideHistoryRecordCandidateDto>,
+    vehicle_kind_filter: Option<MobileVehicleKindDto>,
+) -> MobileRideHistoryPersonalRecordsDto {
+    let core_candidates: Vec<RideHistoryRecordCandidate> =
+        candidates.into_iter().map(Into::into).collect();
+    compute_ride_personal_records(&core_candidates, vehicle_kind_filter.map(VehicleKind::from))
+        .into()
+}
+
+/// Relative or thresholded speed intensity band for route coloring and breakdown shares.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, uniffi::Enum)]
+pub enum MobileRideSpeedIntensityTierDto {
+    /// Speed reading is absent.
+    #[default]
+    Unknown,
+    /// Low-intensity cruising speed.
+    Cruise,
+    /// Moderate-to-brisk riding speed.
+    Fast,
+    /// High-intensity push near the ride peak or high absolute speed.
+    Send,
+}
+
+impl From<RideSpeedIntensityTier> for MobileRideSpeedIntensityTierDto {
+    fn from(value: RideSpeedIntensityTier) -> Self {
+        match value {
+            RideSpeedIntensityTier::Unknown => Self::Unknown,
+            RideSpeedIntensityTier::Cruise => Self::Cruise,
+            RideSpeedIntensityTier::Fast => Self::Fast,
+            RideSpeedIntensityTier::Send => Self::Send,
+        }
+    }
+}
+
+/// Classifies each speed sample in a route relative to the route's peak speed magnitude.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes Vec arguments by value"
+)]
+pub fn mobile_classify_route_intensity_tiers(
+    speeds_mm_per_s: Vec<Option<i32>>,
+) -> Vec<MobileRideSpeedIntensityTierDto> {
+    classify_route_intensity_tiers(&speeds_mm_per_s)
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// Input GPS and speed sample used to construct a compact route thumbnail polyline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRouteThumbnailInputPointDto {
+    /// WGS84 latitude scaled by `1e7`.
+    pub latitude_e7: i32,
+    /// WGS84 longitude scaled by `1e7`.
+    pub longitude_e7: i32,
+    /// Instantaneous speed in millimetres per second, if known.
+    pub speed_mm_per_s: Option<i32>,
+    /// Canonical route segment identifier.
+    pub segment_id: u32,
+}
+
+impl From<MobileRouteThumbnailInputPointDto> for RouteThumbnailInputPoint {
+    fn from(value: MobileRouteThumbnailInputPointDto) -> Self {
+        Self {
+            latitude_e7: value.latitude_e7,
+            longitude_e7: value.longitude_e7,
+            speed_mm_per_s: value.speed_mm_per_s,
+            segment_id: value.segment_id,
+        }
+    }
+}
+
+/// Normalized route thumbnail vertex in top-down `0..=1_000` permille screen coordinates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRouteThumbnailPointDto {
+    /// Horizontal screen coordinate (`60..=940` when bounded, `500` when degenerate).
+    pub x_permille: u16,
+    /// Vertical top-down screen coordinate (`60..=940` when bounded; higher latitude = smaller `y`).
+    pub y_permille: u16,
+    /// Classified speed intensity tier at this point.
+    pub intensity: MobileRideSpeedIntensityTierDto,
+    /// `false` for the first point or across a segment boundary.
+    pub connected_to_previous: bool,
+}
+
+impl From<RouteThumbnailPoint> for MobileRouteThumbnailPointDto {
+    fn from(value: RouteThumbnailPoint) -> Self {
+        Self {
+            x_permille: value.x_permille,
+            y_permille: value.y_permille,
+            intensity: value.intensity.into(),
+            connected_to_previous: value.connected_to_previous,
+        }
+    }
+}
+
+/// Builds a bounded, aspect-preserving route thumbnail polyline centered in `[60..=940]` permille.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes Vec arguments by value"
+)]
+pub fn mobile_build_route_thumbnail_polyline(
+    points: Vec<MobileRouteThumbnailInputPointDto>,
+    max_points: u32,
+) -> Vec<MobileRouteThumbnailPointDto> {
+    let core_points: Vec<RouteThumbnailInputPoint> = points.into_iter().map(Into::into).collect();
+    build_route_thumbnail_polyline(&core_points, max_points)
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// One ordered or unordered telemetry sample supplied to [`mobile_compute_ride_detail_aggregates`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideDetailAggregateSampleDto {
+    /// Elapsed time since the start of the ride in milliseconds.
+    pub elapsed_ms: u64,
+    /// Instantaneous speed in millimetres per second, if known.
+    pub speed_mm_per_s: Option<i32>,
+    /// PWM / duty usage in permille (`0..=1_000`), if known.
+    pub pwm_permille: Option<u16>,
+    /// Altitude in millimetres, if known.
+    pub altitude_mm: Option<i64>,
+    /// Hottest vehicle temperature in millicelsius, if known.
+    pub temperature_mc: Option<i32>,
+    /// Battery percentage (`0..=100`), if known.
+    pub battery_percent: Option<u8>,
+    /// Vehicle pitch angle in millidegrees, if known.
+    pub pitch_millidegrees: Option<i32>,
+    /// Acceleration magnitude in milli-g, if known.
+    pub accel_milli_g: Option<u32>,
+    /// Canonical route segment identifier.
+    pub segment_id: u32,
+}
+
+impl From<MobileRideDetailAggregateSampleDto> for RideDetailAggregateSample {
+    fn from(value: MobileRideDetailAggregateSampleDto) -> Self {
+        Self {
+            elapsed_ms: value.elapsed_ms,
+            speed_mm_per_s: value.speed_mm_per_s,
+            pwm_permille: value.pwm_permille,
+            altitude_mm: value.altitude_mm,
+            temperature_mc: value.temperature_mc,
+            battery_percent: value.battery_percent,
+            pitch_millidegrees: value.pitch_millidegrees,
+            accel_milli_g: value.accel_milli_g,
+            segment_id: value.segment_id,
+        }
+    }
+}
+
+/// Truthful peak telemetry aggregates and speed intensity shares for a completed ride.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideDetailTelemetryAggregatesDto {
+    /// Highest observed speed magnitude in millimetres per second, if known.
+    pub max_speed_mm_per_s: Option<i32>,
+    /// Mean of known speed magnitudes in millimetres per second, if any speed samples exist.
+    pub average_speed_mm_per_s: Option<i32>,
+    /// Highest observed PWM / duty usage in permille (`0..=1_000`), if known.
+    pub max_pwm_permille: Option<u16>,
+    /// Longest contiguous duration within `50` permille of `max_pwm_permille` across connected samples.
+    pub peak_pwm_held_ms: Option<u64>,
+    /// Sum of positive altitude steps `>= 1_500` mm within connected samples, if at least two altitude samples exist.
+    pub elevation_gain_mm: Option<u64>,
+    /// Sum of negative altitude steps `>= 1_500` mm within connected samples, if at least two altitude samples exist.
+    pub elevation_loss_mm: Option<u64>,
+    /// Highest observed temperature in millicelsius, if known.
+    pub max_temperature_mc: Option<i32>,
+    /// First observed battery percentage (`0..=100`), if known.
+    pub battery_start_percent: Option<u8>,
+    /// Last observed battery percentage (`0..=100`), if known.
+    pub battery_end_percent: Option<u8>,
+    /// Saturated battery percentage depleted from start to end, if both are known.
+    pub battery_used_percent: Option<u8>,
+    /// Highest observed pitch angle magnitude in millidegrees, if known.
+    pub max_pitch_millidegrees: Option<i32>,
+    /// Highest observed acceleration in milli-g, if known.
+    pub max_accel_milli_g: Option<u32>,
+    /// Share of samples classified as `Cruise` in permille (`0..=1_000`).
+    pub cruise_share_permille: u16,
+    /// Share of samples classified as `Fast` in permille (`0..=1_000`).
+    pub fast_share_permille: u16,
+    /// Share of samples classified as `Send` in permille (`0..=1_000`).
+    pub send_share_permille: u16,
+    /// Share of samples classified as `Unknown` in permille (`0..=1_000`).
+    pub unknown_share_permille: u16,
+}
+
+impl From<RideDetailTelemetryAggregates> for MobileRideDetailTelemetryAggregatesDto {
+    fn from(value: RideDetailTelemetryAggregates) -> Self {
+        Self {
+            max_speed_mm_per_s: value.max_speed_mm_per_s,
+            average_speed_mm_per_s: value.average_speed_mm_per_s,
+            max_pwm_permille: value.max_pwm_permille,
+            peak_pwm_held_ms: value.peak_pwm_held_ms,
+            elevation_gain_mm: value.elevation_gain_mm,
+            elevation_loss_mm: value.elevation_loss_mm,
+            max_temperature_mc: value.max_temperature_mc,
+            battery_start_percent: value.battery_start_percent,
+            battery_end_percent: value.battery_end_percent,
+            battery_used_percent: value.battery_used_percent,
+            max_pitch_millidegrees: value.max_pitch_millidegrees,
+            max_accel_milli_g: value.max_accel_milli_g,
+            cruise_share_permille: value.cruise_share_permille,
+            fast_share_permille: value.fast_share_permille,
+            send_share_permille: value.send_share_permille,
+            unknown_share_permille: value.unknown_share_permille,
+        }
+    }
+}
+
+/// Computes truthful peak telemetry aggregates and intensity shares for one ride's samples.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes Vec arguments by value"
+)]
+pub fn mobile_compute_ride_detail_aggregates(
+    samples: Vec<MobileRideDetailAggregateSampleDto>,
+) -> MobileRideDetailTelemetryAggregatesDto {
+    let core_samples: Vec<RideDetailAggregateSample> =
+        samples.into_iter().map(Into::into).collect();
+    compute_ride_detail_aggregates(&core_samples).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,5 +1031,121 @@ mod tests {
         assert_eq!(on_sample.sample_index, Some(1));
         assert_eq!(on_sample.speed_mm_per_s, Some(7_000));
         assert_eq!(on_sample.active_listening_event_index, Some(0));
+    }
+
+    #[test]
+    fn weekly_series_personal_records_and_thumbnail_round_trip_through_ffi() {
+        let now = 1_800_000_000_000_u64;
+        let day_ms = 24 * 60 * 60 * 1_000_u64;
+        let series = mobile_compute_weekly_ride_series(
+            now,
+            vec![MobileRideHistoryRollupInputDto {
+                started_at_ms: now - 2 * day_ms,
+                distance_mm: 7_500_000,
+                duration_ms: 600_000,
+                max_speed_mm_per_s: Some(13_500),
+            }],
+        );
+        assert_eq!(series.len(), 8);
+        assert_eq!(series[7].ride_count, 1);
+        assert_eq!(series[7].total_distance_mm, 7_500_000);
+
+        let records = mobile_compute_ride_personal_records(
+            vec![
+                MobileRideHistoryRecordCandidateDto {
+                    ride_id: "r1".to_owned(),
+                    vehicle_kind: Some(MobileVehicleKindDto::ElectricUnicycle),
+                    distance_mm: 10_000_000,
+                    max_speed_mm_per_s: Some(14_000),
+                    elevation_gain_mm: Some(250_000),
+                },
+                MobileRideHistoryRecordCandidateDto {
+                    ride_id: "r2".to_owned(),
+                    vehicle_kind: Some(MobileVehicleKindDto::Eskate),
+                    distance_mm: 20_000_000,
+                    max_speed_mm_per_s: Some(19_000),
+                    elevation_gain_mm: Some(400_000),
+                },
+            ],
+            Some(MobileVehicleKindDto::ElectricUnicycle),
+        );
+        assert_eq!(records.longest_ride_id.as_deref(), Some("r1"));
+        assert_eq!(records.fastest_speed_mm_per_s, Some(14_000));
+        assert_eq!(records.most_climb_mm, Some(250_000));
+
+        let tiers = mobile_classify_route_intensity_tiers(vec![None, Some(4_000), Some(18_000)]);
+        assert_eq!(
+            tiers,
+            vec![
+                MobileRideSpeedIntensityTierDto::Unknown,
+                MobileRideSpeedIntensityTierDto::Cruise,
+                MobileRideSpeedIntensityTierDto::Send,
+            ]
+        );
+
+        let thumb = mobile_build_route_thumbnail_polyline(
+            vec![
+                MobileRouteThumbnailInputPointDto {
+                    latitude_e7: 400_000_000,
+                    longitude_e7: -1_050_000_000,
+                    speed_mm_per_s: Some(5_000),
+                    segment_id: 0,
+                },
+                MobileRouteThumbnailInputPointDto {
+                    latitude_e7: 400_050_000,
+                    longitude_e7: -1_049_950_000,
+                    speed_mm_per_s: Some(15_000),
+                    segment_id: 0,
+                },
+            ],
+            16,
+        );
+        assert_eq!(thumb.len(), 2);
+        assert!(!thumb[0].connected_to_previous);
+        assert!(thumb[1].connected_to_previous);
+    }
+
+    #[test]
+    fn detail_aggregates_round_trip_through_ffi() {
+        let agg = mobile_compute_ride_detail_aggregates(vec![
+            MobileRideDetailAggregateSampleDto {
+                elapsed_ms: 0,
+                speed_mm_per_s: Some(6_000),
+                pwm_permille: Some(820),
+                altitude_mm: Some(100_000),
+                temperature_mc: Some(36_000),
+                battery_percent: Some(92),
+                pitch_millidegrees: Some(-2_100),
+                accel_milli_g: Some(300),
+                segment_id: 0,
+            },
+            MobileRideDetailAggregateSampleDto {
+                elapsed_ms: 3_000,
+                speed_mm_per_s: Some(14_000),
+                pwm_permille: Some(850),
+                altitude_mm: Some(102_500),
+                temperature_mc: Some(41_000),
+                battery_percent: Some(89),
+                pitch_millidegrees: Some(1_500),
+                accel_milli_g: Some(420),
+                segment_id: 0,
+            },
+        ]);
+        assert_eq!(agg.max_speed_mm_per_s, Some(14_000));
+        assert_eq!(agg.average_speed_mm_per_s, Some(10_000));
+        assert_eq!(agg.max_pwm_permille, Some(850));
+        assert_eq!(agg.peak_pwm_held_ms, Some(3_000));
+        assert_eq!(agg.elevation_gain_mm, Some(2_500));
+        assert_eq!(agg.elevation_loss_mm, Some(0));
+        assert_eq!(agg.battery_used_percent, Some(3));
+        assert_eq!(agg.max_pitch_millidegrees, Some(2_100));
+        assert_eq!(agg.max_accel_milli_g, Some(420));
+        assert_eq!(
+            agg.cruise_share_permille
+                + agg.fast_share_permille
+                + agg.send_share_permille
+                + agg.unknown_share_permille,
+            1_000
+        );
     }
 }
