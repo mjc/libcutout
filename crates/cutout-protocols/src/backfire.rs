@@ -99,7 +99,7 @@ impl BackfireReport {
         }
         let body = bytes.get(..BODY_LEN)?;
         let stored = stored_crc(bytes)?;
-        if crc16_modbus(body) != stored {
+        if crate::wire_crc::crc16_modbus(body) != stored {
             return None;
         }
         let mode = BackfireRideMode::from_byte(*bytes.get(MODE_INDEX)?);
@@ -306,19 +306,6 @@ impl ProtocolSession for BackfireReactor {
     }
 }
 
-/// CRC-16/MODBUS: init `0xFFFF`, reflected polynomial `0xA001`, xorout `0x0000`.
-fn crc16_modbus(bytes: &[u8]) -> u16 {
-    bytes.iter().fold(0xffff, |crc, byte| {
-        (0..8).fold(crc ^ u16::from(*byte), |crc, _| {
-            if crc & 1 == 1 {
-                (crc >> 1) ^ 0xa001
-            } else {
-                crc >> 1
-            }
-        })
-    })
-}
-
 fn stored_crc(bytes: &[u8]) -> Option<u16> {
     let suffix = bytes.get(BODY_LEN..FRAME_LEN)?;
     let [low, high]: [u8; 2] = suffix.try_into().ok()?;
@@ -357,6 +344,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::wire_crc::crc16_modbus;
     use crate::{
         DeviceDetectionEvent, DeviceDetectionResolution, DeviceDetectionSession, DeviceSession,
         ProtocolFamilyState,

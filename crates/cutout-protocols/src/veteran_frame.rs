@@ -320,7 +320,7 @@ fn veteran_crc_matches(bytes: &[u8]) -> bool {
     let Some(crc_bytes) = bytes.get(..declared_len.as_bytes()) else {
         return false;
     };
-    crc32fast::hash(crc_bytes) == expected_crc
+    crate::wire_crc::crc32_ieee(crc_bytes) == expected_crc
 }
 
 #[cfg(test)]
