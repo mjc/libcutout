@@ -1230,8 +1230,8 @@ final class CutoutAppUITests: XCTestCase {
         let cameraControlFrame = recenterButton.frame
         let cameraControlDiagnostic =
             "cameraControlFrame=\(cameraControlFrame), mapFrame=\(routeMap.frame)\n\(app.debugDescription)"
-        XCTAssertEqual(cameraControlFrame.width, 44, accuracy: 0.5, cameraControlDiagnostic)
-        XCTAssertEqual(cameraControlFrame.height, 44, accuracy: 0.5, cameraControlDiagnostic)
+        XCTAssertEqual(cameraControlFrame.width, 56, accuracy: 0.5, cameraControlDiagnostic)
+        XCTAssertEqual(cameraControlFrame.height, 56, accuracy: 0.5, cameraControlDiagnostic)
         XCTAssertTrue(
             routeMap.frame.insetBy(dx: -2, dy: -2).contains(cameraControlFrame),
             "The recenter hit target must stay inside the rendered map. \(cameraControlDiagnostic)"
@@ -1303,8 +1303,8 @@ final class CutoutAppUITests: XCTestCase {
         let cameraControlFrame = recenterButton.frame
         let cameraControlDiagnostic =
             "cameraControlFrame=\(cameraControlFrame), mapFrame=\(routeMap.frame)\n\(app.debugDescription)"
-        XCTAssertEqual(cameraControlFrame.width, 44, accuracy: 0.5, cameraControlDiagnostic)
-        XCTAssertEqual(cameraControlFrame.height, 44, accuracy: 0.5, cameraControlDiagnostic)
+        XCTAssertEqual(cameraControlFrame.width, 56, accuracy: 0.5, cameraControlDiagnostic)
+        XCTAssertEqual(cameraControlFrame.height, 56, accuracy: 0.5, cameraControlDiagnostic)
         XCTAssertTrue(
             routeMap.frame.insetBy(dx: -2, dy: -2).contains(cameraControlFrame),
             "The recenter hit target must stay inside the rendered map. \(cameraControlDiagnostic)"
@@ -1373,11 +1373,11 @@ final class CutoutAppUITests: XCTestCase {
             "The location notice must fit inside the live scroll viewport. \(noticeDiagnostic)"
         )
         XCTAssertGreaterThanOrEqual(
-            noticeFrame.minY, routeMap.frame.maxY - 2,
-            "The location notice must remain below the rendered route map. \(noticeDiagnostic)"
+            noticeFrame.minY, recenterButton.frame.maxY - 2,
+            "The location notice must remain inside the bottom drawer below the thumb recenter control. \(noticeDiagnostic)"
         )
         XCTAssertLessThanOrEqual(
-            noticeFrame.height, viewportFrame.height * 0.30,
+            noticeFrame.height, routeMap.frame.height * 0.30,
             "The visible denial notice must retain a compact footprint at accessibility text size while its full guidance remains available to VoiceOver. \(noticeDiagnostic)"
         )
 

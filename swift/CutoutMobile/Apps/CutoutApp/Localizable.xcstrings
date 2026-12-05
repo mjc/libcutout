@@ -402,8 +402,15 @@
     "charging.editor.error.access_note_blank" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add a note."}}}},
     "charging.editor.error.access_note_too_long" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Shorten the note."}}}},
     "charging.editor.error.access_note_control_character" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Remove unsupported characters from the note."}}}},
-    "charging.add" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add spot"}}}},
-    "charging.location.center" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Center on my location"}}}},
+    "charging.add" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add spot"}}, "es": {"stringUnit": {"state": "translated", "value": "Añadir punto"}}}},
+    "charging.location.center" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Center on my location"}}, "es": {"stringUnit": {"state": "translated", "value": "Centrar en mi ubicación"}}}},
+    "charging.recording_banner.accessibility" : {
+      "comment" : "VoiceOver summary for the persistent active ride banner shown on the Charging map.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@, elapsed %2$@, distance %3$@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "%1$@, transcurrido %2$@, distancia %3$@" } }
+      }
+    },
     "charging.placement.title" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Place pin"}}}},
     "charging.placement.instructions" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Move the map to position the pin."}}}},
     "charging.placement.confirm" : {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use location"}}}},
@@ -2503,7 +2510,10 @@
     },
     "ride_map.discard" : {
       "comment" : "Ride-map destructive control that discards a stopped ride.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Discard" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Discard" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Descartar" } }
+      }
     },
     "ride_map.discard_confirm_title" : {
       "comment" : "Ride-map confirmation title before deleting a stopped ride.",
@@ -2579,7 +2589,10 @@
     },
     "ride_map.mode.live" : {
       "comment" : "Ride-map mode picker option for the active ride.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Live" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Live" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "En vivo" } }
+      }
     },
     "ride_map.no_active" : {
       "comment" : "Live ride-map state before a ride has been started.",
@@ -2819,7 +2832,10 @@
     },
     "ride_map.pause" : {
       "comment" : "Ride-map control that pauses the active recording.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Pause" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pause" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Pausar" } }
+      }
     },
     "ride_map.points" : {
       "comment" : "Ride-map summary label. The placeholder is the admitted point count.",
@@ -2831,27 +2847,45 @@
     },
     "ride_map.show_full_ride" : {
       "comment" : "VoiceOver label for the live Map camera control when its action fits the complete terminal ride route.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Show full ride" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show full ride" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar recorrido completo" } }
+      }
     },
     "ride_map.recenter" : {
       "comment" : "Ride-map control that returns the camera to the latest validated point.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Recenter" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Recenter" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Centrar" } }
+      }
     },
     "ride_map.resume" : {
       "comment" : "Ride-map control that resumes a paused recording.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Resume" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Resume" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Reanudar" } }
+      }
     },
     "ride_map.return_live" : {
       "comment" : "History-mode action that returns to the active live ride map.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Return to Live" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Return to Live" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Volver a En vivo" } }
+      }
     },
     "ride_map.save" : {
       "comment" : "Ride-map control that finalizes a stopped ride as saved.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardar" } }
+      }
     },
     "ride_map.start" : {
       "comment" : "Ride-map control that starts a GPS-only recording.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Start GPS-only ride" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Start GPS-only ride" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Iniciar viaje solo GPS" } }
+      }
     },
     "ride_map.start_marker" : {
       "comment" : "Map marker for the first validated point in a route.",
@@ -2859,15 +2893,24 @@
     },
     "ride_map.start_new" : {
       "comment" : "Ride-map control that starts another recording after a stopped ride.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Start new ride" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Start new ride" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Iniciar nuevo viaje" } }
+      }
     },
     "ride_map.status.paused" : {
       "comment" : "Ride-map recording status for a paused ride.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Paused" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Paused" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "En pausa" } }
+      }
     },
     "ride_map.status.recording" : {
       "comment" : "Ride-map recording status for an active ride.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Recording" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Recording" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Grabando" } }
+      }
     },
     "ride_map.status.stopped" : {
       "comment" : "Ride-map recording status for a stopped ride.",
@@ -2883,7 +2926,10 @@
     },
     "ride_map.stop" : {
       "comment" : "Ride-map control that permanently stops the active recording.",
-      "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Stop" } } }
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stop" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Detener" } }
+      }
     },
     "navigation.section.capture" : {
       "comment" : "Top-level app navigation title for recording a capture.",
