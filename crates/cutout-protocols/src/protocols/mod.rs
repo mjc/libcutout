@@ -15,7 +15,9 @@ pub mod ble_cycling;
 pub mod bms;
 pub mod bosch_ldi;
 pub mod bridges;
+pub mod catalog;
 pub mod cowboy;
+pub mod fardriver;
 pub mod fiido;
 pub mod inmotion_v1;
 pub mod inmotion_v2;
@@ -27,12 +29,16 @@ pub mod ninebot_one;
 pub mod ninebot_z;
 pub mod onewheel_fm;
 pub mod shimano_steps;
+pub mod stark_varg;
 pub mod tenways;
 pub mod tuya_ble;
 pub mod vesc_float;
 pub mod xbot;
 pub mod xiaomi_m365;
+pub mod zero_gen3;
 pub mod zydtech;
+
+pub use catalog::{PROTOCOL_DESCRIPTORS, find_protocol_descriptor};
 
 use core::fmt;
 use cutout_core::{
