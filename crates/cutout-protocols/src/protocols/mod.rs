@@ -474,8 +474,8 @@ impl CatalogProtocolSession {
 
     /// Returns whether the codec currently retains bytes belonging to an unfinished frame.
     #[must_use]
-    pub fn notification_buffer_state(&mut self) -> NotificationBufferState {
-        self.host.session_mut().0.notification_buffer_state()
+    pub fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.host.session().0.notification_buffer_state()
     }
 
     /// Drives one typed input through `HostSession`, returning outputs, refusal, and BMS summaries.

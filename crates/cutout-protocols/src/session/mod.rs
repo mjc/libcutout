@@ -106,23 +106,10 @@ pub const VESC_RAW_STATS_CURRENT_AVG_FIELD_ID: u16 = 0x8103;
 /// Raw VESC statistics count-time field id.
 pub const VESC_RAW_STATS_COUNT_TIME_FIELD_ID: u16 = 0x8104;
 
-/// Static manufacturer identifier for a supported model spec.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Manufacturer {
-    /// NOSFET hardware using the Veteran/LeaperKim/NOSFET protocol family.
-    Nosfet,
-
-    /// Begode/Gotway hardware.
-    Begode,
-
-    /// Generic VESC-compatible controller.
-    Vesc,
-}
-
 /// Static protocol model contract.
 pub trait ProtocolModelSpec {
-    /// Device manufacturer.
-    const MANUFACTURER: Manufacturer;
+    /// Device manufacturer key shared with `cutout-core`.
+    const MANUFACTURER: cutout_core::ManufacturerKey;
 
     /// Protocol family used by this model.
     const PROTOCOL: ProtocolFamily;
@@ -2432,14 +2419,14 @@ const NOSFET_AERO_MODEL_GATT: [GattFingerprint; 1] = [GattFingerprint {
 }];
 
 impl ProtocolModelSpec for NosfetAeroModel {
-    const MANUFACTURER: Manufacturer = Manufacturer::Nosfet;
+    const MANUFACTURER: cutout_core::ManufacturerKey = cutout_core::ManufacturerKey::new("NOSFET");
     const MODEL: &'static str = "NOSFET Aero";
     const PROTOCOL: ProtocolFamily = ProtocolFamily::VeteranLeaperkimNosfet;
 }
 
 impl RegisteredModelSpec for NosfetAeroModel {
     const REGISTRY_ENTRY: ModelRegistryEntry = ModelRegistryEntry {
-        manufacturer: cutout_core::ManufacturerKey::new("NOSFET"),
+        manufacturer: Self::MANUFACTURER,
         model: cutout_core::ModelKey::new(Self::MODEL),
         protocol_family: Self::PROTOCOL,
         advertised_name_hints: &["NF2547", "NF2557", "Aero", "NOSFET"],
@@ -2523,14 +2510,14 @@ const BEGODE_FALCON_MODEL_GATT: [GattFingerprint; 1] = [GattFingerprint {
 }];
 
 impl ProtocolModelSpec for BegodeFalconModel {
-    const MANUFACTURER: Manufacturer = Manufacturer::Begode;
+    const MANUFACTURER: cutout_core::ManufacturerKey = cutout_core::ManufacturerKey::new("Begode");
     const MODEL: &'static str = "Falcon";
     const PROTOCOL: ProtocolFamily = ProtocolFamily::BegodeGotway;
 }
 
 impl RegisteredModelSpec for BegodeFalconModel {
     const REGISTRY_ENTRY: ModelRegistryEntry = ModelRegistryEntry {
-        manufacturer: cutout_core::ManufacturerKey::new("Begode"),
+        manufacturer: Self::MANUFACTURER,
         model: cutout_core::ModelKey::new(Self::MODEL),
         protocol_family: Self::PROTOCOL,
         advertised_name_hints: &["Falcon", "Begode", "Gotway"],
@@ -2587,7 +2574,7 @@ impl SupportsSettingsWrites for BegodeFalconModel {
 pub struct VescGenericModel;
 
 impl ProtocolModelSpec for VescGenericModel {
-    const MANUFACTURER: Manufacturer = Manufacturer::Vesc;
+    const MANUFACTURER: cutout_core::ManufacturerKey = cutout_core::ManufacturerKey::new("VESC");
     const MODEL: &'static str = "Generic VESC";
     const PROTOCOL: ProtocolFamily = ProtocolFamily::Vesc;
 }
@@ -2788,7 +2775,7 @@ impl<M: ReadOnlyModelSpec> ReadOnlySession<M> {
 
     /// Returns this session's manufacturer.
     #[must_use]
-    pub const fn manufacturer() -> Manufacturer {
+    pub const fn manufacturer() -> cutout_core::ManufacturerKey {
         M::MANUFACTURER
     }
 

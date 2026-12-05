@@ -132,9 +132,10 @@ mod vesc_settings_image;
 mod vesc_settings_session;
 mod wire_crc;
 pub use registry::{
-    BEGODE_FALCON_REGISTRY_ENTRY, BEGODE_FALCON_SESSION_KEY, BEGODE_PARSER_KEY, MODEL_CATALOG,
-    MODEL_REGISTRY, NOSFET_AERO_REGISTRY_ENTRY, NOSFET_AERO_SESSION_KEY, RegisteredEucSession,
-    RegisteredModelDefinition, SESSION_REGISTRATIONS, SessionRegistration, VETERAN_PARSER_KEY,
+    BEGODE_FALCON_REGISTRY_ENTRY, BEGODE_FALCON_SESSION_KEY, BEGODE_PARSER_KEY,
+    CloneableProtocolSession, MODEL_CATALOG, MODEL_REGISTRY, NOSFET_AERO_REGISTRY_ENTRY,
+    NOSFET_AERO_SESSION_KEY, RegisteredModelDefinition, RegisteredProtocolSession,
+    SESSION_REGISTRATIONS, SessionRegistration, VETERAN_PARSER_KEY,
     begode_falcon_session_with_voltage_profile, find_session_registration,
 };
 mod control_wire;
@@ -169,13 +170,12 @@ pub use request_encoder::{
 pub use session::DangerousControlSession;
 pub use session::{
     BegodeFalconModel, BegodeNotificationDecoder, BenignControlOperation, BenignControlSession,
-    DangerousActuationOperation, Manufacturer, NoopNotificationDecoder, NosfetAeroModel,
-    NotificationBufferState, ProtocolModelSpec, ProtocolOperation, ReadOnlyModelSpec,
-    ReadOnlyNotificationDecoder, ReadOnlyOperation, ReadOnlySession, RegisteredModelSpec,
-    SettingsWriteOperation, StationarySettingsWriteSession, SupportsBenignControls,
-    SupportsDangerousActuation, SupportsReadRequests, SupportsSettingsWrites,
-    VESC_RAW_ABSOLUTE_TACHOMETER_FIELD_ID, VESC_RAW_CONTROLLER_ID_FIELD_ID,
-    VESC_RAW_CURRENT_FAULT_CODE_FIELD_ID, VESC_RAW_ERPM_FIELD_ID,
+    DangerousActuationOperation, NoopNotificationDecoder, NosfetAeroModel, NotificationBufferState,
+    ProtocolModelSpec, ProtocolOperation, ReadOnlyModelSpec, ReadOnlyNotificationDecoder,
+    ReadOnlyOperation, ReadOnlySession, RegisteredModelSpec, SettingsWriteOperation,
+    StationarySettingsWriteSession, SupportsBenignControls, SupportsDangerousActuation,
+    SupportsReadRequests, SupportsSettingsWrites, VESC_RAW_ABSOLUTE_TACHOMETER_FIELD_ID,
+    VESC_RAW_CONTROLLER_ID_FIELD_ID, VESC_RAW_CURRENT_FAULT_CODE_FIELD_ID, VESC_RAW_ERPM_FIELD_ID,
     VESC_RAW_STATS_COUNT_TIME_FIELD_ID, VESC_RAW_STATS_CURRENT_AVG_FIELD_ID,
     VESC_RAW_STATS_POWER_AVG_FIELD_ID, VESC_RAW_STATS_SPEED_AVG_FIELD_ID, VESC_RAW_STATUS_FIELD_ID,
     VESC_RAW_TACHOMETER_FIELD_ID, VescApplicationDiscovery, VescApplicationQueryState,
@@ -308,7 +308,7 @@ mod tests {
 
         assert!(matches!(
             crate::RequestFixture::new(
-                crate::DeviceFamily::NosfetAero,
+                cutout_core::ProtocolFamily::VeteranLeaperkimNosfet,
                 crate::ProtocolProbe::Aero(crate::AeroProbe::Telemetry),
                 WriteMode::WithResponse,
                 &bytes,

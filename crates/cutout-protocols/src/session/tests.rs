@@ -32,7 +32,7 @@ impl crate::control_wire::Model for TestModel {
 }
 
 impl ProtocolModelSpec for TestModel {
-    const MANUFACTURER: Manufacturer = Manufacturer::Nosfet;
+    const MANUFACTURER: cutout_core::ManufacturerKey = cutout_core::ManufacturerKey::new("NOSFET");
     const MODEL: &'static str = "test";
     const PROTOCOL: ProtocolFamily = ProtocolFamily::VeteranLeaperkimNosfet;
 }
@@ -63,7 +63,7 @@ impl SupportsBenignControls for TestModel {
 struct SilentSemanticReadbackModel;
 
 impl ProtocolModelSpec for SilentSemanticReadbackModel {
-    const MANUFACTURER: Manufacturer = Manufacturer::Nosfet;
+    const MANUFACTURER: cutout_core::ManufacturerKey = cutout_core::ManufacturerKey::new("NOSFET");
     const MODEL: &'static str = "silent-semantic-readback";
     const PROTOCOL: ProtocolFamily = ProtocolFamily::VeteranLeaperkimNosfet;
 }
@@ -3605,7 +3605,7 @@ proptest! {
 fn read_only_session_identity_comes_from_model_spec() {
     assert_eq!(
         ReadOnlySession::<NosfetAeroModel>::manufacturer(),
-        Manufacturer::Nosfet
+        cutout_core::ManufacturerKey::new("NOSFET")
     );
     assert_eq!(
         ReadOnlySession::<NosfetAeroModel>::protocol(),
@@ -3615,7 +3615,7 @@ fn read_only_session_identity_comes_from_model_spec() {
 
     assert_eq!(
         ReadOnlySession::<BegodeFalconModel>::manufacturer(),
-        Manufacturer::Begode
+        cutout_core::ManufacturerKey::new("Begode")
     );
     assert_eq!(
         ReadOnlySession::<BegodeFalconModel>::protocol(),

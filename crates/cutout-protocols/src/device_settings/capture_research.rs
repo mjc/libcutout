@@ -232,7 +232,7 @@ pub struct CaptureResearchDecodedValue {
 #[derive(Clone, Debug)]
 pub struct CaptureResearchReadback {
     profile: DeviceControlProfile,
-    session: crate::RegisteredEucSession,
+    session: crate::RegisteredProtocolSession,
     decoder_active: bool,
     through_ms: u64,
     earliest_input_at_ms: Option<u64>,

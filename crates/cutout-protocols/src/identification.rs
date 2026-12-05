@@ -12,9 +12,9 @@ use cutout_core::{
 
 use crate::{
     BegodeBanner, BegodeBannerParse, BegodeFrame, BegodeFrameParseResult, BegodeFrameReassembler,
-    DeviceFamily, ProtocolFamilyClassification, VescReadOnlyStreamDecoder,
-    VescReadOnlyStreamResult, VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler,
-    VeteranTelemetry, classify_begode_ascii_banner,
+    ProtocolFamilyClassification, VescReadOnlyStreamDecoder, VescReadOnlyStreamResult,
+    VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler, VeteranTelemetry,
+    classify_begode_ascii_banner,
 };
 
 /// Protocol-owned result of requesting identification queries.
@@ -934,9 +934,9 @@ impl ProtocolFamilyState {
     fn into_classification(self) -> ProtocolFamilyClassification {
         match self {
             Self::VeteranLeaperkimNosfet => {
-                ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero)
+                ProtocolFamilyClassification::Known(ProtocolFamily::VeteranLeaperkimNosfet)
             }
-            Self::BegodeGotway => ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+            Self::BegodeGotway => ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
             Self::Unknown | Self::Conflict | Self::Vesc | Self::Backfire => {
                 ProtocolFamilyClassification::Pending
             }
@@ -1272,12 +1272,7 @@ const fn protocol_family_from_classification(
     classification: ProtocolFamilyClassification,
 ) -> Option<ProtocolFamily> {
     match classification {
-        ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero) => {
-            Some(ProtocolFamily::VeteranLeaperkimNosfet)
-        }
-        ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon) => {
-            Some(ProtocolFamily::BegodeGotway)
-        }
+        ProtocolFamilyClassification::Known(family) => Some(family),
         ProtocolFamilyClassification::Pending | ProtocolFamilyClassification::Unknown => None,
     }
 }
@@ -1361,7 +1356,7 @@ mod tests {
     use crate::{
         BEGODE_DATA_CHANNEL, BEGODE_FALCON_REGISTRY_ENTRY, BEGODE_SERVICE_CHANNEL,
         DeviceDetectionEvent, DeviceDetectionResolution,
-        DeviceDetectionSession as ProtocolDetectionSession, DeviceFamily, IdentityBannerEvidence,
+        DeviceDetectionSession as ProtocolDetectionSession, IdentityBannerEvidence,
         IdentityConfidence, IdentityEvidence, ModelBanner, NOSFET_AERO_REGISTRY_ENTRY,
         PendingProbe, ProtocolFamilyClassification, ProtocolFamilyState,
         ProtocolModelIdentityEvidence, StagedIdentityInput, StagedIdentityOutcome,
@@ -1585,7 +1580,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: None,
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::Missing,
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1603,7 +1598,7 @@ mod tests {
         let input = StagedIdentityInput {
             advertised_name: Some("Begode_Falcon"),
             gatt: &BEGODE_GATT,
-            stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+            stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
             banner_model: IdentityBannerEvidence::model("Falcon"),
             protocol_model: ProtocolModelIdentityEvidence::Missing,
         };
@@ -1622,7 +1617,7 @@ mod tests {
         let resolution = identify_known_model(&StagedIdentityInput {
             advertised_name: Some("Begode_Falcon"),
             gatt: &BEGODE_GATT,
-            stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+            stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
             banner_model: IdentityBannerEvidence::model("Falcon"),
             protocol_model: ProtocolModelIdentityEvidence::Missing,
         });
@@ -1674,7 +1669,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Begode_Falcon"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::Malformed,
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1694,7 +1689,9 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Falcon"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero),
+                stream_family: ProtocolFamilyClassification::Known(
+                    ProtocolFamily::VeteranLeaperkimNosfet,
+                ),
                 banner_model: IdentityBannerEvidence::model("Falcon"),
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1713,7 +1710,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Begode_Master"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::model("Master"),
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1745,7 +1742,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Falcon"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::model("Falcon"),
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },
@@ -1777,7 +1774,7 @@ mod tests {
             &StagedIdentityInput {
                 advertised_name: Some("Shared"),
                 gatt: &BEGODE_GATT,
-                stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+                stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
                 banner_model: IdentityBannerEvidence::Missing,
                 protocol_model: ProtocolModelIdentityEvidence::Missing,
             },

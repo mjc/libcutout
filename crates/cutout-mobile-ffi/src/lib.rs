@@ -143,8 +143,8 @@ use cutout_music::{
 use cutout_protocols::NovatekCommandOutcome;
 use cutout_protocols::{
     BEGODE_DATA_CHANNEL, BEGODE_FALCON_REGISTRY_ENTRY, ConcreteSessionErrorDto,
-    ConcreteSessionStepResultDto, DeviceDetectionEvent, DeviceDetectionResolution, DeviceFamily,
-    H264FileSink, IdentityBannerEvidence, NOSFET_AERO_REGISTRY_ENTRY, NovatekCapabilityError,
+    ConcreteSessionStepResultDto, DeviceDetectionEvent, DeviceDetectionResolution, H264FileSink,
+    IdentityBannerEvidence, NOSFET_AERO_REGISTRY_ENTRY, NovatekCapabilityError,
     NovatekConfiguration, NovatekConfigurationError, NovatekHttpOrigin, NovatekMediaPathError,
     NovatekOriginError, NovatekProfileError, NovatekR3V1Profile, NovatekR3V1Session,
     NovatekReadCommand, NovatekReadOnlySnapshot, NovatekSessionError, NovatekStoragePresence,
@@ -4510,10 +4510,10 @@ pub fn mobile_discovery_candidate_from_closest_detection_resolution(
     };
     let stream_family = match family {
         MobileProtocolFamilyDto::VeteranLeaperkimNosfet => {
-            ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero)
+            ProtocolFamilyClassification::Known(ProtocolFamily::VeteranLeaperkimNosfet)
         }
         MobileProtocolFamilyDto::BegodeGotway => {
-            ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon)
+            ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway)
         }
         MobileProtocolFamilyDto::Vesc | MobileProtocolFamilyDto::Backfire => return detected,
     };
@@ -4572,13 +4572,8 @@ fn discovery_euc_model(
     }
 }
 
-const fn family_label(family: MobileProtocolFamilyDto) -> &'static str {
-    match family {
-        MobileProtocolFamilyDto::VeteranLeaperkimNosfet => "Veteran/NOSFET",
-        MobileProtocolFamilyDto::BegodeGotway => "Begode/Gotway",
-        MobileProtocolFamilyDto::Vesc => "VESC",
-        MobileProtocolFamilyDto::Backfire => "Backfire",
-    }
+fn family_label(family: MobileProtocolFamilyDto) -> &'static str {
+    ProtocolFamily::from(family).display_name()
 }
 
 /// Build a mobile discovery candidate from caller-owned Begode detection output.
@@ -4677,7 +4672,7 @@ fn mobile_begode_identity_probe_support(
         identify_known_model(&StagedIdentityInput {
             advertised_name: None,
             gatt: &[] as &[GattFingerprint],
-            stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+            stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
             banner_model: IdentityBannerEvidence::model(model),
             protocol_model: ProtocolModelIdentityEvidence::Missing,
         })

@@ -1040,6 +1040,83 @@ pub enum ProtocolFamily {
     Backfire,
 }
 
+/// Error returned when parsing a [`ProtocolFamily`] from a string slug or canonical name.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("unknown protocol family")]
+pub struct ParseProtocolFamilyError;
+
+impl ProtocolFamily {
+    /// Stable lowercase kebab-case wire/storage slug for this protocol family.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::VeteranLeaperkimNosfet => "veteran-leaperkim-nosfet",
+            Self::BegodeGotway => "begode-gotway",
+            Self::Vesc => "vesc",
+            Self::Backfire => "backfire",
+        }
+    }
+
+    /// Canonical `PascalCase` identifier preserved across PEVCAP JSON and CLI surfaces.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::VeteranLeaperkimNosfet => "VeteranLeaperkimNosfet",
+            Self::BegodeGotway => "BegodeGotway",
+            Self::Vesc => "Vesc",
+            Self::Backfire => "Backfire",
+        }
+    }
+
+    /// Human-readable display label for UI and diagnostic output.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::VeteranLeaperkimNosfet => "Veteran/NOSFET",
+            Self::BegodeGotway => "Begode/Gotway",
+            Self::Vesc => "VESC",
+            Self::Backfire => "Backfire",
+        }
+    }
+
+    /// Parses a [`ProtocolFamily`] from either its lowercase slug or canonical `PascalCase` name.
+    #[must_use]
+    pub fn parse_slug(raw: &str) -> Option<Self> {
+        match raw {
+            "veteran-leaperkim-nosfet" | "VeteranLeaperkimNosfet" => {
+                Some(Self::VeteranLeaperkimNosfet)
+            }
+            "begode-gotway" | "BegodeGotway" => Some(Self::BegodeGotway),
+            "vesc" | "Vesc" => Some(Self::Vesc),
+            "backfire" | "Backfire" => Some(Self::Backfire),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn wire_code(self) -> u8 {
+        match self {
+            Self::VeteranLeaperkimNosfet => 1,
+            Self::BegodeGotway => 2,
+            Self::Vesc => 3,
+            Self::Backfire => 4,
+        }
+    }
+}
+
+impl fmt::Display for ProtocolFamily {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.display_name())
+    }
+}
+
+impl std::str::FromStr for ProtocolFamily {
+    type Err = ParseProtocolFamilyError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse_slug(s).ok_or(ParseProtocolFamilyError)
+    }
+}
+
 /// Verification state for registry fields.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VerificationStatus {
@@ -2408,12 +2485,7 @@ const ALL_COMMAND_KINDS: [CommandKind; 14] = [
 ];
 
 const fn protocol_family_code(family: ProtocolFamily) -> u8 {
-    match family {
-        ProtocolFamily::VeteranLeaperkimNosfet => 1,
-        ProtocolFamily::BegodeGotway => 2,
-        ProtocolFamily::Vesc => 3,
-        ProtocolFamily::Backfire => 4,
-    }
+    family.wire_code()
 }
 
 const fn verification_code(verification: VerificationStatus) -> u8 {
@@ -8111,6 +8183,12 @@ where
         self.handle(input);
     }
 
+    /// Returns shared access to the underlying protocol session.
+    #[must_use]
+    pub const fn session(&self) -> &S {
+        &self.session
+    }
+
     /// Returns mutable access to the protocol session for typed host-side setup.
     pub fn session_mut(&mut self) -> &mut S {
         &mut self.session
@@ -13571,6 +13649,59 @@ mod tests {
                     monotonic_ms: ms(3)
                 }),
             ]
+        );
+    }
+
+    #[test]
+    fn protocol_family_preserves_wire_codes_canonical_names_and_slugs() {
+        let cases = [
+            (
+                crate::ProtocolFamily::VeteranLeaperkimNosfet,
+                1,
+                "veteran-leaperkim-nosfet",
+                "VeteranLeaperkimNosfet",
+                "Veteran/NOSFET",
+                crate::ProtocolFamilyDto::VeteranLeaperkimNosfet,
+            ),
+            (
+                crate::ProtocolFamily::BegodeGotway,
+                2,
+                "begode-gotway",
+                "BegodeGotway",
+                "Begode/Gotway",
+                crate::ProtocolFamilyDto::BegodeGotway,
+            ),
+            (
+                crate::ProtocolFamily::Vesc,
+                3,
+                "vesc",
+                "Vesc",
+                "VESC",
+                crate::ProtocolFamilyDto::Vesc,
+            ),
+            (
+                crate::ProtocolFamily::Backfire,
+                4,
+                "backfire",
+                "Backfire",
+                "Backfire",
+                crate::ProtocolFamilyDto::Backfire,
+            ),
+        ];
+
+        for (family, code, slug, canonical, display, dto) in cases {
+            assert_eq!(family.wire_code(), code);
+            assert_eq!(family.as_str(), slug);
+            assert_eq!(family.canonical_name(), canonical);
+            assert_eq!(family.display_name(), display);
+            assert_eq!(family.to_string(), display);
+            assert_eq!(slug.parse::<crate::ProtocolFamily>(), Ok(family));
+            assert_eq!(canonical.parse::<crate::ProtocolFamily>(), Ok(family));
+            assert_eq!(crate::ProtocolFamilyDto::from(family), dto);
+        }
+        assert_eq!(
+            "unknown-family".parse::<crate::ProtocolFamily>(),
+            Err(crate::ParseProtocolFamilyError)
         );
     }
 }

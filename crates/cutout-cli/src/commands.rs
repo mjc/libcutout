@@ -49,7 +49,7 @@ use cutout_protocols::{
     BegodePackLayoutSelection, BegodeVoltageProfileSelection, MODEL_CATALOG,
     NOSFET_AERO_REGISTRY_ENTRY, NOSFET_AERO_SESSION_KEY, ReadOnlySession, RefloatReadOnlyRequest,
     RefloatRealtimeValue, RefloatReply, RefloatStreamDecoder, RefloatStreamResult,
-    RegisteredEucSession, StationarySettingsWriteSession, SupportsSettingsWrites,
+    RegisteredProtocolSession, StationarySettingsWriteSession, SupportsSettingsWrites,
     VESC_MAX_FRAME_LEN, VESC_NOTIFY_CHANNEL, VESC_WRITE_CHANNEL, VETERAN_DATA_CHANNEL,
     VETERAN_FIELD_SPEED_ALERT_DECI_KMH, VETERAN_FIELD_SPEED_TILTBACK_DECI_KMH, VescReadOnlyCodec,
     VescReadOnlyReply, VescReadOnlyRequest, VescReadOnlyStreamDecoder, VescReadOnlyStreamResult,
@@ -596,11 +596,11 @@ fn replay_pevcap_capture(
 }
 
 #[cfg(test)]
-fn falcon_replay_session(capture: &PevcapCapture) -> Result<RegisteredEucSession> {
+fn falcon_replay_session(capture: &PevcapCapture) -> Result<RegisteredProtocolSession> {
     falcon_replay_session_from_header(&capture.header)
 }
 
-fn falcon_replay_session_from_header(header: &PevcapHeader) -> Result<RegisteredEucSession> {
+fn falcon_replay_session_from_header(header: &PevcapHeader) -> Result<RegisteredProtocolSession> {
     match select_falcon_replay_voltage_profile_from_header(header) {
         BegodeVoltageProfileSelection::Selected(_) | BegodeVoltageProfileSelection::Missing => {
             Ok(session_registration_by_key(BEGODE_FALCON_SESSION_KEY)?.construct())
@@ -1423,7 +1423,7 @@ async fn dashboard_session_profile_from_protocol(
 async fn run_dashboard_live_iteration(
     connection: &ConnectedPeripheral,
     tx: &mpsc::Sender<DashboardUpdate>,
-    session: &mut RegisteredEucSession,
+    session: &mut RegisteredProtocolSession,
     data_channel: GattChannel,
     iteration: u64,
     refresh_battery: bool,
@@ -7746,7 +7746,7 @@ mod tests {
             constructed_rx.recv_timeout(Duration::from_secs(1)).expect(
                 "registered Aero session construction should not block the live update runner"
             ),
-            RegisteredEucSession::NosfetAero(_)
+            RegisteredProtocolSession::NosfetAero(_)
         ));
     }
 
