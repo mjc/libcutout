@@ -5,6 +5,12 @@
 //! temperatures independently of any vehicle controller. A standalone BMS never
 //! implies a `VehicleKind` or an OEM vehicle model.
 
+pub mod ant;
+pub mod daly;
+pub mod greenway;
+pub mod jbd;
+pub mod jikong;
+
 use arrayvec::ArrayVec;
 use cutout_core::{
     BATTERY_CELL_VOLTAGE_VALUES_MAX, BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCellVoltages,

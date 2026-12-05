@@ -1,0 +1,386 @@
+//! Clean-room read-only JK / Jikong standalone Smart BMS BLE protocol (`JK02` 24S and 32S).
+//!
+//! Framing:
+//! - TX command (20 bytes): `AA 55 90 EB cmd:u8 len:u8 data+zero_pad[13] sum8:u8`
+//! - RX response (300 bytes): `55 AA EB 90 frame_type:u8 ... sum8:u8`
+//! - Stray `AT\r\n` prefixes from the BLE UART module are stripped before reassembly.
+
+use arrayvec::ArrayVec;
+use cutout_core::{
+    BatteryLevel, Capabilities, CommandKind, GattChannel, MonotonicTimestamp, SessionOutput,
+    Temperature, TransportAction, Voltage, WriteMode, WritePayload,
+};
+
+use crate::gatt::{SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL};
+use crate::protocols::bms::{
+    MAX_STANDALONE_BMS_CELLS, StandaloneBmsSnapshot, current_from_positive_charge_milliamps,
+};
+use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::wire_crc::sum8;
+
+/// Shared `FFE0` service UUID used by JK BMS.
+pub const JIKONG_SERVICE_CHANNEL: GattChannel = SHARED_FFE0_SERVICE_CHANNEL;
+/// Shared `FFE1` data characteristic UUID used by JK BMS.
+pub const JIKONG_DATA_CHANNEL: GattChannel = SHARED_FFE1_DATA_CHANNEL;
+
+const JIKONG_SUBSCRIBE_CHANNELS: [GattChannel; 1] = [JIKONG_DATA_CHANNEL];
+
+/// Fixed JK02 response frame length in bytes.
+pub const JIKONG_RX_FRAME_LEN: usize = 300;
+const JIKONG_RX_HEADER: [u8; 4] = [0x55, 0xaa, 0xeb, 0x90];
+const JIKONG_TX_HEADER: [u8; 4] = [0xaa, 0x55, 0x90, 0xeb];
+
+/// Command to request cell/pack status (`0x96`).
+pub const JIKONG_CMD_CELL_INFO: u8 = 0x96;
+/// Command to request device info (`0x97`).
+pub const JIKONG_CMD_DEVICE_INFO: u8 = 0x97;
+
+/// Frame type for cell/pack status (`0x02`).
+pub const JIKONG_FRAME_CELL_STATUS: u8 = 0x02;
+/// Frame type for device info (`0x03`).
+pub const JIKONG_FRAME_DEVICE_INFO: u8 = 0x03;
+
+/// Explicit JK02 register layout version (`24S` for SW < 11 vs `32S` for SW >= 11).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Jk02Layout {
+    /// 32S layout (`SW >= 11`, base offsets).
+    #[default]
+    Cells32S,
+    /// 24S layout (`SW < 11`, status fields shifted by `-32`).
+    Cells24S,
+}
+
+impl Jk02Layout {
+    const fn field_offset(self, base_32s: usize) -> usize {
+        match self {
+            Self::Cells32S => base_32s,
+            Self::Cells24S => base_32s.saturating_sub(32),
+        }
+    }
+
+    const fn max_cells(self) -> usize {
+        match self {
+            Self::Cells32S => 32,
+            Self::Cells24S => 24,
+        }
+    }
+}
+
+/// Encodes a 20-byte read-only JK02 query frame (`AA 55 90 EB cmd 00 ... sum8`).
+#[must_use]
+pub fn encode_jikong_read_request(cmd: u8) -> [u8; 20] {
+    let mut frame = [0_u8; 20];
+    frame[0] = JIKONG_TX_HEADER[0];
+    frame[1] = JIKONG_TX_HEADER[1];
+    frame[2] = JIKONG_TX_HEADER[2];
+    frame[3] = JIKONG_TX_HEADER[3];
+    frame[4] = cmd;
+    frame[19] = sum8(&frame[..19]);
+    frame
+}
+
+/// Validated 300-byte JK02 RX frame.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct JikongFrame {
+    /// Frame type byte at offset 4 (`0x01`, `0x02`, `0x03`).
+    pub frame_type: u8,
+    /// Complete validated 300-byte frame.
+    pub raw: [u8; JIKONG_RX_FRAME_LEN],
+}
+
+/// Reassembler error for JK02 RX frames.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JikongFrameError {
+    /// Checksum (`sum8` over first 299 bytes) did not match byte 299.
+    BadChecksum,
+}
+
+/// Streaming byte-by-byte JK02 300-byte frame reassembler.
+#[derive(Clone, Debug, Default)]
+pub struct JikongFrameReassembler {
+    buffer: ArrayVec<u8, JIKONG_RX_FRAME_LEN>,
+}
+
+impl JikongFrameReassembler {
+    /// Clears buffered partial bytes.
+    pub fn reset(&mut self) {
+        self.buffer.clear();
+    }
+
+    /// Feeds one byte and returns a validated 300-byte [`JikongFrame`] when complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JikongFrameError::BadChecksum`] if byte 299 does not match `sum8(&raw[..299])`.
+    pub fn feed_byte(&mut self, byte: u8) -> Result<Option<JikongFrame>, JikongFrameError> {
+        let len = self.buffer.len();
+        if len < JIKONG_RX_HEADER.len() {
+            if JIKONG_RX_HEADER.get(len).copied() == Some(byte) {
+                let _ = self.buffer.try_push(byte);
+            } else {
+                self.buffer.clear();
+                if byte == JIKONG_RX_HEADER[0] {
+                    let _ = self.buffer.try_push(byte);
+                }
+            }
+            return Ok(None);
+        }
+
+        let _ = self.buffer.try_push(byte);
+        if self.buffer.len() < JIKONG_RX_FRAME_LEN {
+            return Ok(None);
+        }
+
+        let mut raw = [0_u8; JIKONG_RX_FRAME_LEN];
+        raw.copy_from_slice(self.buffer.as_slice());
+        self.buffer.clear();
+
+        if sum8(&raw[..JIKONG_RX_FRAME_LEN - 1]) != raw[JIKONG_RX_FRAME_LEN - 1] {
+            return Err(JikongFrameError::BadChecksum);
+        }
+        Ok(Some(JikongFrame {
+            frame_type: raw[4],
+            raw,
+        }))
+    }
+}
+
+/// Parsed major software version from a JK02 `0x03` device-info frame.
+#[must_use]
+pub fn detect_jk02_layout_from_device_info(frame: &JikongFrame) -> Option<Jk02Layout> {
+    if frame.frame_type != JIKONG_FRAME_DEVICE_INFO {
+        return None;
+    }
+    let sw = wire::ascii_trimmed(frame.raw.get(30..38)?)?;
+    let digits: ArrayVec<u8, 8> = sw
+        .bytes()
+        .skip_while(|b| !b.is_ascii_digit())
+        .take_while(u8::is_ascii_digit)
+        .take(8)
+        .collect();
+    let major: u32 = core::str::from_utf8(&digits).ok()?.parse().ok()?;
+    Some(if major < 11 {
+        Jk02Layout::Cells24S
+    } else {
+        Jk02Layout::Cells32S
+    })
+}
+
+/// Decodes a validated JK02 `0x02` cell-status frame into a [`StandaloneBmsSnapshot`].
+#[must_use]
+pub fn decode_jikong_cell_status(
+    frame: &JikongFrame,
+    layout: Jk02Layout,
+) -> Option<StandaloneBmsSnapshot> {
+    if frame.frame_type != JIKONG_FRAME_CELL_STATUS {
+        return None;
+    }
+    let raw = &frame.raw;
+    let voltage_mv = i32::try_from(wire::le_u32(raw, layout.field_offset(150))?).ok()?;
+    let current_ma = wire::le_i32(raw, layout.field_offset(158))?;
+    let fault_flags = u64::from(wire::le_u32(raw, layout.field_offset(166))?);
+    let balancer = *raw.get(layout.field_offset(172))? != 0;
+    let soc_pct = *raw.get(layout.field_offset(173))?;
+    let remaining_mah = wire::le_u32(raw, layout.field_offset(174))?;
+    let design_mah = wire::le_u32(raw, layout.field_offset(178))?;
+    let cycles = wire::le_u32(raw, layout.field_offset(182))?;
+    let health_pct = *raw.get(layout.field_offset(190))?;
+    let chg_mos = *raw.get(layout.field_offset(198))? != 0;
+    let dsg_mos = *raw.get(layout.field_offset(199))? != 0;
+
+    let mut snap = StandaloneBmsSnapshot {
+        pack_voltage: Some(Voltage::from_millivolts(voltage_mv)),
+        pack_current: Some(source_verified(current_from_positive_charge_milliamps(
+            current_ma,
+        ))),
+        soc: BatteryLevel::try_from_percent(soc_pct),
+        soh_percent: Some(health_pct),
+        remaining_capacity_mah: Some(remaining_mah),
+        design_capacity_mah: Some(design_mah),
+        cycle_count: Some(cycles),
+        charge_mosfet_enabled: Some(chg_mos),
+        discharge_mosfet_enabled: Some(dsg_mos),
+        balancer_active: Some(balancer),
+        fault_flags: Some(fault_flags),
+        ..StandaloneBmsSnapshot::default()
+    };
+
+    // Cell voltages start at offset 6 (u16LE mV); zero entries indicate unpopulated slots.
+    for idx in 0..layout.max_cells().min(MAX_STANDALONE_BMS_CELLS) {
+        let offset = 6_usize.saturating_add(idx.saturating_mul(2));
+        if let Some(mv) = wire::le_u16(raw, offset)
+            && mv > 0
+        {
+            let _ = snap
+                .cell_voltages
+                .try_push(Voltage::from_millivolts(i32::from(mv)));
+        }
+    }
+
+    let temp_offsets: &[usize] = match layout {
+        Jk02Layout::Cells32S => &[144, 162, 164],
+        Jk02Layout::Cells24S => &[130, 132, 134],
+    };
+    for &offset in temp_offsets {
+        if let Some(raw_dt) = wire::le_i16(raw, offset)
+            && raw_dt != -2_000
+        {
+            let _ = snap.temperatures.try_push(Temperature::from_millicelsius(
+                i32::from(raw_dt).saturating_mul(100),
+            ));
+        }
+    }
+
+    Some(snap)
+}
+
+/// Read-only JK / Jikong Smart BMS BLE codec.
+#[derive(Clone, Debug, Default)]
+pub struct JikongBmsCodec {
+    layout: Jk02Layout,
+    reassembler: JikongFrameReassembler,
+}
+
+impl ReadOnlyProtocolCodec for JikongBmsCodec {
+    fn protocol_id(&self) -> &'static str {
+        "jikong-bms"
+    }
+
+    fn display_name(&self) -> &'static str {
+        "JK / Jikong Smart BMS (JK02)"
+    }
+
+    fn endpoint_role(&self) -> ProtocolEndpointRole {
+        ProtocolEndpointRole::StandaloneBms
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::from_supported_commands([
+            CommandKind::RequestBatteryInfo,
+            CommandKind::RequestIdentity,
+        ])
+    }
+
+    fn subscribe_channels(&self) -> &'static [GattChannel] {
+        &JIKONG_SUBSCRIBE_CHANNELS
+    }
+
+    fn reset(&mut self) {
+        self.reassembler.reset();
+    }
+
+    fn ingest_notification(
+        &mut self,
+        channel: GattChannel,
+        _service: Option<GattChannel>,
+        bytes: &[u8],
+        monotonic_ms: MonotonicTimestamp,
+        output: &mut Vec<SessionOutput>,
+    ) {
+        if channel != JIKONG_DATA_CHANNEL {
+            return;
+        }
+        // Strip stray AT\r\n BLE module prefix when present.
+        let payload = bytes.strip_prefix(b"AT\r\n").unwrap_or(bytes);
+        for &byte in payload {
+            if let Ok(Some(frame)) = self.reassembler.feed_byte(byte) {
+                if frame.frame_type == JIKONG_FRAME_DEVICE_INFO {
+                    if let Some(detected) = detect_jk02_layout_from_device_info(&frame) {
+                        self.layout = detected;
+                    }
+                } else if let Some(snap) = decode_jikong_cell_status(&frame, self.layout) {
+                    snap.emit_events(monotonic_ms, output);
+                }
+            }
+        }
+    }
+
+    fn encode_read_command(
+        &mut self,
+        kind: CommandKind,
+        _at: MonotonicTimestamp,
+        output: &mut Vec<SessionOutput>,
+    ) {
+        let cmd = match kind {
+            CommandKind::RequestIdentity => Some(JIKONG_CMD_DEVICE_INFO),
+            CommandKind::RequestBatteryInfo => Some(JIKONG_CMD_CELL_INFO),
+            _ => None,
+        };
+        if let Some(cmd) = cmd {
+            let req = encode_jikong_read_request(cmd);
+            if let Ok(bytes) = WritePayload::try_from_slice(&req) {
+                output.push(SessionOutput::Transport(TransportAction::Write {
+                    channel: JIKONG_DATA_CHANNEL,
+                    mode: WriteMode::WithoutResponse,
+                    bytes,
+                }));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{assert_streaming_codec_matrix, collect_codec_events};
+
+    fn sample_jk02_32s_status_frame() -> [u8; JIKONG_RX_FRAME_LEN] {
+        let mut frame = [0_u8; JIKONG_RX_FRAME_LEN];
+        frame[0..4].copy_from_slice(&JIKONG_RX_HEADER);
+        frame[4] = JIKONG_FRAME_CELL_STATUS;
+        for i in 0..20_usize {
+            let mv = 3710_u16 + u16::try_from(i).unwrap();
+            frame[6 + i * 2..8 + i * 2].copy_from_slice(&mv.to_le_bytes());
+        }
+        frame[144..146].copy_from_slice(&310_i16.to_le_bytes()); // 31.0 C MOS
+        frame[150..154].copy_from_slice(&74_400_u32.to_le_bytes()); // 74.4 V
+        frame[158..162].copy_from_slice(&(-8_500_i32).to_le_bytes()); // -8.5 A
+        frame[162..164].copy_from_slice(&265_i16.to_le_bytes()); // 26.5 C T1
+        frame[164..166].copy_from_slice(&(-2_000_i16).to_le_bytes()); // absent T2 sentinel
+        frame[172] = 1;
+        frame[173] = 88;
+        frame[190] = 99;
+        frame[198] = 1;
+        frame[199] = 1;
+        frame[299] = sum8(&frame[..299]);
+        frame
+    }
+
+    #[test]
+    fn jikong_300_byte_frame_passes_15_chunk_streaming_matrix_and_at_prefix() {
+        let valid = sample_jk02_32s_status_frame();
+        let mut corrupt = valid;
+        corrupt[299] ^= 0xff;
+        assert_streaming_codec_matrix::<JikongBmsCodec>(
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &valid,
+            &corrupt,
+        );
+
+        let mut with_at = b"AT\r\n".to_vec();
+        with_at.extend_from_slice(&valid);
+        let events = collect_codec_events(
+            &mut JikongBmsCodec::default(),
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &[&with_at],
+        );
+        assert_ne!(events.len(), 0);
+    }
+
+    #[test]
+    fn jikong_rejects_begode_55aa_frames_on_shared_ffe1() {
+        let mut begode = [0_u8; 24];
+        begode[0] = 0x55;
+        begode[1] = 0xaa;
+        begode[20..24].copy_from_slice(&[0x5a, 0x5a, 0x5a, 0x5a]);
+        let events = collect_codec_events(
+            &mut JikongBmsCodec::default(),
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &[&begode],
+        );
+        assert_eq!(events.len(), 0);
+    }
+}
