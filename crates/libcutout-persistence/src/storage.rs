@@ -69,6 +69,8 @@ pub use charging::*;
 pub(super) mod bms_voltage;
 mod device_drivetrain;
 mod device_vehicle;
+mod garage;
+pub use garage::GarageVehicleRecord;
 mod migrations;
 mod normalization;
 #[cfg(test)]
@@ -5875,6 +5877,7 @@ struct LiveCaptureEventWrite {
 enum Command {
     PhoneControl(phone_control::Command),
     RideDisplay(ride_display::Command),
+    Garage(garage::Command),
     DeviceVehicle(device_vehicle::Command),
     DeviceDrivetrain(device_drivetrain::Command),
     CaptureSubmission(capture_submission::Command),

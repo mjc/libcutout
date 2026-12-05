@@ -66,6 +66,8 @@ mod ride_lifecycle;
 pub use ride_lifecycle::*;
 mod rider_dashboard;
 pub use rider_dashboard::*;
+mod ride_analytics;
+pub use ride_analytics::*;
 mod ride_cockpit;
 pub use ride_cockpit::*;
 mod ride_display;
