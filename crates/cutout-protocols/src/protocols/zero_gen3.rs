@@ -10,12 +10,20 @@
 //! - Status body requires `payload.len() >= 70` (`N >= 18` padded to 72 bytes) before slicing model/VIN.
 //! - Gen2 Classic SPP stays strictly separate and excluded from native BLE.
 
+use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
     BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel,
     MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::NotificationBufferState;
+
+use crate::gatt::bluetooth_base_uuid;
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string,
+    current_from_positive_discharge_ma, source_verified, wire,
+};
 use crate::wire_crc::crc32_ieee;
 
 const fn zero_char_uuid(last_byte: u8) -> GattChannel {
@@ -26,9 +34,7 @@ const fn zero_char_uuid(last_byte: u8) -> GattChannel {
 }
 
 /// `Zero` Gen3 primary BLE service UUID (`FEFB`).
-pub const ZERO_GEN3_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xfe, 0xfb, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const ZERO_GEN3_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0xfefb);
 /// Data write characteristic (`00000001-0000-1000-8000-008025000000`).
 pub const ZERO_GEN3_DATA_WRITE_CHANNEL: GattChannel = zero_char_uuid(0x01);
 /// Data notify characteristic (`00000002-0000-1000-8000-008025000000`).
@@ -46,6 +52,9 @@ pub const ZERO_GEN3_MTU_NOTIFY_CHANNEL: GattChannel = zero_char_uuid(0x0a);
 pub const ZERO_PACKET_STATUS: u16 = 3;
 /// Packet type 22: Live riding telemetry.
 pub const ZERO_PACKET_LIVE_DATA: u16 = 22;
+
+/// Maximum payload length in a `Zero` Gen3 packet (`4 * 256 = 1024` bytes).
+pub const ZERO_GEN3_MAX_PAYLOAD_LEN: usize = 1024;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[
     ZERO_GEN3_DATA_NOTIFY_CHANNEL,
@@ -94,7 +103,7 @@ impl ZeroGen3CreditFlow {
     }
 }
 
-/// Validated `Zero` Gen3 BLE packet (footer and `CRC32/IEEE` verified).
+/// Validated `Zero` Gen3 BLE packet (footer and `CRC32/IEEE` verified, stack-allocated payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ZeroGen3Packet {
     /// Packet type (`LE u16` at offset 8).
@@ -102,7 +111,7 @@ pub struct ZeroGen3Packet {
     /// Counter field (`LE u16` at offset 10; not assumed monotonic).
     pub counter: u16,
     /// 4-byte-aligned payload (`len == 4 * N`).
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, ZERO_GEN3_MAX_PAYLOAD_LEN>,
 }
 
 impl ZeroGen3Packet {
@@ -132,10 +141,14 @@ impl ZeroGen3Packet {
         if stored_crc != computed_crc {
             return None;
         }
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(bytes.get(12..crc_pos)?)
+            .ok()?;
         Some(Self {
             packet_type: wire::le_u16(bytes, 8)?,
             counter: wire::le_u16(bytes, 10)?,
-            payload: bytes.get(12..crc_pos)?.to_vec(),
+            payload,
         })
     }
 
@@ -161,111 +174,117 @@ impl ZeroGen3Packet {
     }
 }
 
-/// Bounded streaming reassembler for `Zero` Gen3 packets.
+/// Zero-allocation streaming reassembler for `Zero` Gen3 packets.
 #[derive(Clone, Debug, Default)]
 pub struct ZeroGen3FrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl ZeroGen3FrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes and returns all validated packets.
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes and invokes `on_packet` for each validated packet without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_packet: impl FnMut(ZeroGen3Packet)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &MAGIC_HEADER,
+            |buf| {
+                let Some(words_n) = wire::le_u32(buf, 4) else {
+                    return FrameScan::NeedMore;
+                };
+                if words_n > MAX_WORDS_N {
+                    return FrameScan::Invalid;
+                }
+                let Ok(payload_len) = usize::try_from(words_n.saturating_mul(4)) else {
+                    return FrameScan::Invalid;
+                };
+                let total_len = 20_usize.saturating_add(payload_len);
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..total_len) else {
+                    return FrameScan::Invalid;
+                };
+                match ZeroGen3Packet::decode(candidate) {
+                    Some(pkt) => FrameScan::Complete {
+                        frame: pkt,
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_packet,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated packets.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<ZeroGen3Packet> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        loop {
-            let Some(start) = self.buffer.windows(4).position(|w| w == MAGIC_HEADER) else {
-                let keep = self.buffer.len().min(3);
-                let drain = self.buffer.len().saturating_sub(keep);
-                self.buffer.drain(..drain);
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < 8 {
-                break;
-            }
-            let words_n = wire::le_u32(&self.buffer, 4).unwrap_or(u32::MAX);
-            if words_n > MAX_WORDS_N {
-                self.buffer.drain(..1);
-                continue;
-            }
-            let total_len = 20_usize.saturating_add(usize::try_from(words_n * 4).unwrap_or(0));
-            if self.buffer.len() < total_len {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..total_len)
-                && let Some(pkt) = ZeroGen3Packet::decode(candidate)
-            {
-                self.buffer.drain(..total_len);
-                out.push(pkt);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+        self.feed_bytes(bytes, |pkt| out.push(pkt));
         out
     }
 }
 
 /// Decoded `Zero` Gen3 semantic message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ZeroGen3Message {
     /// Status body (`type == 3`, requires full `>= 70`-byte body / `N >= 18`).
     Status {
-        /// Battery SOC percentage (`0..=100`).
-        soc_pct: Option<u8>,
-        /// Total odometer in metres.
-        odometer_metres: u32,
+        /// Battery SOC percentage (`0..=100`%).
+        battery_level: Option<BatteryLevel>,
+        /// Total odometer distance.
+        odometer: Distance,
         /// Trimmed model label from status body.
-        model: Option<String>,
+        model: Option<ArrayString<32>>,
         /// Trimmed VIN string from status body.
-        vin: Option<String>,
+        vin: Option<ArrayString<32>>,
     },
     /// Live data packet (`type == 22`).
     LiveData {
-        /// Speed in `0.1 km/h`.
-        speed_deci_kph: i16,
-        /// Battery SOC percentage (`0..=100`).
-        soc_pct: Option<u8>,
-        /// Pack voltage in millivolts.
-        voltage_mv: i32,
-        /// Pack current in milliamps (positive = discharge).
-        current_ma: i32,
-        /// Motor temperature in millicelsius.
-        motor_temp_mc: i32,
-        /// Controller temperature in millicelsius.
-        controller_temp_mc: i32,
-        /// Battery temperature in millicelsius.
-        battery_temp_mc: i32,
+        /// Vehicle speed.
+        speed: Speed,
+        /// Battery SOC percentage (`0..=100`%).
+        battery_level: Option<BatteryLevel>,
+        /// Pack voltage.
+        voltage: Voltage,
+        /// Pack current (positive wire value = discharge).
+        current: BatteryCurrent,
+        /// Motor temperature.
+        motor_temperature: Temperature,
+        /// Controller temperature.
+        controller_temperature: Temperature,
+        /// Battery temperature.
+        battery_temperature: Temperature,
     },
 }
 
 /// Decodes a validated [`ZeroGen3Packet`] strictly enforcing bounds (status requires `>= 70` bytes).
 #[must_use]
 pub fn decode_message(pkt: &ZeroGen3Packet) -> Option<ZeroGen3Message> {
-    let p = &pkt.payload;
+    let p = pkt.payload.as_slice();
     match pkt.packet_type {
         ZERO_PACKET_STATUS => {
             // Full described status body requires at least 70 bytes (N >= 18 => 72 padded bytes).
             if p.len() < 70 {
                 return None;
             }
-            let raw_soc = *p.first()?;
-            let soc_pct = (raw_soc <= 100).then_some(raw_soc);
-            let odometer_metres = wire::le_u32(p, 4)?;
-            let model = wire::ascii_trimmed(p.get(36..52)?).map(str::to_owned);
-            let vin = wire::ascii_trimmed(p.get(52..70)?).map(str::to_owned);
+            let battery_level = BatteryLevel::try_from_percent(*p.first()?);
+            let odometer =
+                Distance::from_millimetres(u64::from(wire::le_u32(p, 4)?).saturating_mul(1_000));
+            let model = wire::ascii_trimmed(p.get(36..52)?).map(bounded_array_string);
+            let vin = wire::ascii_trimmed(p.get(52..70)?).map(bounded_array_string);
             Some(ZeroGen3Message::Status {
-                soc_pct,
-                odometer_metres,
+                battery_level,
+                odometer,
                 model,
                 vin,
             })
@@ -274,22 +293,27 @@ pub fn decode_message(pkt: &ZeroGen3Packet) -> Option<ZeroGen3Message> {
             if p.len() < 16 {
                 return None;
             }
-            let speed_deci_kph = wire::le_i16(p, 0)?;
-            let raw_soc = *p.get(2)?;
-            let soc_pct = (raw_soc <= 100).then_some(raw_soc);
-            let voltage_mv = i32::from(wire::le_u16(p, 4)?).saturating_mul(10);
-            let current_ma = i32::from(wire::le_i16(p, 6)?).saturating_mul(100);
-            let motor_temp_mc = i32::from(wire::le_i16(p, 8)?).saturating_mul(100);
-            let controller_temp_mc = i32::from(wire::le_i16(p, 10)?).saturating_mul(100);
-            let battery_temp_mc = i32::from(wire::le_i16(p, 12)?).saturating_mul(100);
+            let speed = Speed::from_deci_kmh(i32::from(wire::le_i16(p, 0)?));
+            let battery_level = BatteryLevel::try_from_percent(*p.get(2)?);
+            let voltage =
+                Voltage::from_millivolts(i32::from(wire::le_u16(p, 4)?).saturating_mul(10));
+            let current = current_from_positive_discharge_ma(
+                i32::from(wire::le_i16(p, 6)?).saturating_mul(100),
+            );
+            let motor_temperature =
+                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 8)?).saturating_mul(100));
+            let controller_temperature =
+                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 10)?).saturating_mul(100));
+            let battery_temperature =
+                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 12)?).saturating_mul(100));
             Some(ZeroGen3Message::LiveData {
-                speed_deci_kph,
-                soc_pct,
-                voltage_mv,
-                current_ma,
-                motor_temp_mc,
-                controller_temp_mc,
-                battery_temp_mc,
+                speed,
+                battery_level,
+                voltage,
+                current,
+                motor_temperature,
+                controller_temperature,
+                battery_temperature,
             })
         }
         _ => None,
@@ -301,8 +325,8 @@ pub fn decode_message(pkt: &ZeroGen3Packet) -> Option<ZeroGen3Message> {
 pub struct ZeroGen3Codec {
     decoder: ZeroGen3FrameDecoder,
     credits: ZeroGen3CreditFlow,
-    last_model: Option<String>,
-    last_vin: Option<String>,
+    last_model: Option<ArrayString<32>>,
+    last_vin: Option<ArrayString<32>>,
 }
 
 impl ZeroGen3Codec {
@@ -357,6 +381,10 @@ impl ReadOnlyProtocolCodec for ZeroGen3Codec {
         self.last_vin = None;
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -385,65 +413,49 @@ impl ReadOnlyProtocolCodec for ZeroGen3Codec {
         if channel != ZERO_GEN3_DATA_NOTIFY_CHANNEL {
             return;
         }
-        for pkt in self.decoder.push(bytes) {
+        let last_model = &mut self.last_model;
+        let last_vin = &mut self.last_vin;
+        self.decoder.feed_bytes(bytes, |pkt| {
             let Some(message) = decode_message(&pkt) else {
-                continue;
+                return;
             };
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             match message {
                 ZeroGen3Message::Status {
-                    soc_pct,
-                    odometer_metres,
+                    battery_level,
+                    odometer,
                     model,
                     vin,
                 } => {
                     if let Some(m) = model {
-                        self.last_model = Some(m);
+                        *last_model = Some(m);
                     }
                     if let Some(v) = vin {
-                        self.last_vin = Some(v);
+                        *last_vin = Some(v);
                     }
-                    if let Some(level) = soc_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(level));
-                    }
-                    delta.distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(odometer_metres).saturating_mul(1_000),
-                    )));
+                    delta.battery_level_reported = battery_level.map(source_verified);
+                    delta.distance = Some(source_verified(odometer));
                 }
                 ZeroGen3Message::LiveData {
-                    speed_deci_kph,
-                    soc_pct,
-                    voltage_mv,
-                    current_ma,
-                    motor_temp_mc,
-                    controller_temp_mc,
-                    battery_temp_mc,
+                    speed,
+                    battery_level,
+                    voltage,
+                    current,
+                    motor_temperature,
+                    controller_temperature,
+                    battery_temperature,
                 } => {
-                    delta.speed = Some(source_verified(Speed::from_deci_kmh(i32::from(
-                        speed_deci_kph,
-                    ))));
-                    if let Some(level) = soc_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(level));
-                    }
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(voltage_mv)));
-                    delta.battery_current = Some(source_verified(if current_ma >= 0 {
-                        BatteryCurrent::current_out(current_ma.unsigned_abs())
-                    } else {
-                        BatteryCurrent::current_in(current_ma.unsigned_abs())
-                    }));
-                    delta.motor_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(motor_temp_mc),
-                    ));
-                    delta.controller_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(controller_temp_mc),
-                    ));
-                    delta.battery_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(battery_temp_mc),
-                    ));
+                    delta.speed = Some(source_verified(speed));
+                    delta.battery_level_reported = battery_level.map(source_verified);
+                    delta.voltage = Some(source_verified(voltage));
+                    delta.battery_current = Some(source_verified(current));
+                    delta.motor_temperature = Some(source_verified(motor_temperature));
+                    delta.controller_temperature = Some(source_verified(controller_temperature));
+                    delta.battery_temperature = Some(source_verified(battery_temperature));
                 }
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-        }
+        });
     }
 }
 

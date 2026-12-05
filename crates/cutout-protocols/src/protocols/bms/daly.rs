@@ -10,6 +10,11 @@ use cutout_core::{
     Temperature, TransportAction, Voltage, WriteMode, WritePayload,
 };
 
+use crate::NotificationBufferState;
+
+use crate::gatt::{
+    SHARED_FFF0_SERVICE_CHANNEL, SHARED_FFF1_DATA_CHANNEL, SHARED_FFF2_WRITE_CHANNEL,
+};
 use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, MAX_STANDALONE_BMS_TEMPERATURES, StandaloneBmsSnapshot,
     current_from_positive_charge_milliamps,
@@ -18,19 +23,13 @@ use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verif
 use crate::wire_crc::{crc16_modbus, crc16_modbus_le_bytes};
 
 /// Shared `FFF0` service UUID used by Daly BMS (also shared with Greenway BMS).
-pub const DALY_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xf0, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const DALY_SERVICE_CHANNEL: GattChannel = SHARED_FFF0_SERVICE_CHANNEL;
 
 /// Daly BMS notify characteristic UUID (`0000fff1-0000-1000-8000-00805f9b34fb`).
-pub const DALY_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xf1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const DALY_NOTIFY_CHANNEL: GattChannel = SHARED_FFF1_DATA_CHANNEL;
 
 /// Daly BMS write characteristic UUID (`0000fff2-0000-1000-8000-00805f9b34fb`).
-pub const DALY_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xf2, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const DALY_WRITE_CHANNEL: GattChannel = SHARED_FFF2_WRITE_CHANNEL;
 
 const DALY_SUBSCRIBE_CHANNELS: [GattChannel; 1] = [DALY_NOTIFY_CHANNEL];
 const DALY_FUNC_READ: u8 = 0x03;
@@ -110,6 +109,16 @@ impl DalyFrameReassembler {
     /// Discards any partially buffered bytes.
     pub fn reset(&mut self) {
         self.buffer.clear();
+    }
+
+    /// Returns whether partial frame bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        if self.buffer.is_empty() {
+            NotificationBufferState::Empty
+        } else {
+            NotificationBufferState::Buffered
+        }
     }
 
     /// Feeds one byte and returns a validated [`DalyFrame`] when complete.
@@ -339,6 +348,10 @@ impl ReadOnlyProtocolCodec for DalyBmsCodec {
 
     fn reset(&mut self) {
         self.reassembler.reset();
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.reassembler.buffer_state()
     }
 
     fn ingest_notification(

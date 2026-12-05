@@ -8,41 +8,44 @@
 //! - Decodes big-endian scaled telemetry tags (`0x0A` speed, `0x0B` trip, `0x0C` odometer,
 //!   `0x0D` battery %, `0x11` temperature, `0x22` ride time, plus identity tags `0x02`/`0x03`/`0x04`).
 
+use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
     BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel, MonotonicTimestamp,
     SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::NotificationBufferState;
+
+use crate::gatt::bluetooth_base_uuid;
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string, source_verified, wire,
+};
 use crate::wire_crc::sum8;
 
 /// Bluetooth-base `7777` service UUID used by `LENZOD` scooters.
-pub const LENZOD_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x77, 0x77, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const LENZOD_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0x7777);
 
 /// Bluetooth-base `8877` write characteristic UUID used by `LENZOD` scooters.
-pub const LENZOD_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x88, 0x77, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const LENZOD_WRITE_CHANNEL: GattChannel = bluetooth_base_uuid(0x8877);
 
 /// Bluetooth-base `8888` notify characteristic UUID used by `LENZOD` scooters.
-pub const LENZOD_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x88, 0x88, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const LENZOD_NOTIFY_CHANNEL: GattChannel = bluetooth_base_uuid(0x8888);
+
+/// Maximum argument byte count in a `LENZOD` frame.
+pub const LENZOD_MAX_ARG_LEN: usize = 127;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[LENZOD_NOTIFY_CHANNEL];
 const MAGIC: [u8; 2] = [0xff, 0x55];
-const MAX_ARG_LEN: usize = 127;
 const MAX_BUFFER_LEN: usize = 512;
 
-/// Validated `FF 55` `LENZOD` wire frame.
+/// Validated `FF 55` `LENZOD` wire frame (stack-allocated arguments).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LenzodFrame {
     /// Message tag byte at offset 2.
     pub tag: u8,
     /// Argument bytes (`len == arg_len <= 127`).
-    pub args: Vec<u8>,
+    pub args: ArrayVec<u8, LENZOD_MAX_ARG_LEN>,
 }
 
 impl LenzodFrame {
@@ -53,7 +56,7 @@ impl LenzodFrame {
             return None;
         }
         let arg_len = usize::from(*bytes.get(3)?);
-        if arg_len > MAX_ARG_LEN {
+        if arg_len > LENZOD_MAX_ARG_LEN {
             return None;
         }
         let total_len = arg_len.checked_add(5)?;
@@ -65,16 +68,19 @@ impl LenzodFrame {
         if sum8(bytes.get(..checksum_offset)?) != expected {
             return None;
         }
+        let mut args = ArrayVec::new();
+        args.try_extend_from_slice(bytes.get(4..checksum_offset)?)
+            .ok()?;
         Some(Self {
             tag: *bytes.get(2)?,
-            args: bytes.get(4..checksum_offset)?.to_vec(),
+            args,
         })
     }
 
     /// Encodes a `LENZOD` frame with `FF 55` preamble and trailing `sum8`.
     #[must_use]
     pub fn encode(&self) -> Option<Vec<u8>> {
-        if self.args.len() > MAX_ARG_LEN {
+        if self.args.len() > LENZOD_MAX_ARG_LEN {
             return None;
         }
         let arg_len = u8::try_from(self.args.len()).ok()?;
@@ -94,81 +100,83 @@ impl LenzodFrame {
     }
 }
 
-/// Bounded streaming reassembler for `FF 55` `LENZOD` frames.
+/// Zero-allocation streaming reassembler for `FF 55` `LENZOD` frames.
 #[derive(Clone, Debug, Default)]
 pub struct LenzodFrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl LenzodFrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes and returns all validated frames.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<LenzodFrame> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
-        let mut out = Vec::new();
-        loop {
-            let Some(start) = self.buffer.windows(2).position(|w| w == MAGIC) else {
-                if self.buffer.last() == Some(&MAGIC[0]) {
-                    self.buffer.drain(..self.buffer.len().saturating_sub(1));
-                } else {
-                    self.buffer.clear();
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes and invokes `on_frame` for each validated frame without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(LenzodFrame)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &MAGIC,
+            |buf| {
+                let Some(&arg_raw) = buf.get(3) else {
+                    return FrameScan::NeedMore;
+                };
+                let arg_len = usize::from(arg_raw);
+                if arg_len > LENZOD_MAX_ARG_LEN {
+                    return FrameScan::Invalid;
                 }
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < 4 {
-                break;
-            }
-            let arg_len = usize::from(self.buffer.get(3).copied().unwrap_or(0));
-            if arg_len > MAX_ARG_LEN {
-                self.buffer.drain(..1);
-                continue;
-            }
-            let total_len = arg_len.saturating_add(5);
-            if self.buffer.len() < total_len {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..total_len)
-                && let Some(frame) = LenzodFrame::decode(candidate)
-            {
-                self.buffer.drain(..total_len);
-                out.push(frame);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+                let total_len = arg_len.saturating_add(5);
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..total_len) else {
+                    return FrameScan::Invalid;
+                };
+                match LenzodFrame::decode(candidate) {
+                    Some(frame) => FrameScan::Complete {
+                        frame,
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_frame,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated frames.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<LenzodFrame> {
+        let mut out = Vec::new();
+        self.feed_bytes(bytes, |frame| out.push(frame));
         out
     }
 }
 
 /// Decoded `LENZOD` semantic message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LenzodMessage {
     /// Serial string (`0x02`).
-    Serial(String),
+    Serial(ArrayString<32>),
     /// Firmware version string (`0x03`).
-    Version(String),
+    Version(ArrayString<32>),
     /// Model string (`0x04`).
-    Model(String),
+    Model(ArrayString<32>),
     /// Speed (`0x0A`): BE u16 in `0.001 km/h` (milli-km/h).
-    SpeedMilliKph(i32),
+    Speed(Speed),
     /// Ride/trip mileage (`0x0B`): BE u32 in `0.001 km` (metres).
-    RideMileageMetres(u32),
+    TripDistance(Distance),
     /// Total odometer (`0x0C`): BE u32 in `0.001 km` (metres).
-    TotalMileageMetres(u32),
+    Odometer(Distance),
     /// Battery charge percentage (`0x0D`, `0..=100`).
-    BatteryPercent(u8),
-    /// Temperature in degrees Celsius (`0x11`).
-    TemperatureCelsius(u8),
+    BatteryLevel(BatteryLevel),
+    /// Controller temperature (`0x11`).
+    Temperature(Temperature),
     /// Ride time in seconds (`0x22`, BE u16).
     RideTimeSecs(u16),
 }
@@ -176,19 +184,32 @@ pub enum LenzodMessage {
 /// Decodes a validated [`LenzodFrame`] enforcing exact per-tag argument lengths.
 #[must_use]
 pub fn decode_message(frame: &LenzodFrame) -> Option<LenzodMessage> {
-    let a = &frame.args;
+    let a = frame.args.as_slice();
     match frame.tag {
-        0x02 => Some(LenzodMessage::Serial(wire::ascii_trimmed(a)?.to_owned())),
-        0x03 => Some(LenzodMessage::Version(wire::ascii_trimmed(a)?.to_owned())),
-        0x04 => Some(LenzodMessage::Model(wire::ascii_trimmed(a)?.to_owned())),
-        0x0a if a.len() == 2 => Some(LenzodMessage::SpeedMilliKph(i32::from(wire::be_u16(a, 0)?))),
-        0x0b if a.len() == 4 => Some(LenzodMessage::RideMileageMetres(wire::be_u32(a, 0)?)),
-        0x0c if a.len() == 4 => Some(LenzodMessage::TotalMileageMetres(wire::be_u32(a, 0)?)),
-        0x0d if a.len() == 1 => {
-            let pct = *a.first()?;
-            (pct <= 100).then_some(LenzodMessage::BatteryPercent(pct))
-        }
-        0x11 if a.len() == 1 => Some(LenzodMessage::TemperatureCelsius(*a.first()?)),
+        0x02 => Some(LenzodMessage::Serial(bounded_array_string(
+            wire::ascii_trimmed(a)?,
+        ))),
+        0x03 => Some(LenzodMessage::Version(bounded_array_string(
+            wire::ascii_trimmed(a)?,
+        ))),
+        0x04 => Some(LenzodMessage::Model(bounded_array_string(
+            wire::ascii_trimmed(a)?,
+        ))),
+        0x0a if a.len() == 2 => Some(LenzodMessage::Speed(Speed::from_milli_kmh(i32::from(
+            wire::be_u16(a, 0)?,
+        )))),
+        0x0b if a.len() == 4 => Some(LenzodMessage::TripDistance(Distance::from_millimetres(
+            u64::from(wire::be_u32(a, 0)?).saturating_mul(1_000),
+        ))),
+        0x0c if a.len() == 4 => Some(LenzodMessage::Odometer(Distance::from_millimetres(
+            u64::from(wire::be_u32(a, 0)?).saturating_mul(1_000),
+        ))),
+        0x0d if a.len() == 1 => Some(LenzodMessage::BatteryLevel(BatteryLevel::try_from_percent(
+            *a.first()?,
+        )?)),
+        0x11 if a.len() == 1 => Some(LenzodMessage::Temperature(Temperature::from_millicelsius(
+            i32::from(*a.first()?).saturating_mul(1_000),
+        ))),
         0x22 if a.len() == 2 => Some(LenzodMessage::RideTimeSecs(wire::be_u16(a, 0)?)),
         _ => None,
     }
@@ -198,9 +219,9 @@ pub fn decode_message(frame: &LenzodFrame) -> Option<LenzodMessage> {
 #[derive(Clone, Debug, Default)]
 pub struct LenzodCodec {
     decoder: LenzodFrameDecoder,
-    last_serial: Option<String>,
-    last_version: Option<String>,
-    last_model: Option<String>,
+    last_serial: Option<ArrayString<32>>,
+    last_version: Option<ArrayString<32>>,
+    last_model: Option<ArrayString<32>>,
     last_ride_time_secs: Option<u16>,
 }
 
@@ -251,6 +272,10 @@ impl ReadOnlyProtocolCodec for LenzodCodec {
         self.last_ride_time_secs = None;
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -267,59 +292,50 @@ impl ReadOnlyProtocolCodec for LenzodCodec {
         {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        let last_serial = &mut self.last_serial;
+        let last_version = &mut self.last_version;
+        let last_model = &mut self.last_model;
+        let last_ride_time_secs = &mut self.last_ride_time_secs;
+        self.decoder.feed_bytes(bytes, |frame| {
             let Some(message) = decode_message(&frame) else {
-                continue;
+                return;
             };
             let mut delta = TelemetryDelta::empty(monotonic_ms);
-            let mut emit = true;
             match message {
-                LenzodMessage::SpeedMilliKph(mkph) => {
-                    delta.speed = Some(source_verified(Speed::from_milli_kmh(mkph)));
+                LenzodMessage::Speed(speed) => {
+                    delta.speed = Some(source_verified(speed));
                 }
-                LenzodMessage::RideMileageMetres(m) => {
-                    delta.trip_distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(m).saturating_mul(1_000),
-                    )));
+                LenzodMessage::TripDistance(trip) => {
+                    delta.trip_distance = Some(source_verified(trip));
                 }
-                LenzodMessage::TotalMileageMetres(m) => {
-                    delta.distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(m).saturating_mul(1_000),
-                    )));
+                LenzodMessage::Odometer(odo) => {
+                    delta.distance = Some(source_verified(odo));
                 }
-                LenzodMessage::BatteryPercent(pct) => {
-                    if let Some(level) = BatteryLevel::try_from_percent(pct) {
-                        delta.battery_level_reported = Some(source_verified(level));
-                    } else {
-                        emit = false;
-                    }
+                LenzodMessage::BatteryLevel(level) => {
+                    delta.battery_level_reported = Some(source_verified(level));
                 }
-                LenzodMessage::TemperatureCelsius(c) => {
-                    delta.controller_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(i32::from(c).saturating_mul(1_000)),
-                    ));
+                LenzodMessage::Temperature(temp) => {
+                    delta.controller_temperature = Some(source_verified(temp));
                 }
                 LenzodMessage::Serial(s) => {
-                    self.last_serial = Some(s);
-                    emit = false;
+                    *last_serial = Some(s);
+                    return;
                 }
                 LenzodMessage::Version(v) => {
-                    self.last_version = Some(v);
-                    emit = false;
+                    *last_version = Some(v);
+                    return;
                 }
                 LenzodMessage::Model(m) => {
-                    self.last_model = Some(m);
-                    emit = false;
+                    *last_model = Some(m);
+                    return;
                 }
                 LenzodMessage::RideTimeSecs(secs) => {
-                    self.last_ride_time_secs = Some(secs);
-                    emit = false;
+                    *last_ride_time_secs = Some(secs);
+                    return;
                 }
             }
-            if emit {
-                output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-            }
-        }
+            output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
+        });
     }
 }
 
@@ -327,6 +343,12 @@ impl ReadOnlyProtocolCodec for LenzodCodec {
 mod tests {
     use super::*;
     use crate::test_support::assert_streaming_codec_matrix;
+
+    fn args_from(slice: &[u8]) -> ArrayVec<u8, LENZOD_MAX_ARG_LEN> {
+        let mut out = ArrayVec::new();
+        out.try_extend_from_slice(slice).expect("fits LENZOD args");
+        out
+    }
 
     #[test]
     fn lenzod_status_request_and_telemetry_tags_pass_streaming_matrix() {
@@ -337,7 +359,7 @@ mod tests {
         // Speed 18.450 km/h (0x4812)
         let speed = LenzodFrame {
             tag: 0x0a,
-            args: 18_450_u16.to_be_bytes().to_vec(),
+            args: args_from(&18_450_u16.to_be_bytes()),
         }
         .encode()
         .expect("encode speed");
@@ -358,7 +380,7 @@ mod tests {
         stream.extend(
             LenzodFrame {
                 tag: 0x0d,
-                args: vec![84],
+                args: args_from(&[84]),
             }
             .encode()
             .unwrap(),
@@ -366,7 +388,7 @@ mod tests {
         stream.extend(
             LenzodFrame {
                 tag: 0x11,
-                args: vec![29],
+                args: args_from(&[29]),
             }
             .encode()
             .unwrap(),
@@ -374,7 +396,7 @@ mod tests {
         stream.extend(
             LenzodFrame {
                 tag: 0x0c,
-                args: 12_345_u32.to_be_bytes().to_vec(),
+                args: args_from(&12_345_u32.to_be_bytes()),
             }
             .encode()
             .unwrap(),
@@ -382,7 +404,7 @@ mod tests {
         stream.extend(
             LenzodFrame {
                 tag: 0x04,
-                args: b"AOVO-M365".to_vec(),
+                args: args_from(b"AOVO-M365"),
             }
             .encode()
             .unwrap(),
@@ -390,7 +412,7 @@ mod tests {
         stream.extend(
             LenzodFrame {
                 tag: 0x7e,
-                args: vec![1, 2, 3],
+                args: args_from(&[1, 2, 3]),
             }
             .encode()
             .unwrap(),

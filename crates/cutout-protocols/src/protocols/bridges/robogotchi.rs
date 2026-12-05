@@ -7,17 +7,19 @@
 //! - Bridge separation: logger framing is strictly demultiplexed from raw VESC NUS streams so
 //!   buffers never cross-contaminate, and `ProtocolEndpointRole::Bridge` never infers `VehicleKind`.
 
+use arrayvec::ArrayVec;
 use cutout_core::{
     Capabilities, DeviceEvent, GattChannel, MonotonicTimestamp, SessionOutput, TelemetryDelta,
     VehicleKind, Voltage,
 };
 
+use crate::NotificationBufferState;
+
+use crate::gatt::NORDIC_UART_SERVICE_CHANNEL;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 
 /// Nordic UART / `FreeSK8` service UUID hosting both pass-through VESC and `Robogotchi` logger chars.
-pub const ROBOGOTCHI_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const ROBOGOTCHI_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 
 /// `Robogotchi` logger write characteristic UUID (`6e400004-...`).
 pub const ROBOGOTCHI_LOGGER_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
@@ -29,12 +31,15 @@ pub const ROBOGOTCHI_LOGGER_NOTIFY_CHANNEL: GattChannel = GattChannel::from_byte
     0x6e, 0x40, 0x00, 0x05, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
 ]);
 
+/// Maximum payload bytes inside a `Robogotchi` logger frame.
+pub const ROBOGOTCHI_MAX_PAYLOAD_LEN: usize = 254;
+
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[ROBOGOTCHI_LOGGER_NOTIFY_CHANNEL];
 const FRAME_START: u8 = 0x0d;
 const FRAME_END: u8 = 0x0a;
 const MAX_FRAME_BODY: usize = 256;
 
-/// Validated `0x0D ... 0x0A` `Robogotchi` logger frame.
+/// Validated `0x0D ... 0x0A` `Robogotchi` logger frame (stack-allocated payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RobogotchiFrame {
     /// Logger protocol version byte.
@@ -42,7 +47,7 @@ pub struct RobogotchiFrame {
     /// Logger message type byte.
     pub msg_type: u8,
     /// Payload bytes between `[version, msg_type]` and `0x0A`.
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, ROBOGOTCHI_MAX_PAYLOAD_LEN>,
 }
 
 impl RobogotchiFrame {
@@ -69,11 +74,11 @@ impl RobogotchiFrame {
     }
 }
 
-/// Bounded streaming decoder for `0x0D ... 0x0A` `Robogotchi` logger frames.
+/// Zero-allocation streaming decoder for `0x0D ... 0x0A` `Robogotchi` logger frames.
 #[derive(Clone, Debug, Default)]
 pub struct RobogotchiFrameDecoder {
     in_frame: bool,
-    body: Vec<u8>,
+    body: ArrayVec<u8, MAX_FRAME_BODY>,
 }
 
 impl RobogotchiFrameDecoder {
@@ -83,9 +88,18 @@ impl RobogotchiFrameDecoder {
         self.body.clear();
     }
 
-    /// Feeds raw notification bytes from the logger channel and extracts complete frames.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<RobogotchiFrame> {
-        let mut out = Vec::new();
+    /// Returns whether partial logger frame bytes are currently buffered.
+    #[must_use]
+    pub const fn buffer_state(&self) -> NotificationBufferState {
+        if self.in_frame {
+            NotificationBufferState::Buffered
+        } else {
+            NotificationBufferState::Empty
+        }
+    }
+
+    /// Feeds raw notification bytes and invokes `on_frame` for each complete frame without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], mut on_frame: impl FnMut(RobogotchiFrame)) {
         for &b in bytes {
             if b == FRAME_START {
                 self.in_frame = true;
@@ -95,29 +109,36 @@ impl RobogotchiFrameDecoder {
                     if self.body.len() >= 2
                         && let Some(&version) = self.body.first()
                         && let Some(&msg_type) = self.body.get(1)
-                        && let Some(payload) = self.body.get(2..)
+                        && let Some(raw_payload) = self.body.get(2..)
                     {
-                        out.push(RobogotchiFrame {
-                            version,
-                            msg_type,
-                            payload: payload.to_vec(),
-                        });
+                        let mut payload = ArrayVec::new();
+                        if payload.try_extend_from_slice(raw_payload).is_ok() {
+                            on_frame(RobogotchiFrame {
+                                version,
+                                msg_type,
+                                payload,
+                            });
+                        }
                     }
                     self.reset();
-                } else if self.body.len() < MAX_FRAME_BODY {
-                    self.body.push(b);
-                } else {
+                } else if self.body.try_push(b).is_err() {
                     self.reset();
                 }
             }
         }
+    }
+
+    /// Feeds raw notification bytes from the logger channel and collects complete frames.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<RobogotchiFrame> {
+        let mut out = Vec::new();
+        self.feed_bytes(bytes, |frame| out.push(frame));
         out
     }
 }
 
-/// Decoded `Robogotchi` bridge metadata message.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RobogotchiMessage {
+/// Decoded `Robogotchi` bridge metadata message borrowing any unrecognized payload slice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RobogotchiMessage<'a> {
     /// Bridge firmware version & logging state (`msg_type == 0x01`).
     Status {
         /// Firmware major version.
@@ -128,8 +149,8 @@ pub enum RobogotchiMessage {
         fw_patch: u8,
         /// Whether SD/flash ride logging is currently active.
         logging_active: bool,
-        /// Optional bridge supply / pack voltage in millivolts when reported.
-        supply_mv: Option<i32>,
+        /// Optional bridge supply / pack voltage when reported.
+        supply_voltage: Option<Voltage>,
     },
     /// Unrecognized logger message type retained as raw bridge evidence.
     Raw {
@@ -137,34 +158,34 @@ pub enum RobogotchiMessage {
         version: u8,
         /// Raw message type byte.
         msg_type: u8,
-        /// Raw payload bytes.
-        payload: Vec<u8>,
+        /// Raw payload slice borrowed from the validated frame.
+        payload: &'a [u8],
     },
 }
 
 /// Decodes a validated [`RobogotchiFrame`] into typed bridge metadata.
 #[must_use]
-pub fn decode_message(frame: &RobogotchiFrame) -> RobogotchiMessage {
+pub fn decode_message(frame: &RobogotchiFrame) -> RobogotchiMessage<'_> {
     if frame.msg_type == 0x01 && frame.payload.len() >= 4 {
         let fw_major = frame.payload.first().copied().unwrap_or(0);
         let fw_minor = frame.payload.get(1).copied().unwrap_or(0);
         let fw_patch = frame.payload.get(2).copied().unwrap_or(0);
         let logging_active = frame.payload.get(3).copied().unwrap_or(0) != 0;
-        let supply_mv = wire::be_u16(&frame.payload, 4)
+        let supply_voltage = wire::be_u16(frame.payload.as_slice(), 4)
             .filter(|&v| v > 0)
-            .map(|v| i32::from(v).saturating_mul(10));
+            .map(|v| Voltage::from_millivolts(i32::from(v).saturating_mul(10)));
         return RobogotchiMessage::Status {
             fw_major,
             fw_minor,
             fw_patch,
             logging_active,
-            supply_mv,
+            supply_voltage,
         };
     }
     RobogotchiMessage::Raw {
         version: frame.version,
         msg_type: frame.msg_type,
-        payload: frame.payload.clone(),
+        payload: frame.payload.as_slice(),
     }
 }
 
@@ -221,6 +242,10 @@ impl ReadOnlyProtocolCodec for RobogotchiCodec {
         self.logging_active = None;
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -233,38 +258,45 @@ impl ReadOnlyProtocolCodec for RobogotchiCodec {
         if channel != ROBOGOTCHI_LOGGER_NOTIFY_CHANNEL {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        let last_firmware = &mut self.last_firmware;
+        let logging_active_slot = &mut self.logging_active;
+        self.decoder.feed_bytes(bytes, |frame| {
             if let RobogotchiMessage::Status {
                 fw_major,
                 fw_minor,
                 fw_patch,
                 logging_active,
-                supply_mv,
+                supply_voltage,
             } = decode_message(&frame)
             {
-                self.last_firmware = Some((fw_major, fw_minor, fw_patch));
-                self.logging_active = Some(logging_active);
-                if let Some(mv) = supply_mv {
+                *last_firmware = Some((fw_major, fw_minor, fw_patch));
+                *logging_active_slot = Some(logging_active);
+                if let Some(voltage) = supply_voltage {
                     let mut delta = TelemetryDelta::empty(monotonic_ms);
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(mv)));
+                    delta.voltage = Some(source_verified(voltage));
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
                 }
             }
-        }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gatt::NORDIC_UART_NOTIFY_CHANNEL;
     use crate::test_support::assert_streaming_codec_matrix;
 
     #[test]
     fn robogotchi_status_passes_streaming_matrix_and_ignores_vesc_nus_channel() {
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(&[0, 11, 2, 1, 0x13, 0x88])
+            .expect("fits payload");
         let valid = RobogotchiFrame {
             version: 1,
             msg_type: 0x01,
-            payload: vec![0, 11, 2, 1, 0x13, 0x88], // fw 0.11.2, logging=true, 50.00 V
+            payload, // fw 0.11.2, logging=true, 50.00 V
         }
         .encode()
         .expect("encode status");
@@ -280,14 +312,10 @@ mod tests {
         assert_eq!(events.len(), 1);
 
         // VESC frame arriving on NUS 0003 must not contaminate Robogotchi's logger decoder.
-        let nus_notify = GattChannel::from_bytes([
-            0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc,
-            0xca, 0x9e,
-        ]);
         let mut codec = RobogotchiCodec::default();
         let mut out = Vec::new();
         codec.ingest_notification(
-            nus_notify,
+            NORDIC_UART_NOTIFY_CHANNEL,
             Some(ROBOGOTCHI_SERVICE_CHANNEL),
             &valid,
             MonotonicTimestamp::new(10),

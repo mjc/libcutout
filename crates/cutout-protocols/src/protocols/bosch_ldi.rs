@@ -14,6 +14,7 @@ use cutout_core::{
     SessionOutput, Speed, TelemetryDelta, VehicleKind,
 };
 
+use crate::protocols::proto_wire::{ProtoFieldValue, ProtoWireReader};
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified};
 
 /// `Bosch` official LDI service UUID (`0000eb20-eaa2-11e9-81b4-2a2ae2dbcce4`).
@@ -32,18 +33,18 @@ const MAX_PROTO_BYTES: usize = 512;
 /// One wire-decoded `Bosch` LDI message with explicit field-presence tracking.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BoschLdiTelemetry {
-    /// Field 1: speed in `0.1 km/h`, when explicitly present on the wire.
-    pub speed_deci_kph: Option<u32>,
+    /// Field 1: vehicle speed, when explicitly present on the wire.
+    pub speed: Option<Speed>,
     /// Field 2: cadence in RPM, when explicitly present on the wire.
     pub cadence_rpm: Option<u32>,
     /// Field 3: battery state of charge (`0..=100`%), when explicitly present and in range.
-    pub battery_soc_pct: Option<u8>,
+    pub battery_level: Option<BatteryLevel>,
     /// Field 4: assist mode ordinal, when explicitly present on the wire.
     pub assist_mode: Option<u8>,
-    /// Field 5: rider/motor power in watts, when explicitly present on the wire.
-    pub power_w: Option<u32>,
-    /// Field 6: total odometer in metres, when explicitly present on the wire.
-    pub odometer_metres: Option<u32>,
+    /// Field 5: rider/motor power, when explicitly present on the wire.
+    pub power: Option<Power>,
+    /// Field 6: total odometer distance, when explicitly present on the wire.
+    pub odometer: Option<Distance>,
     /// Bitmask of recognized field numbers present in this message (`1 << field_number`).
     pub recognized_field_mask: u32,
     /// Count of unknown forward-compatible fields skipped cleanly.
@@ -58,119 +59,66 @@ impl BoschLdiTelemetry {
     }
 }
 
-fn read_proto_varint(bytes: &[u8], pos: &mut usize) -> Option<u64> {
-    let mut value = 0_u64;
-    let mut shift = 0_u32;
-    for _ in 0..10 {
-        let b = *bytes.get(*pos)?;
-        *pos = pos.checked_add(1)?;
-        value |= u64::from(b & 0x7f).checked_shl(shift)?;
-        if (b & 0x80) == 0 {
-            return Some(value);
-        }
-        shift = shift.checked_add(7)?;
-    }
-    None
-}
-
-fn skip_wire_field(bytes: &[u8], pos: &mut usize, wire_type: u64) -> Option<()> {
-    match wire_type {
-        0 => {
-            let _ = read_proto_varint(bytes, pos)?;
-            Some(())
-        }
-        1 => {
-            let end = pos.checked_add(8)?;
-            if end > bytes.len() {
-                return None;
-            }
-            *pos = end;
-            Some(())
-        }
-        2 => {
-            let len = usize::try_from(read_proto_varint(bytes, pos)?).ok()?;
-            let end = pos.checked_add(len)?;
-            if end > bytes.len() {
-                return None;
-            }
-            *pos = end;
-            Some(())
-        }
-        5 => {
-            let end = pos.checked_add(4)?;
-            if end > bytes.len() {
-                return None;
-            }
-            *pos = end;
-            Some(())
-        }
-        _ => None,
-    }
-}
-
 /// Decodes a bounded `Bosch` LDI protobuf wire payload while preserving explicit zero/false presence
 /// and rejecting malformed wire framing or sentinel-only out-of-range fields.
 #[must_use]
 pub fn decode_bosch_ldi(bytes: &[u8]) -> Option<BoschLdiTelemetry> {
-    if bytes.is_empty() || bytes.len() > MAX_PROTO_BYTES {
-        return None;
-    }
-    let mut pos = 0_usize;
+    let mut reader = ProtoWireReader::new(bytes, MAX_PROTO_BYTES).ok()?;
     let mut msg = BoschLdiTelemetry::default();
 
-    while pos < bytes.len() {
-        let tag = read_proto_varint(bytes, &mut pos)?;
-        let field_num = tag >> 3;
-        let wire_type = tag & 0x07;
-        if field_num == 0 {
-            return None;
-        }
-        match (field_num, wire_type) {
-            (1, 0) => {
-                let raw = u32::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
-                // Reject invalid sentinel (e.g. u32::MAX)
-                if raw <= 2_000 {
-                    msg.speed_deci_kph = Some(raw);
+    while let Some(field) = reader.next_field().ok()? {
+        match (field.field_number, field.value) {
+            (1, ProtoFieldValue::Varint(raw)) => {
+                if let Ok(dkph) = i32::try_from(raw)
+                    && (0..=2_000).contains(&dkph)
+                {
+                    msg.speed = Some(Speed::from_deci_kmh(dkph));
                     msg.recognized_field_mask |= 1 << 1;
                 }
             }
-            (2, 0) => {
-                let raw = u32::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
-                if raw <= 300 {
-                    msg.cadence_rpm = Some(raw);
+            (2, ProtoFieldValue::Varint(raw)) => {
+                if let Ok(rpm) = u32::try_from(raw)
+                    && rpm <= 300
+                {
+                    msg.cadence_rpm = Some(rpm);
                     msg.recognized_field_mask |= 1 << 2;
                 }
             }
-            (3, 0) => {
-                let raw = u8::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
-                if raw <= 100 {
-                    msg.battery_soc_pct = Some(raw);
+            (3, ProtoFieldValue::Varint(raw)) => {
+                if let Ok(pct) = u8::try_from(raw)
+                    && let Some(level) = BatteryLevel::try_from_percent(pct)
+                {
+                    msg.battery_level = Some(level);
                     msg.recognized_field_mask |= 1 << 3;
                 }
             }
-            (4, 0) => {
-                let raw = u8::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
-                if raw <= 10 {
-                    msg.assist_mode = Some(raw);
+            (4, ProtoFieldValue::Varint(raw)) => {
+                if let Ok(mode) = u8::try_from(raw)
+                    && mode <= 10
+                {
+                    msg.assist_mode = Some(mode);
                     msg.recognized_field_mask |= 1 << 4;
                 }
             }
-            (5, 0) => {
-                let raw = u32::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
-                if raw <= 5_000 {
-                    msg.power_w = Some(raw);
+            (5, ProtoFieldValue::Varint(raw)) => {
+                if let Ok(watts) = i64::try_from(raw)
+                    && (0..=5_000).contains(&watts)
+                {
+                    msg.power = Some(Power::from_milliwatts(watts.saturating_mul(1_000)));
                     msg.recognized_field_mask |= 1 << 5;
                 }
             }
-            (6, 0) => {
-                let raw = u32::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
-                if raw < u32::MAX {
-                    msg.odometer_metres = Some(raw);
+            (6, ProtoFieldValue::Varint(raw)) => {
+                if let Ok(metres) = u32::try_from(raw)
+                    && metres < u32::MAX
+                {
+                    msg.odometer = Some(Distance::from_millimetres(
+                        u64::from(metres).saturating_mul(1_000),
+                    ));
                     msg.recognized_field_mask |= 1 << 6;
                 }
             }
             _ => {
-                skip_wire_field(bytes, &mut pos, wire_type)?;
                 msg.unknown_field_count = msg.unknown_field_count.saturating_add(1);
             }
         }
@@ -267,24 +215,10 @@ impl ReadOnlyProtocolCodec for BoschLdiCodec {
         }
 
         let mut delta = TelemetryDelta::empty(monotonic_ms);
-        if let Some(dkph) = msg.speed_deci_kph
-            && let Ok(dkph_i32) = i32::try_from(dkph)
-        {
-            delta.speed = Some(source_verified(Speed::from_deci_kmh(dkph_i32)));
-        }
-        if let Some(soc) = msg.battery_soc_pct.and_then(BatteryLevel::try_from_percent) {
-            delta.battery_level_reported = Some(source_verified(soc));
-        }
-        if let Some(watts) = msg.power_w {
-            delta.power = Some(source_verified(Power::from_milliwatts(
-                i64::from(watts).saturating_mul(1_000),
-            )));
-        }
-        if let Some(metres) = msg.odometer_metres {
-            delta.distance = Some(source_verified(Distance::from_millimetres(
-                u64::from(metres).saturating_mul(1_000),
-            )));
-        }
+        delta.speed = msg.speed.map(source_verified);
+        delta.battery_level_reported = msg.battery_level.map(source_verified);
+        delta.power = msg.power.map(source_verified);
+        delta.distance = msg.odometer.map(source_verified);
         output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
     }
 }

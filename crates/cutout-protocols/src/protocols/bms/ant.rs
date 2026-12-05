@@ -11,6 +11,8 @@ use cutout_core::{
     Temperature, TransportAction, Voltage, WriteMode, WritePayload,
 };
 
+use crate::NotificationBufferState;
+
 use crate::gatt::{SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL};
 use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, MAX_STANDALONE_BMS_TEMPERATURES, StandaloneBmsSnapshot,
@@ -81,6 +83,16 @@ impl AntFrameReassembler {
     /// Clears any buffered partial frame.
     pub fn reset(&mut self) {
         self.buffer.clear();
+    }
+
+    /// Returns whether partial frame bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        if self.buffer.is_empty() {
+            NotificationBufferState::Empty
+        } else {
+            NotificationBufferState::Buffered
+        }
     }
 
     /// Feeds one byte and returns a validated [`AntFrame`] when complete.
@@ -249,6 +261,10 @@ impl ReadOnlyProtocolCodec for AntBmsCodec {
 
     fn reset(&mut self) {
         self.reassembler.reset();
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.reassembler.buffer_state()
     }
 
     fn ingest_notification(

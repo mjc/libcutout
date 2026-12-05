@@ -13,29 +13,27 @@ use cutout_core::{
     MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
+use crate::NotificationBufferState;
+
+use crate::gatt::{
+    SHARED_F1F0_SERVICE_CHANNEL, SHARED_F1F1_WRITE_CHANNEL, SHARED_F1F2_NOTIFY_CHANNEL,
+};
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::crc16_modbus;
 
 /// Shared `F1F0` binary service UUID used by `Zydtech` / `ePowerFun` scooters.
-pub const ZYDTECH_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf0, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const ZYDTECH_SERVICE_CHANNEL: GattChannel = SHARED_F1F0_SERVICE_CHANNEL;
 
 /// `F1F1` write characteristic UUID (unused by read-only telemetry session).
-pub const ZYDTECH_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const ZYDTECH_WRITE_CHANNEL: GattChannel = SHARED_F1F1_WRITE_CHANNEL;
 
 /// `F1F2` notify characteristic UUID carrying 25-byte `Zydtech` telemetry packets.
-pub const ZYDTECH_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf2, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const ZYDTECH_NOTIFY_CHANNEL: GattChannel = SHARED_F1F2_NOTIFY_CHANNEL;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[ZYDTECH_NOTIFY_CHANNEL];
 const FRAME_LEN: usize = 25;
-const EPF_ADDRESS: u8 = 0xaf;
-const PACKET_TYPE_1: u8 = 0x00;
-const LENGTH_BYTE: u8 = 0x19;
+const HEADER: [u8; 3] = [0xaf, 0x00, 0x19];
 const MAX_BUFFER_LEN: usize = 256;
 
 /// Decoded 25-byte `Zydtech` / `ePowerFun` ePF-1 Packet Type 1 telemetry report.
@@ -44,19 +42,19 @@ pub struct ZydtechReport {
     /// Selected gear index (`0..=2`).
     pub gear: u8,
     /// State of charge (`0..=100`%).
-    pub soc_pct: u8,
-    /// Speed in milli-km/h (`0.001 km/h`).
-    pub speed_milli_kph: i32,
-    /// Pack voltage in millivolts (`raw * 100`).
-    pub voltage_mv: i32,
-    /// Battery current magnitude in milliamps (`raw * 10`).
-    pub current_ma: u32,
-    /// Controller temperature in millicelsius (`raw * 1000`).
-    pub temperature_mc: i32,
-    /// Trip distance in hectometres (`0.1 km`).
-    pub trip_hectometres: u16,
-    /// Total odometer in hectometres (`0.1 km`).
-    pub odometer_hectometres: u32,
+    pub battery_level: BatteryLevel,
+    /// Vehicle speed.
+    pub speed: Speed,
+    /// Pack voltage.
+    pub voltage: Voltage,
+    /// Unsigned battery current magnitude (wire polarity is unspecified).
+    pub current: BatteryCurrent,
+    /// Controller temperature.
+    pub controller_temperature: Temperature,
+    /// Trip distance.
+    pub trip_distance: Distance,
+    /// Total odometer distance.
+    pub odometer: Distance,
     /// Raw unknown byte at offset 15 preserved as evidence.
     pub raw_byte15: u8,
 }
@@ -65,13 +63,7 @@ impl ZydtechReport {
     /// Parses one complete 25-byte `Zydtech` ePF-1 frame with `CRC16/MODBUS` LE.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != FRAME_LEN {
-            return None;
-        }
-        if *bytes.first()? != EPF_ADDRESS
-            || *bytes.get(1)? != PACKET_TYPE_1
-            || *bytes.get(2)? != LENGTH_BYTE
-        {
+        if bytes.len() != FRAME_LEN || bytes.get(..3) != Some(&HEADER[..]) {
             return None;
         }
         let body = bytes.get(..23)?;
@@ -79,98 +71,93 @@ impl ZydtechReport {
         if crc16_modbus(body) != stored_crc {
             return None;
         }
-        let soc_pct = *bytes.get(5)?;
-        if soc_pct > 100 {
-            return None;
-        }
+        let battery_level = BatteryLevel::try_from_percent(*bytes.get(5)?)?;
         let gear = *bytes.get(4)?;
-        let speed_milli_kph = i32::from(wire::be_u16(bytes, 6)?);
-        let voltage_mv = i32::from(wire::be_u16(bytes, 10)?).saturating_mul(100);
-        let current_ma = u32::from(wire::be_u16(bytes, 12)?).saturating_mul(10);
-        let temperature_mc = i32::from(*bytes.get(14)?).saturating_mul(1_000);
+        let speed = Speed::from_milli_kmh(i32::from(wire::be_u16(bytes, 6)?));
+        let voltage =
+            Voltage::from_millivolts(i32::from(wire::be_u16(bytes, 10)?).saturating_mul(100));
+        let current =
+            BatteryCurrent::unknown(u32::from(wire::be_u16(bytes, 12)?).saturating_mul(10));
+        let controller_temperature =
+            Temperature::from_millicelsius(i32::from(*bytes.get(14)?).saturating_mul(1_000));
         let raw_byte15 = *bytes.get(15)?;
-        let trip_hectometres = wire::be_u16(bytes, 16)?;
-        let odometer_hectometres = wire::be_u24(bytes, 18)?;
+        let trip_distance =
+            Distance::from_millimetres(u64::from(wire::be_u16(bytes, 16)?).saturating_mul(100_000));
+        let odometer =
+            Distance::from_millimetres(u64::from(wire::be_u24(bytes, 18)?).saturating_mul(100_000));
 
         Some(Self {
             gear,
-            soc_pct,
-            speed_milli_kph,
-            voltage_mv,
-            current_ma,
-            temperature_mc,
-            trip_hectometres,
-            odometer_hectometres,
+            battery_level,
+            speed,
+            voltage,
+            current,
+            controller_temperature,
+            trip_distance,
+            odometer,
             raw_byte15,
         })
     }
 
     fn to_delta(self, at_ms: MonotonicTimestamp) -> TelemetryDelta {
         let mut delta = TelemetryDelta::empty(at_ms);
-        if let Some(level) = BatteryLevel::try_from_percent(self.soc_pct) {
-            delta.battery_level_reported = Some(source_verified(level));
-        }
-        delta.speed = Some(source_verified(Speed::from_milli_kmh(self.speed_milli_kph)));
-        delta.voltage = Some(source_verified(Voltage::from_millivolts(self.voltage_mv)));
-        delta.battery_current = Some(source_verified(BatteryCurrent::unknown(self.current_ma)));
-        delta.controller_temperature = Some(source_verified(Temperature::from_millicelsius(
-            self.temperature_mc,
-        )));
-        delta.trip_distance = Some(source_verified(Distance::from_millimetres(
-            u64::from(self.trip_hectometres).saturating_mul(100_000),
-        )));
-        delta.distance = Some(source_verified(Distance::from_millimetres(
-            u64::from(self.odometer_hectometres).saturating_mul(100_000),
-        )));
+        delta.battery_level_reported = Some(source_verified(self.battery_level));
+        delta.speed = Some(source_verified(self.speed));
+        delta.voltage = Some(source_verified(self.voltage));
+        delta.battery_current = Some(source_verified(self.current));
+        delta.controller_temperature = Some(source_verified(self.controller_temperature));
+        delta.trip_distance = Some(source_verified(self.trip_distance));
+        delta.distance = Some(source_verified(self.odometer));
         delta
     }
 }
 
-/// Bounded streaming reassembler for 25-byte `Zydtech` ePF-1 notifications.
+/// Zero-allocation streaming reassembler for 25-byte `Zydtech` ePF-1 notifications.
 #[derive(Clone, Debug, Default)]
 pub struct ZydtechFrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl ZydtechFrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes and returns all validated reports.
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes and invokes `on_report` for each validated report without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_report: impl FnMut(ZydtechReport)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &HEADER,
+            |buf| {
+                if buf.len() < FRAME_LEN {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..FRAME_LEN) else {
+                    return FrameScan::Invalid;
+                };
+                match ZydtechReport::decode(candidate) {
+                    Some(report) => FrameScan::Complete {
+                        frame: report,
+                        consumed: FRAME_LEN,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_report,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated reports.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<ZydtechReport> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        loop {
-            let Some(start) = self
-                .buffer
-                .windows(3)
-                .position(|w| w == [EPF_ADDRESS, PACKET_TYPE_1, LENGTH_BYTE])
-            else {
-                let keep = self.buffer.len().min(2);
-                let drain = self.buffer.len().saturating_sub(keep);
-                self.buffer.drain(..drain);
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < FRAME_LEN {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..FRAME_LEN)
-                && let Some(report) = ZydtechReport::decode(candidate)
-            {
-                self.buffer.drain(..FRAME_LEN);
-                out.push(report);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+        self.feed_bytes(bytes, |report| out.push(report));
         out
     }
 }
@@ -210,6 +197,10 @@ impl ReadOnlyProtocolCodec for ZydtechCodec {
         self.decoder.reset();
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -226,11 +217,11 @@ impl ReadOnlyProtocolCodec for ZydtechCodec {
         {
             return;
         }
-        for report in self.decoder.push(bytes) {
+        self.decoder.feed_bytes(bytes, |report| {
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(
                 report.to_delta(monotonic_ms),
             )));
-        }
+        });
     }
 }
 

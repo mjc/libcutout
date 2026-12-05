@@ -9,22 +9,22 @@
 //!   20-byte `Mahle` (`100`/`102`/`200`/`300`) telemetry notifications; missing version never
 //!   silently falls back as protocol proof.
 
+use arrayvec::ArrayString;
 use cutout_core::{
     BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel, MonotonicTimestamp,
     SessionOutput, Speed, TelemetryDelta, VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::gatt::bluetooth_base_uuid;
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string, source_verified, wire,
+};
 
 /// Bluetooth-base `FFE2` write characteristic UUID used by `Mahle` / `ebikemotion`.
-pub const MAHLE_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xe2, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const MAHLE_WRITE_CHANNEL: GattChannel = bluetooth_base_uuid(0xffe2);
 
 /// Bluetooth-base `FFD1` notify characteristic UUID used by `Mahle` / `ebikemotion`.
-pub const MAHLE_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xd1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const MAHLE_NOTIFY_CHANNEL: GattChannel = bluetooth_base_uuid(0xffd1);
 
 /// Exact read-only VIN query bytes (`$S$V#@`).
 pub const MAHLE_QUERY_VIN: [u8; 6] = [0x24, 0x53, 0x24, 0x56, 0x23, 0x40];
@@ -35,7 +35,7 @@ pub const MAHLE_QUERY_PROTOCOL: [u8; 6] = [0x24, 0x53, 0x24, 0x50, 0x23, 0x40];
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[MAHLE_NOTIFY_CHANNEL];
 
 /// Normalized `Mahle` / `ebikemotion` protocol version family.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MahleProtocolVersion {
     /// Legacy `EBM` (19-byte telemetry layout).
     Ebm,
@@ -47,8 +47,8 @@ pub enum MahleProtocolVersion {
     V200,
     /// Protocol `300` (20-byte layout).
     V300,
-    /// Unrecognized version string preserved verbatim.
-    Unknown(String),
+    /// Unrecognized version string preserved verbatim (truncated to 32 bytes).
+    Unknown(ArrayString<32>),
 }
 
 impl MahleProtocolVersion {
@@ -62,7 +62,7 @@ impl MahleProtocolVersion {
             "102" => Self::V102,
             "200" => Self::V200,
             "300" => Self::V300,
-            other => Self::Unknown(other.to_owned()),
+            other => Self::Unknown(bounded_array_string(other)),
         }
     }
 }
@@ -70,16 +70,16 @@ impl MahleProtocolVersion {
 /// Decoded `Mahle` / `ebikemotion` telemetry packet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MahleTelemetry {
-    /// Battery SOC percentage (`0..=100`).
-    pub soc_pct: u8,
-    /// Optional pack voltage in millivolts (when present in layout).
-    pub voltage_mv: Option<i32>,
-    /// Wheel speed in `0.1 km/h`.
-    pub speed_deci_kph: u16,
+    /// Battery SOC percentage (`0..=100`%).
+    pub battery_level: BatteryLevel,
+    /// Optional pack voltage (when present in layout).
+    pub voltage: Option<Voltage>,
+    /// Wheel speed.
+    pub speed: Speed,
     /// Assist level (`0..=3`).
     pub assist_level: u8,
-    /// Total odometer in hectometres (`0.1 km`).
-    pub odometer_hectometres: u32,
+    /// Total odometer distance.
+    pub odometer: Distance,
 }
 
 /// Decodes a 19-byte legacy `EBM` notification or a 20-byte `Mahle` (`100`–`300`) notification
@@ -93,19 +93,18 @@ pub fn decode_telemetry(version: &MahleProtocolVersion, bytes: &[u8]) -> Option<
             if bytes.len() != 19 || bytes.get(0..2) != Some(b"$E") {
                 return None;
             }
-            let soc_pct = *bytes.get(2)?;
-            if soc_pct > 100 {
-                return None;
-            }
-            let speed_deci_kph = wire::be_u16(bytes, 3)?;
+            let battery_level = BatteryLevel::try_from_percent(*bytes.get(2)?)?;
+            let speed = Speed::from_deci_kmh(i32::from(wire::be_u16(bytes, 3)?));
             let assist_level = *bytes.get(5)?;
-            let odometer_hectometres = wire::be_u32(bytes, 6)?;
+            let odometer = Distance::from_millimetres(
+                u64::from(wire::be_u32(bytes, 6)?).saturating_mul(100_000),
+            );
             Some(MahleTelemetry {
-                soc_pct,
-                voltage_mv: None,
-                speed_deci_kph,
+                battery_level,
+                voltage: None,
+                speed,
                 assist_level,
-                odometer_hectometres,
+                odometer,
             })
         }
         MahleProtocolVersion::V100
@@ -117,20 +116,21 @@ pub fn decode_telemetry(version: &MahleProtocolVersion, bytes: &[u8]) -> Option<
             if bytes.len() != 20 || bytes.get(0..2) != Some(b"$M") {
                 return None;
             }
-            let soc_pct = *bytes.get(2)?;
-            if soc_pct > 100 {
-                return None;
-            }
-            let voltage_mv = Some(i32::from(wire::be_u16(bytes, 3)?).saturating_mul(10));
-            let speed_deci_kph = wire::be_u16(bytes, 5)?;
+            let battery_level = BatteryLevel::try_from_percent(*bytes.get(2)?)?;
+            let voltage = Some(Voltage::from_millivolts(
+                i32::from(wire::be_u16(bytes, 3)?).saturating_mul(10),
+            ));
+            let speed = Speed::from_deci_kmh(i32::from(wire::be_u16(bytes, 5)?));
             let assist_level = *bytes.get(7)?;
-            let odometer_hectometres = wire::be_u32(bytes, 8)?;
+            let odometer = Distance::from_millimetres(
+                u64::from(wire::be_u32(bytes, 8)?).saturating_mul(100_000),
+            );
             Some(MahleTelemetry {
-                soc_pct,
-                voltage_mv,
-                speed_deci_kph,
+                battery_level,
+                voltage,
+                speed,
                 assist_level,
-                odometer_hectometres,
+                odometer,
             })
         }
         MahleProtocolVersion::Unknown(_) => None,
@@ -141,7 +141,7 @@ pub fn decode_telemetry(version: &MahleProtocolVersion, bytes: &[u8]) -> Option<
 #[derive(Clone, Debug, Default)]
 pub struct MahleCodec {
     version: Option<MahleProtocolVersion>,
-    vin: Option<String>,
+    vin: Option<ArrayString<32>>,
     last_assist_level: Option<u8>,
 }
 
@@ -214,7 +214,7 @@ impl ReadOnlyProtocolCodec for MahleCodec {
             && let Some(rest) = bytes.get(2..)
             && let Some(text) = wire::ascii_trimmed(rest)
         {
-            self.vin = Some(text.to_owned());
+            self.vin = Some(bounded_array_string(text));
             return;
         }
         // Never fall back to a guessed telemetry layout before protocol version is known.
@@ -226,18 +226,10 @@ impl ReadOnlyProtocolCodec for MahleCodec {
         };
         self.last_assist_level = Some(t.assist_level);
         let mut delta = TelemetryDelta::empty(monotonic_ms);
-        if let Some(level) = BatteryLevel::try_from_percent(t.soc_pct) {
-            delta.battery_level_reported = Some(source_verified(level));
-        }
-        if let Some(mv) = t.voltage_mv {
-            delta.voltage = Some(source_verified(Voltage::from_millivolts(mv)));
-        }
-        delta.speed = Some(source_verified(Speed::from_deci_kmh(i32::from(
-            t.speed_deci_kph,
-        ))));
-        delta.distance = Some(source_verified(Distance::from_millimetres(
-            u64::from(t.odometer_hectometres).saturating_mul(100_000),
-        )));
+        delta.battery_level_reported = Some(source_verified(t.battery_level));
+        delta.voltage = t.voltage.map(source_verified);
+        delta.speed = Some(source_verified(t.speed));
+        delta.distance = Some(source_verified(t.odometer));
         output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
     }
 }

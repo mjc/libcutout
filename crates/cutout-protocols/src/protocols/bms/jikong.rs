@@ -11,6 +11,8 @@ use cutout_core::{
     Temperature, TransportAction, Voltage, WriteMode, WritePayload,
 };
 
+use crate::NotificationBufferState;
+
 use crate::gatt::{SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL};
 use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, StandaloneBmsSnapshot, current_from_positive_charge_milliamps,
@@ -105,6 +107,16 @@ impl JikongFrameReassembler {
     /// Clears buffered partial bytes.
     pub fn reset(&mut self) {
         self.buffer.clear();
+    }
+
+    /// Returns whether partial frame bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        if self.buffer.is_empty() {
+            NotificationBufferState::Empty
+        } else {
+            NotificationBufferState::Buffered
+        }
     }
 
     /// Feeds one byte and returns a validated 300-byte [`JikongFrame`] when complete.
@@ -267,6 +279,10 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
 
     fn reset(&mut self) {
         self.reassembler.reset();
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.reassembler.buffer_state()
     }
 
     fn ingest_notification(

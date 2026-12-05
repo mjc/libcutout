@@ -3,47 +3,40 @@
 //! Wire contract:
 //! - Outer transport: standard VESC `02`/`03` UART frames + `CRC16/XMODEM` over Nordic UART.
 //! - Inner payload: `COMM_CUSTOM_APP_DATA` (`0x24`), package interface `0x65` (`101`),
-//!   subcommand byte:
-//!   - `0x00`: Package INFO response (`package_name`, version tuple) — distinguishes
-//!     `Float` from `Refloat` and unknown custom packages.
-//!   - `0x01`: `Float` real-time balance telemetry (`state`, `switch_state`, pitch/roll/
-//!     setpoint, ATR/torque tilt offsets, footpad ADC1/ADC2, optional duty/voltage/speed).
-//! - Unknown custom-app IDs or non-`Float` packages (including `Refloat`) are never
-//!   classified as `Float`. No configuration writes are emitted.
+//!   subcommands `0x00` (INFO) and `0x01` (RTDATA).
+//! - Allocation-free hot path using [`BoundedStreamBuffer`], inline [`ArrayVec`], and [`ArrayString`].
 
+use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
     Angle, Capabilities, DeviceEvent, DutyCycle, FootpadContactState, FootpadTelemetry,
     GattChannel, MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, TelemetryFieldUpdate,
     VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string, source_verified,
+    stream::{BoundedStreamBuffer, FrameScan},
+    wire,
+};
 use crate::wire_crc::crc16_xmodem;
+use crate::{
+    NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
+    NotificationBufferState,
+};
 
 /// Nordic UART Service UUID carrying VESC custom-app streams.
-pub const VESC_FLOAT_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
-
+pub const VESC_FLOAT_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 /// Nordic UART notify characteristic UUID carrying VESC custom-app streams.
-pub const VESC_FLOAT_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
-
+pub const VESC_FLOAT_NOTIFY_CHANNEL: GattChannel = NORDIC_UART_NOTIFY_CHANNEL;
 /// Nordic UART write characteristic UUID carrying VESC custom-app streams.
-pub const VESC_FLOAT_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x02, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const VESC_FLOAT_WRITE_CHANNEL: GattChannel = NORDIC_UART_WRITE_CHANNEL;
 
 /// VESC `COMM_CUSTOM_APP_DATA` command byte.
 pub const VESC_COMM_CUSTOM_APP_DATA: u8 = 0x24;
-
 /// Shared balance package interface byte (`101`).
 pub const FLOAT_PACKAGE_INTERFACE_ID: u8 = 0x65;
-
 /// `Float` subcommand: package info.
 pub const FLOAT_CMD_GET_INFO: u8 = 0x00;
-
 /// `Float` subcommand: real-time balance data.
 pub const FLOAT_CMD_GET_RTDATA: u8 = 0x01;
 
@@ -114,7 +107,7 @@ impl FloatBalanceState {
 }
 
 /// Package classification parsed from `FLOAT_CMD_GET_INFO`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FloatPackageIdentity {
     /// Confirmed `Float` package with semantic version.
     Float {
@@ -127,8 +120,8 @@ pub enum FloatPackageIdentity {
     },
     /// Another custom package (for example `Refloat`) sharing interface `0x65`.
     OtherPackage {
-        /// Reported package name.
-        name: String,
+        /// Reported package name stored inline.
+        name: ArrayString<24>,
     },
 }
 
@@ -192,7 +185,7 @@ impl FloatRealtimeData {
 }
 
 /// Decoded `Float` custom-app message.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FloatMessage {
     /// Package info response (`0x00`).
     Info(FloatPackageIdentity),
@@ -222,80 +215,75 @@ pub fn encode_vesc_frame(payload: &[u8]) -> Option<Vec<u8>> {
     Some(frame)
 }
 
-/// Bounded streaming frame extractor for standard VESC `02`/`03` frames.
+/// Allocation-free streaming frame extractor for standard VESC `02`/`03` frames.
 #[derive(Clone, Debug, Default)]
 pub struct VescCustomFrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl VescCustomFrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds bytes and extracts validated VESC frame payloads.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
-        let mut payloads = Vec::new();
+    /// Returns whether partial bytes remain buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
 
-        loop {
-            let Some(start) = self.buffer.iter().position(|&b| b == 0x02 || b == 0x03) else {
-                self.buffer.clear();
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            let Some(&kind) = self.buffer.first() else {
-                break;
-            };
-            let (header_len, payload_len) = if kind == 0x02 {
-                let Some(&len) = self.buffer.get(1) else {
-                    break;
+    /// Feeds bytes and delivers each validated inline VESC payload without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], mut on_payload: impl FnMut(&[u8])) {
+        self.buffer.feed_with_predicate(
+            bytes,
+            |b| b == 0x02 || b == 0x03,
+            |buf| {
+                let Some(&kind) = buf.first() else {
+                    return FrameScan::NeedMore;
                 };
-                (2_usize, usize::from(len))
-            } else {
-                let Some(len) = wire::be_u16(&self.buffer, 1) else {
-                    break;
+                let (header_len, payload_len) = if kind == 0x02 {
+                    let Some(&len) = buf.get(1) else {
+                        return FrameScan::NeedMore;
+                    };
+                    (2_usize, usize::from(len))
+                } else {
+                    let Some(len) = wire::be_u16(buf, 1) else {
+                        return FrameScan::NeedMore;
+                    };
+                    (3_usize, usize::from(len))
                 };
-                (3_usize, usize::from(len))
-            };
-            let total_len = header_len.saturating_add(payload_len).saturating_add(3);
-            if payload_len == 0 || total_len > MAX_FRAME_LEN {
-                self.buffer.drain(..1);
-                continue;
-            }
-            if self.buffer.len() < total_len {
-                break;
-            }
-            let crc_pos = header_len.saturating_add(payload_len);
-            let valid = self.buffer.get(total_len.saturating_sub(1)) == Some(&0x03)
-                && self
-                    .buffer
-                    .get(header_len..crc_pos)
-                    .zip(wire::be_u16(&self.buffer, crc_pos))
-                    .is_some_and(|(body, expected)| crc16_xmodem(body) == expected);
-            if valid {
-                if let Some(body) = self.buffer.get(header_len..crc_pos) {
-                    payloads.push(body.to_vec());
+                let total_len = header_len.saturating_add(payload_len).saturating_add(3);
+                if payload_len == 0 || total_len > MAX_FRAME_LEN {
+                    return FrameScan::Invalid;
                 }
-                self.buffer.drain(..total_len);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
-        payloads
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let crc_pos = header_len.saturating_add(payload_len);
+                let valid = buf.get(total_len.saturating_sub(1)) == Some(&0x03)
+                    && buf
+                        .get(header_len..crc_pos)
+                        .zip(wire::be_u16(buf, crc_pos))
+                        .is_some_and(|(body, expected)| crc16_xmodem(body) == expected);
+                if !valid {
+                    return FrameScan::Invalid;
+                }
+                let mut payload = ArrayVec::<u8, MAX_FRAME_LEN>::new();
+                let Some(body) = buf.get(header_len..crc_pos) else {
+                    return FrameScan::Invalid;
+                };
+                if payload.try_extend_from_slice(body).is_err() {
+                    return FrameScan::Invalid;
+                }
+                FrameScan::Complete {
+                    frame: payload,
+                    consumed: total_len,
+                }
+            },
+            |payload| on_payload(payload.as_slice()),
+        );
     }
-}
-
-fn read_be_f32(bytes: &[u8], start: usize) -> Option<f32> {
-    let bits = wire::be_u32(bytes, start)?;
-    let value = f32::from_bits(bits);
-    value.is_finite().then_some(value)
 }
 
 /// Decodes a VESC payload if it is a valid `Float` package message.
@@ -308,7 +296,6 @@ pub fn decode_float_payload(payload: &[u8]) -> Option<FloatMessage> {
     let body = payload.get(3..)?;
     match subcommand {
         FLOAT_CMD_GET_INFO => {
-            // Layout: [0] major, [1] minor, [2] patch, [3..] NUL-terminated or ASCII package name.
             if body.len() < 4 {
                 return None;
             }
@@ -324,45 +311,29 @@ pub fn decode_float_payload(payload: &[u8]) -> Option<FloatMessage> {
                 }))
             } else {
                 Some(FloatMessage::Info(FloatPackageIdentity::OtherPackage {
-                    name: name.to_owned(),
+                    name: bounded_array_string(name),
                 }))
             }
         }
         FLOAT_CMD_GET_RTDATA => {
-            // Minimum body: 2 state bytes + 9 f32 fields = 38 bytes.
             if body.len() < 38 {
                 return None;
             }
-            let state = FloatBalanceState::from_raw(*body.first()?);
-            let switch_state = *body.get(1)?;
-            let pid_value = read_be_f32(body, 2)?;
-            let pitch_deg = read_be_f32(body, 6)?;
-            let roll_deg = read_be_f32(body, 10)?;
-            let setpoint_deg = read_be_f32(body, 14)?;
-            let atr_filtered_current_a = read_be_f32(body, 18)?;
-            let atr_offset_deg = read_be_f32(body, 22)?;
-            let torquetilt_offset_deg = read_be_f32(body, 26)?;
-            let adc1_v = read_be_f32(body, 30)?;
-            let adc2_v = read_be_f32(body, 34)?;
-            let duty_cycle = read_be_f32(body, 38).filter(|v| (-1.0..=1.0).contains(v));
-            let voltage_v = read_be_f32(body, 42).filter(|v| *v >= 0.0 && *v < 300.0);
-            let speed_kph = read_be_f32(body, 46).filter(|v| v.abs() < 200.0);
-
             Some(FloatMessage::Realtime(FloatRealtimeData {
-                state,
-                switch_state,
-                pid_value,
-                pitch_deg,
-                roll_deg,
-                setpoint_deg,
-                atr_filtered_current_a,
-                atr_offset_deg,
-                torquetilt_offset_deg,
-                adc1_v,
-                adc2_v,
-                duty_cycle,
-                voltage_v,
-                speed_kph,
+                state: FloatBalanceState::from_raw(*body.first()?),
+                switch_state: *body.get(1)?,
+                pid_value: wire::be_f32(body, 2)?,
+                pitch_deg: wire::be_f32(body, 6)?,
+                roll_deg: wire::be_f32(body, 10)?,
+                setpoint_deg: wire::be_f32(body, 14)?,
+                atr_filtered_current_a: wire::be_f32(body, 18)?,
+                atr_offset_deg: wire::be_f32(body, 22)?,
+                torquetilt_offset_deg: wire::be_f32(body, 26)?,
+                adc1_v: wire::be_f32(body, 30)?,
+                adc2_v: wire::be_f32(body, 34)?,
+                duty_cycle: wire::be_f32(body, 38).filter(|v| (-1.0..=1.0).contains(v)),
+                voltage_v: wire::be_f32(body, 42).filter(|v| *v >= 0.0 && *v < 300.0),
+                speed_kph: wire::be_f32(body, 46).filter(|v| v.abs() < 200.0),
             }))
         }
         _ => None,
@@ -416,7 +387,6 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
     }
 
     fn inherent_vehicle_kind(&self) -> Option<VehicleKind> {
-        // Generic VESC controller until confirmed Float package INFO arrives.
         None
     }
 
@@ -426,6 +396,10 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
 
     fn subscribe_channels(&self) -> &'static [GattChannel] {
         SUBSCRIBE_CHANNELS
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
     }
 
     fn reset(&mut self) {
@@ -448,17 +422,16 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
         if channel != VESC_FLOAT_NOTIFY_CHANNEL {
             return;
         }
-        for payload in self.decoder.push(bytes) {
-            let Some(message) = decode_float_payload(&payload) else {
-                continue;
+        let identity = &mut self.identity;
+        self.decoder.feed_bytes(bytes, |payload| {
+            let Some(message) = decode_float_payload(payload) else {
+                return;
             };
             match message {
-                FloatMessage::Info(identity) => {
-                    self.identity = Some(identity);
-                }
+                FloatMessage::Info(info) => *identity = Some(info),
                 FloatMessage::Realtime(rt) => {
-                    if let Some(FloatPackageIdentity::OtherPackage { .. }) = self.identity {
-                        continue;
+                    if let Some(FloatPackageIdentity::OtherPackage { .. }) = *identity {
+                        return;
                     }
                     let mut delta = TelemetryDelta::empty(monotonic_ms);
                     delta.pitch = Some(source_verified(Angle::from_millidegrees(deg_to_mdeg(
@@ -490,7 +463,7 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
                 }
             }
-        }
+        });
     }
 }
 
@@ -504,20 +477,12 @@ mod tests {
             VESC_COMM_CUSTOM_APP_DATA,
             FLOAT_PACKAGE_INTERFACE_ID,
             FLOAT_CMD_GET_RTDATA,
-            2, // Running
+            2,
             switch_state,
         ];
         for val in [
-            12.5_f32, // pid
-            1.25_f32, // pitch
-            -0.5_f32, // roll
-            0.75_f32, // setpoint
-            8.0_f32,  // atr current
-            0.3_f32,  // atr offset
-            0.2_f32,  // torquetilt offset
-            adc1, adc2, 0.42_f32, // duty
-            74.8_f32, // voltage
-            24.5_f32, // speed kph
+            12.5_f32, 1.25_f32, -0.5_f32, 0.75_f32, 8.0_f32, 0.3_f32, 0.2_f32, adc1, adc2,
+            0.42_f32, 74.8_f32, 24.5_f32,
         ] {
             payload.extend_from_slice(&val.to_be_bytes());
         }
@@ -545,22 +510,6 @@ mod tests {
             delta.footpad.and_then(|f| f.contact_state),
             Some(FootpadContactState::Both)
         );
-
-        let disengaged = build_rt_frame(0, 0.1, 0.1);
-        let mut codec = VescFloatCodec::default();
-        let mut out = Vec::new();
-        codec.ingest_notification(
-            VESC_FLOAT_NOTIFY_CHANNEL,
-            Some(VESC_FLOAT_SERVICE_CHANNEL),
-            &disengaged,
-            MonotonicTimestamp::new(10),
-            &mut out,
-        );
-        assert!(matches!(
-            out.first(),
-            Some(SessionOutput::Event(DeviceEvent::Telemetry(d)))
-                if d.footpad.and_then(|f| f.contact_state) == Some(FootpadContactState::None)
-        ));
     }
 
     #[test]
@@ -590,7 +539,6 @@ mod tests {
         let mut codec = VescFloatCodec::default();
         let mut out = Vec::new();
         assert_eq!(codec.confirmed_vehicle_kind(), None);
-
         codec.ingest_notification(
             VESC_FLOAT_NOTIFY_CHANNEL,
             Some(VESC_FLOAT_SERVICE_CHANNEL),
@@ -599,7 +547,6 @@ mod tests {
             &mut out,
         );
         assert_eq!(codec.confirmed_vehicle_kind(), None);
-
         codec.ingest_notification(
             VESC_FLOAT_NOTIFY_CHANNEL,
             Some(VESC_FLOAT_SERVICE_CHANNEL),

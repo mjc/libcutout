@@ -13,13 +13,18 @@ use cutout_core::{
     SessionOutput, TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::NotificationBufferState;
+
+use crate::gatt::SHARED_FFE1_DATA_CHANNEL;
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, current_from_positive_discharge_ma,
+    source_verified, wire,
+};
 use crate::wire_crc::crc16_fardriver;
 
 /// Placeholder generic stream channel used only when instantiated without an external BLE binding.
-pub const FARDRIVER_STREAM_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xe1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const FARDRIVER_STREAM_CHANNEL: GattChannel = SHARED_FFE1_DATA_CHANNEL;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[];
 const FRAME_LEN: usize = 16;
@@ -72,45 +77,52 @@ impl FarDriverRecord {
     }
 }
 
-/// Bounded streaming reassembler for 16-byte `FarDriver` records.
+/// Zero-allocation streaming reassembler for 16-byte `FarDriver` records.
 #[derive(Clone, Debug, Default)]
 pub struct FarDriverFrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl FarDriverFrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw stream bytes and returns all validated 16-byte records.
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw stream bytes and invokes `on_record` for each validated 16-byte record without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_record: impl FnMut(FarDriverRecord)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &[MAGIC_HEAD],
+            |buf| {
+                if buf.len() < FRAME_LEN {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..FRAME_LEN) else {
+                    return FrameScan::Invalid;
+                };
+                match FarDriverRecord::decode(candidate) {
+                    Some(record) => FrameScan::Complete {
+                        frame: record,
+                        consumed: FRAME_LEN,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_record,
+        );
+    }
+
+    /// Feeds raw stream bytes and collects all validated 16-byte records.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<FarDriverRecord> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        loop {
-            let Some(start) = self.buffer.iter().position(|&b| b == MAGIC_HEAD) else {
-                self.buffer.clear();
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < FRAME_LEN {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..FRAME_LEN)
-                && let Some(record) = FarDriverRecord::decode(candidate)
-            {
-                self.buffer.drain(..FRAME_LEN);
-                out.push(record);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+        self.feed_bytes(bytes, |record| out.push(record));
         out
     }
 }
@@ -127,19 +139,19 @@ pub enum FarDriverTelemetry {
     },
     /// Record `0x01`: Pack voltage (`0.1 V`), line current (`0.25 A`), phase current (`0.25 A`).
     Electrical {
-        /// Pack voltage in millivolts.
-        voltage_mv: i32,
-        /// Battery line current in milliamps (positive = discharge).
-        line_current_ma: i32,
-        /// Motor phase current in milliamps.
-        phase_current_ma: i32,
+        /// Pack voltage.
+        voltage: Voltage,
+        /// Battery line current (positive wire value = discharge).
+        line_current: BatteryCurrent,
+        /// Motor phase current.
+        phase_current: PhaseCurrent,
     },
     /// Record `0x04`: Controller MOSFET and motor temperatures (°C).
     Temperatures {
-        /// Controller temperature in millicelsius.
-        controller_temp_mc: i32,
-        /// Motor temperature in millicelsius.
-        motor_temp_mc: i32,
+        /// Controller temperature.
+        controller_temperature: Temperature,
+        /// Motor temperature.
+        motor_temperature: Temperature,
     },
     /// Any other valid CRC-checked record ID preserved as raw evidence.
     RawRecord {
@@ -160,21 +172,29 @@ pub fn decode_record(record: &FarDriverRecord) -> FarDriverTelemetry {
             status_raw: d.first().copied().unwrap_or(0),
         },
         0x01 => {
-            let voltage_mv = i32::from(wire::le_u16(d, 0).unwrap_or(0)).saturating_mul(100);
-            let line_current_ma = i32::from(wire::le_i16(d, 2).unwrap_or(0)).saturating_mul(250);
-            let phase_current_ma = i32::from(wire::le_i16(d, 4).unwrap_or(0)).saturating_mul(250);
+            let voltage = Voltage::from_millivolts(
+                i32::from(wire::le_u16(d, 0).unwrap_or(0)).saturating_mul(100),
+            );
+            let line_current = current_from_positive_discharge_ma(
+                i32::from(wire::le_i16(d, 2).unwrap_or(0)).saturating_mul(250),
+            );
+            let phase_current = PhaseCurrent::from_milliamps(
+                i32::from(wire::le_i16(d, 4).unwrap_or(0)).saturating_mul(250),
+            );
             FarDriverTelemetry::Electrical {
-                voltage_mv,
-                line_current_ma,
-                phase_current_ma,
+                voltage,
+                line_current,
+                phase_current,
             }
         }
         0x04 => {
             let ctrl_c = i32::from(wire::le_i16(d, 0).unwrap_or(0));
             let motor_c = i32::from(wire::le_i16(d, 2).unwrap_or(0));
             FarDriverTelemetry::Temperatures {
-                controller_temp_mc: ctrl_c.saturating_mul(1_000),
-                motor_temp_mc: motor_c.saturating_mul(1_000),
+                controller_temperature: Temperature::from_millicelsius(
+                    ctrl_c.saturating_mul(1_000),
+                ),
+                motor_temperature: Temperature::from_millicelsius(motor_c.saturating_mul(1_000)),
             }
         }
         other => FarDriverTelemetry::RawRecord {
@@ -237,6 +257,10 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
         self.last_rpm = None;
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         _channel: GattChannel,
@@ -245,44 +269,36 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
         monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
-        for record in self.decoder.push(bytes) {
-            self.valid_records = self.valid_records.saturating_add(1);
+        let valid_records = &mut self.valid_records;
+        let last_rpm = &mut self.last_rpm;
+        self.decoder.feed_bytes(bytes, |record| {
+            *valid_records = valid_records.saturating_add(1);
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             match decode_record(&record) {
                 FarDriverTelemetry::Motion { rpm, .. } => {
-                    self.last_rpm = Some(rpm);
-                    continue;
+                    *last_rpm = Some(rpm);
+                    return;
                 }
                 FarDriverTelemetry::Electrical {
-                    voltage_mv,
-                    line_current_ma,
-                    phase_current_ma,
+                    voltage,
+                    line_current,
+                    phase_current,
                 } => {
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(voltage_mv)));
-                    delta.battery_current = Some(source_verified(if line_current_ma >= 0 {
-                        BatteryCurrent::current_out(line_current_ma.unsigned_abs())
-                    } else {
-                        BatteryCurrent::current_in(line_current_ma.unsigned_abs())
-                    }));
-                    delta.motor_current = Some(source_verified(PhaseCurrent::from_milliamps(
-                        phase_current_ma,
-                    )));
+                    delta.voltage = Some(source_verified(voltage));
+                    delta.battery_current = Some(source_verified(line_current));
+                    delta.motor_current = Some(source_verified(phase_current));
                 }
                 FarDriverTelemetry::Temperatures {
-                    controller_temp_mc,
-                    motor_temp_mc,
+                    controller_temperature,
+                    motor_temperature,
                 } => {
-                    delta.controller_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(controller_temp_mc),
-                    ));
-                    delta.motor_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(motor_temp_mc),
-                    ));
+                    delta.controller_temperature = Some(source_verified(controller_temperature));
+                    delta.motor_temperature = Some(source_verified(motor_temperature));
                 }
-                FarDriverTelemetry::RawRecord { .. } => continue,
+                FarDriverTelemetry::RawRecord { .. } => return,
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-        }
+        });
     }
 }
 

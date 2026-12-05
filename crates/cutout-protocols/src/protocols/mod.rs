@@ -566,7 +566,6 @@ pub const fn current_from_positive_charge_ma(milliamps: i32) -> BatteryCurrent {
 }
 
 /// Copies a trimmed UTF-8 slice into an inline [`ArrayString`] without heap allocation.
-#[allow(dead_code)]
 #[must_use]
 pub(crate) fn bounded_array_string<const N: usize>(value: &str) -> ArrayString<N> {
     let mut out = ArrayString::new();
@@ -579,7 +578,6 @@ pub(crate) fn bounded_array_string<const N: usize>(value: &str) -> ArrayString<N
 }
 
 /// Shared checked wire-byte readers for protocol parsers (zero indexing, zero panics).
-#[allow(dead_code)]
 pub(crate) mod wire {
     /// Reads a big-endian `u16` at `start..start + 2`.
     #[must_use]

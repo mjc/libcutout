@@ -8,40 +8,46 @@
 //! - Read-only commands: `0x01` read / `0x04` reply for ESC (`0x20`) and BMS (`0x22`) modules.
 //!   Encrypted `NinebotCrypto` and modern `6e400001-...-696e65626f74` sessions stay separate.
 
+use arrayvec::ArrayVec;
 use cutout_core::{
     BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel,
     MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::NotificationBufferState;
+
+use crate::gatt::{
+    NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
+};
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, current_from_positive_charge_ma, source_verified,
+    wire,
+};
 use crate::wire_crc::complemented_sum16;
 
 /// Nordic UART Service UUID used by classic `Ninebot` ES / G30 scooters.
-pub const NINEBOT_ES_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const NINEBOT_ES_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 
 /// Nordic UART notify characteristic UUID used by classic `Ninebot` ES / G30 scooters.
-pub const NINEBOT_ES_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const NINEBOT_ES_NOTIFY_CHANNEL: GattChannel = NORDIC_UART_NOTIFY_CHANNEL;
 
 /// Nordic UART write characteristic UUID used by classic `Ninebot` ES / G30 scooters.
-pub const NINEBOT_ES_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x02, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const NINEBOT_ES_WRITE_CHANNEL: GattChannel = NORDIC_UART_WRITE_CHANNEL;
 
 /// ESC module bus address on `Ninebot` ES / Max G30.
 pub const ES_ADDR_ESC: u8 = 0x20;
 /// Internal BMS module bus address on `Ninebot` ES / Max G30.
 pub const ES_ADDR_BMS: u8 = 0x22;
 
+/// Maximum payload length in a classic `Ninebot` ES frame.
+pub const NINEBOT_ES_MAX_PAYLOAD_LEN: usize = 240;
+
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[NINEBOT_ES_NOTIFY_CHANNEL];
 const MAGIC: [u8; 2] = [0x5a, 0xa5];
-const MAX_PAYLOAD_LEN: usize = 240;
 const MAX_BUFFER_LEN: usize = 512;
 
-/// Validated classic `Ninebot` ES `5A A5` frame (checksum EXCLUDES `L`).
+/// Validated classic `Ninebot` ES `5A A5` frame (checksum EXCLUDES `L`, stack-allocated payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NinebotEsFrame {
     /// Source bus address (`0x20` ESC, `0x22` BMS).
@@ -53,7 +59,7 @@ pub struct NinebotEsFrame {
     /// Register index.
     pub reg: u8,
     /// Payload bytes (`len == L`).
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, NINEBOT_ES_MAX_PAYLOAD_LEN>,
 }
 
 impl NinebotEsFrame {
@@ -64,7 +70,7 @@ impl NinebotEsFrame {
             return None;
         }
         let payload_len = usize::from(*bytes.get(2)?);
-        if payload_len > MAX_PAYLOAD_LEN {
+        if payload_len > NINEBOT_ES_MAX_PAYLOAD_LEN {
             return None;
         }
         let total_len = payload_len.checked_add(9)?;
@@ -78,19 +84,23 @@ impl NinebotEsFrame {
         if computed != expected {
             return None;
         }
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(bytes.get(7..crc_offset)?)
+            .ok()?;
         Some(Self {
             src: *bytes.get(3)?,
             dst: *bytes.get(4)?,
             cmd: *bytes.get(5)?,
             reg: *bytes.get(6)?,
-            payload: bytes.get(7..crc_offset)?.to_vec(),
+            payload,
         })
     }
 
     /// Encodes a classic `Ninebot` ES `5A A5` frame with checksum excluding `L`.
     #[must_use]
     pub fn encode(&self) -> Option<Vec<u8>> {
-        if self.payload.len() > MAX_PAYLOAD_LEN {
+        if self.payload.len() > NINEBOT_ES_MAX_PAYLOAD_LEN {
             return None;
         }
         let len_byte = u8::try_from(self.payload.len()).ok()?;
@@ -108,88 +118,90 @@ impl NinebotEsFrame {
     }
 }
 
-/// Bounded streaming reassembler for classic `Ninebot` ES `5A A5` frames.
+/// Zero-allocation streaming reassembler for classic `Ninebot` ES `5A A5` frames.
 #[derive(Clone, Debug, Default)]
 pub struct NinebotEsFrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl NinebotEsFrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes and returns all validated frames.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<NinebotEsFrame> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
-        let mut out = Vec::new();
-        loop {
-            let Some(start) = self.buffer.windows(2).position(|w| w == MAGIC) else {
-                if self.buffer.last() == Some(&MAGIC[0]) {
-                    self.buffer.drain(..self.buffer.len().saturating_sub(1));
-                } else {
-                    self.buffer.clear();
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes and invokes `on_frame` for each validated frame without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(NinebotEsFrame)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &MAGIC,
+            |buf| {
+                let Some(&len_raw) = buf.get(2) else {
+                    return FrameScan::NeedMore;
+                };
+                let payload_len = usize::from(len_raw);
+                if payload_len > NINEBOT_ES_MAX_PAYLOAD_LEN {
+                    return FrameScan::Invalid;
                 }
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < 3 {
-                break;
-            }
-            let payload_len = usize::from(self.buffer.get(2).copied().unwrap_or(0));
-            if payload_len > MAX_PAYLOAD_LEN {
-                self.buffer.drain(..1);
-                continue;
-            }
-            let total_len = payload_len.saturating_add(9);
-            if self.buffer.len() < total_len {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..total_len)
-                && let Some(frame) = NinebotEsFrame::decode(candidate)
-            {
-                self.buffer.drain(..total_len);
-                out.push(frame);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+                let total_len = payload_len.saturating_add(9);
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..total_len) else {
+                    return FrameScan::Invalid;
+                };
+                match NinebotEsFrame::decode(candidate) {
+                    Some(frame) => FrameScan::Complete {
+                        frame,
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_frame,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated frames.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<NinebotEsFrame> {
+        let mut out = Vec::new();
+        self.feed_bytes(bytes, |frame| out.push(frame));
         out
     }
 }
 
 /// Decoded classic `Ninebot` ES / Max G30 message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NinebotEsMessage {
     /// ESC live telemetry (`src == 0x20, cmd == 0x04, reg == 0xB0`).
     EscLive {
-        /// Battery percentage `0..=100`.
-        battery_pct: Option<u8>,
-        /// Speed in milli-km/h.
-        speed_milli_kph: i32,
-        /// Total odometer in metres.
-        odometer_metres: u32,
-        /// Trip distance in metres.
-        trip_metres: u32,
-        /// Controller temperature in millicelsius.
-        controller_temp_mc: i32,
+        /// Battery percentage (`0..=100`%).
+        battery_level: Option<BatteryLevel>,
+        /// Vehicle speed.
+        speed: Speed,
+        /// Total odometer distance.
+        odometer: Distance,
+        /// Trip distance.
+        trip_distance: Distance,
+        /// Controller temperature.
+        controller_temperature: Temperature,
     },
     /// BMS status (`src == 0x22, cmd == 0x04, reg == 0x31`).
     BmsStatus {
-        /// State of charge `0..=100`%.
-        soc_pct: Option<u8>,
-        /// Pack current in mA (positive = charging, negative = discharging).
-        current_ma: i32,
-        /// Pack voltage in mV.
-        voltage_mv: i32,
-        /// Battery temperature in millicelsius.
-        battery_temp_mc: i32,
+        /// State of charge (`0..=100`%).
+        soc: Option<BatteryLevel>,
+        /// Pack current (positive wire value = charging, negative = discharging).
+        current: BatteryCurrent,
+        /// Pack voltage.
+        voltage: Voltage,
+        /// Battery temperature.
+        battery_temperature: Temperature,
     },
 }
 
@@ -199,35 +211,44 @@ pub fn decode_message(frame: &NinebotEsFrame) -> Option<NinebotEsMessage> {
     if frame.cmd != 0x04 {
         return None;
     }
-    let p = &frame.payload;
+    let p = frame.payload.as_slice();
     match (frame.src, frame.reg) {
         (ES_ADDR_ESC, 0xb0) if p.len() >= 26 => {
-            let battery_pct = u8::try_from(wire::le_u16(p, 10)?)
+            let battery_level = u8::try_from(wire::le_u16(p, 10)?)
                 .ok()
-                .filter(|&v| v <= 100);
-            let speed_milli_kph = i32::from(wire::le_i16(p, 12)?);
-            let odometer_metres = wire::le_u32(p, 16)?;
-            let trip_metres = u32::from(wire::le_u16(p, 20)?).saturating_mul(10);
-            let controller_temp_mc = i32::from(wire::le_i16(p, 24)?).saturating_mul(100);
+                .and_then(BatteryLevel::try_from_percent);
+            let speed = Speed::from_milli_kmh(i32::from(wire::le_i16(p, 12)?));
+            let odometer =
+                Distance::from_millimetres(u64::from(wire::le_u32(p, 16)?).saturating_mul(1_000));
+            let trip_distance =
+                Distance::from_millimetres(u64::from(wire::le_u16(p, 20)?).saturating_mul(10_000));
+            let controller_temperature =
+                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 24)?).saturating_mul(100));
             Some(NinebotEsMessage::EscLive {
-                battery_pct,
-                speed_milli_kph,
-                odometer_metres,
-                trip_metres,
-                controller_temp_mc,
+                battery_level,
+                speed,
+                odometer,
+                trip_distance,
+                controller_temperature,
             })
         }
         (ES_ADDR_BMS, 0x31) if p.len() >= 10 => {
-            let soc_pct = u8::try_from(wire::le_u16(p, 2)?).ok().filter(|&v| v <= 100);
-            let current_ma = i32::from(wire::le_i16(p, 4)?).saturating_mul(10);
-            let voltage_mv = i32::from(wire::le_u16(p, 6)?).saturating_mul(10);
+            let soc = u8::try_from(wire::le_u16(p, 2)?)
+                .ok()
+                .and_then(BatteryLevel::try_from_percent);
+            let current =
+                current_from_positive_charge_ma(i32::from(wire::le_i16(p, 4)?).saturating_mul(10));
+            let voltage =
+                Voltage::from_millivolts(i32::from(wire::le_u16(p, 6)?).saturating_mul(10));
             let t1_c = i32::from(*p.get(8)?) - 20;
             let t2_c = i32::from(*p.get(9)?) - 20;
+            let battery_temperature =
+                Temperature::from_millicelsius(t1_c.max(t2_c).saturating_mul(1_000));
             Some(NinebotEsMessage::BmsStatus {
-                soc_pct,
-                current_ma,
-                voltage_mv,
-                battery_temp_mc: t1_c.max(t2_c).saturating_mul(1_000),
+                soc,
+                current,
+                voltage,
+                battery_temperature,
             })
         }
         _ => None,
@@ -269,6 +290,10 @@ impl ReadOnlyProtocolCodec for NinebotEsCodec {
         self.decoder.reset();
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -280,55 +305,39 @@ impl ReadOnlyProtocolCodec for NinebotEsCodec {
         if channel != NINEBOT_ES_NOTIFY_CHANNEL {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        self.decoder.feed_bytes(bytes, |frame| {
             let Some(message) = decode_message(&frame) else {
-                continue;
+                return;
             };
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             match message {
                 NinebotEsMessage::EscLive {
-                    battery_pct,
-                    speed_milli_kph,
-                    odometer_metres,
-                    trip_metres,
-                    controller_temp_mc,
+                    battery_level,
+                    speed,
+                    odometer,
+                    trip_distance,
+                    controller_temperature,
                 } => {
-                    if let Some(pct) = battery_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(pct));
-                    }
-                    delta.speed = Some(source_verified(Speed::from_milli_kmh(speed_milli_kph)));
-                    delta.distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(odometer_metres).saturating_mul(1_000),
-                    )));
-                    delta.trip_distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(trip_metres).saturating_mul(1_000),
-                    )));
-                    delta.controller_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(controller_temp_mc),
-                    ));
+                    delta.battery_level_reported = battery_level.map(source_verified);
+                    delta.speed = Some(source_verified(speed));
+                    delta.distance = Some(source_verified(odometer));
+                    delta.trip_distance = Some(source_verified(trip_distance));
+                    delta.controller_temperature = Some(source_verified(controller_temperature));
                 }
                 NinebotEsMessage::BmsStatus {
-                    soc_pct,
-                    current_ma,
-                    voltage_mv,
-                    battery_temp_mc,
+                    soc,
+                    current,
+                    voltage,
+                    battery_temperature,
                 } => {
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(voltage_mv)));
-                    delta.battery_current = Some(source_verified(if current_ma >= 0 {
-                        BatteryCurrent::current_in(current_ma.unsigned_abs())
-                    } else {
-                        BatteryCurrent::current_out(current_ma.unsigned_abs())
-                    }));
-                    if let Some(pct) = soc_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(pct));
-                    }
-                    delta.battery_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(battery_temp_mc),
-                    ));
+                    delta.voltage = Some(source_verified(voltage));
+                    delta.battery_current = Some(source_verified(current));
+                    delta.battery_level_reported = soc.map(source_verified);
+                    delta.battery_temperature = Some(source_verified(battery_temperature));
                 }
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-        }
+        });
     }
 }
 
@@ -340,18 +349,21 @@ mod tests {
 
     #[test]
     fn ninebot_es_passes_streaming_matrix() {
-        let mut payload = vec![0_u8; 26];
+        let mut payload = [0_u8; 26];
         payload[10..12].copy_from_slice(&68_u16.to_le_bytes());
         payload[12..14].copy_from_slice(&25_000_i16.to_le_bytes());
         payload[16..20].copy_from_slice(&51_200_u32.to_le_bytes());
         payload[20..22].copy_from_slice(&420_u16.to_le_bytes());
         payload[24..26].copy_from_slice(&330_i16.to_le_bytes());
+        let mut arr = ArrayVec::new();
+        arr.try_extend_from_slice(&payload)
+            .expect("fits ES payload");
         let valid = NinebotEsFrame {
             src: ES_ADDR_ESC,
             dst: 0x3e,
             cmd: 0x04,
             reg: 0xb0,
-            payload,
+            payload: arr,
         }
         .encode()
         .expect("encode es");
@@ -370,12 +382,16 @@ mod tests {
 
     #[test]
     fn ninebot_es_rejects_ninebot_one_z_checksum_including_length() {
+        let mut z_payload = ArrayVec::new();
+        z_payload
+            .try_extend_from_slice(&[0x01_u8; 26])
+            .expect("fits Z payload");
         let z_frame = NinebotZFrame {
             src: ES_ADDR_ESC,
             dst: 0x3e,
             cmd: 0x04,
             reg: 0xb0,
-            payload: vec![0x01_u8; 26],
+            payload: z_payload,
         }
         .encode()
         .expect("encode z");

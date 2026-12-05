@@ -15,40 +15,25 @@ use cutout_core::{
     Speed, TelemetryDelta, VehicleKind,
 };
 
+use crate::gatt::bluetooth_base_uuid;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 
 /// Bluetooth SIG Cycling Speed and Cadence service (`1816`).
-pub const BLE_CSC_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x18, 0x16, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_CSC_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0x1816);
 /// CSC Measurement characteristic (`2A5B`).
-pub const BLE_CSC_MEASUREMENT_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x2a, 0x5b, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_CSC_MEASUREMENT_CHANNEL: GattChannel = bluetooth_base_uuid(0x2a5b);
 /// Bluetooth SIG Cycling Power service (`1818`).
-pub const BLE_CPS_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x18, 0x18, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_CPS_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0x1818);
 /// Cycling Power Measurement characteristic (`2A63`).
-pub const BLE_CPS_MEASUREMENT_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x2a, 0x63, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_CPS_MEASUREMENT_CHANNEL: GattChannel = bluetooth_base_uuid(0x2a63);
 /// Bluetooth SIG Fitness Machine Service (`1826`).
-pub const BLE_FTMS_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x18, 0x26, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_FTMS_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0x1826);
 /// FTMS Indoor Bike Data characteristic (`2AD2`).
-pub const BLE_FTMS_INDOOR_BIKE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x2a, 0xd2, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_FTMS_INDOOR_BIKE_CHANNEL: GattChannel = bluetooth_base_uuid(0x2ad2);
 /// Bluetooth SIG Battery Service (`180F`).
-pub const BLE_BATTERY_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x18, 0x0f, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_BATTERY_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0x180f);
 /// Battery Level characteristic (`2A19`).
-pub const BLE_BATTERY_LEVEL_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x2a, 0x19, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BLE_BATTERY_LEVEL_CHANNEL: GattChannel = bluetooth_base_uuid(0x2a19);
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[
     BLE_CSC_MEASUREMENT_CHANNEL,

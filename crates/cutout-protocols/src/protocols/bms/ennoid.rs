@@ -14,6 +14,11 @@ use cutout_core::{
     Temperature, TransportAction, Voltage, WriteMode, WritePayload,
 };
 
+use crate::NotificationBufferState;
+
+use crate::gatt::{
+    NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
+};
 use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, MAX_STANDALONE_BMS_TEMPERATURES, StandaloneBmsSnapshot,
     current_from_positive_charge_milliamps,
@@ -22,29 +27,18 @@ use crate::protocols::vesc_float::{VescCustomFrameDecoder, encode_vesc_frame};
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 
 /// Nordic UART service UUID used by `ENNOID` / VESC-BMS BLE modules.
-pub const ENNOID_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const ENNOID_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 
 /// Nordic UART notify characteristic UUID used by `ENNOID` / VESC-BMS BLE modules.
-pub const ENNOID_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const ENNOID_NOTIFY_CHANNEL: GattChannel = NORDIC_UART_NOTIFY_CHANNEL;
 
 /// Nordic UART write characteristic UUID used by `ENNOID` / VESC-BMS BLE modules.
-pub const ENNOID_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x02, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const ENNOID_WRITE_CHANNEL: GattChannel = NORDIC_UART_WRITE_CHANNEL;
 
 /// VESC `COMM_BMS_GET_VALUES` opcode (`96` / `0x60`).
 pub const VESC_COMM_BMS_GET_VALUES: u8 = 0x60;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[ENNOID_NOTIFY_CHANNEL];
-
-fn read_be_f32(bytes: &[u8], start: usize) -> Option<f32> {
-    let value = f32::from_bits(wire::be_u32(bytes, start)?);
-    value.is_finite().then_some(value)
-}
 
 /// Encodes the read-only VESC `COMM_BMS_GET_VALUES` (`0x60`) poll frame (`02 01 60 ... 03`).
 #[must_use]
@@ -62,12 +56,12 @@ pub fn decode_bms_values(payload: &[u8]) -> Option<StandaloneBmsSnapshot> {
     if payload.first().copied() != Some(VESC_COMM_BMS_GET_VALUES) || payload.len() < 26 {
         return None;
     }
-    let v_tot = read_be_f32(payload, 1)?;
-    let _v_charge = read_be_f32(payload, 5)?;
-    let i_in = read_be_f32(payload, 9)?;
-    let _i_in_ic = read_be_f32(payload, 13)?;
-    let _ah_cnt = read_be_f32(payload, 17)?;
-    let _wh_cnt = read_be_f32(payload, 21)?;
+    let v_tot = wire::be_f32(payload, 1)?;
+    let _v_charge = wire::be_f32(payload, 5)?;
+    let i_in = wire::be_f32(payload, 9)?;
+    let _i_in_ic = wire::be_f32(payload, 13)?;
+    let _ah_cnt = wire::be_f32(payload, 17)?;
+    let _wh_cnt = wire::be_f32(payload, 21)?;
     let cell_count = usize::from(*payload.get(25)?);
     if cell_count > MAX_STANDALONE_BMS_CELLS {
         return None;
@@ -110,13 +104,13 @@ pub fn decode_bms_values(payload: &[u8]) -> Option<StandaloneBmsSnapshot> {
     }
 
     // Optional trailing SOC and SOH floats (0.0..=1.0).
-    if let Some(soc_frac) = read_be_f32(payload, pos)
+    if let Some(soc_frac) = wire::be_f32(payload, pos)
         && (0.0..=1.0).contains(&soc_frac)
         && let Ok(pct) = u8::try_from((soc_frac * 100.0).round() as i32)
     {
         snapshot.soc = BatteryLevel::try_from_percent(pct);
     }
-    if let Some(soh_frac) = read_be_f32(payload, pos.saturating_add(4))
+    if let Some(soh_frac) = wire::be_f32(payload, pos.saturating_add(4))
         && (0.0..=1.0).contains(&soh_frac)
         && let Ok(health_pct) = u8::try_from((soh_frac * 100.0).round() as i32)
     {
@@ -157,6 +151,10 @@ impl ReadOnlyProtocolCodec for EnnoidBmsCodec {
         self.decoder.reset();
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -168,11 +166,11 @@ impl ReadOnlyProtocolCodec for EnnoidBmsCodec {
         if channel != ENNOID_NOTIFY_CHANNEL {
             return;
         }
-        for payload in self.decoder.push(bytes) {
-            if let Some(snapshot) = decode_bms_values(&payload) {
+        self.decoder.feed_bytes(bytes, |payload| {
+            if let Some(snapshot) = decode_bms_values(payload) {
                 snapshot.emit_events(monotonic_ms, output);
             }
-        }
+        });
     }
 
     fn encode_read_command(

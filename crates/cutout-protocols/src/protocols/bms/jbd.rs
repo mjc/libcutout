@@ -12,6 +12,9 @@ use cutout_core::{
     Temperature, TransportAction, Voltage, WriteMode, WritePayload,
 };
 
+use crate::NotificationBufferState;
+
+use crate::gatt::bluetooth_base_uuid;
 use crate::protocols::bms::{
     MAX_STANDALONE_BMS_CELLS, MAX_STANDALONE_BMS_TEMPERATURES, StandaloneBmsSnapshot,
     current_from_positive_charge_milliamps,
@@ -20,19 +23,13 @@ use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verif
 use crate::wire_crc::twos_complement_sum16;
 
 /// JBD BMS BLE service UUID (`0000ff00-0000-1000-8000-00805f9b34fb`).
-pub const JBD_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const JBD_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0xff00);
 
 /// JBD BMS notify characteristic UUID (`0000ff01-0000-1000-8000-00805f9b34fb`).
-pub const JBD_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0x01, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const JBD_NOTIFY_CHANNEL: GattChannel = bluetooth_base_uuid(0xff01);
 
 /// JBD BMS write characteristic UUID (`0000ff02-0000-1000-8000-00805f9b34fb`).
-pub const JBD_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0x02, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const JBD_WRITE_CHANNEL: GattChannel = bluetooth_base_uuid(0xff02);
 
 const JBD_SUBSCRIBE_CHANNELS: [GattChannel; 1] = [JBD_NOTIFY_CHANNEL];
 
@@ -84,6 +81,16 @@ impl JbdFrameReassembler {
     /// Resets any partially buffered frame bytes.
     pub fn reset(&mut self) {
         self.buffer.clear();
+    }
+
+    /// Returns whether partial frame bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        if self.buffer.is_empty() {
+            NotificationBufferState::Empty
+        } else {
+            NotificationBufferState::Buffered
+        }
     }
 
     /// Feeds one byte and returns a complete validated frame or a recoverable error.
@@ -270,6 +277,10 @@ impl ReadOnlyProtocolCodec for JbdBmsCodec {
 
     fn reset(&mut self) {
         self.reassembler.reset();
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.reassembler.buffer_state()
     }
 
     fn ingest_notification(

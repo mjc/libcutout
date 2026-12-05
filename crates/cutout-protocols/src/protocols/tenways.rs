@@ -8,40 +8,43 @@
 //! - Golden profile query: `52 02 07 03 F3 6D 45`.
 //! - Unproved `0x57` bootstrap writes are intentionally excluded.
 
+use arrayvec::ArrayVec;
 use cutout_core::{
     BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel, MonotonicTimestamp,
     SessionOutput, Speed, TelemetryDelta, VehicleKind,
 };
 
+use crate::NotificationBufferState;
+
+use crate::gatt::{
+    NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
+};
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::crc16_modbus;
 
 /// Nordic UART Service UUID used by `Tenways` CGO600 bikes.
-pub const TENWAYS_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const TENWAYS_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 
 /// Nordic UART notify characteristic UUID used by `Tenways` CGO600 bikes.
-pub const TENWAYS_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const TENWAYS_NOTIFY_CHANNEL: GattChannel = NORDIC_UART_NOTIFY_CHANNEL;
 
 /// Nordic UART write characteristic UUID used by `Tenways` CGO600 bikes.
-pub const TENWAYS_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x02, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const TENWAYS_WRITE_CHANNEL: GattChannel = NORDIC_UART_WRITE_CHANNEL;
+
+/// Maximum payload bytes in a `Tenways` frame.
+pub const TENWAYS_MAX_PAYLOAD_LEN: usize = 128;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[TENWAYS_NOTIFY_CHANNEL];
 const FRAME_START: u8 = 0x52;
 const FRAME_END: u8 = 0x45;
-const MAX_PAYLOAD_LEN: usize = 128;
 const MAX_BUFFER_LEN: usize = 512;
 
-/// Validated `Tenways` RX frame (`52 L payload CRC_BE 45`).
+/// Validated `Tenways` RX frame (`52 L payload CRC_BE 45`, stack-allocated payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TenwaysRxFrame {
     /// Raw payload bytes (`len == L`).
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, TENWAYS_MAX_PAYLOAD_LEN>,
 }
 
 impl TenwaysRxFrame {
@@ -52,7 +55,7 @@ impl TenwaysRxFrame {
             return None;
         }
         let payload_len = usize::from(*bytes.get(1)?);
-        if payload_len == 0 || payload_len > MAX_PAYLOAD_LEN {
+        if payload_len == 0 || payload_len > TENWAYS_MAX_PAYLOAD_LEN {
             return None;
         }
         let total_len = payload_len.checked_add(5)?;
@@ -64,15 +67,15 @@ impl TenwaysRxFrame {
         if crc16_modbus(bytes.get(..crc_pos)?) != expected_be {
             return None;
         }
-        Some(Self {
-            payload: bytes.get(2..crc_pos)?.to_vec(),
-        })
+        let mut payload = ArrayVec::new();
+        payload.try_extend_from_slice(bytes.get(2..crc_pos)?).ok()?;
+        Some(Self { payload })
     }
 
     /// Encodes an RX frame with **big-endian** `CRC16/MODBUS` (for tests and fixtures).
     #[must_use]
     pub fn encode_rx(payload: &[u8]) -> Option<Vec<u8>> {
-        if payload.is_empty() || payload.len() > MAX_PAYLOAD_LEN {
+        if payload.is_empty() || payload.len() > TENWAYS_MAX_PAYLOAD_LEN {
             return None;
         }
         let len_u8 = u8::try_from(payload.len()).ok()?;
@@ -89,7 +92,7 @@ impl TenwaysRxFrame {
     /// Encodes a TX read-only request frame with **little-endian** `CRC16/MODBUS`.
     #[must_use]
     pub fn encode_tx(payload: &[u8]) -> Option<Vec<u8>> {
-        if payload.is_empty() || payload.len() > MAX_PAYLOAD_LEN {
+        if payload.is_empty() || payload.len() > TENWAYS_MAX_PAYLOAD_LEN {
             return None;
         }
         let len_u8 = u8::try_from(payload.len()).ok()?;
@@ -110,54 +113,60 @@ impl TenwaysRxFrame {
     }
 }
 
-/// Bounded streaming reassembler for `Tenways` RX (`52 L ... CRC_BE 45`) frames.
+/// Zero-allocation streaming reassembler for `Tenways` RX (`52 L ... CRC_BE 45`) frames.
 #[derive(Clone, Debug, Default)]
 pub struct TenwaysFrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl TenwaysFrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes and returns all validated RX frames.
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes and invokes `on_frame` for each validated RX frame without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(TenwaysRxFrame)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &[FRAME_START],
+            |buf| {
+                let Some(&len_raw) = buf.get(1) else {
+                    return FrameScan::NeedMore;
+                };
+                let payload_len = usize::from(len_raw);
+                if payload_len == 0 || payload_len > TENWAYS_MAX_PAYLOAD_LEN {
+                    return FrameScan::Invalid;
+                }
+                let total_len = payload_len.saturating_add(5);
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..total_len) else {
+                    return FrameScan::Invalid;
+                };
+                match TenwaysRxFrame::decode(candidate) {
+                    Some(frame) => FrameScan::Complete {
+                        frame,
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_frame,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated RX frames.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<TenwaysRxFrame> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        loop {
-            let Some(start) = self.buffer.iter().position(|&b| b == FRAME_START) else {
-                self.buffer.clear();
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < 2 {
-                break;
-            }
-            let payload_len = usize::from(self.buffer.get(1).copied().unwrap_or(0));
-            if payload_len == 0 || payload_len > MAX_PAYLOAD_LEN {
-                self.buffer.drain(..1);
-                continue;
-            }
-            let total_len = payload_len.saturating_add(5);
-            if self.buffer.len() < total_len {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..total_len)
-                && let Some(frame) = TenwaysRxFrame::decode(candidate)
-            {
-                self.buffer.drain(..total_len);
-                out.push(frame);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+        self.feed_bytes(bytes, |frame| out.push(frame));
         out
     }
 }
@@ -165,37 +174,38 @@ impl TenwaysFrameDecoder {
 /// Decoded `Tenways` CGO600 telemetry report (`payload[0] == 0x07`, `payload[1] == 0x03`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TenwaysTelemetry {
-    /// Battery SOC percentage (`0..=100`).
-    pub battery_pct: Option<u8>,
-    /// Speed in `0.1 km/h`.
-    pub speed_deci_kph: u16,
+    /// Battery SOC percentage (`0..=100`%).
+    pub battery_level: Option<BatteryLevel>,
+    /// Vehicle speed.
+    pub speed: Speed,
     /// Assist level byte.
     pub assist_level: u8,
-    /// Trip distance in hectometres (`0.1 km`).
-    pub trip_hectometres: u16,
-    /// Total odometer in hectometres (`0.1 km`).
-    pub odometer_hectometres: u32,
+    /// Trip distance.
+    pub trip_distance: Distance,
+    /// Total odometer distance.
+    pub odometer: Distance,
 }
 
 /// Decodes a validated [`TenwaysRxFrame`] into [`TenwaysTelemetry`].
 #[must_use]
 pub fn decode_telemetry(frame: &TenwaysRxFrame) -> Option<TenwaysTelemetry> {
-    let p = &frame.payload;
+    let p = frame.payload.as_slice();
     if p.len() < 11 || p.get(0..2) != Some(&[0x07, 0x03]) {
         return None;
     }
-    let raw_soc = *p.get(2)?;
-    let battery_pct = (raw_soc <= 100).then_some(raw_soc);
-    let speed_deci_kph = wire::be_u16(p, 3)?;
+    let battery_level = BatteryLevel::try_from_percent(*p.get(2)?);
+    let speed = Speed::from_deci_kmh(i32::from(wire::be_u16(p, 3)?));
     let assist_level = *p.get(5)?;
-    let trip_hectometres = wire::be_u16(p, 6)?;
-    let odometer_hectometres = wire::be_u24(p, 8)?;
+    let trip_distance =
+        Distance::from_millimetres(u64::from(wire::be_u16(p, 6)?).saturating_mul(100_000));
+    let odometer =
+        Distance::from_millimetres(u64::from(wire::be_u24(p, 8)?).saturating_mul(100_000));
     Some(TenwaysTelemetry {
-        battery_pct,
-        speed_deci_kph,
+        battery_level,
+        speed,
         assist_level,
-        trip_hectometres,
-        odometer_hectometres,
+        trip_distance,
+        odometer,
     })
 }
 
@@ -244,6 +254,10 @@ impl ReadOnlyProtocolCodec for TenwaysCodec {
         self.last_assist_level = None;
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -255,26 +269,19 @@ impl ReadOnlyProtocolCodec for TenwaysCodec {
         if channel != TENWAYS_NOTIFY_CHANNEL {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        let last_assist_level = &mut self.last_assist_level;
+        self.decoder.feed_bytes(bytes, |frame| {
             let Some(t) = decode_telemetry(&frame) else {
-                continue;
+                return;
             };
-            self.last_assist_level = Some(t.assist_level);
+            *last_assist_level = Some(t.assist_level);
             let mut delta = TelemetryDelta::empty(monotonic_ms);
-            if let Some(level) = t.battery_pct.and_then(BatteryLevel::try_from_percent) {
-                delta.battery_level_reported = Some(source_verified(level));
-            }
-            delta.speed = Some(source_verified(Speed::from_deci_kmh(i32::from(
-                t.speed_deci_kph,
-            ))));
-            delta.trip_distance = Some(source_verified(Distance::from_millimetres(
-                u64::from(t.trip_hectometres).saturating_mul(100_000),
-            )));
-            delta.distance = Some(source_verified(Distance::from_millimetres(
-                u64::from(t.odometer_hectometres).saturating_mul(100_000),
-            )));
+            delta.battery_level_reported = t.battery_level.map(source_verified);
+            delta.speed = Some(source_verified(t.speed));
+            delta.trip_distance = Some(source_verified(t.trip_distance));
+            delta.distance = Some(source_verified(t.odometer));
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-        }
+        });
     }
 }
 

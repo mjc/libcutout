@@ -10,6 +10,7 @@
 //!   `0x24` (BLE), `0x25` (BMS). ESC vs BMS readings are kept strictly distinct.
 //! - Read-only legacy unencrypted firmware only; MiAuth/security-chip models remain separate.
 
+use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
     BatteryCellVoltages, BatteryCurrent, BatteryInfo, BatteryLevel, BatteryPageMetadata,
     BatteryPagePayload, BatteryReadback, BmsCellIndex, BmsObservationIndex, BmsPackIndex,
@@ -18,23 +19,26 @@ use cutout_core::{
     VerificationStatus, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::NotificationBufferState;
+
+use crate::gatt::{
+    NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
+};
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string,
+    current_from_positive_charge_ma, source_verified, wire,
+};
 use crate::wire_crc::complemented_sum16;
 
 /// Nordic UART Service UUID used by classic Xiaomi M365 scooters.
-pub const M365_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const M365_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 
 /// Nordic UART notify characteristic UUID used by classic Xiaomi M365 scooters.
-pub const M365_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const M365_NOTIFY_CHANNEL: GattChannel = NORDIC_UART_NOTIFY_CHANNEL;
 
 /// Nordic UART write characteristic UUID used by classic Xiaomi M365 scooters.
-pub const M365_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x02, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const M365_WRITE_CHANNEL: GattChannel = NORDIC_UART_WRITE_CHANNEL;
 
 /// Request target addresses for M365 modules.
 pub const M365_REQ_ESC: u8 = 0x20;
@@ -50,10 +54,14 @@ pub const M365_REPLY_BLE: u8 = 0x24;
 /// Reply source address for the BMS module.
 pub const M365_REPLY_BMS: u8 = 0x25;
 
+/// Maximum payload length in an M365 `55 AA` frame (`L - 2`, where `L <= 240`).
+pub const M365_MAX_PAYLOAD_LEN: usize = 238;
+
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[M365_NOTIFY_CHANNEL];
 const MAGIC: [u8; 2] = [0x55, 0xaa];
 const MAX_LEN_BYTE: usize = 240;
 const MAX_BUFFER_LEN: usize = 512;
+const MAX_CELLS: usize = 24;
 
 /// Logical M365 source module keeping ESC, BLE, and BMS readings separate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -78,7 +86,7 @@ impl M365Module {
     }
 }
 
-/// Validated classic Xiaomi M365 `55 AA` wire frame.
+/// Validated classic Xiaomi M365 `55 AA` wire frame (stack-allocated payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct M365Frame {
     /// Module address (`0x20..=0x22` request, `0x23..=0x25` reply).
@@ -88,7 +96,7 @@ pub struct M365Frame {
     /// Register index.
     pub reg: u8,
     /// Payload bytes (`len == L - 2`).
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, M365_MAX_PAYLOAD_LEN>,
 }
 
 impl M365Frame {
@@ -111,21 +119,26 @@ impl M365Frame {
         if complemented_sum16(bytes.get(2..crc_offset)?) != expected {
             return None;
         }
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(bytes.get(6..crc_offset)?)
+            .ok()?;
         Some(Self {
             addr: *bytes.get(3)?,
             cmd: *bytes.get(4)?,
             reg: *bytes.get(5)?,
-            payload: bytes.get(6..crc_offset)?.to_vec(),
+            payload,
         })
     }
 
     /// Encodes a read-only M365 register request frame (`cmd = 0x01`, `payload = [byte_count]`).
     #[must_use]
-    pub fn encode_read_request(target_addr: u8, reg: u8, byte_count: u8) -> Vec<u8> {
-        let mut frame = vec![0x55, 0xaa, 0x03, target_addr, 0x01, reg, byte_count];
-        let checksum = complemented_sum16(frame.get(2..).unwrap_or_default());
-        frame.extend_from_slice(&checksum.to_le_bytes());
-        frame
+    pub fn encode_read_request(target_addr: u8, reg: u8, byte_count: u8) -> [u8; 9] {
+        let body = [0x03, target_addr, 0x01, reg, byte_count];
+        let [crc_lo, crc_hi] = complemented_sum16(&body).to_le_bytes();
+        [
+            0x55, 0xaa, body[0], body[1], body[2], body[3], body[4], crc_lo, crc_hi,
+        ]
     }
 
     /// Encodes a reply frame (used for tests and fixture generation).
@@ -149,58 +162,60 @@ impl M365Frame {
     }
 }
 
-/// Bounded streaming reassembler for classic Xiaomi M365 `55 AA` frames.
+/// Zero-allocation streaming reassembler for classic Xiaomi M365 `55 AA` frames.
 #[derive(Clone, Debug, Default)]
 pub struct M365FrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl M365FrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes and returns all validated frames.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<M365Frame> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
-        let mut out = Vec::new();
-        loop {
-            let Some(start) = self.buffer.windows(2).position(|w| w == MAGIC) else {
-                if self.buffer.last() == Some(&MAGIC[0]) {
-                    self.buffer.drain(..self.buffer.len().saturating_sub(1));
-                } else {
-                    self.buffer.clear();
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes and invokes `on_frame` for each validated frame without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(M365Frame)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &MAGIC,
+            |buf| {
+                let Some(&len_raw) = buf.get(2) else {
+                    return FrameScan::NeedMore;
+                };
+                let len_byte = usize::from(len_raw);
+                if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
+                    return FrameScan::Invalid;
                 }
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < 3 {
-                break;
-            }
-            let len_byte = usize::from(self.buffer.get(2).copied().unwrap_or(0));
-            if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
-                self.buffer.drain(..1);
-                continue;
-            }
-            let total_len = len_byte.saturating_add(6);
-            if self.buffer.len() < total_len {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..total_len)
-                && let Some(frame) = M365Frame::decode(candidate)
-            {
-                self.buffer.drain(..total_len);
-                out.push(frame);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+                let total_len = len_byte.saturating_add(6);
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..total_len) else {
+                    return FrameScan::Invalid;
+                };
+                match M365Frame::decode(candidate) {
+                    Some(frame) => FrameScan::Complete {
+                        frame,
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_frame,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated frames.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<M365Frame> {
+        let mut out = Vec::new();
+        self.feed_bytes(bytes, |frame| out.push(frame));
         out
     }
 }
@@ -213,7 +228,7 @@ pub enum M365Message {
         /// Reporting module (ESC or BMS).
         module: M365Module,
         /// Trimmed ASCII serial.
-        serial: String,
+        serial: ArrayString<14>,
     },
     /// Firmware revision register (`0x1A`).
     Firmware {
@@ -224,34 +239,34 @@ pub enum M365Message {
     },
     /// ESC live telemetry block (`addr = 0x23`, `reg = 0xB0`, >= 26 bytes).
     EscLive {
-        /// Battery % (`0..=100`).
-        battery_pct: Option<u8>,
-        /// Speed in milli-km/h.
-        speed_milli_kph: i32,
-        /// Total odometer in metres.
-        odometer_metres: u32,
-        /// Trip distance in metres.
-        trip_metres: u32,
-        /// Controller temperature in millicelsius.
-        controller_temp_mc: i32,
+        /// Battery level (`0..=100`%).
+        battery_level: Option<BatteryLevel>,
+        /// Vehicle speed.
+        speed: Speed,
+        /// Total odometer distance.
+        odometer: Distance,
+        /// Trip distance.
+        trip_distance: Distance,
+        /// Controller temperature.
+        controller_temperature: Temperature,
     },
     /// BMS live status block (`addr = 0x25`, `reg = 0x31`, >= 10 bytes).
     BmsStatus {
         /// Remaining capacity in mAh.
         remaining_mah: u16,
         /// State of charge (`0..=100`%).
-        soc_pct: Option<u8>,
-        /// Pack current in mA (positive = charging, negative = discharging).
-        current_ma: i32,
-        /// Pack voltage in mV.
-        voltage_mv: i32,
-        /// Highest battery sensor temperature in millicelsius.
-        battery_temp_mc: i32,
+        soc: Option<BatteryLevel>,
+        /// Pack current (positive wire value = charging, negative = discharging).
+        current: BatteryCurrent,
+        /// Pack voltage.
+        voltage: Voltage,
+        /// Highest battery sensor temperature.
+        battery_temperature: Temperature,
     },
-    /// BMS 10S cell voltage block (`addr = 0x25`, `reg = 0x40`).
+    /// BMS cell voltage block (`addr = 0x25`, `reg = 0x40`).
     BmsCells {
-        /// Individual cell voltages in millivolts.
-        cell_millivolts: Vec<u16>,
+        /// Individual cell voltages.
+        cells: ArrayVec<Voltage, MAX_CELLS>,
     },
 }
 
@@ -263,58 +278,69 @@ pub fn decode_message(frame: &M365Frame) -> Option<M365Message> {
         return None;
     }
     let module = M365Module::from_reply_addr(frame.addr)?;
-    let p = &frame.payload;
+    let p = frame.payload.as_slice();
     match (module, frame.reg) {
         (_, 0x10) if p.len() >= 14 => Some(M365Message::Serial {
             module,
-            serial: wire::ascii_trimmed(p.get(..14)?)?.to_owned(),
+            serial: bounded_array_string(wire::ascii_trimmed(p.get(..14)?)?),
         }),
         (_, 0x1a) if p.len() >= 2 => Some(M365Message::Firmware {
             module,
             version_raw: wire::le_u16(p, 0)?,
         }),
         (M365Module::Esc, 0xb0) if p.len() >= 26 => {
-            let battery_pct = u8::try_from(wire::le_u16(p, 10)?)
+            let battery_level = u8::try_from(wire::le_u16(p, 10)?)
                 .ok()
-                .filter(|&v| v <= 100);
-            let speed_milli_kph = i32::from(wire::le_i16(p, 12)?);
-            let odometer_metres = wire::le_u32(p, 16)?;
-            let trip_metres = u32::from(wire::le_u16(p, 20)?).saturating_mul(10);
-            let controller_temp_mc = i32::from(wire::le_i16(p, 24)?).saturating_mul(100);
+                .and_then(BatteryLevel::try_from_percent);
+            let speed = Speed::from_milli_kmh(i32::from(wire::le_i16(p, 12)?));
+            let odometer =
+                Distance::from_millimetres(u64::from(wire::le_u32(p, 16)?).saturating_mul(1_000));
+            let trip_distance =
+                Distance::from_millimetres(u64::from(wire::le_u16(p, 20)?).saturating_mul(10_000));
+            let controller_temperature =
+                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 24)?).saturating_mul(100));
             Some(M365Message::EscLive {
-                battery_pct,
-                speed_milli_kph,
-                odometer_metres,
-                trip_metres,
-                controller_temp_mc,
+                battery_level,
+                speed,
+                odometer,
+                trip_distance,
+                controller_temperature,
             })
         }
         (M365Module::Bms, 0x31) if p.len() >= 10 => {
             let remaining_mah = wire::le_u16(p, 0)?;
-            let soc_pct = u8::try_from(wire::le_u16(p, 2)?).ok().filter(|&v| v <= 100);
-            let current_ma = i32::from(wire::le_i16(p, 4)?).saturating_mul(10);
-            let voltage_mv = i32::from(wire::le_u16(p, 6)?).saturating_mul(10);
+            let soc = u8::try_from(wire::le_u16(p, 2)?)
+                .ok()
+                .and_then(BatteryLevel::try_from_percent);
+            let current =
+                current_from_positive_charge_ma(i32::from(wire::le_i16(p, 4)?).saturating_mul(10));
+            let voltage =
+                Voltage::from_millivolts(i32::from(wire::le_u16(p, 6)?).saturating_mul(10));
             let t1_c = i32::from(*p.get(8)?) - 20;
             let t2_c = i32::from(*p.get(9)?) - 20;
+            let battery_temperature =
+                Temperature::from_millicelsius(t1_c.max(t2_c).saturating_mul(1_000));
             Some(M365Message::BmsStatus {
                 remaining_mah,
-                soc_pct,
-                current_ma,
-                voltage_mv,
-                battery_temp_mc: t1_c.max(t2_c).saturating_mul(1_000),
+                soc,
+                current,
+                voltage,
+                battery_temperature,
             })
         }
         (M365Module::Bms, 0x40) if p.len() >= 2 && p.len().is_multiple_of(2) => {
-            let mut cells = Vec::with_capacity(p.len() / 2);
+            let mut cells = ArrayVec::new();
             for &[lo, hi] in p.as_chunks::<2>().0 {
                 let mv = u16::from_le_bytes([lo, hi]);
-                if mv > 0 {
-                    cells.push(mv);
+                if mv > 0
+                    && cells
+                        .try_push(Voltage::from_millivolts(i32::from(mv)))
+                        .is_err()
+                {
+                    break;
                 }
             }
-            (!cells.is_empty()).then_some(M365Message::BmsCells {
-                cell_millivolts: cells,
-            })
+            (!cells.is_empty()).then_some(M365Message::BmsCells { cells })
         }
         _ => None,
     }
@@ -324,8 +350,8 @@ pub fn decode_message(frame: &M365Frame) -> Option<M365Message> {
 #[derive(Clone, Debug, Default)]
 pub struct XiaomiM365Codec {
     decoder: M365FrameDecoder,
-    esc_serial: Option<String>,
-    bms_serial: Option<String>,
+    esc_serial: Option<ArrayString<14>>,
+    bms_serial: Option<ArrayString<14>>,
 }
 
 impl XiaomiM365Codec {
@@ -373,6 +399,10 @@ impl ReadOnlyProtocolCodec for XiaomiM365Codec {
         self.bms_serial = None;
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -384,78 +414,60 @@ impl ReadOnlyProtocolCodec for XiaomiM365Codec {
         if channel != M365_NOTIFY_CHANNEL {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        let esc_serial = &mut self.esc_serial;
+        let bms_serial = &mut self.bms_serial;
+        self.decoder.feed_bytes(bytes, |frame| {
             let Some(message) = decode_message(&frame) else {
-                continue;
+                return;
             };
             match message {
                 M365Message::Serial { module, serial } => match module {
-                    M365Module::Esc => self.esc_serial = Some(serial),
-                    M365Module::Bms => self.bms_serial = Some(serial),
+                    M365Module::Esc => *esc_serial = Some(serial),
+                    M365Module::Bms => *bms_serial = Some(serial),
                     M365Module::Ble => {}
                 },
                 M365Message::Firmware { .. } => {}
                 M365Message::EscLive {
-                    battery_pct,
-                    speed_milli_kph,
-                    odometer_metres,
-                    trip_metres,
-                    controller_temp_mc,
+                    battery_level,
+                    speed,
+                    odometer,
+                    trip_distance,
+                    controller_temperature,
                 } => {
                     let mut delta = TelemetryDelta::empty(monotonic_ms);
-                    if let Some(pct) = battery_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(pct));
-                    }
-                    delta.speed = Some(source_verified(Speed::from_milli_kmh(speed_milli_kph)));
-                    delta.distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(odometer_metres).saturating_mul(1_000),
-                    )));
-                    delta.trip_distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(trip_metres).saturating_mul(1_000),
-                    )));
-                    delta.controller_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(controller_temp_mc),
-                    ));
+                    delta.battery_level_reported = battery_level.map(source_verified);
+                    delta.speed = Some(source_verified(speed));
+                    delta.distance = Some(source_verified(odometer));
+                    delta.trip_distance = Some(source_verified(trip_distance));
+                    delta.controller_temperature = Some(source_verified(controller_temperature));
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
                 }
                 M365Message::BmsStatus {
-                    soc_pct,
-                    current_ma,
-                    voltage_mv,
-                    battery_temp_mc,
+                    soc,
+                    current,
+                    voltage,
+                    battery_temperature,
                     ..
                 } => {
-                    let current = if current_ma >= 0 {
-                        BatteryCurrent::current_in(current_ma.unsigned_abs())
-                    } else {
-                        BatteryCurrent::current_out(current_ma.unsigned_abs())
-                    };
                     let mut delta = TelemetryDelta::empty(monotonic_ms);
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(voltage_mv)));
+                    delta.voltage = Some(source_verified(voltage));
                     delta.battery_current = Some(source_verified(current));
-                    if let Some(pct) = soc_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(pct));
-                    }
-                    delta.battery_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(battery_temp_mc),
-                    ));
+                    delta.battery_level_reported = soc.map(source_verified);
+                    delta.battery_temperature = Some(source_verified(battery_temperature));
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
                 }
-                M365Message::BmsCells { cell_millivolts } => {
-                    emit_m365_bms_cells(&cell_millivolts, output);
+                M365Message::BmsCells { cells } => {
+                    emit_m365_bms_cells(&cells, output);
                 }
             }
-        }
+        });
     }
 }
 
-fn emit_m365_bms_cells(cell_millivolts: &[u16], output: &mut Vec<SessionOutput>) {
+fn emit_m365_bms_cells(cell_voltages: &[Voltage], output: &mut Vec<SessionOutput>) {
     let mut cells = BatteryCellVoltages::new();
-    for &mv in cell_millivolts {
-        if cells
-            .try_push(Voltage::from_millivolts(i32::from(mv)))
-            .is_err()
-        {
+    for &voltage in cell_voltages {
+        if cells.try_push(voltage).is_err() {
             break;
         }
     }
@@ -487,6 +499,12 @@ mod tests {
     use super::*;
     use crate::test_support::assert_streaming_codec_matrix;
 
+    fn payload_from(slice: &[u8]) -> ArrayVec<u8, M365_MAX_PAYLOAD_LEN> {
+        let mut out = ArrayVec::new();
+        out.try_extend_from_slice(slice).expect("fits M365 payload");
+        out
+    }
+
     #[test]
     fn m365_verifies_golden_serial_read_vector() {
         let golden = [0x55, 0xaa, 0x03, 0x20, 0x01, 0x10, 0x0e, 0xbd, 0xff];
@@ -498,12 +516,12 @@ mod tests {
         assert_eq!(decoded.addr, M365_REQ_ESC);
         assert_eq!(decoded.cmd, 0x01);
         assert_eq!(decoded.reg, 0x10);
-        assert_eq!(decoded.payload, vec![0x0e]);
+        assert_eq!(decoded.payload.as_slice(), &[0x0e]);
     }
 
     #[test]
     fn m365_esc_and_bms_pass_streaming_matrix_and_stay_distinct() {
-        let mut esc_payload = vec![0_u8; 26];
+        let mut esc_payload = [0_u8; 26];
         esc_payload[10..12].copy_from_slice(&74_u16.to_le_bytes());
         esc_payload[12..14].copy_from_slice(&21_500_i16.to_le_bytes());
         esc_payload[16..20].copy_from_slice(&88_200_u32.to_le_bytes());
@@ -513,7 +531,7 @@ mod tests {
             addr: M365_REPLY_ESC,
             cmd: 0x01,
             reg: 0xb0,
-            payload: esc_payload,
+            payload: payload_from(&esc_payload),
         }
         .encode()
         .expect("encode esc");
@@ -539,7 +557,7 @@ mod tests {
         assert_eq!(delta.battery_temperature, None);
 
         // BMS status reports battery temperature + pack voltage without clobbering controller temp.
-        let mut bms_payload = vec![0_u8; 10];
+        let mut bms_payload = [0_u8; 10];
         bms_payload[0..2].copy_from_slice(&6500_u16.to_le_bytes());
         bms_payload[2..4].copy_from_slice(&82_u16.to_le_bytes());
         bms_payload[4..6].copy_from_slice(&(-450_i16).to_le_bytes());
@@ -550,7 +568,7 @@ mod tests {
             addr: M365_REPLY_BMS,
             cmd: 0x01,
             reg: 0x31,
-            payload: bms_payload,
+            payload: payload_from(&bms_payload),
         }
         .encode()
         .expect("encode bms");
@@ -583,7 +601,7 @@ mod tests {
             addr: 0x20,
             cmd: 0x61,
             reg: 0xb0,
-            payload: vec![0_u8; 26],
+            payload: payload_from(&[0_u8; 26]),
         }
         .encode()
         .expect("encode xbot");

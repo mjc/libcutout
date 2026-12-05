@@ -12,13 +12,14 @@
 
 use cutout_core::{Capabilities, GattChannel, MonotonicTimestamp, SessionOutput, VehicleKind};
 
+use crate::NotificationBufferState;
+
+use crate::gatt::bluetooth_base_uuid;
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, wire};
 use crate::wire_crc::crc16_modbus;
 
 /// Community `Tuya` BLE `FD50` service UUID (`0000fd50-0000-1000-8000-00805f9b34fb`).
-pub const TUYA_FD50_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xfd, 0x50, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const TUYA_FD50_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0xfd50);
 
 /// Community `Tuya` BLE `FD50` write characteristic UUID (`00000001-0000-1001-8001-00805f9b07d0`).
 pub const TUYA_FD50_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
@@ -31,19 +32,13 @@ pub const TUYA_FD50_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
 ]);
 
 /// Alternate `Tuya` BLE `A201` service UUID (`0000a201-0000-1000-8000-00805f9b34fb`).
-pub const TUYA_A201_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xa2, 0x01, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const TUYA_A201_SERVICE_CHANNEL: GattChannel = bluetooth_base_uuid(0xa201);
 
 /// Alternate `Tuya` BLE `A201` write characteristic UUID (`00002b11-...`).
-pub const TUYA_A201_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x2b, 0x11, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const TUYA_A201_WRITE_CHANNEL: GattChannel = bluetooth_base_uuid(0x2b11);
 
 /// Alternate `Tuya` BLE `A201` notify characteristic UUID (`00002b10-...`).
-pub const TUYA_A201_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0x2b, 0x10, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const TUYA_A201_NOTIFY_CHANNEL: GattChannel = bluetooth_base_uuid(0x2b10);
 
 /// Read-only `Tuya` opcodes accepted by this pure codec.
 pub const TUYA_OPCODE_DEVICE_INFO: u16 = 0x0000;
@@ -131,6 +126,16 @@ impl TuyaFragmentReassembler {
         self.frame_seq = 0;
         self.active = false;
         self.buffer.clear();
+    }
+
+    /// Returns whether a partial multi-fragment frame is currently buffered.
+    #[must_use]
+    pub const fn buffer_state(&self) -> NotificationBufferState {
+        if self.active {
+            NotificationBufferState::Buffered
+        } else {
+            NotificationBufferState::Empty
+        }
     }
 
     /// Feeds one BLE notification fragment; returns `Some(frame)` when exact `total_len` is reached.
@@ -435,6 +440,10 @@ impl ReadOnlyProtocolCodec for TuyaBleTransportCodec {
     fn reset(&mut self) {
         self.reassembler.reset();
         self.last_frame = None;
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.reassembler.buffer_state()
     }
 
     fn ingest_notification(

@@ -14,19 +14,18 @@ use cutout_core::{
     Temperature, TransportAction, Voltage, WriteMode, WritePayload,
 };
 
+use crate::NotificationBufferState;
+
+use crate::gatt::{SHARED_FFF0_SERVICE_CHANNEL, SHARED_FFF1_DATA_CHANNEL};
 use crate::protocols::bms::{StandaloneBmsSnapshot, current_from_positive_charge_milliamps};
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
 use crate::wire_crc::sum8;
 
 /// Shared `FFF0` service UUID used by Greenway BMS (also shared with Daly BMS).
-pub const GREENWAY_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xf0, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const GREENWAY_SERVICE_CHANNEL: GattChannel = SHARED_FFF0_SERVICE_CHANNEL;
 
 /// Shared `FFF1` bidirectional characteristic UUID used by Greenway BMS.
-pub const GREENWAY_DATA_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xff, 0xf1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const GREENWAY_DATA_CHANNEL: GattChannel = SHARED_FFF1_DATA_CHANNEL;
 
 const GREENWAY_SUBSCRIBE_CHANNELS: [GattChannel; 1] = [GREENWAY_DATA_CHANNEL];
 const GREENWAY_CMD_HEAD: [u8; 3] = [0x46, 0x16, 0x01];
@@ -96,6 +95,16 @@ impl GreenwayFrameReassembler {
     /// Clears buffered partial bytes.
     pub fn reset(&mut self) {
         self.buffer.clear();
+    }
+
+    /// Returns whether partial frame bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        if self.buffer.is_empty() {
+            NotificationBufferState::Empty
+        } else {
+            NotificationBufferState::Buffered
+        }
     }
 
     /// Feeds one byte and returns a validated [`GreenwayFrame`] when complete.
@@ -237,6 +246,10 @@ impl ReadOnlyProtocolCodec for GreenwayBmsCodec {
 
     fn reset(&mut self) {
         self.reassembler.reset();
+    }
+
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.reassembler.buffer_state()
     }
 
     fn ingest_notification(

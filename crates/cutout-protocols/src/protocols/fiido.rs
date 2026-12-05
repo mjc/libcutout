@@ -10,12 +10,19 @@
 //!   write frames are never emitted or confused with inbound RX responses.
 //! - K1 / Kidz models remain excluded.
 
+use arrayvec::ArrayVec;
 use cutout_core::{
     BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, GattChannel, MonotonicTimestamp,
     SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::NotificationBufferState;
+
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, current_from_positive_charge_ma, source_verified,
+    wire,
+};
 use crate::wire_crc::xor8;
 
 /// `Fiido` Adult vendor service UUID (`00010203-0405-0607-0809-0a0b0c0dffe0`).
@@ -44,20 +51,23 @@ pub const FIIDO_AIR_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
     0xc3, 0xe6, 0xfe, 0xa2, 0xe9, 0x66, 0x10, 0x00, 0x80, 0x00, 0xbe, 0x99, 0xc2, 0x23, 0xdf, 0x6a,
 ]);
 
+/// Maximum payload bytes in a `Fiido` frame.
+pub const FIIDO_MAX_PAYLOAD_LEN: usize = 128;
+
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[FIIDO_ADULT_NOTIFY_CHANNEL, FIIDO_AIR_NOTIFY_CHANNEL];
 const HEADER_PREFIX: [u8; 2] = [0x46, 0x64];
 const DIR_RX: u8 = 0xaa;
 const DIR_TX_READ: u8 = 0x55;
-const MAX_PAYLOAD_LEN: usize = 128;
+const RX_MAGIC: [u8; 3] = [0x46, 0x64, DIR_RX];
 const MAX_BUFFER_LEN: usize = 512;
 
-/// Validated inbound `Fiido` RX frame (`46 64 AA L addr payload[L] xor8`).
+/// Validated inbound `Fiido` RX frame (`46 64 AA L addr payload[L] xor8`, stack-allocated payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FiidoRxFrame {
     /// Register address byte at offset 4.
     pub addr: u8,
     /// Payload bytes (`len == L`).
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, FIIDO_MAX_PAYLOAD_LEN>,
 }
 
 impl FiidoRxFrame {
@@ -66,14 +76,11 @@ impl FiidoRxFrame {
     /// Rejects TX read polls (`46 64 55 ...`) so directions never collide.
     #[must_use]
     pub fn decode_rx(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 6
-            || bytes.get(0..2) != Some(&HEADER_PREFIX[..])
-            || *bytes.get(2)? != DIR_RX
-        {
+        if bytes.len() < 6 || bytes.get(..3) != Some(&RX_MAGIC[..]) {
             return None;
         }
         let payload_len = usize::from(*bytes.get(3)?);
-        if payload_len > MAX_PAYLOAD_LEN {
+        if payload_len > FIIDO_MAX_PAYLOAD_LEN {
             return None;
         }
         let total_len = payload_len.checked_add(6)?;
@@ -85,16 +92,20 @@ impl FiidoRxFrame {
         if xor8(bytes.get(..xor_offset)?) != expected {
             return None;
         }
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(bytes.get(5..xor_offset)?)
+            .ok()?;
         Some(Self {
             addr: *bytes.get(4)?,
-            payload: bytes.get(5..xor_offset)?.to_vec(),
+            payload,
         })
     }
 
     /// Encodes an inbound RX frame (used for tests and fixtures).
     #[must_use]
     pub fn encode_rx(&self) -> Option<Vec<u8>> {
-        if self.payload.len() > MAX_PAYLOAD_LEN {
+        if self.payload.len() > FIIDO_MAX_PAYLOAD_LEN {
             return None;
         }
         let len_u8 = u8::try_from(self.payload.len()).ok()?;
@@ -117,60 +128,60 @@ impl FiidoRxFrame {
     }
 }
 
-/// Bounded streaming reassembler for inbound `Fiido` RX frames.
+/// Zero-allocation streaming reassembler for inbound `Fiido` RX frames.
 #[derive(Clone, Debug, Default)]
 pub struct FiidoFrameDecoder {
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl FiidoFrameDecoder {
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes and returns all validated inbound RX frames.
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes and invokes `on_frame` for each validated RX frame without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], on_frame: impl FnMut(FiidoRxFrame)) {
+        self.buffer.feed_with_magic(
+            bytes,
+            &RX_MAGIC,
+            |buf| {
+                let Some(&len_raw) = buf.get(3) else {
+                    return FrameScan::NeedMore;
+                };
+                let payload_len = usize::from(len_raw);
+                if payload_len > FIIDO_MAX_PAYLOAD_LEN {
+                    return FrameScan::Invalid;
+                }
+                let total_len = payload_len.saturating_add(6);
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..total_len) else {
+                    return FrameScan::Invalid;
+                };
+                match FiidoRxFrame::decode_rx(candidate) {
+                    Some(frame) => FrameScan::Complete {
+                        frame,
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_frame,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated inbound RX frames.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<FiidoRxFrame> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
-        self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
-        loop {
-            let Some(start) = self
-                .buffer
-                .windows(3)
-                .position(|w| w == [0x46, 0x64, DIR_RX])
-            else {
-                let keep = self.buffer.len().min(2);
-                let drain = self.buffer.len().saturating_sub(keep);
-                self.buffer.drain(..drain);
-                break;
-            };
-            if start > 0 {
-                self.buffer.drain(..start);
-            }
-            if self.buffer.len() < 4 {
-                break;
-            }
-            let payload_len = usize::from(self.buffer.get(3).copied().unwrap_or(0));
-            if payload_len > MAX_PAYLOAD_LEN {
-                self.buffer.drain(..1);
-                continue;
-            }
-            let total_len = payload_len.saturating_add(6);
-            if self.buffer.len() < total_len {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..total_len)
-                && let Some(frame) = FiidoRxFrame::decode_rx(candidate)
-            {
-                self.buffer.drain(..total_len);
-                out.push(frame);
-            } else {
-                self.buffer.drain(..1);
-            }
-        }
+        self.feed_bytes(bytes, |frame| out.push(frame));
         out
     }
 }
@@ -180,19 +191,19 @@ impl FiidoFrameDecoder {
 pub enum FiidoMessage {
     /// Battery status block (`addr == 0x01`): voltage (0.01 V), current (0.01 A), SOC %, temp °C.
     BatteryStatus {
-        /// Pack voltage in millivolts.
-        voltage_mv: i32,
-        /// Pack current in milliamps (positive = charging, negative = discharging).
-        current_ma: i32,
-        /// Battery SOC percentage (`0..=100`).
-        soc_pct: Option<u8>,
-        /// Pack temperature in millicelsius.
-        temperature_mc: i32,
+        /// Pack voltage.
+        voltage: Voltage,
+        /// Pack current (positive wire value = charging, negative = discharging).
+        current: BatteryCurrent,
+        /// Battery SOC percentage (`0..=100`%).
+        battery_level: Option<BatteryLevel>,
+        /// Pack temperature.
+        battery_temperature: Temperature,
     },
     /// Bike live status (`addr == 0x02`): speed (`0.1 km/h`), assist level.
     RideStatus {
-        /// Speed in `0.1 km/h`.
-        speed_deci_kph: u16,
+        /// Vehicle speed.
+        speed: Speed,
         /// Assist level byte.
         assist_level: u8,
     },
@@ -201,23 +212,25 @@ pub enum FiidoMessage {
 /// Decodes a validated [`FiidoRxFrame`] into [`FiidoMessage`].
 #[must_use]
 pub fn decode_message(frame: &FiidoRxFrame) -> Option<FiidoMessage> {
-    let p = &frame.payload;
+    let p = frame.payload.as_slice();
     match frame.addr {
         0x01 if p.len() >= 6 => {
-            let voltage_mv = i32::from(wire::be_u16(p, 0)?).saturating_mul(10);
-            let current_ma = i32::from(wire::be_i16(p, 2)?).saturating_mul(10);
-            let raw_soc = *p.get(4)?;
-            let soc_pct = (raw_soc <= 100).then_some(raw_soc);
+            let voltage =
+                Voltage::from_millivolts(i32::from(wire::be_u16(p, 0)?).saturating_mul(10));
+            let current =
+                current_from_positive_charge_ma(i32::from(wire::be_i16(p, 2)?).saturating_mul(10));
+            let battery_level = BatteryLevel::try_from_percent(*p.get(4)?);
             let temp_c = i32::from(*p.get(5)?) - 40;
+            let battery_temperature = Temperature::from_millicelsius(temp_c.saturating_mul(1_000));
             Some(FiidoMessage::BatteryStatus {
-                voltage_mv,
-                current_ma,
-                soc_pct,
-                temperature_mc: temp_c.saturating_mul(1_000),
+                voltage,
+                current,
+                battery_level,
+                battery_temperature,
             })
         }
         0x02 if p.len() >= 3 => Some(FiidoMessage::RideStatus {
-            speed_deci_kph: wire::be_u16(p, 0)?,
+            speed: Speed::from_deci_kmh(i32::from(wire::be_u16(p, 0)?)),
             assist_level: *p.get(2)?,
         }),
         _ => None,
@@ -259,6 +272,10 @@ impl ReadOnlyProtocolCodec for FiidoCodec {
         self.decoder.reset();
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -275,54 +292,49 @@ impl ReadOnlyProtocolCodec for FiidoCodec {
         if !valid_binding {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        self.decoder.feed_bytes(bytes, |frame| {
             let Some(message) = decode_message(&frame) else {
-                continue;
+                return;
             };
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             match message {
                 FiidoMessage::BatteryStatus {
-                    voltage_mv,
-                    current_ma,
-                    soc_pct,
-                    temperature_mc,
+                    voltage,
+                    current,
+                    battery_level,
+                    battery_temperature,
                 } => {
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(voltage_mv)));
-                    delta.battery_current = Some(source_verified(if current_ma >= 0 {
-                        BatteryCurrent::current_in(current_ma.unsigned_abs())
-                    } else {
-                        BatteryCurrent::current_out(current_ma.unsigned_abs())
-                    }));
-                    if let Some(level) = soc_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(level));
-                    }
-                    delta.battery_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(temperature_mc),
-                    ));
+                    delta.voltage = Some(source_verified(voltage));
+                    delta.battery_current = Some(source_verified(current));
+                    delta.battery_level_reported = battery_level.map(source_verified);
+                    delta.battery_temperature = Some(source_verified(battery_temperature));
                 }
-                FiidoMessage::RideStatus { speed_deci_kph, .. } => {
-                    delta.speed = Some(source_verified(Speed::from_deci_kmh(i32::from(
-                        speed_deci_kph,
-                    ))));
+                FiidoMessage::RideStatus { speed, .. } => {
+                    delta.speed = Some(source_verified(speed));
                 }
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-        }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gatt::{SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL};
     use crate::test_support::assert_streaming_codec_matrix;
 
     #[test]
     fn fiido_passes_streaming_matrix_and_rejects_bluetooth_base_ffe0_and_tx_polls() {
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&4120_u16.to_be_bytes()); // 41.20 V
-        payload.extend_from_slice(&(-350_i16).to_be_bytes()); // -3.50 A discharge
-        payload.push(84); // 84% SOC
-        payload.push(65); // 25 C (+40 offset)
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(&4120_u16.to_be_bytes())
+            .expect("fits"); // 41.20 V
+        payload
+            .try_extend_from_slice(&(-350_i16).to_be_bytes())
+            .expect("fits"); // -3.50 A discharge
+        payload.try_push(84).expect("fits"); // 84% SOC
+        payload.try_push(65).expect("fits"); // 25 C (+40 offset)
         let valid = FiidoRxFrame {
             addr: 0x01,
             payload,
@@ -343,19 +355,11 @@ mod tests {
         assert_eq!(events.len(), 1);
 
         // Bluetooth-base 0000ffe0 / 0000ffe1 MUST be rejected!
-        let bt_base_ffe0 = GattChannel::from_bytes([
-            0x00, 0x00, 0xff, 0xe0, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b,
-            0x34, 0xfb,
-        ]);
-        let bt_base_ffe1 = GattChannel::from_bytes([
-            0x00, 0x00, 0xff, 0xe1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b,
-            0x34, 0xfb,
-        ]);
         let mut codec = FiidoCodec::default();
         let mut out = Vec::new();
         codec.ingest_notification(
-            bt_base_ffe1,
-            Some(bt_base_ffe0),
+            SHARED_FFE1_DATA_CHANNEL,
+            Some(SHARED_FFE0_SERVICE_CHANNEL),
             &valid,
             MonotonicTimestamp::new(10),
             &mut out,

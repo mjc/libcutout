@@ -4,69 +4,62 @@
 //! - Channel: Nordic UART Service (`6e400001-...`, write `...0002`, notify `...0003`).
 //! - Envelope: `AA AA` unescaped start marker, followed by `0xA5`-escaped bytes for
 //!   `[flag:u8, len:u8, payload[len], xor8]`.
-//! - Integrity: enforces BOTH exact unescaped length equality (`payload.len() == len`)
-//!   AND `xor8` checksum over `[flag, len, payload...]` (since `0xAA ^ 0xAA == 0`,
-//!   the XOR with or without `AA AA` is identical).
-//! - Strictly separate from `InMotion` V1 (`AA AA ... 55 55` + `sum8`).
-//! - Read-only telemetry and identity only; no control, lock, calibration, or LED writes.
+//! - Allocation-free hot path using inline [`ArrayVec`] and [`ArrayString`].
 
+use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
     Angle, BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, Distance, DutyCycle,
     GattChannel, MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, TelemetryFieldUpdate,
     Temperature, VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string,
+    current_from_positive_discharge_ma, source_verified, wire,
+};
 use crate::wire_crc::xor8;
+use crate::{
+    NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL, NORDIC_UART_WRITE_CHANNEL,
+    NotificationBufferState,
+};
 
 /// Nordic UART Service UUID used by `InMotion` V2 wheels.
-pub const INMOTION_V2_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const INMOTION_V2_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 
 /// Nordic UART notify characteristic UUID used by `InMotion` V2 wheels.
-pub const INMOTION_V2_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const INMOTION_V2_NOTIFY_CHANNEL: GattChannel = NORDIC_UART_NOTIFY_CHANNEL;
 
 /// Nordic UART write characteristic UUID used by `InMotion` V2 wheels.
-pub const INMOTION_V2_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x02, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const INMOTION_V2_WRITE_CHANNEL: GattChannel = NORDIC_UART_WRITE_CHANNEL;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[INMOTION_V2_NOTIFY_CHANNEL];
 const ESCAPE_BYTE: u8 = 0xa5;
 const SYNC_BYTE: u8 = 0xaa;
 const MAX_PAYLOAD_LEN: usize = 240;
 
-/// Validated, unescaped `InMotion` V2 frame.
+/// Validated, unescaped `InMotion` V2 frame stored inline without heap allocation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InMotionV2Frame {
     /// Protocol flag / command byte at unescaped offset 2.
     pub flag: u8,
     /// Unescaped payload bytes (`len == wire_len`).
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, MAX_PAYLOAD_LEN>,
 }
 
 impl InMotionV2Frame {
     /// Encodes a frame onto the wire with `0xA5` escaping for `0xAA` and `0xA5`.
     #[must_use]
     pub fn encode(&self) -> Option<Vec<u8>> {
-        if self.payload.len() > MAX_PAYLOAD_LEN {
-            return None;
-        }
         let len_u8 = u8::try_from(self.payload.len()).ok()?;
-        let mut unescaped = Vec::with_capacity(self.payload.len().saturating_add(3));
-        unescaped.push(self.flag);
-        unescaped.push(len_u8);
-        unescaped.extend_from_slice(&self.payload);
-        let checksum = xor8(&unescaped);
-        unescaped.push(checksum);
-
-        let mut wire_bytes = Vec::with_capacity(unescaped.len().saturating_add(8));
+        let checksum = self.flag ^ len_u8 ^ xor8(&self.payload);
+        let mut wire_bytes = Vec::with_capacity(self.payload.len().saturating_add(10));
         wire_bytes.push(SYNC_BYTE);
         wire_bytes.push(SYNC_BYTE);
-        for byte in unescaped {
+        for byte in [self.flag, len_u8]
+            .into_iter()
+            .chain(self.payload.iter().copied())
+            .chain(core::iter::once(checksum))
+        {
             if byte == SYNC_BYTE || byte == ESCAPE_BYTE {
                 wire_bytes.push(ESCAPE_BYTE);
             }
@@ -91,13 +84,12 @@ enum DecoderState {
     },
 }
 
-/// Bounded streaming decoder for `InMotion` V2 frames that handles `0xA5` escaping
-/// across arbitrary BLE notification boundaries and enforces exact length + `xor8`.
+/// Allocation-free streaming decoder for `InMotion` V2 frames enforcing exact length + `xor8`.
 #[derive(Clone, Debug, Default)]
 pub struct InMotionV2FrameDecoder {
     state: DecoderState,
     pending_escape: bool,
-    body: Vec<u8>,
+    body: ArrayVec<u8, { MAX_PAYLOAD_LEN + 1 }>,
 }
 
 impl InMotionV2FrameDecoder {
@@ -108,16 +100,24 @@ impl InMotionV2FrameDecoder {
         self.body.clear();
     }
 
-    /// Feeds raw BLE notification bytes and returns every validated frame.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<InMotionV2Frame> {
-        let mut frames = Vec::new();
-        for &raw in bytes {
-            self.push_byte(raw, &mut frames);
+    /// Returns whether an incomplete frame is currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        if self.state == DecoderState::WaitSync1 && self.body.is_empty() {
+            NotificationBufferState::Empty
+        } else {
+            NotificationBufferState::Buffered
         }
-        frames
     }
 
-    fn push_byte(&mut self, raw: u8, out: &mut Vec<InMotionV2Frame>) {
+    /// Feeds raw BLE notification bytes and delivers each validated frame without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], mut on_frame: impl FnMut(InMotionV2Frame)) {
+        for &raw in bytes {
+            self.push_byte(raw, &mut on_frame);
+        }
+    }
+
+    fn push_byte(&mut self, raw: u8, on_frame: &mut impl FnMut(InMotionV2Frame)) {
         match self.state {
             DecoderState::WaitSync1 => {
                 if raw == SYNC_BYTE {
@@ -143,20 +143,18 @@ impl InMotionV2FrameDecoder {
                     self.pending_escape = true;
                     return;
                 } else if raw == SYNC_BYTE {
-                    // Unescaped 0xAA inside a frame indicates a corrupted/truncated frame
-                    // followed by a fresh sync header.
                     self.body.clear();
                     self.state = DecoderState::WaitSync2;
                     return;
                 } else {
                     raw
                 };
-                self.consume_unescaped(byte, out);
+                self.consume_unescaped(byte, on_frame);
             }
         }
     }
 
-    fn consume_unescaped(&mut self, byte: u8, out: &mut Vec<InMotionV2Frame>) {
+    fn consume_unescaped(&mut self, byte: u8, on_frame: &mut impl FnMut(InMotionV2Frame)) {
         match self.state {
             DecoderState::ReadFlag => {
                 self.state = DecoderState::ReadLength { flag: byte };
@@ -168,22 +166,23 @@ impl InMotionV2FrameDecoder {
                     return;
                 }
                 self.body.clear();
-                self.body.reserve(expected_len.saturating_add(1));
                 self.state = DecoderState::ReadBody { flag, expected_len };
             }
             DecoderState::ReadBody { flag, expected_len } => {
-                self.body.push(byte);
+                if self.body.try_push(byte).is_err() {
+                    self.reset();
+                    return;
+                }
                 if self.body.len() == expected_len.saturating_add(1) {
-                    if let Some(payload) = self.body.get(..expected_len)
+                    if let Some(payload_slice) = self.body.get(..expected_len)
                         && let Some(&received_xor) = self.body.get(expected_len)
                     {
                         let len_u8 = u8::try_from(expected_len).unwrap_or(0);
-                        let computed = flag ^ len_u8 ^ xor8(payload);
-                        if computed == received_xor {
-                            out.push(InMotionV2Frame {
-                                flag,
-                                payload: payload.to_vec(),
-                            });
+                        if (flag ^ len_u8 ^ xor8(payload_slice)) == received_xor {
+                            let mut payload = ArrayVec::new();
+                            if payload.try_extend_from_slice(payload_slice).is_ok() {
+                                on_frame(InMotionV2Frame { flag, payload });
+                            }
                         }
                     }
                     self.reset();
@@ -239,109 +238,97 @@ impl InMotionV2Model {
     }
 }
 
-/// Decoded `InMotion` V2 semantic message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// Decoded `InMotion` V2 semantic message using typed `cutout_core` domain units.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InMotionV2Message {
     /// Identity response `0x82` subtype `0x01` (model ID and variant).
     ModelIdentity(InMotionV2Model),
-    /// Identity response `0x82` subtype `0x02` (21-byte ASCII serial at offset 2).
-    SerialNumber(String),
+    /// Identity response `0x82` subtype `0x02` (21-byte inline ASCII serial).
+    SerialNumber(ArrayString<21>),
     /// Real-time telemetry response (`0x04`).
     RealTime {
-        /// Pack voltage in millivolts.
-        voltage_mv: i32,
-        /// Battery current in milliamps (positive = discharge).
-        current_ma: i32,
-        /// Wheel speed in milli-km/h.
-        speed_milli_kph: i32,
-        /// Battery percentage `0..=100`, if in range.
-        battery_pct: Option<u8>,
-        /// Pitch angle in millidegrees.
-        pitch_mdeg: i32,
-        /// Roll angle in millidegrees.
-        roll_mdeg: i32,
-        /// Controller temperature in millicelsius.
-        controller_temp_mc: i32,
-        /// Optional PWM duty in permille (`0..=1000`).
-        pwm_permille: Option<i16>,
+        /// Pack voltage.
+        voltage: Voltage,
+        /// Battery current with discharge/regen polarity.
+        current: BatteryCurrent,
+        /// Wheel speed.
+        speed: Speed,
+        /// Battery level, if in `0..=100`%.
+        battery_level: Option<BatteryLevel>,
+        /// Pitch angle.
+        pitch: Angle,
+        /// Roll angle.
+        roll: Angle,
+        /// Controller temperature.
+        controller_temperature: Temperature,
+        /// Optional PWM duty cycle.
+        pwm: Option<DutyCycle>,
     },
-    /// Total stats response (`0x06`) carrying odometer and trip distance in metres.
+    /// Total stats response (`0x06`) carrying odometer and trip distance.
     TotalStats {
-        /// Total odometer in metres.
-        odometer_metres: u32,
-        /// Trip distance in metres.
-        trip_metres: u32,
+        /// Total odometer distance.
+        odometer: Distance,
+        /// Trip distance.
+        trip: Distance,
     },
 }
 
 /// Decodes a validated [`InMotionV2Frame`] into a typed [`InMotionV2Message`].
 #[must_use]
 pub fn decode_message(frame: &InMotionV2Frame) -> Option<InMotionV2Message> {
-    let p = &frame.payload;
-    let cmd = *p.first()?;
-    match cmd {
-        0x82 => {
-            let subtype = *p.get(1)?;
-            match subtype {
-                0x01 => {
-                    let model_id = *p.get(3)?;
-                    let variant = *p.get(4)?;
-                    Some(InMotionV2Message::ModelIdentity(InMotionV2Model::from_ids(
-                        model_id, variant,
-                    )))
-                }
-                0x02 => {
-                    let serial_slice = p.get(2..23)?;
-                    let serial = wire::ascii_trimmed(serial_slice)?;
-                    Some(InMotionV2Message::SerialNumber(serial.to_owned()))
-                }
-                _ => None,
-            }
-        }
+    let p = frame.payload.as_slice();
+    match *p.first()? {
+        0x82 => match *p.get(1)? {
+            0x01 => Some(InMotionV2Message::ModelIdentity(InMotionV2Model::from_ids(
+                *p.get(3)?,
+                *p.get(4)?,
+            ))),
+            0x02 => Some(InMotionV2Message::SerialNumber(bounded_array_string(
+                wire::ascii_trimmed(p.get(2..23)?)?,
+            ))),
+            _ => None,
+        },
         0x04 => {
-            // Standard RealTimeInfo layout:
-            // [1..3] voltage (LE u16, 0.01 V)
-            // [3..5] current (LE i16, 0.01 A)
-            // [5..7] speed (LE i16, 0.01 km/h)
-            // [7]    battery % (0..=100)
-            // [8..10] pitch (LE i16, 0.01 deg)
-            // [10..12] roll (LE i16, 0.01 deg)
-            // [12..14] controller temp (LE i16, 0.01 C)
-            // [14..16] optional PWM (LE u16, 0.01 % -> permille / 10)
             if p.len() < 14 {
                 return None;
             }
-            let voltage_mv = i32::from(wire::le_u16(p, 1)?).saturating_mul(10);
-            let current_ma = i32::from(wire::le_i16(p, 3)?).saturating_mul(10);
-            let speed_milli_kph = i32::from(wire::le_i16(p, 5)?).saturating_mul(10);
-            let raw_soc = *p.get(7)?;
-            let battery_pct = (raw_soc <= 100).then_some(raw_soc);
-            let pitch_mdeg = i32::from(wire::le_i16(p, 8)?).saturating_mul(10);
-            let roll_mdeg = i32::from(wire::le_i16(p, 10)?).saturating_mul(10);
-            let controller_temp_mc = i32::from(wire::le_i16(p, 12)?).saturating_mul(10);
-            let pwm_permille = wire::le_u16(p, 14)
+            let voltage =
+                Voltage::from_millivolts(i32::from(wire::le_u16(p, 1)?).saturating_mul(10));
+            let current = current_from_positive_discharge_ma(
+                i32::from(wire::le_i16(p, 3)?).saturating_mul(10),
+            );
+            let speed = Speed::from_milli_kmh(i32::from(wire::le_i16(p, 5)?).saturating_mul(10));
+            let battery_level = BatteryLevel::try_from_percent(*p.get(7)?);
+            let pitch = Angle::from_millidegrees(i32::from(wire::le_i16(p, 8)?).saturating_mul(10));
+            let roll = Angle::from_millidegrees(i32::from(wire::le_i16(p, 10)?).saturating_mul(10));
+            let controller_temperature =
+                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 12)?).saturating_mul(10));
+            let pwm = wire::le_u16(p, 14)
                 .filter(|&raw| raw <= 10_000)
-                .and_then(|raw| i16::try_from(raw / 10).ok());
+                .and_then(|raw| i16::try_from(raw / 10).ok())
+                .map(DutyCycle::from_permille);
             Some(InMotionV2Message::RealTime {
-                voltage_mv,
-                current_ma,
-                speed_milli_kph,
-                battery_pct,
-                pitch_mdeg,
-                roll_mdeg,
-                controller_temp_mc,
-                pwm_permille,
+                voltage,
+                current,
+                speed,
+                battery_level,
+                pitch,
+                roll,
+                controller_temperature,
+                pwm,
             })
         }
         0x06 => {
             if p.len() < 9 {
                 return None;
             }
-            let odometer_metres = wire::le_u32(p, 1)?;
-            let trip_metres = wire::le_u32(p, 5)?;
             Some(InMotionV2Message::TotalStats {
-                odometer_metres,
-                trip_metres,
+                odometer: Distance::from_millimetres(
+                    u64::from(wire::le_u32(p, 1)?).saturating_mul(1_000),
+                ),
+                trip: Distance::from_millimetres(
+                    u64::from(wire::le_u32(p, 5)?).saturating_mul(1_000),
+                ),
             })
         }
         _ => None,
@@ -353,7 +340,7 @@ pub fn decode_message(frame: &InMotionV2Frame) -> Option<InMotionV2Message> {
 pub struct InMotionV2Codec {
     decoder: InMotionV2FrameDecoder,
     last_model: Option<InMotionV2Model>,
-    last_serial: Option<String>,
+    last_serial: Option<ArrayString<21>>,
 }
 
 impl InMotionV2Codec {
@@ -395,6 +382,10 @@ impl ReadOnlyProtocolCodec for InMotionV2Codec {
         SUBSCRIBE_CHANNELS
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn reset(&mut self) {
         self.decoder.reset();
         self.last_model = None;
@@ -412,65 +403,46 @@ impl ReadOnlyProtocolCodec for InMotionV2Codec {
         if channel != INMOTION_V2_NOTIFY_CHANNEL {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        let last_model = &mut self.last_model;
+        let last_serial = &mut self.last_serial;
+        self.decoder.feed_bytes(bytes, |frame| {
             let Some(message) = decode_message(&frame) else {
-                continue;
+                return;
             };
             match message {
-                InMotionV2Message::ModelIdentity(model) => {
-                    self.last_model = Some(model);
-                }
-                InMotionV2Message::SerialNumber(serial) => {
-                    self.last_serial = Some(serial);
-                }
+                InMotionV2Message::ModelIdentity(model) => *last_model = Some(model),
+                InMotionV2Message::SerialNumber(serial) => *last_serial = Some(serial),
                 InMotionV2Message::RealTime {
-                    voltage_mv,
-                    current_ma,
-                    speed_milli_kph,
-                    battery_pct,
-                    pitch_mdeg,
-                    roll_mdeg,
-                    controller_temp_mc,
-                    pwm_permille,
+                    voltage,
+                    current,
+                    speed,
+                    battery_level,
+                    pitch,
+                    roll,
+                    controller_temperature,
+                    pwm,
                 } => {
                     let mut delta = TelemetryDelta::empty(monotonic_ms);
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(voltage_mv)));
-                    delta.battery_current = Some(source_verified(if current_ma >= 0 {
-                        BatteryCurrent::current_out(current_ma.unsigned_abs())
-                    } else {
-                        BatteryCurrent::current_in(current_ma.unsigned_abs())
-                    }));
-                    delta.speed = Some(source_verified(Speed::from_milli_kmh(speed_milli_kph)));
-                    if let Some(pct) = battery_pct.and_then(BatteryLevel::try_from_percent) {
-                        delta.battery_level_reported = Some(source_verified(pct));
-                    }
-                    delta.pitch = Some(source_verified(Angle::from_millidegrees(pitch_mdeg)));
-                    delta.roll = Some(source_verified(Angle::from_millidegrees(roll_mdeg)));
-                    delta.controller_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(controller_temp_mc),
-                    ));
-                    if let Some(permille) = pwm_permille {
-                        delta.pwm = TelemetryFieldUpdate::Set(source_verified(
-                            DutyCycle::from_permille(permille),
-                        ));
+                    delta.voltage = Some(source_verified(voltage));
+                    delta.battery_current = Some(source_verified(current));
+                    delta.speed = Some(source_verified(speed));
+                    delta.battery_level_reported = battery_level.map(source_verified);
+                    delta.pitch = Some(source_verified(pitch));
+                    delta.roll = Some(source_verified(roll));
+                    delta.controller_temperature = Some(source_verified(controller_temperature));
+                    if let Some(duty) = pwm {
+                        delta.pwm = TelemetryFieldUpdate::Set(source_verified(duty));
                     }
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
                 }
-                InMotionV2Message::TotalStats {
-                    odometer_metres,
-                    trip_metres,
-                } => {
+                InMotionV2Message::TotalStats { odometer, trip } => {
                     let mut delta = TelemetryDelta::empty(monotonic_ms);
-                    delta.distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(odometer_metres).saturating_mul(1_000),
-                    )));
-                    delta.trip_distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(trip_metres).saturating_mul(1_000),
-                    )));
+                    delta.distance = Some(source_verified(odometer));
+                    delta.trip_distance = Some(source_verified(trip));
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
                 }
             }
-        }
+        });
     }
 }
 
@@ -479,31 +451,23 @@ mod tests {
     use super::*;
     use crate::test_support::{assert_streaming_codec_matrix, collect_codec_events};
 
+    fn frame_from(flag: u8, slice: &[u8]) -> Vec<u8> {
+        let mut payload = ArrayVec::new();
+        payload.try_extend_from_slice(slice).expect("fits");
+        InMotionV2Frame { flag, payload }.encode().expect("encode")
+    }
+
     fn realtime_frame_with_escape_bytes() -> Vec<u8> {
-        // Deliberately include 0xAA and 0xA5 inside the payload to exercise escaping.
         let mut payload = vec![0x04];
-        // Voltage = 0x29AA (10666 centi-V = 106.66 V) -> contains 0xAA!
         payload.extend_from_slice(&0x29aa_u16.to_le_bytes());
-        // Current = 0x01A5 (421 centi-A = 4.21 A) -> contains 0xA5!
         payload.extend_from_slice(&0x01a5_i16.to_le_bytes());
-        // Speed = 3200 centi-km/h (32.00 km/h)
         payload.extend_from_slice(&3200_i16.to_le_bytes());
-        // Battery = 85 %
         payload.push(85);
-        // Pitch = -150 (-1.50 deg), Roll = 200 (2.00 deg)
         payload.extend_from_slice(&(-150_i16).to_le_bytes());
         payload.extend_from_slice(&200_i16.to_le_bytes());
-        // Controller temp = 3850 (38.50 C)
         payload.extend_from_slice(&3850_i16.to_le_bytes());
-        // PWM = 4250 (42.5 % -> 425 permille)
         payload.extend_from_slice(&4250_u16.to_le_bytes());
-
-        InMotionV2Frame {
-            flag: 0x14,
-            payload,
-        }
-        .encode()
-        .expect("encode realtime frame")
+        frame_from(0x14, &payload)
     }
 
     #[test]
@@ -532,18 +496,13 @@ mod tests {
             Some(85)
         );
 
-        // Explicitly split right after every 0xA5 escape prefix across chunk boundaries.
         let escape_positions: Vec<usize> = valid
             .iter()
             .enumerate()
             .skip(2)
             .filter_map(|(i, &b)| (b == ESCAPE_BYTE).then_some(i))
             .collect();
-        assert_ne!(
-            escape_positions.len(),
-            0,
-            "fixture must contain 0xA5 escapes"
-        );
+        assert_ne!(escape_positions.len(), 0);
         for pos in escape_positions {
             let split_at = pos + 1;
             let split_events = collect_codec_events(
@@ -552,35 +511,17 @@ mod tests {
                 Some(INMOTION_V2_SERVICE_CHANNEL),
                 &[&valid[..split_at], &valid[split_at..]],
             );
-            assert_eq!(
-                split_events, events,
-                "split escape across boundary at {split_at} must decode identically"
-            );
+            assert_eq!(split_events, events);
         }
     }
 
     #[test]
     fn inmotion_v2_decodes_identity_and_preserves_unknown_model_ids() {
-        let v14 = InMotionV2Frame {
-            flag: 0x11,
-            payload: vec![0x82, 0x01, 0x00, 0x09, 0x02],
-        }
-        .encode()
-        .expect("encode v14");
-        let unknown = InMotionV2Frame {
-            flag: 0x11,
-            payload: vec![0x82, 0x01, 0x00, 0x55, 0x01],
-        }
-        .encode()
-        .expect("encode unknown");
+        let v14 = frame_from(0x11, &[0x82, 0x01, 0x00, 0x09, 0x02]);
+        let unknown = frame_from(0x11, &[0x82, 0x01, 0x00, 0x55, 0x01]);
         let mut serial_payload = vec![0x82, 0x02];
         serial_payload.extend_from_slice(b"IMV14A202600001234567");
-        let serial = InMotionV2Frame {
-            flag: 0x11,
-            payload: serial_payload,
-        }
-        .encode()
-        .expect("encode serial");
+        let serial = frame_from(0x11, &serial_payload);
 
         let mut codec = InMotionV2Codec::default();
         let mut out = Vec::new();

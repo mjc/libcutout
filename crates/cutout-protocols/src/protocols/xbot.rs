@@ -10,23 +10,27 @@
 //! - Collision rule: rejects M365 (`cmd = 0x01`), `Ninebot` One (`addr = 0x09, cmd = 0x04`),
 //!   and `Begode` (`5A 5A 5A 5A`) frames cleanly.
 
+use arrayvec::ArrayVec;
 use cutout_core::{
     BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel,
     MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::NotificationBufferState;
+
+use crate::gatt::{NORDIC_UART_NOTIFY_CHANNEL, NORDIC_UART_SERVICE_CHANNEL};
+use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
+use crate::protocols::{
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, current_from_positive_discharge_ma,
+    source_verified, wire,
+};
 use crate::wire_crc::complemented_sum16;
 
 /// Nordic UART Service UUID used by `XBOT` Variant 3 controllers (one of several documented profiles).
-pub const XBOT_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x01, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const XBOT_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
 
 /// Nordic UART notify characteristic UUID used by `XBOT` Variant 3 controllers.
-pub const XBOT_NOTIFY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x6e, 0x40, 0x00, 0x03, 0xb5, 0xa3, 0xf3, 0x93, 0xe0, 0xa9, 0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-]);
+pub const XBOT_NOTIFY_CHANNEL: GattChannel = NORDIC_UART_NOTIFY_CHANNEL;
 
 /// `XBOT` Variant 3 destination address (`0x20`).
 pub const XBOT_VARIANT3_DEST: u8 = 0x20;
@@ -34,6 +38,9 @@ pub const XBOT_VARIANT3_DEST: u8 = 0x20;
 pub const XBOT_VARIANT3_READ_CMD: u8 = 0x61;
 /// `XBOT` Variant 3 whole-frame XOR key (`0x34`).
 pub const XBOT_VARIANT3_XOR_KEY: u8 = 0x34;
+
+/// Maximum payload length in an `XBOT` `55 AA` frame (`L - 2`, where `L <= 240`).
+pub const XBOT_MAX_PAYLOAD_LEN: usize = 238;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[XBOT_NOTIFY_CHANNEL];
 const MAGIC: [u8; 2] = [0x55, 0xaa];
@@ -60,7 +67,7 @@ impl XbotWireMode {
     }
 }
 
-/// Validated `XBOT` Variant 3 wire frame (in unmasked form).
+/// Validated `XBOT` Variant 3 wire frame (in unmasked form, stack-allocated payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct XbotFrame {
     /// Destination address byte.
@@ -70,7 +77,7 @@ pub struct XbotFrame {
     /// Register index.
     pub reg: u8,
     /// Payload bytes (`len == L - 2`).
-    pub payload: Vec<u8>,
+    pub payload: ArrayVec<u8, XBOT_MAX_PAYLOAD_LEN>,
 }
 
 impl XbotFrame {
@@ -93,11 +100,15 @@ impl XbotFrame {
         if complemented_sum16(bytes.get(2..crc_offset)?) != expected {
             return None;
         }
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(bytes.get(6..crc_offset)?)
+            .ok()?;
         Some(Self {
             dst: *bytes.get(3)?,
             cmd: *bytes.get(4)?,
             reg: *bytes.get(5)?,
-            payload: bytes.get(6..crc_offset)?.to_vec(),
+            payload,
         })
     }
 
@@ -128,11 +139,11 @@ impl XbotFrame {
     }
 }
 
-/// Bounded streaming reassembler for `XBOT` Variant 3 frames with explicit [`XbotWireMode`].
+/// Zero-allocation streaming reassembler for `XBOT` Variant 3 frames with explicit [`XbotWireMode`].
 #[derive(Clone, Debug, Default)]
 pub struct XbotFrameDecoder {
     mode: XbotWireMode,
-    buffer: Vec<u8>,
+    buffer: BoundedStreamBuffer<MAX_BUFFER_LEN>,
 }
 
 impl XbotFrameDecoder {
@@ -141,60 +152,75 @@ impl XbotFrameDecoder {
     pub const fn new(mode: XbotWireMode) -> Self {
         Self {
             mode,
-            buffer: Vec::new(),
+            buffer: BoundedStreamBuffer::new(),
         }
     }
 
     /// Discards buffered partial bytes.
     pub fn reset(&mut self) {
-        self.buffer.clear();
+        self.buffer.reset();
     }
 
-    /// Feeds raw notification bytes (applying the configured explicit XOR key) and returns validated frames.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<XbotFrame> {
-        if self.buffer.len().saturating_add(bytes.len()) > MAX_BUFFER_LEN {
-            self.buffer.clear();
-        }
+    /// Returns whether partial notification bytes are currently buffered.
+    #[must_use]
+    pub fn buffer_state(&self) -> NotificationBufferState {
+        self.buffer.buffer_state()
+    }
+
+    /// Feeds raw notification bytes (applying the explicit XOR key) and invokes `on_frame` without allocating.
+    pub fn feed_bytes(&mut self, bytes: &[u8], mut on_frame: impl FnMut(XbotFrame)) {
         let key = self.mode.key();
         if key == 0 {
-            self.buffer.extend_from_slice(bytes);
-        } else {
-            self.buffer.extend(bytes.iter().map(|&b| b ^ key));
+            self.feed_unmasked(bytes, &mut on_frame);
+            return;
         }
-        let mut out = Vec::new();
-        loop {
-            let Some(start) = self.buffer.windows(2).position(|w| w == MAGIC) else {
-                if self.buffer.last() == Some(&MAGIC[0]) {
-                    self.buffer.drain(..self.buffer.len().saturating_sub(1));
-                } else {
-                    self.buffer.clear();
-                }
+        let mut scratch = [0_u8; 64];
+        for chunk in bytes.chunks(scratch.len()) {
+            let Some(dst) = scratch.get_mut(..chunk.len()) else {
                 break;
             };
-            if start > 0 {
-                self.buffer.drain(..start);
+            for (slot, &b) in dst.iter_mut().zip(chunk.iter()) {
+                *slot = b ^ key;
             }
-            if self.buffer.len() < 3 {
-                break;
-            }
-            let len_byte = usize::from(self.buffer.get(2).copied().unwrap_or(0));
-            if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
-                self.buffer.drain(..1);
-                continue;
-            }
-            let total_len = len_byte.saturating_add(6);
-            if self.buffer.len() < total_len {
-                break;
-            }
-            if let Some(candidate) = self.buffer.get(..total_len)
-                && let Some(frame) = XbotFrame::decode_unmasked(candidate)
-            {
-                self.buffer.drain(..total_len);
-                out.push(frame);
-            } else {
-                self.buffer.drain(..1);
-            }
+            self.feed_unmasked(dst, &mut on_frame);
         }
+    }
+
+    fn feed_unmasked(&mut self, unmasked: &[u8], on_frame: &mut impl FnMut(XbotFrame)) {
+        self.buffer.feed_with_magic(
+            unmasked,
+            &MAGIC,
+            |buf| {
+                let Some(&len_raw) = buf.get(2) else {
+                    return FrameScan::NeedMore;
+                };
+                let len_byte = usize::from(len_raw);
+                if !(2..=MAX_LEN_BYTE).contains(&len_byte) {
+                    return FrameScan::Invalid;
+                }
+                let total_len = len_byte.saturating_add(6);
+                if buf.len() < total_len {
+                    return FrameScan::NeedMore;
+                }
+                let Some(candidate) = buf.get(..total_len) else {
+                    return FrameScan::Invalid;
+                };
+                match XbotFrame::decode_unmasked(candidate) {
+                    Some(frame) => FrameScan::Complete {
+                        frame,
+                        consumed: total_len,
+                    },
+                    None => FrameScan::Invalid,
+                }
+            },
+            on_frame,
+        );
+    }
+
+    /// Feeds raw notification bytes and collects all validated frames.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<XbotFrame> {
+        let mut out = Vec::new();
+        self.feed_bytes(bytes, |frame| out.push(frame));
         out
     }
 }
@@ -202,20 +228,20 @@ impl XbotFrameDecoder {
 /// Decoded `XBOT` Variant 3 register response (`dst == 0x20, cmd == 0x61`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum XbotRegisterUpdate {
-    /// Speed in `0.1 km/h` (reg `0x04`).
-    SpeedDeciKph(i16),
-    /// Battery SOC in `%` (reg `0x05`).
-    BatteryPercent(u8),
-    /// Pack voltage in `0.01 V` (reg `0x06`).
-    VoltageCentiV(u16),
-    /// Pack current in `0.01 A` (reg `0x07`).
-    CurrentCentiA(i16),
-    /// Controller temperature in `0.1 °C` (reg `0x08`).
-    TempDeciC(i16),
-    /// Trip distance in `0.1 km` (reg `0x09`).
-    TripHectometres(u16),
-    /// Odometer in `0.1 km` (reg `0x0A`, u32 LE).
-    OdometerHectometres(u32),
+    /// Vehicle speed (reg `0x04`).
+    Speed(Speed),
+    /// Battery state of charge (reg `0x05`).
+    BatteryLevel(BatteryLevel),
+    /// Pack voltage (reg `0x06`).
+    Voltage(Voltage),
+    /// Pack current (reg `0x07`, positive wire value = discharge).
+    Current(BatteryCurrent),
+    /// Controller temperature (reg `0x08`).
+    Temperature(Temperature),
+    /// Trip distance (reg `0x09`).
+    TripDistance(Distance),
+    /// Total odometer (reg `0x0A`).
+    Odometer(Distance),
     /// Raw fault bitmask (reg `0x0B`).
     FaultBits(u16),
 }
@@ -226,18 +252,32 @@ pub fn decode_register(frame: &XbotFrame) -> Option<XbotRegisterUpdate> {
     if frame.dst != XBOT_VARIANT3_DEST || frame.cmd != XBOT_VARIANT3_READ_CMD {
         return None;
     }
-    let p = &frame.payload;
+    let p = frame.payload.as_slice();
     match frame.reg {
-        0x04 if p.len() == 2 => Some(XbotRegisterUpdate::SpeedDeciKph(wire::le_i16(p, 0)?)),
+        0x04 if p.len() == 2 => Some(XbotRegisterUpdate::Speed(Speed::from_deci_kmh(i32::from(
+            wire::le_i16(p, 0)?,
+        )))),
         0x05 if p.len() == 2 => {
             let pct = u8::try_from(wire::le_u16(p, 0)?).ok()?;
-            (pct <= 100).then_some(XbotRegisterUpdate::BatteryPercent(pct))
+            Some(XbotRegisterUpdate::BatteryLevel(
+                BatteryLevel::try_from_percent(pct)?,
+            ))
         }
-        0x06 if p.len() == 2 => Some(XbotRegisterUpdate::VoltageCentiV(wire::le_u16(p, 0)?)),
-        0x07 if p.len() == 2 => Some(XbotRegisterUpdate::CurrentCentiA(wire::le_i16(p, 0)?)),
-        0x08 if p.len() == 2 => Some(XbotRegisterUpdate::TempDeciC(wire::le_i16(p, 0)?)),
-        0x09 if p.len() == 2 => Some(XbotRegisterUpdate::TripHectometres(wire::le_u16(p, 0)?)),
-        0x0a if p.len() == 4 => Some(XbotRegisterUpdate::OdometerHectometres(wire::le_u32(p, 0)?)),
+        0x06 if p.len() == 2 => Some(XbotRegisterUpdate::Voltage(Voltage::from_millivolts(
+            i32::from(wire::le_u16(p, 0)?).saturating_mul(10),
+        ))),
+        0x07 if p.len() == 2 => Some(XbotRegisterUpdate::Current(
+            current_from_positive_discharge_ma(i32::from(wire::le_i16(p, 0)?).saturating_mul(10)),
+        )),
+        0x08 if p.len() == 2 => Some(XbotRegisterUpdate::Temperature(
+            Temperature::from_millicelsius(i32::from(wire::le_i16(p, 0)?).saturating_mul(100)),
+        )),
+        0x09 if p.len() == 2 => Some(XbotRegisterUpdate::TripDistance(
+            Distance::from_millimetres(u64::from(wire::le_u16(p, 0)?).saturating_mul(100_000)),
+        )),
+        0x0a if p.len() == 4 => Some(XbotRegisterUpdate::Odometer(Distance::from_millimetres(
+            u64::from(wire::le_u32(p, 0)?).saturating_mul(100_000),
+        ))),
         0x0b if p.len() == 2 => Some(XbotRegisterUpdate::FaultBits(wire::le_u16(p, 0)?)),
         _ => None,
     }
@@ -297,6 +337,10 @@ impl ReadOnlyProtocolCodec for XbotCodec {
         self.last_fault_bits = None;
     }
 
+    fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.decoder.buffer_state()
+    }
+
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
@@ -308,55 +352,41 @@ impl ReadOnlyProtocolCodec for XbotCodec {
         if channel != XBOT_NOTIFY_CHANNEL {
             return;
         }
-        for frame in self.decoder.push(bytes) {
+        let last_fault_bits = &mut self.last_fault_bits;
+        self.decoder.feed_bytes(bytes, |frame| {
             let Some(update) = decode_register(&frame) else {
-                continue;
+                return;
             };
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             match update {
-                XbotRegisterUpdate::SpeedDeciKph(dkph) => {
-                    delta.speed = Some(source_verified(Speed::from_deci_kmh(i32::from(dkph))));
+                XbotRegisterUpdate::Speed(speed) => {
+                    delta.speed = Some(source_verified(speed));
                 }
-                XbotRegisterUpdate::BatteryPercent(pct) => {
-                    if let Some(level) = BatteryLevel::try_from_percent(pct) {
-                        delta.battery_level_reported = Some(source_verified(level));
-                    }
+                XbotRegisterUpdate::BatteryLevel(level) => {
+                    delta.battery_level_reported = Some(source_verified(level));
                 }
-                XbotRegisterUpdate::VoltageCentiV(cv) => {
-                    delta.voltage = Some(source_verified(Voltage::from_millivolts(
-                        i32::from(cv).saturating_mul(10),
-                    )));
+                XbotRegisterUpdate::Voltage(voltage) => {
+                    delta.voltage = Some(source_verified(voltage));
                 }
-                XbotRegisterUpdate::CurrentCentiA(ca) => {
-                    let ma = i32::from(ca).saturating_mul(10);
-                    delta.battery_current = Some(source_verified(if ma >= 0 {
-                        BatteryCurrent::current_out(ma.unsigned_abs())
-                    } else {
-                        BatteryCurrent::current_in(ma.unsigned_abs())
-                    }));
+                XbotRegisterUpdate::Current(current) => {
+                    delta.battery_current = Some(source_verified(current));
                 }
-                XbotRegisterUpdate::TempDeciC(dc) => {
-                    delta.controller_temperature = Some(source_verified(
-                        Temperature::from_millicelsius(i32::from(dc).saturating_mul(100)),
-                    ));
+                XbotRegisterUpdate::Temperature(temp) => {
+                    delta.controller_temperature = Some(source_verified(temp));
                 }
-                XbotRegisterUpdate::TripHectometres(hm) => {
-                    delta.trip_distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(hm).saturating_mul(100_000),
-                    )));
+                XbotRegisterUpdate::TripDistance(trip) => {
+                    delta.trip_distance = Some(source_verified(trip));
                 }
-                XbotRegisterUpdate::OdometerHectometres(hm) => {
-                    delta.distance = Some(source_verified(Distance::from_millimetres(
-                        u64::from(hm).saturating_mul(100_000),
-                    )));
+                XbotRegisterUpdate::Odometer(odo) => {
+                    delta.distance = Some(source_verified(odo));
                 }
                 XbotRegisterUpdate::FaultBits(bits) => {
-                    self.last_fault_bits = Some(bits);
-                    continue;
+                    *last_fault_bits = Some(bits);
+                    return;
                 }
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-        }
+        });
     }
 }
 
@@ -365,13 +395,19 @@ mod tests {
     use super::*;
     use crate::test_support::assert_streaming_codec_matrix;
 
+    fn payload_from(slice: &[u8]) -> ArrayVec<u8, XBOT_MAX_PAYLOAD_LEN> {
+        let mut out = ArrayVec::new();
+        out.try_extend_from_slice(slice).expect("fits XBOT payload");
+        out
+    }
+
     #[test]
     fn xbot_plaintext_passes_streaming_matrix_and_xor_mode_is_explicit() {
         let valid_plain = XbotFrame {
             dst: XBOT_VARIANT3_DEST,
             cmd: XBOT_VARIANT3_READ_CMD,
             reg: 0x06,
-            payload: 4120_u16.to_le_bytes().to_vec(),
+            payload: payload_from(&4120_u16.to_le_bytes()),
         }
         .encode(XbotWireMode::Plaintext)
         .expect("encode plain");
@@ -395,7 +431,7 @@ mod tests {
             dst: XBOT_VARIANT3_DEST,
             cmd: XBOT_VARIANT3_READ_CMD,
             reg: 0x06,
-            payload: 4120_u16.to_le_bytes().to_vec(),
+            payload: payload_from(&4120_u16.to_le_bytes()),
         }
         .encode(XbotWireMode::XorKey(XBOT_VARIANT3_XOR_KEY))
         .expect("encode xor");
@@ -434,7 +470,7 @@ mod tests {
             dst: 0x09,
             cmd: 0x04,
             reg: 0xb0,
-            payload: vec![0_u8; 4],
+            payload: payload_from(&[0_u8; 4]),
         }
         .encode(XbotWireMode::Plaintext)
         .unwrap();
