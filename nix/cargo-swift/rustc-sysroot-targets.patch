@@ -1,0 +1,51 @@
+--- a/src/targets.rs
++++ b/src/targets.rs
+@@ -28,7 +28,11 @@
+     /// determine whether nightly is needed for any of the given target architectures.
+     /// If nightly is not installed, its sets will be empty (conservative fallback).
+     pub fn query(targets: &[Target]) -> Self {
+-        let (stable_available, stable_installed) = Self::parse_target_list(&["target", "list"]);
++        let (mut stable_available, mut stable_installed) =
++            Self::parse_target_list(&["target", "list"]);
++        if stable_available.is_empty() {
++            (stable_available, stable_installed) = Self::parse_rustc_sysroot_targets();
++        }
+         let (nightly_available, nightly_installed) =
+             Self::parse_target_list(&["target", "list", "--toolchain", "nightly"]);
+ 
+@@ -46,6 +50,35 @@
+         }
+     }
+ 
++    /// Fallback for Nix and other non-rustup toolchains: inspect the active `rustc`
++    /// sysroot for installed target standard libraries under `lib/rustlib/<triple>/lib`.
++    fn parse_rustc_sysroot_targets() -> (HashSet<String>, HashSet<String>) {
++        let mut rustc = Command::new("rustc");
++        rustc.args(["--print", "sysroot"]);
++        rustc.stdout(Stdio::piped());
++        rustc.stderr(Stdio::null());
++
++        let output = match rustc.execute_output() {
++            Ok(output) if output.status.success() => output,
++            _ => return (HashSet::new(), HashSet::new()),
++        };
++        let sysroot = String::from_utf8_lossy(&output.stdout).trim().to_owned();
++        let rustlib = std::path::Path::new(&sysroot).join("lib").join("rustlib");
++        let Ok(entries) = std::fs::read_dir(&rustlib) else {
++            return (HashSet::new(), HashSet::new());
++        };
++
++        let mut installed = HashSet::new();
++        for entry in entries.flatten() {
++            if entry.path().join("lib").is_dir() {
++                if let Some(triple) = entry.file_name().to_str() {
++                    installed.insert(triple.to_owned());
++                }
++            }
++        }
++        (installed.clone(), installed)
++    }
++
+     fn parse_target_list(args: &[&str]) -> (HashSet<String>, HashSet<String>) {
+         let mut rustup = Command::new("rustup");
+         rustup.args(args);
