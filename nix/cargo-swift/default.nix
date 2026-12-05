@@ -6,7 +6,10 @@ pkgs.cargo-swift.overrideAttrs (
   finalAttrs: old: {
     src = pkgs.applyPatches {
       src = old.src;
-      patches = [ ./uniffi-0.32.patch ];
+      patches = [
+        ./uniffi-0.32.patch
+        ./rustc-sysroot-targets.patch
+      ];
       postPatch = ''
         cp -R ${../../vendor/askama_derive} cutout-askama-derive
       '';
