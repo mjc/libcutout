@@ -1213,6 +1213,450 @@
     "tab.tune" : {
       "comment" : "Bottom navigation tab for tuning controls.",
       "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tune" } } }
+    },
+    "ride.readings.open" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show all ride readings" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar todas las lecturas del viaje" } }
+      }
+    },
+    "ride.cockpit.battery.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Battery" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Batería" } }
+      }
+    },
+    "ride.cockpit.estimated" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Est." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Est." } }
+      }
+    },
+    "ride.cockpit.footpad.clear" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Libre" } }
+      }
+    },
+    "ride.cockpit.footpad.engaged" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Engaged" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Activo" } }
+      }
+    },
+    "ride.cockpit.headroom.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "PWM headroom" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen PWM" } }
+      }
+    },
+    "ride.cockpit.load_readout" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Load %@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Carga %@" } }
+      }
+    },
+    "ride.cockpit.session.max_speed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Máx." } }
+      }
+    },
+    "ride.cockpit.session.peak_pwm" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Peak PWM" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "PWM pico" } }
+      }
+    },
+    "ride.cockpit.session.ride" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Trip" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Viaje" } }
+      }
+    },
+    "ride.cockpit.session.used" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Used" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Usado" } }
+      }
+    },
+    "ride.cockpit.state.nominal" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nominal" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Normal" } }
+      }
+    },
+    "ride.cockpit.state.unavailable" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unavailable" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No disponible" } }
+      }
+    },
+    "ride.cockpit.telemetry_lost" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Telemetry lost" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Telemetría perdida" } }
+      }
+    },
+    "ride.cockpit.tile.battery_current" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Battery current" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Corriente de batería" } }
+      }
+    },
+    "ride.cockpit.tile.cell_spread" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cell spread" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Diferencia de celdas" } }
+      }
+    },
+    "ride.cockpit.tile.controller_temperature" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Controller temp" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Temp. controlador" } }
+      }
+    },
+    "ride.cockpit.tile.gps_speed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "GPS speed" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad GPS" } }
+      }
+    },
+    "ride.cockpit.tile.motor_current" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Motor current" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Corriente de motor" } }
+      }
+    },
+    "ride.cockpit.tile.motor_temperature" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Motor temp" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Temp. motor" } }
+      }
+    },
+    "ride.cockpit.tile.odometer" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Odometer" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Odómetro" } }
+      }
+    },
+    "ride.cockpit.tile.pack_voltage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pack voltage" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Voltaje del pack" } }
+      }
+    },
+    "ride.cockpit.tile.pitch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pitch" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Inclinación" } }
+      }
+    },
+    "ride.cockpit.tile.power" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Power" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Potencia" } }
+      }
+    },
+    "ride.cockpit.tile.roll" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Roll" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Alabeo" } }
+      }
+    },
+    "ride.cockpit.tile.temperature" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Temperature" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Temperatura" } }
+      }
+    },
+    "ride.cockpit.tile.trip_distance" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Trip distance" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Distancia del viaje" } }
+      }
+    },
+    "ride.cockpit.tile.short.battery_current" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Batt A" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Bat. A" } }
+      }
+    },
+    "ride.cockpit.tile.short.cell_spread" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Spread" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Dif. celda" } }
+      }
+    },
+    "ride.cockpit.tile.short.controller_temperature" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ctrl" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Ctrl." } }
+      }
+    },
+    "ride.cockpit.tile.short.gps_speed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "GPS" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "GPS" } }
+      }
+    },
+    "ride.cockpit.tile.short.motor_current" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Motor A" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Motor A" } }
+      }
+    },
+    "ride.cockpit.tile.short.motor_temperature" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Motor" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Motor" } }
+      }
+    },
+    "ride.cockpit.tile.short.odometer" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Odo" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Odóm." } }
+      }
+    },
+    "ride.cockpit.tile.short.pack_voltage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pack" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Pack" } }
+      }
+    },
+    "ride.cockpit.tile.short.pitch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pitch" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Inclin." } }
+      }
+    },
+    "ride.cockpit.tile.short.power" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Power" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Pot." } }
+      }
+    },
+    "ride.cockpit.tile.short.roll" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Roll" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Alabeo" } }
+      }
+    },
+    "ride.cockpit.tile.short.temperature" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Temp" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Temp." } }
+      }
+    },
+    "ride.cockpit.tile.short.trip_distance" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Trip" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Viaje" } }
+      }
+    },
+    "ride.cockpit.trend.dipping" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Dipping" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Bajando" } }
+      }
+    },
+    "ride.cockpit.trend.near_limit" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Near limit" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cerca del límite" } }
+      }
+    },
+    "ride.cockpit.trend.recovering" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Recovering" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Recuperando" } }
+      }
+    },
+    "ride.cockpit.trend.steady" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Steady" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Estable" } }
+      }
+    },
+    "ride.cockpit.trend.unavailable" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unavailable" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No disponible" } }
+      }
+    },
+    "ride.display.alarm_headroom" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Headroom alarm threshold" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Umbral de alarma de margen" } }
+      }
+    },
+    "ride.display.customize" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Customize ride display" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Personalizar pantalla" } }
+      }
+    },
+    "ride.display.envelope_ribbon" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show headroom trace" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar traza de margen" } }
+      }
+    },
+    "ride.display.face.envelope_ribbon.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Full headroom waveform with alarm mark and trend." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Gráfica continua de margen con marca de alarma y tendencia." } }
+      }
+    },
+    "ride.display.face.envelope_ribbon.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Envelope ribbon" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Banda de margen" } }
+      }
+    },
+    "ride.display.face.fused.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Live speed beside headroom bar, trace, and telemetry strip." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad junto a barra de margen, traza y fila de telemetría." } }
+      }
+    },
+    "ride.display.face.fused.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fused cockpit" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cabina integrada" } }
+      }
+    },
+    "ride.display.face.mechanical_counter.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Segmented bar meter paired with high-contrast digital load." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Medidor segmentado con lectura digital de carga." } }
+      }
+    },
+    "ride.display.face.mechanical_counter.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mechanical counter" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Contador mecánico" } }
+      }
+    },
+    "ride.display.face.road_sign.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "High-visibility status placard and concise headroom plate." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cartel de estado de alta visibilidad y margen directo." } }
+      }
+    },
+    "ride.display.face.road_sign.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Road sign" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Señal vial" } }
+      }
+    },
+    "ride.display.face.trail_map.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Swept arc gauge and headroom trace designed for outdoor glare." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Indicador de arco y traza de margen para exterior." } }
+      }
+    },
+    "ride.display.face.trail_map.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Trail map" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mapa de ruta" } }
+      }
+    },
+    "ride.display.palette.graphite_signal.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Charcoal instrument face with high-contrast amber cues." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Fondo grafito con avisos en ámbar de alto contraste." } }
+      }
+    },
+    "ride.display.palette.graphite_signal.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Graphite signal" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Señal grafito" } }
+      }
+    },
+    "ride.display.palette.system_adaptive.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Follows iOS light and dark appearance with crisp instrument ink." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Sigue el aspecto claro y oscuro de iOS." } }
+      }
+    },
+    "ride.display.palette.system_adaptive.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "System adaptive" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Adaptativo del sistema" } }
+      }
+    },
+    "ride.display.palette.trail_pine.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Warm trail charcoal and muted sage surfaces." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Carbón cálido y tonos salvia suaves." } }
+      }
+    },
+    "ride.display.palette.trail_pine.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Trail pine" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Pino de sendero" } }
+      }
+    },
+    "ride.display.reset_default" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reset to vehicle defaults" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Restablecer valores del vehículo" } }
+      }
+    },
+    "ride.display.section.face" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cockpit face" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Diseño de cabina" } }
+      }
+    },
+    "ride.display.section.instruments" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Instruments" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Instrumentos" } }
+      }
+    },
+    "ride.display.section.palette" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Palette" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Paleta" } }
+      }
+    },
+    "ride.display.section.tile_order" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Visible tile order" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Orden de celdas visibles" } }
+      }
+    },
+    "ride.display.section.tiles" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Telemetry tiles" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Celdas de telemetría" } }
+      }
+    },
+    "ride.display.session_strip" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show session strip" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar fila de sesión" } }
+      }
+    },
+    "ride.display.tile.move_down" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Move %@ down" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mover %@ abajo" } }
+      }
+    },
+    "ride.display.tile.move_up" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Move %@ up" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mover %@ arriba" } }
+      }
+    },
+    "ride.display.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ride display" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Pantalla de viaje" } }
+      }
     }
   },
   "version" : "1.0"

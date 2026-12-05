@@ -240,19 +240,44 @@ struct EucRideRouteView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let now = model.currentMonotonicTime
+            let currentState = rideState(at: now)
+            let projection = resolvedProjection(for: currentState, at: now)
             EucRideScreenView(
-                rideState: rideState(at: model.currentMonotonicTime),
+                rideState: currentState,
                 rideTitle: model.device.selectedRideTitle,
-                now: model.currentMonotonicTime,
+                now: now,
                 captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
                 connectionStatusText: model.device.connectionStatusText,
-                phoneLocationReadback: phoneLocationReadback(at: model.currentMonotonicTime),
-                disconnect: disconnect
+                phoneLocationReadback: phoneLocationReadback(at: now),
+                disconnect: disconnect,
+                bmsSnapshot: model.bmsSnapshot,
+                displayPreferences: model.rideDisplayPreferences,
+                headroomProjection: projection,
+                sessionPeaks: model.cockpitSessionPeaks,
+                rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
+                displayPreferencesError: model.rideDisplayPreferencesError,
+                onSaveDisplayPreferences: model.saveRideDisplayPreferences
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("dashboard.screen.eucRide")
             .rideUITestEnvironmentReadback()
         }
+    }
+
+    private func resolvedProjection(
+        for state: EucRideScreenState?,
+        at now: MonotonicMilliseconds
+    ) -> MobileHeadroomTraceProjectionDto {
+        let trackerProjection = model.cockpitHeadroomProjection(at: now)
+        if !trackerProjection.points.isEmpty || trackerProjection.isStale {
+            return trackerProjection
+        }
+        return RideCockpitTelemetryFormatter.singleSampleProjection(
+            headroomPermille: state?.pwmHeadroomPermille,
+            isStale: false,
+            alarmThresholdPermille: model.rideDisplayPreferences.alarmHeadroomPermille
+        )
     }
 }
 
@@ -524,15 +549,26 @@ struct VescRideRouteView: View {
                             .id(token.generation)
                     }
                 case .resolved?, nil:
+                    let now = model.currentMonotonicTime
+                    let snapshot = rideSnapshot(at: now)
                     VescRideScreenView(
-                        liveSnapshot: rideSnapshot(at: model.currentMonotonicTime),
+                        liveSnapshot: snapshot,
                         phase: model.device.phase,
-                        now: model.currentMonotonicTime,
+                        now: now,
                         captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
                         connectionStatusText: model.device.connectionStatusText,
                         disconnect: disconnect,
                         makeDrivetrainEditor: model.makeVescDrivetrainEditor,
-                        phoneDrive: model.phoneDrive
+                        phoneDrive: model.phoneDrive,
+                        telemetry: model.displayState.telemetry,
+                        bmsSnapshot: model.bmsSnapshot,
+                        phoneLocationReadback: model.device.phoneLocationReadback,
+                        displayPreferences: model.rideDisplayPreferences,
+                        headroomProjection: resolvedVescProjection(for: snapshot, at: now),
+                        sessionPeaks: model.cockpitSessionPeaks,
+                        rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
+                        displayPreferencesError: model.rideDisplayPreferencesError,
+                        onSaveDisplayPreferences: model.saveRideDisplayPreferences
                     )
                 }
             }
@@ -540,6 +576,22 @@ struct VescRideRouteView: View {
             .accessibilityIdentifier("dashboard.screen.vescRide")
             .rideUITestEnvironmentReadback()
         }
+    }
+
+    private func resolvedVescProjection(
+        for snapshot: VescRideSnapshot?,
+        at now: MonotonicMilliseconds
+    ) -> MobileHeadroomTraceProjectionDto {
+        let trackerProjection = model.cockpitHeadroomProjection(at: now)
+        if !trackerProjection.points.isEmpty || trackerProjection.isStale {
+            return trackerProjection
+        }
+        let permille = snapshot?.dutyHeadroom.map { Int($0.value) * 10 }
+        return RideCockpitTelemetryFormatter.singleSampleProjection(
+            headroomPermille: permille,
+            isStale: false,
+            alarmThresholdPermille: model.rideDisplayPreferences.alarmHeadroomPermille
+        )
     }
 }
 

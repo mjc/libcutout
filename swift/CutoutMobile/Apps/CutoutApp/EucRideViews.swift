@@ -1,5 +1,6 @@
 import Accessibility
 import CutoutMobile
+import CutoutMobileFFI
 import SwiftUI
 
 struct EucRideScreenView: View {
@@ -11,6 +12,22 @@ struct EucRideScreenView: View {
     let connectionStatusText: String
     let phoneLocationReadback: PhoneLocationReadback
     var disconnect: (() -> Void)? = nil
+    var bmsSnapshot: BmsSnapshot? = nil
+    var displayPreferences: MobileRideDisplayPreferencesDto? = nil
+    var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
+    var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
+        maxSpeedMmPerS: nil,
+        minHeadroomPermille: nil,
+        peakPwmPermille: nil,
+        startBatteryPercent: nil,
+        latestBatteryPercent: nil,
+        batteryUsedPercent: nil,
+        maxPowerMilliwatts: nil,
+        maxTemperatureMillicelsius: nil
+    )
+    var rideDistanceMillimetres: UInt64? = nil
+    var displayPreferencesError: String? = nil
+    var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
 
     private var speedReadout: RideHeroReadout {
         .euc(state: rideState, now: now)
@@ -69,6 +86,21 @@ struct EucRideScreenView: View {
         eucGpsSpeedTile(from: phoneLocationReadback, at: now)
     }
 
+    private var isTelemetryStale: Bool {
+        guard let rideState, rideState.phase == .live else { return false }
+        return rideState.updateAge(
+            at: now,
+            staleAfter: RideTelemetryFreshnessPolicy.staleAfter
+        ).freshness == .stale
+    }
+
+    private var warningTitle: String? {
+        guard let rideState, rideState.phase == .live,
+            rideState.warningState.severity == .reduceAcceleration
+        else { return nil }
+        return rideState.warningState.title
+    }
+
     var body: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
@@ -81,7 +113,19 @@ struct EucRideScreenView: View {
                     headroomNumber: safetyBars.first == nil
                         ? nil : rideState?.pwmHeadroomPermille.map(RideUnits.permillePercentText),
                     batteryProgress: rideState?.controllerOnlyEstimatePercent.map { Double($0.value) / 100 },
-                    tiles: dashboardTiles, gpsSpeed: gpsSpeedTile, disconnect: disconnect
+                    tiles: dashboardTiles, gpsSpeed: gpsSpeedTile, disconnect: disconnect,
+                    telemetry: rideState?.telemetry,
+                    bmsSnapshot: bmsSnapshot,
+                    phoneLocationReadback: phoneLocationReadback,
+                    now: now,
+                    displayPreferences: displayPreferences,
+                    headroomProjection: headroomProjection,
+                    sessionPeaks: sessionPeaks,
+                    rideDistanceMillimetres: rideDistanceMillimetres,
+                    isStale: isTelemetryStale,
+                    warningTitle: warningTitle,
+                    displayPreferencesError: displayPreferencesError,
+                    onSaveDisplayPreferences: onSaveDisplayPreferences
                 )
             }
         }

@@ -18,6 +18,7 @@ struct AppSetupView: View {
     private enum Destination: Hashable {
         case music
         case captures
+        case rideDisplay
     }
 
     init(
@@ -72,6 +73,10 @@ struct AppSetupView: View {
                     }
                 }
                 Section {
+                    NavigationLink(value: Destination.rideDisplay) {
+                        Label(pevLocalizedText("ride.display.title"), systemImage: "gauge.with.dots.needle.33percent")
+                    }
+                    .accessibilityIdentifier("setup.ride-display")
                     NavigationLink(value: Destination.music) {
                         Label(pevLocalizedText("music.settings.title"), systemImage: "music.note")
                     }
@@ -169,6 +174,14 @@ struct AppSetupView: View {
             .toolbar { doneToolbar }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
+                case .rideDisplay:
+                    RideDisplaySettingsView(
+                        vehicleKind: model.currentCockpitVehicleKind,
+                        preferences: model.rideDisplayPreferences,
+                        saveError: model.rideDisplayPreferencesError,
+                        onUpdate: model.saveRideDisplayPreferences
+                    )
+                    .toolbar { doneToolbar }
                 case .captures:
                     BluetoothCapturesView(model: model)
                         .toolbar { doneToolbar }

@@ -62,6 +62,15 @@ final class CutoutAppModel {
     private var rideMapCheckpointGeneration: UInt64 = 0
     private(set) var cameraMediaReferences: [CameraMediaReference] = []
 
+    let rideCockpitTracker = MobileRideCockpitTracker()
+    private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
+    private(set) var rideDisplayPreferencesError: String?
+    @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var rideDisplayPreferencesSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var rideDisplayPreferencesGeneration: UInt64 = 0
+    @ObservationIgnored private var activeCockpitDeviceIdentity: String?
+    @ObservationIgnored private var activeCockpitVehicleKind: MobileVehicleKindDto = .unknown
+
     var selectedRideTitle: String? { device.selectedRideTitle }
 
     /// The private-send review survives leaving the sheet. A finished send starts a new one.
@@ -305,6 +314,147 @@ final class CutoutAppModel {
     func selectVehicleKind(_ kind: VehicleKind, token: ConnectionAttemptToken) async throws {
         _ = try await core.selectVehicleKind(kind, token: token)
         device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
+        refreshRideDisplayPreferencesForActiveDevice()
+    }
+
+    var currentCockpitVehicleKind: MobileVehicleKindDto {
+        Self.cockpitVehicleKind(
+            sessionSnapshot: device.deviceSessionSnapshot,
+            connectionRoute: device.selectedConnectionRoute
+        )
+    }
+
+    var currentCockpitDeviceIdentity: String? {
+        device.rideMapVehicleIdentity ?? device.selectedRideIdentifier
+    }
+
+    var cockpitSessionPeaks: MobileRideSessionPeaksDto {
+        rideCockpitTracker.sessionPeaks()
+    }
+
+    var cockpitRideDistanceMillimetres: UInt64? {
+        liveRide.snapshot?.liveActivityStatistics?.distanceMillimetres
+    }
+
+    func cockpitHeadroomProjection(
+        at now: MonotonicMilliseconds,
+        staleAfter: MonotonicMilliseconds = RideTelemetryFreshnessPolicy.staleAfter
+    ) -> MobileHeadroomTraceProjectionDto {
+        rideCockpitTracker.projectHeadroomTrace(
+            nowMs: now.rawValue,
+            staleAfterMs: staleAfter.rawValue,
+            alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille
+        )
+    }
+
+    func saveRideDisplayPreferences(_ preferences: MobileRideDisplayPreferencesDto) {
+        let previous = rideDisplayPreferences
+        let normalized = mobileNormalizeRideDisplayPreferences(preferences: preferences)
+        rideDisplayPreferences = normalized
+        rideDisplayPreferencesError = nil
+        rideDisplayPreferencesLoadTask?.cancel()
+        rideDisplayPreferencesLoadTask = nil
+        rideDisplayPreferencesGeneration &+= 1
+        let generation = rideDisplayPreferencesGeneration
+        guard let identity = currentCockpitDeviceIdentity, !identity.isEmpty else { return }
+
+        let priorSave = rideDisplayPreferencesSaveTask
+        rideDisplayPreferencesSaveTask = Task { @MainActor [weak self] in
+            // Serialize persistence writes so rapid customization taps commit in order.
+            _ = await priorSave?.value
+            guard let self, !Task.isCancelled, self.rideDisplayPreferencesGeneration == generation else {
+                return
+            }
+            do {
+                let saved = try await Task.detached(priority: .userInitiated) {
+                    let database = try await RustPersistenceStore.open()
+                    return try database.saveRideDisplayPreferences(
+                        deviceIdentity: identity,
+                        preferences: normalized
+                    )
+                }.value
+                guard !Task.isCancelled, self.rideDisplayPreferencesGeneration == generation else { return }
+                self.rideDisplayPreferences = saved
+                self.rideDisplayPreferencesError = nil
+            } catch {
+                guard !Task.isCancelled, self.rideDisplayPreferencesGeneration == generation else { return }
+                // Do not leave rejected state displayed as saved.
+                self.rideDisplayPreferences = previous
+                self.rideDisplayPreferencesError = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshRideDisplayPreferencesForActiveDevice(force: Bool = false) {
+        let identity = currentCockpitDeviceIdentity
+        let kind = currentCockpitVehicleKind
+        guard force || identity != activeCockpitDeviceIdentity || kind != activeCockpitVehicleKind else { return }
+
+        activeCockpitDeviceIdentity = identity
+        activeCockpitVehicleKind = kind
+        rideDisplayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind: kind)
+        rideDisplayPreferencesError = nil
+        rideDisplayPreferencesLoadTask?.cancel()
+        rideDisplayPreferencesLoadTask = nil
+        rideDisplayPreferencesSaveTask?.cancel()
+        rideDisplayPreferencesSaveTask = nil
+        rideDisplayPreferencesGeneration &+= 1
+        let generation = rideDisplayPreferencesGeneration
+        guard let identity, !identity.isEmpty else { return }
+
+        rideDisplayPreferencesLoadTask = Task { @MainActor [weak self] in
+            do {
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    let database = try await RustPersistenceStore.open()
+                    return try database.rideDisplayPreferences(
+                        deviceIdentity: identity,
+                        vehicleKind: kind
+                    )
+                }.value
+                guard let self,
+                    !Task.isCancelled,
+                    self.rideDisplayPreferencesGeneration == generation,
+                    self.activeCockpitDeviceIdentity == identity,
+                    self.activeCockpitVehicleKind == kind
+                else { return }
+                self.rideDisplayPreferences = loaded
+                self.rideDisplayPreferencesError = nil
+                self.rideDisplayPreferencesLoadTask = nil
+            } catch {
+                guard let self,
+                    !Task.isCancelled,
+                    self.rideDisplayPreferencesGeneration == generation
+                else { return }
+                self.rideDisplayPreferencesLoadTask = nil
+            }
+        }
+    }
+
+    private func observeCockpitTelemetry(from displayState: RideDisplayState) {
+        guard phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues else {
+            return
+        }
+        let observedAt = (telemetry.at ?? displayState.lastUpdate ?? core.now()).rawValue
+        rideCockpitTracker.observeValues(
+            values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry),
+            observedAtMs: observedAt
+        )
+    }
+
+    private static func cockpitVehicleKind(
+        sessionSnapshot: MobileDeviceSessionSnapshotDto?,
+        connectionRoute: DevicePickerConnectionRoute?
+    ) -> MobileVehicleKindDto {
+        if let kind = sessionSnapshot?.identity?.vehicleKind, kind != .unknown {
+            return kind
+        }
+        switch connectionRoute {
+        case .electricUnicycle?: return .electricUnicycle
+        case .onewheel?: return .onewheel
+        case .eskate?: return .eskate
+        case .scooter?: return .scooter
+        case nil: return .unknown
+        }
     }
 
     func makeVescDrivetrainEditor() -> VescDrivetrainEditor? {
@@ -399,6 +549,8 @@ final class CutoutAppModel {
         rideMapRestoreTask?.cancel()
         musicHistoryRestoreTask?.cancel()
         restorationMarkerLoadTask?.cancel()
+        rideDisplayPreferencesLoadTask?.cancel()
+        rideDisplayPreferencesSaveTask?.cancel()
         websiteScreenshotRideFeed?.cancel()
         stopMusicMonitoring()
     }
@@ -549,7 +701,15 @@ final class CutoutAppModel {
             selectedDeviceStore: selectedDeviceStore, restoredSelection: restoredDeviceSelection)
         phoneDrive = PhoneDriveModel(core: core)
         device.protocolIdentityCandidate = core.protocolIdentityCandidate
-        device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
+        let initialSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
+        device.deviceSessionSnapshot = initialSessionSnapshot
+        let initialVehicleKind = Self.cockpitVehicleKind(
+            sessionSnapshot: initialSessionSnapshot,
+            connectionRoute: device.selectedConnectionRoute
+        )
+        activeCockpitDeviceIdentity = device.rideMapVehicleIdentity ?? device.selectedRideIdentifier
+        activeCockpitVehicleKind = initialVehicleKind
+        rideDisplayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind: initialVehicleKind)
         self.rideHistory = rideHistory
         self.permitsStoredDeviceAutoPairing = permitsStoredDeviceAutoPairing
         self.core = core
@@ -627,6 +787,7 @@ final class CutoutAppModel {
                     guard let self else { return }
                     self.latestPlatformDisplayState = displayState
                     if self.liveRide.isSceneActive { self.device.displayState = displayState }
+                    self.observeCockpitTelemetry(from: displayState)
                     self.syncLiveActivity()
                 },
                 phase: { [weak self] phase in
@@ -680,6 +841,7 @@ final class CutoutAppModel {
                 },
                 deviceSession: { [weak self] snapshot in
                     self?.device.deviceSessionSnapshot = snapshot
+                    self?.refreshRideDisplayPreferencesForActiveDevice()
                     self?.phoneDrive.refresh()
                     self?.syncLiveActivity()
                 },
@@ -699,8 +861,14 @@ final class CutoutAppModel {
         drainPhoneAlarmActions()
         refreshPhoneAlarmAuthorization()
         device.restoreSavedSelection { [weak self] in
-            guard let self, let scanState = device.scanState else { return }
-            handleScanStateChange(scanState)
+            guard let self else { return }
+            self.refreshRideDisplayPreferencesForActiveDevice()
+            if let scanState = device.scanState {
+                handleScanStateChange(scanState)
+            }
+        }
+        if activeCockpitDeviceIdentity != nil {
+            refreshRideDisplayPreferencesForActiveDevice(force: true)
         }
     }
 
@@ -997,6 +1165,8 @@ final class CutoutAppModel {
             permitsStoredDeviceAutoPairing = false
             return false
         case .accepted(let selectedRow):
+            rideCockpitTracker.reset()
+            refreshRideDisplayPreferencesForActiveDevice()
             retireStartupRestoration()
             syncPhoneAlarmPreferences()
             drainPhoneAlarmActions()
@@ -1144,6 +1314,7 @@ final class CutoutAppModel {
             return false
         }
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
+        rideCockpitTracker.reset()
         applyPhoneAlarmActions(core.rideSessionStateHandle.deactivatePhoneAlarmDevice())
         phoneAlarmSettings = nil
         endLiveActivity(reason: .disconnected)
@@ -1219,6 +1390,7 @@ final class CutoutAppModel {
             liveActivityGlyph = LiveActivityRideGlyph(
                 vehicleKind: device.deviceSessionSnapshot?.identity?.vehicleKind ?? .unknown)
         }
+        refreshRideDisplayPreferencesForActiveDevice()
         syncLiveActivity()
     }
 
