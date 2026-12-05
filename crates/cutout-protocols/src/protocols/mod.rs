@@ -11,16 +11,23 @@
 //! - `session.rs` — read-only [`ReadOnlyProtocolCodec`] adapter wrapped in [`GenericReadOnlySession`]
 //!   emitting typed `SessionOutput`s.
 
+pub mod ble_cycling;
 pub mod bms;
+pub mod bosch_ldi;
 pub mod bridges;
+pub mod cowboy;
+pub mod fiido;
 pub mod inmotion_v1;
 pub mod inmotion_v2;
 pub mod kingsong;
 pub mod lenzod;
+pub mod mahle;
 pub mod ninebot_es;
 pub mod ninebot_one;
 pub mod ninebot_z;
 pub mod onewheel_fm;
+pub mod shimano_steps;
+pub mod tenways;
 pub mod tuya_ble;
 pub mod vesc_float;
 pub mod xbot;
