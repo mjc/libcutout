@@ -207,7 +207,9 @@ pub(crate) fn admits_from_notification(
 /// Characteristics a host may enable before a protocol frame arrives.
 ///
 /// FFE0, FFF0, and Nordic UART contribute each notify or indicate characteristic
-/// except the Backfire telemetry UUID. F1F0 contributes that UUID only when it notifies.
+/// except the Backfire telemetry UUID. F1F0 contributes that UUID only when it notifies,
+/// and registered catalog protocols contribute their exact pinned `(service, notify_channel)`
+/// pairs only when that characteristic notifies.
 #[must_use]
 pub fn discovery_subscription_channels(fingerprints: &[GattFingerprint]) -> Vec<GattChannel> {
     let mut channels = passive_observation_channels(fingerprints);
@@ -216,9 +218,17 @@ pub fn discovery_subscription_channels(fingerprints: &[GattFingerprint]) -> Vec<
         let blanket = BluetoothServiceUuid::DISCOVERY_NOTIFICATION_SERVICES
             .iter()
             .any(|known| known.as_bytes() == &service);
-        if blanket
+        let pinned_catalog = fingerprint.roles.supports_notify()
+            && crate::PROTOCOL_DESCRIPTORS.iter().any(|descriptor| {
+                descriptor.service_channels.contains(&fingerprint.service)
+                    && descriptor
+                        .notify_channels
+                        .contains(&fingerprint.characteristic)
+            });
+        if ((blanket
             && fingerprint.characteristic != BACKFIRE_TELEMETRY_CHANNEL
-            && (fingerprint.roles.supports_notify() || fingerprint.roles.supports_indicate())
+            && (fingerprint.roles.supports_notify() || fingerprint.roles.supports_indicate()))
+            || pinned_catalog)
             && !channels.contains(&fingerprint.characteristic)
         {
             channels.push(fingerprint.characteristic);

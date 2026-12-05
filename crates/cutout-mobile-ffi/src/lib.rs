@@ -3597,6 +3597,10 @@ pub struct DeviceDetectionResolutionRecord {
     /// Resolved protocol family, when known.
     pub protocol_family: Option<MobileProtocolFamilyDto>,
 
+    /// Stable lowercase catalog protocol identifier when `protocol_family` is `Catalog`.
+    #[uniffi(default = None)]
+    pub catalog_protocol_id: Option<String>,
+
     /// Rust-owned decision to keep waiting for passive protocol frames.
     pub awaits_passive_evidence: bool,
 
@@ -4408,6 +4412,59 @@ pub fn mobile_discovery_candidate_from_detection_resolution(
         };
     }
 
+    if resolution.protocol_family == Some(MobileProtocolFamilyDto::Catalog)
+        && let Some(descriptor) = resolution
+            .catalog_protocol_id
+            .as_deref()
+            .and_then(cutout_protocols::find_protocol_descriptor)
+    {
+        let (product_category, connection_route) =
+            match (descriptor.endpoint_role, descriptor.inherent_vehicle_kind) {
+                (cutout_protocols::ProtocolEndpointRole::StandaloneBms, _) => ("Smart BMS", None),
+                (cutout_protocols::ProtocolEndpointRole::Bridge, _) => ("Telemetry bridge", None),
+                (cutout_protocols::ProtocolEndpointRole::CyclingSensor, _) => {
+                    ("Cycling sensor", None)
+                }
+                (cutout_protocols::ProtocolEndpointRole::Controller, None) => {
+                    ("Motor controller", None)
+                }
+                (_, Some(cutout_protocols::VehicleKind::ElectricUnicycle)) => (
+                    "Electric unicycle",
+                    Some(DiscoveryConnectionRoute::ElectricUnicycle),
+                ),
+                (_, Some(cutout_protocols::VehicleKind::Onewheel)) => {
+                    ("Onewheel", Some(DiscoveryConnectionRoute::Onewheel))
+                }
+                (_, Some(cutout_protocols::VehicleKind::Eskate)) => (
+                    "Electric skateboard",
+                    Some(DiscoveryConnectionRoute::Eskate),
+                ),
+                (_, Some(cutout_protocols::VehicleKind::Scooter)) => {
+                    ("Electric scooter", Some(DiscoveryConnectionRoute::Scooter))
+                }
+                (_, Some(cutout_protocols::VehicleKind::Ebike)) => ("Electric bike", None),
+                (_, Some(cutout_protocols::VehicleKind::Emoto)) => ("Electric motorcycle", None),
+                (_, Some(cutout_protocols::VehicleKind::Unknown) | None) => {
+                    ("Electric vehicle", None)
+                }
+            };
+        return DiscoveryCandidate {
+            platform_identifier,
+            display_name,
+            product_category: product_category.to_owned(),
+            evidence: format!("{} telemetry", descriptor.display_name),
+            detail: format!("Read-only {} protocol confirmed.", descriptor.display_name),
+            is_picker_candidate: true,
+            support: DiscoveryCandidateSupport::Supported,
+            recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
+            section: DiscoveryCandidateSupport::Supported.picker_section(),
+            connection_route,
+            electric_unicycle_model: None,
+            protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+            disabled_reason: None,
+        };
+    }
+
     if (match resolution.protocol_family.as_ref() {
         Some(MobileProtocolFamilyDto::BegodeGotway) => true,
         _ => false,
@@ -4515,13 +4572,27 @@ pub fn mobile_discovery_candidate_from_closest_detection_resolution(
         MobileProtocolFamilyDto::BegodeGotway => {
             ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway)
         }
-        MobileProtocolFamilyDto::Vesc | MobileProtocolFamilyDto::Backfire => return detected,
+        MobileProtocolFamilyDto::Vesc
+        | MobileProtocolFamilyDto::Backfire
+        | MobileProtocolFamilyDto::Catalog => return detected,
     };
-    let protocol_model = resolution
-        .veteran_protocol_model_id
-        .map_or(ProtocolModelIdentityEvidence::Missing, |model_id| {
-            ProtocolModelIdentityEvidence::model_id(ProtocolFamily::from(family), model_id)
-        });
+    let protocol_model = resolution.veteran_protocol_model_id.map_or(
+        ProtocolModelIdentityEvidence::Missing,
+        |model_id| {
+            let core_family = match family {
+                MobileProtocolFamilyDto::VeteranLeaperkimNosfet => {
+                    ProtocolFamily::VeteranLeaperkimNosfet
+                }
+                MobileProtocolFamilyDto::BegodeGotway => ProtocolFamily::BegodeGotway,
+                MobileProtocolFamilyDto::Vesc
+                | MobileProtocolFamilyDto::Backfire
+                | MobileProtocolFamilyDto::Catalog => {
+                    return ProtocolModelIdentityEvidence::Missing;
+                }
+            };
+            ProtocolModelIdentityEvidence::model_id(core_family, model_id)
+        },
+    );
     let closest = closest_known_model(&StagedIdentityInput {
         advertised_name: None,
         gatt: &[] as &[GattFingerprint],
@@ -4573,7 +4644,15 @@ fn discovery_euc_model(
 }
 
 fn family_label(family: MobileProtocolFamilyDto) -> &'static str {
-    ProtocolFamily::from(family).display_name()
+    match family {
+        MobileProtocolFamilyDto::VeteranLeaperkimNosfet => {
+            ProtocolFamily::VeteranLeaperkimNosfet.display_name()
+        }
+        MobileProtocolFamilyDto::BegodeGotway => ProtocolFamily::BegodeGotway.display_name(),
+        MobileProtocolFamilyDto::Vesc => ProtocolFamily::Vesc.display_name(),
+        MobileProtocolFamilyDto::Backfire => ProtocolFamily::Backfire.display_name(),
+        MobileProtocolFamilyDto::Catalog => "Catalog PEV",
+    }
 }
 
 /// Build a mobile discovery candidate from caller-owned Begode detection output.
@@ -14509,6 +14588,9 @@ pub enum MobileProtocolFamilyDto {
 
     /// Backfire telemetry family.
     Backfire,
+
+    /// Read-only protocol family registered in the static PEV protocol catalog.
+    Catalog,
 }
 
 /// Mobile value source.
@@ -14680,6 +14762,10 @@ pub struct MobileResolvedIdentityDto {
     /// Resolved protocol family, when known.
     pub protocol_family: Option<MobileProtocolFamilyDto>,
 
+    /// Stable lowercase catalog protocol identifier when `protocol_family` is `Catalog`.
+    #[uniffi(default = None)]
+    pub catalog_protocol_id: Option<String>,
+
     /// Resolved model name, when known.
     pub model: Option<MobileVerifiedStringDto>,
 
@@ -14691,6 +14777,10 @@ impl From<&DeviceDetectionResolution> for DeviceDetectionResolutionRecord {
     fn from(resolution: &DeviceDetectionResolution) -> Self {
         Self {
             protocol_family: mobile_protocol_family_from_detection(resolution.protocol),
+            catalog_protocol_id: match resolution.protocol {
+                ProtocolFamilyState::Catalog(id) => Some(id.as_str().to_owned()),
+                _ => None,
+            },
             awaits_passive_evidence: resolution.awaits_passive_evidence(),
             protocol_conflict: resolution.protocol == ProtocolFamilyState::Conflict,
             veteran_protocol_model_id: match resolution.staged.protocol_model {
@@ -14746,6 +14836,7 @@ const fn mobile_protocol_family_from_detection(
         ProtocolFamilyState::BegodeGotway => Some(MobileProtocolFamilyDto::BegodeGotway),
         ProtocolFamilyState::Vesc => Some(MobileProtocolFamilyDto::Vesc),
         ProtocolFamilyState::Backfire => Some(MobileProtocolFamilyDto::Backfire),
+        ProtocolFamilyState::Catalog(_) => Some(MobileProtocolFamilyDto::Catalog),
     }
 }
 
@@ -15706,17 +15797,6 @@ impl MobilePevcapCaptureBuilder {
     }
 }
 
-impl From<MobileProtocolFamilyDto> for ProtocolFamily {
-    fn from(family: MobileProtocolFamilyDto) -> Self {
-        match family {
-            MobileProtocolFamilyDto::VeteranLeaperkimNosfet => Self::VeteranLeaperkimNosfet,
-            MobileProtocolFamilyDto::BegodeGotway => Self::BegodeGotway,
-            MobileProtocolFamilyDto::Vesc => Self::Vesc,
-            MobileProtocolFamilyDto::Backfire => Self::Backfire,
-        }
-    }
-}
-
 impl From<ProtocolFamilyDto> for MobileProtocolFamilyDto {
     fn from(family: ProtocolFamilyDto) -> Self {
         match family {
@@ -15724,6 +15804,7 @@ impl From<ProtocolFamilyDto> for MobileProtocolFamilyDto {
             ProtocolFamilyDto::BegodeGotway => Self::BegodeGotway,
             ProtocolFamilyDto::Vesc => Self::Vesc,
             ProtocolFamilyDto::Backfire => Self::Backfire,
+            ProtocolFamilyDto::Catalog(_) => Self::Catalog,
         }
     }
 }
@@ -16016,8 +16097,22 @@ impl From<MobileVerifiedStringDto> for VerifiedValue<String> {
 
 impl From<MobileResolvedIdentityDto> for PevcapResolvedIdentity {
     fn from(identity: MobileResolvedIdentityDto) -> Self {
+        let protocol_family = match identity.protocol_family {
+            Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet) => {
+                Some(ProtocolFamily::VeteranLeaperkimNosfet)
+            }
+            Some(MobileProtocolFamilyDto::BegodeGotway) => Some(ProtocolFamily::BegodeGotway),
+            Some(MobileProtocolFamilyDto::Vesc) => Some(ProtocolFamily::Vesc),
+            Some(MobileProtocolFamilyDto::Backfire) => Some(ProtocolFamily::Backfire),
+            Some(MobileProtocolFamilyDto::Catalog) => identity
+                .catalog_protocol_id
+                .as_deref()
+                .and_then(cutout_core::ProtocolId::from_known_slug)
+                .map(ProtocolFamily::Catalog),
+            None => None,
+        };
         Self {
-            protocol_family: identity.protocol_family.map(Into::into),
+            protocol_family,
             model: identity.model.map(Into::into),
             firmware: identity.firmware.map(Into::into),
         }
@@ -20355,6 +20450,7 @@ mod tests {
             "Veteran stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20392,6 +20488,7 @@ mod tests {
             "Begode stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::BegodeGotway),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20435,6 +20532,7 @@ mod tests {
                 "Detected device".to_owned(),
                 DeviceDetectionResolutionRecord {
                     protocol_family: Some(family),
+                    catalog_protocol_id: None,
                     awaits_passive_evidence: false,
                     protocol_conflict: false,
                     veteran_protocol_model_id: None,
@@ -20464,6 +20562,7 @@ mod tests {
             "VESC stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::Vesc),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20496,6 +20595,7 @@ mod tests {
             "Backfire stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::Backfire),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20525,6 +20625,73 @@ mod tests {
         );
         assert_eq!(candidate.electric_unicycle_model, None);
         assert_eq!(candidate.disabled_reason, None);
+    }
+
+    #[test]
+    fn mobile_device_detection_resolution_routes_catalog_protocols() {
+        let kingsong = mobile_discovery_candidate_from_detection_resolution(
+            "ios-local-kingsong".to_owned(),
+            "KS-18XL".to_owned(),
+            DeviceDetectionResolutionRecord {
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                catalog_protocol_id: Some("kingsong".to_owned()),
+                awaits_passive_evidence: false,
+                protocol_conflict: false,
+                veteran_protocol_model_id: None,
+                advertised_name: None,
+                model_banner: None,
+                firmware_banner: None,
+                imu_banner: None,
+                missing_probe_response: None,
+                malformed_probe_response: None,
+            },
+        );
+        assert_eq!(kingsong.product_category, "Electric unicycle");
+        assert_eq!(kingsong.support, DiscoveryCandidateSupport::Supported);
+        assert_eq!(
+            kingsong.connection_route,
+            Some(DiscoveryConnectionRoute::ElectricUnicycle)
+        );
+        assert_eq!(
+            kingsong.protocol_family,
+            Some(MobileProtocolFamilyDto::Catalog)
+        );
+
+        let jbd = mobile_discovery_candidate_from_detection_resolution(
+            "ios-local-jbd".to_owned(),
+            "JBD-SP24S".to_owned(),
+            DeviceDetectionResolutionRecord {
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                catalog_protocol_id: Some("jbd-bms".to_owned()),
+                awaits_passive_evidence: false,
+                protocol_conflict: false,
+                veteran_protocol_model_id: None,
+                advertised_name: None,
+                model_banner: None,
+                firmware_banner: None,
+                imu_banner: None,
+                missing_probe_response: None,
+                malformed_probe_response: None,
+            },
+        );
+        assert_eq!(jbd.product_category, "Smart BMS");
+        assert_eq!(jbd.support, DiscoveryCandidateSupport::Supported);
+        assert_eq!(jbd.connection_route, None);
+        assert_eq!(jbd.protocol_family, Some(MobileProtocolFamilyDto::Catalog));
+
+        let resolved: PevcapResolvedIdentity = MobileResolvedIdentityDto {
+            protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+            catalog_protocol_id: Some("kingsong".to_owned()),
+            model: None,
+            firmware: None,
+        }
+        .into();
+        assert_eq!(
+            resolved.protocol_family,
+            Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::new(
+                "kingsong"
+            )))
+        );
     }
 
     #[test]
@@ -22672,6 +22839,7 @@ mod tests {
             builder.update_resolved_identity(
                 MobileResolvedIdentityDto {
                     protocol_family: Some(MobileProtocolFamilyDto::Vesc),
+                    catalog_protocol_id: None,
                     model: Some(MobileVerifiedStringDto {
                         value: "VESC Refloat".into(),
                         verification: MobileVerificationStatusDto::Inferred,

@@ -97,14 +97,14 @@ fn build_session<C: ReadOnlyProtocolCodec + Default + 'static>() -> Box<dyn Prot
     Box::new(GenericReadOnlySession::<C>::default())
 }
 
-fn build_backend<C: ReadOnlyProtocolCodec + Default + 'static>()
+fn build_backend<C: ReadOnlyProtocolCodec + Clone + Default + 'static>()
 -> (Box<dyn CatalogSessionBackend>, Capabilities) {
     let codec = C::default();
     let capabilities = codec.capabilities();
     (Box::new(GenericReadOnlySession::new(codec)), capabilities)
 }
 
-const fn descriptor<C: ReadOnlyProtocolCodec + Default + 'static>(
+const fn descriptor<C: ReadOnlyProtocolCodec + Clone + Default + 'static>(
     id: &'static str,
     display_name: &'static str,
     endpoint_role: ProtocolEndpointRole,
@@ -599,5 +599,21 @@ mod tests {
         );
         assert!(CatalogProtocolSession::by_id("kingsong").is_some());
         assert!(CatalogProtocolSession::by_id("does-not-exist").is_none());
+    }
+
+    #[test]
+    fn core_protocol_id_table_matches_catalog_descriptors_one_to_one() {
+        let core_ids: Vec<ProtocolId> = ProtocolId::known_slugs().collect();
+        assert_eq!(core_ids.len(), PROTOCOL_DESCRIPTORS.len());
+        for desc in PROTOCOL_DESCRIPTORS {
+            let parsed = ProtocolId::from_known_slug(desc.id.as_str())
+                .expect("every descriptor id is known to cutout-core");
+            assert_eq!(parsed, desc.id);
+            assert_eq!(parsed.display_name(), desc.display_name);
+            assert_eq!(
+                cutout_core::ProtocolFamily::parse_slug(desc.id.as_str()),
+                Some(cutout_core::ProtocolFamily::Catalog(desc.id))
+            );
+        }
     }
 }

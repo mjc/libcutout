@@ -138,7 +138,7 @@ impl ProtocolProbe {
             ProtocolFamily::BegodeGotway => FalconProbe::from_command_kind(command)
                 .map(Self::Falcon)
                 .ok_or(RequestFixtureError::UnsupportedCommand { family, command }),
-            ProtocolFamily::Vesc | ProtocolFamily::Backfire => {
+            ProtocolFamily::Vesc | ProtocolFamily::Backfire | ProtocolFamily::Catalog(_) => {
                 Err(RequestFixtureError::UnsupportedCommand { family, command })
             }
         }

@@ -30,6 +30,7 @@ pub fn capture_resolved_identity(
     };
     Some(MobileResolvedIdentityDto {
         protocol_family: Some(protocol_family),
+        catalog_protocol_id: None,
         model: Some(MobileVerifiedStringDto {
             value: model.into(),
             verification: MobileVerificationStatusDto::HardwareVerified,
@@ -705,6 +706,7 @@ mod tests {
         let before = builder.metadata();
         let identity = MobileResolvedIdentityDto {
             protocol_family: Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet),
+            catalog_protocol_id: None,
             model: None,
             firmware: None,
         };
@@ -732,6 +734,7 @@ mod tests {
         );
         let identity = MobileResolvedIdentityDto {
             protocol_family: Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet),
+            catalog_protocol_id: None,
             model: None,
             firmware: None,
         };

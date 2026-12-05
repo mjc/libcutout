@@ -16,7 +16,7 @@ func protocolIdentityFallbackDisplayName(
         pevLocalizedText("protocol_identity.fallback.vesc")
     case .backfire:
         pevLocalizedText("protocol_identity.fallback.backfire")
-    case nil:
+    case .catalog, nil:
         pevLocalizedText("protocol_identity.fallback.unknown")
     }
 }
@@ -3941,7 +3941,7 @@ extension CutoutSessionCore {
             return BluetoothUuid.vescNordicUartService.coreBluetoothUuid
         case .veteranLeaperkimNosfet, .begodeGotway:
             return BluetoothUuid.bluetooth16(0xffe0).coreBluetoothUuid
-        case .backfire:
+        case .backfire, .catalog:
             return nil
         case nil:
             switch route {

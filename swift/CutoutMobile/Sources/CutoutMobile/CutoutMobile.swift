@@ -78,6 +78,7 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
     case begodeGotway
     case vesc
     case backfire
+    case catalog
 
     init(_ dto: MobileProtocolFamilyDto) {
         switch dto {
@@ -89,6 +90,8 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
             self = .vesc
         case .backfire:
             self = .backfire
+        case .catalog:
+            self = .catalog
         }
     }
 
@@ -102,6 +105,8 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
             .vesc
         case .backfire:
             .backfire
+        case .catalog:
+            .catalog
         }
     }
 
@@ -109,7 +114,7 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
         switch self {
         case .veteranLeaperkimNosfet: .aero
         case .begodeGotway: .falcon
-        case .vesc, .backfire: nil
+        case .vesc, .backfire, .catalog: nil
         }
     }
 
@@ -119,6 +124,7 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
         case .begodeGotway: "begode_gotway"
         case .vesc: "vesc"
         case .backfire: "backfire"
+        case .catalog: "catalog"
         }
     }
 }
@@ -153,6 +159,7 @@ public enum DeviceDetectionPendingProbe: Equatable, Hashable, Sendable {
 
 public struct DeviceDetectionResolution: Equatable, Hashable, Sendable {
     public let protocolFamily: DeviceDetectionProtocolFamily?
+    public let catalogProtocolID: String?
     public let awaitsPassiveEvidence: Bool
     public let protocolConflict: Bool
     public let veteranProtocolModelID: UInt16?
@@ -165,6 +172,7 @@ public struct DeviceDetectionResolution: Equatable, Hashable, Sendable {
 
     init(_ record: DeviceDetectionResolutionRecord) {
         self.protocolFamily = record.protocolFamily.map(DeviceDetectionProtocolFamily.init)
+        self.catalogProtocolID = record.catalogProtocolId
         self.awaitsPassiveEvidence = record.awaitsPassiveEvidence
         self.protocolConflict = record.protocolConflict
         self.veteranProtocolModelID = record.veteranProtocolModelId
@@ -192,6 +200,7 @@ extension DeviceDetectionResolution {
     ) -> DiscoveryCandidate {
         let resolution = DeviceDetectionResolutionRecord(
             protocolFamily: protocolFamily.map(\.dto),
+            catalogProtocolId: catalogProtocolID,
             awaitsPassiveEvidence: awaitsPassiveEvidence,
             protocolConflict: protocolConflict,
             veteranProtocolModelId: veteranProtocolModelID,

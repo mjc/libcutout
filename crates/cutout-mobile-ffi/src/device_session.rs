@@ -437,6 +437,9 @@ pub fn user_selectable_vehicle_kinds() -> Vec<MobileVehicleKindDto> {
 pub struct MobileDeviceIdentityDto {
     /// Wire protocol established by the detector.
     pub protocol: MobileProtocolFamilyDto,
+    /// Stable lowercase catalog protocol identifier when `protocol` is `Catalog`.
+    #[uniffi(default = None)]
+    pub catalog_protocol_id: Option<String>,
     /// Native presentation template.
     pub vehicle_kind: MobileVehicleKindDto,
     /// Evidence behind the physical type.
@@ -491,6 +494,10 @@ impl From<DeviceConnectionSnapshot> for MobileDeviceSessionSnapshotDto {
             connection: (&value.connection).into(),
             identity: value.identity.map(|identity| MobileDeviceIdentityDto {
                 protocol: cutout_core::ProtocolFamilyDto::from(identity.protocol).into(),
+                catalog_protocol_id: identity
+                    .protocol
+                    .catalog_id()
+                    .map(|id| id.as_str().to_owned()),
                 vehicle_kind: identity.vehicle_kind().into(),
                 classification_provenance: identity.classification.provenance().into(),
                 classification_requirement: identity.classification_requirement.into(),

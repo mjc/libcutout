@@ -48,58 +48,17 @@ use arrayvec::ArrayString;
 use core::fmt;
 use cutout_core::{
     BatteryCurrent, BatteryReadback, Capabilities, CommandKind, ControlRefusal,
-    ControlRefusalReason, DeviceEvent, FaultHistoryReadback, GattChannel, HostSession, Measured,
-    MonotonicTimestamp, ParserDiagnosticsDto, ProtocolSession, ReadOnlyResponse, SafetyClass,
-    SessionInput, SessionInputDto, SessionOutput, SettingsReadback, TelemetrySnapshotDto,
-    TransportAction, ValueQuality, ValueSource, VehicleKind, VerificationStatus,
+    ControlRefusalReason, DeviceEvent, FaultHistoryReadback, GattChannel, GattFingerprint,
+    HostSession, LinkInfo, Measured, MonotonicTimestamp, ParserDiagnosticsDto, ProtocolSession,
+    ReadOnlyResponse, SafetyClass, SessionInput, SessionInputDto, SessionOutput, SettingsReadback,
+    TelemetrySnapshotDto, TransportAction, ValueQuality, ValueSource, VehicleKind,
+    VerificationStatus,
 };
 use thiserror::Error;
 
+pub use cutout_core::ProtocolId;
+
 use crate::{ConcreteSessionStepResultDto, DeviceSessionStep, NotificationBufferState};
-
-/// Typed stable lowercase machine identifier for a registered protocol family.
-///
-/// Mirrors `ParserKey`, `SessionKey`, and `ModelKey` in `cutout-core`.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ProtocolId(&'static str);
-
-impl ProtocolId {
-    /// Creates a typed protocol identifier from a static lowercase kebab-case slug.
-    #[must_use]
-    pub const fn new(value: &'static str) -> Self {
-        Self(value)
-    }
-
-    /// Returns the underlying identifier string slice.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        self.0
-    }
-}
-
-impl AsRef<str> for ProtocolId {
-    fn as_ref(&self) -> &str {
-        self.0
-    }
-}
-
-impl fmt::Display for ProtocolId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-impl PartialEq<str> for ProtocolId {
-    fn eq(&self, other: &str) -> bool {
-        self.0 == other
-    }
-}
-
-impl PartialEq<&str> for ProtocolId {
-    fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
-    }
-}
 
 /// Typed failure emitted when validating or decoding a protocol wire frame.
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
@@ -347,16 +306,108 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
 /// any [`ReadOnlyProtocolCodec`] inside [`HostSession`] without central enum fan-out.
 pub(crate) trait CatalogSessionBackend: ProtocolSession + fmt::Debug + Send {
     fn notification_buffer_state(&self) -> NotificationBufferState;
+    fn clone_box(&self) -> Box<dyn CatalogSessionBackend>;
 }
 
-impl<C: ReadOnlyProtocolCodec> CatalogSessionBackend for GenericReadOnlySession<C> {
+impl<C: ReadOnlyProtocolCodec + Clone + 'static> CatalogSessionBackend
+    for GenericReadOnlySession<C>
+{
     fn notification_buffer_state(&self) -> NotificationBufferState {
         self.codec.notification_buffer_state()
+    }
+
+    fn clone_box(&self) -> Box<dyn CatalogSessionBackend> {
+        Box::new(self.clone())
     }
 }
 
 #[derive(Debug)]
 struct BoxedCatalogReactor(Box<dyn CatalogSessionBackend>);
+
+impl Clone for BoxedCatalogReactor {
+    fn clone(&self) -> Self {
+        Self(self.0.clone_box())
+    }
+}
+
+/// Stateful per-(protocol, service, channel) wire probe used by `DeviceDetectionSession`.
+#[derive(Clone, Debug)]
+pub(crate) struct CatalogDetectorProbe {
+    descriptor: &'static ProtocolDescriptor,
+    service: GattChannel,
+    channel: GattChannel,
+    reactor: BoxedCatalogReactor,
+    tick_ms: u64,
+}
+
+impl CatalogDetectorProbe {
+    fn new(
+        descriptor: &'static ProtocolDescriptor,
+        service: GattChannel,
+        channel: GattChannel,
+    ) -> Self {
+        let (backend, _) = (descriptor.construct_backend)();
+        let mut reactor = BoxedCatalogReactor(backend);
+        let mut boot_outputs = Vec::new();
+        reactor.handle(
+            SessionInput::LinkUp(LinkInfo {
+                monotonic_ms: MonotonicTimestamp::new(0),
+                max_write_len: None,
+            }),
+            &mut boot_outputs,
+        );
+        Self {
+            descriptor,
+            service,
+            channel,
+            reactor,
+            tick_ms: 0,
+        }
+    }
+
+    pub(crate) fn matches_key(
+        &self,
+        id: ProtocolId,
+        service: GattChannel,
+        channel: GattChannel,
+    ) -> bool {
+        self.descriptor.id == id && self.service == service && self.channel == channel
+    }
+
+    pub(crate) fn probe_notification(&mut self, bytes: &[u8]) -> bool {
+        self.tick_ms = self.tick_ms.saturating_add(1);
+        let mut outputs = Vec::new();
+        self.reactor.handle(
+            SessionInput::Notification {
+                channel: self.channel,
+                service: Some(self.service),
+                bytes,
+                monotonic_ms: MonotonicTimestamp::new(self.tick_ms),
+            },
+            &mut outputs,
+        );
+        let mut produced_valid = false;
+        let mut had_rejection = false;
+        for output in &outputs {
+            match output {
+                SessionOutput::Event(
+                    DeviceEvent::Telemetry(_) | DeviceEvent::ReadOnlyResponse(_),
+                ) => {
+                    produced_valid = true;
+                }
+                SessionOutput::Event(DeviceEvent::Diagnostics(diagnostics))
+                    if diagnostics.bad_checksums.as_events() > 0
+                        || diagnostics.malformed_frames.as_events() > 0
+                        || diagnostics.oversized_frames.as_events() > 0 =>
+                {
+                    had_rejection = true;
+                }
+                _ => {}
+            }
+        }
+        produced_valid && !had_rejection
+    }
+}
 
 impl ProtocolSession for BoxedCatalogReactor {
     fn observe_host_time(&mut self, at: MonotonicTimestamp) {
@@ -416,7 +467,7 @@ impl CatalogProtocolSession {
     /// Wraps any explicitly configured [`ReadOnlyProtocolCodec`] (for example
     /// `XbotCodec::with_mode(...)` or `BleCyclingSensorCodec::with_wheel_circumference_mm(...)`).
     #[must_use]
-    pub fn from_codec<C: ReadOnlyProtocolCodec + 'static>(codec: C) -> Self {
+    pub fn from_codec<C: ReadOnlyProtocolCodec + Clone + 'static>(codec: C) -> Self {
         let metadata = CatalogSessionMetadata {
             protocol_id: ProtocolId::new(codec.protocol_id()),
             display_name: codec.display_name(),
@@ -540,6 +591,37 @@ impl ProtocolDescriptor {
     #[must_use]
     pub fn open_session(&'static self) -> CatalogProtocolSession {
         CatalogProtocolSession::from_descriptor(self)
+    }
+
+    /// Returns true when `gatt` exposes this protocol's pinned `(service, channel)`
+    /// binding with notification capability.
+    #[must_use]
+    pub fn supports_notify_binding(
+        &self,
+        gatt: &[GattFingerprint],
+        service: Option<GattChannel>,
+        channel: GattChannel,
+    ) -> bool {
+        let Some(service) = service else {
+            return false;
+        };
+        self.service_channels.contains(&service)
+            && self.notify_channels.contains(&channel)
+            && gatt.iter().any(|fingerprint| {
+                fingerprint.service == service
+                    && fingerprint.characteristic == channel
+                    && fingerprint.roles.supports_notify()
+            })
+    }
+
+    /// Opens a stateful per-channel detector probe for incremental wire admission.
+    #[must_use]
+    pub(crate) fn open_detector_probe(
+        &'static self,
+        service: GattChannel,
+        channel: GattChannel,
+    ) -> CatalogDetectorProbe {
+        CatalogDetectorProbe::new(self, service, channel)
     }
 }
 

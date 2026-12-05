@@ -171,10 +171,8 @@ impl DeviceSessionEngine {
 impl DeviceSession {
     /// Constructs a read-only [`DeviceSession`] backed by any registered [`crate::CatalogProtocolSession`].
     #[must_use]
-    pub fn from_catalog_session(
-        protocol: ProtocolFamily,
-        session: crate::CatalogProtocolSession,
-    ) -> Self {
+    pub fn from_catalog_session(session: crate::CatalogProtocolSession) -> Self {
+        let protocol = ProtocolFamily::Catalog(session.protocol_id());
         let vehicle_kind = session.vehicle_kind();
         Self {
             identity: DeviceSessionIdentity {
@@ -366,6 +364,15 @@ impl DeviceSession {
                 VehicleKind::Eskate,
                 DeviceSessionEngine::Backfire(Box::new(crate::backfire::BackfireSession::new())),
             ),
+            ProtocolFamilyState::Catalog(id) => {
+                let session = crate::CatalogProtocolSession::by_id(id.as_str())?;
+                let vehicle_kind = session.vehicle_kind();
+                (
+                    ProtocolFamily::Catalog(id),
+                    vehicle_kind,
+                    DeviceSessionEngine::ReadOnly(Box::new(session)),
+                )
+            }
         };
         let model = resolution.staged.model.filter(|model| {
             resolution.staged.confidence == IdentityConfidence::Model
@@ -823,8 +830,11 @@ mod tests {
     fn device_session_hosts_catalog_read_only_protocols_without_brand_match_arms() {
         let catalog_session =
             crate::CatalogProtocolSession::by_id("zydtech-epf1").expect("zydtech catalog entry");
-        let mut session =
-            DeviceSession::from_catalog_session(ProtocolFamily::Backfire, catalog_session);
+        let mut session = DeviceSession::from_catalog_session(catalog_session);
+        assert_eq!(
+            session.identity().protocol,
+            ProtocolFamily::Catalog(crate::ProtocolId::new("zydtech-epf1"))
+        );
         assert_eq!(
             session.catalog_protocol_id(),
             Some(crate::ProtocolId::new("zydtech-epf1"))
