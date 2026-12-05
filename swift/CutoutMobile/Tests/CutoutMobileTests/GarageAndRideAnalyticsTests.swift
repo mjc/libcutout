@@ -101,21 +101,13 @@ final class GarageAndRideAnalyticsTests: XCTestCase {
     }
 
     func testGarageDatabaseRoundTripPersistsAndRenamesVehicles() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "CutoutMobile-GarageTests-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let database = try openRideDatabase(
-            path: directory.appendingPathComponent("garage.sqlite").path
-        )
-        defer { try? database.shutdown() }
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let vehicleID = "euc-garage-test-\(UUID().uuidString)"
+        defer { try? database.removeGarageVehicle(platformIdentifier: vehicleID) }
 
         try database.upsertGarageVehicle(
             record: MobileGarageVehicleUpsertDto(
-                platformIdentifier: "euc-1",
+                platformIdentifier: vehicleID,
                 displayName: "InMotion V14",
                 nickname: nil,
                 vehicleKind: .electricUnicycle,
@@ -126,15 +118,16 @@ final class GarageAndRideAnalyticsTests: XCTestCase {
                 batteryObservedAtMs: 9_500
             )
         )
-        try database.renameGarageVehicle(platformIdentifier: "euc-1", nickname: "Trail Rig")
+        try database.renameGarageVehicle(platformIdentifier: vehicleID, nickname: "Trail Rig")
 
         let vehicles = try database.listGarageVehicles()
-        XCTAssertEqual(vehicles.count, 1)
-        XCTAssertEqual(vehicles[0].nickname, "Trail Rig")
-        XCTAssertEqual(vehicles[0].lastBatteryPercent, 82)
+        let saved = try XCTUnwrap(vehicles.first { $0.platformIdentifier == vehicleID })
+        XCTAssertEqual(saved.nickname, "Trail Rig")
+        XCTAssertEqual(saved.lastBatteryPercent, 82)
 
-        try database.removeGarageVehicle(platformIdentifier: "euc-1")
-        XCTAssertTrue(try database.listGarageVehicles().isEmpty)
+        try database.removeGarageVehicle(platformIdentifier: vehicleID)
+        let remaining = try database.listGarageVehicles()
+        XCTAssertFalse(remaining.contains { $0.platformIdentifier == vehicleID })
     }
 
     func testRideHistoryPeriodRollupsFilterAndFormatMissingFields() throws {

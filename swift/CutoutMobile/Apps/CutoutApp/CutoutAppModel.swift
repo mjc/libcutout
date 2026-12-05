@@ -534,7 +534,7 @@ final class CutoutAppModel {
         else { return }
 
         let batteryPercent = (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated)?.value
-        let voltageMv = telemetry.voltage?.value
+        let voltageMv = telemetry.voltage.flatMap { $0.value >= 0 ? UInt32($0.value) : nil }
         let odometerMm = telemetry.distance?.value
         let vehicleKind = currentCockpitVehicleKind
         let candidateName = (device.rideMapVehicleName ?? device.selectedRideTitle ?? platformIdentifier)

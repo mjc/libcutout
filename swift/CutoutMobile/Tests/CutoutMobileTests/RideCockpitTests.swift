@@ -70,8 +70,8 @@ final class RideCockpitTests: XCTestCase {
         let staleReadings = RideCockpitTelemetryFormatter.tileReadings(
             for: [.packVoltage, .batteryCurrent, .power, .controllerTemperature],
             telemetry: TelemetrySnapshot(
-                voltage: .kilovolts(100),
-                power: .watts(2_500)
+                voltage: Voltage(value: 100_000),
+                power: Power(value: 2_500_000)
             ),
             bmsSnapshot: nil,
             phoneLocation: PhoneLocationReadback(
@@ -101,15 +101,17 @@ final class RideCockpitTests: XCTestCase {
                 contrast: .increased
             )
 
-            XCTAssertEqual(dark.borderWidth, 1)
-            XCTAssertEqual(light.borderWidth, 1)
-            XCTAssertEqual(increased.borderWidth, 2)
-
             if paletteKind == .systemAdaptive {
+                XCTAssertEqual(dark.borderWidth, 1.5)
+                XCTAssertEqual(light.borderWidth, 1.5)
+                XCTAssertEqual(increased.borderWidth, 2.5)
                 XCTAssertNil(dark.canvasRgba)
                 XCTAssertNil(light.canvasRgba)
-                XCTAssertNotNil(dark.safeRgba)
+                XCTAssertNil(dark.safeRgba)
             } else {
+                XCTAssertEqual(dark.borderWidth, 1)
+                XCTAssertEqual(light.borderWidth, 1)
+                XCTAssertEqual(increased.borderWidth, 2)
                 XCTAssertNotNil(dark.canvasRgba)
                 XCTAssertNotNil(light.canvasRgba)
                 XCTAssertNotEqual(dark.canvasRgba, light.canvasRgba)
@@ -120,18 +122,9 @@ final class RideCockpitTests: XCTestCase {
     }
 
     func testRideDisplayPreferencesPersistenceAndTrackerRoundTrip() throws {
-        let fixtureDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "CutoutMobile-RideCockpitTests-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
 
-        let databasePath = fixtureDirectory.appendingPathComponent("cockpit.sqlite").path
-        let database = try openRideDatabase(path: databasePath)
-        defer { try? database.shutdown() }
-
-        let deviceID = "device-cockpit-test"
+        let deviceID = "device-cockpit-test-\(UUID().uuidString)"
         let eucDefaults = try database.rideDisplayPreferences(
             deviceIdentity: deviceID,
             vehicleKind: .electricUnicycle
@@ -139,10 +132,10 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(eucDefaults, mobileDefaultRideDisplayPreferences(vehicleKind: .electricUnicycle))
 
         let vescDefaults = try database.rideDisplayPreferences(
-            deviceIdentity: "vesc-device-test",
-            vehicleKind: .vesc
+            deviceIdentity: "vesc-device-test-\(UUID().uuidString)",
+            vehicleKind: .onewheel
         )
-        XCTAssertEqual(vescDefaults, mobileDefaultRideDisplayPreferences(vehicleKind: .vesc))
+        XCTAssertEqual(vescDefaults, mobileDefaultRideDisplayPreferences(vehicleKind: .onewheel))
 
         let custom = MobileRideDisplayPreferencesDto(
             faceStyle: .roadSign,

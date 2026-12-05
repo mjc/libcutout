@@ -4290,7 +4290,7 @@ public struct EucRideScreenState: Equatable, Hashable, Sendable {
 }
 
 extension TelemetrySnapshot {
-    fileprivate var hasVisibleRideValues: Bool {
+    public var hasVisibleRideValues: Bool {
         speed != nil
             || voltage != nil
             || batteryCurrent != nil
