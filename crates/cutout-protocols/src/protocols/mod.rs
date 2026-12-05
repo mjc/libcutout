@@ -17,6 +17,8 @@ pub mod inmotion_v2;
 pub mod kingsong;
 pub mod ninebot_one;
 pub mod ninebot_z;
+pub mod onewheel_fm;
+pub mod vesc_float;
 
 use core::fmt;
 use cutout_core::{

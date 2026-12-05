@@ -179,9 +179,10 @@ pub use vesc_codec::{
     GearRatioDenominator, MotorPolePairs, MotorPosition, TransferredCharge, TransferredEnergy,
     VESC_MAX_FRAME_LEN, VESC_MAX_HASH_LEN, VESC_MAX_STREAM_REPLIES, VescBatteryCurve,
     VescBatteryProfile, VescBatteryType, VescBoardProfile, VescCanReadOnlyRequest, VescCodecError,
-    VescFaultCode, VescMotorConfig, VescReadOnlyCodec, VescReadOnlyReply, VescReadOnlyRequest,
-    VescReadOnlyStreamDecoder, VescReadOnlyStreamResult, VescSpeedGeometry, VescStatsMask,
-    VescStatsTelemetry, VescStatus, VescValuesMask, VescValuesTelemetry,
+    VescFaultCode, VescHardwareIdentity, VescMotorConfig, VescReadOnlyCodec, VescReadOnlyReply,
+    VescReadOnlyRequest, VescReadOnlyStreamDecoder, VescReadOnlyStreamResult, VescSpeedGeometry,
+    VescStatsMask, VescStatsTelemetry, VescStatus, VescValuesMask, VescValuesTelemetry,
+    decode_fw_version_hardware_identity,
 };
 pub use veteran_bms::{
     VETERAN_BMS_CELL_VALUES_OFFSET, VETERAN_BMS_CELL_VALUES_PER_PAGE,
