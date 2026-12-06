@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CutOut — Ride Cockpit Design Mockups (All 5 Faces)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .grp { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .pill {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--foreground, #e5e7eb);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .pill.active { background: #34d399; color: #08140f; border-color: #34d399; }
+  .pill.warn.active { background: #f59e0b; color: #111312; border-color: #f59e0b; }
+  .pill.danger.active { background: #dc2626; color: #fff; border-color: #dc2626; }
+  .pill.alt.active { background: var(--card, #181c22); color: var(--foreground, #fff); border-color: #34d399; }
+  .pill.sig.active { background: #ffdf58; color: #111312; border-color: #ffdf58; }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 362px 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+  @media (max-width: 680px) {
+    .stage { grid-template-columns: 1fr; }
+    .bezel { margin: 0 auto; }
+  }
+
+  .bezel {
+    width: 362px;
+    max-width: 100%;
+    border-radius: 42px;
+    padding: 9px;
+    background: #141916;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.12);
+  }
+
+  /* Palette 1: Trail Pine */
+  .phone {
+    --bg: #0b110e;
+    --surf: #131d18;
+    --surf2: #1b2821;
+    --well: #080d0a;
+    --line: rgba(238, 242, 234, 0.11);
+    --ink: #eef2ea;
+    --muted: #8ea398;
+    --accent: #34d399;
+    --accent-ink: #07140e;
+    --accent-soft: rgba(52, 211, 153, 0.18);
+    --yellow: #ffdf58;
+    --yellow-ink: #111312;
+    --warn: #fb923c;
+    --danger: #f87171;
+    --danger-bg: #dc2626;
+    --field-used: #232b26;
+    --mc-inset: #0e1310;
+    --mc-ok-bg: #203127;
+    --mc-ok-ink: #86efac;
+    --mc-warn-bg: #451a03;
+    --mc-warn-ink: #fdba74;
+    --mc-lost-bg: #262927;
+    --mc-lost-ink: #d6dad7;
+    background: var(--bg);
+    color: var(--ink);
+    border-radius: 34px;
+    min-height: 752px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+  }
+  .phone.light {
+    --bg: #f6f7f2;
+    --surf: #ffffff;
+    --surf2: #e9ece4;
+    --well: #edf0e7;
+    --line: rgba(18, 38, 28, 0.13);
+    --ink: #12261c;
+    --muted: #4b6357;
+    --accent: #0f766e;
+    --accent-ink: #ffffff;
+    --accent-soft: rgba(15, 118, 110, 0.14);
+    --yellow: #ffdf58;
+    --yellow-ink: #111312;
+    --warn: #c2410c;
+    --danger: #dc2626;
+    --danger-bg: #c2410c;
+    --field-used: #181c1a;
+    --mc-inset: #e4e7dc;
+    --mc-ok-bg: #dcfce7;
+    --mc-ok-ink: #14532d;
+    --mc-warn-bg: #ffedd5;
+    --mc-warn-ink: #9a3412;
+    --mc-lost-bg: #e5e5e0;
+    --mc-lost-ink: #292524;
+  }
+
+  /* Palette 2: Graphite Signal */
+  .phone.signal {
+    --bg: #0b0d0c;
+    --surf: #151816;
+    --surf2: #1f2421;
+    --well: #0f1210;
+    --line: rgba(248, 247, 239, 0.11);
+    --ink: #f8f7ef;
+    --muted: #98a19b;
+    --accent: #ffdf58;
+    --accent-ink: #111312;
+    --accent-soft: rgba(255, 223, 88, 0.18);
+    --field-used: #2b2f2c;
+    --mc-inset: #0e0e0d;
+    --mc-ok-bg: #263329;
+    --mc-ok-ink: #86efac;
+  }
+  .phone.signal.light {
+    --bg: #f4f3ec;
+    --surf: #ffffff;
+    --surf2: #e9e8df;
+    --well: #ecebe2;
+    --line: rgba(17, 19, 18, 0.13);
+    --ink: #111312;
+    --muted: #58605b;
+    --accent: #ffdf58;
+    --accent-ink: #111312;
+    --accent-soft: rgba(255, 223, 88, 0.28);
+    --field-used: #181a19;
+    --mc-inset: #e3e1d7;
+    --mc-ok-bg: #dcfce7;
+    --mc-ok-ink: #14532d;
+  }
+
+  .ios {
+    height: 30px;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .notch { width: 78px; height: 20px; background: #000; border-radius: 999px; }
+
+  .content {
+    flex: 1;
+    padding: 4px 12px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  .hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .vpill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surf);
+    border: 1px solid var(--line);
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .vdot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+  .vdot.warn { background: var(--warn); }
+  .vdot.lost { background: var(--danger); }
+
+  .recpill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: rgba(248,113,113,0.14);
+    border: 1px solid rgba(248,113,113,0.34);
+    color: var(--danger);
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+  }
+  .idlepill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--surf);
+    border: 1px solid var(--line);
+    color: #34d399;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .phone.light .idlepill { color: #0f766e; }
+
+  .xbtn {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surf);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+  }
+
+  /* UNIFIED HERO WELL */
+  .hero-well {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 12px 13px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .hero-well.alarm { border-color: var(--danger); }
+
+  .top-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .spd-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .spd {
+    font-size: 58px;
+    font-weight: 900;
+    letter-spacing: -0.055em;
+    line-height: 0.84;
+  }
+  .spd.muted { color: var(--muted); }
+  .unit { font-size: 13px; font-weight: 700; color: var(--muted); }
+
+  .room-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+  }
+  .room-k { font-size: 10px; font-weight: 700; color: var(--muted); }
+  .room-v { font-size: 27px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; }
+
+  /* 20-seg Envelope Ribbon */
+  .ribbon-grid {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 2.5px;
+    height: 15px;
+    position: relative;
+  }
+  .rseg { border-radius: 3px; background: var(--well); }
+  .rseg.g { background: #34d399; }
+  .rseg.y { background: #ffdf58; }
+  .rseg.o { background: #fb923c; }
+  .rseg.r { background: #f87171; }
+  .phone.light .rseg.g { background: #0f766e; }
+  .alarm-gate {
+    position: absolute;
+    left: 80%;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    background: var(--danger);
+    border-radius: 1px;
+  }
+
+  /* Road Sign Diagonal Box inside Hero Well */
+  .rs-split {
+    position: relative;
+    height: 76px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1.5px solid var(--line);
+    background: var(--field-used);
+  }
+  .rs-inner {
+    position: absolute;
+    inset: 0;
+    padding: 8px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    z-index: 2;
+  }
+
+  /* Mechanical Counter Two-Plate Face */
+  .mc-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mc-speed-plate {
+    background: var(--mc-inset);
+    border: 1.5px solid var(--line);
+    border-radius: 16px;
+    padding: 11px 13px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+  .mc-status-plate {
+    border: 1.5px solid var(--line);
+    border-radius: 16px;
+    padding: 11px 13px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* Footpad bar for VESC */
+  .fp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .fp {
+    height: 22px;
+    border-radius: 8px;
+    font-size: 9.5px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    background: var(--well);
+    color: var(--muted);
+  }
+  .fp.on {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* Battery module */
+  .batt-card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    padding: 9px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .batt-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .batt-pct { font-size: 20px; font-weight: 900; letter-spacing: -0.02em; }
+  .batt-bar {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--well);
+    overflow: hidden;
+  }
+  .batt-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+
+  /* 3x3 Metric Grid */
+  .grid9 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .tcard {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    padding: 7px 9px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tk { font-size: 9.5px; font-weight: 600; color: var(--muted); }
+  .tv { font-size: 16.5px; font-weight: 900; letter-spacing: -0.025em; line-height: 1.05; }
+  .tu { font-size: 10px; font-weight: 700; color: var(--muted); margin-left: 1px; }
+
+  /* Session Strip ABOVE Dock */
+  .sess {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    padding: 6px 10px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    text-align: center;
+    gap: 4px;
+  }
+  .sk { font-size: 8.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .sv { font-size: 12px; font-weight: 800; margin-top: 1px; }
+
+  /* Compact Music Pill */
+  .music {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    padding: 6px 8px 6px 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .art {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #34d399, #3b82f6);
+    flex-shrink: 0;
+  }
+  .mbtn {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surf2);
+    color: var(--ink);
+    font-size: 9px;
+    display: grid;
+    place-items: center;
+  }
+
+  /* Pill Dock */
+  .dock-wrap { padding: 2px 12px 11px; flex-shrink: 0; margin-top: auto; }
+  .dock {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+  }
+  .ditem {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    height: 36px;
+    border-radius: 999px;
+  }
+  .ditem.active {
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 800;
+  }
+
+  .card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    padding: 10px 12px;
+  }
+  .g-row {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 10px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .g-cta {
+    min-width: 82px;
+    height: 44px;
+    border-radius: 11px;
+    border: none;
+    font-size: 11.5px;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+
+  /* Side Panel */
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .note {
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: var(--radius, 12px);
+    padding: 12px 14px;
+  }
+  .note h3 {
+    margin: 0 0 6px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--foreground, #fff);
+  }
+  .kicker {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #34d399;
+    margin-bottom: 4px;
+  }
+  .diff-list {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 12px;
+    line-height: 1.48;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .diff-list li + li { margin-top: 6px; }
+  .diff-list strong { color: var(--foreground, #f3f4f6); }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .chip {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: rgba(52,211,153,0.12);
+    border: 1px solid rgba(52,211,153,0.3);
+    color: #34d399;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div class="grp" id="faceBtns">
+      <button class="pill active" data-face="fused">Fused</button>
+      <button class="pill" data-face="trail">Trail Map</button>
+      <button class="pill" data-face="ribbon">Envelope</button>
+      <button class="pill" data-face="road">Road Sign</button>
+      <button class="pill" data-face="mech">Mechanical</button>
+    </div>
+    <div class="grp" id="scrBtns">
+      <button class="pill alt active" data-scr="ride">Ride</button>
+      <button class="pill alt" data-scr="garage">Garage</button>
+      <button class="pill alt" data-scr="map">Map</button>
+      <button class="pill alt" data-scr="detail">Detail</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <div class="grp" id="vehBtns">
+      <button class="pill alt active" data-veh="euc">EUC</button>
+      <button class="pill alt" data-veh="vesc">VESC Riding</button>
+      <button class="pill alt" data-veh="vescIdle">VESC Idle (-- mph)</button>
+    </div>
+    <div class="grp" id="stateBtns">
+      <button class="pill active" data-mode="cruise">58%</button>
+      <button class="pill warn" data-mode="push">24%</button>
+      <button class="pill danger" data-mode="alarm">11%</button>
+      <button class="pill" data-mode="lost">Lost</button>
+    </div>
+    <div class="grp">
+      <button class="pill active" id="pPine">Pine</button>
+      <button class="pill sig" id="pSignal">Signal</button>
+      <button class="pill active" id="tDark">Dark</button>
+      <button class="pill" id="tLight">Daylight</button>
+      <button class="pill alt active" id="tMusic">Music</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="bezel">
+      <div class="phone" id="phone"></div>
+    </div>
+
+    <div class="side">
+      <div class="note">
+        <div class="kicker">CANONICAL COCKPIT SPEC (ALL 5 FACES)</div>
+        <h3>Updated cockpit mockup set covering all 5 headroom faces, Garage, Map, and Ride Detail</h3>
+        <ul class="diff-list">
+          <li><strong>Integrated hero well (no floating -- mph above a box):</strong> Oversized left speed and right headroom % share one sculpted container over the Trace, Envelope Ribbon, Road Sign field, or Mechanical Counter plates.</li>
+          <li><strong>Pill-framed top bar:</strong> Left vehicle badge in a surface pill with status dot; right recording or connected pill paired with a circular close button instead of unframed icons.</li>
+          <li><strong>5 matched instrument faces:</strong> Adds <em>Mechanical Counter</em> (two solid hardware plates, zero motion) alongside <em>Fused</em>, <em>Trail Map</em> (translucent gradient fill under the curve + 20% alarm dashed guide + dropout gaps), <em>Envelope Ribbon</em>, and <em>Road Sign</em> (solid diagonal polygon fill with clipped dark-on-yellow digits).</li>
+          <li><strong>Bottom section order:</strong> Energy module (<code>78% Battery · 114.2 V</code>, or explicit <code>—% · 59.7 V</code> when BMS SOC is unavailable on VESC UART), then 3x3 metric deck, then Session strip pinned right above the compact Music bar and solid-pill Dock.</li>
+        </ul>
+      </div>
+
+      <div class="note">
+        <div class="kicker">DEPLOYED SCREENSHOTS (IMG_0002–0006) VS THIS MOCKUP</div>
+        <ul class="diff-list">
+          <li><strong>Centered floating <code>-- mph</code>:</strong> Live iPhone screenshots float <code>-- mph</code> above a generic rounded card instead of seating speed inside the hero well.</li>
+          <li><strong>Flat unstyled faces:</strong> <em>Trail Map</em> lacks the gradient area fill; <em>Envelope Ribbon</em> renders dim unlit segments; <em>Road Sign</em> uses an olive tint with a boxed <code>100%</code> over a diagonal line; <em>Mechanical Counter</em> shows a small green check + bordered <code>100%</code> box instead of two solid stacked hardware plates.</li>
+          <li><strong>Chrome &amp; ordering mismatch:</strong> Session strip sits above Battery instead of at the bottom above the dock, and iOS system tab outline replaced the full solid active dock pill.</li>
+        </ul>
+        <div class="chip-row">
+          <span class="chip">Trail Pine</span>
+          <span class="chip">Graphite Signal</span>
+          <span class="chip">Dark + Daylight</span>
+          <span class="chip">EUC + VESC</span>
+          <span class="chip">Garage · Map · Detail</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let face = 'fused';
+let scr = 'ride';
+let veh = 'euc';
+let mode = 'cruise';
+let palette = 'pine';
+let light = false;
+let music = true;
+
+const VEH_DATA = {
+  euc: {
+    name: 'NOSFET Aero',
+    dotClass: '',
+    roomLbl: 'PWM headroom',
+    idle: false,
+    cruise: { spd:'28.4', gps:'28.1', room:58, segs:8, kw:'+1.42 kW', batt:'78%', battW:78, volt:'114.2', spread:'8 mV spread', v:'114.2', a:'12.4', p:'1.42', t:'41', pitch:'-1.2°', roll:'+0.7°', odo:'1,461.3', trip:'14.8', peak:'71%', used:'21%', maxSpd:'36.2', trend:'Steady' },
+    push:   { spd:'36.2', gps:'35.8', room:24, segs:15, kw:'+2.94 kW', batt:'74%', battW:74, volt:'111.6', spread:'11 mV spread', v:'111.6', a:'26.3', p:'2.94', t:'49', pitch:'+2.8°', roll:'+1.1°', odo:'1,462.7', trip:'16.2', peak:'76%', used:'25%', maxSpd:'36.2', trend:'Dipping' },
+    alarm:  { spd:'40.8', gps:'40.3', room:11, segs:18, kw:'+4.38 kW', batt:'70%', battW:70, volt:'108.9', spread:'16 mV spread', v:'108.9', a:'40.2', p:'4.38', t:'57', pitch:'+4.6°', roll:'+1.4°', odo:'1,463.4', trip:'16.9', peak:'89%', used:'29%', maxSpd:'40.8', trend:'Near limit' },
+    lost:   { spd:'—',    gps:'24.1', room:0,  segs:0,  kw:'—',        batt:'—',   battW:0,  volt:'—',     spread:'Signal lost',  v:'—',     a:'—',    p:'—',    t:'—',  pitch:'—',     roll:'—',     odo:'1,463.4', trip:'16.9', peak:'89%', used:'29%', maxSpd:'40.8', trend:'4s dropout' }
+  },
+  vesc: {
+    name: 'Floatwheel ADV',
+    dotClass: '',
+    roomLbl: 'Duty headroom',
+    idle: false,
+    footpads: [true, true],
+    cruise: { spd:'19.2', gps:'19.0', room:58, segs:8, kw:'+1.08 kW', batt:'64%', battW:64, volt:'76.4', spread:'14 mV spread', v:'76.4', a:'14.1', p:'1.08', t:'44', pitch:'+1.4°', roll:'-0.4°', odo:'612.4', trip:'6.2', peak:'62%', used:'18%', maxSpd:'22.8', trend:'Steady' },
+    push:   { spd:'22.8', gps:'22.4', room:24, segs:15, kw:'+2.24 kW', batt:'60%', battW:60, volt:'74.8', spread:'18 mV spread', v:'74.8', a:'29.9', p:'2.24', t:'51', pitch:'+5.2°', roll:'+0.9°', odo:'613.9', trip:'7.7', peak:'76%', used:'22%', maxSpd:'22.8', trend:'Dipping' },
+    alarm:  { spd:'25.4', gps:'25.0', room:11, segs:18, kw:'+3.40 kW', batt:'56%', battW:56, volt:'72.9', spread:'23 mV spread', v:'72.9', a:'46.6', p:'3.40', t:'58', pitch:'+7.1°', roll:'+1.2°', odo:'614.5', trip:'8.3', peak:'89%', used:'26%', maxSpd:'25.4', trend:'Near limit' },
+    lost:   { spd:'—',    gps:'14.2', room:0,  segs:0,  kw:'—',        batt:'—',   battW:0,  volt:'—',     spread:'Signal lost',  v:'—',     a:'—',    p:'—',    t:'—',  pitch:'—',     roll:'—',     odo:'614.5', trip:'8.3', peak:'89%', used:'26%', maxSpd:'25.4', trend:'4s dropout' }
+  },
+  vescIdle: {
+    name: 'VESC BLE UART',
+    dotClass: '',
+    roomLbl: 'PWM headroom',
+    idle: true,
+    cruise: { spd:'—', gps:'0.0', room:100, segs:0, kw:'0.00 kW', batt:'—', battW:0, volt:'59.7', spread:'SOC unavailable', v:'59.7', a:'0.0', p:'0.00', t:'22', pitch:'—', roll:'—', odo:'—', trip:'—', peak:'0%', used:'—', maxSpd:'—', trend:'Steady' },
+    push:   { spd:'—', gps:'0.0', room:100, segs:0, kw:'0.00 kW', batt:'—', battW:0, volt:'59.7', spread:'SOC unavailable', v:'59.7', a:'0.0', p:'0.00', t:'22', pitch:'—', roll:'—', odo:'—', trip:'—', peak:'0%', used:'—', maxSpd:'—', trend:'Steady' },
+    alarm:  { spd:'—', gps:'0.0', room:100, segs:0, kw:'0.00 kW', batt:'—', battW:0, volt:'59.7', spread:'SOC unavailable', v:'59.7', a:'0.0', p:'0.00', t:'22', pitch:'—', roll:'—', odo:'—', trip:'—', peak:'0%', used:'—', maxSpd:'—', trend:'Steady' },
+    lost:   { spd:'—', gps:'0.0', room:0,   segs:0, kw:'—',       batt:'—', battW:0, volt:'—',    spread:'Signal lost',     v:'—',    a:'—',   p:'—',    t:'—',  pitch:'—', roll:'—', odo:'—', trip:'—', peak:'0%', used:'—', maxSpd:'—', trend:'4s dropout' }
+  }
+};
+
+function traceColor(st) {
+  if (mode === 'lost') return '#8ea398';
+  if (mode === 'alarm') return '#f87171';
+  if (mode === 'push') return '#fb923c';
+  if (palette === 'signal' && !light) return '#ffdf58';
+  return light ? '#0f766e' : '#34d399';
+}
+
+function traceSVG(isIdle) {
+  const stroke = traceColor();
+  if (isIdle && mode !== 'lost') {
+    return `<svg viewBox="0 0 310 56" style="width:100%;height:56px;display:block">
+      <path d="M 0 10 L 304 10 L 304 54 L 0 54 Z" fill="${stroke}" fill-opacity="0.14"/>
+      <line x1="0" y1="36" x2="310" y2="36" stroke="var(--danger)" stroke-opacity="0.45" stroke-dasharray="3 3" stroke-width="1"/>
+      <path d="M 0 10 L 304 10" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="304" cy="10" r="4" fill="${stroke}" stroke="var(--surf)" stroke-width="1.5"/>
+      <text x="0" y="50" fill="var(--muted)" font-size="7.5" font-weight="700" font-family="ui-monospace, monospace">20% ALARM · 10S TRACE</text>
+    </svg>`;
+  }
+  const pts = mode === 'cruise'
+    ? 'M 0 21 L 52 24 L 106 16 L 160 25 L 214 21 L 264 23 L 304 20'
+    : mode === 'push'
+    ? 'M 0 16 L 56 20 L 116 28 L 178 36 L 242 42 L 304 45'
+    : mode === 'alarm'
+    ? 'M 0 16 L 56 22 L 116 34 L 178 44 L 242 49 L 304 51'
+    : 'M 0 21 L 56 23 L 112 20 L 162 28 L 194 31';
+  const fillPts = pts + (mode === 'lost' ? ' L 194 54 L 0 54 Z' : ' L 304 54 L 0 54 Z');
+  const dot = mode === 'cruise' ? [304,20] : mode === 'push' ? [304,45] : mode === 'alarm' ? [304,51] : null;
+  return `<svg viewBox="0 0 310 56" style="width:100%;height:56px;display:block">
+    <path d="${fillPts}" fill="${stroke}" fill-opacity="${mode==='lost'?0.08:0.20}"/>
+    <line x1="0" y1="42" x2="310" y2="42" stroke="var(--danger)" stroke-opacity="0.45" stroke-dasharray="3 3" stroke-width="1"/>
+    <path d="${pts}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    ${mode === 'lost' ? `
+      <line x1="202" y1="31" x2="306" y2="31" stroke="#f87171" stroke-dasharray="3 4" stroke-width="1.8"/>
+      <rect x="210" y="16" width="84" height="14" rx="4" fill="rgba(248,113,113,0.16)" stroke="#f87171" stroke-width="0.8"/>
+      <text x="252" y="25.5" text-anchor="middle" fill="#f87171" font-size="7.5" font-weight="800" font-family="ui-monospace, monospace">SIGNAL GAP</text>
+    ` : ''}
+    ${dot ? `<circle cx="${dot[0]}" cy="${dot[1]}" r="4" fill="${stroke}" stroke="var(--surf)" stroke-width="1.5"/>` : ''}
+    <text x="0" y="53" fill="var(--muted)" font-size="7.5" font-weight="700" font-family="ui-monospace, monospace">20% ALARM · 10S TRACE</text>
+  </svg>`;
+}
+
+function ribbonHTML(st) {
+  let segs = '';
+  for (let i = 0; i < 20; i++) {
+    let cls = '';
+    if (i < st.segs) cls = i < 11 ? 'g' : (i < 15 ? 'y' : (i < 17 ? 'o' : 'r'));
+    segs += `<div class="rseg ${cls}"></div>`;
+  }
+  return `<div class="ribbon-grid">${segs}<div class="alarm-gate"></div></div>`;
+}
+
+function roadSignHTML(st) {
+  const split = Math.max(12, Math.min(88, 100 - st.room));
+  const poly = `polygon(${split}% 0, 100% 0, 100% 100%, ${Math.max(4, split-9)}% 100%)`;
+  const fillCol = mode === 'alarm' ? '#f87171' : (mode === 'push' ? '#fb923c' : '#ffdf58');
+  return `<div class="rs-split">
+    <div style="position:absolute;inset:0;background:${fillCol};clip-path:${poly}"></div>
+    <div class="rs-inner" style="color:#f7f5ee">
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <span style="font-size:10px;font-weight:700;opacity:0.8">CLOSING ROOM</span>
+        <span style="font-size:28px;font-weight:900;line-height:1">${mode==='lost'?'—':st.room+'%'}</span>
+      </div>
+      <span style="font-size:10px;font-weight:800;opacity:0.7">80% ALARM</span>
+    </div>
+    <div class="rs-inner" style="color:#111312;clip-path:${poly};pointer-events:none">
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <span style="font-size:10px;font-weight:700">CLOSING ROOM</span>
+        <span style="font-size:28px;font-weight:900;line-height:1">${mode==='lost'?'—':st.room+'%'}</span>
+      </div>
+      <span style="font-size:10px;font-weight:800">SAFE FIELD</span>
+    </div>
+  </div>`;
+}
+
+function heroHTML(v, st) {
+  const rCol = mode==='alarm' ? 'var(--danger)' : (mode==='push' ? 'var(--warn)' : (mode==='lost' ? 'var(--danger)' : 'var(--accent)'));
+  if (face === 'mech') {
+    const pBg = mode==='lost' ? 'var(--mc-lost-bg)' : (mode==='alarm' || mode==='push' ? 'var(--mc-warn-bg)' : 'var(--mc-ok-bg)');
+    const pInk = mode==='lost' ? 'var(--mc-lost-ink)' : (mode==='alarm' || mode==='push' ? 'var(--mc-warn-ink)' : 'var(--mc-ok-ink)');
+    const label = mode==='lost' ? '■ TELEMETRY LOST' : (mode==='alarm' ? '▲ REDUCE SPEED' : (mode==='push' ? '● LOAD RISING' : '● NOMINAL'));
+    return `<div class="mc-stack">
+      <div class="mc-speed-plate">
+        <div class="spd-wrap">
+          <span class="spd ${st.spd==='—'?'muted':''}">${st.spd}</span>
+          <span class="unit">mph</span>
+        </div>
+        <div style="text-align:right">
+          <div class="tk">WHEEL SPEED</div>
+          <div style="font-size:11px;font-weight:700;color:var(--muted)">GPS ${st.gps}</div>
+        </div>
+      </div>
+      <div class="mc-status-plate" style="background:${pBg};color:${pInk}">
+        <div>
+          <div style="font-size:10.5px;font-weight:900;letter-spacing:0.06em">${label}</div>
+          <div style="font-size:11px;font-weight:700;opacity:0.85;margin-top:2px">${v.roomLbl} · ${st.trend}</div>
+        </div>
+        <div style="font-size:32px;font-weight:900;letter-spacing:-0.03em;line-height:1">${mode==='lost'?'—':st.room+'%'}</div>
+      </div>
+      ${veh==='vesc' ? `<div class="fp-row">
+        <div class="fp ${mode==='lost'?'':'on'}">${mode==='lost'?'Left —':'● Left Footpad'}</div>
+        <div class="fp ${mode==='lost'?'':'on'}">${mode==='lost'?'Right —':'● Right Footpad'}</div>
+      </div>` : ''}
+    </div>`;
+  }
+
+  let body = '';
+  if (face === 'fused') body = traceSVG(v.idle) + ribbonHTML(st);
+  else if (face === 'trail') body = traceSVG(v.idle);
+  else if (face === 'ribbon') body = ribbonHTML(st);
+  else if (face === 'road') body = roadSignHTML(st);
+
+  return `<div class="hero-well ${mode==='alarm'?'alarm':''}">
+    <div class="top-row">
+      <div class="spd-wrap">
+        <span class="spd ${st.spd==='—'?'muted':''}">${st.spd}</span>
+        <span class="unit">mph</span>
+      </div>
+      <div class="room-right">
+        <span class="room-k">${v.roomLbl}</span>
+        <span class="room-v" style="color:${rCol}">${mode==='lost'?'—':st.room+'%'}</span>
+      </div>
+    </div>
+    ${body}
+    ${veh==='vesc' ? `<div class="fp-row">
+      <div class="fp ${mode==='lost'?'':'on'}">${mode==='lost'?'Left —':'● Left Footpad'}</div>
+      <div class="fp ${mode==='lost'?'':'on'}">${mode==='lost'?'Right —':'● Right Footpad'}</div>
+    </div>` : ''}
+    <div style="display:flex;justify-content:space-between;font-size:9.5px;font-weight:700;color:var(--muted)">
+      <span>${face==='road'?'Diagonal headroom field':face==='ribbon'?'20-seg load envelope':face==='trail'?'Rolling 10s headroom':'Load envelope · '+st.trend}</span>
+      <span>${st.kw} · 80% alarm</span>
+    </div>
+  </div>`;
+}
+
+function renderRide(v, st) {
+  const statusPill = v.idle
+    ? `<span class="idlepill">● Connected</span>`
+    : `<span class="recpill">● ${mode==='lost'?'GAP 4s':'42:18'}</span>`;
+
+  return `
+    <div class="hdr">
+      <span class="vpill"><span class="vdot ${mode==='alarm'?'warn':(mode==='lost'?'lost':'')}"></span>${v.name}</span>
+      <div style="display:flex;align-items:center;gap:6px">
+        ${statusPill}
+        <button class="xbtn">×</button>
+      </div>
+    </div>
+
+    ${heroHTML(v, st)}
+
+    <div class="batt-card">
+      <div class="batt-top">
+        <div>
+          <span class="batt-pct" style="color:${st.batt==='—'?'var(--muted)':'var(--ink)'}">${st.batt==='—'?'—%':st.batt}</span>
+          <span class="tk" style="margin-left:5px;font-size:11px">Battery</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:baseline">
+          <span style="font-size:12px;font-weight:800">${st.volt} V</span>
+          <span class="tk">${st.spread} ›</span>
+        </div>
+      </div>
+      <div class="batt-bar"><div class="batt-fill" style="width:${st.battW}%"></div></div>
+    </div>
+
+    <div class="grid9">
+      <div class="tcard"><span class="tk">Voltage</span><span class="tv">${st.v}<span class="tu">V</span></span></div>
+      <div class="tcard"><span class="tk">Current</span><span class="tv">${st.a}<span class="tu">A</span></span></div>
+      <div class="tcard"><span class="tk">Power</span><span class="tv">${st.p}<span class="tu">kW</span></span></div>
+      <div class="tcard"><span class="tk">Temp</span><span class="tv">${st.t}<span class="tu">°C</span></span></div>
+      <div class="tcard"><span class="tk">Pitch</span><span class="tv">${st.pitch}</span></div>
+      <div class="tcard"><span class="tk">Roll</span><span class="tv">${st.roll}</span></div>
+      <div class="tcard"><span class="tk">Odometer</span><span class="tv">${st.odo}<span class="tu">mi</span></span></div>
+      <div class="tcard"><span class="tk">Trip</span><span class="tv">${st.trip}<span class="tu">mi</span></span></div>
+      <div class="tcard"><span class="tk">GPS Speed</span><span class="tv">${st.gps}<span class="tu">mph</span></span></div>
+    </div>
+
+    <div class="sess">
+      <div><div class="sk">Ride</div><div class="sv">${st.trip==='—'?'0.0':st.trip} mi</div></div>
+      <div><div class="sk">Max Spd</div><div class="sv">${st.maxSpd}</div></div>
+      <div><div class="sk">Peak PWM</div><div class="sv" style="color:${mode==='lost'?'var(--muted)':'var(--yellow)'}">${st.peak}</div></div>
+      <div><div class="sk">Used</div><div class="sv">${st.used}</div></div>
+    </div>
+
+    ${music ? `<div class="music">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        <div class="art"></div>
+        <div style="min-width:0">
+          <div style="font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Midnight City · M83</div>
+          <div style="font-size:9.5px;color:var(--muted)">Saving to ride soundtrack</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:5px"><button class="mbtn">⏸</button><button class="mbtn">⏭</button></div>
+    </div>` : ''}
+  `;
+}
+
+function renderGarage() {
+  return `
+    <div class="hdr">
+      <strong style="font-size:18px;letter-spacing:-0.02em">CutOut Garage</strong>
+      <span class="vpill">Setup</span>
+    </div>
+    <div class="tk" style="text-transform:uppercase;letter-spacing:0.06em">Last used</div>
+    <div class="g-row" style="border-color:var(--accent)">
+      <div>
+        <div style="font-size:13.5px;font-weight:800">NOSFET Aero</div>
+        <div class="tk" style="margin-top:2px">EUC · 78% (2h ago) · 1,461 mi</div>
+      </div>
+      <button class="g-cta" style="background:var(--accent);color:var(--accent-ink)">Connect</button>
+    </div>
+    <div class="tk" style="text-transform:uppercase;letter-spacing:0.06em;margin-top:4px">Saved fleet</div>
+    <div class="g-row">
+      <div>
+        <div style="font-size:13.5px;font-weight:800">Floatwheel ADV</div>
+        <div class="tk" style="margin-top:2px">VESC · 64% (1d ago) · 612 mi</div>
+      </div>
+      <button class="g-cta" style="background:var(--surf2);color:var(--ink);border:1px solid var(--line)">Connecting</button>
+    </div>
+    <div class="g-row">
+      <div>
+        <div style="font-size:13.5px;font-weight:800">VESC BLE UART</div>
+        <div class="tk" style="margin-top:2px">VESC · 59.7 V (5m ago)</div>
+      </div>
+      <button class="g-cta" style="background:rgba(248,113,113,0.16);color:var(--danger);border:1px solid var(--danger)">Retry</button>
+    </div>
+    <div class="g-row" style="margin-top:auto">
+      <div>
+        <div style="font-size:12.5px;font-weight:800">Try Demo Vehicle</div>
+        <div class="tk">EUC, VESC, or E-Skate simulation</div>
+      </div>
+      <span class="tk">›</span>
+    </div>
+  `;
+}
+
+function renderMap() {
+  return `
+    <div class="hdr">
+      <span class="vpill">Live · History · Charging</span>
+      <span class="recpill">● REC 42:18</span>
+    </div>
+    <div class="card" style="flex:1;position:relative;padding:0;overflow:hidden;min-height:360px">
+      <svg viewBox="0 0 320 360" style="width:100%;height:100%;display:block;background:var(--well)">
+        <path d="M0 90 L320 65 M0 200 L320 185 M90 0 L118 360 M220 0 L248 360" stroke="var(--line)" stroke-width="2" fill="none"/>
+        <path d="M55 290 C88 235, 118 205, 152 175 S218 145, 255 96" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" fill="none"/>
+        <circle cx="255" cy="96" r="8" fill="var(--accent)"/>
+      </svg>
+      <div style="position:absolute;top:12px;left:12px;background:var(--surf);border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:10.5px;font-weight:800">J1772 · Free</div>
+      <div style="position:absolute;right:12px;bottom:12px;width:44px;height:44px;border-radius:12px;background:var(--surf);border:1px solid var(--line);display:grid;place-items:center;font-weight:800">◎</div>
+    </div>
+    <div class="card" style="display:flex;flex-direction:column;gap:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline">
+        <div><strong style="font-size:19px">14.8 mi</strong> <span class="tk">· 42:18</span></div>
+        <strong style="font-size:16px;color:var(--accent)">28.4 mph</strong>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button class="g-cta" style="height:48px;background:var(--accent);color:var(--accent-ink)">Pause</button>
+        <button class="g-cta" style="height:48px;background:rgba(248,113,113,0.16);color:var(--danger);border:1px solid var(--danger)">Stop ride</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderDetail() {
+  return `
+    <div class="hdr">
+      <strong style="font-size:15px">‹ Sun, Dec 3 · 32.0 mi</strong>
+      <span class="tk" style="color:var(--accent)">Share · Trimmed</span>
+    </div>
+    <div class="card">
+      <div class="tk" style="margin-bottom:6px">Route map</div>
+      <svg viewBox="0 0 300 105" style="width:100%;height:105px;background:var(--well);border-radius:10px;display:block">
+        <path d="M25 84 C88 64, 154 22, 268 42" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="176" cy="30" r="6" fill="#ffdf58"/>
+      </svg>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span class="tk">Speed &amp; Headroom (gaps shown)</span>
+        <span class="tk" style="color:var(--yellow)">Cursor 2:24 PM</span>
+      </div>
+      <svg viewBox="0 0 300 96" style="width:100%;height:96px;display:block">
+        <path d="M0 72 L52 48 L112 24 L132 28" fill="none" stroke="#ffdf58" stroke-width="2.5"/>
+        <path d="M168 38 L224 32 L300 66" fill="none" stroke="#ffdf58" stroke-width="2.5"/>
+        <path d="M0 24 L52 38 L112 58 L132 54" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+        <path d="M168 48 L224 44 L300 22" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+        <line x1="176" y1="8" x2="176" y2="88" stroke="var(--yellow)" stroke-dasharray="3 3" stroke-width="1.5"/>
+      </svg>
+    </div>
+    <div class="card" style="display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;justify-content:space-between"><strong style="font-size:12px">Ride listening history</strong><span class="tk">Same clock</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)"><span>Midnight City · M83</span><span>2:18 PM</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;color:var(--accent)"><span>▶ Nightcall · Kavinsky</span><span>2:24 PM</span></div>
+    </div>
+  `;
+}
+
+function render() {
+  const ph = document.getElementById('phone');
+  ph.className = 'phone' + (palette === 'signal' ? ' signal' : '') + (light ? ' light' : '');
+
+  const v = VEH_DATA[veh];
+  const st = v[mode];
+  let inner = '';
+  if (scr === 'ride') inner = renderRide(v, st);
+  else if (scr === 'garage') inner = renderGarage();
+  else if (scr === 'map') inner = renderMap();
+  else inner = renderDetail();
+
+  ph.innerHTML = `
+    <div class="ios"><span>9:41</span><div class="notch"></div><span>5G · 88%</span></div>
+    <div class="content">${inner}</div>
+    <div class="dock-wrap">
+      <div class="dock">
+        <button class="ditem ${scr==='ride'||scr==='garage'?'active':''}">Ride</button>
+        <button class="ditem ${scr==='map'||scr==='detail'?'active':''}">Map</button>
+        <button class="ditem">Tune</button>
+        <button class="ditem">More</button>
+      </div>
+    </div>
+  `;
+
+  document.querySelectorAll('#faceBtns .pill').forEach(b => b.classList.toggle('active', b.dataset.face === face));
+  document.querySelectorAll('#scrBtns .pill').forEach(b => b.classList.toggle('active', b.dataset.scr === scr));
+  document.querySelectorAll('#vehBtns .pill').forEach(b => b.classList.toggle('active', b.dataset.veh === veh));
+  document.querySelectorAll('#stateBtns .pill').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  document.getElementById('pPine').classList.toggle('active', palette === 'pine');
+  document.getElementById('pSignal').classList.toggle('active', palette === 'signal');
+  document.getElementById('tDark').classList.toggle('active', !light);
+  document.getElementById('tLight').classList.toggle('active', light);
+  document.getElementById('tMusic').classList.toggle('active', music);
+}
+
+document.querySelectorAll('#faceBtns .pill').forEach(b => b.addEventListener('click', () => { face = b.dataset.face; render(); }));
+document.querySelectorAll('#scrBtns .pill').forEach(b => b.addEventListener('click', () => { scr = b.dataset.scr; render(); }));
+document.querySelectorAll('#vehBtns .pill').forEach(b => b.addEventListener('click', () => { veh = b.dataset.veh; render(); }));
+document.querySelectorAll('#stateBtns .pill').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; render(); }));
+document.getElementById('pPine').addEventListener('click', () => { palette = 'pine'; render(); });
+document.getElementById('pSignal').addEventListener('click', () => { palette = 'signal'; render(); });
+document.getElementById('tDark').addEventListener('click', () => { light = false; render(); });
+document.getElementById('tLight').addEventListener('click', () => { light = true; render(); });
+document.getElementById('tMusic').addEventListener('click', () => { music = !music; render(); });
+
+render();
+</script>
+</body>
+</html>

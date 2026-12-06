@@ -1,0 +1,1972 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CutOut — Original Instrument Design System</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+  }
+
+  /* Host controls */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .screen-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .pill-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--foreground, #e5e7eb);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .pill-btn:hover { border-color: #ffdf58; }
+  .pill-btn.active {
+    background: #ffdf58;
+    color: #111312;
+    border-color: #ffdf58;
+  }
+  .mode-switch {
+    display: inline-flex;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    border-radius: 999px;
+    padding: 2px;
+    background: var(--secondary, rgba(255,255,255,0.05));
+    gap: 2px;
+  }
+  .mode-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #9ca3af);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .mode-btn.active {
+    background: var(--card, #181c22);
+    color: var(--foreground, #fff);
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 356px 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 680px) {
+    .stage { grid-template-columns: 1fr; }
+    .phone-wrap { margin: 0 auto; }
+  }
+
+  /* Phone Bezel */
+  .phone-wrap {
+    width: 356px;
+    max-width: 100%;
+    border-radius: 42px;
+    padding: 9px;
+    background: #171918;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(255,255,255,0.12);
+  }
+
+  /* CutOut Original Design Tokens — Warm Graphite Dark & Architectural Chalk Daylight */
+  .phone {
+    --bg: #0b0d0c;
+    --surf: #151816;
+    --surf2: #1e2320;
+    --well: #0f1210;
+    --line: rgba(248, 247, 239, 0.09);
+    --ink: #f8f7ef;
+    --muted: #98a19b;
+    --accent: #ffdf58;
+    --accent-ink: #111312;
+    --accent-soft: rgba(255, 223, 88, 0.14);
+    --safe: #34d399;
+    --safe-soft: rgba(52, 211, 153, 0.14);
+    --warn: #fb923c;
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.14);
+    --info: #60a5fa;
+    --glass: rgba(16, 19, 17, 0.86);
+    --map-bg: #11181c;
+    --map-road: #25333b;
+    --map-road2: #1c282e;
+    --map-park: #14251d;
+    --map-water: #0c1f2e;
+
+    width: 100%;
+    height: 734px;
+    border-radius: 34px;
+    background: var(--bg);
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    font-variant-numeric: tabular-nums;
+  }
+  .phone.daylight {
+    --bg: #f4f3ec;
+    --surf: #ffffff;
+    --surf2: #e9e8df;
+    --well: #ecebe2;
+    --line: rgba(17, 19, 18, 0.10);
+    --ink: #111312;
+    --muted: #58605b;
+    --accent: #ffdf58;
+    --accent-ink: #111312;
+    --accent-soft: rgba(255, 223, 88, 0.42);
+    --safe: #0d824b;
+    --safe-soft: rgba(13, 130, 75, 0.12);
+    --warn: #c2410c;
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.11);
+    --info: #1d4ed8;
+    --glass: rgba(255, 255, 255, 0.92);
+    --map-bg: #e7eae3;
+    --map-road: #ffffff;
+    --map-road2: #d3d7cd;
+    --map-park: #d2e4cc;
+    --map-water: #bdd5ea;
+  }
+
+  /* Status bar */
+  .ios-status {
+    height: 36px;
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+    position: relative;
+    z-index: 10;
+  }
+  .island {
+    width: 84px;
+    height: 22px;
+    background: #000;
+    border-radius: 999px;
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    top: 7px;
+  }
+
+  .screen {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+  .screen.scroll {
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .screen.scroll::-webkit-scrollbar { display: none; }
+
+  /* Reusable Swiss-hardware typography */
+  .lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: -0.005em;
+  }
+  .hdr {
+    padding: 6px 16px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .veh-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 5px 11px 5px 8px;
+    min-width: 0;
+  }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--safe);
+    flex-shrink: 0;
+  }
+  .pulse.rec { background: var(--danger); }
+  .pulse.accent { background: var(--accent); }
+  .veh-title {
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hdr-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .rec-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 9px;
+    border-radius: 999px;
+  }
+  .round-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surf);
+    color: var(--ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .chip-btn {
+    border: 1px solid var(--line);
+    background: var(--surf);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .chip-btn.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: transparent;
+  }
+
+  /* =========================================================
+     SIGNATURE CUTOUT RIDE FACE:
+     Asymmetric Swiss Speed Block + Horizontal CutOut Envelope
+     ========================================================= */
+  .ride-body {
+    flex: 1;
+    padding: 4px 14px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-height: 0;
+  }
+
+  /* Speed Poster Block — NO circular dial! */
+  .speed-poster {
+    padding: 8px 4px 2px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .speed-big {
+    font-size: 86px;
+    font-weight: 800;
+    letter-spacing: -0.055em;
+    line-height: 0.84;
+  }
+  .speed-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    padding-bottom: 4px;
+  }
+  .speed-unit-big {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: -0.01em;
+  }
+  .gps-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: var(--surf);
+    border: 1px solid var(--line);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--info);
+  }
+  .peak-tag {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  /* SIGNATURE COMPONENT: CutOut Envelope Ribbon (F1/Avionics Horizontal Tape) */
+  .envelope-card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 11px 13px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .env-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .env-margin {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .env-pct {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .env-kw {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .tape-wrap {
+    position: relative;
+    padding-bottom: 13px;
+  }
+  .tape-segs {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 3px;
+    height: 22px;
+  }
+  .tape-seg {
+    border-radius: 4px;
+    background: var(--well);
+  }
+  .tape-seg.on-safe { background: var(--safe); }
+  .tape-seg.on-accent { background: var(--accent); }
+  .tape-seg.on-warn { background: var(--warn); }
+  .tape-seg.on-danger { background: var(--danger); }
+  .gate-marker {
+    position: absolute;
+    left: 80%;
+    top: -3px;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transform: translateX(-50%);
+  }
+  .gate-line {
+    width: 2px;
+    height: 28px;
+    background: var(--danger);
+    border-radius: 1px;
+  }
+  .gate-lbl {
+    font-size: 9px;
+    font-weight: 800;
+    color: var(--danger);
+    letter-spacing: 0.04em;
+    margin-top: 1px;
+  }
+  .tape-axis {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    justify-content: space-between;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  /* Sculpted Energy Module (Battery + Voltage + Spread as ONE unit) */
+  .energy-card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .energy-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .energy-pct {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+  }
+  .energy-v {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .energy-bar {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--well);
+    overflow: hidden;
+    position: relative;
+  }
+  .energy-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--safe), #6ee7b7);
+  }
+  .energy-tick {
+    position: absolute;
+    left: 20%;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--bg);
+    opacity: 0.75;
+  }
+
+  /* 2x2 Bento Instrument Modules (Spacious, Never Cramped) */
+  .bento {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .mod {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .mod-val {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+  .mod-u {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-left: 2px;
+  }
+  .mod-sub {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Footpad Visual Well for VESC Refloat */
+  .fp-well {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .fp-graphic {
+    display: flex;
+    gap: 5px;
+    flex: 1;
+    max-width: 150px;
+  }
+  .fp-zone {
+    flex: 1;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--safe-soft);
+    border: 1.5px solid var(--safe);
+    color: var(--safe);
+    font-size: 10.5px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Floating Music Pill */
+  .music-pill {
+    margin-top: auto;
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 6px 8px 6px 7px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .art {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #f59e0b, #ec4899, #6366f1);
+    flex-shrink: 0;
+  }
+  .track { flex: 1; min-width: 0; }
+  .track-t {
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .track-s { font-size: 10px; color: var(--muted); }
+  .mini-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: none;
+    background: var(--surf2);
+    color: var(--ink);
+    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  /* Floating Architectural Pill Dock */
+  .dock-wrap {
+    padding: 4px 14px 12px;
+    flex-shrink: 0;
+  }
+  .dock {
+    height: 50px;
+    border-radius: 999px;
+    background: var(--surf);
+    border: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 4px;
+    gap: 2px;
+  }
+  .dock-item {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .dock-item.active {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .dock-item svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+  /* E-SKATE CONTROLS (Preserves Oct 22 Amendments) */
+  .eskate-hold-row {
+    margin-top: auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .hold-pad {
+    height: 126px;
+    border-radius: 20px;
+    border: 1.5px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-weight: 800;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .hold-pad.brake {
+    background: var(--danger-soft);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  .hold-pad.throttle {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--accent-ink);
+  }
+  .eskate-dock-row {
+    padding: 4px 14px 12px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .eskate-gear-btn {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surf);
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  /* GARAGE — Editorial Hero Primary Vehicle + Compact Fleet Shelf */
+  .garage-pad {
+    padding: 4px 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .hero-veh {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .hero-veh-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .class-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+  .hero-veh-name {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    margin: 5px 0 2px;
+  }
+  .connect-pill {
+    border: none;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 800;
+    padding: 10px 18px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .fleet-row {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    padding: 11px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .fleet-left { min-width: 0; }
+  .fleet-name { font-size: 14.5px; font-weight: 700; }
+  .fleet-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  /* MAP SCREEN */
+  .map-canvas {
+    flex: 1;
+    position: relative;
+    background: var(--map-bg);
+    overflow: hidden;
+  }
+  .map-overlay-top {
+    position: absolute;
+    top: 10px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    z-index: 4;
+  }
+  .glass-seg {
+    display: inline-flex;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .gseg-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .gseg-btn.active {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .map-drawer {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 10px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 4;
+  }
+  .map-stat-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .map-spd {
+    font-size: 32px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+  .map-mini-stats {
+    display: flex;
+    gap: 14px;
+    text-align: right;
+  }
+  .map-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .act-btn {
+    border: none;
+    border-radius: 12px;
+    padding: 11px 12px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .act-btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .act-btn.danger { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger); }
+  .charge-pin {
+    position: absolute;
+    background: var(--glass);
+    border: 1.5px solid var(--safe);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 4px 9px;
+    font-size: 10.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.3);
+  }
+
+  /* HISTORY — Editorial Season Hero + Area Cadence + Panoramic Cards */
+  .hist-pad {
+    padding: 4px 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .season-card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 13px 14px 11px;
+  }
+  .season-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+  .season-big {
+    font-size: 34px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+  .filter-row {
+    display: flex;
+    gap: 5px;
+    overflow-x: auto;
+  }
+  .ride-card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 12px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+  }
+  .ride-card:hover { border-color: var(--accent); }
+  .ride-card-dist {
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    margin: 2px 0 3px;
+  }
+  .ride-meta-line {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .route-ribbon {
+    width: 72px;
+    height: 52px;
+    border-radius: 12px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .pr-star {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--ink);
+  }
+
+  /* RIDE DETAIL */
+  .detail-hero-map {
+    height: 166px;
+    position: relative;
+    background: var(--map-bg);
+    flex-shrink: 0;
+  }
+  .detail-sheet {
+    margin-top: -16px;
+    border-radius: 22px 22px 0 0;
+    background: var(--bg);
+    padding: 14px 14px 18px;
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .chart-card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    padding: 10px 12px;
+  }
+  .stat-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 7px;
+  }
+  .stat-cap {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    padding: 9px 10px;
+  }
+  .stat-cap-v {
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    margin-top: 2px;
+  }
+
+  /* MORE — 2x2 Hardware Bento Deck */
+  .hw-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+  }
+  .hw-tile {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 17px;
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 118px;
+  }
+  .hw-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .hw-badge {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--well);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+  }
+
+  /* Right-hand rationale panel */
+  .notes-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .note-card {
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: var(--radius, 12px);
+    padding: 14px 16px;
+  }
+  .note-eyebrow {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+    margin-bottom: 5px;
+  }
+  .note-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin: 0 0 8px;
+    color: var(--foreground, #fff);
+  }
+  .note-list {
+    margin: 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--foreground, #d1d5db);
+  }
+  .pillars-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .pillar-note {
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: 9px;
+    padding: 9px 10px;
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+  .pillar-note strong {
+    display: block;
+    font-size: 11.5px;
+    margin-bottom: 3px;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="controls">
+    <div class="screen-tabs" id="screenTabs">
+      <button class="pill-btn active" data-screen="euc">Ride · EUC</button>
+      <button class="pill-btn" data-screen="vesc">Ride · VESC</button>
+      <button class="pill-btn" data-screen="eskate">Ride · E-Skate</button>
+      <button class="pill-btn" data-screen="garage">Garage</button>
+      <button class="pill-btn" data-screen="map">Map</button>
+      <button class="pill-btn" data-screen="history">History</button>
+      <button class="pill-btn" data-screen="detail">Ride Detail</button>
+      <button class="pill-btn" data-screen="more">More &amp; Gear</button>
+    </div>
+    <div class="mode-switch">
+      <button class="mode-btn active" id="btnDark">Graphite Dark</button>
+      <button class="mode-btn" id="btnLight">Chalk Daylight</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="phone-wrap">
+      <div class="phone" id="phone">
+        <div class="ios-status">
+          <span>9:41</span>
+          <div class="island"></div>
+          <span style="font-size:10.5px">5G · 88%</span>
+        </div>
+        <div class="screen" id="screenMount"></div>
+      </div>
+    </div>
+
+    <div class="notes-panel" id="notesMount"></div>
+  </div>
+</div>
+
+<script>
+const ICONS = {
+  ride: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 17l5-10 4 6 3-4 4 8"/><circle cx="12" cy="17" r="1.5" fill="currentColor"/></svg>',
+  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>',
+  tune: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="currentColor"/><circle cx="15" cy="17" r="2.5" fill="currentColor"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82 1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
+};
+
+let state = {
+  screen: 'euc',
+  daylight: false,
+  eskateMode: 'buttons',
+  mapMode: 'live',
+  histRange: 'month',
+  histFilter: 'all'
+};
+
+function dock(active) {
+  const rideTarget = (state.screen === 'vesc' || state.screen === 'eskate') ? state.screen : 'euc';
+  return `
+    <div class="dock-wrap">
+      <div class="dock">
+        <button class="dock-item ${active==='ride'?'active':''}" onclick="go('${rideTarget}')">${ICONS.ride}<span>Ride</span></button>
+        <button class="dock-item ${active==='map'?'active':''}" onclick="go('map')">${ICONS.map}<span>Map</span></button>
+        <button class="dock-item ${active==='tune'?'active':''}" onclick="go('more')">${ICONS.tune}<span>Tune</span></button>
+        <button class="dock-item ${active==='more'?'active':''}" onclick="go('more')">${ICONS.more}<span>More</span></button>
+      </div>
+    </div>
+  `;
+}
+
+function envelopeTape(usedSegs, gatePct, marginLabel, marginValue, rightMeta) {
+  let segs = '';
+  for (let i = 0; i < 20; i++) {
+    let cls = '';
+    if (i < usedSegs) {
+      if (i < 10) cls = 'on-safe';
+      else if (i < 14) cls = 'on-accent';
+      else if (i < 16) cls = 'on-warn';
+      else cls = 'on-danger';
+    }
+    segs += `<span class="tape-seg ${cls}"></span>`;
+  }
+  return `
+    <div class="envelope-card">
+      <div class="env-top">
+        <div class="env-margin">
+          <span class="lbl">${marginLabel}</span>
+          <span class="env-pct">${marginValue}</span>
+        </div>
+        <span class="env-kw">${rightMeta}</span>
+      </div>
+      <div class="tape-wrap">
+        <div class="tape-segs">${segs}</div>
+        <div class="gate-marker" style="left:${gatePct}%">
+          <div class="gate-line"></div>
+          <span class="gate-lbl">ALARM</span>
+        </div>
+        <div class="tape-axis">
+          <span>Idle</span>
+          <span>50% load</span>
+          <span>Cutout</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderEuc() {
+  return `
+    <div class="hdr">
+      <div class="veh-pill">
+        <span class="pulse"></span>
+        <span class="veh-title">NOSFET Aero</span>
+      </div>
+      <div class="hdr-right">
+        <span class="rec-chip"><span class="pulse rec" style="width:6px;height:6px"></span>42:18</span>
+        <button class="round-btn" title="Disconnect" onclick="go('garage')">×</button>
+      </div>
+    </div>
+
+    <div class="ride-body">
+      <div class="speed-poster">
+        <div class="speed-big">28.4</div>
+        <div class="speed-side">
+          <span class="speed-unit-big">mph</span>
+          <span class="gps-tag">GPS 28.1</span>
+          <span class="peak-tag">Peak 36.2 mph</span>
+        </div>
+      </div>
+
+      ${envelopeTape(13, 80, 'PWM headroom', '34%', '+1.42 kW')}
+
+      <div class="energy-card" onclick="go('more')" style="cursor:pointer">
+        <div class="energy-top">
+          <div style="display:flex;align-items:baseline;gap:7px">
+            <span class="energy-pct">78%</span>
+            <span class="lbl">Battery</span>
+          </div>
+          <div style="text-align:right">
+            <span class="energy-v">114.2 V</span>
+            <span class="lbl" style="margin-left:6px">8 mV spread ›</span>
+          </div>
+        </div>
+        <div class="energy-bar">
+          <div class="energy-fill" style="width:78%"></div>
+          <div class="energy-tick"></div>
+        </div>
+      </div>
+
+      <div class="bento">
+        <div class="mod">
+          <span class="lbl">Battery current</span>
+          <div class="mod-val">12.4<span class="mod-u">A</span></div>
+          <span class="mod-sub">Propulsion · Peak 48 A</span>
+        </div>
+        <div class="mod">
+          <span class="lbl">Thermals</span>
+          <div class="mod-val">41<span class="mod-u">°C</span></div>
+          <span class="mod-sub">Board 41° · Pack 34°</span>
+        </div>
+        <div class="mod">
+          <span class="lbl">Trip distance</span>
+          <div class="mod-val">14.8<span class="mod-u">mi</span></div>
+          <span class="mod-sub">Odo 1,461 mi</span>
+        </div>
+        <div class="mod" onclick="go('more')" style="cursor:pointer">
+          <span class="lbl">Accessories</span>
+          <div class="mod-val" style="font-size:14.5px;display:flex;align-items:center;gap:6px;padding-top:3px">
+            <span class="pulse rec" style="width:7px;height:7px"></span>Cam Rec
+          </div>
+          <span class="mod-sub">RGB · Amber Pulse</span>
+        </div>
+      </div>
+
+      <div class="music-pill">
+        <div class="art"></div>
+        <div class="track">
+          <div class="track-t">Midnight City · M83</div>
+          <div class="track-s">Saving to ride soundtrack</div>
+        </div>
+        <button class="mini-btn">❚❚</button>
+        <button class="mini-btn">⏭</button>
+      </div>
+    </div>
+
+    ${dock('ride')}
+  `;
+}
+
+function renderVesc() {
+  return `
+    <div class="hdr">
+      <div class="veh-pill">
+        <span class="pulse"></span>
+        <span class="veh-title">Floatwheel ADV</span>
+      </div>
+      <div class="hdr-right">
+        <span class="chip-btn" style="padding:4px 9px;font-size:10.5px">Refloat</span>
+        <button class="round-btn" onclick="go('garage')">×</button>
+      </div>
+    </div>
+
+    <div class="ride-body">
+      <div class="speed-poster">
+        <div class="speed-big">19.2</div>
+        <div class="speed-side">
+          <span class="speed-unit-big">mph</span>
+          <span class="gps-tag" style="color:var(--safe)">Pitch +1.4°</span>
+          <span class="peak-tag">Pushback 21 mph</span>
+        </div>
+      </div>
+
+      ${envelopeTape(12, 82, 'Duty headroom', '41%', '24.8 A motor')}
+
+      <div class="fp-well">
+        <div>
+          <div style="font-size:12px;font-weight:700">Footpads engaged</div>
+          <div class="lbl">Dual-zone active</div>
+        </div>
+        <div class="fp-graphic">
+          <div class="fp-zone">L · 3.1V</div>
+          <div class="fp-zone">R · 3.1V</div>
+        </div>
+      </div>
+
+      <div class="energy-card">
+        <div class="energy-top">
+          <div style="display:flex;align-items:baseline;gap:7px">
+            <span class="energy-pct">64%</span>
+            <span class="lbl">Pack</span>
+          </div>
+          <div>
+            <span class="energy-v">76.4 V</span>
+            <span class="lbl" style="margin-left:6px">20S2P</span>
+          </div>
+        </div>
+        <div class="energy-bar">
+          <div class="energy-fill" style="width:64%"></div>
+          <div class="energy-tick"></div>
+        </div>
+      </div>
+
+      <div class="bento">
+        <div class="mod">
+          <span class="lbl">Controller / Motor</span>
+          <div class="mod-val">38<span class="mod-u">°C</span></div>
+          <span class="mod-sub">Motor 44°C · Nominal</span>
+        </div>
+        <div class="mod">
+          <span class="lbl">Trip</span>
+          <div class="mod-val">6.2<span class="mod-u">mi</span></div>
+          <span class="mod-sub">0:24:11 · Trail Flow</span>
+        </div>
+      </div>
+    </div>
+
+    ${dock('ride')}
+  `;
+}
+
+function renderEskate() {
+  const m = state.eskateMode;
+  return `
+    <div class="hdr">
+      <div class="veh-pill">
+        <span class="pulse"></span>
+        <span class="veh-title">Tynee Mini 3 Pro</span>
+      </div>
+      <div class="hdr-right">
+        <button class="round-btn" onclick="go('garage')">×</button>
+      </div>
+    </div>
+
+    <div class="ride-body">
+      <div style="display:flex;gap:5px;justify-content:center">
+        <button class="chip-btn ${m==='buttons'?'primary':''}" onclick="setEskate('buttons')">Buttons</button>
+        <button class="chip-btn ${m==='area'?'primary':''}" onclick="setEskate('area')">Area</button>
+        <button class="chip-btn ${m==='disabled'?'primary':''}" onclick="setEskate('disabled')">Disabled</button>
+      </div>
+
+      <div class="speed-poster" style="padding-top:4px">
+        <div class="speed-big">16.4</div>
+        <div class="speed-side">
+          <span class="speed-unit-big">mph</span>
+          <span class="peak-tag">Trip 4.3 mi</span>
+          <span class="peak-tag">16:40</span>
+        </div>
+      </div>
+
+      <div class="energy-card">
+        <div class="energy-top">
+          <div style="display:flex;align-items:baseline;gap:7px">
+            <span class="energy-pct">82%</span>
+            <span class="lbl">Board battery</span>
+          </div>
+          <span class="energy-v">49.8 V</span>
+        </div>
+        <div class="energy-bar">
+          <div class="energy-fill" style="width:82%;background:var(--accent)"></div>
+        </div>
+      </div>
+
+      <div class="bento">
+        <div class="mod">
+          <span class="lbl">Controller</span>
+          <div class="mod-val">36<span class="mod-u">°C</span></div>
+        </div>
+        <div class="mod">
+          <span class="lbl">Motor</span>
+          <div class="mod-val">40<span class="mod-u">°C</span></div>
+        </div>
+      </div>
+
+      ${m === 'buttons' ? `
+        <div class="eskate-hold-row">
+          <div class="hold-pad brake">
+            <span style="font-size:18px">■</span>
+            <span>Brake</span>
+          </div>
+          <div class="hold-pad throttle">
+            <span style="font-size:18px">▲</span>
+            <span>Throttle</span>
+          </div>
+        </div>
+      ` : m === 'area' ? `
+        <div style="margin-top:auto;border:1.5px dashed var(--line);border-radius:16px;padding:18px 12px;display:grid;grid-template-columns:1fr 1fr;text-align:center;gap:8px">
+          <div style="border-right:1px dashed var(--line);padding-right:8px">
+            <div style="font-size:14px;font-weight:800;color:var(--danger)">Left half</div>
+            <div class="lbl" style="margin-top:2px">Hold anywhere to brake</div>
+          </div>
+          <div>
+            <div style="font-size:14px;font-weight:800">Right half</div>
+            <div class="lbl" style="margin-top:2px">Hold anywhere to throttle</div>
+          </div>
+        </div>
+      ` : `
+        <div class="bento" style="margin-top:auto">
+          <div class="mod"><span class="lbl">Battery current</span><div class="mod-val">14.2<span class="mod-u">A</span></div></div>
+          <div class="mod"><span class="lbl">Odometer</span><div class="mod-val">284<span class="mod-u">mi</span></div></div>
+        </div>
+      `}
+    </div>
+
+    <div class="eskate-dock-row">
+      <div class="dock" style="flex:1">
+        <button class="dock-item active" onclick="go('eskate')">${ICONS.ride}<span>Ride</span></button>
+        <button class="dock-item" onclick="go('map')">${ICONS.map}<span>Map</span></button>
+        <button class="dock-item" onclick="go('more')">${ICONS.tune}<span>Tune</span></button>
+        <button class="dock-item" onclick="go('more')">${ICONS.more}<span>More</span></button>
+      </div>
+      <button class="eskate-gear-btn" title="Saved input & limits settings">${ICONS.gear}</button>
+    </div>
+  `;
+}
+
+function renderGarage() {
+  return `
+    <div class="hdr">
+      <div style="display:flex;align-items:baseline;gap:8px">
+        <span style="font-size:20px;font-weight:800;letter-spacing:-0.03em">CutOut</span>
+        <span class="lbl">Garage</span>
+      </div>
+      <div class="hdr-right">
+        <button class="chip-btn">Scanning…</button>
+        <button class="round-btn" onclick="go('more')">${ICONS.gear}</button>
+      </div>
+    </div>
+
+    <div class="screen scroll">
+      <div class="garage-pad">
+        <div class="hero-veh">
+          <div class="hero-veh-top">
+            <div>
+              <span class="class-badge">EUC · Last ridden 2h ago</span>
+              <div class="hero-veh-name">NOSFET Aero</div>
+              <div class="lbl">1,461 mi odometer · 114.2 V</div>
+            </div>
+            <button class="connect-pill" onclick="go('euc')">Connect</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            <div class="energy-bar" style="flex:1;height:8px">
+              <div class="energy-fill" style="width:78%"></div>
+            </div>
+            <span style="font-size:13px;font-weight:800">78%</span>
+          </div>
+        </div>
+
+        <div class="lbl" style="padding:2px 2px 0">Other saved vehicles</div>
+
+        <div class="fleet-row">
+          <div class="fleet-left">
+            <div class="fleet-name">Floatwheel ADV</div>
+            <div class="fleet-sub">VESC Board · 64% · 76.4 V · 612 mi</div>
+          </div>
+          <button class="chip-btn primary" onclick="go('vesc')">Connect</button>
+        </div>
+
+        <div class="fleet-row">
+          <div class="fleet-left">
+            <div class="fleet-name">Tynee Mini 3 Pro</div>
+            <div class="fleet-sub">E-Skate · 82% · 49.8 V · 284 mi</div>
+          </div>
+          <button class="chip-btn primary" onclick="go('eskate')">Connect</button>
+        </div>
+
+        <div class="lbl" style="padding:4px 2px 0">Nearby Bluetooth</div>
+        <div style="background:var(--surf);border:1px dashed var(--line);border-radius:14px;padding:11px 13px;font-size:11.5px;color:var(--muted);line-height:1.45">
+          Searching nearby vehicles. Most PEVs accept one Bluetooth connection at a time—close other rider apps if yours doesn’t appear.
+        </div>
+
+        <div class="fleet-row" style="cursor:pointer" onclick="go('euc')">
+          <div class="fleet-left">
+            <div class="fleet-name">Try Demo Vehicle</div>
+            <div class="fleet-sub">Explore EUC, VESC, or E-Skate with simulated telemetry</div>
+          </div>
+          <span style="font-weight:700;color:var(--muted)">›</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderMap() {
+  const charging = state.mapMode === 'charging';
+  return `
+    <div class="map-canvas">
+      <svg viewBox="0 0 356 640" style="width:100%;height:100%;display:block">
+        <rect width="356" height="640" fill="var(--map-bg)"/>
+        <path d="M0 450 Q145 400 230 480 T356 430 L356 640 L0 640 Z" fill="var(--map-water)"/>
+        <polygon points="18,80 155,62 178,205 32,225" fill="var(--map-park)" opacity="0.85"/>
+        <polygon points="212,155 335,126 346,275 224,296" fill="var(--map-park)" opacity="0.75"/>
+        <g stroke="var(--map-road)" stroke-width="5" fill="none" stroke-linecap="round">
+          <path d="M-10 150 L370 110"/><path d="M-10 295 L370 262"/>
+          <path d="M88 -10 L114 650"/><path d="M236 -10 L206 650"/>
+        </g>
+        ${!charging ? `
+          <path d="M64 404 C98 355, 130 330, 150 278 C166 234, 180 210, 214 186" fill="none" stroke="#34d399" stroke-width="5.5" stroke-linecap="round"/>
+          <path d="M214 186 C238 170, 262 164, 276 138" fill="none" stroke="#ffdf58" stroke-width="5.5" stroke-linecap="round"/>
+          <path d="M276 138 C286 118, 272 96, 246 88" fill="none" stroke="#f87171" stroke-width="5.5" stroke-linecap="round"/>
+          <circle cx="64" cy="404" r="6" fill="#34d399" stroke="#0b0d0c" stroke-width="2.5"/>
+          <circle cx="246" cy="88" r="14" fill="rgba(96,165,250,0.28)"/>
+          <circle cx="246" cy="88" r="6" fill="#60a5fa" stroke="#fff" stroke-width="2.5"/>
+        ` : ''}
+      </svg>
+
+      <div class="map-overlay-top">
+        <div class="glass-seg">
+          <button class="gseg-btn ${!charging?'active':''}" onclick="setMapMode('live')">Live</button>
+          <button class="gseg-btn" onclick="go('history')">History</button>
+          <button class="gseg-btn ${charging?'active':''}" onclick="setMapMode('charging')">Charging</button>
+        </div>
+        <div style="display:flex;gap:5px">
+          <button class="round-btn" style="background:var(--glass)" title="Layers">◫</button>
+          <button class="round-btn" style="background:var(--glass)" title="Center">◎</button>
+        </div>
+      </div>
+
+      ${charging ? `
+        <div class="charge-pin" style="top:142px;left:46px">⚡ J1772 · Free</div>
+        <div class="charge-pin" style="top:240px;left:168px;border-color:var(--accent)">⚡ 120V · Coffee</div>
+        <div class="charge-pin" style="top:340px;left:76px">⚡ 2× Wall Outlet</div>
+        <div class="map-drawer">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div class="lbl">0.3 mi away · Verified by 14 riders</div>
+              <div style="font-size:15px;font-weight:800;margin-top:2px">Park Plaza Pavilion</div>
+              <div style="font-size:11px;font-weight:700;color:var(--safe);margin-top:2px">J1772 + 120V · Free public access</div>
+            </div>
+            <button class="chip-btn primary">Route</button>
+          </div>
+          <button class="act-btn primary">+ Add charging spot</button>
+        </div>
+      ` : `
+        <div class="map-drawer">
+          <div class="map-stat-row">
+            <div>
+              <div class="map-spd">28.4<span class="mod-u">mph</span></div>
+              <div class="lbl">NOSFET Aero · Recording</div>
+            </div>
+            <div class="map-mini-stats">
+              <div><div style="font-size:15px;font-weight:800">14.8 mi</div><div class="lbl">Distance</div></div>
+              <div><div style="font-size:15px;font-weight:800">42:18</div><div class="lbl">Moving</div></div>
+            </div>
+          </div>
+          <div class="map-actions">
+            <button class="act-btn primary">Pause</button>
+            <button class="act-btn danger">Stop ride</button>
+          </div>
+        </div>
+      `}
+    </div>
+    ${dock('map')}
+  `;
+}
+
+function renderHistory() {
+  const r = state.histRange;
+  const stats = {
+    week: {mi:'48', rides:'4 rides · 3h 54m'},
+    month: {mi:'186', rides:'13 rides · 14h 12m'},
+    all: {mi:'412', rides:'28 rides · 31h 40m'}
+  }[r];
+
+  return `
+    <div class="hdr">
+      <span style="font-size:19px;font-weight:800;letter-spacing:-0.025em">Ride History</span>
+      <button class="chip-btn" onclick="go('map')">Live Map</button>
+    </div>
+
+    <div class="screen scroll">
+      <div class="hist-pad">
+        <div class="season-card">
+          <div class="season-top">
+            <div>
+              <div class="season-big">${stats.mi}<span class="mod-u">mi</span></div>
+              <div class="lbl" style="margin-top:3px">${stats.rides}</div>
+            </div>
+            <div class="glass-seg" style="background:var(--well)">
+              <button class="gseg-btn ${r==='week'?'active':''}" onclick="setRange('week')" style="padding:4px 8px;font-size:10px">7D</button>
+              <button class="gseg-btn ${r==='month'?'active':''}" onclick="setRange('month')" style="padding:4px 8px;font-size:10px">30D</button>
+              <button class="gseg-btn ${r==='all'?'active':''}" onclick="setRange('all')" style="padding:4px 8px;font-size:10px">All</button>
+            </div>
+          </div>
+          <svg viewBox="0 0 300 54" style="width:100%;height:54px;margin-top:10px;display:block">
+            <defs>
+              <linearGradient id="areaG" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ffdf58" stop-opacity="0.38"/>
+                <stop offset="100%" stop-color="#ffdf58" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <path d="M0 44 C35 38, 60 22, 95 28 C130 34, 155 8, 195 14 C235 20, 265 26, 300 12 L300 54 L0 54 Z" fill="url(#areaG)"/>
+            <path d="M0 44 C35 38, 60 22, 95 28 C130 34, 155 8, 195 14 C235 20, 265 26, 300 12" fill="none" stroke="#ffdf58" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="300" cy="12" r="3.5" fill="#ffdf58"/>
+          </svg>
+        </div>
+
+        <div class="filter-row">
+          <button class="chip-btn ${state.histFilter==='all'?'primary':''}" onclick="setFilter('all')">All PEVs</button>
+          <button class="chip-btn ${state.histFilter==='euc'?'primary':''}" onclick="setFilter('euc')">EUC</button>
+          <button class="chip-btn ${state.histFilter==='vesc'?'primary':''}" onclick="setFilter('vesc')">VESC</button>
+          <button class="chip-btn ${state.histFilter==='eskate'?'primary':''}" onclick="setFilter('eskate')">E-Skate</button>
+        </div>
+
+        <div class="ride-card" onclick="go('detail')">
+          <div style="min-width:0;flex:1">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="lbl">Sun, Dec 3 · NOSFET Aero</span>
+              <span class="pr-star">★ Longest</span>
+            </div>
+            <div class="ride-card-dist">32.0 mi</div>
+            <div class="ride-meta-line">
+              <span>2:48:10</span>
+              <span>35 mph max</span>
+              <span>↑ 3,264 ft</span>
+              <span style="color:var(--info)">♫ 9</span>
+            </div>
+          </div>
+          <div class="route-ribbon">
+            <svg viewBox="0 0 64 44" width="62" height="42">
+              <path d="M8 36 C20 28, 26 20, 36 18 C46 16, 52 10, 56 8" fill="none" stroke="#34d399" stroke-width="2.8" stroke-linecap="round"/>
+              <path d="M36 18 C46 16, 52 10, 56 8" fill="none" stroke="#ffdf58" stroke-width="2.8" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="ride-card" onclick="go('detail')">
+          <div style="min-width:0;flex:1">
+            <div class="lbl">Fri, Dec 1 · Floatwheel ADV</div>
+            <div class="ride-card-dist">9.4 mi</div>
+            <div class="ride-meta-line">
+              <span>0:41:12</span>
+              <span>23 mph max</span>
+              <span>↑ 812 ft</span>
+            </div>
+          </div>
+          <div class="route-ribbon">
+            <svg viewBox="0 0 64 44" width="62" height="42">
+              <path d="M12 24 C16 10, 48 10, 52 24 C48 34, 16 34, 12 24 Z" fill="none" stroke="#ffdf58" stroke-width="2.6"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="ride-card" onclick="go('detail')">
+          <div style="min-width:0;flex:1">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="lbl">Wed, Nov 29 · Tynee Mini 3</span>
+              <span class="pr-star">★ Fastest</span>
+            </div>
+            <div class="ride-card-dist">6.6 mi</div>
+            <div class="ride-meta-line">
+              <span>0:24:05</span>
+              <span>26 mph max</span>
+              <span>↑ 210 ft</span>
+            </div>
+          </div>
+          <div class="route-ribbon">
+            <svg viewBox="0 0 64 44" width="62" height="42">
+              <path d="M10 34 L26 16 L40 26 L54 10" fill="none" stroke="#f87171" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+    ${dock('map')}
+  `;
+}
+
+function renderDetail() {
+  return `
+    <div class="screen scroll">
+      <div class="detail-hero-map">
+        <svg viewBox="0 0 356 166" style="width:100%;height:100%;display:block">
+          <rect width="356" height="166" fill="var(--map-bg)"/>
+          <polygon points="10,16 146,8 172,102 22,122" fill="var(--map-park)" opacity="0.8"/>
+          <g stroke="var(--map-road)" stroke-width="3.5" fill="none">
+            <path d="M0 82 L356 56"/><path d="M120 0 L138 166"/><path d="M248 0 L226 166"/>
+          </g>
+          <path d="M38 134 C82 118, 108 94, 134 74" fill="none" stroke="#34d399" stroke-width="4.5" stroke-linecap="round"/>
+          <path d="M134 74 C168 50, 212 64, 248 44" fill="none" stroke="#ffdf58" stroke-width="4.5" stroke-linecap="round"/>
+          <path d="M248 44 C276 28, 302 34, 314 54" fill="none" stroke="#f87171" stroke-width="4.5" stroke-linecap="round"/>
+        </svg>
+        <div class="map-overlay-top">
+          <button class="round-btn" style="background:var(--glass)" onclick="go('history')">‹</button>
+          <button class="chip-btn primary">Share · Trimmed</button>
+        </div>
+      </div>
+
+      <div class="detail-sheet">
+        <div style="display:flex;align-items:baseline;justify-content:space-between">
+          <div>
+            <div class="lbl">Sun, Dec 3 · NOSFET Aero</div>
+            <div style="font-size:32px;font-weight:800;letter-spacing:-0.035em;line-height:1.05">32.00 <span class="mod-u">mi</span></div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-size:15px;font-weight:800">2:48:10</div>
+            <div class="lbl">Moving · 3:12:48 total</div>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span style="font-size:11.5px;font-weight:700">Speed &amp; Headroom</span>
+            <span class="lbl" style="display:flex;gap:8px"><span style="color:#ffdf58">● Speed</span><span style="color:#34d399">● Margin</span></span>
+          </div>
+          <svg viewBox="0 0 300 66" style="width:100%;height:66px;display:block">
+            <path d="M0 54 C30 48, 52 24, 86 30 C118 36, 142 10, 178 16 C214 22, 244 38, 274 28 L300 46" fill="none" stroke="#ffdf58" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M0 16 C35 20, 62 36, 95 34 C126 32, 150 52, 182 46 C216 40, 246 26, 300 22" fill="none" stroke="#34d399" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round"/>
+          </svg>
+        </div>
+
+        <div class="stat-grid-2">
+          <div class="stat-cap"><div class="lbl">Max speed</div><div class="stat-cap-v">35.0 mph</div></div>
+          <div class="stat-cap"><div class="lbl">Avg moving</div><div class="stat-cap-v">11.4 mph</div></div>
+          <div class="stat-cap"><div class="lbl">Peak PWM</div><div class="stat-cap-v" style="color:var(--warn)">71% · 1.2s</div></div>
+          <div class="stat-cap"><div class="lbl">Climb</div><div class="stat-cap-v">3,264 ft</div></div>
+          <div class="stat-cap"><div class="lbl">Max temp</div><div class="stat-cap-v">61°C</div></div>
+          <div class="stat-cap"><div class="lbl">Battery</div><div class="stat-cap-v">99 → 12%</div></div>
+        </div>
+
+        <div class="chart-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span style="font-size:12px;font-weight:700">♫ Ride Soundtrack</span>
+            <span class="lbl">Forget history</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;font-size:11.5px">
+            <div style="display:flex;justify-content:space-between"><span><strong>Midnight City</strong> · M83</span><span class="lbl">2:18 PM</span></div>
+            <div style="display:flex;justify-content:space-between"><span><strong>Nightcall</strong> · Kavinsky</span><span class="lbl">2:24 PM</span></div>
+            <div style="display:flex;justify-content:space-between"><span><strong>Genesis</strong> · Justice</span><span class="lbl">2:31 PM</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    ${dock('map')}
+  `;
+}
+
+function renderMore() {
+  return `
+    <div class="hdr">
+      <span style="font-size:19px;font-weight:800;letter-spacing:-0.025em">More &amp; Gear</span>
+      <button class="chip-btn" onclick="go('garage')">Garage</button>
+    </div>
+
+    <div class="screen scroll">
+      <div class="garage-pad">
+        <div class="hw-grid">
+          <div class="hw-tile">
+            <div class="hw-top">
+              <div class="hw-badge" style="color:var(--safe)">⚡</div>
+              <span class="lbl" style="color:var(--safe)">8 mV</span>
+            </div>
+            <div>
+              <div style="font-size:14px;font-weight:800">Pack &amp; BMS</div>
+              <div class="lbl">24S · 114.2 V · 34°C</div>
+            </div>
+            <div style="display:flex;gap:2px;align-items:flex-end;height:14px;margin-top:auto">
+              ${Array.from({length:16},(_,i)=>`<span style="flex:1;height:${10+(i%4)}px;border-radius:1.5px;background:var(--safe)"></span>`).join('')}
+            </div>
+          </div>
+
+          <div class="hw-tile">
+            <div class="hw-top">
+              <div class="hw-badge" style="color:var(--danger)">◉</div>
+              <span class="rec-chip" style="padding:2px 7px;font-size:10px">REC</span>
+            </div>
+            <div>
+              <div style="font-size:14px;font-weight:800">Wi-Fi Camera</div>
+              <div class="lbl">FreedConn R3 Pro</div>
+            </div>
+            <div class="lbl" style="margin-top:auto">14 clips · Live ready</div>
+          </div>
+
+          <div class="hw-tile">
+            <div class="hw-top">
+              <div class="hw-badge" style="background:linear-gradient(135deg,#ffdf58,#fb923c);color:#111">✦</div>
+              <span class="lbl">On</span>
+            </div>
+            <div>
+              <div style="font-size:14px;font-weight:800">Bluetooth RGB</div>
+              <div class="lbl">MELK-OC21</div>
+            </div>
+            <div class="lbl" style="margin-top:auto">Amber Pulse · 3 presets</div>
+          </div>
+
+          <div class="hw-tile">
+            <div class="hw-top">
+              <div class="hw-badge" style="color:var(--info)">♫</div>
+              <span class="lbl">Saving</span>
+            </div>
+            <div>
+              <div style="font-size:14px;font-weight:800">Music</div>
+              <div class="lbl">Apple Music</div>
+            </div>
+            <div class="lbl" style="margin-top:auto">Soundtrack on</div>
+          </div>
+        </div>
+
+        <div class="lbl" style="padding-top:4px">System &amp; Diagnostics</div>
+        <div class="fleet-row">
+          <div class="fleet-left">
+            <div class="fleet-name">Setup &amp; Privacy Trim</div>
+            <div class="fleet-sub">Auto-record on · 200 m start/end trim</div>
+          </div>
+          <span style="color:var(--muted)">›</span>
+        </div>
+        <div class="fleet-row">
+          <div class="fleet-left">
+            <div class="fleet-name">Bluetooth Captures</div>
+            <div class="fleet-sub">PEVCAP diagnostics &amp; annotations</div>
+          </div>
+          <span style="color:var(--muted)">›</span>
+        </div>
+      </div>
+    </div>
+    ${dock('more')}
+  `;
+}
+
+const NOTES = {
+  euc: {
+    eyebrow: 'Original CutOut Identity · EUC Ride',
+    title: 'Swiss hardware instrument — zero circular dial, zero spreadsheet grid',
+    bullets: [
+      '<strong>Asymmetric Speed Poster (<code>86px</code>):</strong> Drops the generic car speedometer ring entirely. Giant left-aligned speed with stacked <code>mph / GPS / Peak</code> makes speed nearly twice as readable at arm’s length.',
+      '<strong>Signature CutOut Envelope Ribbon:</strong> A 20-segment full-width horizontal safety tape (F1 shift-light / avionics style) with a physical red <code>ALARM</code> gate—readable in peripheral vision without deciphering skinny side bars.',
+      '<strong>Unified Energy Module + 2×2 Bento Tiles:</strong> Pairs Battery %, Pack Voltage, and Cell Spread into one sculpted module, backed by spacious customizable 2×2 cards instead of a cramped 3×3 black table.'
+    ],
+    p1Title: 'Built from CutOut’s own DNA',
+    p1Body: 'Extends CutOut’s existing warm chalk daylight (#F4F3EC), matte graphite (#0B0D0C), and Signal Yellow (#FFDF58) tokens.',
+    p2Title: 'Unmistakably not WheelLife',
+    p2Body: 'No 270° ring, no vertical flanking tubes, no neon-on-black monospace spreadsheet, and floating pill navigation.'
+  },
+  vesc: {
+    eyebrow: 'Original CutOut Identity · VESC / Refloat',
+    title: 'Hardware-truthful footpad well + Duty Envelope tape',
+    bullets: [
+      '<strong>Dedicated Dual-Footpad Sensor Well:</strong> Shows live left/right pad voltages side by side as physical pad zones instead of plain text.',
+      '<strong>Same horizontal Envelope Ribbon:</strong> Seamless muscle memory switching from an EUC to a Refloat Onewheel, honestly labeled for VESC Duty Headroom and pushback speed.',
+      '<strong>Clean thermal &amp; tune context:</strong> Controller/motor temps and active Refloat tune profile stay glanceable with zero scrolling.'
+    ],
+    p1Title: 'Multi-PEV from the ground up',
+    p1Body: 'Every instrument module binds to Rust vehicle capabilities rather than assuming one wheel.',
+    p2Title: 'Shared visual rhythm',
+    p2Body: 'Switching vehicles keeps speed, safety envelope, and battery in identical screen positions.'
+  },
+  eskate: {
+    eyebrow: 'Original CutOut Identity · E-Skate',
+    title: 'Harmonizes the approved Oct 22 skateboard layout natively',
+    bullets: [
+      '<strong>Zero-friction harmony:</strong> Because the approved Oct 22 skateboard screen already uses bold typography + horizontal battery + warm chalk/graphite canvas, it fits this system like it was designed together from day one.',
+      '<strong>Preserves every Oct 22 rule:</strong> No "Phone control" label, no "Active" pill, persistent settings gear outside the Area input zone in bottom navigation.',
+      '<strong>Try the mode chips inside the phone:</strong> Preview <strong>Buttons</strong>, full-surface <strong>Area</strong>, and <strong>Disabled</strong>.'
+    ],
+    p1Title: 'Safety boundaries intact',
+    p1Body: 'Bottom-bar gear remains fixed and reachable outside Area touch input.',
+    p2Title: 'Zero visual whiplash',
+    p2Body: 'EUC, VESC board, and E-Skate now look like one cohesive product.'
+  },
+  garage: {
+    eyebrow: 'Original CutOut Identity · Garage',
+    title: 'Hero primary vehicle + compact multi-PEV fleet shelf',
+    bullets: [
+      '<strong>Editorial hierarchy instead of identical green-bar slabs:</strong> Your most recently ridden vehicle gets a prominent hero card with an inline battery bar and pill <code>Connect</code> action; secondary PEVs sit cleanly in a compact fleet list below.',
+      '<strong>All your PEVs on one screen:</strong> EUC, VESC Board, and E-Skate stay immediately reachable without scrolling past giant repeated banners.',
+      '<strong>Demo Mode built in:</strong> Lets new riders test any PEV class before pairing hardware.'
+    ],
+    p1Title: 'No copied bottom banners',
+    p1Body: 'Clean right-aligned pill triggers keep cards calm and architectural.',
+    p2Title: 'Local-first privacy',
+    p2Body: 'No mandatory cloud account required just to connect and ride.'
+  },
+  map: {
+    eyebrow: 'Original CutOut Identity · Map & Charging',
+    title: 'Edge-to-edge map with sculpted floating drawer and Charging Spots',
+    bullets: [
+      '<strong>Floating translucent instrument drawer:</strong> Anchors bold live speed alongside distance and moving time above crisp Pause/Stop controls.',
+      '<strong>Tap <code>Charging</code> inside the phone:</strong> Integrates CutOut’s community J1772/120V charging directory right into the same map surface.',
+      '<strong>Clean glass switcher:</strong> Replaces stock segmented chrome with lightweight floating pills.'
+    ],
+    p1Title: 'Zero competing scrolls',
+    p1Body: 'Map gestures own the viewport; controls stay docked cleanly at the bottom.',
+    p2Title: 'Charging built in',
+    p2Body: 'Find, verify, and add community plugs without leaving the ride map.'
+  },
+  history: {
+    eyebrow: 'Original CutOut Identity · History',
+    title: 'Smooth area cadence & panoramic route cards — not a bar-chart table',
+    bullets: [
+      '<strong>Editorial season hero + area curve:</strong> Switch <code>7D / 30D / All</code> inline inside a calm summary card with a continuous mileage curve instead of chunky 8-week bars.',
+      '<strong>Multi-PEV class filter chips:</strong> Filter instantly across <code>All PEVs · EUC · VESC · E-Skate</code>.',
+      '<strong>Right-aligned panoramic route previews:</strong> Gives date, vehicle, distance, duration, climb, PR star, and soundtrack count generous room with zero clipping.'
+    ],
+    p1Title: 'Distinct visual silhouette',
+    p1Body: 'Soft area curve + right-side panoramic route pills read completely differently from WheelLife’s log.',
+    p2Title: 'Zero text truncation',
+    p2Body: 'Long durations and 3,000+ ft climbs never collapse into ellipses.'
+  },
+  detail: {
+    eyebrow: 'Original CutOut Identity · Ride Detail',
+    title: 'Edge-to-edge map sheet, free dual-curve chart, and Ride Soundtrack',
+    bullets: [
+      '<strong>Overlapping sheet architecture:</strong> Full-bleed speed-colored map bleeds smoothly into a rounded sheet—more tactile and spatial than a boxed map above a black table.',
+      '<strong>Built-in Speed + Headroom dual curve:</strong> Shows how close you rode to cutout across the trip—free, never paywalled.',
+      '<strong>Explicit units + Trimmed Share + Soundtrack:</strong> Clear 2×3 sculpted stat capsules and CutOut’s unique Ride Soundtrack card.'
+    ],
+    p1Title: 'Privacy by default',
+    p1Body: 'Automatic start/end home trimming is visible right on the Share pill.',
+    p2Title: 'CutOut’s signature touch',
+    p2Body: 'Saved songs appear alongside telemetry with one-tap privacy forget.'
+  },
+  more: {
+    eyebrow: 'Original CutOut Identity · More & Gear',
+    title: '2×2 Hardware Bento Deck for CutOut’s unique accessory ecosystem',
+    bullets: [
+      '<strong>At-a-glance hardware status:</strong> Pack/BMS shows live cell balance bars, Wi-Fi Camera shows live <code>REC</code> &amp; clip count, Bluetooth RGB shows live color swatch, and Music shows soundtrack status.',
+      '<strong>Eliminates generic iOS Settings rows:</strong> Keeps the entire app feeling like bespoke rider hardware software from Connect to Setup.'
+    ],
+    p1Title: 'Unmatched ecosystem',
+    p1Body: 'Surfaces Pack/BMS, Wi-Fi cameras, Bluetooth RGB, and Music as first-class tiles.',
+    p2Title: 'Preserves navigation contract',
+    p2Body: 'Keeps Camera, Lighting, Pack, and Music cleanly under More.'
+  }
+};
+
+function render() {
+  const phone = document.getElementById('phone');
+  phone.classList.toggle('daylight', state.daylight);
+
+  const map = {
+    euc: renderEuc, vesc: renderVesc, eskate: renderEskate,
+    garage: renderGarage, map: renderMap, history: renderHistory,
+    detail: renderDetail, more: renderMore
+  };
+  document.getElementById('screenMount').innerHTML = (map[state.screen] || renderEuc)();
+
+  document.querySelectorAll('#screenTabs .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.screen === state.screen);
+  });
+  document.getElementById('btnDark').classList.toggle('active', !state.daylight);
+  document.getElementById('btnLight').classList.toggle('active', state.daylight);
+
+  const n = NOTES[state.screen];
+  document.getElementById('notesMount').innerHTML = `
+    <div class="note-card">
+      <div class="note-eyebrow">${n.eyebrow}</div>
+      <h3 class="note-title">${n.title}</h3>
+      <ul class="note-list">${n.bullets.map(b => `<li>${b}</li>`).join('')}</ul>
+    </div>
+    <div class="note-card">
+      <div class="note-eyebrow">Why this is unmistakably CutOut</div>
+      <div class="pillars-row">
+        <div class="pillar-note"><strong>${n.p1Title}</strong>${n.p1Body}</div>
+        <div class="pillar-note"><strong>${n.p2Title}</strong>${n.p2Body}</div>
+      </div>
+    </div>
+    <div class="note-card">
+      <div class="note-eyebrow">CutOut Hardware Palette</div>
+      <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:6px;font-family:var(--font-mono,monospace);font-size:10.5px">
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:12px;height:12px;border-radius:3px;background:#0b0d0c;border:1px solid #334155;display:inline-block"></i>#0B0D0C Graphite</span>
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:12px;height:12px;border-radius:3px;background:#f4f3ec;border:1px solid #94a3b8;display:inline-block"></i>#F4F3EC Chalk</span>
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:12px;height:12px;border-radius:3px;background:#ffdf58;display:inline-block"></i>#FFDF58 Signal</span>
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:12px;height:12px;border-radius:3px;background:#34d399;display:inline-block"></i>#34D399 Safe</span>
+        <span style="display:inline-flex;align-items:center;gap:5px"><i style="width:12px;height:12px;border-radius:3px;background:#f87171;display:inline-block"></i>#F87171 Cutout</span>
+      </div>
+    </div>
+  `;
+}
+
+window.go = function(s) { state.screen = s; render(); };
+window.setEskate = function(m) { state.eskateMode = m; render(); };
+window.setMapMode = function(m) { state.mapMode = m; render(); };
+window.setRange = function(r) { state.histRange = r; render(); };
+window.setFilter = function(f) { state.histFilter = f; render(); };
+
+document.querySelectorAll('#screenTabs .pill-btn').forEach(b => {
+  b.addEventListener('click', () => { state.screen = b.dataset.screen; render(); });
+});
+document.getElementById('btnDark').addEventListener('click', () => { state.daylight = false; render(); });
+document.getElementById('btnLight').addEventListener('click', () => { state.daylight = true; render(); });
+
+render();
+</script>
+</body>
+</html>
