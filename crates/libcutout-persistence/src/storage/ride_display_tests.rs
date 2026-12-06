@@ -100,3 +100,52 @@ fn ride_display_preferences_normalizes_duplicates_and_clamps_threshold_on_save()
     );
     db.shutdown().unwrap();
 }
+
+#[test]
+fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("ride-default-fallback.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+
+    let setup_default = RideDisplayPreferences {
+        face_style: RideFaceStyle::RoadSign,
+        palette: RidePalette::GraphiteSignal,
+        tiles: vec![
+            RideTelemetryTileKind::Power,
+            RideTelemetryTileKind::PackVoltage,
+        ],
+        show_session_strip: false,
+        show_envelope_ribbon: true,
+        alarm_headroom_permille: 220,
+    };
+
+    db.save_ride_display_preferences("default", setup_default.clone())
+        .unwrap();
+
+    // Newly connected vehicle without a per-device row inherits the saved "default" row.
+    assert_eq!(
+        db.ride_display_preferences("new-wheel", VehicleKind::ElectricUnicycle)
+            .unwrap(),
+        setup_default
+    );
+
+    // Explicit per-device row overrides the shared "default" row.
+    let device_specific = RideDisplayPreferences {
+        face_style: RideFaceStyle::TrailMap,
+        palette: RidePalette::TrailPine,
+        tiles: vec![RideTelemetryTileKind::ControllerTemperature],
+        show_session_strip: true,
+        show_envelope_ribbon: false,
+        alarm_headroom_permille: 180,
+    };
+    db.save_ride_display_preferences("new-wheel", device_specific.clone())
+        .unwrap();
+    assert_eq!(
+        db.ride_display_preferences("new-wheel", VehicleKind::ElectricUnicycle)
+            .unwrap(),
+        device_specific
+    );
+
+    db.shutdown().unwrap();
+}

@@ -157,3 +157,86 @@ fn garage_vehicles_rename_remove_and_validation() {
 
     db.shutdown().unwrap();
 }
+
+#[test]
+fn garage_battery_snapshot_updates_atomically_without_freshening_stale_percent() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("garage-battery-atomicity.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+
+    // Monday: observed both battery % and pack voltage.
+    db.upsert_garage_vehicle(GarageVehicleRecord {
+        platform_identifier: "euc-atomic".to_owned(),
+        display_name: "InMotion V14".to_owned(),
+        nickname: None,
+        vehicle_kind: VehicleKind::ElectricUnicycle,
+        last_connected_at_ms: 10_000,
+        last_battery_percent: Some(80),
+        last_voltage_mv: Some(118_000),
+        last_odometer_mm: None,
+        battery_observed_at_ms: Some(10_000),
+    })
+    .unwrap();
+
+    // Friday: voltage-only observation arrives with a newer timestamp -> must not pair Monday's 80% with Friday's timestamp.
+    db.upsert_garage_vehicle(GarageVehicleRecord {
+        platform_identifier: "euc-atomic".to_owned(),
+        display_name: "InMotion V14".to_owned(),
+        nickname: None,
+        vehicle_kind: VehicleKind::ElectricUnicycle,
+        last_connected_at_ms: 50_000,
+        last_battery_percent: None,
+        last_voltage_mv: Some(121_500),
+        last_odometer_mm: None,
+        battery_observed_at_ms: Some(50_000),
+    })
+    .unwrap();
+
+    let after_voltage_only = db.list_garage_vehicles().unwrap();
+    assert_eq!(after_voltage_only[0].last_battery_percent, None);
+    assert_eq!(after_voltage_only[0].last_voltage_mv, Some(121_500));
+    assert_eq!(after_voltage_only[0].battery_observed_at_ms, Some(50_000));
+
+    // Out-of-order older battery observation must not overwrite Friday's newer snapshot.
+    db.upsert_garage_vehicle(GarageVehicleRecord {
+        platform_identifier: "euc-atomic".to_owned(),
+        display_name: "InMotion V14".to_owned(),
+        nickname: None,
+        vehicle_kind: VehicleKind::ElectricUnicycle,
+        last_connected_at_ms: 20_000,
+        last_battery_percent: Some(75),
+        last_voltage_mv: Some(117_000),
+        last_odometer_mm: None,
+        battery_observed_at_ms: Some(20_000),
+    })
+    .unwrap();
+
+    let after_stale = db.list_garage_vehicles().unwrap();
+    assert_eq!(after_stale[0].last_connected_at_ms, 50_000);
+    assert_eq!(after_stale[0].last_battery_percent, None);
+    assert_eq!(after_stale[0].last_voltage_mv, Some(121_500));
+    assert_eq!(after_stale[0].battery_observed_at_ms, Some(50_000));
+
+    // Zero timestamp is normalized to None and preserves existing snapshot.
+    db.upsert_garage_vehicle(GarageVehicleRecord {
+        platform_identifier: "euc-atomic".to_owned(),
+        display_name: "InMotion V14".to_owned(),
+        nickname: None,
+        vehicle_kind: VehicleKind::ElectricUnicycle,
+        last_connected_at_ms: 60_000,
+        last_battery_percent: Some(99),
+        last_voltage_mv: None,
+        last_odometer_mm: None,
+        battery_observed_at_ms: Some(0),
+    })
+    .unwrap();
+
+    let after_zero_ts = db.list_garage_vehicles().unwrap();
+    assert_eq!(after_zero_ts[0].last_connected_at_ms, 60_000);
+    assert_eq!(after_zero_ts[0].last_battery_percent, None);
+    assert_eq!(after_zero_ts[0].last_voltage_mv, Some(121_500));
+    assert_eq!(after_zero_ts[0].battery_observed_at_ms, Some(50_000));
+
+    db.shutdown().unwrap();
+}

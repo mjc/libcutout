@@ -240,16 +240,28 @@ fn normalize_record(record: &GarageVehicleRecord) -> Result<GarageVehicleRecord,
             value: percent.to_string(),
         });
     }
+    let has_battery_reading =
+        record.last_battery_percent.is_some() || record.last_voltage_mv.is_some();
+    let battery_observed_at_ms = record
+        .battery_observed_at_ms
+        .filter(|&ts| ts > 0 && has_battery_reading);
+    let (last_battery_percent, last_voltage_mv) = if battery_observed_at_ms.is_some() {
+        (record.last_battery_percent, record.last_voltage_mv)
+    } else if has_battery_reading {
+        (record.last_battery_percent, record.last_voltage_mv)
+    } else {
+        (None, None)
+    };
     Ok(GarageVehicleRecord {
         platform_identifier,
         display_name,
         nickname,
         vehicle_kind: record.vehicle_kind,
         last_connected_at_ms: record.last_connected_at_ms,
-        last_battery_percent: record.last_battery_percent,
-        last_voltage_mv: record.last_voltage_mv,
+        last_battery_percent,
+        last_voltage_mv,
         last_odometer_mm: record.last_odometer_mm,
-        battery_observed_at_ms: record.battery_observed_at_ms,
+        battery_observed_at_ms,
     })
 }
 
@@ -275,10 +287,31 @@ fn upsert(connection: &Connection, record: &GarageVehicleRecord) -> Result<(), S
                  ELSE excluded.vehicle_kind
              END,
              last_connected_at_ms = MAX(garage_vehicles.last_connected_at_ms, excluded.last_connected_at_ms),
-             last_battery_percent = COALESCE(excluded.last_battery_percent, garage_vehicles.last_battery_percent),
-             last_voltage_mv = COALESCE(excluded.last_voltage_mv, garage_vehicles.last_voltage_mv),
+             last_battery_percent = CASE
+                 WHEN excluded.battery_observed_at_ms IS NOT NULL
+                      AND excluded.battery_observed_at_ms >= COALESCE(garage_vehicles.battery_observed_at_ms, 0)
+                     THEN excluded.last_battery_percent
+                 WHEN excluded.battery_observed_at_ms IS NULL
+                      AND garage_vehicles.battery_observed_at_ms IS NULL
+                     THEN COALESCE(excluded.last_battery_percent, garage_vehicles.last_battery_percent)
+                 ELSE garage_vehicles.last_battery_percent
+             END,
+             last_voltage_mv = CASE
+                 WHEN excluded.battery_observed_at_ms IS NOT NULL
+                      AND excluded.battery_observed_at_ms >= COALESCE(garage_vehicles.battery_observed_at_ms, 0)
+                     THEN excluded.last_voltage_mv
+                 WHEN excluded.battery_observed_at_ms IS NULL
+                      AND garage_vehicles.battery_observed_at_ms IS NULL
+                     THEN COALESCE(excluded.last_voltage_mv, garage_vehicles.last_voltage_mv)
+                 ELSE garage_vehicles.last_voltage_mv
+             END,
              last_odometer_mm = COALESCE(excluded.last_odometer_mm, garage_vehicles.last_odometer_mm),
-             battery_observed_at_ms = COALESCE(excluded.battery_observed_at_ms, garage_vehicles.battery_observed_at_ms)",
+             battery_observed_at_ms = CASE
+                 WHEN excluded.battery_observed_at_ms IS NOT NULL
+                      AND excluded.battery_observed_at_ms >= COALESCE(garage_vehicles.battery_observed_at_ms, 0)
+                     THEN excluded.battery_observed_at_ms
+                 ELSE garage_vehicles.battery_observed_at_ms
+             END",
         params![
             record.platform_identifier,
             record.display_name,

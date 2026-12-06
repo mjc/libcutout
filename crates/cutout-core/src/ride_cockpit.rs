@@ -367,6 +367,7 @@ pub struct HeadroomTraceProjection {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct StoredHeadroomSample {
+    bucket_start_ms: u64,
     at_ms: u64,
     headroom_permille: u16,
 }
@@ -375,6 +376,8 @@ struct StoredHeadroomSample {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HeadroomTraceBuffer {
     samples: VecDeque<StoredHeadroomSample>,
+    latest_at_ms: Option<u64>,
+    latest_headroom_permille: Option<u16>,
 }
 
 impl HeadroomTraceBuffer {
@@ -383,34 +386,44 @@ impl HeadroomTraceBuffer {
     pub const fn new() -> Self {
         Self {
             samples: VecDeque::new(),
+            latest_at_ms: None,
+            latest_headroom_permille: None,
         }
     }
 
     /// Clears all retained samples (e.g. on disconnect or new session).
     pub fn clear(&mut self) {
         self.samples.clear();
+        self.latest_at_ms = None;
+        self.latest_headroom_permille = None;
     }
 
     /// Records one monotonic remaining-headroom sample in permille (`0..=1_000`).
     ///
     /// Out-of-order timestamps older than the latest retained sample are ignored so stale
-    /// callbacks cannot corrupt the trace.
+    /// callbacks cannot corrupt the trace. Samples within [`HEADROOM_TRACE_COALESCE_MS`] of the
+    /// active bucket's start preserve the lowest plotted headroom inside that fixed slice while
+    /// keeping the live latest observation separate so recovery surfaces immediately.
     pub fn record(&mut self, at: MonotonicTimestamp, headroom_permille: u16) {
         let at_ms = at.as_milliseconds();
         let clamped = headroom_permille.min(1_000);
-        if let Some(last) = self.samples.back_mut() {
-            if at_ms < last.at_ms {
-                return;
-            }
-            if at_ms.saturating_sub(last.at_ms) < HEADROOM_TRACE_COALESCE_MS {
-                // Keep the lowest headroom observed within the coalescing slice so brief spikes
-                // toward cutout remain visible on the trace.
-                last.at_ms = at_ms;
-                last.headroom_permille = last.headroom_permille.min(clamped);
-                return;
-            }
+        if self.latest_at_ms.is_some_and(|prev| at_ms < prev) {
+            return;
+        }
+        self.latest_at_ms = Some(at_ms);
+        self.latest_headroom_permille = Some(clamped);
+
+        if let Some(last) = self.samples.back_mut()
+            && at_ms.saturating_sub(last.bucket_start_ms) < HEADROOM_TRACE_COALESCE_MS
+        {
+            // Keep the lowest headroom observed within this fixed coalescing slice so brief
+            // spikes toward cutout remain visible on the trace without sliding the slice forward.
+            last.at_ms = at_ms;
+            last.headroom_permille = last.headroom_permille.min(clamped);
+            return;
         }
         self.samples.push_back(StoredHeadroomSample {
+            bucket_start_ms: at_ms,
             at_ms,
             headroom_permille: clamped,
         });
@@ -463,8 +476,9 @@ impl HeadroomTraceBuffer {
             previous_at_ms = Some(sample.at_ms);
         }
 
-        let latest_sample = self.samples.back().copied();
-        let age_ms = latest_sample.map(|sample| now_ms.saturating_sub(sample.at_ms));
+        let age_ms = self
+            .latest_at_ms
+            .map(|latest_at| now_ms.saturating_sub(latest_at));
         let is_stale = age_ms.is_some_and(|age| age > stale_after_ms);
         let trailing_gap_ms = age_ms.and_then(|age| {
             if age > HEADROOM_TRACE_GAP_THRESHOLD_MS {
@@ -476,7 +490,7 @@ impl HeadroomTraceBuffer {
         let latest_headroom_permille = if is_stale {
             None
         } else {
-            latest_sample.map(|sample| sample.headroom_permille)
+            self.latest_headroom_permille
         };
         let trend = compute_trend(&points, latest_headroom_permille, alarm_threshold);
 
@@ -819,6 +833,37 @@ mod tests {
         let proj = trace.project(MonotonicTimestamp::from_milliseconds(1_080), 3_000, 200);
         assert_eq!(proj.points.len(), 1);
         assert_eq!(proj.points[0].headroom_permille, 220);
+        // Live latest reading reflects immediate recovery even inside the same coalescing slice.
+        assert_eq!(proj.latest_headroom_permille, Some(480));
+    }
+
+    #[test]
+    fn headroom_trace_high_frequency_stream_closes_buckets_and_recovers() {
+        let mut trace = HeadroomTraceBuffer::new();
+        // 20 Hz continuous stream (50 ms interval) across 1,000 ms with a mid-stream dip.
+        for step in 0_u64..=20 {
+            let at_ms = 10_000 + step * 50;
+            let headroom = match step {
+                0..=3 => 700,
+                4..=6 => 150,
+                _ => 860,
+            };
+            trace.record(MonotonicTimestamp::from_milliseconds(at_ms), headroom);
+        }
+
+        let proj = trace.project(MonotonicTimestamp::from_milliseconds(11_050), 3_000, 200);
+        // Fixed 100 ms buckets must emit multiple points instead of collapsing to 1.
+        assert!(
+            proj.points.len() >= 10,
+            "expected >= 10 buckets for 1s @ 20Hz, got {}",
+            proj.points.len()
+        );
+        // The transient dip remains visible on the plotted trace.
+        assert!(proj.points.iter().any(|p| p.headroom_permille == 150));
+        // Live headroom recovers immediately and does not stay latched at 150.
+        assert_eq!(proj.latest_headroom_permille, Some(860));
+        assert_eq!(proj.trend, HeadroomTrend::Recovering);
+        assert!(!proj.is_stale);
     }
 
     #[test]

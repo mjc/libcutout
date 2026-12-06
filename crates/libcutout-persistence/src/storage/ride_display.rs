@@ -90,12 +90,14 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
     }
 }
 
-fn load_for_device(
+/// Shared fallback device key used for pre-connection Setup display edits.
+const DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY: &str = "default";
+
+fn query_device_row(
     connection: &Connection,
     device_identity: &str,
-    vehicle_kind: VehicleKind,
-) -> Result<RideDisplayPreferences, StorageError> {
-    let stored = connection
+) -> Result<Option<(String, String, String, i64, i64, i64)>, StorageError> {
+    connection
         .query_row(
             "SELECT face_style, palette, tiles_csv, show_session_strip,
                     show_envelope_ribbon, alarm_headroom_permille
@@ -113,7 +115,19 @@ fn load_for_device(
                 ))
             },
         )
-        .optional()?;
+        .optional()
+        .map_err(StorageError::from)
+}
+
+fn load_for_device(
+    connection: &Connection,
+    device_identity: &str,
+    vehicle_kind: VehicleKind,
+) -> Result<RideDisplayPreferences, StorageError> {
+    let mut stored = query_device_row(connection, device_identity)?;
+    if stored.is_none() && device_identity != DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY {
+        stored = query_device_row(connection, DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY)?;
+    }
 
     let Some((face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm)) =
         stored

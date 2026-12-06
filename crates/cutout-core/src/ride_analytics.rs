@@ -244,6 +244,97 @@ pub fn build_ride_detail_timeline(samples: &[RideDetailSampleInput]) -> RideDeta
     }
 }
 
+/// Builds a gap-preserving [`RideDetailTimelineTrack`] bounded to at most `max_points` samples.
+///
+/// Always retains the first and last samples of the full ride plus both endpoints of every
+/// segment or dropout break, preserving full `total_duration_ms` and exact `gap_count` while
+/// stride-sampling dense interior runs so long rides never truncate mid-route.
+#[must_use]
+pub fn build_bounded_ride_detail_timeline(
+    samples: &[RideDetailSampleInput],
+    max_points: u32,
+) -> RideDetailTimelineTrack {
+    let full = build_ride_detail_timeline(samples);
+    let budget = usize::try_from(max_points.max(2)).unwrap_or(2);
+    let total = full.points.len();
+    if total <= budget {
+        return full;
+    }
+
+    // Identify connected runs [start..=end] delimited by `!connected_to_previous`.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut run_start = 0_usize;
+    for idx in 1..total {
+        if !full.points[idx].connected_to_previous {
+            runs.push((run_start, idx - 1));
+            run_start = idx;
+        }
+    }
+    runs.push((run_start, total - 1));
+
+    // Mandatory indices: start and end of every connected run (covers first/last + all gap edges).
+    let mut keep = vec![false; total];
+    let mut kept_count = 0_usize;
+    for &(start, end) in &runs {
+        if !keep[start] {
+            keep[start] = true;
+            kept_count += 1;
+        }
+        if !keep[end] {
+            keep[end] = true;
+            kept_count += 1;
+        }
+    }
+
+    // Distribute remaining interior budget proportionally across connected runs.
+    let remaining_budget = budget.saturating_sub(kept_count);
+    if remaining_budget > 0 {
+        let total_interior: usize = runs
+            .iter()
+            .map(|&(start, end)| end.saturating_sub(start).saturating_sub(1))
+            .sum();
+        if total_interior > 0 {
+            let mut allocated = 0_usize;
+            for &(start, end) in &runs {
+                let interior = end.saturating_sub(start).saturating_sub(1);
+                if interior == 0 {
+                    continue;
+                }
+                let share = ((interior as u128 * remaining_budget as u128)
+                    / (total_interior as u128)) as usize;
+                let take = share
+                    .min(interior)
+                    .min(remaining_budget.saturating_sub(allocated));
+                if take == 0 {
+                    continue;
+                }
+                for step in 1..=take {
+                    let offset = (step * (interior + 1)) / (take + 1);
+                    let idx = (start + offset).clamp(start + 1, end - 1);
+                    if !keep[idx] {
+                        keep[idx] = true;
+                        allocated += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut points = Vec::with_capacity(budget.max(kept_count));
+    for (idx, point) in full.points.into_iter().enumerate() {
+        if keep[idx] {
+            points.push(point);
+        }
+    }
+
+    RideDetailTimelineTrack {
+        points,
+        total_duration_ms: full.total_duration_ms,
+        gap_count: full.gap_count,
+        gap_threshold_ms: full.gap_threshold_ms,
+    }
+}
+
 /// Projects one scrubbed `cursor_elapsed_ms` onto `timeline` and `listening_events`.
 ///
 /// Never interpolates readings across pauses, segment breaks, or telemetry dropouts: when
@@ -597,5 +688,48 @@ mod tests {
         assert_eq!(cursor.latitude_e7, None);
         assert_eq!(cursor.longitude_e7, None);
         assert_eq!(cursor.active_listening_event_index, None);
+    }
+
+    #[test]
+    fn bounded_timeline_preserves_full_span_and_gaps_for_long_rides() {
+        let mut samples = Vec::with_capacity(5_000);
+        for idx in 0_u64..2_500 {
+            samples.push(RideDetailSampleInput {
+                elapsed_ms: idx * 1_000,
+                latitude_e7: 400_000_000 + i32::try_from(idx).unwrap_or(0),
+                longitude_e7: -1_050_000_000,
+                speed_mm_per_s: Some(6_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(90),
+                segment_id: 0,
+            });
+        }
+        // 30-second pause gap, then another 2,500 samples on segment 1.
+        for idx in 0_u64..2_500 {
+            samples.push(RideDetailSampleInput {
+                elapsed_ms: 2_530_000 + idx * 1_000,
+                latitude_e7: 400_005_000 + i32::try_from(idx).unwrap_or(0),
+                longitude_e7: -1_050_005_000,
+                speed_mm_per_s: Some(8_500),
+                headroom_permille: Some(580),
+                battery_percent: Some(72),
+                segment_id: 1,
+            });
+        }
+
+        let bounded = build_bounded_ride_detail_timeline(&samples, 400);
+        assert!(bounded.points.len() <= 400);
+        assert_eq!(bounded.gap_count, 1);
+        assert_eq!(bounded.total_duration_ms, 5_029_000);
+        assert_eq!(bounded.points.first().map(|p| p.elapsed_ms), Some(0));
+        assert_eq!(bounded.points.last().map(|p| p.elapsed_ms), Some(5_029_000));
+
+        // Gap midpoint still projects as in_gap.
+        let mid_gap = project_ride_detail_cursor(&bounded, &[], 2_515_000);
+        assert!(mid_gap.in_gap);
+        // Late timestamp near end of ride still projects validly without clamping at 2,000 samples.
+        let late = project_ride_detail_cursor(&bounded, &[], 5_028_000);
+        assert!(!late.in_gap);
+        assert_eq!(late.segment_id, Some(1));
     }
 }
