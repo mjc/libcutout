@@ -969,11 +969,7 @@ impl DeviceConnectionSession {
                     self.pending_catalog_buffered_prefix
                         .record_chunk(channel, service, bytes);
                 }
-                crate::ProtocolFamilyState::Unknown | crate::ProtocolFamilyState::Catalog(_) => {
-                    if resolution.protocol == crate::ProtocolFamilyState::Unknown {
-                        self.pending_catalog_buffered_prefix.clear();
-                    }
-                }
+                crate::ProtocolFamilyState::Catalog(_) => {}
                 _ => self.pending_catalog_buffered_prefix.clear(),
             }
         }
@@ -2814,6 +2810,7 @@ mod tests {
                 if *channel == MAHLE_WRITE_CHANNEL && bytes.as_slice() == MAHLE_QUERY_PROTOCOL
         )));
         out.clear();
+        assert!(mahle.next_tick_at().is_some());
         cutout_core::ProtocolSession::handle(
             &mut mahle,
             cutout_core::SessionInput::Notification {
@@ -2824,6 +2821,7 @@ mod tests {
             },
             &mut out,
         );
+        assert_eq!(mahle.next_tick_at(), None);
         out.clear();
         cutout_core::ProtocolSession::handle(
             &mut mahle,

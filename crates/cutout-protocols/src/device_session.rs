@@ -325,8 +325,7 @@ impl DeviceSession {
             DeviceSessionEngine::Vesc(session) => {
                 session.setting_authorization_expires_at(authorization)
             }
-            DeviceSessionEngine::Backfire(_) => None,
-            DeviceSessionEngine::ReadOnly(session) => session.next_tick_at(),
+            DeviceSessionEngine::Backfire(_) | DeviceSessionEngine::ReadOnly(_) => None,
         }
     }
 

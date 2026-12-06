@@ -231,6 +231,14 @@ impl<C: ReadOnlyProtocolCodec> GenericReadOnlySession<C> {
     pub fn notification_buffer_state(&self) -> NotificationBufferState {
         self.codec.notification_buffer_state()
     }
+
+    /// Returns the next host polling tick timestamp requested by the active codec, if any.
+    #[must_use]
+    pub fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
+        (self.connected && self.codec.poll_interval_ms().is_some())
+            .then_some(self.next_poll_at)
+            .flatten()
+    }
 }
 
 impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
@@ -285,6 +293,9 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
                 self.last_host_time = monotonic_ms;
                 self.codec
                     .ingest_notification(channel, service, bytes, monotonic_ms, output);
+                if self.codec.poll_interval_ms().is_none() {
+                    self.next_poll_at = None;
+                }
             }
             SessionInput::Command(command) => {
                 let kind = command.kind();
@@ -361,7 +372,7 @@ impl<C: ReadOnlyProtocolCodec + Clone + 'static> CatalogSessionBackend
     }
 
     fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
-        self.connected.then_some(self.next_poll_at).flatten()
+        Self::next_tick_at(self)
     }
 
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend> {

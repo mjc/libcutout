@@ -576,6 +576,9 @@ public final class CutoutSessionCore: NSObject {
         },
         recordWrite: { [weak self] channel, bytes in
             self?.record("write_without_response=\(channel.coreBluetoothUuid.uuidString) bytes=\(bytes.count)")
+        },
+        recordWriteWithResponse: { [weak self] channel, bytes in
+            self?.record("write_with_response=\(channel.coreBluetoothUuid.uuidString) bytes=\(bytes.count)")
         }
     )
     private var pendingServiceDiscoveries = Set<CBUUID>()
@@ -3917,18 +3920,17 @@ extension CutoutSessionCore {
             subscribedCharacteristics[channel] = characteristic
             return
         }
-        if channel == .backfireTelemetry,
-            characteristic.service?.uuid == BluetoothUuid.backfireService.coreBluetoothUuid
-        {
-            subscribedCharacteristics[channel] = characteristic
-            return
-        }
         if let preferredData = mobilePreferredSubscriptionService(channel: channel.bytes),
-            let preferredUuid = BluetoothUuid(preferredData),
-            characteristic.service?.uuid == preferredUuid.coreBluetoothUuid
+            let preferredUuid = BluetoothUuid(preferredData)
         {
-            subscribedCharacteristics[channel] = characteristic
-            return
+            let preferredCbUuid = preferredUuid.coreBluetoothUuid
+            if characteristic.service?.uuid == preferredCbUuid {
+                subscribedCharacteristics[channel] = characteristic
+                return
+            }
+            if existing.service?.uuid == preferredCbUuid {
+                return
+            }
         }
         guard preferredServiceUuid(for: selectedProtocol, route: selectedRoute) == characteristic.service?.uuid else {
             return

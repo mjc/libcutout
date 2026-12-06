@@ -5638,12 +5638,21 @@ extension CoreBluetoothScanPolicy {
                 onReceipt(.rejected)
                 return .rejected
             }
+            if writeType == .withResponse {
+                guard isCurrent() else {
+                    onReceipt(.cancelled)
+                    return .cancelled
+                }
+                peripheral.writeValue(bytes, for: characteristic, type: .withResponse)
+                onReceipt(.submitted)
+                return .submitted
+            }
             return pendingWithoutResponseWrites.submit(
-                canSend: { writeType == .withResponse || peripheral.canSendWriteWithoutResponse },
+                canSend: { peripheral.canSendWriteWithoutResponse },
                 priority: priority,
                 isCurrent: isCurrent,
                 write: { [peripheral] in
-                    peripheral.writeValue(bytes, for: characteristic, type: writeType)
+                    peripheral.writeValue(bytes, for: characteristic, type: .withoutResponse)
                 },
                 onReceipt: onReceipt
             )
