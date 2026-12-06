@@ -658,4 +658,35 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn discovery_transport_services_cover_every_non_generic_catalog_service() {
+        use cutout_core::BluetoothServiceUuid;
+
+        use crate::protocols::{
+            ble_cycling::BLE_BATTERY_SERVICE_CHANNEL, inmotion_v1::INMOTION_V1_WRITE_SERVICE,
+        };
+
+        let scanned = &BluetoothServiceUuid::DISCOVERY_TRANSPORT_SERVICES;
+        assert!(
+            !scanned
+                .iter()
+                .any(|u| *u.as_bytes() == BLE_BATTERY_SERVICE_CHANNEL.as_bytes()),
+            "generic Battery Service 0x180F must stay excluded from transport scan filters"
+        );
+        for desc in PROTOCOL_DESCRIPTORS {
+            for service in desc.service_channels {
+                if *service == BLE_BATTERY_SERVICE_CHANNEL || *service == INMOTION_V1_WRITE_SERVICE
+                {
+                    continue;
+                }
+                assert!(
+                    scanned.iter().any(|u| *u.as_bytes() == service.as_bytes()),
+                    "protocol {} service {:?} missing from BluetoothServiceUuid::DISCOVERY_TRANSPORT_SERVICES",
+                    desc.id.as_str(),
+                    service
+                );
+            }
+        }
+    }
 }

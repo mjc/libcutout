@@ -1858,10 +1858,18 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     func testObservedAdvertisementsUpdatePickerScanState() {
-        XCTAssertEqual(
-            Set(CoreBluetoothScanPolicy.aeroFalcon.serviceUuids),
-            Set([.eucSerialFfe0, .vescSerialFff0, .vescNordicUartService, .backfireService])
-        )
+        let scanUuids = Set(CoreBluetoothScanPolicy.aeroFalcon.serviceUuids)
+        let requiredLegacy: [BluetoothUuid] = [
+            .eucSerialFfe0, .vescSerialFff0, .vescNordicUartService, .backfireService,
+        ]
+        for legacy in requiredLegacy {
+            XCTAssertTrue(scanUuids.contains(legacy))
+        }
+        XCTAssertTrue(scanUuids.contains(.bluetooth16(0xFF00)))
+        XCTAssertTrue(scanUuids.contains(.bluetooth16(0x1816)))
+        XCTAssertTrue(scanUuids.contains(.bluetooth16(0x1826)))
+        XCTAssertTrue(scanUuids.contains(.bluetooth16(0xFEFB)))
+        XCTAssertFalse(scanUuids.contains(.bluetooth16(0x180F)))
         let core = CutoutSessionCore()
         var observedStates: [DevicePickerScanState] = []
         core.onScanStateChange = { observedStates.append($0) }

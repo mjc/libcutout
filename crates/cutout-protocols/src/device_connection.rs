@@ -886,7 +886,6 @@ impl DeviceConnectionSession {
         if !self.state.connection.is_current(token) {
             return None;
         }
-        let was_catalog_buffered = self.detector.catalog_probes_have_buffered_input();
         if let DeviceDetectionEvent::Gatt { .. } = event {
             self.pending_catalog_buffered_prefix.clear();
         }
@@ -915,7 +914,9 @@ impl DeviceConnectionSession {
                 } else {
                     self.pending_catalog_buffered_prefix.clear();
                 }
-            } else if !was_catalog_buffered && !now_catalog_buffered {
+            } else if resolution.protocol == crate::ProtocolFamilyState::Unknown
+                && !now_catalog_buffered
+            {
                 self.pending_catalog_buffered_prefix.clear();
             }
         }

@@ -260,7 +260,10 @@ impl VescCustomFrameDecoder {
                     if buf.len() < total_len {
                         return FrameScan::NeedMore;
                     }
-                    // Skip valid or bounded 0x04 extended VESC frames without re-scanning inner bytes.
+                    if buf.get(total_len.saturating_sub(1)) != Some(&0x03) {
+                        return FrameScan::Invalid;
+                    }
+                    // Skip valid bounded 0x04 extended VESC frames without re-scanning inner bytes.
                     return FrameScan::Complete {
                         frame: ArrayVec::new(),
                         consumed: total_len,

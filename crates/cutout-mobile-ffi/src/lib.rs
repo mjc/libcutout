@@ -21738,6 +21738,65 @@ mod tests {
     }
 
     #[test]
+    fn mobile_discovery_includes_catalog_only_services_while_rejecting_bare_battery_service() {
+        let scan_uuids = mobile_discovery_scan_service_uuids();
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::JBD_BMS_FF00.as_bytes())
+        );
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::ONEWHEEL_FM_F300.as_bytes())
+        );
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::SHIMANO_STEPS_18EF.as_bytes())
+        );
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::ZERO_GEN3_FEFB.as_bytes())
+        );
+
+        for service in [
+            CoreBluetoothServiceUuid::JBD_BMS_FF00,
+            CoreBluetoothServiceUuid::ONEWHEEL_FM_F300,
+            CoreBluetoothServiceUuid::SHIMANO_STEPS_18EF,
+            CoreBluetoothServiceUuid::STARK_DRIVE_2000,
+            CoreBluetoothServiceUuid::ZERO_GEN3_FEFB,
+            CoreBluetoothServiceUuid::CYCLING_CSC_1816,
+            CoreBluetoothServiceUuid::LENZOD_7777,
+            CoreBluetoothServiceUuid::TUYA_FD50,
+        ] {
+            let candidate = mobile_discovery_candidate_from_advertisement(
+                "catalog-device".to_owned(),
+                Some("Catalog Device".to_owned()),
+                vec![discovery_service(service)],
+            );
+            assert!(candidate.is_picker_candidate);
+            assert_eq!(
+                candidate.support,
+                DiscoveryCandidateSupport::ProbeRecommended
+            );
+            assert_eq!(candidate.connection_route, None);
+        }
+
+        // Ubiquitous Bluetooth SIG Battery Service (0x180F) alone must remain excluded.
+        let bare_bas = mobile_discovery_candidate_from_advertisement(
+            "headphones".to_owned(),
+            Some("Headphones".to_owned()),
+            vec![discovery_service(
+                CoreBluetoothServiceUuid::from_bluetooth16(0x180f),
+            )],
+        );
+        assert!(!bare_bas.is_picker_candidate);
+        assert_eq!(bare_bas.support, DiscoveryCandidateSupport::RejectedNoise);
+    }
+
+    #[test]
     fn mobile_manual_discovery_candidate_is_typed_placeholder() {
         let candidate = mobile_manual_discovery_candidate();
 

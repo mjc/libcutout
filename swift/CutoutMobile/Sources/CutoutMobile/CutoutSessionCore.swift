@@ -2463,15 +2463,7 @@ public final class CutoutSessionCore: NSObject {
     }
 
     private var discoveryServiceUuidsForSelectedRoute: [CBUUID]? {
-        guard !isRecordOnly else {
-            return nil
-        }
-        switch selectedRoute {
-        case .electricUnicycle:
-            return CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids
-        case .onewheel, .eskate, .scooter, nil:
-            return nil
-        }
+        nil
     }
 
     private func handleDisconnect(from peripheral: CBPeripheral, error: Error?) {

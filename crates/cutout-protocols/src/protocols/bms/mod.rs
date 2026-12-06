@@ -17,8 +17,8 @@ use cutout_core::{
     BATTERY_CELL_VOLTAGE_VALUES_MAX, BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCellVoltages,
     BatteryCurrent, BatteryInfo, BatteryLevel, BatteryPageMetadata, BatteryPagePayload,
     BatteryReadback, BmsCellIndex, BmsObservationIndex, BmsPackIndex, DeviceEvent, Measured,
-    MonotonicTimestamp, ProtocolSelector, ReadOnlyResponse, SessionOutput, TelemetryDelta,
-    Temperature, VerificationStatus, Voltage,
+    MonotonicTimestamp, ProtocolSelector, ProtocolTag, ReadOnlyResponse, SessionOutput,
+    TelemetryDelta, Temperature, VerificationStatus, Voltage,
 };
 
 use crate::protocols::source_verified;
@@ -161,6 +161,8 @@ impl StandaloneBmsSnapshot {
 
     fn emit_cell_voltage_pages(&self, battery_info: BatteryInfo, output: &mut Vec<SessionOutput>) {
         // Emit populated cell runs in up to 15-cell pages so interior gaps preserve physical indices.
+        // Tag cell runs distinctly by physical `first_cell` index so adjacent 16-cell register
+        // banks (`0..16` and `16..32`) never collide in `same_bms_page` retention.
         let base_page = usize::from(self.cell_voltage_offset) / BATTERY_CELL_VOLTAGE_VALUES_MAX;
         let mut emitted_pages = 0_usize;
         let mut idx = 0_usize;
@@ -189,10 +191,12 @@ impl StandaloneBmsSnapshot {
             let first_cell = self
                 .cell_voltage_offset
                 .saturating_add(u16::try_from(run_start).unwrap_or(u16::MAX));
+            let cell_tag = ProtocolTag::new(0x0100_u16.saturating_add(first_cell));
             let page_meta = BatteryPageMetadata::cell_voltage(
                 ProtocolSelector::new(selector_num),
                 VerificationStatus::SourceVerified,
-            );
+            )
+            .with_tag(cell_tag);
             let readback = BatteryReadback::available(BatteryPagePayload::cell_voltage(
                 page_meta,
                 battery_info,
@@ -207,7 +211,8 @@ impl StandaloneBmsSnapshot {
     }
 
     fn emit_temperature_pages(&self, battery_info: BatteryInfo, output: &mut Vec<SessionOutput>) {
-        // Emit temperature pages (up to 6 sensors per page) so BmsTemperatureSummary retains all sensors.
+        // Emit temperature pages (up to 6 sensors per page) with disjoint `0x0200+` tags so they
+        // never collide with untagged raw pack metadata pages even when registers overlap.
         for (page_idx, chunk) in self
             .temperatures
             .chunks(BATTERY_TEMPERATURE_VALUES_PER_PAGE)
@@ -218,10 +223,14 @@ impl StandaloneBmsSnapshot {
                 *slot = Some(source_verified(temp));
             }
             let selector_num = u8::try_from(page_idx.saturating_add(16)).unwrap_or(u8::MAX);
+            let temp_tag = ProtocolTag::new(
+                0x0200_u16.saturating_add(u16::try_from(page_idx).unwrap_or(u16::MAX)),
+            );
             let page_meta = BatteryPageMetadata::temperature(
                 ProtocolSelector::new(selector_num),
                 VerificationStatus::SourceVerified,
-            );
+            )
+            .with_tag(temp_tag);
             let readback = BatteryReadback::available(BatteryPagePayload::temperature_values(
                 page_meta,
                 battery_info,

@@ -396,4 +396,49 @@ mod tests {
             Some(88)
         );
     }
+
+    #[test]
+    fn greenway_32s_banks_preserve_cell_15_and_all_second_bank_cells_without_eviction() {
+        let mut bank1 = Vec::new();
+        for i in 0..16_u16 {
+            bank1.extend_from_slice(&(3_800 + i).to_le_bytes());
+        }
+        let mut bank2 = Vec::new();
+        for i in 0..16_u16 {
+            bank2.extend_from_slice(&(3_900 + i).to_le_bytes());
+        }
+        let f1 = build_greenway_response(GREENWAY_REG_CELLS_1, &bank1);
+        let f2 = build_greenway_response(GREENWAY_REG_CELLS_2, &bank2);
+
+        let mut host = cutout_core::HostSession::new(crate::protocols::GenericReadOnlySession::<
+            GreenwayBmsCodec,
+        >::default());
+        host.ingest(cutout_core::SessionInput::Notification {
+            channel: GREENWAY_DATA_CHANNEL,
+            service: Some(GREENWAY_SERVICE_CHANNEL),
+            bytes: &f1,
+            monotonic_ms: MonotonicTimestamp::new(10),
+        });
+        host.ingest(cutout_core::SessionInput::Notification {
+            channel: GREENWAY_DATA_CHANNEL,
+            service: Some(GREENWAY_SERVICE_CHANNEL),
+            bytes: &f2,
+            monotonic_ms: MonotonicTimestamp::new(20),
+        });
+
+        let summary = host.session_state().telemetry().bms.observation_summary();
+        assert_eq!(summary.observations.len(), 32);
+        for (i, obs) in summary.observations.iter().take(16).enumerate() {
+            assert_eq!(
+                obs.voltage.as_millivolts(),
+                3_800 + i32::try_from(i).unwrap()
+            );
+        }
+        for (i, obs) in summary.observations.iter().skip(16).enumerate() {
+            assert_eq!(
+                obs.voltage.as_millivolts(),
+                3_900 + i32::try_from(i).unwrap()
+            );
+        }
+    }
 }
