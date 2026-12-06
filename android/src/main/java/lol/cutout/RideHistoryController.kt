@@ -1,8 +1,10 @@
 package lol.cutout
 
+import android.util.Log
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileRideCursorDto
+import uniffi.cutout_mobile_ffi.MobileRideDatabaseException
 import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
@@ -208,9 +210,12 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             val rollups = MobileRideHistoryPeriodDto.entries.associateWith { period ->
                 db.rideHistoryRollup(period, nowMs, currentFilter)
             }
-            val vehicleKinds = runCatching {
+            val vehicleKinds = try {
                 db.listGarageVehicles().associate { it.platformIdentifier to it.vehicleKind }
-            }.getOrDefault(emptyMap())
+            } catch (error: MobileRideDatabaseException) {
+                Log.w(TAG, "Failed to load garage vehicle kinds for history rollup", error)
+                emptyMap()
+            }
             val rollupFilter = currentFilter.copy(createdAfterMilliseconds = null)
             val rollupRides = mutableListOf<MobileRideRecordDto>()
             var rollupCursor: MobileRideCursorDto? = null
@@ -220,7 +225,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 rollupCursor = rollupPage.nextCursor
             } while (rollupCursor != null && rollupRides.size < 1_000)
 
-            val contextThumbnails = runCatching {
+            val contextThumbnails = try {
                 db.projectHistoryContext(
                     MobileRideHistoryContextOptionsDto(
                         filter = rollupFilter,
@@ -244,7 +249,10 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                         )
                     }
                 }
-            }.getOrDefault(emptyMap())
+            } catch (error: MobileRideDatabaseException) {
+                Log.w(TAG, "Failed to project history context thumbnails", error)
+                emptyMap()
+            }
             RefreshPayload(
                 rides = rides,
                 nextCursor = page.nextCursor,
@@ -498,4 +506,8 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
     )
 
     private fun notifyChanged() { onChanged?.invoke() }
+
+    private companion object {
+        const val TAG = "RideHistoryController"
+    }
 }

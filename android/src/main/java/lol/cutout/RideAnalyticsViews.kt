@@ -747,32 +747,39 @@ class RouteThumbnailView(context: Context) : View(context) {
         val pad = ui.dp(4).toFloat()
         val innerW = (w - 2f * pad).coerceAtLeast(1f)
         val innerH = (h - 2f * pad).coerceAtLeast(1f)
-        fun xAt(p: MobileRouteThumbnailPointDto) = pad + (p.xPermille.toFloat() / 1_000f) * innerW
-        fun yAt(p: MobileRouteThumbnailPointDto) = pad + (p.yPermille.toFloat() / 1_000f) * innerH
 
         if (projected.size == 1) {
             val p = projected[0]
             dotPaint.color = tierColor(p.intensity)
-            canvas.drawCircle(xAt(p), yAt(p), ui.dp(3).toFloat(), dotPaint)
+            canvas.drawCircle(
+                pad + (p.xPermille.toFloat() / 1_000f) * innerW,
+                pad + (p.yPermille.toFloat() / 1_000f) * innerH,
+                ui.dp(3).toFloat(),
+                dotPaint,
+            )
             return
         }
 
         for (i in 1 until projected.size) {
             val prev = projected[i - 1]
             val curr = projected[i]
+            val prevX = pad + (prev.xPermille.toFloat() / 1_000f) * innerW
+            val prevY = pad + (prev.yPermille.toFloat() / 1_000f) * innerH
+            val currX = pad + (curr.xPermille.toFloat() / 1_000f) * innerW
+            val currY = pad + (curr.yPermille.toFloat() / 1_000f) * innerH
             if (curr.connectedToPrevious) {
                 linePaint.color = tierColor(curr.intensity)
-                canvas.drawLine(xAt(prev), yAt(prev), xAt(curr), yAt(curr), linePaint)
+                canvas.drawLine(prevX, prevY, currX, currY, linePaint)
             } else {
                 val prevIsolated = i == 1 || !projected[i - 1].connectedToPrevious
                 if (prevIsolated) {
                     dotPaint.color = tierColor(prev.intensity)
-                    canvas.drawCircle(xAt(prev), yAt(prev), ui.dp(2).toFloat(), dotPaint)
+                    canvas.drawCircle(prevX, prevY, ui.dp(2).toFloat(), dotPaint)
                 }
                 val currIsolated = i == projected.lastIndex || !projected[i + 1].connectedToPrevious
                 if (currIsolated) {
                     dotPaint.color = tierColor(curr.intensity)
-                    canvas.drawCircle(xAt(curr), yAt(curr), ui.dp(2).toFloat(), dotPaint)
+                    canvas.drawCircle(currX, currY, ui.dp(2).toFloat(), dotPaint)
                 }
             }
         }

@@ -132,6 +132,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         visibility = View.GONE
     }
     private val readoutCard: LinearLayout
+    private val metricLabelViews = mutableListOf<TextView>()
     private val elapsedValueView: TextView
     private val speedValueView: TextView
     private val headroomValueView: TextView
@@ -257,6 +258,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         background = ui.rounded(18, ui.card, outlined = true)
         readoutCard.background = ui.rounded(12, ui.background, outlined = true)
         titleView.setTextColor(ui.foreground)
+        for (i in 0 until metricLabelViews.size) metricLabelViews[i].setTextColor(ui.muted)
         gapBadgeView.setTextColor(ui.highContrastCaution)
         gapBadgeView.background = ui.rounded(8, ui.background, outlined = true).apply {
             setStroke(ui.dp(1).coerceAtLeast(1), ui.highContrastCaution)
@@ -268,11 +270,13 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
 
     private fun addMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
         val cell = ui.column()
-        cell.addView(ui.text(context.getString(labelRes), 11.5f, false, ui.muted).apply {
+        val labelView = ui.text(context.getString(labelRes), 11.5f, false, ui.muted).apply {
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
-        })
+        }
+        metricLabelViews += labelView
+        cell.addView(labelView)
         val value = ui.text(context.getString(R.string.unavailable), 15f, true, ui.foreground).apply {
             tag = valueTag
             fontFeatureSettings = "tnum"
@@ -608,7 +612,6 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                     downX = event.x
                     downY = event.y
                     isHorizontalScrub = false
-                    scrubToX(event.x)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -622,6 +625,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                         if (dx > touchSlop && dx >= dy) {
                             isHorizontalScrub = true
                             parent?.requestDisallowInterceptTouchEvent(true)
+                        } else {
+                            return true
                         }
                     }
                     scrubToX(event.x)
@@ -629,6 +634,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 }
                 MotionEvent.ACTION_UP -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    if (!isHorizontalScrub) {
+                        scrubToX(event.x)
+                    }
                     isHorizontalScrub = false
                     performClick()
                     return true
@@ -929,21 +937,32 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
                         else -> -1
                     }
                     var x = 0f
-                    fun drawSlice(index: Int, share: Int, color: Int) {
-                        if (share <= 0) return
-                        val segW = if (index == lastActive) (w - x) else (share / total) * w
-                        segRect.set(x, 0f, (x + segW).coerceAtMost(w), h)
-                        paint.color = color
-                        canvas.drawRect(segRect, paint)
-                        x += segW
-                    }
-                    drawSlice(0, cruise, activePalette.safe)
-                    drawSlice(1, fast, activePalette.caution)
-                    drawSlice(2, send, activePalette.alert)
-                    drawSlice(3, unknown, cockpitColorWithAlpha(activePalette.muted, 0.4f))
+                    x = drawSlice(canvas, x, w, h, total, 0, lastActive, cruise, activePalette.safe)
+                    x = drawSlice(canvas, x, w, h, total, 1, lastActive, fast, activePalette.caution)
+                    x = drawSlice(canvas, x, w, h, total, 2, lastActive, send, activePalette.alert)
+                    drawSlice(canvas, x, w, h, total, 3, lastActive, unknown, cockpitColorWithAlpha(activePalette.muted, 0.4f))
                 }
             }
             canvas.restoreToCount(save)
+        }
+
+        private fun drawSlice(
+            canvas: Canvas,
+            startX: Float,
+            totalWidth: Float,
+            height: Float,
+            total: Float,
+            index: Int,
+            lastActive: Int,
+            share: Int,
+            color: Int,
+        ): Float {
+            if (share <= 0) return startX
+            val segW = if (index == lastActive) (totalWidth - startX) else (share / total) * totalWidth
+            segRect.set(startX, 0f, (startX + segW).coerceAtMost(totalWidth), height)
+            paint.color = color
+            canvas.drawRect(segRect, paint)
+            return startX + segW
         }
     }
 }

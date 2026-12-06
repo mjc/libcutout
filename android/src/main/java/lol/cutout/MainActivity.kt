@@ -388,7 +388,9 @@ class MainActivity : Activity() {
         if (isFinishing || isDestroyed) return
         garageVehiclesById = vehicles.associateBy { it.platformIdentifier }
         picker.setGarageVehicles(vehicles)
-        ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
+        if (!demoController.isActive) {
+            ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
+        }
     }
 
     private fun loadGarageVehicles() {

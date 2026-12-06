@@ -46,6 +46,7 @@ import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
+import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
@@ -179,6 +180,7 @@ class RideDashboardView(
     private var primaryDividerTop: View? = null
     private var classificationRequirement: MobileVehicleClassificationRequirementDto? = null
     private var applicationDiscoveryFailed = false
+    private var detachedAfterAttach = false
     private var demoState: DemoDashboardState? = null
     private var demoBannerView: LinearLayout? = null
     private var demoBannerBadgeView: TextView? = null
@@ -281,7 +283,9 @@ class RideDashboardView(
             }
         }
         app.rides.withDatabase({ it.rideDisplayPreferences(deviceIdentity, vehicleKind) }) { result ->
-            if (loadingPreferencesTarget != target || loadingPreferencesGeneration != generation) return@withDatabase
+            if (detachedAfterAttach || loadingPreferencesTarget != target || loadingPreferencesGeneration != generation) {
+                return@withDatabase
+            }
             result.onSuccess { loaded ->
                 applyDisplayPreferences(loaded)
             }.onFailure {
@@ -326,26 +330,33 @@ class RideDashboardView(
         val token = connection?.token
         active = connection?.transport?.let { it != MobileConnectionTransportStateDto.DISCONNECTED } == true
 
-        val tracker = requireTracker()
-        if (!active || token == null) {
+        val tracker: MobileRideCockpitTracker? = if (activeDemo != null || !active || token == null) {
             cancelStalenessRefresh()
             if (trackedAttemptToken != null) {
-                tracker.reset()
+                cockpitTracker?.reset()
                 trackedAttemptToken = null
                 lastObservedSnapshot = null
                 lastObservedAtMs = null
             }
-        } else if (trackedAttemptToken != token) {
-            val previousPlatform = trackedAttemptToken?.platformIdentifier
-            cancelStalenessRefresh()
-            tracker.reset()
-            trackedAttemptToken = token
-            lastObservedSnapshot = null
-            lastObservedAtMs = null
-            if (previousPlatform != null && previousPlatform != token.platformIdentifier) {
-                customPreferencesLoaded = false
-                lastDefaultVehicleKind = null
+            if (activeDemo != null) {
+                closeTracker()
             }
+            null
+        } else {
+            val activeTracker = if (detachedAfterAttach) cockpitTracker else requireTracker()
+            if (trackedAttemptToken != token) {
+                val previousPlatform = trackedAttemptToken?.platformIdentifier
+                cancelStalenessRefresh()
+                activeTracker?.reset()
+                trackedAttemptToken = token
+                lastObservedSnapshot = null
+                lastObservedAtMs = null
+                if (previousPlatform != null && previousPlatform != token.platformIdentifier) {
+                    customPreferencesLoaded = false
+                    lastDefaultVehicleKind = null
+                }
+            }
+            activeTracker
         }
 
         val vehicleKind = identity?.vehicleKind
@@ -408,7 +419,7 @@ class RideDashboardView(
                 snapshot?.atMs?.milliseconds,
                 nowMs,
             )
-            if (readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null && telemetryFresh) {
+            if (readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null && telemetryFresh && tracker != null) {
                 val observedAt = snapshot.atMs?.milliseconds ?: nowMs
                 if (snapshot != lastObservedSnapshot || observedAt != lastObservedAtMs) {
                     tracker.observeSnapshot(snapshot, observedAt)
@@ -416,12 +427,12 @@ class RideDashboardView(
                     lastObservedAtMs = observedAt
                 }
             }
-            traceProjection = tracker.projectHeadroomTrace(
+            traceProjection = tracker?.projectHeadroomTrace(
                 nowMs,
                 TELEMETRY_STALE_AFTER_MS,
                 displayPreferences.alarmHeadroomPermille,
-            )
-            sessionPeaks = tracker.sessionPeaks()
+            ) ?: emptyTraceProjection(displayPreferences.alarmHeadroomPermille)
+            sessionPeaks = tracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
             isStaleTelemetry = snapshot != null && !telemetryFresh
             headroomStale = snapshot != null && (!telemetryFresh || traceProjection.isStale)
         }
@@ -680,8 +691,7 @@ class RideDashboardView(
         }
         sessionStripView?.let { strip ->
             if (strip.visibility == VISIBLE) {
-                val peaks = cockpitTracker?.sessionPeaks()
-                    ?: MobileRideSessionPeaksDto(null, null, null, null, null, null, null, null)
+                val peaks = cockpitTracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
                 strip.update(activePalette(), recordingTripText(), peaks, RideMetricFormatting.speedUnit(context))
             }
         }
@@ -762,6 +772,7 @@ class RideDashboardView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        detachedAfterAttach = false
         if (demoState != null) return
         val current = latestPresentation ?: return
         if (cockpitTracker == null) {
@@ -793,6 +804,9 @@ class RideDashboardView(
     }
 
     override fun onDetachedFromWindow() {
+        detachedAfterAttach = true
+        loadingPreferencesTarget = null
+        loadingPreferencesGeneration += 1
         cancelStalenessRefresh()
         detailsDialog?.dismiss()
         detailsDialog = null
@@ -1192,6 +1206,22 @@ class RideDashboardView(
             setTextColor(cockpitContrastInk(palette.caution))
         }
         demoBannerMessageView?.setTextColor(palette.ink)
+        demoDropoutButton?.apply {
+            setTextColor(palette.ink)
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (palette.dark) 0x33FFFFFF else 0x22000000),
+                cockpitCardDrawable(context, palette.card, palette.caution, radiusDp = 14f, strokeDp = 1.5f),
+                null,
+            )
+        }
+        demoExitButton?.apply {
+            setTextColor(palette.ink)
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (palette.dark) 0x33FFFFFF else 0x22000000),
+                cockpitCardDrawable(context, palette.card, palette.alert, radiusDp = 14f, strokeDp = 1.5f),
+                null,
+            )
+        }
     }
 
     private fun buildDemoControlsBar(palette: RideCockpitPalette): LinearLayout {
@@ -2108,6 +2138,18 @@ class RideDashboardView(
         private const val TELEMETRY_STALE_AFTER_MS = 2_000UL
         private const val MECHANICAL_PLATE_DARK = 0xFF0E1310.toInt()
         private const val MECHANICAL_PLATE_LIGHT = 0xFFE4E7DC.toInt()
+        private fun emptyTraceProjection(alarmThresholdPermille: UShort) = MobileHeadroomTraceProjectionDto(
+            windowMs = 10_000u,
+            points = emptyList(),
+            latestHeadroomPermille = null,
+            trailingGapMs = null,
+            isStale = false,
+            trend = MobileHeadroomTrendDto.UNAVAILABLE,
+            alarmThresholdPermille = alarmThresholdPermille,
+        )
+        private val EMPTY_SESSION_PEAKS = MobileRideSessionPeaksDto(
+            null, null, null, null, null, null, null, null,
+        )
     }
 }
 

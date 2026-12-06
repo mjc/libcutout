@@ -491,15 +491,6 @@ class HeadroomCockpitView(context: Context) : View(context) {
             var segStarted = false
             var segFirstX = 0f
             var prevX = 0f
-            var prevY = 0f
-
-            fun closeArea() {
-                if (segStarted) {
-                    areaPath.lineTo(prevX, bottom)
-                    areaPath.lineTo(segFirstX, bottom)
-                    areaPath.close()
-                }
-            }
 
             if (points.size == 1 && !stale) {
                 val p = points[0]
@@ -518,7 +509,11 @@ class HeadroomCockpitView(context: Context) : View(context) {
                     val x = left + (point.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW
                     val y = bottom - (point.headroomPermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
                     if (!point.connectedToPrevious || !segStarted) {
-                        closeArea()
+                        if (segStarted) {
+                            areaPath.lineTo(prevX, bottom)
+                            areaPath.lineTo(segFirstX, bottom)
+                            areaPath.close()
+                        }
                         tracePath.moveTo(x, y)
                         areaPath.moveTo(x, y)
                         segFirstX = x
@@ -528,9 +523,12 @@ class HeadroomCockpitView(context: Context) : View(context) {
                         areaPath.lineTo(x, y)
                     }
                     prevX = x
-                    prevY = y
                 }
-                closeArea()
+                if (segStarted) {
+                    areaPath.lineTo(prevX, bottom)
+                    areaPath.lineTo(segFirstX, bottom)
+                    areaPath.close()
+                }
             }
 
             val traceColor = if (stale) palette.muted else activeColor
@@ -656,9 +654,11 @@ class HeadroomCockpitView(context: Context) : View(context) {
         labelPaint.color = palette.muted
         labelPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_idle), left, axisY, labelPaint)
-        labelPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_mid), left + axisSpan * 0.42f, axisY, labelPaint)
         val alarmFrac = ((1000 - alarmHeadroomPermille.toInt()).coerceIn(500, 950) / 1000f).coerceIn(0.18f, 0.84f)
+        labelPaint.textAlign = Paint.Align.CENTER
+        if (kotlin.math.abs(alarmFrac - 0.42f) >= 0.16f) {
+            canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_mid), left + axisSpan * 0.42f, axisY, labelPaint)
+        }
         labelPaint.color = palette.alert
         canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_alarm), left + axisSpan * alarmFrac, axisY, labelPaint)
         labelPaint.color = palette.muted
@@ -741,36 +741,19 @@ class HeadroomCockpitView(context: Context) : View(context) {
             canvas.restoreToCount(save)
             drawStaleOverlay(canvas, signBounds.left, signBounds.top, signBounds.right, signBounds.bottom)
         } else {
-            fun drawSignText(inkColor: Int) {
-                val padX = dp(14f)
-                labelPaint.color = cockpitColorWithAlpha(inkColor, 0.82f)
-                labelPaint.textSize = sp(9.5f)
-                labelPaint.textAlign = Paint.Align.LEFT
-                canvas.drawText(
-                    context.getString(R.string.ride_cockpit_headroom_remaining_title),
-                    signBounds.left + padX,
-                    signBounds.bottom - dp(42f),
-                    labelPaint,
-                )
-                val headroomStr = livePermille?.let { "${(it / 10f).roundToInt()}%" } ?: context.getString(R.string.unavailable)
-                valuePaint.color = inkColor
-                valuePaint.textSize = sp(32f)
-                valuePaint.textAlign = Paint.Align.LEFT
-                canvas.drawText(headroomStr, signBounds.left + padX, signBounds.bottom - dp(10f), valuePaint)
-
-                labelPaint.color = cockpitColorWithAlpha(inkColor, 0.85f)
-                labelPaint.textSize = sp(10f)
-                labelPaint.textAlign = Paint.Align.RIGHT
-                val topRightTag = if (livePermille == null) context.getString(R.string.ride_cockpit_standby).uppercase() else "ROOM"
-                canvas.drawText(topRightTag, signBounds.right - padX, signBounds.bottom - dp(26f), labelPaint)
-                canvas.drawText("PWM", signBounds.right - padX, signBounds.bottom - dp(11f), labelPaint)
-            }
-
-            drawSignText(LIGHT_TEXT_ON_DARK)
+            val headroomStr = livePermille?.let { "${(it / 10f).roundToInt()}%" } ?: context.getString(R.string.unavailable)
+            val topRightTag = if (livePermille == null) context.getString(R.string.ride_cockpit_standby).uppercase() else "ROOM"
+            drawRoadSignText(canvas, signBounds, LIGHT_TEXT_ON_DARK, headroomStr, topRightTag)
             if (livePermille != null) {
                 val polySave = canvas.save()
                 canvas.clipPath(tracePath)
-                drawSignText(cockpitContrastInk(rightFill, LIGHT_TEXT_ON_DARK, DARK_TEXT_ON_LIGHT))
+                drawRoadSignText(
+                    canvas,
+                    signBounds,
+                    cockpitContrastInk(rightFill, LIGHT_TEXT_ON_DARK, DARK_TEXT_ON_LIGHT),
+                    headroomStr,
+                    topRightTag,
+                )
                 canvas.restoreToCount(polySave)
             }
             canvas.restoreToCount(save)
@@ -779,6 +762,35 @@ class HeadroomCockpitView(context: Context) : View(context) {
         strokePaint.color = if (stale) palette.caution else palette.stroke
         strokePaint.strokeWidth = dp(1.5f)
         canvas.drawRoundRect(signBounds, signRadius, signRadius, strokePaint)
+    }
+
+    private fun drawRoadSignText(
+        canvas: Canvas,
+        signBounds: RectF,
+        inkColor: Int,
+        headroomStr: String,
+        topRightTag: String,
+    ) {
+        val padX = dp(14f)
+        labelPaint.color = cockpitColorWithAlpha(inkColor, 0.82f)
+        labelPaint.textSize = sp(9.5f)
+        labelPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(
+            context.getString(R.string.ride_cockpit_headroom_remaining_title),
+            signBounds.left + padX,
+            signBounds.bottom - dp(42f),
+            labelPaint,
+        )
+        valuePaint.color = inkColor
+        valuePaint.textSize = sp(32f)
+        valuePaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(headroomStr, signBounds.left + padX, signBounds.bottom - dp(10f), valuePaint)
+
+        labelPaint.color = cockpitColorWithAlpha(inkColor, 0.85f)
+        labelPaint.textSize = sp(10f)
+        labelPaint.textAlign = Paint.Align.RIGHT
+        canvas.drawText(topRightTag, signBounds.right - padX, signBounds.bottom - dp(26f), labelPaint)
+        canvas.drawText("PWM", signBounds.right - padX, signBounds.bottom - dp(11f), labelPaint)
     }
 
     private fun drawSweptArcFace(
