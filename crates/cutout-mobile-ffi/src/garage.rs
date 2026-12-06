@@ -1,4 +1,4 @@
-//! UniFFI bindings for durable multi-vehicle garage snapshots.
+//! `UniFFI` bindings for durable multi-vehicle garage snapshots.
 
 use cutout_core::VehicleKind;
 use libcutout_persistence::GarageVehicleRecord;
@@ -224,7 +224,7 @@ mod tests {
         ));
 
         handle.remove_garage_vehicle("euc-1".to_owned()).unwrap();
-        assert!(handle.list_garage_vehicles().unwrap().is_empty());
+        assert_eq!(handle.list_garage_vehicles().unwrap(), Vec::new());
 
         handle.shutdown().unwrap();
         let _ = std::fs::remove_file(db_path);

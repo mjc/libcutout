@@ -1,4 +1,4 @@
-//! UniFFI bindings for configurable Ride cockpit preferences, rolling headroom trace,
+//! `UniFFI` bindings for configurable Ride cockpit preferences, rolling headroom trace,
 //! and live session peaks.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -307,16 +307,16 @@ pub struct MobileRideSessionPeaksDto {
 impl From<RideSessionPeaks> for MobileRideSessionPeaksDto {
     fn from(value: RideSessionPeaks) -> Self {
         Self {
-            max_speed_mm_per_s: value
-                .max_speed
-                .map(|speed| speed.as_millimetres_per_second()),
+            max_speed_mm_per_s: value.max_speed.map(CoreSpeed::as_millimetres_per_second),
             min_headroom_permille: value.min_headroom_permille,
             peak_pwm_permille: value.peak_pwm_permille,
             start_battery_percent: value.start_battery_percent,
             latest_battery_percent: value.latest_battery_percent,
             battery_used_percent: value.battery_used_percent(),
-            max_power_milliwatts: value.max_power.map(|power| power.as_milliwatts()),
-            max_temperature_millicelsius: value.max_temperature.map(|temp| temp.as_millicelsius()),
+            max_power_milliwatts: value.max_power.map(CorePower::as_milliwatts),
+            max_temperature_millicelsius: value
+                .max_temperature
+                .map(CoreTemperature::as_millicelsius),
         }
     }
 }
@@ -345,21 +345,10 @@ pub fn mobile_normalize_ride_display_preferences(
 #[uniffi::export]
 #[must_use]
 pub fn mobile_all_ride_telemetry_tiles() -> Vec<MobileRideTelemetryTileKindDto> {
-    vec![
-        MobileRideTelemetryTileKindDto::PackVoltage,
-        MobileRideTelemetryTileKindDto::BatteryCurrent,
-        MobileRideTelemetryTileKindDto::MotorCurrent,
-        MobileRideTelemetryTileKindDto::Power,
-        MobileRideTelemetryTileKindDto::Temperature,
-        MobileRideTelemetryTileKindDto::ControllerTemperature,
-        MobileRideTelemetryTileKindDto::MotorTemperature,
-        MobileRideTelemetryTileKindDto::Pitch,
-        MobileRideTelemetryTileKindDto::Roll,
-        MobileRideTelemetryTileKindDto::Odometer,
-        MobileRideTelemetryTileKindDto::TripDistance,
-        MobileRideTelemetryTileKindDto::GpsSpeed,
-        MobileRideTelemetryTileKindDto::CellSpread,
-    ]
+    RideTelemetryTileKind::ALL
+        .into_iter()
+        .map(Into::into)
+        .collect()
 }
 
 #[derive(Debug, Default)]
@@ -426,18 +415,22 @@ impl MobileRideCockpitTracker {
         state
             .headroom_trace
             .observe_snapshot(&core_snapshot, fallback_at);
-        state.session_peaks.observe(&core_snapshot);
+        state
+            .session_peaks
+            .observe_with_fallback(&core_snapshot, fallback_at);
     }
 
     /// Observes compact live telemetry values at the given monotonic timestamp.
     pub fn observe_values(&self, values: MobileRideCockpitValuesDto, observed_at_ms: u64) {
         let battery_current = values.battery_current_milliamps.map(|milliamps| {
-            let current = if milliamps > 0 {
-                CoreBatteryCurrent::current_out(milliamps.unsigned_abs())
-            } else if milliamps < 0 {
-                CoreBatteryCurrent::current_in(milliamps.unsigned_abs())
-            } else {
-                CoreBatteryCurrent::Zero
+            let current = match milliamps.cmp(&0) {
+                std::cmp::Ordering::Greater => {
+                    CoreBatteryCurrent::current_out(milliamps.unsigned_abs())
+                }
+                std::cmp::Ordering::Less => {
+                    CoreBatteryCurrent::current_in(milliamps.unsigned_abs())
+                }
+                std::cmp::Ordering::Equal => CoreBatteryCurrent::Zero,
             };
             Measured::reported(current)
         });
@@ -472,16 +465,9 @@ impl MobileRideCockpitTracker {
         state
             .headroom_trace
             .observe_snapshot(&core_snapshot, fallback_at);
-        state.session_peaks.observe(&core_snapshot);
-    }
-
-    /// Records one direct remaining-headroom sample in permille (`0..=1_000`).
-    pub fn observe_headroom_sample(&self, at_ms: u64, headroom_permille: u16) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.headroom_trace.record(
-            MonotonicTimestamp::from_milliseconds(at_ms),
-            headroom_permille,
-        );
+        state
+            .session_peaks
+            .observe_with_fallback(&core_snapshot, fallback_at);
     }
 
     /// Projects the rolling 10-second headroom trace ending at `now_ms`.
@@ -587,11 +573,13 @@ impl RideDatabaseHandle {
         device_identity: String,
         preferences: MobileRideDisplayPreferencesDto,
     ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
-        let normalized = RideDisplayPreferences::from(preferences).normalized();
         self.inner
-            .save_ride_display_preferences(&device_identity, normalized.clone())
-            .map_err(map_ride_database_error)?;
-        Ok(normalized.into())
+            .save_ride_display_preferences(
+                &device_identity,
+                RideDisplayPreferences::from(preferences),
+            )
+            .map(Into::into)
+            .map_err(map_ride_database_error)
     }
 }
 

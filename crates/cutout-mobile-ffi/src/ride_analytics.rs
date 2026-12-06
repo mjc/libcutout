@@ -1,13 +1,12 @@
-//! UniFFI bindings for ride history period rollups and gap-preserving ride detail cursor
+//! `UniFFI` bindings for ride history period rollups and gap-preserving ride detail cursor
 //! projections.
 
 use cutout_core::{
     RideDetailCursorState, RideDetailListeningEventInput, RideDetailSampleInput,
     RideDetailTimelinePoint, RideDetailTimelineTrack, RideHistoryPeriod, RideHistoryPeriodRollup,
-    RideHistoryRollupItem, build_bounded_ride_detail_timeline, build_ride_detail_timeline,
-    compute_ride_history_rollup, project_ride_detail_cursor,
+    RideHistoryRollupItem, build_ride_detail_timeline, compute_ride_history_rollup,
+    project_ride_detail_cursor,
 };
-use libcutout_persistence as persistence;
 
 use crate::{
     MobileRideDatabaseError, MobileRideHistoryFilterDto, MobileRideIdDto, RideDatabaseHandle,
@@ -314,42 +313,17 @@ pub struct MobileProjectedRideDetailTimelineDto {
     pub origin_wall_clock_ms: u64,
 }
 
-const HISTORY_ROLLUP_PAGE_SIZE: u32 = 500;
-const ROUTE_TIMELINE_PAGE_SIZE: u32 = 500;
-const DEFAULT_TIMELINE_MAX_POINTS: u32 = 600;
-const EARTH_RADIUS_METRES: f64 = 6_371_000.0;
-const SEVEN_DAYS_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
-const THIRTY_DAYS_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
-
-fn haversine_millimetres(lat1_deg: f64, lon1_deg: f64, lat2_deg: f64, lon2_deg: f64) -> f64 {
-    let d_lat = (lat2_deg - lat1_deg).to_radians();
-    let d_lon = (lon2_deg - lon1_deg).to_radians();
-    let lat1 = lat1_deg.to_radians();
-    let lat2 = lat2_deg.to_radians();
-    let a = (d_lat * 0.5).sin().powi(2) + lat1.cos() * lat2.cos() * (d_lon * 0.5).sin().powi(2);
-    let c = 2.0 * a.sqrt().clamp(0.0, 1.0).asin();
-    EARTH_RADIUS_METRES * c * 1_000.0
-}
-
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "WGS84 degrees scaled by 1e7 always fit in i32"
-)]
-fn degrees_to_e7(degrees: f64) -> i32 {
-    (degrees * 10_000_000.0).round() as i32
-}
-
 #[uniffi::export]
 impl RideDatabaseHandle {
-    /// Computes an exact ride history rollup across all matching stored rides in SQLite,
-    /// independent of UI list pagination or page caps.
+    /// Computes an exact ride history rollup across all matching stored rides in a single
+    /// atomic `SQLite` read transaction, independent of UI list pagination or page caps.
     ///
     /// `period` overrides `filter.created_after_milliseconds` (setting a 7-day or 30-day cutoff
     /// relative to `now_wall_clock_ms`, or clearing it for `AllTime`).
     ///
     /// # Errors
     ///
-    /// Returns a typed database error when the query or SQLite read fails.
+    /// Returns a typed database error when the query or `SQLite` read fails.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "UniFFI owns boundary filter DTOs"
@@ -360,54 +334,20 @@ impl RideDatabaseHandle {
         now_wall_clock_ms: u64,
         filter: MobileRideHistoryFilterDto,
     ) -> Result<MobileRideHistoryRollupDto, MobileRideDatabaseError> {
-        let mut scoped_filter = filter;
-        scoped_filter.created_after_milliseconds = match period {
-            MobileRideHistoryPeriodDto::Last7Days => {
-                Some(now_wall_clock_ms.saturating_sub(SEVEN_DAYS_MS))
-            }
-            MobileRideHistoryPeriodDto::Last30Days => {
-                Some(now_wall_clock_ms.saturating_sub(THIRTY_DAYS_MS))
-            }
-            MobileRideHistoryPeriodDto::AllTime => None,
-        };
-
-        let query = mobile_history_query(&scoped_filter);
-        let limit = persistence::QueryLimit::new(HISTORY_ROLLUP_PAGE_SIZE)
-            .map_err(map_ride_database_error)?;
-        let mut cursor: Option<persistence::RideCursor> = None;
-        let mut items = Vec::new();
-
-        loop {
-            let page = self
-                .inner
-                .list_rides_filtered(cursor, limit, query.clone())
-                .map_err(map_ride_database_error)?;
-            for ride in page.rides() {
-                let summary = ride.summary();
-                items.push(RideHistoryRollupItem {
-                    started_at_ms: ride.created_at_milliseconds(),
-                    distance_mm: summary.distance_millimetres(),
-                    duration_ms: ride.duration_milliseconds(),
-                    // RideRecord stores average speed, not peak speed; leave peak unavailable
-                    // rather than mislabeling per-ride averages as Peak speed.
-                    max_speed_mm_per_s: None,
-                });
-            }
-            cursor = page.next_cursor();
-            if cursor.is_none() {
-                break;
-            }
-        }
-
-        Ok(compute_ride_history_rollup(period.into(), now_wall_clock_ms, &items).into())
+        let query = mobile_history_query(&filter);
+        self.inner
+            .ride_history_rollup(period.into(), now_wall_clock_ms, query)
+            .map(Into::into)
+            .map_err(map_ride_database_error)
     }
 
-    /// Streams all stored route points for `ride_id` and builds a bounded, gap-preserving
-    /// ride detail timeline spanning the entire ride with its canonical wall-clock origin.
+    /// Reads the ride header and stored route points for `ride_id` inside one atomic `SQLite`
+    /// read transaction and builds a bounded, gap-preserving ride detail timeline with its
+    /// canonical wall-clock origin.
     ///
     /// # Errors
     ///
-    /// Returns a typed database error when the ride identifier or SQLite read fails.
+    /// Returns a typed database error when the ride identifier or `SQLite` read fails.
     #[allow(
         clippy::needless_pass_by_value,
         reason = "UniFFI owns boundary identifiers"
@@ -418,162 +358,13 @@ impl RideDatabaseHandle {
         max_points: u32,
     ) -> Result<MobileProjectedRideDetailTimelineDto, MobileRideDatabaseError> {
         let parsed_id = parse_mobile_ride_id(&ride_id)?;
-        let ride = self
+        let projected = self
             .inner
-            .find_ride(parsed_id)
+            .project_ride_detail_timeline(parsed_id, max_points)
             .map_err(map_ride_database_error)?;
-        let Some(ride) = ride else {
-            return Ok(MobileProjectedRideDetailTimelineDto {
-                timeline: build_bounded_ride_detail_timeline(&[], max_points).into(),
-                origin_wall_clock_ms: 0,
-            });
-        };
-
-        let limit = persistence::QueryLimit::new(ROUTE_TIMELINE_PAGE_SIZE)
-            .map_err(map_ride_database_error)?;
-        let mut cursor: Option<persistence::RoutePointCursor> = None;
-        let mut raw_points = Vec::new();
-
-        loop {
-            let page = match self.inner.route_points(parsed_id, cursor, limit) {
-                Ok(page) => page,
-                Err(persistence::StorageError::NotFound) => {
-                    return Ok(MobileProjectedRideDetailTimelineDto {
-                        timeline: build_bounded_ride_detail_timeline(&[], max_points).into(),
-                        origin_wall_clock_ms: 0,
-                    });
-                }
-                Err(error) => return Err(map_ride_database_error(error)),
-            };
-            raw_points.extend_from_slice(page.points());
-            cursor = page.next_cursor();
-            if cursor.is_none() {
-                break;
-            }
-        }
-
-        if raw_points.is_empty() {
-            return Ok(MobileProjectedRideDetailTimelineDto {
-                timeline: build_bounded_ride_detail_timeline(&[], max_points).into(),
-                origin_wall_clock_ms: ride.created_at_milliseconds(),
-            });
-        }
-
-        let first = raw_points[0].sample();
-        let first_mono = first.monotonic_milliseconds().as_u64();
-        let first_wall = first.wall_clock_unix_milliseconds().as_u64();
-
-        // Pick one canonical clock and origin shared by both route points and listening events.
-        // Require every point to carry a positive, non-decreasing monotonic timestamp before
-        // using the monotonic clock; otherwise fall back to wall-clock so post-reboot segments
-        // never collapse to elapsed_ms == 0.
-        let use_monotonic = raw_points
-            .iter()
-            .all(|point| point.sample().monotonic_milliseconds().as_u64() > 0)
-            && raw_points.windows(2).all(|pair| {
-                pair[1].sample().monotonic_milliseconds().as_u64()
-                    >= pair[0].sample().monotonic_milliseconds().as_u64()
-            });
-
-        let (mono_origin, wall_origin) = if use_monotonic {
-            if let Some(created_mono) = ride.monotonic_created_at_milliseconds()
-                && created_mono <= first_mono
-            {
-                let origin_wall = if ride.created_at_milliseconds() > 0 {
-                    ride.created_at_milliseconds()
-                } else {
-                    first_wall.saturating_sub(first_mono.saturating_sub(created_mono))
-                };
-                (Some(created_mono), origin_wall)
-            } else {
-                let origin_wall = if first_wall > 0 {
-                    first_wall
-                } else {
-                    ride.created_at_milliseconds()
-                };
-                (Some(first_mono), origin_wall)
-            }
-        } else {
-            let created_wall = ride.created_at_milliseconds();
-            let origin_wall = if created_wall > 0 && created_wall <= first_wall {
-                created_wall
-            } else if first_wall > 0 {
-                first_wall
-            } else {
-                created_wall
-            };
-            (None, origin_wall)
-        };
-
-        let mut samples = Vec::with_capacity(raw_points.len());
-        let mut previous: Option<(u64, f64, f64, u32)> = None;
-        let mut last_elapsed_ms: Option<u64> = None;
-
-        for point in &raw_points {
-            let loc = point.sample();
-            let lat = loc.coordinate().latitude_degrees();
-            let lon = loc.coordinate().longitude_degrees();
-            let segment_id = u32::try_from(point.segment_id()).unwrap_or(u32::MAX);
-            let raw_elapsed_ms = if let Some(origin_mono) = mono_origin {
-                loc.monotonic_milliseconds()
-                    .as_u64()
-                    .saturating_sub(origin_mono)
-            } else {
-                loc.wall_clock_unix_milliseconds()
-                    .as_u64()
-                    .saturating_sub(wall_origin)
-            };
-            // Keep elapsed timestamps monotonic when wall-clock fallback experiences a backward
-            // NTP step so route ordering is preserved and non-advancing steps emit no speed.
-            let elapsed_ms =
-                last_elapsed_ms.map_or(raw_elapsed_ms, |prev| raw_elapsed_ms.max(prev));
-            last_elapsed_ms = Some(elapsed_ms);
-
-            let speed_mm_per_s =
-                previous.and_then(|(prev_elapsed, prev_lat, prev_lon, prev_seg)| {
-                    let dt_ms = elapsed_ms.saturating_sub(prev_elapsed);
-                    if prev_seg != segment_id
-                        || dt_ms == 0
-                        || dt_ms > cutout_core::RIDE_DETAIL_GAP_THRESHOLD_MS
-                    {
-                        return None;
-                    }
-                    let dist_mm = haversine_millimetres(prev_lat, prev_lon, lat, lon);
-                    #[allow(
-                        clippy::cast_precision_loss,
-                        clippy::cast_possible_truncation,
-                        reason = "Segment speed in mm/s over <=5s intervals fits comfortably in i32"
-                    )]
-                    let mm_per_s = ((dist_mm * 1_000.0) / (dt_ms as f64)).round();
-                    if mm_per_s.is_finite() && mm_per_s >= 0.0 && mm_per_s <= f64::from(i32::MAX) {
-                        #[allow(clippy::cast_possible_truncation)]
-                        Some(mm_per_s as i32)
-                    } else {
-                        None
-                    }
-                });
-
-            samples.push(RideDetailSampleInput {
-                elapsed_ms,
-                latitude_e7: degrees_to_e7(lat),
-                longitude_e7: degrees_to_e7(lon),
-                speed_mm_per_s,
-                headroom_permille: None,
-                battery_percent: None,
-                segment_id,
-            });
-            previous = Some((elapsed_ms, lat, lon, segment_id));
-        }
-
-        let budget = if max_points == 0 {
-            DEFAULT_TIMELINE_MAX_POINTS
-        } else {
-            max_points
-        };
-        let timeline = build_bounded_ride_detail_timeline(&samples, budget);
         Ok(MobileProjectedRideDetailTimelineDto {
-            timeline: timeline.into(),
-            origin_wall_clock_ms: wall_origin,
+            timeline: projected.timeline.into(),
+            origin_wall_clock_ms: projected.origin_wall_clock_ms,
         })
     }
 }
@@ -590,7 +381,14 @@ pub fn mobile_project_ride_detail_cursor(
     listening_events: Vec<MobileRideDetailListeningEventInputDto>,
     cursor_elapsed_ms: u64,
 ) -> MobileRideDetailCursorDto {
-    let core_timeline = RideDetailTimelineTrack::from(timeline);
+    let mut core_timeline = RideDetailTimelineTrack::from(timeline);
+    if !core_timeline
+        .points
+        .windows(2)
+        .all(|pair| pair[1].elapsed_ms >= pair[0].elapsed_ms)
+    {
+        core_timeline.points.sort_by_key(|point| point.elapsed_ms);
+    }
     let core_events: Vec<RideDetailListeningEventInput> =
         listening_events.into_iter().map(Into::into).collect();
     project_ride_detail_cursor(&core_timeline, &core_events, cursor_elapsed_ms).into()
@@ -699,5 +497,45 @@ mod tests {
         assert_eq!(on_sample.sample_index, Some(1));
         assert_eq!(on_sample.speed_mm_per_s, Some(7_000));
         assert_eq!(on_sample.active_listening_event_index, Some(0));
+    }
+
+    #[test]
+    fn database_handle_rollup_and_timeline_projection_round_trip() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let db_path = std::env::temp_dir().join(format!(
+            "cutout-ffi-analytics-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let handle = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+
+        let rollup = handle
+            .ride_history_rollup(
+                MobileRideHistoryPeriodDto::Last7Days,
+                1_800_000_000_000,
+                MobileRideHistoryFilterDto {
+                    created_after_milliseconds: None,
+                    vehicle_identity: None,
+                    search_text: None,
+                    include_short_rides: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(rollup.ride_count, 0);
+
+        let missing = handle
+            .project_ride_detail_timeline(
+                MobileRideIdDto {
+                    bytes: uuid::Uuid::new_v4().as_bytes().to_vec(),
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(missing.timeline.points, Vec::new());
+        assert_eq!(missing.origin_wall_clock_ms, 0);
+
+        handle.shutdown().unwrap();
+        let _ = std::fs::remove_file(db_path);
     }
 }

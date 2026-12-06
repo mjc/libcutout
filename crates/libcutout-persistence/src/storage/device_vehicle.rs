@@ -159,7 +159,7 @@ pub(super) fn dispatch(connection: &Connection, command: Command) {
     }
 }
 
-fn kind_key(kind: VehicleKind) -> &'static str {
+pub(super) const fn kind_key(kind: VehicleKind) -> &'static str {
     match kind {
         VehicleKind::Unknown => "unknown",
         VehicleKind::ElectricUnicycle => "electric_unicycle",
@@ -168,6 +168,19 @@ fn kind_key(kind: VehicleKind) -> &'static str {
         VehicleKind::Eskate => "eskate",
         VehicleKind::Ebike => "ebike",
         VehicleKind::Emoto => "emoto",
+    }
+}
+
+pub(super) fn parse_kind_key(key: &str) -> Option<VehicleKind> {
+    match key {
+        "electric_unicycle" => Some(VehicleKind::ElectricUnicycle),
+        "onewheel" => Some(VehicleKind::Onewheel),
+        "scooter" => Some(VehicleKind::Scooter),
+        "eskate" => Some(VehicleKind::Eskate),
+        "ebike" => Some(VehicleKind::Ebike),
+        "emoto" => Some(VehicleKind::Emoto),
+        "unknown" => Some(VehicleKind::Unknown),
+        _ => None,
     }
 }
 

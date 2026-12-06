@@ -18,6 +18,19 @@ pub enum RideHistoryPeriod {
     AllTime,
 }
 
+impl RideHistoryPeriod {
+    /// Returns the inclusive lower Unix epoch millisecond cutoff for this period relative to
+    /// `now_wall_clock_ms`, or `None` for [`Self::AllTime`].
+    #[must_use]
+    pub const fn cutoff_ms(self, now_wall_clock_ms: u64) -> Option<u64> {
+        match self {
+            Self::Last7Days => Some(now_wall_clock_ms.saturating_sub(SEVEN_DAYS_MS)),
+            Self::Last30Days => Some(now_wall_clock_ms.saturating_sub(THIRTY_DAYS_MS)),
+            Self::AllTime => None,
+        }
+    }
+}
+
 /// Compact per-ride metrics supplied to [`compute_ride_history_rollup`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RideHistoryRollupItem {
@@ -55,11 +68,7 @@ pub fn compute_ride_history_rollup(
     now_wall_clock_ms: u64,
     items: &[RideHistoryRollupItem],
 ) -> RideHistoryPeriodRollup {
-    let cutoff_ms = match period {
-        RideHistoryPeriod::Last7Days => Some(now_wall_clock_ms.saturating_sub(SEVEN_DAYS_MS)),
-        RideHistoryPeriod::Last30Days => Some(now_wall_clock_ms.saturating_sub(THIRTY_DAYS_MS)),
-        RideHistoryPeriod::AllTime => None,
-    };
+    let cutoff_ms = period.cutoff_ms(now_wall_clock_ms);
 
     let mut ride_count: u32 = 0;
     let mut total_distance_mm: u64 = 0;
@@ -277,20 +286,34 @@ pub fn build_bounded_ride_detail_timeline(
         };
     }
 
-    // Identify connected runs [start..=end] delimited by `!connected_to_previous`.
-    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let runs = collect_connected_runs(&full.points);
+    let keep = select_bounded_keep_mask(total, budget, &runs);
+    let points = materialize_bounded_points(full.points, &keep, budget);
+
+    RideDetailTimelineTrack {
+        points,
+        total_duration_ms: full.total_duration_ms,
+        gap_count: full.gap_count,
+        gap_threshold_ms: full.gap_threshold_ms,
+    }
+}
+
+fn collect_connected_runs(points: &[RideDetailTimelinePoint]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
     let mut run_start = 0_usize;
-    for (idx, point) in full.points.iter().enumerate().skip(1) {
+    for (idx, point) in points.iter().enumerate().skip(1) {
         if !point.connected_to_previous {
             runs.push((run_start, idx - 1));
             run_start = idx;
         }
     }
-    runs.push((run_start, total - 1));
+    runs.push((run_start, points.len() - 1));
+    runs
+}
 
-    // Mandatory indices: start and end of every connected run (covers first/last + all gap edges).
-    let mut mandatory: Vec<usize> = Vec::with_capacity(runs.len().saturating_mul(2));
-    for &(start, end) in &runs {
+fn select_bounded_keep_mask(total: usize, budget: usize, runs: &[(usize, usize)]) -> Vec<bool> {
+    let mut mandatory = Vec::with_capacity(runs.len().saturating_mul(2));
+    for &(start, end) in runs {
         if mandatory.last().copied() != Some(start) {
             mandatory.push(start);
         }
@@ -300,7 +323,6 @@ pub fn build_bounded_ride_detail_timeline(
     }
 
     let mut keep = vec![false; total];
-
     if mandatory.len() > budget {
         // Hard-cap output to `budget` even on heavily fragmented routes while always retaining
         // the ride's exact first and last points.
@@ -311,85 +333,75 @@ pub fn build_bounded_ride_detail_timeline(
             } else if slot + 1 == budget {
                 last_mandatory
             } else {
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    reason = "result is bounded by last_mandatory < mandatory.len() <= usize::MAX"
-                )]
-                {
-                    ((slot as u128 * last_mandatory as u128) / (budget - 1) as u128) as usize
-                }
+                scaled_index(slot, last_mandatory, budget - 1)
             };
-            let idx = mandatory[pick_pos];
-            keep[idx] = true;
+            keep[mandatory[pick_pos]] = true;
         }
-    } else {
-        let mut kept_count = 0_usize;
-        for idx in mandatory {
-            if !keep[idx] {
-                keep[idx] = true;
-                kept_count += 1;
-            }
-        }
+        return keep;
+    }
 
-        // Distribute remaining interior budget proportionally across connected runs.
-        let remaining_budget = budget.saturating_sub(kept_count);
-        if remaining_budget > 0 {
-            let total_interior: usize = runs
-                .iter()
-                .map(|&(start, end)| end.saturating_sub(start).saturating_sub(1))
-                .sum();
-            if total_interior > 0 {
-                let mut allocated = 0_usize;
-                for &(start, end) in &runs {
-                    let interior = end.saturating_sub(start).saturating_sub(1);
-                    if interior == 0 {
-                        continue;
-                    }
-                    let share = ((interior as u128 * remaining_budget as u128)
-                        / (total_interior as u128)) as usize;
-                    let take = share
-                        .min(interior)
-                        .min(remaining_budget.saturating_sub(allocated));
-                    if take == 0 {
-                        continue;
-                    }
-                    for step in 1..=take {
-                        #[allow(
-                            clippy::cast_possible_truncation,
-                            reason = "offset is bounded by interior < total <= usize::MAX"
-                        )]
-                        let offset =
-                            ((step as u128 * (interior + 1) as u128) / (take + 1) as u128) as usize;
-                        let idx = (start + offset).clamp(start + 1, end - 1);
-                        if !keep[idx] {
-                            keep[idx] = true;
-                            allocated += 1;
-                        }
-                    }
-                }
-            }
+    let mut kept_count = 0_usize;
+    for idx in mandatory {
+        if !keep[idx] {
+            keep[idx] = true;
+            kept_count += 1;
         }
     }
 
-    let mut points = Vec::with_capacity(budget);
+    let remaining_budget = budget.saturating_sub(kept_count);
+    let total_interior: usize = runs
+        .iter()
+        .map(|&(start, end)| end.saturating_sub(start).saturating_sub(1))
+        .sum();
+    if remaining_budget == 0 || total_interior == 0 {
+        return keep;
+    }
+
+    let mut allocated = 0_usize;
+    for &(start, end) in runs {
+        let interior = end.saturating_sub(start).saturating_sub(1);
+        if interior == 0 {
+            continue;
+        }
+        let share = scaled_index(interior, remaining_budget, total_interior);
+        let take = share
+            .min(interior)
+            .min(remaining_budget.saturating_sub(allocated));
+        for step in 1..=take {
+            let offset = scaled_index(step, interior + 1, take + 1);
+            let idx = (start + offset).clamp(start + 1, end - 1);
+            if !keep[idx] {
+                keep[idx] = true;
+                allocated += 1;
+            }
+        }
+    }
+    keep
+}
+
+fn scaled_index(numerator_a: usize, numerator_b: usize, denominator: usize) -> usize {
+    let scaled = (numerator_a as u128 * numerator_b as u128) / (denominator as u128);
+    usize::try_from(scaled).unwrap_or(usize::MAX)
+}
+
+fn materialize_bounded_points(
+    points: Vec<RideDetailTimelinePoint>,
+    keep: &[bool],
+    budget: usize,
+) -> Vec<RideDetailTimelinePoint> {
+    let mut bounded = Vec::with_capacity(budget);
     let mut saw_gap_since_last_kept = false;
-    for (idx, mut point) in full.points.into_iter().enumerate() {
+    for (idx, mut point) in points.into_iter().enumerate() {
         if !point.connected_to_previous {
             saw_gap_since_last_kept = true;
         }
         if keep[idx] {
-            point.connected_to_previous = !points.is_empty() && !saw_gap_since_last_kept;
+            point.connected_to_previous = !bounded.is_empty() && !saw_gap_since_last_kept;
             saw_gap_since_last_kept = false;
-            points.push(point);
+            bounded.push(point);
         }
     }
-
-    RideDetailTimelineTrack {
-        points,
-        total_duration_ms: full.total_duration_ms,
-        gap_count: full.gap_count,
-        gap_threshold_ms: full.gap_threshold_ms,
-    }
+    bounded
 }
 
 /// Projects one scrubbed `cursor_elapsed_ms` onto `timeline` and `listening_events`.

@@ -10,7 +10,7 @@ fn garage_vehicles_upsert_preserves_optional_fields_and_orders_most_recent_first
 
     {
         let db = RideDatabase::open(&db_path).unwrap();
-        assert!(db.list_garage_vehicles().unwrap().is_empty());
+        assert_eq!(db.list_garage_vehicles().unwrap(), Vec::new());
 
         db.upsert_garage_vehicle(GarageVehicleRecord {
             platform_identifier: "wheel-b".to_owned(),
@@ -151,7 +151,7 @@ fn garage_vehicles_rename_remove_and_validation() {
     ));
 
     db.remove_garage_vehicle("scooter-1").unwrap();
-    assert!(db.list_garage_vehicles().unwrap().is_empty());
+    assert_eq!(db.list_garage_vehicles().unwrap(), Vec::new());
     // Removing an absent vehicle is idempotent.
     db.remove_garage_vehicle("scooter-1").unwrap();
 
@@ -240,6 +240,58 @@ fn garage_battery_snapshot_updates_atomically_without_freshening_stale_percent()
     assert_eq!(after_zero_ts[0].last_battery_percent, None);
     assert_eq!(after_zero_ts[0].last_voltage_mv, Some(121_500));
     assert_eq!(after_zero_ts[0].battery_observed_at_ms, Some(50_000));
+
+    // Same-millisecond partial battery update merges rather than wiping the peer reading.
+    db.upsert_garage_vehicle(GarageVehicleRecord {
+        platform_identifier: "euc-atomic".to_owned(),
+        display_name: "InMotion V14".to_owned(),
+        nickname: Some("Space Cadet".to_owned()),
+        vehicle_kind: VehicleKind::ElectricUnicycle,
+        last_connected_at_ms: 60_000,
+        last_battery_percent: Some(88),
+        last_voltage_mv: None,
+        last_odometer_mm: None,
+        battery_observed_at_ms: Some(50_000),
+    })
+    .unwrap();
+    let after_same_ms = db.list_garage_vehicles().unwrap();
+    assert_eq!(after_same_ms[0].last_battery_percent, Some(88));
+    assert_eq!(after_same_ms[0].last_voltage_mv, Some(121_500));
+    assert_eq!(after_same_ms[0].nickname.as_deref(), Some("Space Cadet"));
+
+    // Out-of-order older upsert with an older nickname must not overwrite the newer nickname.
+    db.upsert_garage_vehicle(GarageVehicleRecord {
+        platform_identifier: "euc-atomic".to_owned(),
+        display_name: "InMotion V14".to_owned(),
+        nickname: Some("Old Nickname".to_owned()),
+        vehicle_kind: VehicleKind::ElectricUnicycle,
+        last_connected_at_ms: 40_000,
+        last_battery_percent: None,
+        last_voltage_mv: None,
+        last_odometer_mm: None,
+        battery_observed_at_ms: None,
+    })
+    .unwrap();
+    assert_eq!(
+        db.list_garage_vehicles().unwrap()[0].nickname.as_deref(),
+        Some("Space Cadet")
+    );
+
+    // Timestamps beyond i64::MAX fail with InvalidStoredValue rather than raw SQLite bind errors.
+    assert!(matches!(
+        db.upsert_garage_vehicle(GarageVehicleRecord {
+            platform_identifier: "euc-atomic".to_owned(),
+            display_name: "InMotion V14".to_owned(),
+            nickname: None,
+            vehicle_kind: VehicleKind::ElectricUnicycle,
+            last_connected_at_ms: u64::MAX,
+            last_battery_percent: None,
+            last_voltage_mv: None,
+            last_odometer_mm: None,
+            battery_observed_at_ms: None,
+        }),
+        Err(StorageError::InvalidStoredValue { .. })
+    ));
 
     db.shutdown().unwrap();
 }

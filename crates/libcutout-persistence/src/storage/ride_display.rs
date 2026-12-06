@@ -67,7 +67,7 @@ pub(super) enum Command {
     SaveForDevice {
         device_identity: String,
         preferences: RideDisplayPreferences,
-        reply: Reply<()>,
+        reply: Reply<RideDisplayPreferences>,
     },
 }
 
@@ -93,10 +93,19 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
 /// Shared fallback device key used for pre-connection Setup display edits.
 const DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY: &str = "default";
 
+struct StoredRideDisplayRow {
+    face_style: String,
+    palette: String,
+    tiles_csv: String,
+    show_session_strip: i64,
+    show_envelope_ribbon: i64,
+    alarm_headroom_permille: i64,
+}
+
 fn query_device_row(
     connection: &Connection,
     device_identity: &str,
-) -> Result<Option<(String, String, String, i64, i64, i64)>, StorageError> {
+) -> Result<Option<StoredRideDisplayRow>, StorageError> {
     connection
         .query_row(
             "SELECT face_style, palette, tiles_csv, show_session_strip,
@@ -105,14 +114,14 @@ fn query_device_row(
               WHERE device_identity = ?1",
             [device_identity],
             |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, i64>(5)?,
-                ))
+                Ok(StoredRideDisplayRow {
+                    face_style: row.get(0)?,
+                    palette: row.get(1)?,
+                    tiles_csv: row.get(2)?,
+                    show_session_strip: row.get(3)?,
+                    show_envelope_ribbon: row.get(4)?,
+                    alarm_headroom_permille: row.get(5)?,
+                })
             },
         )
         .optional()
@@ -129,44 +138,46 @@ fn load_for_device(
         stored = query_device_row(connection, DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY)?;
     }
 
-    let Some((face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm)) =
-        stored
-    else {
+    let Some(row) = stored else {
         return Ok(RideDisplayPreferences::default_for_vehicle(vehicle_kind));
     };
 
-    let face_style = RideFaceStyle::from_storage_key(&face_style).ok_or_else(|| {
+    let face_style = RideFaceStyle::from_storage_key(&row.face_style).ok_or_else(|| {
         StorageError::InvalidStoredValue {
             field: "ride display face style",
-            value: face_style,
+            value: row.face_style,
         }
     })?;
-    let palette = RidePalette::from_storage_key(&palette).ok_or_else(|| {
+    let palette = RidePalette::from_storage_key(&row.palette).ok_or_else(|| {
         StorageError::InvalidStoredValue {
             field: "ride display palette",
-            value: palette,
+            value: row.palette,
         }
     })?;
-    let tiles = RideDisplayPreferences::decode_tiles_csv(&tiles_csv).ok_or_else(|| {
+    let tiles = RideDisplayPreferences::decode_tiles_csv(&row.tiles_csv).ok_or_else(|| {
         StorageError::InvalidStoredValue {
             field: "ride display tiles",
-            value: tiles_csv,
+            value: row.tiles_csv,
         }
     })?;
-    let show_session_strip = decode_flag("ride display show_session_strip", show_session_strip)?;
-    let show_envelope_ribbon =
-        decode_flag("ride display show_envelope_ribbon", show_envelope_ribbon)?;
-    let alarm_headroom_permille =
-        u16::try_from(alarm).map_err(|_| StorageError::InvalidStoredValue {
+    let show_session_strip =
+        decode_flag("ride display show_session_strip", row.show_session_strip)?;
+    let show_envelope_ribbon = decode_flag(
+        "ride display show_envelope_ribbon",
+        row.show_envelope_ribbon,
+    )?;
+    let alarm_headroom_permille = u16::try_from(row.alarm_headroom_permille).map_err(|_| {
+        StorageError::InvalidStoredValue {
             field: "ride display alarm headroom",
-            value: alarm.to_string(),
-        })?;
+            value: row.alarm_headroom_permille.to_string(),
+        }
+    })?;
     if !(MIN_ALARM_HEADROOM_PERMILLE..=MAX_ALARM_HEADROOM_PERMILLE)
         .contains(&alarm_headroom_permille)
     {
         return Err(StorageError::InvalidStoredValue {
             field: "ride display alarm headroom",
-            value: alarm.to_string(),
+            value: row.alarm_headroom_permille.to_string(),
         });
     }
 
@@ -177,15 +188,14 @@ fn load_for_device(
         show_session_strip,
         show_envelope_ribbon,
         alarm_headroom_permille,
-    }
-    .normalized())
+    })
 }
 
 fn save_for_device(
     connection: &Connection,
     device_identity: &str,
     preferences: RideDisplayPreferences,
-) -> Result<(), StorageError> {
+) -> Result<RideDisplayPreferences, StorageError> {
     let normalized = preferences.normalized();
     let tiles_csv = normalized.encode_tiles_csv();
     let affected_rows = connection.execute(
@@ -211,7 +221,7 @@ fn save_for_device(
         ],
     )?;
     if affected_rows == 1 {
-        Ok(())
+        Ok(normalized)
     } else {
         Err(StorageError::InvalidDatabaseIdentity)
     }

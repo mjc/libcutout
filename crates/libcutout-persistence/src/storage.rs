@@ -78,6 +78,8 @@ pub(crate) use normalization::pause_legacy_archive_for_test;
 #[cfg(test)]
 pub(crate) use normalization::test_compaction_completed_for;
 mod phone_control;
+mod ride_analytics;
+pub use ride_analytics::ProjectedRideDetailTimeline;
 mod ride_display;
 mod ride_inactivity;
 mod ride_write;
@@ -3766,7 +3768,8 @@ impl RideDatabase {
         })
     }
 
-    /// Loads per-device ride display preferences, falling back to vehicle-class defaults.
+    /// Loads per-device ride display preferences, falling back to any saved `"default"`
+    /// pre-connection profile and then to capability-appropriate vehicle-class defaults.
     ///
     /// # Errors
     /// Returns [`StorageError`] when the identity is invalid or stored values are corrupt.
@@ -3785,7 +3788,8 @@ impl RideDatabase {
         })
     }
 
-    /// Atomically persists per-device ride display preferences.
+    /// Atomically persists normalized per-device ride display preferences and returns the
+    /// stored normalized configuration.
     ///
     /// # Errors
     /// Returns [`StorageError`] when the identity is invalid or the database cannot commit.
@@ -3793,7 +3797,7 @@ impl RideDatabase {
         &self,
         device_identity: &str,
         preferences: cutout_core::RideDisplayPreferences,
-    ) -> Result<(), StorageError> {
+    ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
         let device_identity = normalize_stored_text(device_identity, "device identity")?;
         self.request(|reply| {
             Command::RideDisplay(ride_display::Command::SaveForDevice {
@@ -5876,6 +5880,7 @@ struct LiveCaptureEventWrite {
 
 enum Command {
     PhoneControl(phone_control::Command),
+    RideAnalytics(ride_analytics::Command),
     RideDisplay(ride_display::Command),
     Garage(garage::Command),
     DeviceVehicle(device_vehicle::Command),

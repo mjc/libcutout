@@ -141,6 +141,23 @@ pub enum RideTelemetryTileKind {
 }
 
 impl RideTelemetryTileKind {
+    /// Canonical ordered catalog of all configurable Ride telemetry tiles.
+    pub const ALL: [Self; 13] = [
+        Self::PackVoltage,
+        Self::BatteryCurrent,
+        Self::MotorCurrent,
+        Self::Power,
+        Self::Temperature,
+        Self::ControllerTemperature,
+        Self::MotorTemperature,
+        Self::Pitch,
+        Self::Roll,
+        Self::Odometer,
+        Self::TripDistance,
+        Self::GpsSpeed,
+        Self::CellSpread,
+    ];
+
     /// Stable storage token for comma-separated persistence.
     #[must_use]
     pub const fn storage_key(self) -> &'static str {
@@ -302,7 +319,8 @@ impl RideDisplayPreferences {
             .join(",")
     }
 
-    /// Decodes a comma-separated tile list, rejecting unknown tokens.
+    /// Decodes a comma-separated tile list, rejecting unknown tokens, duplicate entries, or
+    /// lists exceeding [`MAX_RIDE_TELEMETRY_TILES`].
     #[must_use]
     pub fn decode_tiles_csv(csv: &str) -> Option<Vec<RideTelemetryTileKind>> {
         if csv.is_empty() {
@@ -311,9 +329,10 @@ impl RideDisplayPreferences {
         let mut tiles = Vec::new();
         for token in csv.split(',') {
             let tile = RideTelemetryTileKind::from_storage_key(token)?;
-            if tiles.len() < MAX_RIDE_TELEMETRY_TILES && !tiles.contains(&tile) {
-                tiles.push(tile);
+            if tiles.len() >= MAX_RIDE_TELEMETRY_TILES || tiles.contains(&tile) {
+                return None;
             }
+            tiles.push(tile);
         }
         Some(tiles)
     }
@@ -372,13 +391,46 @@ struct StoredHeadroomSample {
     headroom_permille: u16,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum LiveHeadroomState {
+    #[default]
+    Empty,
+    Live {
+        at_ms: u64,
+        headroom_permille: u16,
+    },
+    Invalidated {
+        last_sample_at_ms: u64,
+        invalidated_at_ms: u64,
+    },
+}
+
+impl LiveHeadroomState {
+    const fn latest_sample_at_ms(self) -> Option<u64> {
+        match self {
+            Self::Empty => None,
+            Self::Live { at_ms, .. } => Some(at_ms),
+            Self::Invalidated {
+                last_sample_at_ms, ..
+            } => Some(last_sample_at_ms),
+        }
+    }
+
+    const fn live_headroom_permille(self) -> Option<u16> {
+        match self {
+            Self::Live {
+                headroom_permille, ..
+            } => Some(headroom_permille),
+            Self::Empty | Self::Invalidated { .. } => None,
+        }
+    }
+}
+
 /// Bounded rolling buffer for live remaining-headroom samples.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HeadroomTraceBuffer {
     samples: VecDeque<StoredHeadroomSample>,
-    latest_at_ms: Option<u64>,
-    latest_cleared_at_ms: Option<u64>,
-    latest_headroom_permille: Option<u16>,
+    live_state: LiveHeadroomState,
 }
 
 impl HeadroomTraceBuffer {
@@ -387,18 +439,14 @@ impl HeadroomTraceBuffer {
     pub const fn new() -> Self {
         Self {
             samples: VecDeque::new(),
-            latest_at_ms: None,
-            latest_cleared_at_ms: None,
-            latest_headroom_permille: None,
+            live_state: LiveHeadroomState::Empty,
         }
     }
 
     /// Clears all retained samples (e.g. on disconnect or new session).
     pub fn clear(&mut self) {
         self.samples.clear();
-        self.latest_at_ms = None;
-        self.latest_cleared_at_ms = None;
-        self.latest_headroom_permille = None;
+        self.live_state = LiveHeadroomState::Empty;
     }
 
     /// Records one monotonic remaining-headroom sample in permille (`0..=1_000`).
@@ -411,16 +459,21 @@ impl HeadroomTraceBuffer {
     pub fn record(&mut self, at: MonotonicTimestamp, headroom_permille: u16) {
         let at_ms = at.as_milliseconds();
         let clamped = headroom_permille.min(1_000);
-        if self.latest_at_ms.is_some_and(|prev| at_ms < prev)
-            || self
-                .latest_cleared_at_ms
-                .is_some_and(|cleared| at_ms <= cleared)
-        {
+        let is_rejected = match self.live_state {
+            LiveHeadroomState::Empty => false,
+            LiveHeadroomState::Live { at_ms: prev, .. } => at_ms < prev,
+            LiveHeadroomState::Invalidated {
+                last_sample_at_ms,
+                invalidated_at_ms,
+            } => at_ms < last_sample_at_ms || at_ms <= invalidated_at_ms,
+        };
+        if is_rejected {
             return;
         }
-        self.latest_at_ms = Some(at_ms);
-        self.latest_cleared_at_ms = None;
-        self.latest_headroom_permille = Some(clamped);
+        self.live_state = LiveHeadroomState::Live {
+            at_ms,
+            headroom_permille: clamped,
+        };
 
         if let Some(last) = self.samples.back_mut()
             && at_ms.saturating_sub(last.bucket_start_ms) < HEADROOM_TRACE_COALESCE_MS
@@ -443,7 +496,8 @@ impl HeadroomTraceBuffer {
     ///
     /// Uses `pwm_observed_at_ms` when present so unrelated packets that retain an older PWM reading
     /// cannot refresh headroom freshness, and clears the live headroom value when PWM is explicitly
-    /// absent/invalidated while preserving historical trace points.
+    /// absent/invalidated while preserving historical trace points. Initial non-PWM packets before
+    /// any PWM reading arrives leave the buffer empty without arming an invalidation watermark.
     pub fn observe_snapshot(
         &mut self,
         snapshot: &TelemetrySnapshot,
@@ -455,12 +509,28 @@ impl HeadroomTraceBuffer {
             .unwrap_or(fallback_at);
         let RiderMetricValue::Available(headroom) = pwm_headroom_permille(snapshot.pwm) else {
             let at_ms = at.as_milliseconds();
-            if self.latest_at_ms.is_none_or(|prev| at_ms >= prev) {
-                self.latest_headroom_permille = None;
-                self.latest_cleared_at_ms = Some(
-                    self.latest_cleared_at_ms
-                        .map_or(at_ms, |prev| prev.max(at_ms)),
-                );
+            match self.live_state {
+                LiveHeadroomState::Live {
+                    at_ms: last_sample_at_ms,
+                    ..
+                } if at_ms >= last_sample_at_ms => {
+                    self.live_state = LiveHeadroomState::Invalidated {
+                        last_sample_at_ms,
+                        invalidated_at_ms: at_ms,
+                    };
+                }
+                LiveHeadroomState::Invalidated {
+                    last_sample_at_ms,
+                    invalidated_at_ms,
+                } if at_ms >= last_sample_at_ms => {
+                    self.live_state = LiveHeadroomState::Invalidated {
+                        last_sample_at_ms,
+                        invalidated_at_ms: invalidated_at_ms.max(at_ms),
+                    };
+                }
+                LiveHeadroomState::Empty
+                | LiveHeadroomState::Live { .. }
+                | LiveHeadroomState::Invalidated { .. } => {}
             }
             return;
         };
@@ -500,9 +570,13 @@ impl HeadroomTraceBuffer {
             previous_at_ms = Some(sample.at_ms);
         }
 
-        let age_ms = self
-            .latest_at_ms
-            .map(|latest_at| now_ms.saturating_sub(latest_at));
+        let latest_sample_at_ms = self.live_state.latest_sample_at_ms();
+        let latest_in_future = latest_sample_at_ms.is_some_and(|latest_at| latest_at > now_ms);
+        let age_ms = if latest_in_future {
+            None
+        } else {
+            latest_sample_at_ms.map(|latest_at| now_ms.saturating_sub(latest_at))
+        };
         let is_stale = age_ms.is_some_and(|age| age > stale_after_ms);
         let trailing_gap_ms = age_ms.and_then(|age| {
             if age > HEADROOM_TRACE_GAP_THRESHOLD_MS {
@@ -511,10 +585,10 @@ impl HeadroomTraceBuffer {
                 None
             }
         });
-        let latest_headroom_permille = if is_stale {
+        let latest_headroom_permille = if is_stale || latest_in_future {
             None
         } else {
-            self.latest_headroom_permille
+            self.live_state.live_headroom_permille()
         };
         let trend = compute_trend(&points, latest_headroom_permille, alarm_threshold);
 
@@ -551,6 +625,9 @@ fn compute_trend(
     };
     if latest <= alarm_threshold_permille {
         return HeadroomTrend::NearLimit;
+    }
+    if points.len() < 2 {
+        return HeadroomTrend::Steady;
     }
     let Some(last_point) = points.last() else {
         return HeadroomTrend::Steady;
@@ -645,7 +722,25 @@ impl RideSessionPeaksTracker {
 
     /// Updates session peaks from one truthful telemetry snapshot.
     pub fn observe(&mut self, snapshot: &TelemetrySnapshot) {
-        if let Some(at_ms) = snapshot.at_ms.map(MonotonicTimestamp::as_milliseconds) {
+        self.observe_inner(snapshot, snapshot.at_ms);
+    }
+
+    /// Updates session peaks from one truthful telemetry snapshot, using `fallback_at` when
+    /// `snapshot.at_ms` is absent so monotonic ordering still rejects out-of-order updates.
+    pub fn observe_with_fallback(
+        &mut self,
+        snapshot: &TelemetrySnapshot,
+        fallback_at: MonotonicTimestamp,
+    ) {
+        self.observe_inner(snapshot, snapshot.at_ms.or(Some(fallback_at)));
+    }
+
+    fn observe_inner(
+        &mut self,
+        snapshot: &TelemetrySnapshot,
+        observed_at: Option<MonotonicTimestamp>,
+    ) {
+        if let Some(at_ms) = observed_at.map(MonotonicTimestamp::as_milliseconds) {
             if self.latest_at_ms.is_some_and(|prev| at_ms < prev) {
                 return;
             }
@@ -696,13 +791,14 @@ impl RideSessionPeaksTracker {
                 });
         let power = computed_power.or_else(|| snapshot.power.map(|reading| reading.value));
         if let Some(power) = power {
-            let abs_mw = power.as_milliwatts().unsigned_abs();
+            let abs_mw = power.as_milliwatts().saturating_abs();
+            let candidate = Power::from_milliwatts(abs_mw);
             let replace = self
                 .peaks
                 .max_power
-                .is_none_or(|current| abs_mw > current.as_milliwatts().unsigned_abs());
+                .is_none_or(|current| abs_mw > current.as_milliwatts().saturating_abs());
             if replace {
-                self.peaks.max_power = Some(power);
+                self.peaks.max_power = Some(candidate);
             }
         }
 
@@ -914,7 +1010,7 @@ mod tests {
         let invalidated = trace.project(MonotonicTimestamp::from_milliseconds(6_300), 2_000, 200);
         assert!(!invalidated.is_stale);
         assert_eq!(invalidated.latest_headroom_permille, None);
-        assert!(!invalidated.points.is_empty());
+        assert_ne!(invalidated.points.len(), 0);
     }
 
     #[test]
@@ -1090,5 +1186,92 @@ mod tests {
         });
         assert_eq!(tracker.snapshot().latest_battery_percent, Some(82));
         assert_eq!(tracker.snapshot().battery_used_percent(), Some(8));
+    }
+
+    #[test]
+    fn headroom_trace_initial_non_pwm_snapshot_does_not_drop_first_pwm_or_leak_future() {
+        let mut trace = HeadroomTraceBuffer::new();
+        // Initial non-PWM snapshot before PWM arrives must not arm an invalidation watermark.
+        trace.observe_snapshot(
+            &TelemetrySnapshot {
+                at_ms: Some(MonotonicTimestamp::from_milliseconds(10_000)),
+                speed: Some(measured(Speed::from_millimetres_per_second(3_000))),
+                ..TelemetrySnapshot::default()
+            },
+            MonotonicTimestamp::from_milliseconds(10_000),
+        );
+        // First PWM sample in the same millisecond (or slightly earlier observation) must be accepted.
+        trace.observe_snapshot(
+            &TelemetrySnapshot {
+                at_ms: Some(MonotonicTimestamp::from_milliseconds(10_000)),
+                pwm_observed_at_ms: Some(MonotonicTimestamp::from_milliseconds(9_990)),
+                pwm: Some(measured(DutyCycle::from_permille(300))),
+                ..TelemetrySnapshot::default()
+            },
+            MonotonicTimestamp::from_milliseconds(10_000),
+        );
+        let live = trace.project(MonotonicTimestamp::from_milliseconds(10_050), 2_000, 200);
+        assert_eq!(live.latest_headroom_permille, Some(700));
+        assert!(!live.is_stale);
+
+        // Projecting earlier than the latest recorded sample must not leak the future value.
+        let earlier = trace.project(MonotonicTimestamp::from_milliseconds(9_000), 2_000, 200);
+        assert_eq!(earlier.latest_headroom_permille, None);
+        assert!(!earlier.is_stale);
+        assert_eq!(earlier.trend, HeadroomTrend::Unavailable);
+    }
+
+    #[test]
+    fn headroom_trace_single_bucket_jitter_stays_steady() {
+        let mut trace = HeadroomTraceBuffer::new();
+        trace.record(MonotonicTimestamp::from_milliseconds(1_000), 500);
+        trace.record(MonotonicTimestamp::from_milliseconds(1_030), 220);
+        trace.record(MonotonicTimestamp::from_milliseconds(1_060), 480);
+
+        let proj = trace.project(MonotonicTimestamp::from_milliseconds(1_080), 2_000, 200);
+        assert_eq!(proj.points.len(), 1);
+        assert_eq!(proj.latest_headroom_permille, Some(480));
+        assert_eq!(proj.trend, HeadroomTrend::Steady);
+    }
+
+    #[test]
+    fn session_peaks_tracker_stores_non_negative_power_magnitude_and_respects_fallback_order() {
+        let mut tracker = RideSessionPeaksTracker::new();
+        tracker.observe_with_fallback(
+            &TelemetrySnapshot {
+                power: Some(measured(Power::from_milliwatts(-4_000_000))),
+                battery_level_reported: Some(measured(BatteryLevel::from_percent(85))),
+                ..TelemetrySnapshot::default()
+            },
+            MonotonicTimestamp::from_milliseconds(10_000),
+        );
+        // Out-of-order snapshot without snapshot.at_ms must be ignored via fallback_at.
+        tracker.observe_with_fallback(
+            &TelemetrySnapshot {
+                battery_level_reported: Some(measured(BatteryLevel::from_percent(95))),
+                ..TelemetrySnapshot::default()
+            },
+            MonotonicTimestamp::from_milliseconds(8_000),
+        );
+        let peaks = tracker.snapshot();
+        assert_eq!(peaks.max_power, Some(Power::from_milliwatts(4_000_000)));
+        assert_eq!(peaks.latest_battery_percent, Some(85));
+    }
+
+    #[test]
+    fn decode_tiles_csv_rejects_duplicates_and_oversized_lists() {
+        assert_eq!(
+            RideDisplayPreferences::decode_tiles_csv("pack_voltage,pack_voltage"),
+            None
+        );
+        let all_thirteen = RideTelemetryTileKind::ALL
+            .iter()
+            .map(|tile| tile.storage_key())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(
+            RideDisplayPreferences::decode_tiles_csv(&all_thirteen),
+            None
+        );
     }
 }
