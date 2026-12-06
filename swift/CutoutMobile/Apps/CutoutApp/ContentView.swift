@@ -384,19 +384,27 @@ struct ContentView: View {
                 }
             }
         }
-        .tint(tabAccent)
-        .appMusicCompactPlayer(
-            model: model,
-            showsRidePhoneSettings: availableTabs.first(where: \.isSelected)?.id == .ride,
-            onOpenDetails: openMusicPlayer,
-            onOpenSettings: { presentedSheet = .musicSettings }
+        let activePaletteTokens = RideCockpitPaletteTokens.resolve(
+            palette: model.rideDisplayPreferences.palette,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
         )
-        #if os(iOS)
+        let styledTabs =
             tabs
-                .toolbarBackground(PevColors.pageBackground, for: .tabBar)
+            .tint(tabAccent)
+            .environment(\.rideCockpitPaletteTokens, activePaletteTokens)
+            .appMusicCompactPlayer(
+                model: model,
+                showsRidePhoneSettings: availableTabs.first(where: \.isSelected)?.id == .ride,
+                onOpenDetails: openMusicPlayer,
+                onOpenSettings: { presentedSheet = .musicSettings }
+            )
+        #if os(iOS)
+            styledTabs
+                .toolbarBackground(activePaletteTokens.canvas, for: .tabBar)
                 .toolbarBackgroundVisibility(.visible, for: .tabBar)
         #else
-            tabs
+            styledTabs
         #endif
     }
 
