@@ -374,7 +374,7 @@ struct RideMapRouteView: View {
         if let initialHistoryID {
             RideMapHistoryDetailView(
                 initialHistoryID: initialHistoryID,
-                rides: history.rides,
+                rides: history.knownRides,
                 displayPoints: history.detailDisplayPoints,
                 routePresence: history.detailRoutePresence,
                 music: RideMapHistoryMusicDetail(

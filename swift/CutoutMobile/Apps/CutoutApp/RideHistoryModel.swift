@@ -277,7 +277,7 @@ final class RideHistoryModel {
             let selectedRideID = Self.preferredHistorySelection(
                 requestedID: requestedRideID,
                 currentID: self.selectedRideID,
-                summaries: rides
+                summaries: knownRides
             )
         else {
             self.selectedRideID = nil
@@ -294,7 +294,7 @@ final class RideHistoryModel {
         )
     }
 
-    private var knownRides: [MobileRideMapHistorySummaryDto] {
+    var knownRides: [MobileRideMapHistorySummaryDto] {
         if weeklyWindowRides.isEmpty { return rides }
         let listedIDs = Set(rides.map(\.rideID))
         return rides + weeklyWindowRides.filter { listedIDs.contains($0.rideID) == false }
@@ -520,7 +520,7 @@ final class RideHistoryModel {
                 self.detailMusicError = musicHistory.error
                 if let projectedTimeline, !projectedTimeline.timeline.points.isEmpty {
                     let rideCreatedAt =
-                        self.rides.first(where: { $0.rideID == request.rideID })?.createdAtMilliseconds ?? 0
+                        self.knownRides.first(where: { $0.rideID == request.rideID })?.createdAtMilliseconds ?? 0
                     self.detailTimeline = projectedTimeline.timeline
                     self.detailTimelineOriginWallClockMs =
                         projectedTimeline.originWallClockMs > 0
