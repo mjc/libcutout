@@ -19,7 +19,10 @@ use cutout_protocols::{
         },
         kingsong::{KINGSONG_DATA_CHANNEL, KINGSONG_SERVICE_CHANNEL},
         shimano_steps::{SHIMANO_STEPS_NOTIFY_CHANNEL, SHIMANO_STEPS_SERVICE_CHANNEL},
-        stark_varg::{STARK_DRIVE_SERVICE, STARK_SPEED_RPM_CHANNEL},
+        stark_varg::{
+            STARK_BATTERY_SERVICE, STARK_DRIVE_SERVICE, STARK_SOC_CHANNEL, STARK_SPEED_RPM_CHANNEL,
+            STARK_STATUS_CHANNEL, STARK_STATUS_SERVICE,
+        },
         tuya_ble::{TUYA_A201_NOTIFY_CHANNEL, TUYA_FD50_NOTIFY_CHANNEL, TuyaBleTransportCodec},
         vesc_float::{
             FLOAT_CMD_GET_RTDATA, FLOAT_PACKAGE_INTERFACE_ID, VESC_COMM_CUSTOM_APP_DATA,
@@ -304,20 +307,34 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
     let jbd_session = DeviceSession::from_detection(&res).expect("jbd session");
     assert_eq!(jbd_session.identity().vehicle_kind(), VehicleKind::Unknown);
 
-    // 2. Stark VARG E-Moto (speed_deci_kph + rpm LE i16 pair on 2000/2001)
+    // 2. Stark VARG E-Moto requires cross-characteristic corroboration (SOC + Speed/RPM or Status)
     let mut state = CutoutSessionState::default();
     let mut detector = DeviceDetectionSession::new();
-    let stark_gatt = [notify_fp(STARK_DRIVE_SERVICE, STARK_SPEED_RPM_CHANNEL)];
+    let stark_gatt = [
+        notify_fp(STARK_BATTERY_SERVICE, STARK_SOC_CHANNEL),
+        notify_fp(STARK_DRIVE_SERVICE, STARK_SPEED_RPM_CHANNEL),
+        notify_fp(STARK_STATUS_SERVICE, STARK_STATUS_CHANNEL),
+    ];
     let _ = detector.observe(&mut state, DeviceDetectionEvent::Gatt { gatt: &stark_gatt });
     let mut stark_speed_rpm = [0_u8; 4];
     stark_speed_rpm[0..2].copy_from_slice(&320_i16.to_le_bytes());
     stark_speed_rpm[2..4].copy_from_slice(&1000_i16.to_le_bytes());
-    let res = detector.observe(
+    let uncorroborated = detector.observe(
         &mut state,
         DeviceDetectionEvent::NotificationOnChannel {
             channel: STARK_SPEED_RPM_CHANNEL,
             service: Some(STARK_DRIVE_SERVICE),
             bytes: &stark_speed_rpm,
+        },
+    );
+    assert_eq!(uncorroborated.protocol, ProtocolFamilyState::Unknown);
+
+    let res = detector.observe(
+        &mut state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: STARK_SOC_CHANNEL,
+            service: Some(STARK_BATTERY_SERVICE),
+            bytes: &850_u16.to_le_bytes(),
         },
     );
     assert_eq!(
@@ -346,6 +363,71 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
     assert_eq!(
         res.protocol,
         ProtocolFamilyState::Catalog(ProtocolId::ENNOID_VESC_BMS)
+    );
+}
+
+#[test]
+fn stark_varg_soc_plus_status_and_jikong_passive_cell_status_resolve() {
+    use cutout_protocols::protocols::bms::jikong::{
+        JIKONG_DATA_CHANNEL, JIKONG_FRAME_CELL_STATUS, JIKONG_RX_FRAME_LEN, JIKONG_SERVICE_CHANNEL,
+    };
+
+    // Stark VARG SOC + 18-byte Status (without Speed/RPM) corroborates and resolves.
+    let mut state2 = CutoutSessionState::default();
+    let mut detector2 = DeviceDetectionSession::new();
+    let stark_gatt = [
+        notify_fp(STARK_BATTERY_SERVICE, STARK_SOC_CHANNEL),
+        notify_fp(STARK_DRIVE_SERVICE, STARK_SPEED_RPM_CHANNEL),
+        notify_fp(STARK_STATUS_SERVICE, STARK_STATUS_CHANNEL),
+    ];
+    let _ = detector2.observe(
+        &mut state2,
+        DeviceDetectionEvent::Gatt { gatt: &stark_gatt },
+    );
+    let soc_first = detector2.observe(
+        &mut state2,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: STARK_SOC_CHANNEL,
+            service: Some(STARK_BATTERY_SERVICE),
+            bytes: &850_u16.to_le_bytes(),
+        },
+    );
+    assert_eq!(soc_first.protocol, ProtocolFamilyState::Unknown);
+    let mut status_bytes = [0_u8; 18];
+    status_bytes[10] = 1;
+    let status_second = detector2.observe(
+        &mut state2,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: STARK_STATUS_CHANNEL,
+            service: Some(STARK_STATUS_SERVICE),
+            bytes: &status_bytes,
+        },
+    );
+    assert_eq!(
+        status_second.protocol,
+        ProtocolFamilyState::Catalog(ProtocolId::STARK_VARG)
+    );
+
+    // Jikong JK02 passive 0x02 cell-status frame resolves jikong-bms before 0x03 DeviceInfo.
+    let mut jk_state = CutoutSessionState::default();
+    let mut jk_detector = DeviceDetectionSession::new();
+    let jk_gatt = [notify_fp(JIKONG_SERVICE_CHANNEL, JIKONG_DATA_CHANNEL)];
+    let _ = jk_detector.observe(&mut jk_state, DeviceDetectionEvent::Gatt { gatt: &jk_gatt });
+    let mut jk_frame = [0_u8; JIKONG_RX_FRAME_LEN];
+    jk_frame[0..4].copy_from_slice(&[0x55, 0xaa, 0xeb, 0x90]);
+    jk_frame[4] = JIKONG_FRAME_CELL_STATUS;
+    jk_frame[299] = jk_frame[..299].iter().fold(0_u8, |a, &b| a.wrapping_add(b));
+    let jk_res = jk_detector.observe(
+        &mut jk_state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: JIKONG_DATA_CHANNEL,
+            service: Some(JIKONG_SERVICE_CHANNEL),
+            bytes: &jk_frame,
+        },
+    );
+    assert_eq!(
+        jk_res.protocol,
+        ProtocolFamilyState::Catalog(ProtocolId::JIKONG_BMS)
     );
 }
 

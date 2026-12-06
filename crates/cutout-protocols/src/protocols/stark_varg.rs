@@ -93,6 +93,7 @@ pub struct StarkVargCodec {
     last_status: Option<StarkStatus>,
     saw_soc: bool,
     saw_speed_or_status: bool,
+    validated_event_count: u64,
 }
 
 impl StarkVargCodec {
@@ -160,6 +161,15 @@ impl ReadOnlyProtocolCodec for StarkVargCodec {
         self.last_status = None;
         self.saw_soc = false;
         self.saw_speed_or_status = false;
+        self.validated_event_count = 0;
+    }
+
+    fn is_corroborated(&self) -> bool {
+        Self::is_corroborated(self)
+    }
+
+    fn silent_detection_evidence_count(&self) -> u64 {
+        self.validated_event_count
     }
 
     fn ingest_notification(
@@ -176,6 +186,7 @@ impl ReadOnlyProtocolCodec for StarkVargCodec {
         {
             self.soc_raw = Some(raw);
             self.saw_soc = true;
+            self.validated_event_count = self.validated_event_count.saturating_add(1);
         } else if channel == STARK_SPEED_RPM_CHANNEL
             && (service.is_none() || service == Some(STARK_DRIVE_SERVICE))
             && bytes.len() >= 4
@@ -184,6 +195,7 @@ impl ReadOnlyProtocolCodec for StarkVargCodec {
         {
             self.last_rpm = Some(rpm);
             self.saw_speed_or_status = true;
+            self.validated_event_count = self.validated_event_count.saturating_add(1);
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             delta.speed = Some(source_verified(Speed::from_deci_kmh(i32::from(
                 speed_deci_kph,
@@ -200,6 +212,7 @@ impl ReadOnlyProtocolCodec for StarkVargCodec {
         {
             self.last_status = Some(status);
             self.saw_speed_or_status = true;
+            self.validated_event_count = self.validated_event_count.saturating_add(1);
         }
     }
 }

@@ -1077,9 +1077,6 @@ impl VescReadOnlyStreamDecoder {
         offset += skip_before;
 
         while offset < bytes.len() {
-            if replies.is_full() {
-                return Err(VescCodecError::DecodeFailed);
-            }
             self.compact();
             let free = self.buffer.len().saturating_sub(self.write_position);
             if free == 0 {
@@ -1098,6 +1095,10 @@ impl VescReadOnlyStreamDecoder {
                 .copy_from_slice(slice);
             self.write_position = write_end;
             offset = end;
+
+            if replies.is_full() {
+                continue;
+            }
 
             let mut skip_after = 0_usize;
             self.drain_buffered_frames(
@@ -2869,6 +2870,29 @@ mod tests {
             second.as_slice(),
             &[VescReadOnlyCodec::decode_reply(&frame).unwrap()]
         );
+
+        // Feeding > 2*VESC_MAX_STREAM_REPLIES frames across two non-empty chunks must never lose
+        // buffered replies when `replies` becomes full before consuming the newly appended tail.
+        let mut decoder2 = VescReadOnlyStreamDecoder::new();
+        let mut batch1 = Vec::new();
+        for _ in 0..=(2 * VESC_MAX_STREAM_REPLIES) {
+            batch1.extend_from_slice(&frame);
+        }
+        let r1 = decoder2
+            .feed_result(&batch1)
+            .expect("first full batch")
+            .into_replies();
+        assert_eq!(r1.len(), VESC_MAX_STREAM_REPLIES);
+        let r2 = decoder2
+            .feed_result(&frame)
+            .expect("second batch preserves tail")
+            .into_replies();
+        assert_eq!(r2.len(), VESC_MAX_STREAM_REPLIES);
+        let r3 = decoder2
+            .feed_result(&[])
+            .expect("final queued frames")
+            .into_replies();
+        assert_eq!(r3.len(), 2);
     }
 
     #[test]

@@ -268,6 +268,7 @@ pub struct JikongBmsCodec {
     initial_layout: Option<Jk02Layout>,
     layout: Option<Jk02Layout>,
     requested_device_info: bool,
+    validated_frame_count: u64,
     reassembler: JikongFrameReassembler,
 }
 
@@ -279,6 +280,7 @@ impl JikongBmsCodec {
             initial_layout: Some(layout),
             layout: Some(layout),
             requested_device_info: false,
+            validated_frame_count: 0,
             reassembler: JikongFrameReassembler::new(),
         }
     }
@@ -317,11 +319,16 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
     fn reset(&mut self) {
         self.layout = self.initial_layout;
         self.requested_device_info = false;
+        self.validated_frame_count = 0;
         self.reassembler.reset();
     }
 
     fn notification_buffer_state(&self) -> NotificationBufferState {
         self.reassembler.buffer_state()
+    }
+
+    fn silent_detection_evidence_count(&self) -> u64 {
+        self.validated_frame_count
     }
 
     fn ingest_notification(
@@ -345,6 +352,7 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
             if let Ok(Some(frame)) = self.reassembler.feed_byte(byte) {
                 if frame.frame_type == JIKONG_FRAME_DEVICE_INFO {
                     if let Some((major, minor, patch)) = parse_jk02_sw_version(&frame) {
+                        self.validated_frame_count = self.validated_frame_count.saturating_add(1);
                         self.layout = Some(if major < 11 {
                             Jk02Layout::Cells24S
                         } else {
@@ -364,18 +372,24 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
                         )));
                     }
                 } else if let Some(layout) = self.layout {
+                    self.validated_frame_count = self.validated_frame_count.saturating_add(1);
                     if let Some(snap) = decode_jikong_cell_status(&frame, layout) {
                         snap.emit_events(monotonic_ms, output);
                     }
-                } else if !self.requested_device_info {
-                    self.requested_device_info = true;
-                    let req = encode_jikong_read_request(JIKONG_CMD_DEVICE_INFO);
-                    if let Ok(req_bytes) = WritePayload::try_from_slice(&req) {
-                        output.push(SessionOutput::Transport(TransportAction::Write {
-                            channel: JIKONG_DATA_CHANNEL,
-                            mode: WriteMode::WithoutResponse,
-                            bytes: req_bytes,
-                        }));
+                } else {
+                    if frame.frame_type == JIKONG_FRAME_CELL_STATUS || frame.frame_type == 0x01 {
+                        self.validated_frame_count = self.validated_frame_count.saturating_add(1);
+                    }
+                    if !self.requested_device_info {
+                        self.requested_device_info = true;
+                        let req = encode_jikong_read_request(JIKONG_CMD_DEVICE_INFO);
+                        if let Ok(req_bytes) = WritePayload::try_from_slice(&req) {
+                            output.push(SessionOutput::Transport(TransportAction::Write {
+                                channel: JIKONG_DATA_CHANNEL,
+                                mode: WriteMode::WithoutResponse,
+                                bytes: req_bytes,
+                            }));
+                        }
                     }
                 }
             }
