@@ -24,6 +24,7 @@ import java.util.Locale
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateAction
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateSection
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 
@@ -54,6 +55,7 @@ class DevicePickerPanel(
     private val onConnect: (String) -> Unit,
     private val onRenameGarageVehicle: (String, String?) -> Unit = { _, _ -> },
     private val onRemoveGarageVehicle: (String) -> Unit = {},
+    private val onStartDemo: (MobileDemoVehicleProfileDto) -> Unit = {},
     private val nowWallClockMs: () -> Long = System::currentTimeMillis,
 ) : ScrollView(context) {
     private val appContext = context
@@ -149,6 +151,45 @@ class DevicePickerPanel(
         recoveryPanel.addView(settingsAction, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         content.addView(recoveryPanel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
         content.addView(rows, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
+
+        val demoSection = ui.column().apply {
+            tag = "picker_demo_section"
+            setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
+            background = ui.rounded(20)
+        }
+        demoSection.addView(ui.text(appContext.getString(R.string.demo_section_title), 18f, true).apply {
+            tag = "picker_demo_header"
+            isAccessibilityHeading = true
+        })
+        demoSection.addView(
+            ui.text(appContext.getString(R.string.demo_section_subtitle), 14f, false, ui.muted),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) },
+        )
+        listOf(
+            Triple(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE, R.string.demo_profile_euc, "demo_profile_euc"),
+            Triple(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD, R.string.demo_profile_vesc, "demo_profile_vesc"),
+            Triple(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD, R.string.demo_profile_eskate, "demo_profile_eskate"),
+        ).forEachIndexed { index, (profile, labelRes, buttonTag) ->
+            val label = appContext.getString(labelRes)
+            val button = ui.gloveButton(
+                title = label,
+                fill = ui.background,
+                textColor = ui.foreground,
+                borderColor = ui.stroke,
+                borderWidthDp = 1f,
+                minHeightDp = 52,
+            ) {
+                onStartDemo(profile)
+            }.apply {
+                tag = buttonTag
+                maxLines = 2
+                contentDescription = label
+            }
+            demoSection.addView(button, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = ui.dp(if (index == 0) 12 else 8)
+            })
+        }
+        content.addView(demoSection, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
     }
 
     /** Updates saved garage vehicles and refreshes their rows against current connection state. */
