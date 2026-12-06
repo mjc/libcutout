@@ -19,6 +19,8 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     private enum Sheet: Identifiable {
         case setup, music, musicSettings
@@ -656,16 +658,32 @@ struct ContentView: View {
 
     private var tabAccent: Color {
         #if os(iOS)
+            switch model.rideDisplayPreferences.palette {
+            case .trailPine:
+                return RideCockpitPaletteTokens.resolve(
+                    palette: .trailPine,
+                    colorScheme: colorScheme,
+                    contrast: colorSchemeContrast
+                ).accent
+            case .graphiteSignal:
+                return RideCockpitPaletteTokens.resolve(
+                    palette: .graphiteSignal,
+                    colorScheme: colorScheme,
+                    contrast: colorSchemeContrast
+                ).accent
+            case .systemAdaptive:
+                break
+            }
             switch Self.accentKind(
                 selectedConnectionRoute: model.device.selectedConnectionRoute, route: route,
                 vehicleKind: model.device.deviceSessionSnapshot?.identity?.vehicleKind
             ) {
             case .purple?:
-                Color(uiColor: TabAccentColors.purple)
+                return Color(uiColor: TabAccentColors.purple)
             case .yellow?:
-                Color(uiColor: TabAccentColors.yellow)
+                return Color(uiColor: TabAccentColors.yellow)
             default:
-                .primary
+                return .primary
             }
         #else
             .primary

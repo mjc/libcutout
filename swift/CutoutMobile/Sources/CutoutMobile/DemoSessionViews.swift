@@ -390,13 +390,25 @@ public struct DemoSessionView: View {
         let frame = model.latestFrame
         let packVoltageText = RideUnits.voltageText(millivolts: frame.voltageMillivolts, fractionDigits: 1)
 
+        let speedDisplay =
+            model.isTelemetryLost
+            ? RideCockpitTelemetryFormatter.unavailablePlaceholder
+            : RideUnits.speedText(millimetersPerSecond: frame.speedMmPerS)
+        let heroSpeed = RideCockpitHeroSpeed(
+            valueText: speedDisplay,
+            unitText: speedUnit,
+            captionText: pevLocalizedText("ride_analytics.cursor.speed"),
+            accessibilityValue: model.isTelemetryLost
+                ? pevLocalizedText("metric.availability.unavailable")
+                : "\(speedDisplay) \(speedUnit)",
+            isUnavailableOrStale: model.isTelemetryLost
+        )
+
         VStack(spacing: 0) {
             demoHeader(palette: resolvedPalette, frame: frame)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
-                    speedHero(palette: resolvedPalette, frame: frame)
-
+                VStack(alignment: .leading, spacing: 10) {
                     if model.supportsHeadroom {
                         RideCockpitHeadroomInstrument(
                             faceStyle: model.displayPreferences.faceStyle,
@@ -406,32 +418,25 @@ public struct DemoSessionView: View {
                             isStale: model.isTelemetryLost,
                             warningTitle: model.warningTitle,
                             compact: false,
-                            accessibilityLabelText: model.headroomAccessibilityLabel
+                            accessibilityLabelText: model.headroomAccessibilityLabel,
+                            heroSpeed: heroSpeed
                         )
                         .accessibilityIdentifier("demo.headroom")
-                    } else if model.isTelemetryLost {
-                        RideCockpitStatusBanner(
-                            kind: .stale,
-                            palette: resolvedPalette
-                        )
-                        .accessibilityIdentifier("demo.stale")
-                    } else if let warningTitle = model.warningTitle {
-                        RideCockpitStatusBanner(
-                            kind: .warning(title: warningTitle),
-                            palette: resolvedPalette
-                        )
-                        .accessibilityIdentifier("demo.warning")
-                    }
-
-                    if model.displayPreferences.showSessionStrip {
-                        RideCockpitSessionStrip(
-                            rideDistanceMillimetres: model.isTelemetryLost ? nil : frame.tripDistanceMm,
-                            sessionPeaks: model.sessionPeaks,
-                            palette: resolvedPalette,
-                            compact: false,
-                            speedUnit: speedUnit
-                        )
-                        .accessibilityIdentifier("demo.session-strip")
+                    } else {
+                        speedHero(palette: resolvedPalette, frame: frame)
+                        if model.isTelemetryLost {
+                            RideCockpitStatusBanner(
+                                kind: .stale,
+                                palette: resolvedPalette
+                            )
+                            .accessibilityIdentifier("demo.stale")
+                        } else if let warningTitle = model.warningTitle {
+                            RideCockpitStatusBanner(
+                                kind: .warning(title: warningTitle),
+                                palette: resolvedPalette
+                            )
+                            .accessibilityIdentifier("demo.warning")
+                        }
                     }
 
                     RideCockpitBatteryBar(
@@ -451,6 +456,17 @@ public struct DemoSessionView: View {
                         compact: false
                     )
                     .accessibilityIdentifier("demo.tiles")
+
+                    if model.displayPreferences.showSessionStrip {
+                        RideCockpitSessionStrip(
+                            rideDistanceMillimetres: model.isTelemetryLost ? nil : frame.tripDistanceMm,
+                            sessionPeaks: model.sessionPeaks,
+                            palette: resolvedPalette,
+                            compact: false,
+                            speedUnit: speedUnit
+                        )
+                        .accessibilityIdentifier("demo.session-strip")
+                    }
 
                     actionControls(palette: resolvedPalette)
                 }
