@@ -431,6 +431,8 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
                 instrumentKind = .electricUnicycle
             case .backfire:
                 instrumentKind = .unavailable
+            case .catalog:
+                instrumentKind = deviceIdentity.vehicleKind == .electricUnicycle ? .electricUnicycle : .unavailable
             }
         } else {
             // A typed EUC model remains valid evidence before the session identity arrives.

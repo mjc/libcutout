@@ -1033,6 +1033,36 @@ final class DeviceSessionTransportTests: XCTestCase {
             XCTAssertEqual(failedChannel, .vescNordicUartNotify)
         }
     }
+
+    func testPlannerDistinguishesWriteWithResponse() {
+        let planner = CoreBluetoothTransportPlanner(writeLimit: TransportWriteLimitBytes(20))
+        let dto = MobileSessionOutputDto(
+            kind: .write,
+            channel: BluetoothUuid.vescNordicUartWrite.bytes,
+            bytes: Data([0x01, 0x02, 0x03]),
+            writeMode: .withResponse,
+            operationId: 9,
+            applicationQuery: nil,
+            phoneDrive: nil,
+            ingest: nil,
+            faultHistoryReadback: nil,
+            bmsSnapshot: nil,
+            rawTelemetry: nil,
+            vescRealtimeTelemetry: false,
+            veteranProtocolModelId: nil
+        )
+        let planned = planner.plan(action: SessionAction(dto))
+        XCTAssertEqual(
+            planned,
+            [
+                .writeWithResponseWithOperationID(
+                    channel: .vescNordicUartWrite,
+                    bytes: Data([0x01, 0x02, 0x03]),
+                    operationID: 9
+                )
+            ]
+        )
+    }
 }
 
 private final class TransportSink: CoreBluetoothOperationSink {

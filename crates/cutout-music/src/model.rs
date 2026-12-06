@@ -399,7 +399,7 @@ impl MusicSnapshot {
     /// when that retained open-provider bit means reconnect is still possible.
     /// Item, position, duration, session, and provider stay.
     ///
-    /// SoundCloud has no playback state. It stays `Unavailable` so the
+    /// `SoundCloud` has no playback state. It stays `Unavailable` so the
     /// projection still passes [`Self::new`].
     #[must_use]
     pub fn stale_projection(&self, observed_at: MonotonicTimestamp) -> Self {

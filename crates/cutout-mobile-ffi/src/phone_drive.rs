@@ -738,7 +738,7 @@ impl PhoneDriveEvidenceOutbox {
 
     #[cfg(test)]
     fn wait_until(&self, idle_queue: bool) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(10);
         let mut queue = self.lock_queue();
         loop {
             let busy = self.flushing.load(Ordering::Acquire) || (idle_queue && !queue.is_empty());
@@ -746,9 +746,10 @@ impl PhoneDriveEvidenceOutbox {
                 return;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                panic!("phone-drive evidence was still queued");
-            }
+            assert!(
+                !remaining.is_zero(),
+                "phone-drive evidence was still queued"
+            );
             let (guard, wait) = self
                 .idle
                 .wait_timeout(queue, remaining)

@@ -1,7 +1,9 @@
-use cutout_core::{CommandKind, GattChannel, WriteMode, WritePayload, WritePayloadTooLong};
+use cutout_core::{
+    CommandKind, GattChannel, ProtocolFamily, WriteMode, WritePayload, WritePayloadTooLong,
+};
 use thiserror::Error;
 
-use crate::{AeroProbe, DeviceFamily, FalconProbe, ProtocolProbe};
+use crate::{AeroProbe, FalconProbe, ProtocolProbe};
 
 /// Optional service/characteristic channels observed for a fixture.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -39,8 +41,8 @@ pub enum HardwareVerification {
 /// Capture/spec-backed request fixture record.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RequestFixture {
-    /// Device family the fixture applies to.
-    pub family: DeviceFamily,
+    /// Protocol family the fixture applies to.
+    pub family: ProtocolFamily,
 
     /// Family-specific probe encoded by this fixture.
     pub probe: ProtocolProbe,
@@ -73,7 +75,7 @@ impl RequestFixture {
     /// to a different family, or [`RequestFixtureError::PayloadTooLong`] when
     /// the request bytes exceed the core transport write bound.
     pub fn new(
-        family: DeviceFamily,
+        family: ProtocolFamily,
         probe: ProtocolProbe,
         mode: WriteMode,
         bytes: &[u8],
@@ -108,18 +110,18 @@ pub enum RequestFixtureError {
     /// Probe belongs to a different protocol family.
     #[error("fixture family {family:?} does not match probe family {probe_family:?}")]
     FamilyMismatch {
-        /// Fixture device family.
-        family: DeviceFamily,
+        /// Fixture protocol family.
+        family: ProtocolFamily,
 
         /// Family implied by the probe.
-        probe_family: DeviceFamily,
+        probe_family: ProtocolFamily,
     },
 
     /// Command is unsupported by a protocol family.
     #[error("command {command:?} is unsupported by fixture family {family:?}")]
     UnsupportedCommand {
-        /// Device family requested for mapping.
-        family: DeviceFamily,
+        /// Protocol family requested for mapping.
+        family: ProtocolFamily,
 
         /// Unsupported command.
         command: CommandKind,
@@ -303,11 +305,11 @@ pub enum RequestFixtureLoadError {
     },
 }
 
-fn parse_family(line: usize, value: &str) -> Result<DeviceFamily, RequestFixtureLoadError> {
+fn parse_family(line: usize, value: &str) -> Result<ProtocolFamily, RequestFixtureLoadError> {
     match value {
-        "nosfet-aero" => Ok(DeviceFamily::NosfetAero),
-        "begode-falcon" => Ok(DeviceFamily::BegodeFalcon),
-        _ => Err(RequestFixtureLoadError::InvalidValue {
+        "nosfet-aero" => Ok(ProtocolFamily::VeteranLeaperkimNosfet),
+        "begode-falcon" => Ok(ProtocolFamily::BegodeGotway),
+        other => ProtocolFamily::parse_slug(other).ok_or(RequestFixtureLoadError::InvalidValue {
             line,
             field: "family",
         }),
@@ -425,7 +427,7 @@ mod tests {
             characteristic: Some(VETERAN_DATA_CHANNEL),
         };
         let fixture = RequestFixture::new(
-            DeviceFamily::NosfetAero,
+            ProtocolFamily::VeteranLeaperkimNosfet,
             ProtocolProbe::Aero(AeroProbe::FaultHistory),
             WriteMode::WithResponse,
             &[0x10, 0x20, 0x30],
@@ -435,7 +437,7 @@ mod tests {
         )
         .expect("fixture should validate");
 
-        assert_eq!(fixture.family, DeviceFamily::NosfetAero);
+        assert_eq!(fixture.family, ProtocolFamily::VeteranLeaperkimNosfet);
         assert_eq!(fixture.probe, ProtocolProbe::Aero(AeroProbe::FaultHistory));
         assert_eq!(fixture.command, CommandKind::RequestFaultHistory);
         assert_eq!(fixture.mode, WriteMode::WithResponse);
@@ -452,7 +454,7 @@ mod tests {
     fn request_fixture_rejects_family_mismatch() {
         assert!(matches!(
             RequestFixture::new(
-                DeviceFamily::BegodeFalcon,
+                ProtocolFamily::BegodeGotway,
                 ProtocolProbe::Aero(AeroProbe::Identity),
                 WriteMode::WithoutResponse,
                 b"N",
@@ -461,8 +463,8 @@ mod tests {
                 HardwareVerification::Unverified,
             ),
             Err(RequestFixtureError::FamilyMismatch {
-                family: DeviceFamily::BegodeFalcon,
-                probe_family: DeviceFamily::NosfetAero,
+                family: ProtocolFamily::BegodeGotway,
+                probe_family: ProtocolFamily::VeteranLeaperkimNosfet,
             })
         ));
     }
@@ -475,7 +477,7 @@ mod tests {
         .expect("checked-in fixture file loads");
 
         assert_eq!(fixtures.len(), 2);
-        assert_eq!(fixtures[0].family, DeviceFamily::BegodeFalcon);
+        assert_eq!(fixtures[0].family, ProtocolFamily::BegodeGotway);
         assert_eq!(
             fixtures[0].probe,
             ProtocolProbe::Falcon(FalconProbe::Identity)
@@ -510,8 +512,8 @@ mod tests {
             RequestFixtureLoadError::Fixture {
                 line: 1,
                 source: RequestFixtureError::FamilyMismatch {
-                    family: DeviceFamily::NosfetAero,
-                    probe_family: DeviceFamily::BegodeFalcon,
+                    family: ProtocolFamily::VeteranLeaperkimNosfet,
+                    probe_family: ProtocolFamily::BegodeGotway,
                 },
             }
         );

@@ -312,8 +312,7 @@ class RideDashboardView(
             else context.getString(R.string.find_pev)
         val readiness = connection?.readiness
         val snapshot = value.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
-        classificationRequirement = identity?.takeIf { it.protocol == MobileProtocolFamilyDto.VESC }
-            ?.classificationRequirement
+        classificationRequirement = identity?.classificationRequirement
         applicationDiscoveryFailed = when (identity?.vescApplicationQuery) {
             is MobileVescApplicationQueryStateDto.KnownUnsent,
             is MobileVescApplicationQueryStateDto.PartialUncertain,
@@ -334,7 +333,11 @@ class RideDashboardView(
                 MobileVescApplicationDiscoveryDto.ABSENT -> DisplayKind.STANDARD_VESC
                 MobileVescApplicationDiscoveryDto.PENDING, null -> DisplayKind.UNKNOWN
             }
-            MobileProtocolFamilyDto.BACKFIRE, null -> DisplayKind.UNKNOWN
+            MobileProtocolFamilyDto.CATALOG -> when (identity.vehicleKind) {
+                MobileVehicleKindDto.ELECTRIC_UNICYCLE -> DisplayKind.EUC
+                else -> DisplayKind.UNKNOWN
+            }
+            MobileProtocolFamilyDto.BACKFIRE, MobileProtocolFamilyDto.CATALOG, null -> DisplayKind.UNKNOWN
         }
 
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
@@ -507,7 +510,7 @@ class RideDashboardView(
                 add(RideDetailReading(ui.label("vesc.metric.trip"), recordingTripText()))
                 add(RideDetailReading(ui.label("vesc.metric.ride_time"), recordingDurationText()))
             }
-            if (identity?.protocol == MobileProtocolFamilyDto.BACKFIRE) {
+            if (showsBoardDistances()) {
                 add(RideDetailReading(ui.label("vesc.metric.trip"), boardDistanceText(liveSnapshot?.tripDistance)))
                 add(RideDetailReading(ui.label("ride.metric.odometer"), boardDistanceText(liveSnapshot?.distance)))
             }
@@ -1293,8 +1296,14 @@ class RideDashboardView(
         addView(readout, LinearLayout.LayoutParams(-2, -2))
     }
 
-    private fun showsBoardDistances(): Boolean =
-        latestPresentation?.session?.identity?.protocol == MobileProtocolFamilyDto.BACKFIRE
+    private fun showsBoardDistances(): Boolean = when (latestPresentation?.session?.identity?.protocol) {
+        MobileProtocolFamilyDto.BACKFIRE, MobileProtocolFamilyDto.CATALOG -> true
+        MobileProtocolFamilyDto.VETERAN_LEAPERKIM_NOSFET,
+        MobileProtocolFamilyDto.BEGODE_GOTWAY,
+        MobileProtocolFamilyDto.VESC,
+        null,
+        -> false
+    }
 
     private fun boardDistanceText(reading: DistanceReading?): String =
         reading?.value?.value?.let { RideMetricFormatting.distance(context, it.toDouble() / 1_000.0) }

@@ -294,6 +294,10 @@ impl RideRecordingApplication {
         )
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "verified connection admission validates state, overrides, and policy atomically"
+    )]
     fn begin_verified_connection_admission_with_override(
         &self,
         platform_identifier: &str,

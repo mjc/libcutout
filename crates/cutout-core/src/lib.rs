@@ -1028,6 +1028,326 @@ const fn str_eq(left: &str, right: &str) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[repr(u8)]
+enum CatalogProtocolCode {
+    JbdBms = 0,
+    DalyBms = 1,
+    JikongBms = 2,
+    AntBms = 3,
+    GreenwayBms = 4,
+    EnnoidVescBms = 5,
+    KingSong = 6,
+    InMotionV2 = 7,
+    InMotionV1 = 8,
+    NinebotOne = 9,
+    NinebotZ = 10,
+    VescFloat = 11,
+    OnewheelFmLegacy = 12,
+    XiaomiM365 = 13,
+    NinebotEs = 14,
+    ZydtechEpf1 = 15,
+    Lenzod = 16,
+    XbotV3 = 17,
+    TuyaBleTransport = 18,
+    RobogotchiBridge = 19,
+    BleCyclingSensors = 20,
+    ShimanoSteps = 21,
+    TenwaysCgo600 = 22,
+    MahleEbikemotion = 23,
+    BoschLdi = 24,
+    FiidoEbike = 25,
+    CowboyEbike = 26,
+    StarkVarg = 27,
+    ZeroGen3 = 28,
+    FarDriver = 29,
+}
+
+impl CatalogProtocolCode {
+    const ALL_KNOWN: [Self; 30] = [
+        Self::JbdBms,
+        Self::DalyBms,
+        Self::JikongBms,
+        Self::AntBms,
+        Self::GreenwayBms,
+        Self::EnnoidVescBms,
+        Self::KingSong,
+        Self::InMotionV2,
+        Self::InMotionV1,
+        Self::NinebotOne,
+        Self::NinebotZ,
+        Self::VescFloat,
+        Self::OnewheelFmLegacy,
+        Self::XiaomiM365,
+        Self::NinebotEs,
+        Self::ZydtechEpf1,
+        Self::Lenzod,
+        Self::XbotV3,
+        Self::TuyaBleTransport,
+        Self::RobogotchiBridge,
+        Self::BleCyclingSensors,
+        Self::ShimanoSteps,
+        Self::TenwaysCgo600,
+        Self::MahleEbikemotion,
+        Self::BoschLdi,
+        Self::FiidoEbike,
+        Self::CowboyEbike,
+        Self::StarkVarg,
+        Self::ZeroGen3,
+        Self::FarDriver,
+    ];
+
+    const fn from_bytes(raw: &[u8]) -> Option<Self> {
+        match raw {
+            b"jbd-bms" => Some(Self::JbdBms),
+            b"daly-bms" => Some(Self::DalyBms),
+            b"jikong-bms" => Some(Self::JikongBms),
+            b"ant-bms" => Some(Self::AntBms),
+            b"greenway-bms" => Some(Self::GreenwayBms),
+            b"ennoid-vesc-bms" => Some(Self::EnnoidVescBms),
+            b"kingsong" => Some(Self::KingSong),
+            b"inmotion-v2" => Some(Self::InMotionV2),
+            b"inmotion-v1" => Some(Self::InMotionV1),
+            b"ninebot-one" => Some(Self::NinebotOne),
+            b"ninebot-z" => Some(Self::NinebotZ),
+            b"vesc-float" => Some(Self::VescFloat),
+            b"onewheel-fm-legacy" => Some(Self::OnewheelFmLegacy),
+            b"xiaomi-m365" => Some(Self::XiaomiM365),
+            b"ninebot-es" => Some(Self::NinebotEs),
+            b"zydtech-epf1" => Some(Self::ZydtechEpf1),
+            b"lenzod" => Some(Self::Lenzod),
+            b"xbot-v3" => Some(Self::XbotV3),
+            b"tuya-ble-transport" => Some(Self::TuyaBleTransport),
+            b"robogotchi-bridge" => Some(Self::RobogotchiBridge),
+            b"ble-cycling-sensors" => Some(Self::BleCyclingSensors),
+            b"shimano-steps" => Some(Self::ShimanoSteps),
+            b"tenways-cgo600" => Some(Self::TenwaysCgo600),
+            b"mahle-ebikemotion" => Some(Self::MahleEbikemotion),
+            b"bosch-ldi" => Some(Self::BoschLdi),
+            b"fiido-ebike" => Some(Self::FiidoEbike),
+            b"cowboy-ebike" => Some(Self::CowboyEbike),
+            b"stark-varg" => Some(Self::StarkVarg),
+            b"zero-gen3" => Some(Self::ZeroGen3),
+            b"fardriver" => Some(Self::FarDriver),
+            _ => None,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::JbdBms => "jbd-bms",
+            Self::DalyBms => "daly-bms",
+            Self::JikongBms => "jikong-bms",
+            Self::AntBms => "ant-bms",
+            Self::GreenwayBms => "greenway-bms",
+            Self::EnnoidVescBms => "ennoid-vesc-bms",
+            Self::KingSong => "kingsong",
+            Self::InMotionV2 => "inmotion-v2",
+            Self::InMotionV1 => "inmotion-v1",
+            Self::NinebotOne => "ninebot-one",
+            Self::NinebotZ => "ninebot-z",
+            Self::VescFloat => "vesc-float",
+            Self::OnewheelFmLegacy => "onewheel-fm-legacy",
+            Self::XiaomiM365 => "xiaomi-m365",
+            Self::NinebotEs => "ninebot-es",
+            Self::ZydtechEpf1 => "zydtech-epf1",
+            Self::Lenzod => "lenzod",
+            Self::XbotV3 => "xbot-v3",
+            Self::TuyaBleTransport => "tuya-ble-transport",
+            Self::RobogotchiBridge => "robogotchi-bridge",
+            Self::BleCyclingSensors => "ble-cycling-sensors",
+            Self::ShimanoSteps => "shimano-steps",
+            Self::TenwaysCgo600 => "tenways-cgo600",
+            Self::MahleEbikemotion => "mahle-ebikemotion",
+            Self::BoschLdi => "bosch-ldi",
+            Self::FiidoEbike => "fiido-ebike",
+            Self::CowboyEbike => "cowboy-ebike",
+            Self::StarkVarg => "stark-varg",
+            Self::ZeroGen3 => "zero-gen3",
+            Self::FarDriver => "fardriver",
+        }
+    }
+
+    const fn display_name(self) -> &'static str {
+        match self {
+            Self::JbdBms => "JBD / Xiaoxiang Smart BMS",
+            Self::DalyBms => "Daly / Sinowealth Smart BMS",
+            Self::JikongBms => "JK / Jikong Smart BMS",
+            Self::AntBms => "ANT Smart BMS",
+            Self::GreenwayBms => "Greenway Smart BMS",
+            Self::EnnoidVescBms => "ENNOID / VESC-BMS Standalone BMS",
+            Self::KingSong => "KingSong EUC",
+            Self::InMotionV2 => "InMotion V2 EUC",
+            Self::InMotionV1 => "InMotion V1 Legacy EUC",
+            Self::NinebotOne => "Ninebot One EUC",
+            Self::NinebotZ => "Ninebot One Z EUC",
+            Self::VescFloat => "VESC Float Package",
+            Self::OnewheelFmLegacy => "Future Motion Onewheel Legacy GATT",
+            Self::XiaomiM365 => "Xiaomi M365 Classic Scooter",
+            Self::NinebotEs => "Ninebot ES / Max G30 Classic Scooter",
+            Self::ZydtechEpf1 => "Zydtech / ePowerFun ePF-1 Scooter",
+            Self::Lenzod => "LENZOD Clone Scooter",
+            Self::XbotV3 => "XBOT / LebiTEC Variant 3 Scooter",
+            Self::TuyaBleTransport => "Tuya BLE Generic Transport",
+            Self::RobogotchiBridge => "FreeSK8 / Robogotchi BLE Bridge",
+            Self::BleCyclingSensors => "Bluetooth SIG Cycling Sensors (CSC/CPS/FTMS/BAS)",
+            Self::ShimanoSteps => "Shimano STEPS / EW-EN100 Ebike",
+            Self::TenwaysCgo600 => "Tenways CGO600 Ebike",
+            Self::MahleEbikemotion => "Mahle / ebikemotion Ebike",
+            Self::BoschLdi => "Bosch Smart System Official LDI",
+            Self::FiidoEbike => "Fiido Adult / Air Ebike",
+            Self::CowboyEbike => "Cowboy Ebike Dashboard",
+            Self::StarkVarg => "Stark VARG E-Moto",
+            Self::ZeroGen3 => "Zero Motorcycles Gen3 BLE",
+            Self::FarDriver => "FarDriver / Nanjing Controller",
+        }
+    }
+}
+
+/// Typed stable 1-byte lowercase machine identifier for a registered read-only catalog protocol.
+///
+/// Mirrors [`ParserKey`], [`SessionKey`], [`ModelKey`], and [`ManufacturerKey`] while keeping
+/// [`ProtocolFamily`] and `Option<ProtocolFamily>` at 1 byte on notification hot paths.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub struct ProtocolId(CatalogProtocolCode);
+
+impl ProtocolId {
+    /// Registered `jbd-bms` catalog identifier.
+    pub const JBD_BMS: Self = Self(CatalogProtocolCode::JbdBms);
+    /// Registered `daly-bms` catalog identifier.
+    pub const DALY_BMS: Self = Self(CatalogProtocolCode::DalyBms);
+    /// Registered `jikong-bms` catalog identifier.
+    pub const JIKONG_BMS: Self = Self(CatalogProtocolCode::JikongBms);
+    /// Registered `ant-bms` catalog identifier.
+    pub const ANT_BMS: Self = Self(CatalogProtocolCode::AntBms);
+    /// Registered `greenway-bms` catalog identifier.
+    pub const GREENWAY_BMS: Self = Self(CatalogProtocolCode::GreenwayBms);
+    /// Registered `ennoid-vesc-bms` catalog identifier.
+    pub const ENNOID_VESC_BMS: Self = Self(CatalogProtocolCode::EnnoidVescBms);
+    /// Registered `kingsong` catalog identifier.
+    pub const KINGSONG: Self = Self(CatalogProtocolCode::KingSong);
+    /// Registered `inmotion-v2` catalog identifier.
+    pub const INMOTION_V2: Self = Self(CatalogProtocolCode::InMotionV2);
+    /// Registered `inmotion-v1` catalog identifier.
+    pub const INMOTION_V1: Self = Self(CatalogProtocolCode::InMotionV1);
+    /// Registered `ninebot-one` catalog identifier.
+    pub const NINEBOT_ONE: Self = Self(CatalogProtocolCode::NinebotOne);
+    /// Registered `ninebot-z` catalog identifier.
+    pub const NINEBOT_Z: Self = Self(CatalogProtocolCode::NinebotZ);
+    /// Registered `vesc-float` catalog identifier.
+    pub const VESC_FLOAT: Self = Self(CatalogProtocolCode::VescFloat);
+    /// Registered `onewheel-fm-legacy` catalog identifier.
+    pub const ONEWHEEL_FM_LEGACY: Self = Self(CatalogProtocolCode::OnewheelFmLegacy);
+    /// Registered `xiaomi-m365` catalog identifier.
+    pub const XIAOMI_M365: Self = Self(CatalogProtocolCode::XiaomiM365);
+    /// Registered `ninebot-es` catalog identifier.
+    pub const NINEBOT_ES: Self = Self(CatalogProtocolCode::NinebotEs);
+    /// Registered `zydtech-epf1` catalog identifier.
+    pub const ZYDTECH_EPF1: Self = Self(CatalogProtocolCode::ZydtechEpf1);
+    /// Registered `lenzod` catalog identifier.
+    pub const LENZOD: Self = Self(CatalogProtocolCode::Lenzod);
+    /// Registered `xbot-v3` catalog identifier.
+    pub const XBOT_V3: Self = Self(CatalogProtocolCode::XbotV3);
+    /// Registered `tuya-ble-transport` catalog identifier.
+    pub const TUYA_BLE_TRANSPORT: Self = Self(CatalogProtocolCode::TuyaBleTransport);
+    /// Registered `robogotchi-bridge` catalog identifier.
+    pub const ROBOGOTCHI_BRIDGE: Self = Self(CatalogProtocolCode::RobogotchiBridge);
+    /// Registered `ble-cycling-sensors` catalog identifier.
+    pub const BLE_CYCLING_SENSORS: Self = Self(CatalogProtocolCode::BleCyclingSensors);
+    /// Registered `shimano-steps` catalog identifier.
+    pub const SHIMANO_STEPS: Self = Self(CatalogProtocolCode::ShimanoSteps);
+    /// Registered `tenways-cgo600` catalog identifier.
+    pub const TENWAYS_CGO600: Self = Self(CatalogProtocolCode::TenwaysCgo600);
+    /// Registered `mahle-ebikemotion` catalog identifier.
+    pub const MAHLE_EBIKEMOTION: Self = Self(CatalogProtocolCode::MahleEbikemotion);
+    /// Registered `bosch-ldi` catalog identifier.
+    pub const BOSCH_LDI: Self = Self(CatalogProtocolCode::BoschLdi);
+    /// Registered `fiido-ebike` catalog identifier.
+    pub const FIIDO_EBIKE: Self = Self(CatalogProtocolCode::FiidoEbike);
+    /// Registered `cowboy-ebike` catalog identifier.
+    pub const COWBOY_EBIKE: Self = Self(CatalogProtocolCode::CowboyEbike);
+    /// Registered `stark-varg` catalog identifier.
+    pub const STARK_VARG: Self = Self(CatalogProtocolCode::StarkVarg);
+    /// Registered `zero-gen3` catalog identifier.
+    pub const ZERO_GEN3: Self = Self(CatalogProtocolCode::ZeroGen3);
+    /// Registered `fardriver` catalog identifier.
+    pub const FARDRIVER: Self = Self(CatalogProtocolCode::FarDriver);
+
+    /// Resolves a registered lowercase kebab-case protocol identifier (`None` if unregistered).
+    #[must_use]
+    pub const fn new(value: &'static str) -> Option<Self> {
+        Self::from_known_slug(value)
+    }
+
+    /// Returns the underlying lowercase kebab-case identifier slice.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0.as_str()
+    }
+
+    /// Resolves a dynamic string against the static catalog of registered protocol slugs.
+    #[must_use]
+    pub const fn from_known_slug(raw: &str) -> Option<Self> {
+        match CatalogProtocolCode::from_bytes(raw.as_bytes()) {
+            Some(code) => Some(Self(code)),
+            None => None,
+        }
+    }
+
+    /// Returns the human-readable display label for a known catalog protocol.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        self.0.display_name()
+    }
+
+    /// Returns all known catalog protocol slugs registered in core.
+    pub fn known_slugs() -> impl Iterator<Item = Self> {
+        CatalogProtocolCode::ALL_KNOWN.into_iter().map(Self)
+    }
+}
+
+impl fmt::Debug for ProtocolId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ProtocolId").field(&self.as_str()).finish()
+    }
+}
+
+impl Ord for ProtocolId {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for ProtocolId {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl AsRef<str> for ProtocolId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for ProtocolId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<str> for ProtocolId {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for ProtocolId {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 /// Protocol family identifier used by registry data.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ProtocolFamily {
@@ -1042,6 +1362,100 @@ pub enum ProtocolFamily {
 
     /// Backfire telemetry family. A valid report does not identify an exact model.
     Backfire,
+
+    /// Read-only protocol family registered in the static PEV protocol catalog.
+    Catalog(ProtocolId),
+}
+
+/// Error returned when parsing a [`ProtocolFamily`] from a string slug or canonical name.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+#[error("unknown protocol family")]
+pub struct ParseProtocolFamilyError;
+
+impl ProtocolFamily {
+    /// Stable lowercase kebab-case wire/storage slug for this protocol family.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::VeteranLeaperkimNosfet => "veteran-leaperkim-nosfet",
+            Self::BegodeGotway => "begode-gotway",
+            Self::Vesc => "vesc",
+            Self::Backfire => "backfire",
+            Self::Catalog(id) => id.as_str(),
+        }
+    }
+
+    /// Canonical `PascalCase` identifier preserved across PEVCAP JSON and CLI surfaces,
+    /// or the stable catalog slug for registered read-only catalog families.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::VeteranLeaperkimNosfet => "VeteranLeaperkimNosfet",
+            Self::BegodeGotway => "BegodeGotway",
+            Self::Vesc => "Vesc",
+            Self::Backfire => "Backfire",
+            Self::Catalog(id) => id.as_str(),
+        }
+    }
+
+    /// Human-readable display label for UI and diagnostic output.
+    #[must_use]
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::VeteranLeaperkimNosfet => "Veteran/NOSFET",
+            Self::BegodeGotway => "Begode/Gotway",
+            Self::Vesc => "VESC",
+            Self::Backfire => "Backfire",
+            Self::Catalog(id) => id.display_name(),
+        }
+    }
+
+    /// Returns the catalog [`ProtocolId`] when this family is backed by the static catalog.
+    #[must_use]
+    pub const fn catalog_id(self) -> Option<ProtocolId> {
+        match self {
+            Self::Catalog(id) => Some(id),
+            Self::VeteranLeaperkimNosfet | Self::BegodeGotway | Self::Vesc | Self::Backfire => None,
+        }
+    }
+
+    /// Parses a [`ProtocolFamily`] from either its lowercase slug or canonical `PascalCase` name.
+    #[must_use]
+    pub fn parse_slug(raw: &str) -> Option<Self> {
+        match raw {
+            "veteran-leaperkim-nosfet" | "VeteranLeaperkimNosfet" => {
+                Some(Self::VeteranLeaperkimNosfet)
+            }
+            "begode-gotway" | "BegodeGotway" => Some(Self::BegodeGotway),
+            "vesc" | "Vesc" => Some(Self::Vesc),
+            "backfire" | "Backfire" => Some(Self::Backfire),
+            other => ProtocolId::from_known_slug(other).map(Self::Catalog),
+        }
+    }
+
+    pub(crate) const fn wire_code(self) -> u8 {
+        match self {
+            Self::VeteranLeaperkimNosfet => 1,
+            Self::BegodeGotway => 2,
+            Self::Vesc => 3,
+            Self::Backfire => 4,
+            Self::Catalog(_) => 5,
+        }
+    }
+}
+
+impl fmt::Display for ProtocolFamily {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.display_name())
+    }
+}
+
+impl std::str::FromStr for ProtocolFamily {
+    type Err = ParseProtocolFamilyError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse_slug(s).ok_or(ParseProtocolFamilyError)
+    }
 }
 
 /// Verification state for registry fields.
@@ -2273,6 +2687,9 @@ impl RegistryHashBuilder {
         self.write_str(entry.manufacturer.as_str());
         self.write_str(entry.model.as_str());
         self.write_u8(protocol_family_code(entry.protocol_family));
+        if let Some(catalog_id) = entry.protocol_family.catalog_id() {
+            self.write_str(catalog_id.as_str());
+        }
         self.write_strs(entry.advertised_name_hints);
         self.write_verified_u16(entry.wire_model_id);
         self.write_battery(entry.battery.as_ref());
@@ -2412,12 +2829,7 @@ const ALL_COMMAND_KINDS: [CommandKind; 14] = [
 ];
 
 const fn protocol_family_code(family: ProtocolFamily) -> u8 {
-    match family {
-        ProtocolFamily::VeteranLeaperkimNosfet => 1,
-        ProtocolFamily::BegodeGotway => 2,
-        ProtocolFamily::Vesc => 3,
-        ProtocolFamily::Backfire => 4,
-    }
+    family.wire_code()
 }
 
 const fn verification_code(verification: VerificationStatus) -> u8 {
@@ -8124,6 +8536,12 @@ where
         self.handle(input);
     }
 
+    /// Returns shared access to the underlying protocol session.
+    #[must_use]
+    pub const fn session(&self) -> &S {
+        &self.session
+    }
+
     /// Returns mutable access to the protocol session for typed host-side setup.
     pub fn session_mut(&mut self) -> &mut S {
         &mut self.session
@@ -13584,6 +14002,62 @@ mod tests {
                     monotonic_ms: ms(3)
                 }),
             ]
+        );
+    }
+
+    #[test]
+    fn protocol_family_preserves_wire_codes_canonical_names_and_slugs() {
+        let cases = [
+            (
+                crate::ProtocolFamily::VeteranLeaperkimNosfet,
+                1,
+                "veteran-leaperkim-nosfet",
+                "VeteranLeaperkimNosfet",
+                "Veteran/NOSFET",
+                crate::ProtocolFamilyDto::VeteranLeaperkimNosfet,
+            ),
+            (
+                crate::ProtocolFamily::BegodeGotway,
+                2,
+                "begode-gotway",
+                "BegodeGotway",
+                "Begode/Gotway",
+                crate::ProtocolFamilyDto::BegodeGotway,
+            ),
+            (
+                crate::ProtocolFamily::Vesc,
+                3,
+                "vesc",
+                "Vesc",
+                "VESC",
+                crate::ProtocolFamilyDto::Vesc,
+            ),
+            (
+                crate::ProtocolFamily::Backfire,
+                4,
+                "backfire",
+                "Backfire",
+                "Backfire",
+                crate::ProtocolFamilyDto::Backfire,
+            ),
+        ];
+
+        for (family, code, slug, canonical, display, dto) in cases {
+            assert_eq!(family.wire_code(), code);
+            assert_eq!(family.as_str(), slug);
+            assert_eq!(family.canonical_name(), canonical);
+            assert_eq!(family.display_name(), display);
+            assert_eq!(family.to_string(), display);
+            assert_eq!(slug.parse::<crate::ProtocolFamily>(), Ok(family));
+            assert_eq!(canonical.parse::<crate::ProtocolFamily>(), Ok(family));
+            assert_eq!(crate::ProtocolFamilyDto::from(family), dto);
+        }
+        assert_eq!(size_of::<crate::ProtocolId>(), 1);
+        assert_eq!(size_of::<crate::ProtocolFamily>(), 1);
+        assert_eq!(size_of::<Option<crate::ProtocolFamily>>(), 1);
+        assert_eq!(
+            "unknown-family".parse::<crate::ProtocolFamily>(),
+            Err(crate::ParseProtocolFamilyError)
         );
     }
 }

@@ -8375,7 +8375,7 @@ fn validate_existing_pevcap_confirmation(
     // The file hash already matches this digest. Reuse the stored bytes.
     // Decoding them again would reject a submission whose event-row count
     // differs from an earlier import's record count.
-    if matches!(publication, CapturePublication::SubmissionSnapshot { .. }) {
+    if let CapturePublication::SubmissionSnapshot { .. } = publication {
         if receipt.artifact_digest != preview.artifact_digest {
             return Err(StorageError::PevcapPreviewChanged);
         }
@@ -10046,7 +10046,8 @@ fn transition_ride_with_telemetry(
     monotonic_at_ms: Option<u64>,
     last_telemetry_at_ms: Option<u64>,
 ) -> Result<CommittedRideMovingTimeCheckpoint, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let lifecycle = transition_ride_in_transaction(
         &transaction,
         ride_id,

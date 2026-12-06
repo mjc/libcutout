@@ -1550,6 +1550,10 @@ fn persist_database_record_batch(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "live capture writer loop owns batching and durable flush ordering"
+)]
 fn write_database_capture_stream(
     path: &Path,
     header: &mut PevcapHeader,
@@ -1605,7 +1609,6 @@ fn write_database_capture_stream(
                         state,
                         capture,
                     )?;
-                    continue;
                 }
                 message => match capture_writer_action(message, records, &mut material)? {
                     CaptureWriterAction::Suppressed => {}
@@ -1943,17 +1946,15 @@ fn export_database_capture_from_pages(
         let mut after_sequence = None;
         let mut next_sequence = 0;
         loop {
-            let snapshot = match page.take() {
-                Some(snapshot) => snapshot,
-                None => {
-                    // Send all can upload captures already accepted before the next page.
-                    if should_pause() {
-                        return Ok(None);
-                    }
-                    read_page(after_sequence, limit).map_err(|error| {
-                        format!("could not continue live capture export: {error}")
-                    })?
+            let snapshot = if let Some(snapshot) = page.take() {
+                snapshot
+            } else {
+                // Send all can upload captures already accepted before the next page.
+                if should_pause() {
+                    return Ok(None);
                 }
+                read_page(after_sequence, limit)
+                    .map_err(|error| format!("could not continue live capture export: {error}"))?
             };
             if snapshot.next_sequence != expected_next_sequence {
                 return Err("live capture changed during export".into());

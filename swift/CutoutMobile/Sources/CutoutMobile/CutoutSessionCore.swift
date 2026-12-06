@@ -5,19 +5,27 @@ import Foundation
 import Synchronization
 
 func protocolIdentityFallbackDisplayName(
-    protocolFamily: DeviceDetectionProtocolFamily?
+    protocolFamily: DeviceDetectionProtocolFamily?,
+    catalogProtocolID: String? = nil
 ) -> String {
     switch protocolFamily {
     case .veteranLeaperkimNosfet:
-        pevLocalizedText("protocol_identity.fallback.veteran_nosfet")
+        return pevLocalizedText("protocol_identity.fallback.veteran_nosfet")
     case .begodeGotway:
-        pevLocalizedText("protocol_identity.fallback.begode")
+        return pevLocalizedText("protocol_identity.fallback.begode")
     case .vesc:
-        pevLocalizedText("protocol_identity.fallback.vesc")
+        return pevLocalizedText("protocol_identity.fallback.vesc")
     case .backfire:
-        pevLocalizedText("protocol_identity.fallback.backfire")
+        return pevLocalizedText("protocol_identity.fallback.backfire")
+    case .catalog:
+        if let catalogProtocolID,
+            let displayName = mobileCatalogProtocolDisplayName(catalogProtocolId: catalogProtocolID)
+        {
+            return displayName
+        }
+        return pevLocalizedText("protocol_identity.fallback.unknown")
     case nil:
-        pevLocalizedText("protocol_identity.fallback.unknown")
+        return pevLocalizedText("protocol_identity.fallback.unknown")
     }
 }
 
@@ -568,6 +576,9 @@ public final class CutoutSessionCore: NSObject {
         },
         recordWrite: { [weak self] channel, bytes in
             self?.record("write_without_response=\(channel.coreBluetoothUuid.uuidString) bytes=\(bytes.count)")
+        },
+        recordWriteWithResponse: { [weak self] channel, bytes in
+            self?.record("write_with_response=\(channel.coreBluetoothUuid.uuidString) bytes=\(bytes.count)")
         }
     )
     private var pendingServiceDiscoveries = Set<CBUUID>()
@@ -1843,7 +1854,7 @@ public final class CutoutSessionCore: NSObject {
             let detectedProtocol = testScript.candidate.protocolFamily
             switch testScript.candidate.support {
             case .supported(let supportedRoute, let supportedModel):
-                if supportedRoute == nil && detectedProtocol != .vesc && detectedProtocol != .backfire {
+                if supportedRoute == nil && detectedProtocol?.allowsRoutelessAdmission != true {
                     return false
                 }
                 route = supportedRoute
@@ -1858,7 +1869,7 @@ public final class CutoutSessionCore: NSObject {
                 return false
             }
             let selectedModel = model ?? candidateModel
-            if route == .electricUnicycle, selectedModel == nil {
+            if route == .electricUnicycle, selectedModel == nil, detectedProtocol != .catalog {
                 return false
             }
 
@@ -2378,7 +2389,10 @@ public final class CutoutSessionCore: NSObject {
         let candidate = resolution.discoveryCandidate(
             platformIdentifier: advertisement.peripheralIdentifier.rawValue,
             displayName: advertisement.localName
-                ?? protocolIdentityFallbackDisplayName(protocolFamily: resolution.protocolFamily)
+                ?? protocolIdentityFallbackDisplayName(
+                    protocolFamily: resolution.protocolFamily,
+                    catalogProtocolID: resolution.catalogProtocolID
+                )
         )
         guard candidate.isPickerCandidate else {
             return
@@ -2674,18 +2688,6 @@ public final class CutoutSessionCore: NSObject {
             applyLinkUpStep(try owner.handleLinkUp(at: clock.now()))
         } catch {
             setPhase(.failed(.sessionFailed(error.sessionMessage)))
-        }
-    }
-
-    private var discoveryServiceUuidsForSelectedRoute: [CBUUID]? {
-        guard !isRecordOnly else {
-            return nil
-        }
-        switch selectedRoute {
-        case .electricUnicycle:
-            return CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids
-        case .onewheel, .eskate, .scooter, nil:
-            return nil
         }
     }
 
@@ -3656,7 +3658,7 @@ extension CutoutSessionCore {
         setPhase(.discoveringServices)
         let services = peripheral.services ?? []
         guard !services.isEmpty else {
-            peripheral.discoverServices(discoveryServiceUuidsForSelectedRoute)
+            peripheral.discoverServices(nil)
             return
         }
 
@@ -3857,7 +3859,7 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         if isRecordOnly || isDetectingProtocol {
             _ = acceptCaptureWrite(recordCaptureLinkUp())
         }
-        peripheral.discoverServices(discoveryServiceUuidsForSelectedRoute)
+        peripheral.discoverServices(nil)
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -4149,11 +4151,17 @@ extension CutoutSessionCore {
             subscribedCharacteristics[channel] = characteristic
             return
         }
-        if channel == .backfireTelemetry,
-            characteristic.service?.uuid == BluetoothUuid.backfireService.coreBluetoothUuid
+        if let preferredData = mobilePreferredSubscriptionService(channel: channel.bytes),
+            let preferredUuid = BluetoothUuid(preferredData)
         {
-            subscribedCharacteristics[channel] = characteristic
-            return
+            let preferredCbUuid = preferredUuid.coreBluetoothUuid
+            if characteristic.service?.uuid == preferredCbUuid {
+                subscribedCharacteristics[channel] = characteristic
+                return
+            }
+            if existing.service?.uuid == preferredCbUuid {
+                return
+            }
         }
         guard preferredServiceUuid(for: selectedProtocol, route: selectedRoute) == characteristic.service?.uuid else {
             return
@@ -4172,7 +4180,7 @@ extension CutoutSessionCore {
             return BluetoothUuid.vescNordicUartService.coreBluetoothUuid
         case .veteranLeaperkimNosfet, .begodeGotway:
             return BluetoothUuid.bluetooth16(0xffe0).coreBluetoothUuid
-        case .backfire:
+        case .backfire, .catalog:
             return nil
         case nil:
             switch route {
@@ -4197,8 +4205,10 @@ extension CutoutSessionCore {
             )
         }
         var didSubscribe = false
-        for channelBytes in mobilePassiveObservationChannels(fingerprints: fingerprints) {
+        for channelBytes in mobileDiscoverySubscriptionChannels(fingerprints: fingerprints) {
             guard let channel = BluetoothUuid(channelBytes),
+                channel != .bluetooth16(0xffe1),
+                channel != .vescNordicUartNotify,
                 let characteristic = subscribedCharacteristics[channel]
             else { continue }
             let requiresNotify = mobileSubscriptionRequiresNotify(channel: channel.bytes)
@@ -4248,13 +4258,36 @@ extension CutoutSessionCore: CoreBluetoothOperationSink {
         channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
         onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
     ) -> CoreBluetoothWriteDisposition {
+        submitCharacteristicWrite(
+            channel: channel, bytes: bytes, writeType: .withoutResponse,
+            priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
+        )
+    }
+
+    public func writeWithResponse(
+        channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+    ) -> CoreBluetoothWriteDisposition {
+        submitCharacteristicWrite(
+            channel: channel, bytes: bytes, writeType: .withResponse,
+            priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
+        )
+    }
+
+    private func submitCharacteristicWrite(
+        channel: BluetoothUuid, bytes: Data, writeType: CBCharacteristicWriteType,
+        priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+    ) -> CoreBluetoothWriteDisposition {
         observeDetectionProbeWrite(channel: channel, bytes: bytes)
         guard let characteristic = subscribedCharacteristics[channel] else {
             setPhase(.failed(.missingWriteChannel))
             onReceipt(.rejected)
             return .rejected
         }
-        guard characteristic.properties.contains(.writeWithoutResponse) else {
+        let requiredProperty: CBCharacteristicProperties =
+            writeType == .withResponse ? .write : .writeWithoutResponse
+        guard characteristic.properties.contains(requiredProperty) else {
             setPhase(.failed(.missingWriteChannel))
             onReceipt(.rejected)
             return .rejected
@@ -4270,6 +4303,7 @@ extension CutoutSessionCore: CoreBluetoothOperationSink {
         return bluetoothWriteAdapter.submit(
             channel: channel,
             bytes: bytes,
+            writeType: writeType,
             priority: priority,
             peripheral: peripheral,
             characteristic: characteristic,
@@ -4475,13 +4509,16 @@ extension CutoutSessionCore {
         let candidate = rustSessionState.connectionAdmissionCandidate(
             platformIdentifier: advertisement.peripheralIdentifier.rawValue,
             displayName: advertisement.localName
-                ?? protocolIdentityFallbackDisplayName(protocolFamily: resolution.protocolFamily),
+                ?? protocolIdentityFallbackDisplayName(
+                    protocolFamily: resolution.protocolFamily,
+                    catalogProtocolID: resolution.catalogProtocolID
+                ),
             allowClosestMatch: allowClosestMatch
         )
         switch DevicePickerCandidateSupport(candidate) {
         case .supported(let route, let model):
             let family = resolution.protocolFamily
-            if route == nil && family != .vesc && family != .backfire {
+            if route == nil && family?.allowsRoutelessAdmission != true {
                 return false
             }
             // The Rust candidate is the authoritative result of protocol detection. Resolve

@@ -1,5 +1,7 @@
 #![allow(unreachable_pub)]
 
+use core::fmt;
+
 use cutout_core::{
     GattChannel, ModelCatalogEntry, ModelRegistryEntry, ModelRuntimeRegistration, ParserKey,
     ProtocolSession, SessionInput, SessionKey, SessionOutput,
@@ -45,7 +47,7 @@ pub struct RegisteredModelDefinition {
     /// Notification data channel expected by the constructed session.
     pub data_channel: GattChannel,
 
-    pub(crate) construct: fn() -> RegisteredEucSession,
+    pub(crate) construct: fn() -> RegisteredProtocolSession,
 }
 
 impl RegisteredModelDefinition {
@@ -56,7 +58,7 @@ impl RegisteredModelDefinition {
         parser_key: ParserKey,
         session_key: SessionKey,
         data_channel: GattChannel,
-        construct: fn() -> RegisteredEucSession,
+        construct: fn() -> RegisteredProtocolSession,
     ) -> Self {
         Self {
             registry,
@@ -100,58 +102,175 @@ pub struct SessionRegistration {
     /// Notification data channel expected by the constructed session.
     pub data_channel: GattChannel,
 
-    construct: fn() -> RegisteredEucSession,
+    construct: fn() -> RegisteredProtocolSession,
 }
 
 impl SessionRegistration {
     /// Constructs the registered telemetry session with its allow-listed controls.
     #[must_use]
-    pub fn construct(self) -> RegisteredEucSession {
+    pub fn construct(self) -> RegisteredProtocolSession {
         (self.construct)()
     }
 }
 
 include!(concat!(env!("OUT_DIR"), "/registry_models.rs"));
 
-/// Allocation-free registered session sum type.
+/// Sealed marker implemented only for read-only [`ProtocolSession`] types that cannot emit control writes.
+mod sealed {
+    pub trait Seal {}
+}
+
+/// Marker trait restricting [`RegisteredProtocolSession::ReadOnly`] to read-only session types.
+pub trait ReadOnlyProtocolSession: ProtocolSession + sealed::Seal {}
+
+impl<C: crate::protocols::ReadOnlyProtocolCodec> sealed::Seal for crate::GenericReadOnlySession<C> {}
+impl<C: crate::protocols::ReadOnlyProtocolCodec> ReadOnlyProtocolSession
+    for crate::GenericReadOnlySession<C>
+{
+}
+
+impl<M: crate::ReadOnlyModelSpec> sealed::Seal for crate::ReadOnlySession<M> {}
+impl<M: crate::ReadOnlyModelSpec> ReadOnlyProtocolSession for crate::ReadOnlySession<M> {}
+
+#[cfg(feature = "capture-replay")]
+impl sealed::Seal for crate::VescCaptureReplaySession {}
+#[cfg(feature = "capture-replay")]
+impl ReadOnlyProtocolSession for crate::VescCaptureReplaySession {}
+
+impl sealed::Seal for crate::CatalogProtocolReactor {}
+impl ReadOnlyProtocolSession for crate::CatalogProtocolReactor {}
+
+/// Object-safe cloneable protocol session used by [`RegisteredProtocolSession::ReadOnly`].
+pub trait CloneableProtocolSession: ReadOnlyProtocolSession + fmt::Debug + Send {
+    /// Clones this session into a boxed trait object for replay branching.
+    fn clone_box(&self) -> Box<dyn CloneableProtocolSession>;
+}
+
+impl<T> CloneableProtocolSession for T
+where
+    T: ReadOnlyProtocolSession + Clone + fmt::Debug + Send + 'static,
+{
+    fn clone_box(&self) -> Box<dyn CloneableProtocolSession> {
+        Box::new(self.clone())
+    }
+}
+
+/// Vehicle-agnostic registered protocol session sum type.
 ///
-/// These sessions preserve telemetry behavior while admitting each model's explicitly
-/// allow-listed benign controls, currently headlight changes.
+/// Specialized variants retain allocation-free allow-listed benign controls for
+/// NOSFET Aero and Begode Falcon, while [`Self::ReadOnly`] hosts any registered
+/// read-only [`ProtocolSession`] without adding per-protocol enum arms.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug)]
-pub enum RegisteredEucSession {
+#[derive(Debug)]
+pub enum RegisteredProtocolSession {
     /// NOSFET Aero telemetry session with allow-listed benign controls.
     NosfetAero(BenignControlSession<NosfetAeroModel>),
 
     /// Begode Falcon telemetry session with allow-listed benign controls.
     BegodeFalcon(BenignControlSession<BegodeFalconModel>),
+
+    /// Generic read-only protocol session backed by any cloneable [`ProtocolSession`].
+    ReadOnly(Box<dyn CloneableProtocolSession>),
 }
 
-impl ProtocolSession for RegisteredEucSession {
-    fn handle(&mut self, input: SessionInput<'_>, output: &mut Vec<SessionOutput>) {
+impl Clone for RegisteredProtocolSession {
+    fn clone(&self) -> Self {
         match self {
-            Self::NosfetAero(session) => session.handle(input, output),
-            Self::BegodeFalcon(session) => session.handle(input, output),
+            Self::NosfetAero(session) => Self::NosfetAero(session.clone()),
+            Self::BegodeFalcon(session) => Self::BegodeFalcon(session.clone()),
+            Self::ReadOnly(session) => Self::ReadOnly(session.clone_box()),
         }
     }
 }
 
-pub(super) fn nosfet_aero_session() -> RegisteredEucSession {
-    RegisteredEucSession::NosfetAero(BenignControlSession::<NosfetAeroModel>::default())
+impl RegisteredProtocolSession {
+    /// Wraps any cloneable read-only [`ProtocolSession`] (including [`crate::GenericReadOnlySession`]).
+    #[must_use]
+    pub fn read_only<S>(session: S) -> Self
+    where
+        S: ReadOnlyProtocolSession + Clone + fmt::Debug + Send + 'static,
+    {
+        Self::ReadOnly(Box::new(session))
+    }
 }
 
-pub(super) fn begode_falcon_session() -> RegisteredEucSession {
-    RegisteredEucSession::BegodeFalcon(BenignControlSession::<BegodeFalconModel>::default())
+impl ProtocolSession for RegisteredProtocolSession {
+    fn telemetry_retention(&self) -> cutout_core::SessionTelemetryRetention {
+        match self {
+            Self::NosfetAero(session) => session.telemetry_retention(),
+            Self::BegodeFalcon(session) => session.telemetry_retention(),
+            Self::ReadOnly(session) => session.telemetry_retention(),
+        }
+    }
+
+    fn observe_host_time(&mut self, at: cutout_core::MonotonicTimestamp) {
+        match self {
+            Self::NosfetAero(session) => session.observe_host_time(at),
+            Self::BegodeFalcon(session) => session.observe_host_time(at),
+            Self::ReadOnly(session) => session.observe_host_time(at),
+        }
+    }
+
+    fn application_query_is_current(
+        &self,
+        id: cutout_core::ApplicationQueryId,
+        at: cutout_core::MonotonicTimestamp,
+    ) -> bool {
+        match self {
+            Self::NosfetAero(session) => session.application_query_is_current(id, at),
+            Self::BegodeFalcon(session) => session.application_query_is_current(id, at),
+            Self::ReadOnly(session) => session.application_query_is_current(id, at),
+        }
+    }
+
+    fn record_application_query_transport(
+        &mut self,
+        id: cutout_core::ApplicationQueryId,
+        index: u16,
+        count: u16,
+        status: cutout_core::ApplicationQueryTransportStatus,
+        at: cutout_core::MonotonicTimestamp,
+    ) -> bool {
+        match self {
+            Self::NosfetAero(session) => {
+                session.record_application_query_transport(id, index, count, status, at)
+            }
+            Self::BegodeFalcon(session) => {
+                session.record_application_query_transport(id, index, count, status, at)
+            }
+            Self::ReadOnly(session) => {
+                session.record_application_query_transport(id, index, count, status, at)
+            }
+        }
+    }
+
+    fn handle(&mut self, input: SessionInput<'_>, output: &mut Vec<SessionOutput>) {
+        match self {
+            Self::NosfetAero(session) => session.handle(input, output),
+            Self::BegodeFalcon(session) => session.handle(input, output),
+            Self::ReadOnly(session) => session.handle(input, output),
+        }
+    }
+}
+
+pub(super) fn nosfet_aero_session() -> RegisteredProtocolSession {
+    RegisteredProtocolSession::NosfetAero(BenignControlSession::<NosfetAeroModel>::default())
+}
+
+pub(super) fn begode_falcon_session() -> RegisteredProtocolSession {
+    RegisteredProtocolSession::BegodeFalcon(BenignControlSession::<BegodeFalconModel>::default())
 }
 
 /// Constructs a registered Begode Falcon telemetry session with explicit pack-voltage evidence.
 #[must_use]
 pub fn begode_falcon_session_with_voltage_profile(
     profile: BegodePackVoltageProfile,
-) -> RegisteredEucSession {
-    RegisteredEucSession::BegodeFalcon(BenignControlSession::<BegodeFalconModel>::with_decoder(
-        BegodeNotificationDecoder::with_pack_voltage_profile(profile),
-    ))
+) -> RegisteredProtocolSession {
+    RegisteredProtocolSession::BegodeFalcon(
+        BenignControlSession::<BegodeFalconModel>::with_decoder(
+            BegodeNotificationDecoder::with_pack_voltage_profile(profile),
+        ),
+    )
 }
 
 /// Finds a session registration by typed key without allocating.
@@ -176,7 +295,7 @@ mod tests {
         BEGODE_DATA_CHANNEL, BEGODE_FALCON_REGISTRY_ENTRY, BEGODE_FALCON_SESSION_KEY,
         BEGODE_SERVICE_CHANNEL, BegodeFalconModel, BegodePackVoltageProfile, MODEL_CATALOG,
         MODEL_REGISTRY, NOSFET_AERO_REGISTRY_ENTRY, NOSFET_AERO_SESSION_KEY, NosfetAeroModel,
-        RegisteredEucSession, RegisteredModelSpec, VETERAN_DATA_CHANNEL, VETERAN_PARSER_KEY,
+        RegisteredModelSpec, RegisteredProtocolSession, VETERAN_DATA_CHANNEL, VETERAN_PARSER_KEY,
         VETERAN_SERVICE_CHANNEL, begode_falcon_target_voltage_profile, find_session_registration,
     };
 
@@ -224,15 +343,59 @@ mod tests {
         assert_eq!(aero.data_channel, VETERAN_DATA_CHANNEL);
         assert!(matches!(
             aero.construct(),
-            RegisteredEucSession::NosfetAero(_)
+            RegisteredProtocolSession::NosfetAero(_)
         ));
         assert_eq!(falcon.model.model, "Falcon");
         assert_eq!(falcon.data_channel, BEGODE_DATA_CHANNEL);
         assert!(matches!(
             falcon.construct(),
-            RegisteredEucSession::BegodeFalcon(_)
+            RegisteredProtocolSession::BegodeFalcon(_)
         ));
         assert!(find_session_registration(SessionKey::new("missing")).is_none());
+    }
+
+    #[test]
+    fn registered_protocol_session_hosts_and_clones_generic_read_only_codecs() {
+        let mut session = RegisteredProtocolSession::read_only(crate::GenericReadOnlySession::<
+            crate::protocols::zydtech::ZydtechCodec,
+        >::default());
+        let golden: [u8; 25] = [
+            0xaf, 0x00, 0x19, 0x01, 0x02, 0x30, 0x00, 0x00, 0x00, 0x00, 0x01, 0x70, 0x00, 0x00,
+            0x18, 0x00, 0x01, 0x10, 0x00, 0x01, 0x10, 0x0c, 0x02, 0x06, 0x0c,
+        ];
+        let (head, tail) = golden.split_at(10);
+        let mut out_a = Vec::new();
+        let mut out_b = Vec::new();
+        session.handle(
+            SessionInput::Notification {
+                channel: crate::protocols::zydtech::ZYDTECH_NOTIFY_CHANNEL,
+                service: Some(crate::protocols::zydtech::ZYDTECH_SERVICE_CHANNEL),
+                bytes: head,
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
+            },
+            &mut out_a,
+        );
+        assert_eq!(out_a.len(), 0);
+        let mut cloned = session.clone();
+        let tail_input = SessionInput::Notification {
+            channel: crate::protocols::zydtech::ZYDTECH_NOTIFY_CHANNEL,
+            service: Some(crate::protocols::zydtech::ZYDTECH_SERVICE_CHANNEL),
+            bytes: tail,
+            monotonic_ms: cutout_core::MonotonicTimestamp::new(20),
+        };
+        session.handle(tail_input, &mut out_a);
+        assert_eq!(out_a.len(), 1);
+        assert!(matches!(
+            out_a[0],
+            SessionOutput::Event(cutout_core::DeviceEvent::Telemetry(_))
+        ));
+
+        cloned.handle(tail_input, &mut out_b);
+        assert_eq!(out_b.len(), 1);
+        assert!(matches!(
+            out_b[0],
+            SessionOutput::Event(cutout_core::DeviceEvent::Telemetry(_))
+        ));
     }
 
     #[test]

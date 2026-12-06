@@ -72,7 +72,7 @@ impl From<cutout_core::VescDrivetrainTarget> for MobileVescDrivetrainTargetDto {
             cutout_core::RequestTarget::Local => Self::Local,
             cutout_core::RequestTarget::VescCanController { controller_id } => Self::Can {
                 controller_id: controller_id.get(),
-                controller_uuid: value.controller_uuid().map(Vec::from).unwrap_or_default(),
+                controller_uuid: value.controller_uuid().map_or_default(Vec::from),
             },
         }
     }
@@ -437,6 +437,9 @@ pub fn user_selectable_vehicle_kinds() -> Vec<MobileVehicleKindDto> {
 pub struct MobileDeviceIdentityDto {
     /// Wire protocol established by the detector.
     pub protocol: MobileProtocolFamilyDto,
+    /// Stable lowercase catalog protocol identifier when `protocol` is `Catalog`.
+    #[uniffi(default = None)]
+    pub catalog_protocol_id: Option<String>,
     /// Native presentation template.
     pub vehicle_kind: MobileVehicleKindDto,
     /// Evidence behind the physical type.
@@ -491,6 +494,10 @@ impl From<DeviceConnectionSnapshot> for MobileDeviceSessionSnapshotDto {
             connection: (&value.connection).into(),
             identity: value.identity.map(|identity| MobileDeviceIdentityDto {
                 protocol: cutout_core::ProtocolFamilyDto::from(identity.protocol).into(),
+                catalog_protocol_id: identity
+                    .protocol
+                    .catalog_id()
+                    .map(|id| id.as_str().to_owned()),
                 vehicle_kind: identity.vehicle_kind().into(),
                 classification_provenance: identity.classification.provenance().into(),
                 classification_requirement: identity.classification_requirement.into(),
@@ -515,14 +522,13 @@ impl From<DeviceConnectionStep> for MobileDeviceSessionStepDto {
             .connection
             .token
             .as_ref()
-            .map(|token| {
+            .map_or_default(|token| {
                 value
                     .configured_vesc_drivetrains
                     .iter()
                     .map(|profile| MobileVescDrivetrainContextDto::from_profile(*profile, token))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         Self {
             session: value.session.into(),
             result: cutout_protocols::ConcreteSessionStepResultDto::from(value.result).into(),

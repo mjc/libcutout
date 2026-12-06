@@ -149,8 +149,8 @@ use cutout_music::{
 use cutout_protocols::NovatekCommandOutcome;
 use cutout_protocols::{
     BEGODE_DATA_CHANNEL, BEGODE_FALCON_REGISTRY_ENTRY, ConcreteSessionErrorDto,
-    ConcreteSessionStepResultDto, DeviceDetectionEvent, DeviceDetectionResolution, DeviceFamily,
-    H264FileSink, IdentityBannerEvidence, NOSFET_AERO_REGISTRY_ENTRY, NovatekCapabilityError,
+    ConcreteSessionStepResultDto, DeviceDetectionEvent, DeviceDetectionResolution, H264FileSink,
+    IdentityBannerEvidence, NOSFET_AERO_REGISTRY_ENTRY, NovatekCapabilityError,
     NovatekConfiguration, NovatekConfigurationError, NovatekHttpOrigin, NovatekMediaPathError,
     NovatekOriginError, NovatekProfileError, NovatekR3V1Profile, NovatekR3V1Session,
     NovatekReadCommand, NovatekReadOnlySnapshot, NovatekSessionError, NovatekStoragePresence,
@@ -3603,6 +3603,10 @@ pub struct DeviceDetectionResolutionRecord {
     /// Resolved protocol family, when known.
     pub protocol_family: Option<MobileProtocolFamilyDto>,
 
+    /// Stable lowercase catalog protocol identifier when `protocol_family` is `Catalog`.
+    #[uniffi(default = None)]
+    pub catalog_protocol_id: Option<String>,
+
     /// Rust-owned decision to keep waiting for passive protocol frames.
     pub awaits_passive_evidence: bool,
 
@@ -4049,6 +4053,18 @@ pub fn mobile_subscription_requires_notify(channel: Vec<u8>) -> bool {
     cutout_protocols::subscription_requires_notify(&GattChannel::from_bytes(channel))
 }
 
+/// Human-readable display name for a known lowercase catalog protocol slug.
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports owned strings"
+)]
+#[uniffi::export]
+pub fn mobile_catalog_protocol_display_name(catalog_protocol_id: String) -> Option<String> {
+    cutout_core::ProtocolId::from_known_slug(&catalog_protocol_id)
+        .map(|id| id.display_name().to_owned())
+}
+
 /// Service to bind when a channel UUID occurs under more than one service.
 ///
 /// Backfire telemetry returns F1F0. Other channels return nothing.
@@ -4414,6 +4430,75 @@ pub fn mobile_discovery_candidate_from_detection_resolution(
         };
     }
 
+    if resolution.protocol_family == Some(MobileProtocolFamilyDto::Catalog) {
+        let Some(descriptor) = resolution
+            .catalog_protocol_id
+            .as_deref()
+            .and_then(cutout_protocols::find_protocol_descriptor)
+        else {
+            return DiscoveryCandidate {
+                platform_identifier,
+                display_name,
+                product_category: "Catalog device".to_owned(),
+                evidence: "Unresolved catalog protocol".to_owned(),
+                detail: "Detected catalog protocol is missing a registered descriptor.".to_owned(),
+                is_picker_candidate: false,
+                support: DiscoveryCandidateSupport::Unsupported,
+                recommended_action: DiscoveryCandidateSupport::Unsupported.recommended_action(),
+                section: DiscoveryCandidateSupport::Unsupported.picker_section(),
+                connection_route: None,
+                electric_unicycle_model: None,
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                disabled_reason: Some("Catalog protocol identity is unresolved".to_owned()),
+            };
+        };
+        let (product_category, connection_route) =
+            match (descriptor.endpoint_role, descriptor.inherent_vehicle_kind) {
+                (cutout_protocols::ProtocolEndpointRole::StandaloneBms, _) => ("Smart BMS", None),
+                (cutout_protocols::ProtocolEndpointRole::Bridge, _) => ("Telemetry bridge", None),
+                (cutout_protocols::ProtocolEndpointRole::CyclingSensor, _) => {
+                    ("Cycling sensor", None)
+                }
+                (cutout_protocols::ProtocolEndpointRole::Controller, None) => {
+                    ("Motor controller", None)
+                }
+                (_, Some(cutout_protocols::VehicleKind::ElectricUnicycle)) => (
+                    "Electric unicycle",
+                    Some(DiscoveryConnectionRoute::ElectricUnicycle),
+                ),
+                (_, Some(cutout_protocols::VehicleKind::Onewheel)) => {
+                    ("Onewheel", Some(DiscoveryConnectionRoute::Onewheel))
+                }
+                (_, Some(cutout_protocols::VehicleKind::Eskate)) => (
+                    "Electric skateboard",
+                    Some(DiscoveryConnectionRoute::Eskate),
+                ),
+                (_, Some(cutout_protocols::VehicleKind::Scooter)) => {
+                    ("Electric scooter", Some(DiscoveryConnectionRoute::Scooter))
+                }
+                (_, Some(cutout_protocols::VehicleKind::Ebike)) => ("Electric bike", None),
+                (_, Some(cutout_protocols::VehicleKind::Emoto)) => ("Electric motorcycle", None),
+                (_, Some(cutout_protocols::VehicleKind::Unknown) | None) => {
+                    ("Electric vehicle", None)
+                }
+            };
+        return DiscoveryCandidate {
+            platform_identifier,
+            display_name,
+            product_category: product_category.to_owned(),
+            evidence: format!("{} telemetry", descriptor.display_name),
+            detail: format!("Read-only {} protocol confirmed.", descriptor.display_name),
+            is_picker_candidate: true,
+            support: DiscoveryCandidateSupport::Supported,
+            recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
+            section: DiscoveryCandidateSupport::Supported.picker_section(),
+            connection_route,
+            electric_unicycle_model: None,
+            protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+            disabled_reason: None,
+        };
+    }
+
     if (match resolution.protocol_family.as_ref() {
         Some(MobileProtocolFamilyDto::BegodeGotway) => true,
         _ => false,
@@ -4516,18 +4601,32 @@ pub fn mobile_discovery_candidate_from_closest_detection_resolution(
     };
     let stream_family = match family {
         MobileProtocolFamilyDto::VeteranLeaperkimNosfet => {
-            ProtocolFamilyClassification::Known(DeviceFamily::NosfetAero)
+            ProtocolFamilyClassification::Known(ProtocolFamily::VeteranLeaperkimNosfet)
         }
         MobileProtocolFamilyDto::BegodeGotway => {
-            ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon)
+            ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway)
         }
-        MobileProtocolFamilyDto::Vesc | MobileProtocolFamilyDto::Backfire => return detected,
+        MobileProtocolFamilyDto::Vesc
+        | MobileProtocolFamilyDto::Backfire
+        | MobileProtocolFamilyDto::Catalog => return detected,
     };
-    let protocol_model = resolution
-        .veteran_protocol_model_id
-        .map_or(ProtocolModelIdentityEvidence::Missing, |model_id| {
-            ProtocolModelIdentityEvidence::model_id(ProtocolFamily::from(family), model_id)
-        });
+    let protocol_model = resolution.veteran_protocol_model_id.map_or(
+        ProtocolModelIdentityEvidence::Missing,
+        |model_id| {
+            let core_family = match family {
+                MobileProtocolFamilyDto::VeteranLeaperkimNosfet => {
+                    ProtocolFamily::VeteranLeaperkimNosfet
+                }
+                MobileProtocolFamilyDto::BegodeGotway => ProtocolFamily::BegodeGotway,
+                MobileProtocolFamilyDto::Vesc
+                | MobileProtocolFamilyDto::Backfire
+                | MobileProtocolFamilyDto::Catalog => {
+                    return ProtocolModelIdentityEvidence::Missing;
+                }
+            };
+            ProtocolModelIdentityEvidence::model_id(core_family, model_id)
+        },
+    );
     let closest = closest_known_model(&StagedIdentityInput {
         advertised_name: None,
         gatt: &[] as &[GattFingerprint],
@@ -4578,12 +4677,15 @@ fn discovery_euc_model(
     }
 }
 
-const fn family_label(family: MobileProtocolFamilyDto) -> &'static str {
+fn family_label(family: MobileProtocolFamilyDto) -> &'static str {
     match family {
-        MobileProtocolFamilyDto::VeteranLeaperkimNosfet => "Veteran/NOSFET",
-        MobileProtocolFamilyDto::BegodeGotway => "Begode/Gotway",
-        MobileProtocolFamilyDto::Vesc => "VESC",
-        MobileProtocolFamilyDto::Backfire => "Backfire",
+        MobileProtocolFamilyDto::VeteranLeaperkimNosfet => {
+            ProtocolFamily::VeteranLeaperkimNosfet.display_name()
+        }
+        MobileProtocolFamilyDto::BegodeGotway => ProtocolFamily::BegodeGotway.display_name(),
+        MobileProtocolFamilyDto::Vesc => ProtocolFamily::Vesc.display_name(),
+        MobileProtocolFamilyDto::Backfire => ProtocolFamily::Backfire.display_name(),
+        MobileProtocolFamilyDto::Catalog => "Catalog PEV",
     }
 }
 
@@ -4683,7 +4785,7 @@ fn mobile_begode_identity_probe_support(
         identify_known_model(&StagedIdentityInput {
             advertised_name: None,
             gatt: &[] as &[GattFingerprint],
-            stream_family: ProtocolFamilyClassification::Known(DeviceFamily::BegodeFalcon),
+            stream_family: ProtocolFamilyClassification::Known(ProtocolFamily::BegodeGotway),
             banner_model: IdentityBannerEvidence::model(model),
             protocol_model: ProtocolModelIdentityEvidence::Missing,
         })
@@ -5050,6 +5152,15 @@ pub enum MobileSessionOutputKindDto {
     BmsSnapshot,
 }
 
+/// Transport write acknowledgement mode exported to mobile BLE hosts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileWriteModeDto {
+    /// ATT write with response (`WRITE_TYPE_DEFAULT` / `.withResponse`).
+    WithResponse,
+    /// ATT write without response (`WRITE_TYPE_NO_RESPONSE` / `.withoutResponse`).
+    WithoutResponse,
+}
+
 /// Mobile output DTO.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileSessionOutputDto {
@@ -5061,6 +5172,10 @@ pub struct MobileSessionOutputDto {
 
     /// Transport payload bytes.
     pub bytes: Vec<u8>,
+
+    /// Authoritative ATT write mode when `kind == Write`.
+    #[uniffi(default = None)]
+    pub write_mode: Option<MobileWriteModeDto>,
 
     /// Rust-owned transport operation identity, when this is a write.
     pub operation_id: Option<u64>,
@@ -11007,12 +11122,11 @@ impl MobileRideMapCore {
                 .as_ref()
                 .ok()
                 .and_then(Option::as_ref)
-                .map(|snapshot| {
+                .map_or(at_ms, |snapshot| {
                     snapshot
                         .last_monotonic_ms
                         .saturating_sub(snapshot.monotonic_epoch_offset_ms)
-                })
-                .unwrap_or(at_ms);
+                });
             return Ok(PendingVerifiedMapAdmission {
                 admission_id: None,
                 completion: None,
@@ -11276,7 +11390,7 @@ impl MobileRideMapCoreInner {
                 elapsed_time,
             },
             live_activity_statistics,
-            live_speed: recording.speed.map(Into::into).unwrap_or_default(),
+            live_speed: recording.speed.map_or_default(Into::into),
             segment_count: recording.segment_count,
             associated_vehicle: recording.associated_vehicle,
             recorded_bounds_available: lifecycle.has_recorded_bounds(),
@@ -14525,6 +14639,9 @@ pub enum MobileProtocolFamilyDto {
 
     /// Backfire telemetry family.
     Backfire,
+
+    /// Read-only protocol family registered in the static PEV protocol catalog.
+    Catalog,
 }
 
 /// Mobile value source.
@@ -14696,6 +14813,10 @@ pub struct MobileResolvedIdentityDto {
     /// Resolved protocol family, when known.
     pub protocol_family: Option<MobileProtocolFamilyDto>,
 
+    /// Stable lowercase catalog protocol identifier when `protocol_family` is `Catalog`.
+    #[uniffi(default = None)]
+    pub catalog_protocol_id: Option<String>,
+
     /// Resolved model name, when known.
     pub model: Option<MobileVerifiedStringDto>,
 
@@ -14707,6 +14828,10 @@ impl From<&DeviceDetectionResolution> for DeviceDetectionResolutionRecord {
     fn from(resolution: &DeviceDetectionResolution) -> Self {
         Self {
             protocol_family: mobile_protocol_family_from_detection(resolution.protocol),
+            catalog_protocol_id: match resolution.protocol {
+                ProtocolFamilyState::Catalog(id) => Some(id.as_str().to_owned()),
+                _ => None,
+            },
             awaits_passive_evidence: resolution.awaits_passive_evidence(),
             protocol_conflict: resolution.protocol == ProtocolFamilyState::Conflict,
             veteran_protocol_model_id: match resolution.staged.protocol_model {
@@ -14762,6 +14887,7 @@ const fn mobile_protocol_family_from_detection(
         ProtocolFamilyState::BegodeGotway => Some(MobileProtocolFamilyDto::BegodeGotway),
         ProtocolFamilyState::Vesc => Some(MobileProtocolFamilyDto::Vesc),
         ProtocolFamilyState::Backfire => Some(MobileProtocolFamilyDto::Backfire),
+        ProtocolFamilyState::Catalog(_) => Some(MobileProtocolFamilyDto::Catalog),
     }
 }
 
@@ -15729,17 +15855,6 @@ impl MobilePevcapCaptureBuilder {
     }
 }
 
-impl From<MobileProtocolFamilyDto> for ProtocolFamily {
-    fn from(family: MobileProtocolFamilyDto) -> Self {
-        match family {
-            MobileProtocolFamilyDto::VeteranLeaperkimNosfet => Self::VeteranLeaperkimNosfet,
-            MobileProtocolFamilyDto::BegodeGotway => Self::BegodeGotway,
-            MobileProtocolFamilyDto::Vesc => Self::Vesc,
-            MobileProtocolFamilyDto::Backfire => Self::Backfire,
-        }
-    }
-}
-
 impl From<ProtocolFamilyDto> for MobileProtocolFamilyDto {
     fn from(family: ProtocolFamilyDto) -> Self {
         match family {
@@ -15747,6 +15862,7 @@ impl From<ProtocolFamilyDto> for MobileProtocolFamilyDto {
             ProtocolFamilyDto::BegodeGotway => Self::BegodeGotway,
             ProtocolFamilyDto::Vesc => Self::Vesc,
             ProtocolFamilyDto::Backfire => Self::Backfire,
+            ProtocolFamilyDto::Catalog(_) => Self::Catalog,
         }
     }
 }
@@ -16037,13 +16153,34 @@ impl From<MobileVerifiedStringDto> for VerifiedValue<String> {
     }
 }
 
-impl From<MobileResolvedIdentityDto> for PevcapResolvedIdentity {
-    fn from(identity: MobileResolvedIdentityDto) -> Self {
-        Self {
-            protocol_family: identity.protocol_family.map(Into::into),
+impl TryFrom<MobileResolvedIdentityDto> for PevcapResolvedIdentity {
+    type Error = ();
+
+    fn try_from(identity: MobileResolvedIdentityDto) -> Result<Self, Self::Error> {
+        let protocol_family = match (
+            identity.protocol_family,
+            identity.catalog_protocol_id.as_deref(),
+        ) {
+            (Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet), None) => {
+                Some(ProtocolFamily::VeteranLeaperkimNosfet)
+            }
+            (Some(MobileProtocolFamilyDto::BegodeGotway), None) => {
+                Some(ProtocolFamily::BegodeGotway)
+            }
+            (Some(MobileProtocolFamilyDto::Vesc), None) => Some(ProtocolFamily::Vesc),
+            (Some(MobileProtocolFamilyDto::Backfire), None) => Some(ProtocolFamily::Backfire),
+            (Some(MobileProtocolFamilyDto::Catalog), Some(slug)) => {
+                let id = cutout_core::ProtocolId::from_known_slug(slug).ok_or(())?;
+                Some(ProtocolFamily::Catalog(id))
+            }
+            (None, None) => None,
+            _ => return Err(()),
+        };
+        Ok(Self {
+            protocol_family,
             model: identity.model.map(Into::into),
             firmware: identity.firmware.map(Into::into),
-        }
+        })
     }
 }
 
@@ -16087,6 +16224,7 @@ impl MobileSessionOutputDto {
             kind,
             channel: Vec::new(),
             bytes: Vec::new(),
+            write_mode: None,
             operation_id: None,
             application_query: None,
             phone_drive: None,
@@ -16141,13 +16279,19 @@ impl From<SessionOutputDto> for MobileSessionOutputDto {
             SessionOutputDto::Transport(TransportActionDto::Write {
                 channel,
                 bytes,
+                mode,
                 operation_id,
                 application_query,
                 phone_drive,
-                ..
             }) => {
                 let mut output =
                     Self::transport(MobileSessionOutputKindDto::Write, channel.to_vec(), bytes);
+                output.write_mode = Some(match mode {
+                    cutout_core::WriteModeDto::WithResponse => MobileWriteModeDto::WithResponse,
+                    cutout_core::WriteModeDto::WithoutResponse => {
+                        MobileWriteModeDto::WithoutResponse
+                    }
+                });
                 output.operation_id = operation_id;
                 output.application_query = application_query.map(Into::into);
                 output.phone_drive = phone_drive.map(Into::into);
@@ -20381,6 +20525,7 @@ mod tests {
             "Veteran stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20418,6 +20563,7 @@ mod tests {
             "Begode stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::BegodeGotway),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20461,6 +20607,7 @@ mod tests {
                 "Detected device".to_owned(),
                 DeviceDetectionResolutionRecord {
                     protocol_family: Some(family),
+                    catalog_protocol_id: None,
                     awaits_passive_evidence: false,
                     protocol_conflict: false,
                     veteran_protocol_model_id: None,
@@ -20490,6 +20637,7 @@ mod tests {
             "VESC stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::Vesc),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20522,6 +20670,7 @@ mod tests {
             "Backfire stream".to_owned(),
             DeviceDetectionResolutionRecord {
                 protocol_family: Some(MobileProtocolFamilyDto::Backfire),
+                catalog_protocol_id: None,
                 awaits_passive_evidence: false,
                 protocol_conflict: false,
                 veteran_protocol_model_id: None,
@@ -20551,6 +20700,84 @@ mod tests {
         );
         assert_eq!(candidate.electric_unicycle_model, None);
         assert_eq!(candidate.disabled_reason, None);
+    }
+
+    #[test]
+    fn mobile_device_detection_resolution_routes_catalog_protocols() {
+        let kingsong = mobile_discovery_candidate_from_detection_resolution(
+            "ios-local-kingsong".to_owned(),
+            "KS-18XL".to_owned(),
+            DeviceDetectionResolutionRecord {
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                catalog_protocol_id: Some("kingsong".to_owned()),
+                awaits_passive_evidence: false,
+                protocol_conflict: false,
+                veteran_protocol_model_id: None,
+                advertised_name: None,
+                model_banner: None,
+                firmware_banner: None,
+                imu_banner: None,
+                missing_probe_response: None,
+                malformed_probe_response: None,
+            },
+        );
+        assert_eq!(kingsong.product_category, "Electric unicycle");
+        assert_eq!(kingsong.support, DiscoveryCandidateSupport::Supported);
+        assert_eq!(
+            kingsong.connection_route,
+            Some(DiscoveryConnectionRoute::ElectricUnicycle)
+        );
+        assert_eq!(
+            kingsong.protocol_family,
+            Some(MobileProtocolFamilyDto::Catalog)
+        );
+
+        let jbd = mobile_discovery_candidate_from_detection_resolution(
+            "ios-local-jbd".to_owned(),
+            "JBD-SP24S".to_owned(),
+            DeviceDetectionResolutionRecord {
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                catalog_protocol_id: Some("jbd-bms".to_owned()),
+                awaits_passive_evidence: false,
+                protocol_conflict: false,
+                veteran_protocol_model_id: None,
+                advertised_name: None,
+                model_banner: None,
+                firmware_banner: None,
+                imu_banner: None,
+                missing_probe_response: None,
+                malformed_probe_response: None,
+            },
+        );
+        assert_eq!(jbd.product_category, "Smart BMS");
+        assert_eq!(jbd.support, DiscoveryCandidateSupport::Supported);
+        assert_eq!(jbd.connection_route, None);
+        assert_eq!(jbd.protocol_family, Some(MobileProtocolFamilyDto::Catalog));
+
+        let resolved = PevcapResolvedIdentity::try_from(MobileResolvedIdentityDto {
+            protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+            catalog_protocol_id: Some("kingsong".to_owned()),
+            model: None,
+            firmware: None,
+        })
+        .expect("valid catalog resolved identity");
+        assert_eq!(
+            resolved.protocol_family,
+            Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::KINGSONG))
+        );
+        assert!(
+            PevcapResolvedIdentity::try_from(MobileResolvedIdentityDto {
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                catalog_protocol_id: None,
+                model: None,
+                firmware: None,
+            })
+            .is_err()
+        );
+        assert_eq!(
+            mobile_catalog_protocol_display_name("kingsong".to_owned()).as_deref(),
+            Some("KingSong EUC")
+        );
     }
 
     #[test]
@@ -21580,6 +21807,65 @@ mod tests {
         assert_eq!(candidate.support, DiscoveryCandidateSupport::RejectedNoise);
         assert_eq!(candidate.connection_route, None);
         assert_eq!(candidate.electric_unicycle_model, None);
+    }
+
+    #[test]
+    fn mobile_discovery_includes_catalog_only_services_while_rejecting_bare_battery_service() {
+        let scan_uuids = mobile_discovery_scan_service_uuids();
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::JBD_BMS_FF00.as_bytes())
+        );
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::ONEWHEEL_FM_F300.as_bytes())
+        );
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::SHIMANO_STEPS_18EF.as_bytes())
+        );
+        assert!(
+            scan_uuids
+                .iter()
+                .any(|uuid| uuid.bytes == CoreBluetoothServiceUuid::ZERO_GEN3_FEFB.as_bytes())
+        );
+
+        for service in [
+            CoreBluetoothServiceUuid::JBD_BMS_FF00,
+            CoreBluetoothServiceUuid::ONEWHEEL_FM_F300,
+            CoreBluetoothServiceUuid::SHIMANO_STEPS_18EF,
+            CoreBluetoothServiceUuid::STARK_DRIVE_2000,
+            CoreBluetoothServiceUuid::ZERO_GEN3_FEFB,
+            CoreBluetoothServiceUuid::CYCLING_CSC_1816,
+            CoreBluetoothServiceUuid::LENZOD_7777,
+            CoreBluetoothServiceUuid::TUYA_FD50,
+        ] {
+            let candidate = mobile_discovery_candidate_from_advertisement(
+                "catalog-device".to_owned(),
+                Some("Catalog Device".to_owned()),
+                vec![discovery_service(service)],
+            );
+            assert!(candidate.is_picker_candidate);
+            assert_eq!(
+                candidate.support,
+                DiscoveryCandidateSupport::ProbeRecommended
+            );
+            assert_eq!(candidate.connection_route, None);
+        }
+
+        // Ubiquitous Bluetooth SIG Battery Service (0x180F) alone must remain excluded.
+        let bare_bas = mobile_discovery_candidate_from_advertisement(
+            "headphones".to_owned(),
+            Some("Headphones".to_owned()),
+            vec![discovery_service(
+                CoreBluetoothServiceUuid::from_bluetooth16(0x180f),
+            )],
+        );
+        assert!(!bare_bas.is_picker_candidate);
+        assert_eq!(bare_bas.support, DiscoveryCandidateSupport::RejectedNoise);
     }
 
     #[test]
@@ -22698,6 +22984,7 @@ mod tests {
             builder.update_resolved_identity(
                 MobileResolvedIdentityDto {
                     protocol_family: Some(MobileProtocolFamilyDto::Vesc),
+                    catalog_protocol_id: None,
                     model: Some(MobileVerifiedStringDto {
                         value: "VESC Refloat".into(),
                         verification: MobileVerificationStatusDto::Inferred,

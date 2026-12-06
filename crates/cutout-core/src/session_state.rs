@@ -640,12 +640,110 @@ impl BluetoothServiceUuid {
     /// A scan hit is a probe hint. It does not establish a ride route or a product class.
     pub const BACKFIRE_F1F0: Self = Self::from_bluetooth16(0xf1f0);
 
+    /// Service advertised by JBD standalone Smart BMS units (`0xFF00`).
+    pub const JBD_BMS_FF00: Self = Self::from_bluetooth16(0xff00);
+
+    /// Primary Future Motion Onewheel legacy GATT service.
+    pub const ONEWHEEL_FM_F300: Self = Self([
+        0xe6, 0x59, 0xf3, 0x00, 0xea, 0x98, 0x11, 0xe3, 0xac, 0x10, 0x08, 0x00, 0x20, 0x0c, 0x9a,
+        0x66,
+    ]);
+
+    /// Service advertised by LENZOD scooters (`0x7777`).
+    pub const LENZOD_7777: Self = Self::from_bluetooth16(0x7777);
+
+    /// Tuya BLE legacy/primary transport service (`0xFD50`).
+    pub const TUYA_FD50: Self = Self::from_bluetooth16(0xfd50);
+
+    /// Tuya BLE alternate transport service (`0xA201`).
+    pub const TUYA_A201: Self = Self::from_bluetooth16(0xa201);
+
+    /// Bluetooth SIG Cycling Speed and Cadence service (`0x1816`).
+    pub const CYCLING_CSC_1816: Self = Self::from_bluetooth16(0x1816);
+
+    /// Bluetooth SIG Cycling Power service (`0x1818`).
+    pub const CYCLING_CPS_1818: Self = Self::from_bluetooth16(0x1818);
+
+    /// Bluetooth SIG Fitness Machine service (`0x1826`).
+    pub const CYCLING_FTMS_1826: Self = Self::from_bluetooth16(0x1826);
+
+    /// Shimano STEPS / EW-EN100 custom BLE service (`000018ef-5348-494d-414e-4f5f424c4500`).
+    pub const SHIMANO_STEPS_18EF: Self = Self([
+        0x00, 0x00, 0x18, 0xef, 0x53, 0x48, 0x49, 0x4d, 0x41, 0x4e, 0x4f, 0x5f, 0x42, 0x4c, 0x45,
+        0x00,
+    ]);
+
+    /// Bosch Smart System official LDI service (`0000eb20-eaa2-11e9-81b4-2a2ae2dbcce4`).
+    pub const BOSCH_LDI_EB20: Self = Self([
+        0x00, 0x00, 0xeb, 0x20, 0xea, 0xa2, 0x11, 0xe9, 0x81, 0xb4, 0x2a, 0x2a, 0xe2, 0xdb, 0xcc,
+        0xe4,
+    ]);
+
+    /// Fiido Adult ebike vendor service.
+    pub const FIIDO_ADULT: Self = Self([
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xff,
+        0xe0,
+    ]);
+
+    /// Fiido Air ebike vendor service.
+    pub const FIIDO_AIR: Self = Self([
+        0xc3, 0xe6, 0xfe, 0xa0, 0xe9, 0x66, 0x10, 0x00, 0x80, 0x00, 0xbe, 0x99, 0xc2, 0x23, 0xdf,
+        0x6a,
+    ]);
+
+    /// Cowboy ebike dashboard service (`c0b0a000-18eb-499d-b266-2f2910744274`).
+    pub const COWBOY_C0B0: Self = Self([
+        0xc0, 0xb0, 0xa0, 0x00, 0x18, 0xeb, 0x49, 0x9d, 0xb2, 0x66, 0x2f, 0x29, 0x10, 0x74, 0x42,
+        0x74,
+    ]);
+
+    /// Stark VARG status service.
+    pub const STARK_STATUS_1000: Self = Self([
+        0x00, 0x00, 0x10, 0x00, 0x53, 0x74, 0x61, 0x72, 0x4b, 0x20, 0x46, 0x75, 0x74, 0x75, 0x72,
+        0x65,
+    ]);
+
+    /// Stark VARG drive telemetry service.
+    pub const STARK_DRIVE_2000: Self = Self([
+        0x00, 0x00, 0x20, 0x00, 0x53, 0x74, 0x61, 0x72, 0x4b, 0x20, 0x46, 0x75, 0x74, 0x75, 0x72,
+        0x65,
+    ]);
+
+    /// Stark VARG battery service.
+    pub const STARK_BATTERY_6000: Self = Self([
+        0x00, 0x00, 0x60, 0x00, 0x53, 0x74, 0x61, 0x72, 0x4b, 0x20, 0x46, 0x75, 0x74, 0x75, 0x72,
+        0x65,
+    ]);
+
+    /// Zero Motorcycles Gen3 Telit/BLE terminal service (`0xFEFB`).
+    pub const ZERO_GEN3_FEFB: Self = Self::from_bluetooth16(0xfefb);
+
     /// Service UUIDs native scanners request to find supported transports.
-    pub const DISCOVERY_TRANSPORT_SERVICES: [Self; 4] = [
+    ///
+    /// Includes legacy shared services plus registered catalog-only services while omitting
+    /// ubiquitous non-vehicle services such as Battery Service (`0x180F`).
+    pub const DISCOVERY_TRANSPORT_SERVICES: [Self; 21] = [
         Self::EUC_SERIAL_FFE0,
         Self::VESC_SERIAL_FFF0,
         Self::VESC_NORDIC_UART,
         Self::BACKFIRE_F1F0,
+        Self::JBD_BMS_FF00,
+        Self::ONEWHEEL_FM_F300,
+        Self::LENZOD_7777,
+        Self::TUYA_FD50,
+        Self::TUYA_A201,
+        Self::CYCLING_CSC_1816,
+        Self::CYCLING_CPS_1818,
+        Self::CYCLING_FTMS_1826,
+        Self::SHIMANO_STEPS_18EF,
+        Self::BOSCH_LDI_EB20,
+        Self::FIIDO_ADULT,
+        Self::FIIDO_AIR,
+        Self::COWBOY_C0B0,
+        Self::STARK_STATUS_1000,
+        Self::STARK_DRIVE_2000,
+        Self::STARK_BATTERY_6000,
+        Self::ZERO_GEN3_FEFB,
     ];
 
     /// Services whose notify or indicate characteristics may be enabled before a frame arrives.
@@ -833,22 +931,44 @@ impl DiscoveryCandidateSnapshot {
             .advertised_name_text()
             .unwrap_or("Unknown Bluetooth device");
 
-        let ffe0 = observation
-            .advertised_service_uuids
-            .contains(&BluetoothServiceUuid::EUC_SERIAL_FFE0);
-        let uart = observation.advertised_service_uuids.iter().any(|uuid| {
-            *uuid == BluetoothServiceUuid::VESC_SERIAL_FFF0
-                || *uuid == BluetoothServiceUuid::VESC_NORDIC_UART
-        });
-        let backfire = observation
-            .advertised_service_uuids
-            .contains(&BluetoothServiceUuid::BACKFIRE_F1F0);
+        let uuids = &observation.advertised_service_uuids;
+        let has = |target: BluetoothServiceUuid| uuids.contains(&target);
+        let ffe0 = has(BluetoothServiceUuid::EUC_SERIAL_FFE0);
+        let uart = has(BluetoothServiceUuid::VESC_SERIAL_FFF0)
+            || has(BluetoothServiceUuid::VESC_NORDIC_UART);
+        let backfire = has(BluetoothServiceUuid::BACKFIRE_F1F0);
         let (product_category, evidence) = if ffe0 {
             ("Electric unicycle", "FFE0/FFE1 transport hint")
         } else if uart {
             ("UART device", "FFF0/Nordic UART transport hint")
         } else if backfire {
             ("Bluetooth device", "F1F0 transport hint")
+        } else if has(BluetoothServiceUuid::ONEWHEEL_FM_F300) {
+            ("Onewheel", "Onewheel GATT transport hint")
+        } else if has(BluetoothServiceUuid::JBD_BMS_FF00) {
+            ("Smart BMS", "FF00 BMS transport hint")
+        } else if has(BluetoothServiceUuid::STARK_STATUS_1000)
+            || has(BluetoothServiceUuid::STARK_DRIVE_2000)
+            || has(BluetoothServiceUuid::STARK_BATTERY_6000)
+            || has(BluetoothServiceUuid::ZERO_GEN3_FEFB)
+        {
+            ("Electric motorcycle", "Motorcycle GATT transport hint")
+        } else if has(BluetoothServiceUuid::SHIMANO_STEPS_18EF)
+            || has(BluetoothServiceUuid::BOSCH_LDI_EB20)
+            || has(BluetoothServiceUuid::FIIDO_ADULT)
+            || has(BluetoothServiceUuid::FIIDO_AIR)
+            || has(BluetoothServiceUuid::COWBOY_C0B0)
+        {
+            ("Electric bicycle", "Ebike GATT transport hint")
+        } else if has(BluetoothServiceUuid::CYCLING_CSC_1816)
+            || has(BluetoothServiceUuid::CYCLING_CPS_1818)
+            || has(BluetoothServiceUuid::CYCLING_FTMS_1826)
+        {
+            ("Cycling sensor", "BLE cycling sensor transport hint")
+        } else if has(BluetoothServiceUuid::LENZOD_7777) {
+            ("Scooter", "LENZOD 7777 transport hint")
+        } else if has(BluetoothServiceUuid::TUYA_FD50) || has(BluetoothServiceUuid::TUYA_A201) {
+            ("Bluetooth device", "Tuya BLE transport hint")
         } else {
             return None;
         };

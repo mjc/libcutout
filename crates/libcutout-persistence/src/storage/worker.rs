@@ -195,10 +195,9 @@ fn dispatch_command(
             ) => break,
         }
     }
-    if batch.len() == 1 {
-        let command = batch
-            .pop()
-            .expect("batch contains the received location write");
+    if batch.len() == 1
+        && let Some(command) = batch.pop()
+    {
         return worker.dispatch(command);
     }
     append_queued_location_batch(&mut worker.connection, batch);

@@ -10,7 +10,7 @@ use crate::{
     LightState, Measured, MonotonicTimestamp, NotificationByteLen, NotificationEvidence,
     NotificationIngestOutcome, ParserDiagnosticCount, ParserDiagnostics, ParserDroppedBytes,
     ParserError, ParserFrameLen, ParserGapEvidence, PayloadBodyLen, PedalMode, PhaseCurrent, Power,
-    ProtocolFamily, ProtocolTag, RawFieldValue, RawTelemetryReadback, ReadOnlyResponse,
+    ProtocolFamily, ProtocolId, ProtocolTag, RawFieldValue, RawTelemetryReadback, ReadOnlyResponse,
     ReservedPayloadEvidence, RideOperatingMode, RideOperatingState, RideStopReason, RideWarning,
     RollAngle, SafetyClass, SemanticEventCount, SessionInput, SessionOutput, SettingId,
     SettingsEntry, SettingsReadback, SettingsReadbackAvailability, Speed, SpeedAlarmMode,
@@ -2969,6 +2969,9 @@ pub enum ProtocolFamilyDto {
 
     /// Backfire telemetry family.
     Backfire,
+
+    /// Read-only protocol family registered in the static PEV protocol catalog.
+    Catalog(ProtocolId),
 }
 
 impl From<ProtocolFamily> for ProtocolFamilyDto {
@@ -2978,6 +2981,7 @@ impl From<ProtocolFamily> for ProtocolFamilyDto {
             ProtocolFamily::BegodeGotway => Self::BegodeGotway,
             ProtocolFamily::Vesc => Self::Vesc,
             ProtocolFamily::Backfire => Self::Backfire,
+            ProtocolFamily::Catalog(id) => Self::Catalog(id),
         }
     }
 }

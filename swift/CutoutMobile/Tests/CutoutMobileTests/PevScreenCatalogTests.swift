@@ -549,4 +549,10 @@ final class PevScreenCatalogTests: XCTestCase {
         XCTAssertNil(presented.bmsContent?.snapshot.voltage)
         XCTAssertTrue(presented.bmsContent?.snapshot.groups.isEmpty ?? false)
     }
+
+    func testOpensBoardRideShellHandlesCatalogProtocolAndElectricUnicycleRoute() {
+        XCTAssertTrue(opensBoardRideShell(route: nil, protocolFamily: .catalog))
+        XCTAssertTrue(opensBoardRideShell(route: .scooter, protocolFamily: .catalog))
+        XCTAssertFalse(opensBoardRideShell(route: .electricUnicycle, protocolFamily: .catalog))
+    }
 }

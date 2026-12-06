@@ -2719,6 +2719,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "migration test verifies full legacy schema and row preservation"
+    )]
     fn capture_byte_ceiling_migration_keeps_event_and_chunk_rows() {
         let mut connection = Connection::open_in_memory().unwrap();
         connection
