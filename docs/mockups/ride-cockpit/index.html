@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CutOut — Ride Cockpit Design Mockups (All 5 Faces)</title>
+<title>CutOut — Ride Cockpit Design Mockups (All 6 Faces)</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
@@ -579,6 +579,7 @@
       <button class="pill" data-face="ribbon">Envelope</button>
       <button class="pill" data-face="road">Road Sign</button>
       <button class="pill" data-face="mech">Mechanical</button>
+      <button class="pill" data-face="swept">Swept Arc</button>
     </div>
     <div class="grp" id="scrBtns">
       <button class="pill alt active" data-scr="ride">Ride</button>
@@ -616,22 +617,22 @@
 
     <div class="side">
       <div class="note">
-        <div class="kicker">CANONICAL COCKPIT SPEC (ALL 5 FACES)</div>
-        <h3>Updated cockpit mockup set covering all 5 headroom faces, Garage, Map, and Ride Detail</h3>
+        <div class="kicker">CANONICAL COCKPIT SPEC (ALL 6 FACES)</div>
+        <h3>Cockpit mockup set covering all 6 headroom faces, Garage, Map, and Ride Detail</h3>
         <ul class="diff-list">
-          <li><strong>Integrated hero well (no floating -- mph above a box):</strong> Oversized left speed and right headroom % share one sculpted container over the Trace, Envelope Ribbon, Road Sign field, or Mechanical Counter plates.</li>
-          <li><strong>Pill-framed top bar:</strong> Left vehicle badge in a surface pill with status dot; right recording or connected pill paired with a circular close button instead of unframed icons.</li>
-          <li><strong>5 matched instrument faces:</strong> Adds <em>Mechanical Counter</em> (two solid hardware plates, zero motion) alongside <em>Fused</em>, <em>Trail Map</em> (translucent gradient fill under the curve + 20% alarm dashed guide + dropout gaps), <em>Envelope Ribbon</em>, and <em>Road Sign</em> (solid diagonal polygon fill with clipped dark-on-yellow digits).</li>
-          <li><strong>Bottom section order:</strong> Energy module (<code>78% Battery · 114.2 V</code>, or explicit <code>—% · 59.7 V</code> when BMS SOC is unavailable on VESC UART), then 3x3 metric deck, then Session strip pinned right above the compact Music bar and solid-pill Dock.</li>
+          <li><strong>Integrated hero well:</strong> Oversized speed and headroom % share one sculpted container over the active instrument face (Fused, Trail Map, Envelope Ribbon, Road Sign, Mechanical Counter, or Swept Arc).</li>
+          <li><strong>Pill-framed top bar:</strong> Vehicle badge in a surface pill with status dot paired with a recording or connected pill and circular action buttons.</li>
+          <li><strong>6 matched instrument faces:</strong> Includes <em>Fused</em> (trace + 20-segment load ribbon), <em>Trail Map</em> (trend-first curve with gradient fill, 20% alarm guide, and explicit dropout gaps), <em>Envelope Ribbon</em> (20 recessed LED segments with alarm gate and load axis labels), <em>Road Sign</em> (diagonal polygon field with clipped inverse ink), <em>Mechanical Counter</em> (two stacked solid plates, zero motion), and <em>Swept Arc</em> (open 200° reserve gauge with alarm tick and crisp endpoints).</li>
+          <li><strong>Bottom section order:</strong> Energy module (<code>78% Battery · 114.2 V</code>, or <code>—% · 59.7 V</code> when BMS SOC is unavailable on VESC UART), configurable 3x3 metric deck, Session strip (<code>RIDE | MAX SPD | PEAK PWM | USED</code>), compact Music bar, and solid-pill Dock.</li>
         </ul>
       </div>
 
       <div class="note">
-        <div class="kicker">DEPLOYED SCREENSHOTS (IMG_0002–0006) VS THIS MOCKUP</div>
+        <div class="kicker">PALETTE &amp; READABILITY SYSTEM</div>
         <ul class="diff-list">
-          <li><strong>Centered floating <code>-- mph</code>:</strong> Live iPhone screenshots float <code>-- mph</code> above a generic rounded card instead of seating speed inside the hero well.</li>
-          <li><strong>Flat unstyled faces:</strong> <em>Trail Map</em> lacks the gradient area fill; <em>Envelope Ribbon</em> renders dim unlit segments; <em>Road Sign</em> uses an olive tint with a boxed <code>100%</code> over a diagonal line; <em>Mechanical Counter</em> shows a small green check + bordered <code>100%</code> box instead of two solid stacked hardware plates.</li>
-          <li><strong>Chrome &amp; ordering mismatch:</strong> Session strip sits above Battery instead of at the bottom above the dock, and iOS system tab outline replaced the full solid active dock pill.</li>
+          <li><strong>Trail Pine &amp; Graphite Signal:</strong> Both palettes preserve dark/daylight glare legibility and highlight live fault or warning transitions without relying on color alone.</li>
+          <li><strong>Truthful telemetry gaps:</strong> Disconnected or stale feeds clear live speed/headroom numerals to <code>—</code>, show <em>Telemetry lost</em>, and plot explicit dropout breaks across the 10-second trace.</li>
+          <li><strong>Consistent single-percent rule:</strong> <em>Road Sign</em> and <em>Swept Arc</em> display the primary headroom percentage once inside their hero visual instead of duplicating it in the top row.</li>
         </ul>
         <div class="chip-row">
           <span class="chip">Trail Pine</span>
@@ -730,35 +731,80 @@ function traceSVG(isIdle) {
   </svg>`;
 }
 
-function ribbonHTML(st) {
+function ribbonHTML(st, showAxisLabels = false) {
   let segs = '';
   for (let i = 0; i < 20; i++) {
     let cls = '';
     if (i < st.segs) cls = i < 11 ? 'g' : (i < 15 ? 'y' : (i < 17 ? 'o' : 'r'));
     segs += `<div class="rseg ${cls}"></div>`;
   }
-  return `<div class="ribbon-grid">${segs}<div class="alarm-gate"></div></div>`;
+  const axis = showAxisLabels
+    ? `<div style="display:flex;justify-content:space-between;font-size:8.5px;font-weight:700;color:var(--muted);margin-top:4px">
+        <span>Idle</span><span>50% load</span><span style="color:var(--danger)">ALARM</span><span>Cutout</span>
+      </div>`
+    : '';
+  return `<div class="ribbon-grid">${segs}<div class="alarm-gate"></div></div>${axis}`;
+}
+
+function sweptArcHTML(v, st) {
+  const cx = 130, cy = 104, r = 82;
+  const startDeg = 170;
+  const sweepDeg = 200;
+  const pt = (deg, rad = r) => {
+    const a = (deg * Math.PI) / 180;
+    return [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
+  };
+  const arcPath = (d0, d1, rad = r) => {
+    const [x0, y0] = pt(d0, rad);
+    const [x1, y1] = pt(d1, rad);
+    const large = Math.abs(d1 - d0) > 180 ? 1 : 0;
+    return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${rad} ${rad} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+  };
+  const frac = mode === 'lost' ? 0 : Math.max(0, Math.min(1, st.room / 100));
+  const fillEnd = startDeg + sweepDeg * frac;
+  const alarmDeg = startDeg + sweepDeg * 0.2;
+  const [ax0, ay0] = pt(alarmDeg, r - 9);
+  const [ax1, ay1] = pt(alarmDeg, r + 9);
+  const stroke = traceColor();
+  const rCol = mode==='alarm' ? 'var(--danger)' : (mode==='push' ? 'var(--warn)' : (mode==='lost' ? 'var(--danger)' : 'var(--accent)'));
+  return `<div style="display:flex;flex-direction:column;align-items:center;padding:2px 0">
+    <svg viewBox="0 0 260 128" style="width:100%;max-width:260px;height:122px;display:block">
+      <path d="${arcPath(startDeg, startDeg + sweepDeg)}" fill="none" stroke="var(--well)" stroke-width="14" stroke-linecap="round"/>
+      ${frac > 0.01 ? `<path d="${arcPath(startDeg, fillEnd)}" fill="none" stroke="${stroke}" stroke-width="14" stroke-linecap="round"/>` : ''}
+      <line x1="${ax0.toFixed(1)}" y1="${ay0.toFixed(1)}" x2="${ax1.toFixed(1)}" y2="${ay1.toFixed(1)}" stroke="var(--danger)" stroke-width="2.5" stroke-linecap="round"/>
+      <text x="${cx}" y="88" text-anchor="middle" fill="${rCol}" font-size="38" font-weight="900" letter-spacing="-0.03em">${mode==='lost'?'—':st.room+'%'}</text>
+      <text x="${cx}" y="106" text-anchor="middle" fill="var(--muted)" font-size="9.5" font-weight="800" letter-spacing="0.06em">${mode==='lost'?'SIGNAL LOST':st.trend.toUpperCase()}</text>
+      <text x="26" y="121" text-anchor="middle" fill="var(--muted)" font-size="9" font-weight="700">0</text>
+      <text x="234" y="121" text-anchor="middle" fill="var(--muted)" font-size="9" font-weight="700">100</text>
+    </svg>
+  </div>`;
 }
 
 function roadSignHTML(st) {
   const split = Math.max(12, Math.min(88, 100 - st.room));
   const poly = `polygon(${split}% 0, 100% 0, 100% 100%, ${Math.max(4, split-9)}% 100%)`;
   const fillCol = mode === 'alarm' ? '#f87171' : (mode === 'push' ? '#fb923c' : '#ffdf58');
-  return `<div class="rs-split">
+  return `<div class="rs-split" style="height:86px">
     <div style="position:absolute;inset:0;background:${fillCol};clip-path:${poly}"></div>
     <div class="rs-inner" style="color:#f7f5ee">
       <div style="display:flex;flex-direction:column;gap:2px">
-        <span style="font-size:10px;font-weight:700;opacity:0.8">CLOSING ROOM</span>
-        <span style="font-size:28px;font-weight:900;line-height:1">${mode==='lost'?'—':st.room+'%'}</span>
+        <span style="font-size:10px;font-weight:700;opacity:0.85">HEADROOM REMAINING</span>
+        <span style="font-size:34px;font-weight:900;line-height:1">${mode==='lost'?'—':st.room+'%'}</span>
       </div>
-      <span style="font-size:10px;font-weight:800;opacity:0.7">80% ALARM</span>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+        <span style="font-size:10px;font-weight:800;opacity:0.75">80% ALARM</span>
+        <span style="font-size:10px;font-weight:800;opacity:0.75">PWM</span>
+      </div>
     </div>
     <div class="rs-inner" style="color:#111312;clip-path:${poly};pointer-events:none">
       <div style="display:flex;flex-direction:column;gap:2px">
-        <span style="font-size:10px;font-weight:700">CLOSING ROOM</span>
-        <span style="font-size:28px;font-weight:900;line-height:1">${mode==='lost'?'—':st.room+'%'}</span>
+        <span style="font-size:10px;font-weight:700">HEADROOM REMAINING</span>
+        <span style="font-size:34px;font-weight:900;line-height:1">${mode==='lost'?'—':st.room+'%'}</span>
       </div>
-      <span style="font-size:10px;font-weight:800">SAFE FIELD</span>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+        <span style="font-size:10px;font-weight:800">ROOM</span>
+        <span style="font-size:10px;font-weight:800">PWM</span>
+      </div>
     </div>
   </div>`;
 }
@@ -794,11 +840,37 @@ function heroHTML(v, st) {
     </div>`;
   }
 
+  if (face === 'trail') {
+    return `<div class="hero-well ${mode==='alarm'?'alarm':''}">
+      <div class="top-row" style="align-items:flex-start">
+        <div>
+          <div class="room-k">Headroom (last 10 s)</div>
+          <div style="font-size:20px;font-weight:900;color:${rCol};margin-top:2px">${mode==='lost'?'Telemetry lost':st.room+'% remaining'}</div>
+        </div>
+        <div class="spd-wrap">
+          <span class="spd ${st.spd==='—'?'muted':''}">${st.spd}</span>
+          <span class="unit">mph</span>
+        </div>
+      </div>
+      ${traceSVG(v.idle)}
+      ${veh==='vesc' ? `<div class="fp-row">
+        <div class="fp ${mode==='lost'?'':'on'}">${mode==='lost'?'Left —':'● Left Footpad'}</div>
+        <div class="fp ${mode==='lost'?'':'on'}">${mode==='lost'?'Right —':'● Right Footpad'}</div>
+      </div>` : ''}
+      <div style="display:flex;justify-content:space-between;font-size:9.5px;font-weight:700;color:var(--muted)">
+        <span>GPS ${st.gps} mph</span>
+        <span>${st.trend} · ${st.kw}</span>
+      </div>
+    </div>`;
+  }
+
   let body = '';
-  if (face === 'fused') body = traceSVG(v.idle) + ribbonHTML(st);
-  else if (face === 'trail') body = traceSVG(v.idle);
-  else if (face === 'ribbon') body = ribbonHTML(st);
+  if (face === 'fused') body = traceSVG(v.idle) + ribbonHTML(st, false);
+  else if (face === 'ribbon') body = ribbonHTML(st, true);
   else if (face === 'road') body = roadSignHTML(st);
+  else if (face === 'swept') body = sweptArcHTML(v, st);
+
+  const singlePercentFace = face === 'road' || face === 'swept';
 
   return `<div class="hero-well ${mode==='alarm'?'alarm':''}">
     <div class="top-row">
@@ -806,10 +878,15 @@ function heroHTML(v, st) {
         <span class="spd ${st.spd==='—'?'muted':''}">${st.spd}</span>
         <span class="unit">mph</span>
       </div>
-      <div class="room-right">
-        <span class="room-k">${v.roomLbl}</span>
-        <span class="room-v" style="color:${rCol}">${mode==='lost'?'—':st.room+'%'}</span>
-      </div>
+      ${singlePercentFace
+        ? `<div class="room-right">
+            <span class="room-k">${v.roomLbl}</span>
+            <span style="font-size:12px;font-weight:800;color:${rCol}">${mode==='lost'?'Signal lost':st.trend}</span>
+          </div>`
+        : `<div class="room-right">
+            <span class="room-k">${v.roomLbl}</span>
+            <span class="room-v" style="color:${rCol}">${mode==='lost'?'—':st.room+'%'}</span>
+          </div>`}
     </div>
     ${body}
     ${veh==='vesc' ? `<div class="fp-row">
@@ -817,7 +894,7 @@ function heroHTML(v, st) {
       <div class="fp ${mode==='lost'?'':'on'}">${mode==='lost'?'Right —':'● Right Footpad'}</div>
     </div>` : ''}
     <div style="display:flex;justify-content:space-between;font-size:9.5px;font-weight:700;color:var(--muted)">
-      <span>${face==='road'?'Diagonal headroom field':face==='ribbon'?'20-seg load envelope':face==='trail'?'Rolling 10s headroom':'Load envelope · '+st.trend}</span>
+      <span>${face==='road'?'Diagonal headroom field':face==='ribbon'?'20-seg load envelope':face==='swept'?'Swept reserve dial':'Load envelope · '+st.trend}</span>
       <span>${st.kw} · 80% alarm</span>
     </div>
   </div>`;
