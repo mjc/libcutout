@@ -1,5 +1,6 @@
 use super::{
-    Reply, RideDatabase, RideHistoryQuery, RideId, StorageError, history_filter_predicates,
+    RIDE_DURATION_MS_SQL, Reply, RideDatabase, RideHistoryQuery, RideId, StorageError,
+    history_filter_predicates,
 };
 use cutout_core::{
     RIDE_DETAIL_GAP_THRESHOLD_MS, RideDetailSampleInput, RideDetailTimelineTrack,
@@ -131,26 +132,7 @@ fn ride_history_rollup(
     let sql = format!(
         "SELECT rides.created_at_ms,
                 rides.distance_mm,
-                CASE
-                    WHEN rides.state IN ('stopped', 'interrupted', 'saved', 'discarded')
-                        THEN rides.completed_duration_ms
-                    WHEN rides.monotonic_created_at_ms IS NOT NULL
-                        AND rides.monotonic_last_event_ms IS NOT NULL
-                        THEN MAX(0, rides.monotonic_last_event_ms - rides.monotonic_created_at_ms
-                            - rides.paused_duration_ms
-                            - CASE WHEN rides.state = 'paused' AND rides.paused_at_ms IS NOT NULL
-                                THEN rides.monotonic_last_event_ms - rides.paused_at_ms ELSE 0 END)
-                    WHEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id) IS NULL
-                        OR (rides.monotonic_created_at_ms IS NOT NULL
-                            AND (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                < rides.monotonic_created_at_ms)
-                        THEN 0
-                    WHEN rides.monotonic_created_at_ms IS NOT NULL
-                        THEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                             - rides.monotonic_created_at_ms
-                    ELSE (SELECT MAX(monotonic_ms) - MIN(monotonic_ms)
-                          FROM ride_points WHERE ride_id = rides.id)
-                END
+                {RIDE_DURATION_MS_SQL}
            FROM rides
       LEFT JOIN devices AS associated_device
              ON associated_device.platform_identifier = rides.associated_vehicle
@@ -280,8 +262,13 @@ fn project_ride_detail_timeline(
                 field: "route point longitude_e7",
                 value: "out of range".to_owned(),
             })?;
+        let segment_id =
+            u32::try_from(segment_raw).map_err(|_| StorageError::InvalidStoredValue {
+                field: "route point segment_id",
+                value: segment_raw.to_string(),
+            })?;
         raw_points.push(RawTimelinePoint {
-            segment_id: u32::try_from(segment_raw).unwrap_or(u32::MAX),
+            segment_id,
             monotonic_ms,
             wall_clock_ms,
             latitude_e7,
@@ -292,14 +279,14 @@ fn project_ride_detail_timeline(
     drop(statement);
     tx.commit()?;
 
-    if raw_points.is_empty() {
+    let Some((&first, rest)) = raw_points.split_first() else {
         return Ok(ProjectedRideDetailTimeline {
             timeline: build_bounded_ride_detail_timeline(&[], max_points),
             origin_wall_clock_ms: ride.created_at_ms,
         });
-    }
+    };
 
-    let clock = select_timeline_clock(ride, &raw_points);
+    let clock = select_timeline_clock(ride, first, rest);
     let samples = build_timeline_samples(clock, &raw_points);
     let budget = if max_points == 0 {
         DEFAULT_TIMELINE_MAX_POINTS
@@ -315,13 +302,28 @@ fn project_ride_detail_timeline(
 
 fn select_timeline_clock(
     ride: RideClockHeader,
-    raw_points: &[RawTimelinePoint],
+    first: RawTimelinePoint,
+    rest: &[RawTimelinePoint],
 ) -> TimelineClockOrigin {
-    let first = raw_points[0];
-    let use_monotonic = raw_points.iter().all(|point| point.monotonic_ms > 0)
-        && raw_points
-            .windows(2)
-            .all(|pair| pair[1].monotonic_ms >= pair[0].monotonic_ms);
+    let mut prev = first;
+    let mut use_monotonic = first.monotonic_ms > 0;
+    if use_monotonic {
+        for &curr in rest {
+            if curr.monotonic_ms == 0 || curr.monotonic_ms < prev.monotonic_ms {
+                use_monotonic = false;
+                break;
+            }
+            if prev.wall_clock_ms > 0 && curr.wall_clock_ms >= prev.wall_clock_ms {
+                let delta_mono = curr.monotonic_ms - prev.monotonic_ms;
+                let delta_wall = curr.wall_clock_ms - prev.wall_clock_ms;
+                if delta_mono.abs_diff(delta_wall) > MAX_CLOCK_ORIGIN_DRIFT_MS {
+                    use_monotonic = false;
+                    break;
+                }
+            }
+            prev = curr;
+        }
+    }
 
     if use_monotonic {
         if let Some(created_mono) = ride.monotonic_created_at_ms

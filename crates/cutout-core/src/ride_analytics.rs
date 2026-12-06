@@ -299,15 +299,19 @@ pub fn build_bounded_ride_detail_timeline(
 }
 
 fn collect_connected_runs(points: &[RideDetailTimelinePoint]) -> Vec<(usize, usize)> {
+    let Some((_, rest)) = points.split_first() else {
+        return Vec::new();
+    };
     let mut runs = Vec::new();
     let mut run_start = 0_usize;
-    for (idx, point) in points.iter().enumerate().skip(1) {
+    for (offset, point) in rest.iter().enumerate() {
+        let idx = offset + 1;
         if !point.connected_to_previous {
             runs.push((run_start, idx - 1));
             run_start = idx;
         }
     }
-    runs.push((run_start, points.len() - 1));
+    runs.push((run_start, rest.len()));
     runs
 }
 

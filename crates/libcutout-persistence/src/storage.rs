@@ -95,6 +95,27 @@ use ride_write::{
 
 const COMMAND_QUEUE_CAPACITY: usize = 64;
 pub(crate) const DATABASE_PAGE_SIZE_BYTES: u32 = 16 * 1024;
+/// Canonical `SQLite` expression computing one ride's duration in milliseconds.
+pub(super) const RIDE_DURATION_MS_SQL: &str = "CASE
+    WHEN rides.state IN ('stopped', 'interrupted', 'saved', 'discarded', 'imported')
+        THEN rides.completed_duration_ms
+    WHEN rides.monotonic_created_at_ms IS NOT NULL
+        AND rides.monotonic_last_event_ms IS NOT NULL
+        THEN MAX(0, rides.monotonic_last_event_ms - rides.monotonic_created_at_ms
+            - rides.paused_duration_ms
+            - CASE WHEN rides.state = 'paused' AND rides.paused_at_ms IS NOT NULL
+                THEN rides.monotonic_last_event_ms - rides.paused_at_ms ELSE 0 END)
+    WHEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id) IS NULL
+        OR (rides.monotonic_created_at_ms IS NOT NULL
+            AND (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
+                < rides.monotonic_created_at_ms)
+        THEN 0
+    WHEN rides.monotonic_created_at_ms IS NOT NULL
+        THEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
+             - rides.monotonic_created_at_ms
+    ELSE (SELECT MAX(monotonic_ms) - MIN(monotonic_ms)
+          FROM ride_points WHERE ride_id = rides.id)
+END";
 const MAX_QUERY_LIMIT: u32 = 500;
 /// Default number of rides loaded for one history page.
 pub const DEFAULT_HISTORY_PAGE_LIMIT: u32 = 50;

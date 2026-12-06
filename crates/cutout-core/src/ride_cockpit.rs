@@ -626,23 +626,27 @@ fn compute_trend(
     if latest <= alarm_threshold_permille {
         return HeadroomTrend::NearLimit;
     }
-    if points.len() < 2 {
-        return HeadroomTrend::Steady;
-    }
     let Some(last_point) = points.last() else {
         return HeadroomTrend::Steady;
     };
-    // Compare against the oldest point in the latest connected segment (up to 3s back).
+    // Compare against the oldest point in the latest connected segment (up to 3s back),
+    // requiring at least two points in that active segment so single-bucket jitter after
+    // a dropout gap cannot falsely report Recovering.
     let lookback_start = last_point.offset_ms.saturating_sub(3_000);
     let mut reference = last_point.headroom_permille;
+    let mut visited_count = 0_usize;
     for point in points.iter().rev() {
         if point.offset_ms < lookback_start {
             break;
         }
         reference = point.headroom_permille;
+        visited_count += 1;
         if !point.connected_to_previous {
             break;
         }
+    }
+    if visited_count < 2 {
+        return HeadroomTrend::Steady;
     }
     let delta = i32::from(latest) - i32::from(reference);
     if delta <= -60 {
@@ -1232,6 +1236,20 @@ mod tests {
         assert_eq!(proj.points.len(), 1);
         assert_eq!(proj.latest_headroom_permille, Some(480));
         assert_eq!(proj.trend, HeadroomTrend::Steady);
+
+        // Single-bucket jitter immediately after a > 1500 ms dropout gap must also stay Steady.
+        let mut post_gap = HeadroomTraceBuffer::new();
+        post_gap.record(MonotonicTimestamp::from_milliseconds(1_000), 700);
+        post_gap.record(MonotonicTimestamp::from_milliseconds(4_000), 500);
+        post_gap.record(MonotonicTimestamp::from_milliseconds(4_030), 220);
+        post_gap.record(MonotonicTimestamp::from_milliseconds(4_060), 480);
+
+        let post_gap_proj =
+            post_gap.project(MonotonicTimestamp::from_milliseconds(4_080), 2_000, 200);
+        assert_eq!(post_gap_proj.points.len(), 2);
+        assert!(!post_gap_proj.points[1].connected_to_previous);
+        assert_eq!(post_gap_proj.latest_headroom_permille, Some(480));
+        assert_eq!(post_gap_proj.trend, HeadroomTrend::Steady);
     }
 
     #[test]

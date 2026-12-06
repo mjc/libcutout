@@ -241,6 +241,31 @@ fn garage_battery_snapshot_updates_atomically_without_freshening_stale_percent()
     assert_eq!(after_zero_ts[0].last_voltage_mv, Some(121_500));
     assert_eq!(after_zero_ts[0].battery_observed_at_ms, Some(50_000));
 
+    // Timestamps beyond i64::MAX fail with InvalidStoredValue rather than raw SQLite bind errors.
+    // (Covered in garage_upsert_guards_same_ms_merge_stale_nickname_and_u64_bounds below.)
+    db.shutdown().unwrap();
+}
+
+#[test]
+fn garage_upsert_guards_same_ms_merge_stale_nickname_and_u64_bounds() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("garage-guards.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+
+    db.upsert_garage_vehicle(GarageVehicleRecord {
+        platform_identifier: "euc-atomic".to_owned(),
+        display_name: "InMotion V14".to_owned(),
+        nickname: None,
+        vehicle_kind: VehicleKind::ElectricUnicycle,
+        last_connected_at_ms: 50_000,
+        last_battery_percent: None,
+        last_voltage_mv: Some(121_500),
+        last_odometer_mm: Some(10_000_000),
+        battery_observed_at_ms: Some(50_000),
+    })
+    .unwrap();
+
     // Same-millisecond partial battery update merges rather than wiping the peer reading.
     db.upsert_garage_vehicle(GarageVehicleRecord {
         platform_identifier: "euc-atomic".to_owned(),

@@ -82,7 +82,34 @@ fn ride_history_rollup_aggregates_filtered_windows_atomically() {
     assert_eq!(all_time.total_duration_ms, 6_000);
     assert!(all_time.total_distance_mm > seven_days.total_distance_mm);
 
+    // An imported ride with completed_duration_ms and no route points must contribute its duration.
+    let imported_ride = db
+        .create_started_ride_with_monotonic_start(RideSource::Live, now - day, None, None)
+        .unwrap();
     db.shutdown().unwrap();
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "UPDATE rides
+                SET state = 'imported', completed_duration_ms = 45000, distance_mm = 300000
+              WHERE id = ?1",
+            [imported_ride.uuid().to_string()],
+        )
+        .unwrap();
+    }
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let with_imported = reopened
+        .ride_history_rollup(
+            RideHistoryPeriod::Last7Days,
+            now,
+            RideHistoryQuery::default(),
+        )
+        .unwrap();
+    assert_eq!(with_imported.ride_count, 2);
+    assert_eq!(with_imported.total_duration_ms, 47_000);
+    reopened.shutdown().unwrap();
 }
 
 #[test]
@@ -187,5 +214,52 @@ fn project_ride_detail_timeline_handles_missing_cross_boot_and_backward_ntp() {
         (400..=700).contains(&step2_speed),
         "expected ~556 mm/s using raw dt=2000ms, got {step2_speed}"
     );
+    reopened.shutdown().unwrap();
+}
+
+#[test]
+fn project_ride_detail_timeline_falls_back_to_wall_clock_on_mid_ride_monotonic_drift() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("mid-ride-drift.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+
+    let origin_wall = 1_700_000_000_000_u64;
+    let ride_id = db
+        .create_started_ride_with_monotonic_start(RideSource::Live, origin_wall, Some(1_000), None)
+        .unwrap();
+    db.append_location(
+        ride_id,
+        sample_at(400_000_000, -105_000_000, 1_000, origin_wall),
+    )
+    .unwrap();
+    db.append_location(
+        ride_id,
+        sample_at(400_000_100, -105_000_000, 3_000, origin_wall + 2_000),
+    )
+    .unwrap();
+    db.shutdown().unwrap();
+
+    // Simulate a reboot mid-ride where monotonic still increased (1_000 -> 3_000) while wall-clock
+    // jumped 120_000 ms (exceeding MAX_CLOCK_ORIGIN_DRIFT_MS).
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "UPDATE ride_points SET wall_clock_ms = ?1 WHERE ride_id = ?2 AND sequence = 1",
+            rusqlite::params![
+                i64::try_from(origin_wall + 120_000).unwrap(),
+                ride_id.uuid().to_string()
+            ],
+        )
+        .unwrap();
+    }
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let projected = reopened.project_ride_detail_timeline(ride_id, 100).unwrap();
+    assert_eq!(projected.origin_wall_clock_ms, origin_wall);
+    assert_eq!(projected.timeline.points.len(), 2);
+    assert_eq!(projected.timeline.points[0].elapsed_ms, 0);
+    assert_eq!(projected.timeline.points[1].elapsed_ms, 120_000);
+    assert!(!projected.timeline.points[1].connected_to_previous);
     reopened.shutdown().unwrap();
 }

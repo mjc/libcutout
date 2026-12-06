@@ -382,16 +382,43 @@ pub fn mobile_project_ride_detail_cursor(
     cursor_elapsed_ms: u64,
 ) -> MobileRideDetailCursorDto {
     let mut core_timeline = RideDetailTimelineTrack::from(timeline);
-    if !core_timeline
-        .points
-        .windows(2)
-        .all(|pair| pair[1].elapsed_ms >= pair[0].elapsed_ms)
-    {
-        core_timeline.points.sort_by_key(|point| point.elapsed_ms);
-    }
     let core_events: Vec<RideDetailListeningEventInput> =
         listening_events.into_iter().map(Into::into).collect();
-    project_ride_detail_cursor(&core_timeline, &core_events, cursor_elapsed_ms).into()
+    let is_sorted = core_timeline
+        .points
+        .windows(2)
+        .all(|pair| pair[1].elapsed_ms >= pair[0].elapsed_ms);
+    if is_sorted {
+        return project_ride_detail_cursor(&core_timeline, &core_events, cursor_elapsed_ms).into();
+    }
+
+    let gap_limit = if core_timeline.gap_threshold_ms > 0 {
+        core_timeline.gap_threshold_ms
+    } else {
+        cutout_core::RIDE_DETAIL_GAP_THRESHOLD_MS
+    };
+    let mut indexed: Vec<(usize, RideDetailTimelinePoint)> =
+        core_timeline.points.into_iter().enumerate().collect();
+    indexed.sort_by_key(|(_, point)| point.elapsed_ms);
+    let mut prev: Option<(u64, u32)> = None;
+    let mut sorted_points = Vec::with_capacity(indexed.len());
+    let mut original_indices = Vec::with_capacity(indexed.len());
+    for (orig_idx, mut point) in indexed {
+        point.connected_to_previous = prev.is_some_and(|(prev_elapsed, prev_seg)| {
+            prev_seg == point.segment_id
+                && point.elapsed_ms.saturating_sub(prev_elapsed) <= gap_limit
+        });
+        prev = Some((point.elapsed_ms, point.segment_id));
+        original_indices.push(orig_idx);
+        sorted_points.push(point);
+    }
+    core_timeline.points = sorted_points;
+    let mut cursor = project_ride_detail_cursor(&core_timeline, &core_events, cursor_elapsed_ms);
+    cursor.sample_index = cursor
+        .sample_index
+        .and_then(|sorted_idx| original_indices.get(sorted_idx as usize).copied())
+        .and_then(|orig_idx| u32::try_from(orig_idx).ok());
+    cursor.into()
 }
 
 #[cfg(test)]
@@ -537,5 +564,44 @@ mod tests {
 
         handle.shutdown().unwrap();
         let _ = std::fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn cursor_projection_remaps_indices_and_recomputes_gaps_for_unsorted_ffi_input() {
+        let unsorted = MobileRideDetailTimelineDto {
+            points: vec![
+                MobileRideDetailPointDto {
+                    elapsed_ms: 10_000,
+                    latitude_e7: 400_002_000,
+                    longitude_e7: -105_000_000,
+                    speed_mm_per_s: Some(6_000),
+                    headroom_permille: None,
+                    battery_percent: None,
+                    segment_id: 1,
+                    connected_to_previous: true,
+                },
+                MobileRideDetailPointDto {
+                    elapsed_ms: 0,
+                    latitude_e7: 400_000_000,
+                    longitude_e7: -105_000_000,
+                    speed_mm_per_s: Some(4_000),
+                    headroom_permille: None,
+                    battery_percent: None,
+                    segment_id: 0,
+                    connected_to_previous: true,
+                },
+            ],
+            total_duration_ms: 10_000,
+            gap_count: 1,
+            gap_threshold_ms: 5_000,
+        };
+        // Exact match at elapsed_ms == 0 must point back to original index 1.
+        let at_start = mobile_project_ride_detail_cursor(unsorted.clone(), Vec::new(), 0);
+        assert!(!at_start.in_gap);
+        assert_eq!(at_start.sample_index, Some(1));
+        // Midpoint inside the 10s segment break must report in_gap even though input flags were true.
+        let in_gap = mobile_project_ride_detail_cursor(unsorted, Vec::new(), 5_000);
+        assert!(in_gap.in_gap);
+        assert_eq!(in_gap.speed_mm_per_s, None);
     }
 }
