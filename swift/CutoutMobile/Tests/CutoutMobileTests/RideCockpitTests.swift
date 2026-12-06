@@ -167,6 +167,7 @@ final class RideCockpitTests: XCTestCase {
             values: MobileRideCockpitValuesDto(
                 speedMmPerS: 10_000,
                 pwmPermille: 300,
+                pwmObservedAtMs: 1_000,
                 batteryPercent: 88,
                 voltageMillivolts: 84_000,
                 batteryCurrentMilliamps: 15_000,
@@ -179,6 +180,7 @@ final class RideCockpitTests: XCTestCase {
             values: MobileRideCockpitValuesDto(
                 speedMmPerS: 14_500,
                 pwmPermille: 840,
+                pwmObservedAtMs: 2_000,
                 batteryPercent: 85,
                 voltageMillivolts: 81_200,
                 batteryCurrentMilliamps: 32_000,

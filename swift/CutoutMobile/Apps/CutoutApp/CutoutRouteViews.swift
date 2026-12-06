@@ -265,8 +265,16 @@ struct EucRideRouteView: View {
                 headroomProjection: projection,
                 sessionPeaks: model.cockpitSessionPeaks,
                 rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
+                isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
+                displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
                 displayPreferencesError: model.rideDisplayPreferencesError,
-                onSaveDisplayPreferences: model.saveRideDisplayPreferences
+                onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
+                onSaveDisplayPreferences: { [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
+                    model.saveRideDisplayPreferences(
+                        updated,
+                        expectedDeviceIdentity: targetIdentity
+                    )
+                }
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("dashboard.screen.eucRide")
@@ -280,6 +288,17 @@ struct EucRideRouteView: View {
     ) -> MobileHeadroomTraceProjectionDto {
         let trackerProjection = model.cockpitHeadroomProjection(at: now)
         if !trackerProjection.points.isEmpty || trackerProjection.isStale {
+            if state?.pwmHeadroomPermille == nil && !trackerProjection.isStale {
+                return MobileHeadroomTraceProjectionDto(
+                    windowMs: trackerProjection.windowMs,
+                    points: trackerProjection.points,
+                    latestHeadroomPermille: nil,
+                    trailingGapMs: trackerProjection.trailingGapMs,
+                    isStale: false,
+                    trend: .unavailable,
+                    alarmThresholdPermille: trackerProjection.alarmThresholdPermille
+                )
+            }
             return trackerProjection
         }
         return RideCockpitTelemetryFormatter.singleSampleProjection(
@@ -577,8 +596,17 @@ struct VescRideRouteView: View {
                         headroomProjection: resolvedVescProjection(for: snapshot, at: now),
                         sessionPeaks: model.cockpitSessionPeaks,
                         rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
+                        isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
+                        displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
                         displayPreferencesError: model.rideDisplayPreferencesError,
-                        onSaveDisplayPreferences: model.saveRideDisplayPreferences
+                        onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
+                        onSaveDisplayPreferences: {
+                            [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
+                            model.saveRideDisplayPreferences(
+                                updated,
+                                expectedDeviceIdentity: targetIdentity
+                            )
+                        }
                     )
                 }
             }

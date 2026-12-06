@@ -274,7 +274,11 @@ class MainActivity : Activity() {
         if (nextDisplayKey != loadedDisplayKey) {
             loadedDisplayKey = nextDisplayKey
             if (hasTargetVehicle) {
-                ride.loadDisplayPreferences(app, displayIdentity, displayVehicleKind)
+                ride.loadDisplayPreferences(app, displayIdentity, displayVehicleKind) {
+                    if (loadedDisplayKey == nextDisplayKey) {
+                        loadedDisplayKey = null
+                    }
+                }
             } else {
                 ride.resetDisplayPreferences(displayVehicleKind)
             }

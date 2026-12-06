@@ -61,19 +61,32 @@ public struct RideDisplaySettingsView: View {
 
     let vehicleKind: MobileVehicleKindDto
     let preferences: MobileRideDisplayPreferencesDto
+    let isLoading: Bool
+    let loadError: String?
     let saveError: String?
+    let onRetryLoad: (() -> Void)?
     let onUpdate: (MobileRideDisplayPreferencesDto) -> Void
 
     public init(
         vehicleKind: MobileVehicleKindDto,
         preferences: MobileRideDisplayPreferencesDto,
+        isLoading: Bool = false,
+        loadError: String? = nil,
         saveError: String? = nil,
+        onRetryLoad: (() -> Void)? = nil,
         onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void
     ) {
         self.vehicleKind = vehicleKind
         self.preferences = preferences
+        self.isLoading = isLoading
+        self.loadError = loadError
         self.saveError = saveError
+        self.onRetryLoad = onRetryLoad
         self.onUpdate = onUpdate
+    }
+
+    private var editsDisabled: Bool {
+        isLoading || loadError != nil
     }
 
     private var alarmPercent: Int {
@@ -86,6 +99,27 @@ public struct RideDisplaySettingsView: View {
 
     public var body: some View {
         Form {
+            if isLoading {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text(pevLocalizedText("ride.display.title"))
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("ride.display.loading")
+                }
+            }
+            if let loadError {
+                Section {
+                    Text(loadError)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("ride.display.load-error")
+                    if let onRetryLoad {
+                        Button(pevLocalizedText("garage.action.retry"), action: onRetryLoad)
+                            .accessibilityIdentifier("ride.display.retry-load")
+                    }
+                }
+            }
             if let saveError {
                 Section {
                     Text(saveError)
@@ -94,220 +128,225 @@ public struct RideDisplaySettingsView: View {
                 }
             }
 
-            Section(pevLocalizedText("ride.display.section.face")) {
-                ForEach(RideDisplayPreferencesCatalog.allFaceStyles, id: \.self) { style in
-                    Button {
-                        update { $0.faceStyle = style }
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(RideDisplayPreferencesCatalog.title(for: style))
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                Text(RideDisplayPreferencesCatalog.description(for: style))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            if preferences.faceStyle == style {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(preferences.faceStyle == style ? .isSelected : [])
-                    .accessibilityIdentifier("ride.display.face.\(style)")
-                }
-            }
-
-            Section(pevLocalizedText("ride.display.section.palette")) {
-                ForEach(RideDisplayPreferencesCatalog.allPalettes, id: \.self) { palette in
-                    let previewTokens = RideCockpitPaletteTokens.resolve(
-                        palette: palette,
-                        colorScheme: colorScheme,
-                        contrast: colorSchemeContrast
-                    )
-                    Button {
-                        update { $0.palette = palette }
-                    } label: {
-                        HStack(spacing: 12) {
-                            HStack(spacing: 3) {
-                                Circle()
-                                    .fill(previewTokens.canvas)
-                                    .overlay(Circle().stroke(previewTokens.border, lineWidth: 1))
-                                    .frame(width: 14, height: 14)
-                                Circle()
-                                    .fill(previewTokens.safe)
-                                    .frame(width: 14, height: 14)
-                                Circle()
-                                    .fill(previewTokens.caution)
-                                    .frame(width: 14, height: 14)
-                            }
-                            .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(RideDisplayPreferencesCatalog.title(for: palette))
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                Text(RideDisplayPreferencesCatalog.description(for: palette))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            if preferences.palette == palette {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(preferences.palette == palette ? .isSelected : [])
-                    .accessibilityIdentifier("ride.display.palette.\(palette)")
-                }
-            }
-
-            Section {
-                Stepper(
-                    value: Binding(
-                        get: { alarmPercent },
-                        set: { newPercent in
-                            let clamped = max(5, min(50, newPercent))
-                            update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
-                        }
-                    ),
-                    in: 5...50,
-                    step: 5
-                ) {
-                    LabeledContent(
-                        pevLocalizedText("ride.display.alarm_headroom"),
-                        value: "\(alarmPercent)%"
-                    )
-                }
-                .accessibilityIdentifier("ride.display.alarm-stepper")
-
-                Slider(
-                    value: Binding(
-                        get: { Double(alarmPercent) },
-                        set: { newValue in
-                            let clamped = max(5, min(50, Int(newValue.rounded())))
-                            update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
-                        }
-                    ),
-                    in: 5...50,
-                    step: 1
-                )
-                .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
-                .accessibilityValue("\(alarmPercent)%")
-                .accessibilityIdentifier("ride.display.alarm-slider")
-
-                Toggle(
-                    pevLocalizedText("ride.display.session_strip"),
-                    isOn: Binding(
-                        get: { preferences.showSessionStrip },
-                        set: { enabled in
-                            update { $0.showSessionStrip = enabled }
-                        }
-                    )
-                )
-                .accessibilityIdentifier("ride.display.session-strip")
-
-                if preferences.faceStyle == .fused {
-                    Toggle(
-                        pevLocalizedText("ride.display.envelope_ribbon"),
-                        isOn: Binding(
-                            get: { preferences.showEnvelopeRibbon },
-                            set: { enabled in
-                                update { $0.showEnvelopeRibbon = enabled }
-                            }
-                        )
-                    )
-                    .accessibilityIdentifier("ride.display.envelope-ribbon")
-                }
-            } header: {
-                Text(pevLocalizedText("ride.display.section.instruments"))
-            }
-
-            if !preferences.tiles.isEmpty {
-                Section {
-                    ForEach(Array(preferences.tiles.enumerated()), id: \.element) { index, tile in
-                        HStack(spacing: 10) {
-                            Text(RideCockpitTelemetryFormatter.title(for: tile))
-                                .foregroundStyle(.primary)
-                            Spacer(minLength: 8)
-                            Button {
-                                moveTile(from: index, offset: -1)
-                            } label: {
-                                Image(systemName: "arrow.up")
-                                    .frame(width: 32, height: 32)
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(index == 0)
-                            .accessibilityLabel(
-                                pevLocalizedText(
-                                    "ride.display.tile.move_up",
-                                    RideCockpitTelemetryFormatter.title(for: tile)
-                                )
-                            )
-
-                            Button {
-                                moveTile(from: index, offset: 1)
-                            } label: {
-                                Image(systemName: "arrow.down")
-                                    .frame(width: 32, height: 32)
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(index == preferences.tiles.count - 1)
-                            .accessibilityLabel(
-                                pevLocalizedText(
-                                    "ride.display.tile.move_down",
-                                    RideCockpitTelemetryFormatter.title(for: tile)
-                                )
-                            )
-                        }
-                    }
-                    .onMove { source, destination in
-                        update { prefs in
-                            prefs.tiles.move(fromOffsets: source, toOffset: destination)
-                        }
-                    }
-                } header: {
-                    Text(pevLocalizedText("ride.display.section.tile_order"))
-                }
-            }
-
-            Section(pevLocalizedText("ride.display.section.tiles")) {
-                ForEach(availableTiles, id: \.self) { tile in
-                    Toggle(
-                        RideCockpitTelemetryFormatter.title(for: tile),
-                        isOn: Binding(
-                            get: { preferences.tiles.contains(tile) },
-                            set: { enabled in
-                                update { prefs in
-                                    if enabled {
-                                        if !prefs.tiles.contains(tile) {
-                                            prefs.tiles.append(tile)
-                                        }
-                                    } else {
-                                        prefs.tiles.removeAll { $0 == tile }
-                                    }
+            Group {
+                Section(pevLocalizedText("ride.display.section.face")) {
+                    ForEach(RideDisplayPreferencesCatalog.allFaceStyles, id: \.self) { style in
+                        Button {
+                            update { $0.faceStyle = style }
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(RideDisplayPreferencesCatalog.title(for: style))
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(RideDisplayPreferencesCatalog.description(for: style))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                if preferences.faceStyle == style {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.tint)
                                 }
                             }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(preferences.faceStyle == style ? .isSelected : [])
+                        .accessibilityIdentifier("ride.display.face.\(style)")
+                    }
+                }
+
+                Section(pevLocalizedText("ride.display.section.palette")) {
+                    ForEach(RideDisplayPreferencesCatalog.allPalettes, id: \.self) { palette in
+                        let previewTokens = RideCockpitPaletteTokens.resolve(
+                            palette: palette,
+                            colorScheme: colorScheme,
+                            contrast: colorSchemeContrast
+                        )
+                        Button {
+                            update { $0.palette = palette }
+                        } label: {
+                            HStack(spacing: 12) {
+                                HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(previewTokens.canvas)
+                                        .overlay(Circle().stroke(previewTokens.border, lineWidth: 1))
+                                        .frame(width: 14, height: 14)
+                                    Circle()
+                                        .fill(previewTokens.safe)
+                                        .frame(width: 14, height: 14)
+                                    Circle()
+                                        .fill(previewTokens.caution)
+                                        .frame(width: 14, height: 14)
+                                }
+                                .accessibilityHidden(true)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(RideDisplayPreferencesCatalog.title(for: palette))
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(RideDisplayPreferencesCatalog.description(for: palette))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                if preferences.palette == palette {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.tint)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(preferences.palette == palette ? .isSelected : [])
+                        .accessibilityIdentifier("ride.display.palette.\(palette)")
+                    }
+                }
+
+                Section {
+                    Stepper(
+                        value: Binding(
+                            get: { alarmPercent },
+                            set: { newPercent in
+                                let clamped = max(5, min(50, newPercent))
+                                update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
+                            }
+                        ),
+                        in: 5...50,
+                        step: 5
+                    ) {
+                        LabeledContent(
+                            pevLocalizedText("ride.display.alarm_headroom"),
+                            value: "\(alarmPercent)%"
+                        )
+                    }
+                    .accessibilityIdentifier("ride.display.alarm-stepper")
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(alarmPercent) },
+                            set: { newValue in
+                                let clamped = max(5, min(50, Int(newValue.rounded())))
+                                update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
+                            }
+                        ),
+                        in: 5...50,
+                        step: 1
+                    )
+                    .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
+                    .accessibilityValue("\(alarmPercent)%")
+                    .accessibilityIdentifier("ride.display.alarm-slider")
+
+                    Toggle(
+                        pevLocalizedText("ride.display.session_strip"),
+                        isOn: Binding(
+                            get: { preferences.showSessionStrip },
+                            set: { enabled in
+                                update { $0.showSessionStrip = enabled }
+                            }
                         )
                     )
-                    .accessibilityIdentifier("ride.display.tile.\(tile)")
+                    .accessibilityIdentifier("ride.display.session-strip")
+
+                    if preferences.faceStyle == .fused {
+                        Toggle(
+                            pevLocalizedText("ride.display.envelope_ribbon"),
+                            isOn: Binding(
+                                get: { preferences.showEnvelopeRibbon },
+                                set: { enabled in
+                                    update { $0.showEnvelopeRibbon = enabled }
+                                }
+                            )
+                        )
+                        .accessibilityIdentifier("ride.display.envelope-ribbon")
+                    }
+                } header: {
+                    Text(pevLocalizedText("ride.display.section.instruments"))
                 }
+
+                if !preferences.tiles.isEmpty {
+                    Section {
+                        ForEach(Array(preferences.tiles.enumerated()), id: \.element) { index, tile in
+                            HStack(spacing: 10) {
+                                Text(RideCockpitTelemetryFormatter.title(for: tile))
+                                    .foregroundStyle(.primary)
+                                Spacer(minLength: 8)
+                                Button {
+                                    moveTile(from: index, offset: -1)
+                                } label: {
+                                    Image(systemName: "arrow.up")
+                                        .frame(width: 32, height: 32)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(index == 0)
+                                .accessibilityLabel(
+                                    pevLocalizedText(
+                                        "ride.display.tile.move_up",
+                                        RideCockpitTelemetryFormatter.title(for: tile)
+                                    )
+                                )
+
+                                Button {
+                                    moveTile(from: index, offset: 1)
+                                } label: {
+                                    Image(systemName: "arrow.down")
+                                        .frame(width: 32, height: 32)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(index == preferences.tiles.count - 1)
+                                .accessibilityLabel(
+                                    pevLocalizedText(
+                                        "ride.display.tile.move_down",
+                                        RideCockpitTelemetryFormatter.title(for: tile)
+                                    )
+                                )
+                            }
+                        }
+                        .onMove { source, destination in
+                            update { prefs in
+                                prefs.tiles.move(fromOffsets: source, toOffset: destination)
+                            }
+                        }
+                    } header: {
+                        Text(pevLocalizedText("ride.display.section.tile_order"))
+                    }
+                }
+
+                Section(pevLocalizedText("ride.display.section.tiles")) {
+                    ForEach(availableTiles, id: \.self) { tile in
+                        Toggle(
+                            RideCockpitTelemetryFormatter.title(for: tile),
+                            isOn: Binding(
+                                get: { preferences.tiles.contains(tile) },
+                                set: { enabled in
+                                    update { prefs in
+                                        if enabled {
+                                            if !prefs.tiles.contains(tile) {
+                                                prefs.tiles.append(tile)
+                                            }
+                                        } else {
+                                            prefs.tiles.removeAll { $0 == tile }
+                                        }
+                                    }
+                                }
+                            )
+                        )
+                        .accessibilityIdentifier("ride.display.tile.\(tile)")
+                    }
+                }
+
             }
+            .disabled(editsDisabled)
 
             Section {
                 Button(pevLocalizedText("ride.display.reset_default"), role: .destructive) {
                     let defaults = mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKind)
                     onUpdate(mobileNormalizeRideDisplayPreferences(preferences: defaults))
                 }
+                .disabled(isLoading)
                 .accessibilityIdentifier("ride.display.reset")
             }
         }
@@ -339,18 +378,27 @@ public struct RideDisplaySettingsSheet: View {
 
     let vehicleKind: MobileVehicleKindDto
     let preferences: MobileRideDisplayPreferencesDto
+    let isLoading: Bool
+    let loadError: String?
     let saveError: String?
+    let onRetryLoad: (() -> Void)?
     let onUpdate: (MobileRideDisplayPreferencesDto) -> Void
 
     public init(
         vehicleKind: MobileVehicleKindDto,
         preferences: MobileRideDisplayPreferencesDto,
+        isLoading: Bool = false,
+        loadError: String? = nil,
         saveError: String? = nil,
+        onRetryLoad: (() -> Void)? = nil,
         onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void
     ) {
         self.vehicleKind = vehicleKind
         self.preferences = preferences
+        self.isLoading = isLoading
+        self.loadError = loadError
         self.saveError = saveError
+        self.onRetryLoad = onRetryLoad
         self.onUpdate = onUpdate
     }
 
@@ -359,7 +407,10 @@ public struct RideDisplaySettingsSheet: View {
             RideDisplaySettingsView(
                 vehicleKind: vehicleKind,
                 preferences: preferences,
+                isLoading: isLoading,
+                loadError: loadError,
                 saveError: saveError,
+                onRetryLoad: onRetryLoad,
                 onUpdate: onUpdate
             )
             .toolbar {

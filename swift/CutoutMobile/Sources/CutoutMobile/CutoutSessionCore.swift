@@ -1013,6 +1013,10 @@ public final class CutoutSessionCore: NSObject {
                 }
             }
 
+            if connectionAttempt != nil || peripheral != nil {
+                disconnectAndScanOnBleQueue()
+            }
+
             queuePendingSavedConnectOnBleQueue(
                 platformIdentifier: trimmedIdentifier,
                 displayName: displayName

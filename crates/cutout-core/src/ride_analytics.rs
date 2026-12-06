@@ -255,10 +255,26 @@ pub fn build_bounded_ride_detail_timeline(
     max_points: u32,
 ) -> RideDetailTimelineTrack {
     let full = build_ride_detail_timeline(samples);
-    let budget = usize::try_from(max_points.max(2)).unwrap_or(2);
+    let budget = usize::try_from(max_points).unwrap_or(usize::MAX);
+    if budget == 0 {
+        return RideDetailTimelineTrack {
+            total_duration_ms: full.total_duration_ms,
+            gap_threshold_ms: full.gap_threshold_ms,
+            gap_count: full.gap_count,
+            points: Vec::new(),
+        };
+    }
     let total = full.points.len();
     if total <= budget {
         return full;
+    }
+    if budget == 1 {
+        return RideDetailTimelineTrack {
+            total_duration_ms: full.total_duration_ms,
+            gap_threshold_ms: full.gap_threshold_ms,
+            gap_count: full.gap_count,
+            points: vec![full.points[0]],
+        };
     }
 
     // Identify connected runs [start..=end] delimited by `!connected_to_previous`.

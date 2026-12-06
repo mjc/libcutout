@@ -178,7 +178,10 @@ struct EucRideInstruments: View {
     var rideDistanceMillimetres: UInt64? = nil
     var isStale: Bool = false
     var warningTitle: String? = nil
+    var isLoadingDisplayPreferences: Bool = false
+    var displayPreferencesLoadError: String? = nil
     var displayPreferencesError: String? = nil
+    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
 
     private var effectivePreferences: MobileRideDisplayPreferencesDto {
@@ -413,7 +416,10 @@ struct EucRideInstruments: View {
                 RideDisplaySettingsSheet(
                     vehicleKind: .electricUnicycle,
                     preferences: prefs,
+                    isLoading: isLoadingDisplayPreferences,
+                    loadError: displayPreferencesLoadError,
                     saveError: displayPreferencesError,
+                    onRetryLoad: onRetryLoadDisplayPreferences,
                     onUpdate: onSaveDisplayPreferences
                 )
             }

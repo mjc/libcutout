@@ -29,7 +29,10 @@ struct EucRideScreenView: View {
         maxTemperatureMillicelsius: nil
     )
     var rideDistanceMillimetres: UInt64? = nil
+    var isLoadingDisplayPreferences: Bool = false
+    var displayPreferencesLoadError: String? = nil
     var displayPreferencesError: String? = nil
+    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
 
     private var speedReadout: RideHeroReadout {
@@ -155,7 +158,10 @@ struct EucRideScreenView: View {
                     rideDistanceMillimetres: rideDistanceMillimetres,
                     isStale: isTelemetryStale,
                     warningTitle: warningTitle,
+                    isLoadingDisplayPreferences: isLoadingDisplayPreferences,
+                    displayPreferencesLoadError: displayPreferencesLoadError,
                     displayPreferencesError: displayPreferencesError,
+                    onRetryLoadDisplayPreferences: onRetryLoadDisplayPreferences,
                     onSaveDisplayPreferences: onSaveDisplayPreferences
                 )
             }
@@ -166,7 +172,10 @@ struct EucRideScreenView: View {
                 RideDisplaySettingsSheet(
                     vehicleKind: .electricUnicycle,
                     preferences: effectivePreferences,
+                    isLoading: isLoadingDisplayPreferences,
+                    loadError: displayPreferencesLoadError,
                     saveError: displayPreferencesError,
+                    onRetryLoad: onRetryLoadDisplayPreferences,
                     onUpdate: onSaveDisplayPreferences
                 )
             }

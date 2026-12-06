@@ -375,6 +375,8 @@ pub struct MobileRideCockpitValuesDto {
     pub speed_mm_per_s: Option<i32>,
     /// Reported PWM / duty usage in permille (`-1_000..=1_000`).
     pub pwm_permille: Option<i16>,
+    /// Monotonic timestamp of the PWM observation when tracked separately from `observed_at_ms`.
+    pub pwm_observed_at_ms: Option<u64>,
     /// Reported or estimated battery percentage (`0..=100`).
     pub battery_percent: Option<u8>,
     /// Pack voltage in millivolts.
@@ -441,6 +443,9 @@ impl MobileRideCockpitTracker {
         });
         let core_snapshot = TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::from_milliseconds(observed_at_ms)),
+            pwm_observed_at_ms: values
+                .pwm_observed_at_ms
+                .map(MonotonicTimestamp::from_milliseconds),
             speed: values
                 .speed_mm_per_s
                 .map(|value| Measured::reported(CoreSpeed::from_millimetres_per_second(value))),
@@ -510,6 +515,9 @@ fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> Telemetry
     TelemetrySnapshot {
         at_ms: snapshot
             .at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
+        pwm_observed_at_ms: snapshot
+            .pwm_observed_at_ms
             .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         speed: snapshot.speed.map(|reading| {
             core_measured(
@@ -603,6 +611,7 @@ mod tests {
             speed_observed_at_ms: None,
             battery_current_observed_at_ms: None,
             voltage_observed_at_ms: None,
+            pwm_observed_at_ms: None,
             speed: None,
             vesc_drivetrain_context: None,
             configured_vesc_drivetrains: Vec::new(),
@@ -729,6 +738,7 @@ mod tests {
             MobileRideCockpitValuesDto {
                 speed_mm_per_s: Some(11_000),
                 pwm_permille: Some(450),
+                pwm_observed_at_ms: Some(2_000),
                 battery_percent: Some(90),
                 voltage_millivolts: Some(100_000),
                 battery_current_milliamps: Some(18_000),

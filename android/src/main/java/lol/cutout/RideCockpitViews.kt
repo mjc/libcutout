@@ -188,8 +188,13 @@ class HeadroomCockpitView(context: Context) : View(context) {
 
     private fun currentLivePermille(stale: Boolean): Int? {
         if (stale) return null
-        val available = (headroomValue as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
-        return traceProjection?.latestHeadroomPermille?.toInt() ?: available
+        return when (val value = headroomValue) {
+            is MobileRiderHeadroomValueDto.Available -> value.permille.toInt()
+            is MobileRiderHeadroomValueDto.Unavailable,
+            is MobileRiderHeadroomValueDto.NotApplicable,
+            -> null
+            null -> traceProjection?.latestHeadroomPermille?.toInt()
+        }
     }
 
     private fun statusColor(livePermille: Int?, stale: Boolean): Int {

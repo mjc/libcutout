@@ -176,11 +176,20 @@ struct AppSetupView: View {
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
                 case .rideDisplay:
+                    let targetIdentity = model.effectiveRideDisplayDeviceIdentity
                     RideDisplaySettingsView(
                         vehicleKind: model.currentCockpitVehicleKind,
                         preferences: model.rideDisplayPreferences,
+                        isLoading: model.isRideDisplayPreferencesLoading,
+                        loadError: model.rideDisplayPreferencesLoadError,
                         saveError: model.rideDisplayPreferencesError,
-                        onUpdate: model.saveRideDisplayPreferences
+                        onRetryLoad: model.loadRideDisplayPreferencesForSetup,
+                        onUpdate: { updated in
+                            model.saveRideDisplayPreferences(
+                                updated,
+                                expectedDeviceIdentity: targetIdentity
+                            )
+                        }
                     )
                     .toolbar { doneToolbar }
                 case .captures:

@@ -90,6 +90,7 @@ public enum RideCockpitTelemetryFormatter {
         return MobileRideCockpitValuesDto(
             speedMmPerS: telemetry.speed?.value,
             pwmPermille: telemetry.pwm?.permille,
+            pwmObservedAtMs: telemetry.pwmObservedAt?.rawValue,
             batteryPercent: batteryPercent,
             voltageMillivolts: telemetry.voltage?.value,
             batteryCurrentMilliamps: currentMilliamps,
@@ -204,7 +205,7 @@ public enum RideCockpitTelemetryFormatter {
                             kind: kind,
                             value: RideUnits.powerText(
                                 milliwatts: power.value,
-                                fractionDigits: abs(power.value) < 1_000_000 ? 2 : 1
+                                fractionDigits: power.value.magnitude < 1_000_000 ? 2 : 1
                             ),
                             unit: RideUnits.powerUnit
                         )
@@ -329,7 +330,7 @@ public enum RideCockpitTelemetryFormatter {
                 kind: kind,
                 value: RideUnits.powerText(
                     milliwatts: power.value,
-                    fractionDigits: abs(power.value) < 1_000_000 ? 2 : 1
+                    fractionDigits: power.value.magnitude < 1_000_000 ? 2 : 1
                 ),
                 unit: RideUnits.powerUnit
             )
@@ -661,7 +662,8 @@ public struct RideCockpitHeadroomInstrument: View {
 
     private var computedAccessibilityValue: String {
         if effectivelyStale {
-            return pevLocalizedText("metric.availability.unavailable")
+            return
+                "\(pevLocalizedText("ride.cockpit.telemetry_lost")), \(pevLocalizedText("metric.availability.unavailable"))"
         }
         let baseValue: String
         if let accessibilityValueOverride {

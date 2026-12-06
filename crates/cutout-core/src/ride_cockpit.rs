@@ -431,15 +431,23 @@ impl HeadroomTraceBuffer {
     }
 
     /// Extracts remaining headroom from a telemetry snapshot and records it when available.
+    ///
+    /// Uses `pwm_observed_at_ms` when present so unrelated packets that retain an older PWM reading
+    /// cannot refresh headroom freshness, and clears the live headroom value when PWM is explicitly
+    /// absent/invalidated while preserving historical trace points.
     pub fn observe_snapshot(
         &mut self,
         snapshot: &TelemetrySnapshot,
         fallback_at: MonotonicTimestamp,
     ) {
         let RiderMetricValue::Available(headroom) = pwm_headroom_permille(snapshot.pwm) else {
+            self.latest_headroom_permille = None;
             return;
         };
-        let at = snapshot.at_ms.unwrap_or(fallback_at);
+        let at = snapshot
+            .pwm_observed_at_ms
+            .or(snapshot.at_ms)
+            .unwrap_or(fallback_at);
         self.record(at, headroom);
     }
 
@@ -835,6 +843,53 @@ mod tests {
         assert_eq!(proj.points[0].headroom_permille, 220);
         // Live latest reading reflects immediate recovery even inside the same coalescing slice.
         assert_eq!(proj.latest_headroom_permille, Some(480));
+    }
+
+    #[test]
+    fn headroom_trace_uses_pwm_observation_timestamp_and_clears_invalidated_live_value() {
+        let mut trace = HeadroomTraceBuffer::new();
+        let mut snapshot = TelemetrySnapshot::default();
+        snapshot.apply_delta(crate::TelemetryDelta {
+            pwm: crate::TelemetryFieldUpdate::Set(measured(DutyCycle::from_permille(350))),
+            ..crate::TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(1_000))
+        });
+        trace.observe_snapshot(&snapshot, MonotonicTimestamp::from_milliseconds(1_000));
+
+        // Non-PWM delta at 5_000ms retains old PWM value but keeps pwm_observed_at_ms = 1_000ms.
+        snapshot.apply_delta(crate::TelemetryDelta {
+            speed: Some(measured(Speed::from_millimetres_per_second(8_000))),
+            ..crate::TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(5_000))
+        });
+        assert_eq!(
+            snapshot.pwm_observed_at_ms,
+            Some(MonotonicTimestamp::from_milliseconds(1_000))
+        );
+        trace.observe_snapshot(&snapshot, MonotonicTimestamp::from_milliseconds(5_000));
+
+        let stale = trace.project(MonotonicTimestamp::from_milliseconds(5_100), 2_000, 200);
+        assert!(stale.is_stale);
+        assert_eq!(stale.latest_headroom_permille, None);
+
+        // Fresh PWM observation followed by explicit PWM invalidation clears live value while preserving points.
+        snapshot.apply_delta(crate::TelemetryDelta {
+            pwm: crate::TelemetryFieldUpdate::Set(measured(DutyCycle::from_permille(350))),
+            ..crate::TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(6_000))
+        });
+        trace.observe_snapshot(&snapshot, MonotonicTimestamp::from_milliseconds(6_000));
+        let fresh = trace.project(MonotonicTimestamp::from_milliseconds(6_100), 2_000, 200);
+        assert_eq!(fresh.latest_headroom_permille, Some(650));
+
+        snapshot.apply_delta(crate::TelemetryDelta {
+            pwm: crate::TelemetryFieldUpdate::Invalid,
+            ..crate::TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(6_200))
+        });
+        assert_eq!(snapshot.pwm_observed_at_ms, None);
+        trace.observe_snapshot(&snapshot, MonotonicTimestamp::from_milliseconds(6_200));
+
+        let invalidated = trace.project(MonotonicTimestamp::from_milliseconds(6_300), 2_000, 200);
+        assert!(!invalidated.is_stale);
+        assert_eq!(invalidated.latest_headroom_permille, None);
+        assert!(!invalidated.points.is_empty());
     }
 
     #[test]

@@ -162,6 +162,7 @@ class RideDashboardView(
         app: CutoutApplication,
         deviceIdentity: String,
         vehicleKind: MobileVehicleKindDto,
+        onLoadFailed: (() -> Unit)? = null,
     ) {
         val key = "$deviceIdentity:${vehicleKind.name}"
         val keyChanged = loadingPreferencesKey != key
@@ -179,6 +180,9 @@ class RideDashboardView(
             if (loadingPreferencesKey != key || loadingPreferencesGeneration != generation) return@withDatabase
             result.onSuccess { loaded ->
                 applyDisplayPreferences(loaded)
+            }.onFailure {
+                loadingPreferencesKey = null
+                onLoadFailed?.invoke()
             }
         }
     }
@@ -198,9 +202,6 @@ class RideDashboardView(
                 trackedAttemptToken = null
                 lastObservedSnapshot = null
                 lastObservedAtMs = null
-                customPreferencesLoaded = false
-                lastDefaultVehicleKind = null
-                loadingPreferencesKey = null
             }
         } else if (trackedAttemptToken != token) {
             val previousPlatform = trackedAttemptToken?.platformIdentifier
@@ -267,14 +268,33 @@ class RideDashboardView(
             displayPreferences.alarmHeadroomPermille,
         )
         val sessionPeaks = cockpitTracker.sessionPeaks()
-        val isStaleTelemetry = snapshot != null && (!telemetryFresh || traceProjection.isStale)
+        val isStaleTelemetry = snapshot != null && !telemetryFresh
+        val headroomStale = snapshot != null && (!telemetryFresh || traceProjection.isStale)
         val liveTelemetryFresh = !isStaleTelemetry && telemetryFresh
+        val headroomFresh = liveTelemetryFresh && !headroomStale
         val liveSnapshot = snapshot.takeIf { liveTelemetryFresh }
         val liveBms = value.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveTelemetryFresh }
+        val speedObservedAt = liveSnapshot?.speedObservedAtMs?.milliseconds
+        val speedFresh = liveSnapshot?.speed != null &&
+            (speedObservedAt == null || telemetrySampleIsFresh(speedObservedAt, nowMs))
 
         if (active && readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null) {
-            val observedAt = liveSnapshot.atMs?.milliseconds ?: lastObservedAtMs ?: nowMs
-            scheduleStalenessRefresh(observedAt, nowMs)
+            val expiringTimestamps = buildList {
+                liveSnapshot.atMs?.milliseconds?.takeIf { telemetrySampleIsFresh(it, nowMs) }?.let(::add)
+                if (speedFresh) {
+                    speedObservedAt?.let(::add)
+                }
+                if (headroomFresh) {
+                    liveSnapshot.pwmObservedAtMs?.milliseconds
+                        ?.takeIf { telemetrySampleIsFresh(it, nowMs) }
+                        ?.let(::add)
+                }
+            }
+            val earliestObservedAt = expiringTimestamps.minOrNull()
+                ?: liveSnapshot.atMs?.milliseconds
+                ?: lastObservedAtMs
+                ?: nowMs
+            scheduleStalenessRefresh(earliestObservedAt, nowMs)
         } else {
             cancelStalenessRefresh()
         }
@@ -329,14 +349,14 @@ class RideDashboardView(
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>().firstOrNull()?.readback
         } else null
 
-        val headroom = if (liveTelemetryFresh) {
+        val headroom = if (headroomFresh) {
             projection?.takeIf { displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC }
                 ?.safetyMetrics.orEmpty()
                 .filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>()
                 .firstOrNull()?.value
         } else null
 
-        val speedQuantity = liveSnapshot?.speed?.let { rideSpeedDisplay(it.value.value.toLong()) }
+        val speedQuantity = liveSnapshot?.speed?.takeIf { speedFresh }?.let { rideSpeedDisplay(it.value.value.toLong()) }
         val speed = speedQuantity?.text ?: ui.label("ride.hero.value.unavailable")
         val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
             ?: context.getString(R.string.unavailable)
@@ -435,6 +455,7 @@ class RideDashboardView(
             bms = liveBms,
             speed = speed,
             telemetryFresh = liveTelemetryFresh,
+            headroomFresh = headroomFresh,
             traceProjection = traceProjection,
             sessionPeaks = sessionPeaks,
             headroom = headroom,
@@ -456,7 +477,7 @@ class RideDashboardView(
         if (displayKind == DisplayKind.STANDARD_VESC) {
             energyLabelView?.text = if (battery == null) ui.label("vesc.metric.pack_voltage") else context.getString(R.string.battery)
             setQuantity("energy", if (battery == null) vescVoltageText else "$batteryText %", palette)
-            tuneView?.text = if (liveSnapshot?.speed == null) ui.label("vesc.drivetrain.set") else context.getString(R.string.tune)
+            tuneView?.text = if (!speedFresh) ui.label("vesc.drivetrain.set") else context.getString(R.string.tune)
             updateRecordingReadings()
         }
         if (showsBoardDistances()) {
@@ -1108,7 +1129,8 @@ class RideDashboardView(
             maxWidth = maxTextWidthPx.coerceAtLeast(ui.dp(1))
             fontFeatureSettings = "tnum"
             setHorizontallyScrolling(false)
-            setAutoSizeTextTypeUniformWithConfiguration(28, maxPointSizeSp.coerceAtLeast(28), 1, TypedValue.COMPLEX_UNIT_SP)
+            val maxSp = maxPointSizeSp.coerceAtLeast(28)
+            if (maxSp > 28) setAutoSizeTextTypeUniformWithConfiguration(28, maxSp, 1, TypedValue.COMPLEX_UNIT_SP)
         }
         speedView = speed
         speed.tag = "ride.hero.speed"
@@ -1168,7 +1190,8 @@ class RideDashboardView(
             maxLines = 1
             fontFeatureSettings = "tnum"
             setHorizontallyScrolling(false)
-            setAutoSizeTextTypeUniformWithConfiguration(16, size.toInt().coerceAtLeast(16), 1, TypedValue.COMPLEX_UNIT_SP)
+            val maxSizeSp = size.toInt().coerceAtLeast(16)
+            if (maxSizeSp > 16) setAutoSizeTextTypeUniformWithConfiguration(16, maxSizeSp, 1, TypedValue.COMPLEX_UNIT_SP)
         }
         readingValues[key] = value
         value.tag = "ride.metric.$key"
@@ -1186,6 +1209,7 @@ class RideDashboardView(
         bms: MobileBmsSnapshotDto?,
         speed: String,
         telemetryFresh: Boolean,
+        headroomFresh: Boolean,
         traceProjection: MobileHeadroomTraceProjectionDto,
         sessionPeaks: MobileRideSessionPeaksDto,
         headroom: MobileRiderHeadroomValueDto?,
@@ -1231,7 +1255,7 @@ class RideDashboardView(
             palette = palette,
             traceProjection = traceProjection,
             headroomValue = headroom,
-            telemetryFresh = telemetryFresh,
+            telemetryFresh = headroomFresh,
             showEnvelopeRibbon = displayPreferences.showEnvelopeRibbon,
             alarmHeadroomPermille = displayPreferences.alarmHeadroomPermille,
             warningActive = bannerWarning != null,
@@ -1239,7 +1263,7 @@ class RideDashboardView(
 
         val percent = (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
         (accessibleHeadroomBar as? AccessibleHeadroomBar)?.update(palette, percent)
-        readingValues["headroom"]?.text = if (telemetryFresh) headroomText else context.getString(R.string.unavailable)
+        readingValues["headroom"]?.text = if (headroomFresh) headroomText else context.getString(R.string.unavailable)
 
         val accessibleText = resources.configuration.fontScale >= 1.5f
         if (accessibleText) {

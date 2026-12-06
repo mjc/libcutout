@@ -52,7 +52,10 @@ struct VescRideScreenView: View {
         maxTemperatureMillicelsius: nil
     )
     var rideDistanceMillimetres: UInt64? = nil
+    var isLoadingDisplayPreferences: Bool = false
+    var displayPreferencesLoadError: String? = nil
     var displayPreferencesError: String? = nil
+    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
     @State private var showsStandardReadings = false
     @State private var showsRefloatReadings = false
@@ -150,7 +153,10 @@ struct VescRideScreenView: View {
                 RideDisplaySettingsSheet(
                     vehicleKind: liveSnapshot?.vehicleKind ?? .onewheel,
                     preferences: effectivePreferences,
+                    isLoading: isLoadingDisplayPreferences,
+                    loadError: displayPreferencesLoadError,
                     saveError: displayPreferencesError,
+                    onRetryLoad: onRetryLoadDisplayPreferences,
                     onUpdate: onSaveDisplayPreferences
                 )
             }
