@@ -1796,6 +1796,14 @@ final class RideHistoryModelTests: XCTestCase {
         }
 
         XCTAssertEqual(model.selectedRideID, olderRideID)
+        XCTAssertTrue(model.knownRides.contains(where: { $0.rideID == olderRideID }))
+        XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
+
+        model.reloadPreservingSelection()
+        await Self.waitUntil("reloadPreservingSelection retains 40-day ride") {
+            !model.isLoading && !model.routeLoading && model.selectedRideID == olderRideID
+        }
+        XCTAssertEqual(model.selectedRideID, olderRideID)
         XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
     }
 

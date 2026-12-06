@@ -355,6 +355,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         if (fit) {
             pendingFit = false
         } else if (restoredCamera != null) {
+            pendingFit = false
             pendingFollow = false
             activeMap.cameraPosition = restoredCamera
         } else if (pendingFollow) {
@@ -415,6 +416,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     override fun clearRoute() {
         latestProjection = null
         latestSpeedSegments = emptyList()
+        pendingFit = false
         clearDetailCursorMarker()
         val style = map?.style ?: return
         style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)

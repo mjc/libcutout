@@ -323,7 +323,7 @@ struct RideMapHistoryContentView: View {
         .onChange(of: includeShortRides) { _, _ in
             selectedWeekBucket = nil
         }
-        .task(id: rides.map(\.rideID)) {
+        .task(id: rides.map(\.rideID) + weeklyWindowRides.map(\.rideID)) {
             onLoadThumbnails()
         }
     }
