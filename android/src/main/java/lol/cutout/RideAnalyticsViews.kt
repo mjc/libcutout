@@ -5,17 +5,22 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -152,6 +157,8 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
 
     internal fun barBounds(index: Int): RectF? = canvasView.barBounds(index)
 
+    internal fun accessibilityNodeProviderForTest(): AccessibilityNodeProvider = canvasView.accessibilityNodeProvider
+
     private fun syncHeaderAndCanvas() {
         val selected = selectedBucket()
         if (selected != null) {
@@ -194,6 +201,123 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
         private var downX = 0f
         private var downY = 0f
         private var downIndex: Int? = null
+        private var focusedVirtualViewId: Int = AccessibilityNodeProvider.HOST_VIEW_ID
+
+        private val virtualNodeProvider = object : AccessibilityNodeProvider() {
+            override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+                if (virtualViewId == HOST_VIEW_ID) {
+                    val info = AccessibilityNodeInfo.obtain(this@WeeklyBarsCanvasView)
+                    onInitializeAccessibilityNodeInfo(info)
+                    info.className = WeeklyBarsCanvasView::class.java.name
+                    info.contentDescription = context.getString(R.string.ride_history_weekly_accessibility)
+                    for (index in items.indices) {
+                        info.addChild(this@WeeklyBarsCanvasView, index)
+                    }
+                    return info
+                }
+                val bucket = items.getOrNull(virtualViewId) ?: return null
+                val boundsF = barBounds(virtualViewId) ?: return null
+                val parentRect = Rect(
+                    boundsF.left.roundToInt(),
+                    boundsF.top.roundToInt(),
+                    boundsF.right.roundToInt(),
+                    boundsF.bottom.roundToInt(),
+                )
+                val location = IntArray(2)
+                getLocationOnScreen(location)
+                val screenRect = Rect(
+                    parentRect.left + location[0],
+                    parentRect.top + location[1],
+                    parentRect.right + location[0],
+                    parentRect.bottom + location[1],
+                )
+                val dist = RideMetricFormatting.distance(context, bucket.totalDistanceMm.toDouble() / 1_000.0)
+                val selected = activeWeekIndex == bucket.weekIndex
+                return AccessibilityNodeInfo.obtain().apply {
+                    setSource(this@WeeklyBarsCanvasView, virtualViewId)
+                    setParent(this@WeeklyBarsCanvasView)
+                    packageName = context.packageName
+                    className = Button::class.java.name
+                    contentDescription = context.getString(
+                        R.string.ride_history_weekly_bar_accessibility,
+                        virtualViewId + 1,
+                        bucket.rideCount.toInt(),
+                        dist,
+                    )
+                    isClickable = true
+                    isEnabled = true
+                    isSelected = selected
+                    isFocusable = true
+                    isAccessibilityFocused = focusedVirtualViewId == virtualViewId
+                    isVisibleToUser = parentRect.width() > 0 && parentRect.height() > 0
+                    @Suppress("DEPRECATION")
+                    setBoundsInParent(parentRect)
+                    setBoundsInScreen(screenRect)
+                    addAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    if (focusedVirtualViewId == virtualViewId) {
+                        addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
+                    } else {
+                        addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                    }
+                }
+            }
+
+            override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+                if (virtualViewId == HOST_VIEW_ID) {
+                    return performAccessibilityAction(action, arguments)
+                }
+                if (virtualViewId !in items.indices) return false
+                return when (action) {
+                    AccessibilityNodeInfo.ACTION_CLICK -> {
+                        tapBar(virtualViewId)
+                        sendVirtualEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED)
+                        true
+                    }
+                    AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
+                        focusedVirtualViewId = virtualViewId
+                        invalidate()
+                        sendVirtualEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
+                        true
+                    }
+                    AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> {
+                        if (focusedVirtualViewId == virtualViewId) {
+                            focusedVirtualViewId = HOST_VIEW_ID
+                            invalidate()
+                        }
+                        sendVirtualEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+
+        private fun sendVirtualEvent(virtualViewId: Int, eventType: Int) {
+            val manager = context.getSystemService(AccessibilityManager::class.java)
+            if (manager == null || !manager.isEnabled) return
+            val parent = parent ?: return
+            val event = AccessibilityEvent.obtain(eventType).apply {
+                packageName = context.packageName
+                className = Button::class.java.name
+                setSource(this@WeeklyBarsCanvasView, virtualViewId)
+                items.getOrNull(virtualViewId)?.let { bucket ->
+                    val dist = RideMetricFormatting.distance(context, bucket.totalDistanceMm.toDouble() / 1_000.0)
+                    contentDescription = context.getString(
+                        R.string.ride_history_weekly_bar_accessibility,
+                        virtualViewId + 1,
+                        bucket.rideCount.toInt(),
+                        dist,
+                    )
+                }
+            }
+            parent.requestSendAccessibilityEvent(this, event)
+        }
+
+        override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = virtualNodeProvider
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

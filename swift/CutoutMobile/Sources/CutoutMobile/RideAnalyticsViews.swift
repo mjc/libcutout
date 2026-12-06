@@ -373,6 +373,25 @@ public enum RideDetailTimelineBuilder {
     }
 
     public static func thumbnailInputPoints(
+        from points: [MobileRideDetailPointDto]
+    ) -> [MobileRouteThumbnailInputPointDto] {
+        var syntheticSegmentId: UInt32 = 0
+        var lastOriginalSegmentId: UInt32?
+        return points.map { point in
+            if let last = lastOriginalSegmentId, !point.connectedToPrevious || point.segmentId != last {
+                syntheticSegmentId &+= 1
+            }
+            lastOriginalSegmentId = point.segmentId
+            return MobileRouteThumbnailInputPointDto(
+                latitudeE7: point.latitudeE7,
+                longitudeE7: point.longitudeE7,
+                speedMmPerS: point.speedMmPerS,
+                segmentId: syntheticSegmentId
+            )
+        }
+    }
+
+    public static func thumbnailInputPoints(
         from points: [MobileRideMapRouteDisplayPoint]
     ) -> [MobileRouteThumbnailInputPointDto] {
         points.map {
@@ -1700,64 +1719,54 @@ public struct RideDetailColoredSegment: Identifiable, Equatable, Sendable {
 /// Classifies timeline speeds via Rust's `mobileClassifyRouteIntensityTiers` and splits into
 /// gap-preserving connected segments for MapKit rendering.
 public enum RideDetailRouteTraceBuilder {
-    public static func segments(from points: [MobileRideDetailPointDto]) -> [RideDetailColoredSegment] {
-        guard !points.isEmpty else { return [] }
+    public static func segments(
+        from points: [MobileRideDetailPointDto],
+        backgroundGapSegmentIDs: Set<UInt32> = []
+    ) -> [RideDetailColoredSegment] {
+        guard points.count >= 2 else { return [] }
         let tiers = mobileClassifyRouteIntensityTiers(speedsMmPerS: points.map(\.speedMmPerS))
         guard tiers.count == points.count else { return [] }
 
         var result = [RideDetailColoredSegment]()
-        var currentTier = tiers[0]
-        var currentCoordinates = [coordinate(for: points[0])]
+        var activeTier: MobileRideSpeedIntensityTierDto?
+        var activeCoordinates = [CLLocationCoordinate2D]()
         var segmentIndex = 0
 
-        for index in 1..<points.count {
-            let point = points[index]
-            let tier = tiers[index]
-            let coord = coordinate(for: point)
+        func flush() {
+            if let tier = activeTier, activeCoordinates.count >= 2 {
+                result.append(
+                    RideDetailColoredSegment(
+                        id: "seg-\(segmentIndex)-\(tier)",
+                        tier: tier,
+                        coordinates: activeCoordinates
+                    )
+                )
+                segmentIndex += 1
+            }
+            activeTier = nil
+            activeCoordinates.removeAll(keepingCapacity: true)
+        }
 
-            if !point.connectedToPrevious {
-                if currentCoordinates.count >= 2 {
-                    result.append(
-                        RideDetailColoredSegment(
-                            id: "seg-\(segmentIndex)-\(currentTier)",
-                            tier: currentTier,
-                            coordinates: currentCoordinates
-                        )
-                    )
-                    segmentIndex += 1
-                }
-                currentTier = tier
-                currentCoordinates = [coord]
-            } else if tier == currentTier {
-                currentCoordinates.append(coord)
+        for index in 1..<points.count {
+            let prev = points[index - 1]
+            let curr = points[index]
+            if !curr.connectedToPrevious || backgroundGapSegmentIDs.contains(curr.segmentId) {
+                flush()
+                continue
+            }
+            let tier = tiers[index]
+            let prevCoord = coordinate(for: prev)
+            let currCoord = coordinate(for: curr)
+            if activeTier != tier || activeCoordinates.isEmpty {
+                flush()
+                activeTier = tier
+                activeCoordinates = [prevCoord, currCoord]
             } else {
-                // Include transition vertex in both slices so connected intensity changes stay seamless.
-                currentCoordinates.append(coord)
-                if currentCoordinates.count >= 2 {
-                    result.append(
-                        RideDetailColoredSegment(
-                            id: "seg-\(segmentIndex)-\(currentTier)",
-                            tier: currentTier,
-                            coordinates: currentCoordinates
-                        )
-                    )
-                    segmentIndex += 1
-                }
-                currentTier = tier
-                currentCoordinates = [coord]
+                activeCoordinates.append(currCoord)
             }
         }
 
-        if currentCoordinates.count >= 2 {
-            result.append(
-                RideDetailColoredSegment(
-                    id: "seg-\(segmentIndex)-\(currentTier)",
-                    tier: currentTier,
-                    coordinates: currentCoordinates
-                )
-            )
-        }
-
+        flush()
         return result
     }
 

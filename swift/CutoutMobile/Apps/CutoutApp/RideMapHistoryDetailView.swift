@@ -77,7 +77,17 @@ struct RideMapHistoryDetailView: View {
 
     private var coloredRouteSegments: [RideDetailColoredSegment] {
         guard let detailTimeline, !detailTimeline.points.isEmpty else { return [] }
-        return RideDetailRouteTraceBuilder.segments(from: detailTimeline.points)
+        let gapSegmentIDs = Set(
+            segments.compactMap { segment in
+                segment.startReason.isBackgroundGap
+                    ? UInt32(clamping: segment.segmentId)
+                    : nil
+            }
+        )
+        return RideDetailRouteTraceBuilder.segments(
+            from: detailTimeline.points,
+            backgroundGapSegmentIDs: gapSegmentIDs
+        )
     }
 
     private var timelineOriginWallClockMs: UInt64 {

@@ -12,7 +12,11 @@ public enum DemoVehicleProfileCatalog {
     ]
 
     public static func displayName(for profile: MobileDemoVehicleProfileDto) -> String {
-        mobileSampleDemoTelemetry(profile: profile, elapsedMs: 0).displayName
+        switch profile {
+        case .electricUnicycle: pevLocalizedText("demo.profile.euc.title")
+        case .vescBalanceBoard: pevLocalizedText("demo.profile.vesc.title")
+        case .electricSkateboard: pevLocalizedText("demo.profile.eskate.title")
+        }
     }
 
     public static func subtitle(for profile: MobileDemoVehicleProfileDto) -> String {
@@ -117,7 +121,10 @@ public final class DemoSessionModel: Identifiable {
 
     public var warningTitle: String? {
         guard !isTelemetryLost, latestFrame.warningActive else { return nil }
-        return latestFrame.warningMessage ?? pevLocalizedText("ride.cockpit.trend.near_limit")
+        if latestFrame.warningMessage == "Reduce acceleration" || latestFrame.warningMessage == nil {
+            return pevLocalizedText("euc.warning.reduce_acceleration")
+        }
+        return latestFrame.warningMessage
     }
 
     public var headroomAccessibilityLabel: String {

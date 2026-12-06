@@ -5102,4 +5102,33 @@ extension CutoutAppModelTests {
         await model3.waitForRideDisplayPreferences()
         XCTAssertEqual(model3.rideDisplayPreferences, updatedForDevice)
     }
+
+    @MainActor
+    func testDemoSessionPreemptsOnRealPairingAndLivePhase() {
+        let fixture = CutoutUITestSessionFixture.vesc
+        let driver = SessionDriverSpy(rows: [fixture.candidate.pickerRow])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+
+        model.startDemoSession(profile: .electricUnicycle)
+        XCTAssertNotNil(model.activeDemoSession)
+
+        XCTAssertTrue(model.pair(platformIdentifier: fixture.candidate.platformIdentifier))
+        XCTAssertNil(model.activeDemoSession)
+
+        model.startDemoSession(profile: .vescBalanceBoard)
+        XCTAssertNotNil(model.activeDemoSession)
+        driver.emitPhase(.discoveringServices)
+        XCTAssertNil(model.activeDemoSession)
+
+        XCTAssertTrue(
+            RideMapHistoryContentView.hasActiveFilters(
+                searchText: "",
+                dateFilter: .last30Days,
+                vehicleFilter: nil,
+                includeShortRides: false,
+                hasSelectedWeek: true
+            )
+        )
+    }
 }

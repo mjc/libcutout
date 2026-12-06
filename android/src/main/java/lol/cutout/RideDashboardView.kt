@@ -184,7 +184,12 @@ class RideDashboardView(
             customPreferencesLoaded = false
             lastDefaultVehicleKind = vehicleKind
             setBackgroundColor(activePalette().canvas)
-            latestPresentation?.let { render(it, latestChargeEstimate) }
+            val activeDemo = demoState
+            if (activeDemo != null) {
+                renderDemo(activeDemo)
+            } else {
+                latestPresentation?.let { render(it, latestChargeEstimate) }
+            }
         }
         app.rides.withDatabase({ it.rideDisplayPreferences(deviceIdentity, vehicleKind) }) { result ->
             if (loadingPreferencesKey != key || loadingPreferencesGeneration != generation) return@withDatabase
@@ -210,8 +215,10 @@ class RideDashboardView(
         chargeEstimate: MobileChargeEstimateStateDto?,
         activeDemo: DemoDashboardState?,
     ) {
-        latestPresentation = value
-        latestChargeEstimate = chargeEstimate
+        if (activeDemo == null) {
+            latestPresentation = value
+            latestChargeEstimate = chargeEstimate
+        }
         val identity = value.session?.identity
         val connection = value.session?.connection
         val token = connection?.token
@@ -399,8 +406,8 @@ class RideDashboardView(
             ui.label("euc.warning.reduce_acceleration")
         } else null
         val demoWarning = if (activeDemo != null && !isStaleTelemetry && activeDemo.frame.warningActive) {
-            activeDemo.frame.warningMessage?.takeIf(String::isNotBlank)
-                ?: ui.label("euc.warning.reduce_acceleration")
+            val raw = activeDemo.frame.warningMessage?.takeIf(String::isNotBlank)
+            if (raw == null || raw == "Reduce acceleration") ui.label("euc.warning.reduce_acceleration") else raw
         } else null
         val staleWarning = if (isStaleTelemetry) context.getString(R.string.ride_cockpit_telemetry_lost) else null
         val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning ?: demoWarning
@@ -512,6 +519,7 @@ class RideDashboardView(
     /** Present the connected vehicle's Rust recording. Another open ride stays off these instruments. */
     fun renderRecording(value: MobileRideMapCoreSnapshotDto?) {
         recordingSnapshot = value
+        if (demoState != null) return
         updateRecordingReadings()
         if (displayKind == DisplayKind.STANDARD_VESC) {
             details = details.map { (label, reading) ->
@@ -562,6 +570,7 @@ class RideDashboardView(
     /** Apply the independent Rust-normalized phone GPS speed readback. */
     fun renderPhoneSpeed(value: MobilePhoneLocationReadbackDto) {
         phoneSpeedReadback = value
+        if (demoState != null) return
         updatePhoneSpeed()
         val current = latestPresentation ?: return
         val readiness = current.session?.connection?.readiness
@@ -592,6 +601,7 @@ class RideDashboardView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (demoState != null) return
         val current = latestPresentation ?: return
         if (active && lastObservedAtMs != null) {
             val nowMs = SystemClock.elapsedRealtime().toULong()

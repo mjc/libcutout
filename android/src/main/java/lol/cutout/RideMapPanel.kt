@@ -181,6 +181,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private var actualLocation: LatLng? = null
     private var detailCursorPoint: LatLng? = null
     private var styleLoaded = false
+    private var styleGeneration = 0L
     private var hostStarted = false
     private var hostResumed = false
     private var active = false
@@ -218,15 +219,9 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
             map = readyMap
             readyMap.uiSettings.isAttributionEnabled = true
             readyMap.uiSettings.isCompassEnabled = true
+            val generation = ++styleGeneration
             readyMap.setStyle(styleBuilderFor(layerMode)) {
-                styleLoaded = true
-                failure.visibility = View.GONE
-                retry.visibility = View.GONE
-                installRouteLayer()
-                renderActiveProjection(pendingFit)
-                if (pendingFollow) followLatestPoint() else if (latestProjection == null) focusActualLocationIfAvailable()
-                pendingCameraPosition?.let { readyMap.cameraPosition = it }
-                pendingCameraPosition = null
+                applyLoadedStyle(readyMap, generation, fallbackCamera = null, isInitialLoad = true)
             }
             mapView.addOnDidFailLoadingMapListener { _ ->
                 failure.visibility = View.VISIBLE
@@ -327,14 +322,40 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         layerMode = mode
         val activeMap = map ?: return
         val cameraBeforeSwitch = activeMap.cameraPosition
+        val generation = ++styleGeneration
         styleLoaded = false
         failure.visibility = View.GONE
         retry.visibility = View.GONE
         activeMap.setStyle(styleBuilderFor(mode)) {
-            styleLoaded = true
-            installRouteLayer()
-            renderActiveProjection(fitCamera = false)
-            if (pendingFollow) followLatestPoint() else activeMap.cameraPosition = cameraBeforeSwitch
+            applyLoadedStyle(activeMap, generation, fallbackCamera = cameraBeforeSwitch, isInitialLoad = false)
+        }
+    }
+
+    private fun applyLoadedStyle(
+        activeMap: MapLibreMap,
+        generation: Long,
+        fallbackCamera: CameraPosition?,
+        isInitialLoad: Boolean,
+    ) {
+        if (destroyed || generation != styleGeneration) return
+        styleLoaded = true
+        failure.visibility = View.GONE
+        retry.visibility = View.GONE
+        installRouteLayer()
+        val fit = pendingFit
+        renderActiveProjection(fitCamera = fit)
+        if (fit) {
+            pendingFit = false
+        } else if (pendingFollow) {
+            followLatestPoint()
+        } else if (isInitialLoad) {
+            if (latestProjection == null) focusActualLocationIfAvailable()
+        } else {
+            fallbackCamera?.let { activeMap.cameraPosition = it }
+        }
+        if (isInitialLoad) {
+            pendingCameraPosition?.let { activeMap.cameraPosition = it }
+            pendingCameraPosition = null
         }
     }
 
@@ -585,14 +606,12 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private fun retryStyle() {
         val activeMap = map ?: return
         val cameraBeforeRetry = activeMap.cameraPosition
+        val generation = ++styleGeneration
         styleLoaded = false
         failure.visibility = View.GONE
         retry.visibility = View.GONE
         activeMap.setStyle(styleBuilderFor(layerMode)) {
-            styleLoaded = true
-            installRouteLayer()
-            renderActiveProjection(fitCamera = false)
-            if (pendingFollow) followLatestPoint() else activeMap.cameraPosition = cameraBeforeRetry
+            applyLoadedStyle(activeMap, generation, fallbackCamera = cameraBeforeRetry, isInitialLoad = false)
         }
     }
 

@@ -1100,18 +1100,25 @@ fn compute_elevation_totals(ordered: &[RideDetailAggregateSample]) -> (Option<u6
 
         if let Some(altitude_mm) = sample.altitude_mm {
             altitude_count += 1;
-            if let Some((prev_alt_ms, prev_alt_seg, prev_alt_mm)) = prev_altitude
+            let next_anchor = if let Some((last_alt_ms, prev_alt_seg, anchor_alt_mm)) =
+                prev_altitude
                 && sample.segment_id == prev_alt_seg
-                && sample.elapsed_ms.saturating_sub(prev_alt_ms) <= RIDE_DETAIL_GAP_THRESHOLD_MS
+                && sample.elapsed_ms.saturating_sub(last_alt_ms) <= RIDE_DETAIL_GAP_THRESHOLD_MS
             {
-                let delta = i128::from(altitude_mm) - i128::from(prev_alt_mm);
+                let delta = i128::from(altitude_mm) - i128::from(anchor_alt_mm);
                 if delta >= ELEVATION_STEP_DEADBAND_MM {
                     gain_mm = gain_mm.saturating_add(u64::try_from(delta).unwrap_or(u64::MAX));
+                    altitude_mm
                 } else if delta <= -ELEVATION_STEP_DEADBAND_MM {
                     loss_mm = loss_mm.saturating_add(u64::try_from(-delta).unwrap_or(u64::MAX));
+                    altitude_mm
+                } else {
+                    anchor_alt_mm
                 }
-            }
-            prev_altitude = Some((sample.elapsed_ms, sample.segment_id, altitude_mm));
+            } else {
+                altitude_mm
+            };
+            prev_altitude = Some((sample.elapsed_ms, sample.segment_id, next_anchor));
         }
 
         prev_sample = Some(sample);
@@ -1931,5 +1938,40 @@ mod tests {
         let one_alt = compute_ride_detail_aggregates(&samples[..1]);
         assert_eq!(one_alt.elevation_gain_mm, None);
         assert_eq!(one_alt.elevation_loss_mm, None);
+    }
+
+    #[test]
+    fn detail_aggregates_accumulate_gradual_sub_deadband_climbs_and_descents() {
+        // Nine 1 Hz steps of +600 mm (< 1,500 mm deadband per step), followed by six steps of -600 mm.
+        let mut samples = Vec::new();
+        for idx in 0_u64..=9 {
+            samples.push(RideDetailAggregateSample {
+                elapsed_ms: idx * 1_000,
+                speed_mm_per_s: Some(8_000),
+                pwm_permille: None,
+                altitude_mm: Some(i64::try_from(idx * 600).unwrap_or(0)),
+                temperature_mc: None,
+                battery_percent: None,
+                pitch_millidegrees: None,
+                accel_milli_g: None,
+                segment_id: 0,
+            });
+        }
+        for step in 1_u64..=6 {
+            samples.push(RideDetailAggregateSample {
+                elapsed_ms: (9 + step) * 1_000,
+                speed_mm_per_s: Some(8_000),
+                pwm_permille: None,
+                altitude_mm: Some(5_400 - i64::try_from(step * 600).unwrap_or(0)),
+                temperature_mc: None,
+                battery_percent: None,
+                pitch_millidegrees: None,
+                accel_milli_g: None,
+                segment_id: 0,
+            });
+        }
+        let agg = compute_ride_detail_aggregates(&samples);
+        assert_eq!(agg.elevation_gain_mm, Some(5_400));
+        assert_eq!(agg.elevation_loss_mm, Some(3_600));
     }
 }

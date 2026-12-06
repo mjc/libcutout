@@ -11,6 +11,8 @@ struct RideMapHistoryContentView: View {
     let isRecording: Bool
     let isPaused: Bool
     let rides: [MobileRideMapHistorySummaryDto]
+    var weeklyWindowRides: [MobileRideMapHistorySummaryDto] = []
+    var weeklyNowWallClockMs: UInt64? = nil
     var periodRollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [:]
     @Binding var searchText: String
     let canLoadMore: Bool
@@ -107,7 +109,8 @@ struct RideMapHistoryContentView: View {
             searchText: searchText,
             dateFilter: dateFilter,
             vehicleFilter: vehicleFilter,
-            includeShortRides: includeShortRides
+            includeShortRides: includeShortRides,
+            hasSelectedWeek: selectedWeekBucket != nil
         )
     }
 
@@ -166,12 +169,14 @@ struct RideMapHistoryContentView: View {
         searchText: String,
         dateFilter: RideHistoryModel.DateFilter,
         vehicleFilter: String?,
-        includeShortRides: Bool
+        includeShortRides: Bool,
+        hasSelectedWeek: Bool = false
     ) -> Bool {
         !normalizedSearchText(searchText).isEmpty
             || dateFilter != .last30Days
             || vehicleFilter != nil
             || includeShortRides
+            || hasSelectedWeek
     }
 
     @MainActor
@@ -217,7 +222,8 @@ struct RideMapHistoryContentView: View {
                             } else {
                                 RideHistoryWeeklyChartView(
                                     items: rollupItems,
-                                    selectedWeek: $selectedWeekBucket
+                                    selectedWeek: $selectedWeekBucket,
+                                    nowWallClockMs: effectiveNowWallClockMs
                                 )
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 10)
@@ -250,7 +256,7 @@ struct RideMapHistoryContentView: View {
                                 )
                                 RideMapHistoryListSection(
                                     rides: visibleRides,
-                                    canLoadMore: canLoadMore,
+                                    canLoadMore: selectedWeekBucket == nil && canLoadMore,
                                     selectedRideID: selectedRideID,
                                     thumbnailsByRideID: thumbnailsByRideID,
                                     emptyMessage: selectedWeekBucket != nil
@@ -287,6 +293,7 @@ struct RideMapHistoryContentView: View {
             }
         }
         .onChange(of: dateFilter, initial: true) { _, updatedFilter in
+            selectedWeekBucket = nil
             switch updatedFilter {
             case .last30Days:
                 if rollupPeriod == .allTime {
@@ -298,13 +305,33 @@ struct RideMapHistoryContentView: View {
                 }
             }
         }
+        .onChange(of: searchText) { _, _ in
+            selectedWeekBucket = nil
+        }
+        .onChange(of: vehicleFilter) { _, _ in
+            selectedWeekBucket = nil
+        }
+        .onChange(of: includeShortRides) { _, _ in
+            selectedWeekBucket = nil
+        }
         .task(id: rides.map(\.rideID)) {
             onLoadThumbnails()
         }
     }
 
+    private var effectiveWeeklyRides: [MobileRideMapHistorySummaryDto] {
+        weeklyWindowRides.isEmpty ? rides : weeklyWindowRides
+    }
+
+    private var effectiveNowWallClockMs: UInt64 {
+        if let weeklyNowWallClockMs, weeklyNowWallClockMs > 0 {
+            return weeklyNowWallClockMs
+        }
+        return UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+    }
+
     private var rollupItems: [MobileRideHistoryRollupInputDto] {
-        rides.map { ride in
+        effectiveWeeklyRides.map { ride in
             let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
             let aggregates = detailAggregatesByRideID[ride.rideID]
             return MobileRideHistoryRollupInputDto(
@@ -317,17 +344,22 @@ struct RideMapHistoryContentView: View {
     }
 
     private var visibleRides: [MobileRideMapHistorySummaryDto] {
-        RideHistoryWeeklyChartView.filterRides(
-            rides,
+        guard let selectedWeekBucket else { return rides }
+        return RideHistoryWeeklyChartView.filterRides(
+            effectiveWeeklyRides,
             bucket: selectedWeekBucket,
             startedAtMs: \.createdAtMilliseconds
         )
     }
 
     private var prCandidates: [MobileRideHistoryRecordCandidateDto] {
-        visibleRides.map { ride in
+        let sourceRides = visibleRides
+        let allHaveAggregates =
+            !sourceRides.isEmpty
+            && sourceRides.allSatisfy { detailAggregatesByRideID[$0.rideID] != nil }
+        return sourceRides.map { ride in
             let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
-            let aggregates = detailAggregatesByRideID[ride.rideID]
+            let aggregates = allHaveAggregates ? detailAggregatesByRideID[ride.rideID] : nil
             return MobileRideHistoryRecordCandidateDto(
                 rideId: ride.rideID,
                 vehicleKind: nil,
