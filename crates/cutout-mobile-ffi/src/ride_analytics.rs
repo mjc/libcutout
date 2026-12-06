@@ -215,7 +215,8 @@ impl From<MobileRideDetailPointDto> for RideDetailTimelinePoint {
 pub struct MobileRideDetailTimelineDto {
     /// Ordered timeline points with explicit gap breaks.
     pub points: Vec<MobileRideDetailPointDto>,
-    /// Total elapsed span covered by the last point, or `0` when empty.
+    /// Total elapsed span from ride origin to the final sample, or `0` when empty.
+    /// Bounded timelines preserve the full ride span even when interior points are thinned.
     pub total_duration_ms: u64,
     /// Number of interior continuity breaks caused by pauses, segment changes, or dropouts.
     pub gap_count: u32,
@@ -343,6 +344,9 @@ impl RideDatabaseHandle {
     /// Computes an exact ride history rollup across all matching stored rides in SQLite,
     /// independent of UI list pagination or page caps.
     ///
+    /// `period` overrides `filter.created_after_milliseconds` (setting a 7-day or 30-day cutoff
+    /// relative to `now_wall_clock_ms`, or clearing it for `AllTime`).
+    ///
     /// # Errors
     ///
     /// Returns a typed database error when the query or SQLite read fails.
@@ -431,10 +435,16 @@ impl RideDatabaseHandle {
         let mut raw_points = Vec::new();
 
         loop {
-            let page = self
-                .inner
-                .route_points(parsed_id, cursor, limit)
-                .map_err(map_ride_database_error)?;
+            let page = match self.inner.route_points(parsed_id, cursor, limit) {
+                Ok(page) => page,
+                Err(persistence::StorageError::NotFound) => {
+                    return Ok(MobileProjectedRideDetailTimelineDto {
+                        timeline: build_bounded_ride_detail_timeline(&[], max_points).into(),
+                        origin_wall_clock_ms: 0,
+                    });
+                }
+                Err(error) => return Err(map_ride_database_error(error)),
+            };
             raw_points.extend_from_slice(page.points());
             cursor = page.next_cursor();
             if cursor.is_none() {
@@ -497,13 +507,14 @@ impl RideDatabaseHandle {
 
         let mut samples = Vec::with_capacity(raw_points.len());
         let mut previous: Option<(u64, f64, f64, u32)> = None;
+        let mut last_elapsed_ms: Option<u64> = None;
 
         for point in &raw_points {
             let loc = point.sample();
             let lat = loc.coordinate().latitude_degrees();
             let lon = loc.coordinate().longitude_degrees();
             let segment_id = u32::try_from(point.segment_id()).unwrap_or(u32::MAX);
-            let elapsed_ms = if let Some(origin_mono) = mono_origin {
+            let raw_elapsed_ms = if let Some(origin_mono) = mono_origin {
                 loc.monotonic_milliseconds()
                     .as_u64()
                     .saturating_sub(origin_mono)
@@ -512,6 +523,11 @@ impl RideDatabaseHandle {
                     .as_u64()
                     .saturating_sub(wall_origin)
             };
+            // Keep elapsed timestamps monotonic when wall-clock fallback experiences a backward
+            // NTP step so route ordering is preserved and non-advancing steps emit no speed.
+            let elapsed_ms =
+                last_elapsed_ms.map_or(raw_elapsed_ms, |prev| raw_elapsed_ms.max(prev));
+            last_elapsed_ms = Some(elapsed_ms);
 
             let speed_mm_per_s =
                 previous.and_then(|(prev_elapsed, prev_lat, prev_lon, prev_seg)| {

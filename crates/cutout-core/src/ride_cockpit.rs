@@ -377,6 +377,7 @@ struct StoredHeadroomSample {
 pub struct HeadroomTraceBuffer {
     samples: VecDeque<StoredHeadroomSample>,
     latest_at_ms: Option<u64>,
+    latest_cleared_at_ms: Option<u64>,
     latest_headroom_permille: Option<u16>,
 }
 
@@ -387,6 +388,7 @@ impl HeadroomTraceBuffer {
         Self {
             samples: VecDeque::new(),
             latest_at_ms: None,
+            latest_cleared_at_ms: None,
             latest_headroom_permille: None,
         }
     }
@@ -395,22 +397,29 @@ impl HeadroomTraceBuffer {
     pub fn clear(&mut self) {
         self.samples.clear();
         self.latest_at_ms = None;
+        self.latest_cleared_at_ms = None;
         self.latest_headroom_permille = None;
     }
 
     /// Records one monotonic remaining-headroom sample in permille (`0..=1_000`).
     ///
-    /// Out-of-order timestamps older than the latest retained sample are ignored so stale
-    /// callbacks cannot corrupt the trace. Samples within [`HEADROOM_TRACE_COALESCE_MS`] of the
-    /// active bucket's start preserve the lowest plotted headroom inside that fixed slice while
-    /// keeping the live latest observation separate so recovery surfaces immediately.
+    /// Out-of-order timestamps older than the latest retained sample or at/before an explicit
+    /// invalidation watermark are ignored so stale callbacks cannot corrupt the trace or resurrect
+    /// cleared live headroom. Samples within [`HEADROOM_TRACE_COALESCE_MS`] of the active bucket's
+    /// start preserve the lowest plotted headroom inside that fixed slice while keeping the live
+    /// latest observation separate so recovery surfaces immediately.
     pub fn record(&mut self, at: MonotonicTimestamp, headroom_permille: u16) {
         let at_ms = at.as_milliseconds();
         let clamped = headroom_permille.min(1_000);
-        if self.latest_at_ms.is_some_and(|prev| at_ms < prev) {
+        if self.latest_at_ms.is_some_and(|prev| at_ms < prev)
+            || self
+                .latest_cleared_at_ms
+                .is_some_and(|cleared| at_ms <= cleared)
+        {
             return;
         }
         self.latest_at_ms = Some(at_ms);
+        self.latest_cleared_at_ms = None;
         self.latest_headroom_permille = Some(clamped);
 
         if let Some(last) = self.samples.back_mut()
@@ -445,11 +454,13 @@ impl HeadroomTraceBuffer {
             .or(snapshot.at_ms)
             .unwrap_or(fallback_at);
         let RiderMetricValue::Available(headroom) = pwm_headroom_permille(snapshot.pwm) else {
-            if self
-                .latest_at_ms
-                .is_none_or(|prev| at.as_milliseconds() >= prev)
-            {
+            let at_ms = at.as_milliseconds();
+            if self.latest_at_ms.is_none_or(|prev| at_ms >= prev) {
                 self.latest_headroom_permille = None;
+                self.latest_cleared_at_ms = Some(
+                    self.latest_cleared_at_ms
+                        .map_or(at_ms, |prev| prev.max(at_ms)),
+                );
             }
             return;
         };
@@ -599,6 +610,7 @@ impl RideSessionPeaks {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RideSessionPeaksTracker {
     peaks: RideSessionPeaks,
+    latest_at_ms: Option<u64>,
 }
 
 impl RideSessionPeaksTracker {
@@ -615,12 +627,14 @@ impl RideSessionPeaksTracker {
                 max_power: None,
                 max_temperature: None,
             },
+            latest_at_ms: None,
         }
     }
 
     /// Clears all session peaks (e.g. on disconnect or new session).
     pub fn reset(&mut self) {
         self.peaks = RideSessionPeaks::default();
+        self.latest_at_ms = None;
     }
 
     /// Returns the accumulated session peaks.
@@ -631,6 +645,12 @@ impl RideSessionPeaksTracker {
 
     /// Updates session peaks from one truthful telemetry snapshot.
     pub fn observe(&mut self, snapshot: &TelemetrySnapshot) {
+        if let Some(at_ms) = snapshot.at_ms.map(MonotonicTimestamp::as_milliseconds) {
+            if self.latest_at_ms.is_some_and(|prev| at_ms < prev) {
+                return;
+            }
+            self.latest_at_ms = Some(at_ms);
+        }
         if let Some(speed) = snapshot.speed {
             let abs_mm_s = speed.value.as_millimetres_per_second().saturating_abs();
             let candidate = Speed::from_millimetres_per_second(abs_mm_s);
@@ -987,5 +1007,88 @@ mod tests {
             !projection.points[2].connected_to_previous,
             "gap exceeding 1500 ms from previous bucket end must break continuity"
         );
+    }
+
+    #[test]
+    fn headroom_trace_rejects_pre_invalidation_samples_after_clear() {
+        let mut trace = HeadroomTraceBuffer::new();
+        trace.observe_snapshot(
+            &TelemetrySnapshot {
+                at_ms: Some(MonotonicTimestamp::from_milliseconds(6_000)),
+                pwm_observed_at_ms: Some(MonotonicTimestamp::from_milliseconds(6_000)),
+                pwm: Some(measured(DutyCycle::from_permille(350))),
+                ..TelemetrySnapshot::default()
+            },
+            MonotonicTimestamp::from_milliseconds(6_000),
+        );
+        // Explicit PWM invalidation at t=6200 clears live headroom.
+        trace.observe_snapshot(
+            &TelemetrySnapshot {
+                at_ms: Some(MonotonicTimestamp::from_milliseconds(6_200)),
+                pwm_observed_at_ms: None,
+                pwm: None,
+                ..TelemetrySnapshot::default()
+            },
+            MonotonicTimestamp::from_milliseconds(6_200),
+        );
+        // Delayed/re-delivered pre-invalidation samples (t=6000..=6200) must not resurrect it.
+        for delayed_ms in [6_000, 6_100, 6_200] {
+            trace.observe_snapshot(
+                &TelemetrySnapshot {
+                    at_ms: Some(MonotonicTimestamp::from_milliseconds(delayed_ms)),
+                    pwm_observed_at_ms: Some(MonotonicTimestamp::from_milliseconds(delayed_ms)),
+                    pwm: Some(measured(DutyCycle::from_permille(300))),
+                    ..TelemetrySnapshot::default()
+                },
+                MonotonicTimestamp::from_milliseconds(delayed_ms),
+            );
+        }
+        let still_cleared = trace.project(
+            MonotonicTimestamp::from_milliseconds(6_300),
+            HEADROOM_TRACE_GAP_THRESHOLD_MS,
+            200,
+        );
+        assert_eq!(still_cleared.latest_headroom_permille, None);
+        assert!(!still_cleared.is_stale);
+
+        // Fresh post-invalidation sample (t=6250) recovers live headroom.
+        trace.observe_snapshot(
+            &TelemetrySnapshot {
+                at_ms: Some(MonotonicTimestamp::from_milliseconds(6_250)),
+                pwm_observed_at_ms: Some(MonotonicTimestamp::from_milliseconds(6_250)),
+                pwm: Some(measured(DutyCycle::from_permille(250))),
+                ..TelemetrySnapshot::default()
+            },
+            MonotonicTimestamp::from_milliseconds(6_250),
+        );
+        let recovered = trace.project(
+            MonotonicTimestamp::from_milliseconds(6_300),
+            HEADROOM_TRACE_GAP_THRESHOLD_MS,
+            200,
+        );
+        assert_eq!(recovered.latest_headroom_permille, Some(750));
+    }
+
+    #[test]
+    fn session_peaks_tracker_ignores_out_of_order_snapshots() {
+        let mut tracker = RideSessionPeaksTracker::new();
+        tracker.observe(&TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::from_milliseconds(5_000)),
+            battery_level_reported: Some(measured(BatteryLevel::from_percent(90))),
+            ..TelemetrySnapshot::default()
+        });
+        tracker.observe(&TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::from_milliseconds(10_000)),
+            battery_level_reported: Some(measured(BatteryLevel::from_percent(82))),
+            ..TelemetrySnapshot::default()
+        });
+        // Out-of-order older packet must not regress latest battery percent.
+        tracker.observe(&TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::from_milliseconds(7_000)),
+            battery_level_reported: Some(measured(BatteryLevel::from_percent(88))),
+            ..TelemetrySnapshot::default()
+        });
+        assert_eq!(tracker.snapshot().latest_battery_percent, Some(82));
+        assert_eq!(tracker.snapshot().battery_used_percent(), Some(8));
     }
 }

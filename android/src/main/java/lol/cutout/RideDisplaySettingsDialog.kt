@@ -351,15 +351,18 @@ object RideDisplaySettingsDialog {
                 app.rides.withDatabase({ db ->
                     db.saveRideDisplayPreferences(normalizedIdentity, toSave)
                 }) { result ->
-                    if (dismissed) return@withDatabase
                     saving = false
                     result.onSuccess { saved ->
                         onPreferencesSaved(saved)
-                        dialog.dismiss()
+                        if (!dismissed) {
+                            dialog.dismiss()
+                        }
                     }.onFailure {
-                        statusMessage.text = context.getString(R.string.ride_display_save_failed)
-                        statusMessage.visibility = View.VISIBLE
-                        refreshUi()
+                        if (!dismissed) {
+                            statusMessage.text = context.getString(R.string.ride_display_save_failed)
+                            statusMessage.visibility = View.VISIBLE
+                            refreshUi()
+                        }
                     }
                 }
             }

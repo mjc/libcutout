@@ -48,7 +48,7 @@ internal fun buildTimelineRenderGeometry(
     fun xFor(elapsedMs: ULong): Float =
         left + ((elapsedMs.toDouble() / spanMs).coerceIn(0.0, 1.0) * width).toFloat()
 
-    val speedValues = points.mapNotNull { it.speedMmPerS?.let { s -> abs(s).toFloat() } }
+    val speedValues = points.mapNotNull { it.speedMmPerS?.let { s -> abs(s.toLong()).toFloat() } }
     val maxSpeed = (speedValues.maxOrNull() ?: 1_000f).coerceAtLeast(1_000f)
 
     val gapRects = mutableListOf<RectF>()
@@ -85,7 +85,7 @@ internal fun buildTimelineRenderGeometry(
     }
 
     val speedSegments = collectSegments { p ->
-        p.speedMmPerS?.let { abs(it).toFloat() / maxSpeed }
+        p.speedMmPerS?.let { abs(it.toLong()).toFloat() / maxSpeed }
     }
     val headroomSegments = collectSegments { p ->
         p.headroomPermille?.let { it.toFloat() / 1_000f }
@@ -278,7 +278,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         }
 
         val speedText = cursor.speedMmPerS?.let {
-            "${RideMetricFormatting.speed(abs(it).toLong())} ${RideMetricFormatting.speedUnit(context)}"
+            "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
         speedValueView.text = speedText
         speedValueView.setTextColor(if (cursor.speedMmPerS != null) ui.foreground else ui.muted)
@@ -432,9 +432,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 val point = sampleIdx?.let { timeline.points.getOrNull(it) }
                 val speedMmPerS = point?.speedMmPerS
                 if (point != null && speedMmPerS != null) {
-                    val maxSpeed = timeline.points.mapNotNull { it.speedMmPerS?.let { s -> abs(s).toFloat() } }
+                    val maxSpeed = timeline.points.mapNotNull { it.speedMmPerS?.let { s -> abs(s.toLong()).toFloat() } }
                         .maxOrNull()?.coerceAtLeast(1_000f) ?: 1_000f
-                    val norm = (abs(speedMmPerS).toFloat() / maxSpeed).coerceIn(0f, 1f)
+                    val norm = (abs(speedMmPerS.toLong()).toFloat() / maxSpeed).coerceIn(0f, 1f)
                     val dotY = plotBottom - norm * (plotBottom - plotTop)
                     dotPaint.color = ui.brand
                     canvas.drawCircle(cursorX, dotY, ui.dp(4).toFloat(), dotPaint)

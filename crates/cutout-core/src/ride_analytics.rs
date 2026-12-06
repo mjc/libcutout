@@ -311,7 +311,13 @@ pub fn build_bounded_ride_detail_timeline(
             } else if slot + 1 == budget {
                 last_mandatory
             } else {
-                (slot * last_mandatory) / (budget - 1)
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "result is bounded by last_mandatory < mandatory.len() <= usize::MAX"
+                )]
+                {
+                    ((slot as u128 * last_mandatory as u128) / (budget - 1) as u128) as usize
+                }
             };
             let idx = mandatory[pick_pos];
             keep[idx] = true;
@@ -348,7 +354,12 @@ pub fn build_bounded_ride_detail_timeline(
                         continue;
                     }
                     for step in 1..=take {
-                        let offset = (step * (interior + 1)) / (take + 1);
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "offset is bounded by interior < total <= usize::MAX"
+                        )]
+                        let offset =
+                            ((step as u128 * (interior + 1) as u128) / (take + 1) as u128) as usize;
                         let idx = (start + offset).clamp(start + 1, end - 1);
                         if !keep[idx] {
                             keep[idx] = true;

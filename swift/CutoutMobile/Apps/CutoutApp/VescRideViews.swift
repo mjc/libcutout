@@ -120,7 +120,7 @@ struct VescRideScreenView: View {
     }
 
     var dashboardTiles: [PevDashboardTile] {
-        let stale = isTelemetryStale || effectiveRefloatProjection.isStale
+        let stale = isTelemetryStale
         guard liveSnapshot != nil else {
             return VescRideScreenPresentation(
                 snapshot: VescRideSnapshot(

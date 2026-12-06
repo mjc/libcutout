@@ -5706,7 +5706,7 @@ pub struct MobileTelemetrySnapshotDto {
     pub voltage_observed_at_ms: Option<MobileMonotonicMillisDto>,
 
     /// Timestamp of the most recent delta that supplied the retained PWM duty.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pwm_observed_at_ms: Option<MobileMonotonicMillisDto>,
 
     /// Reported or calculated speed.

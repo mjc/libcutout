@@ -111,9 +111,11 @@ pub(super) enum Command {
 }
 
 impl RideDatabase {
-    /// Inserts or updates one garage vehicle snapshot while preserving existing non-null
-    /// `nickname`, `last_battery_percent`, `last_voltage_mv`, `last_odometer_mm`, and
-    /// `battery_observed_at_ms` values when the incoming fields are `None`.
+    /// Inserts or updates one garage vehicle snapshot while preserving existing `nickname` and
+    /// `last_odometer_mm` when incoming fields are `None` or older than `last_connected_at_ms`.
+    /// When a newer `battery_observed_at_ms` is supplied, `(last_battery_percent, last_voltage_mv,
+    /// battery_observed_at_ms)` replace atomically so older partial readings cannot pair with a
+    /// newer timestamp.
     ///
     /// # Errors
     ///
@@ -245,21 +247,14 @@ fn normalize_record(record: &GarageVehicleRecord) -> Result<GarageVehicleRecord,
     let battery_observed_at_ms = record
         .battery_observed_at_ms
         .filter(|&ts| ts > 0 && has_battery_reading);
-    let (last_battery_percent, last_voltage_mv) = if battery_observed_at_ms.is_some() {
-        (record.last_battery_percent, record.last_voltage_mv)
-    } else if has_battery_reading {
-        (record.last_battery_percent, record.last_voltage_mv)
-    } else {
-        (None, None)
-    };
     Ok(GarageVehicleRecord {
         platform_identifier,
         display_name,
         nickname,
         vehicle_kind: record.vehicle_kind,
         last_connected_at_ms: record.last_connected_at_ms,
-        last_battery_percent,
-        last_voltage_mv,
+        last_battery_percent: record.last_battery_percent,
+        last_voltage_mv: record.last_voltage_mv,
         last_odometer_mm: record.last_odometer_mm,
         battery_observed_at_ms,
     })
@@ -280,11 +275,18 @@ fn upsert(connection: &Connection, record: &GarageVehicleRecord) -> Result<(), S
          )
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(platform_identifier) DO UPDATE SET
-             display_name = excluded.display_name,
+             display_name = CASE
+                 WHEN excluded.last_connected_at_ms >= garage_vehicles.last_connected_at_ms
+                     THEN excluded.display_name
+                 ELSE garage_vehicles.display_name
+             END,
              nickname = COALESCE(excluded.nickname, garage_vehicles.nickname),
              vehicle_kind = CASE
                  WHEN excluded.vehicle_kind = 'unknown' THEN garage_vehicles.vehicle_kind
-                 ELSE excluded.vehicle_kind
+                 WHEN garage_vehicles.vehicle_kind = 'unknown'
+                      OR excluded.last_connected_at_ms >= garage_vehicles.last_connected_at_ms
+                     THEN excluded.vehicle_kind
+                 ELSE garage_vehicles.vehicle_kind
              END,
              last_connected_at_ms = MAX(garage_vehicles.last_connected_at_ms, excluded.last_connected_at_ms),
              last_battery_percent = CASE
@@ -305,7 +307,13 @@ fn upsert(connection: &Connection, record: &GarageVehicleRecord) -> Result<(), S
                      THEN COALESCE(excluded.last_voltage_mv, garage_vehicles.last_voltage_mv)
                  ELSE garage_vehicles.last_voltage_mv
              END,
-             last_odometer_mm = COALESCE(excluded.last_odometer_mm, garage_vehicles.last_odometer_mm),
+             last_odometer_mm = CASE
+                 WHEN excluded.last_odometer_mm IS NOT NULL
+                      AND (garage_vehicles.last_odometer_mm IS NULL
+                           OR excluded.last_connected_at_ms >= garage_vehicles.last_connected_at_ms)
+                     THEN excluded.last_odometer_mm
+                 ELSE garage_vehicles.last_odometer_mm
+             END,
              battery_observed_at_ms = CASE
                  WHEN excluded.battery_observed_at_ms IS NOT NULL
                       AND excluded.battery_observed_at_ms >= COALESCE(garage_vehicles.battery_observed_at_ms, 0)

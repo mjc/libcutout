@@ -87,13 +87,13 @@ struct PevRideHeroSection: View {
     }
 
     var resolvedDisplaySpeedText: String {
-        clearsVisualValue
+        (clearsVisualValue || speedReadout.isStale)
             ? RideCockpitTelemetryFormatter.unavailablePlaceholder
             : (speedReadout.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
     }
 
     var resolvedSpeedAccessibilityValue: String {
-        clearsVisualValue
+        (clearsVisualValue || speedReadout.isStale)
             ? RideHeroReadout.unavailable(freshness: .stale, severity: .caution).accessibilityValue
             : speedReadout.accessibilityValue
     }

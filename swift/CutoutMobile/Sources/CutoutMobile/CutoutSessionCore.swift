@@ -1014,11 +1014,16 @@ public final class CutoutSessionCore: NSObject {
             }
 
             if connectionAttempt != nil || peripheral != nil {
-                let stagedVescBoardProfile = vescBoardProfile
-                let stagedChargeEstimateProfile = chargeEstimateProfile
+                let sameTarget =
+                    connectionAttempt?.token.platformIdentifier == trimmedIdentifier
+                    || peripheral?.identifier.uuidString == trimmedIdentifier
+                let stagedVescBoardProfile = sameTarget ? vescBoardProfile : nil
+                let stagedChargeEstimateProfile = sameTarget ? chargeEstimateProfile : nil
                 disconnectAndScanOnBleQueue()
-                vescBoardProfile = stagedVescBoardProfile
-                chargeEstimateProfile = stagedChargeEstimateProfile
+                if sameTarget {
+                    vescBoardProfile = stagedVescBoardProfile
+                    chargeEstimateProfile = stagedChargeEstimateProfile
+                }
             }
 
             queuePendingSavedConnectOnBleQueue(

@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private var musicHidden = false
     private var moreIdentity: String? = null
     private var loadedDisplayKey: String? = null
+    private var failedDisplayKey: String? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
     private var garageVehiclesById: Map<String, MobileGarageVehicleDto> = emptyMap()
@@ -271,12 +272,14 @@ class MainActivity : Activity() {
         val (displayIdentity, displayVehicleKind) = activeDisplayVehicle(value)
         val hasTargetVehicle = (value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier) != null
         val nextDisplayKey = if (hasTargetVehicle) "$displayIdentity:${displayVehicleKind.name}" else null
-        if (nextDisplayKey != loadedDisplayKey) {
+        if (nextDisplayKey != loadedDisplayKey && nextDisplayKey != failedDisplayKey) {
             loadedDisplayKey = nextDisplayKey
+            failedDisplayKey = null
             if (hasTargetVehicle) {
                 ride.loadDisplayPreferences(app, displayIdentity, displayVehicleKind) {
                     if (loadedDisplayKey == nextDisplayKey) {
                         loadedDisplayKey = null
+                        failedDisplayKey = nextDisplayKey
                     }
                 }
             } else {
@@ -386,14 +389,18 @@ class MainActivity : Activity() {
 
     private fun openRideDisplaySettings() {
         val (deviceIdentity, vehicleKind) = activeDisplayVehicle()
+        failedDisplayKey = null
         RideDisplaySettingsDialog.show(
             context = this,
             app = app,
             deviceIdentity = deviceIdentity,
             vehicleKind = vehicleKind,
             onPreferencesSaved = { saved ->
-                if (activeDisplayVehicle() == (deviceIdentity to vehicleKind)) {
-                    ride.applyDisplayPreferences(saved, deviceIdentity, vehicleKind)
+                val (activeIdentity, activeKind) = activeDisplayVehicle()
+                if (activeIdentity == deviceIdentity) {
+                    failedDisplayKey = null
+                    loadedDisplayKey = "$activeIdentity:${activeKind.name}"
+                    ride.applyDisplayPreferences(saved, deviceIdentity, activeKind)
                 }
             },
         )
@@ -656,6 +663,7 @@ internal data class GarageSnapshotState(
     val odometerMm: ULong?,
     val batteryObservedAtMs: ULong?,
     val persistedAtMs: ULong,
+    val persistedAtMonotonicMs: ULong = 0uL,
     val telemetryObservedAtMonotonicMs: ULong? = null,
     val voltageObservedAtMonotonicMs: ULong? = null,
 )
@@ -681,7 +689,7 @@ internal fun nextGarageSnapshotState(
     if (!isVerified || token == null) {
         val active = previousActive ?: return null to null
         val toPersist = if (lastPersisted != active || nowWallMs != active.persistedAtMs) {
-            active.copy(persistedAtMs = nowWallMs)
+            active.copy(persistedAtMs = nowWallMs, persistedAtMonotonicMs = nowMonotonicMs)
         } else null
         return null to toPersist
     }
@@ -772,9 +780,14 @@ internal fun nextGarageSnapshotState(
         odometerMm = incomingOdometer ?: sameVehicleActive?.odometerMm,
         batteryObservedAtMs = batteryObservedAtMs,
         persistedAtMs = sameVehiclePersisted?.persistedAtMs ?: nowWallMs,
+        persistedAtMonotonicMs = sameVehiclePersisted?.persistedAtMonotonicMs ?: nowMonotonicMs,
         telemetryObservedAtMonotonicMs = telemetryObservedAtMonotonicMs,
         voltageObservedAtMonotonicMs = nextVoltageObservedAtMonotonicMs,
     )
+
+    val monotonicElapsed = sameVehiclePersisted != null &&
+        nowMonotonicMs >= sameVehiclePersisted.persistedAtMonotonicMs &&
+        nowMonotonicMs - sameVehiclePersisted.persistedAtMonotonicMs >= 30_000uL
 
     val shouldPersist = sameVehiclePersisted == null ||
         sameVehiclePersisted.displayName != current.displayName ||
@@ -782,10 +795,10 @@ internal fun nextGarageSnapshotState(
         (sameVehiclePersisted.batteryObservedAtMs == null && current.batteryObservedAtMs != null) ||
         (current.batteryPercent != null && current.batteryPercent != sameVehiclePersisted.batteryPercent) ||
         ((current.voltageMv != sameVehiclePersisted.voltageMv || current.odometerMm != sameVehiclePersisted.odometerMm) &&
-            nowWallMs - sameVehiclePersisted.persistedAtMs >= 30_000uL)
+            monotonicElapsed)
 
     return if (shouldPersist) {
-        val persisted = current.copy(persistedAtMs = nowWallMs)
+        val persisted = current.copy(persistedAtMs = nowWallMs, persistedAtMonotonicMs = nowMonotonicMs)
         persisted to persisted
     } else {
         current to null

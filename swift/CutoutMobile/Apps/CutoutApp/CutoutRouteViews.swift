@@ -622,6 +622,17 @@ struct VescRideRouteView: View {
     ) -> MobileHeadroomTraceProjectionDto {
         let trackerProjection = model.cockpitHeadroomProjection(at: now)
         if !trackerProjection.points.isEmpty || trackerProjection.isStale {
+            if snapshot?.dutyHeadroom == nil && !trackerProjection.isStale {
+                return MobileHeadroomTraceProjectionDto(
+                    windowMs: trackerProjection.windowMs,
+                    points: trackerProjection.points,
+                    latestHeadroomPermille: nil,
+                    trailingGapMs: trackerProjection.trailingGapMs,
+                    isStale: false,
+                    trend: .unavailable,
+                    alarmThresholdPermille: trackerProjection.alarmThresholdPermille
+                )
+            }
             return trackerProjection
         }
         let permille = snapshot?.dutyHeadroom.map { Int($0.value) * 10 }

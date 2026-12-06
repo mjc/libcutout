@@ -173,11 +173,11 @@ public enum RideCockpitTelemetryFormatter {
         isStale: Bool
     ) -> [RideCockpitTileReading] {
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
+        let activeVesc = isStale ? nil : vescSnapshot
+        let activeTelemetry = isStale ? nil : telemetry
+        let activeBms = isStale ? nil : bmsSnapshot
         return kinds.map { kind in
-            if isStale {
-                return unavailableReading(kind: kind)
-            }
-            if let vescSnapshot {
+            if let vescSnapshot = activeVesc {
                 switch kind {
                 case .packVoltage:
                     if let voltage = vescSnapshot.batteryVoltage {
@@ -287,8 +287,8 @@ public enum RideCockpitTelemetryFormatter {
             }
             return tileReading(
                 kind: kind,
-                telemetry: telemetry,
-                bmsSnapshot: bmsSnapshot,
+                telemetry: activeTelemetry,
+                bmsSnapshot: activeBms,
                 phoneLocation: phoneLocation,
                 now: now,
                 distanceUnit: distanceUnit
@@ -1189,18 +1189,21 @@ public struct RideCockpitBatteryBar: View {
     }
 
     private var accessibilityValueText: String {
-        guard let activeBatteryPercent else {
-            return pevLocalizedText("metric.availability.unavailable")
-        }
-        var parts = ["\(activeBatteryPercent)%"]
-        if isEstimated {
-            parts.append(pevLocalizedText("ride.cockpit.estimated"))
+        var parts: [String] = []
+        if let activeBatteryPercent {
+            parts.append("\(activeBatteryPercent)%")
+            if isEstimated {
+                parts.append(pevLocalizedText("ride.cockpit.estimated"))
+            }
         }
         if let packVoltageText, !isStale {
             parts.append("\(packVoltageText) V")
         }
         if let cellSpreadMillivolts, !isStale {
             parts.append("\(cellSpreadMillivolts) mV")
+        }
+        guard !parts.isEmpty else {
+            return pevLocalizedText("metric.availability.unavailable")
         }
         return pevDashboardAccessibilityValue(parts)
     }
@@ -1465,7 +1468,8 @@ public struct RideCockpitFootpadBar: View {
     private var leftActive: Bool {
         switch footpad?.contactState {
         case .left?, .both?: true
-        case .right?, .none?, nil:
+        case .right?, .none?: false
+        case nil:
             (footpad?.state ?? 0) & 0x01 != 0
         }
     }
@@ -1473,7 +1477,8 @@ public struct RideCockpitFootpadBar: View {
     private var rightActive: Bool {
         switch footpad?.contactState {
         case .right?, .both?: true
-        case .left?, .none?, nil:
+        case .left?, .none?: false
+        case nil:
             (footpad?.state ?? 0) & 0x02 != 0
         }
     }

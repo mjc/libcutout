@@ -292,14 +292,21 @@ public enum RideDetailTimelineBuilder {
                     if meters.isFinite, meters >= 0 {
                         let mmPerS = (meters * 1_000_000.0) / Double(dtMs)
                         if mmPerS.isFinite {
-                            speedMmPerS = Int32(clamping: Int64(mmPerS.rounded()))
+                            let clamped = min(max(mmPerS.rounded(), Double(Int32.min)), Double(Int32.max))
+                            speedMmPerS = Int32(clamped)
                         }
                     }
                 }
             }
 
-            let latE7 = Int32(clamping: Int64((point.latitudeDegrees * 10_000_000.0).rounded()))
-            let lonE7 = Int32(clamping: Int64((point.longitudeDegrees * 10_000_000.0).rounded()))
+            let latScaled = (point.latitudeDegrees * 10_000_000.0).rounded()
+            let lonScaled = (point.longitudeDegrees * 10_000_000.0).rounded()
+            let latE7 =
+                latScaled.isFinite
+                ? Int32(min(max(latScaled, Double(Int32.min)), Double(Int32.max))) : 0
+            let lonE7 =
+                lonScaled.isFinite
+                ? Int32(min(max(lonScaled, Double(Int32.min)), Double(Int32.max))) : 0
 
             samples.append(
                 MobileRideDetailSampleInputDto(
@@ -519,7 +526,7 @@ public struct RideDetailSyncedTimelineView: View {
         let peak =
             timeline.points
             .compactMap(\.speedMmPerS)
-            .map { Double(abs($0)) }
+            .map { Double($0.magnitude) }
             .max() ?? 0
         return max(1_000, peak)
     }
@@ -745,7 +752,7 @@ public struct RideDetailSyncedTimelineView: View {
                     xPos: xPos,
                     yValue: { point in
                         point.speedMmPerS.map {
-                            insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double(abs($0)) / speedPeak)))
+                            insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double($0.magnitude) / speedPeak)))
                         }
                     },
                     color: palette.accent,
@@ -767,7 +774,8 @@ public struct RideDetailSyncedTimelineView: View {
                     let matched = timeline.points[idx]
                     let dotX = xPos(for: matched.elapsedMs)
                     if let speed = matched.speedMmPerS {
-                        let dotY = insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double(abs(speed)) / speedPeak)))
+                        let dotY =
+                            insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double(speed.magnitude) / speedPeak)))
                         drawSampleDot(in: context, at: CGPoint(x: dotX, y: dotY), color: palette.accent)
                     } else if let headroom = matched.headroomPermille {
                         let dotY = insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double(headroom) / 1_000.0)))

@@ -188,7 +188,7 @@ fn garage_battery_snapshot_updates_atomically_without_freshening_stale_percent()
         last_connected_at_ms: 50_000,
         last_battery_percent: None,
         last_voltage_mv: Some(121_500),
-        last_odometer_mm: None,
+        last_odometer_mm: Some(10_000_000),
         battery_observed_at_ms: Some(50_000),
     })
     .unwrap();
@@ -198,24 +198,27 @@ fn garage_battery_snapshot_updates_atomically_without_freshening_stale_percent()
     assert_eq!(after_voltage_only[0].last_voltage_mv, Some(121_500));
     assert_eq!(after_voltage_only[0].battery_observed_at_ms, Some(50_000));
 
-    // Out-of-order older battery observation must not overwrite Friday's newer snapshot.
+    // Out-of-order older observation must not overwrite Friday's newer metadata, odometer, or battery snapshot.
     db.upsert_garage_vehicle(GarageVehicleRecord {
         platform_identifier: "euc-atomic".to_owned(),
-        display_name: "InMotion V14".to_owned(),
+        display_name: "Stale Name".to_owned(),
         nickname: None,
-        vehicle_kind: VehicleKind::ElectricUnicycle,
+        vehicle_kind: VehicleKind::Onewheel,
         last_connected_at_ms: 20_000,
         last_battery_percent: Some(75),
         last_voltage_mv: Some(117_000),
-        last_odometer_mm: None,
+        last_odometer_mm: Some(9_000_000),
         battery_observed_at_ms: Some(20_000),
     })
     .unwrap();
 
     let after_stale = db.list_garage_vehicles().unwrap();
+    assert_eq!(after_stale[0].display_name, "InMotion V14");
+    assert_eq!(after_stale[0].vehicle_kind, VehicleKind::ElectricUnicycle);
     assert_eq!(after_stale[0].last_connected_at_ms, 50_000);
     assert_eq!(after_stale[0].last_battery_percent, None);
     assert_eq!(after_stale[0].last_voltage_mv, Some(121_500));
+    assert_eq!(after_stale[0].last_odometer_mm, Some(10_000_000));
     assert_eq!(after_stale[0].battery_observed_at_ms, Some(50_000));
 
     // Zero timestamp is normalized to None and preserves existing snapshot.

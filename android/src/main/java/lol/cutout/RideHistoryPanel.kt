@@ -213,10 +213,10 @@ class RideHistoryPanel(
             RideMetricFormatting.distance(context, it.toDouble() / 1_000.0)
         } ?: unavailable
         rollupPeakSpeedView.text = rollup.peakSpeedMmPerS?.let {
-            "${RideMetricFormatting.speed(abs(it).toLong())} ${RideMetricFormatting.speedUnit(context)}"
+            "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
         rollupAvgSpeedView.text = rollup.averageSpeedMmPerS?.let {
-            "${RideMetricFormatting.speed(abs(it).toLong())} ${RideMetricFormatting.speedUnit(context)}"
+            "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
     }
 

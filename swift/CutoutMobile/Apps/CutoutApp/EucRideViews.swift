@@ -47,7 +47,7 @@ struct EucRideScreenView: View {
             default: return pevLocalizedText("euc.status.charging")
             }
         }
-        if rideState.warningState.severity == .reduceAcceleration {
+        if !headroomIsStale, rideState.warningState.severity == .reduceAcceleration {
             return rideState.warningState.title
         }
         return rideState.operatingState == .unknown
@@ -60,7 +60,8 @@ struct EucRideScreenView: View {
 
     var statusTone: PevDashboardStatusPillTone {
         guard let rideState, rideState.phase == .live else { return .warning }
-        return rideState.warningState.severity == .reduceAcceleration ? .warning : .eucRide
+        return (!headroomIsStale && rideState.warningState.severity == .reduceAcceleration)
+            ? .warning : .eucRide
     }
 
     private var warningState: EucRideWarningState? {
@@ -130,6 +131,7 @@ struct EucRideScreenView: View {
 
     private var warningTitle: String? {
         guard let rideState, rideState.phase == .live,
+            !headroomIsStale,
             rideState.warningState.severity == .reduceAcceleration
         else { return nil }
         return rideState.warningState.title

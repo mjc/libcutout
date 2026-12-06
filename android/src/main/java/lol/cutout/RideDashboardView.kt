@@ -122,24 +122,23 @@ class RideDashboardView(
     }
 
     /**
-     * Applies saved preferences only if [expectedDeviceIdentity] and [expectedVehicleKind]
-     * still match the active vehicle, avoiding cross-vehicle async save races.
+     * Applies saved preferences only if [expectedDeviceIdentity] still matches the active vehicle,
+     * avoiding cross-vehicle async save races while surviving same-vehicle kind settlement.
      */
     fun applyDisplayPreferences(
         preferences: MobileRideDisplayPreferencesDto,
         expectedDeviceIdentity: String,
         expectedVehicleKind: MobileVehicleKindDto,
     ): Boolean {
-        val expectedKey = "$expectedDeviceIdentity:${expectedVehicleKind.name}"
-        if (loadingPreferencesKey != null && loadingPreferencesKey != expectedKey) return false
-        val activeKey = latestPresentation?.let { current ->
-            val currentId = current.session?.connection?.token?.platformIdentifier
+        val loadingIdentity = loadingPreferencesKey?.substringBeforeLast(':')
+        if (loadingIdentity != null && loadingIdentity != expectedDeviceIdentity) return false
+        val activeIdentity = latestPresentation?.let { current ->
+            current.session?.connection?.token?.platformIdentifier
                 ?: current.selectedVehicleIdentifier
                 ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
-            val currentKind = current.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
-            "$currentId:${currentKind.name}"
         }
-        if (activeKey != null && activeKey != expectedKey) return false
+        if (activeIdentity != null && activeIdentity != expectedDeviceIdentity) return false
+        loadingPreferencesKey = "$expectedDeviceIdentity:${expectedVehicleKind.name}"
         applyDisplayPreferences(preferences)
         return true
     }
@@ -373,7 +372,7 @@ class RideDashboardView(
         val vescTemperatureText = liveSnapshot?.controllerTemperature?.value?.value?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable
         val footpadText = liveSnapshot?.footpad?.let(::footpadText).orEmpty()
 
-        val guidanceWarning = if (liveTelemetryFresh &&
+        val guidanceWarning = if (headroomFresh &&
             (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC) &&
             projection?.accelerationGuidance == MobileRiderAccelerationGuidanceDto.REDUCE_ACCELERATION
         ) {
@@ -542,12 +541,7 @@ class RideDashboardView(
         val rawSnapshot = current.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
         val nowMs = SystemClock.elapsedRealtime().toULong()
         val telemetryFresh = telemetrySampleIsFresh(rawSnapshot?.atMs?.milliseconds, nowMs)
-        val traceProjection = cockpitTracker.projectHeadroomTrace(
-            nowMs,
-            TELEMETRY_STALE_AFTER_MS,
-            displayPreferences.alarmHeadroomPermille,
-        )
-        val liveFresh = rawSnapshot != null && telemetryFresh && !traceProjection.isStale
+        val liveFresh = rawSnapshot != null && telemetryFresh
         if (rawSnapshot != null && !liveFresh) {
             render(current, latestChargeEstimate)
             return
@@ -569,11 +563,24 @@ class RideDashboardView(
         val current = latestPresentation ?: return
         if (active && lastObservedAtMs != null) {
             val nowMs = SystemClock.elapsedRealtime().toULong()
-            val observedAt = current.telemetry?.atMs?.milliseconds ?: lastObservedAtMs
-            if (observedAt != null && !telemetrySampleIsFresh(observedAt, nowMs)) {
+            val snapshot = current.telemetry.takeIf {
+                current.session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED
+            }
+            val atMs = snapshot?.atMs?.milliseconds ?: lastObservedAtMs
+            val speedObservedAt = snapshot?.speedObservedAtMs?.milliseconds
+            val pwmObservedAt = snapshot?.pwmObservedAtMs?.milliseconds
+            val anyExpired = (atMs != null && !telemetrySampleIsFresh(atMs, nowMs)) ||
+                (speedObservedAt != null && !telemetrySampleIsFresh(speedObservedAt, nowMs)) ||
+                (pwmObservedAt != null && !telemetrySampleIsFresh(pwmObservedAt, nowMs))
+            if (anyExpired) {
                 render(current, latestChargeEstimate)
-            } else if (observedAt != null) {
-                scheduleStalenessRefresh(observedAt, nowMs)
+            } else {
+                val earliest = listOfNotNull(atMs, speedObservedAt, pwmObservedAt)
+                    .filter { telemetrySampleIsFresh(it, nowMs) }
+                    .minOrNull()
+                if (earliest != null) {
+                    scheduleStalenessRefresh(earliest, nowMs)
+                }
             }
         }
     }
@@ -1377,9 +1384,11 @@ class RideDashboardView(
                     recordingTripText()
                 }
             MobileRideTelemetryTileKindDto.GPS_SPEED ->
-                phoneSpeedReadback?.snapshot?.gpsSpeed?.value?.value?.let {
-                    "${RideMetricFormatting.speed(it.toLong())} ${RideMetricFormatting.speedUnit(context)}"
-                } ?: unavailable
+                phoneSpeedReadback
+                    ?.takeIf { it.freshness == MobilePhoneLocationFreshnessDto.FRESH }
+                    ?.snapshot?.gpsSpeed?.value?.value?.let {
+                        "${RideMetricFormatting.speed(it.toLong())} ${RideMetricFormatting.speedUnit(context)}"
+                    } ?: unavailable
             MobileRideTelemetryTileKindDto.CELL_SPREAD ->
                 bms?.cellDelta?.value?.value?.let { "$it mV" } ?: unavailable
         }

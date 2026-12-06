@@ -48,8 +48,10 @@ impl From<GarageVehicleRecord> for MobileGarageVehicleDto {
 
 /// Upsert payload for recording or refreshing a vehicle in the garage.
 ///
-/// Leaving `nickname`, `last_battery_percent`, `last_voltage_mv`, `last_odometer_mm`, or
-/// `battery_observed_at_ms` as `None` preserves any previously saved value.
+/// Leaving `nickname` or `last_odometer_mm` as `None` preserves previously saved values, and
+/// older `last_connected_at_ms` upserts do not regress newer names, vehicle kinds, or odometer
+/// readings. When a newer `battery_observed_at_ms` is provided, `(last_battery_percent,
+/// last_voltage_mv, battery_observed_at_ms)` replace atomically.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileGarageVehicleUpsertDto {
     /// Stable platform-local Bluetooth or device identifier.
@@ -104,8 +106,9 @@ impl RideDatabaseHandle {
             .map_err(map_ride_database_error)
     }
 
-    /// Inserts or updates a garage vehicle snapshot while preserving existing optional fields
-    /// when the incoming fields are `None`.
+    /// Inserts or updates a garage vehicle snapshot. Older `last_connected_at_ms` upserts do not
+    /// regress newer metadata or odometer values, and newer `battery_observed_at_ms` snapshots
+    /// replace `(last_battery_percent, last_voltage_mv, battery_observed_at_ms)` atomically.
     ///
     /// # Errors
     ///

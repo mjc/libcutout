@@ -605,7 +605,12 @@ class DevicePickerPanel(
                 modelView.visibility = View.GONE
             }
 
-            val ageText = formatGarageReadingAge(appContext, vehicle.batteryObservedAtMs, nowMs)
+            val ageTimestampMs = if (vehicle.lastBatteryPercent == null && vehicle.lastVoltageMv == null) {
+                vehicle.lastConnectedAtMs
+            } else {
+                vehicle.batteryObservedAtMs
+            }
+            val ageText = formatGarageReadingAge(appContext, ageTimestampMs, nowMs)
             val batteryParts = buildList {
                 vehicle.lastBatteryPercent?.let { add("${it.toInt()}%") }
                 vehicle.lastVoltageMv?.let { mv ->
