@@ -45,6 +45,8 @@ pub enum RideFaceStyle {
     RoadSign,
     /// Visually still rectangular speed window over a solid state plate.
     MechanicalCounter,
+    /// Open swept arc headroom dial with alarm tick and crisp endpoints.
+    SweptArc,
 }
 
 impl RideFaceStyle {
@@ -57,6 +59,7 @@ impl RideFaceStyle {
             Self::EnvelopeRibbon => "envelope_ribbon",
             Self::RoadSign => "road_sign",
             Self::MechanicalCounter => "mechanical_counter",
+            Self::SweptArc => "swept_arc",
         }
     }
 
@@ -69,6 +72,7 @@ impl RideFaceStyle {
             "envelope_ribbon" => Some(Self::EnvelopeRibbon),
             "road_sign" => Some(Self::RoadSign),
             "mechanical_counter" => Some(Self::MechanicalCounter),
+            "swept_arc" => Some(Self::SweptArc),
             _ => None,
         }
     }

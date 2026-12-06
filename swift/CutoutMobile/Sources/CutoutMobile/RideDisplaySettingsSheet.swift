@@ -9,6 +9,7 @@ public enum RideDisplayPreferencesCatalog {
         .envelopeRibbon,
         .roadSign,
         .mechanicalCounter,
+        .sweptArc,
     ]
 
     public static let allPalettes: [MobileRidePaletteDto] = [
@@ -24,6 +25,7 @@ public enum RideDisplayPreferencesCatalog {
         case .envelopeRibbon: pevLocalizedText("ride.display.face.envelope_ribbon.title")
         case .roadSign: pevLocalizedText("ride.display.face.road_sign.title")
         case .mechanicalCounter: pevLocalizedText("ride.display.face.mechanical_counter.title")
+        case .sweptArc: pevLocalizedText("ride.display.face.swept_arc.title")
         }
     }
 
@@ -34,6 +36,7 @@ public enum RideDisplayPreferencesCatalog {
         case .envelopeRibbon: pevLocalizedText("ride.display.face.envelope_ribbon.description")
         case .roadSign: pevLocalizedText("ride.display.face.road_sign.description")
         case .mechanicalCounter: pevLocalizedText("ride.display.face.mechanical_counter.description")
+        case .sweptArc: pevLocalizedText("ride.display.face.swept_arc.description")
         }
     }
 

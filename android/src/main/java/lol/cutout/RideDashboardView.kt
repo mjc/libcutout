@@ -1689,6 +1689,10 @@ class RideDashboardView(
         speedUnitView?.setTextColor(palette.muted)
 
         val isMechanical = displayPreferences.faceStyle == MobileRideFaceStyleDto.MECHANICAL_COUNTER
+        val isTrailMap = displayPreferences.faceStyle == MobileRideFaceStyleDto.TRAIL_MAP
+        val singlePercentHeroBody =
+            displayPreferences.faceStyle == MobileRideFaceStyleDto.ROAD_SIGN ||
+                displayPreferences.faceStyle == MobileRideFaceStyleDto.SWEPT_ARC
         val liveHeadroomPermille = if (telemetryFresh) {
             traceProjection.latestHeadroomPermille?.toInt()
                 ?: (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
@@ -1704,6 +1708,29 @@ class RideDashboardView(
             else -> palette.safe
         }
         heroWellView?.let { well ->
+            heroTopPlateView?.let { topRow ->
+                val statsView = heroHeadroomPercentView?.parent as? View
+                val speedRow = speedView?.parent?.parent as? View
+                if (statsView != null && speedRow != null && statsView.parent === topRow && speedRow.parent === topRow) {
+                    val wantsStatsFirst = !isMechanical && isTrailMap
+                    val currentFirst = topRow.getChildAt(0)
+                    if (wantsStatsFirst && currentFirst !== statsView) {
+                        topRow.removeView(statsView)
+                        topRow.addView(statsView, 0)
+                    } else if (!wantsStatsFirst && currentFirst === statsView) {
+                        topRow.removeView(statsView)
+                        topRow.addView(statsView)
+                    }
+                    (statsView as? LinearLayout)?.gravity = if (wantsStatsFirst) Gravity.START else Gravity.END
+                    (speedRow as? LinearLayout)?.gravity =
+                        if (wantsStatsFirst) Gravity.END or Gravity.BOTTOM else Gravity.START or Gravity.BOTTOM
+                    topRow.gravity = if (wantsStatsFirst) Gravity.TOP else Gravity.BOTTOM
+                }
+                val captionGravity = if (!isMechanical && isTrailMap) Gravity.START else Gravity.END
+                heroHeadroomCaptionView?.gravity = captionGravity
+                heroHeadroomPercentView?.gravity = captionGravity
+            }
+
             if (isMechanical) {
                 well.background = null
                 well.setPadding(0, 0, 0, 0)
@@ -1732,13 +1759,36 @@ class RideDashboardView(
                 )
                 heroTopPlateView?.setPadding(0, 0, 0, 0)
                 heroTopPlateView?.background = null
-                heroHeadroomCaptionView?.text = heroHeadroomLabel
+                heroHeadroomCaptionView?.text = if (isTrailMap) {
+                    context.getString(R.string.ride_cockpit_headroom_last_10s)
+                } else {
+                    heroHeadroomLabel
+                }
                 heroHeadroomCaptionView?.setTextColor(palette.muted)
                 heroHeadroomPercentView?.visibility = VISIBLE
-                heroHeadroomPercentView?.text = if (telemetryFresh && liveHeadroomPermille != null) {
-                    "${(liveHeadroomPermille / 10f).roundToInt()}%"
+                if (singlePercentHeroBody) {
+                    heroHeadroomPercentView?.textSize = 14f
+                    heroHeadroomPercentView?.text = when {
+                        !telemetryFresh -> context.getString(R.string.ride_cockpit_telemetry_lost)
+                        liveHeadroomPermille == null -> context.getString(R.string.ride_cockpit_standby)
+                        else -> cockpitHeadroomTrendLabel(context, traceProjection.trend)
+                    }
+                } else if (isTrailMap) {
+                    heroHeadroomPercentView?.textSize = 19f
+                    heroHeadroomPercentView?.text = if (telemetryFresh && liveHeadroomPermille != null) {
+                        context.getString(R.string.ride_cockpit_headroom_remaining_format, (liveHeadroomPermille / 10f).roundToInt())
+                    } else if (!telemetryFresh) {
+                        context.getString(R.string.ride_cockpit_telemetry_lost)
+                    } else {
+                        context.getString(R.string.unavailable)
+                    }
                 } else {
-                    context.getString(R.string.unavailable)
+                    heroHeadroomPercentView?.textSize = 27f
+                    heroHeadroomPercentView?.text = if (telemetryFresh && liveHeadroomPermille != null) {
+                        "${(liveHeadroomPermille / 10f).roundToInt()}%"
+                    } else {
+                        context.getString(R.string.unavailable)
+                    }
                 }
                 heroHeadroomPercentView?.setTextColor(headroomStateColor)
             }

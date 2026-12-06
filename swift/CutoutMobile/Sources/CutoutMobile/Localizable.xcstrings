@@ -1498,14 +1498,14 @@
     },
     "ride.display.envelope_ribbon" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show headroom trace" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar traza de margen" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show load ribbon" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar barra de carga" } }
       }
     },
     "ride.display.face.envelope_ribbon.description" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Full headroom waveform with alarm mark and trend." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Gráfica continua de margen con marca de alarma y tendencia." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "20-segment load ribbon with red alarm gate and cutout axis." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Barra de carga de 20 segmentos con marca roja de alarma." } }
       }
     },
     "ride.display.face.envelope_ribbon.title" : {
@@ -1516,8 +1516,8 @@
     },
     "ride.display.face.fused.description" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Live speed beside headroom bar, trace, and telemetry strip." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad junto a barra de margen, traza y fila de telemetría." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Speed and headroom over the 10s trace and 20-segment load ribbon." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad y margen sobre traza de 10 s y barra de carga." } }
       }
     },
     "ride.display.face.fused.title" : {
@@ -1528,8 +1528,8 @@
     },
     "ride.display.face.mechanical_counter.description" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Segmented bar meter paired with high-contrast digital load." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Medidor segmentado con lectura digital de carga." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stacked solid speed and status plates with zero motion." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Placas sólidas apiladas de velocidad y estado sin movimiento." } }
       }
     },
     "ride.display.face.mechanical_counter.title" : {
@@ -1540,8 +1540,8 @@
     },
     "ride.display.face.road_sign.description" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "High-visibility status placard and concise headroom plate." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cartel de estado de alta visibilidad y margen directo." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Diagonal closing headroom field with high-contrast clipped digits." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Campo diagonal de margen con cifras de alto contraste." } }
       }
     },
     "ride.display.face.road_sign.title" : {
@@ -1550,10 +1550,22 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Señal vial" } }
       }
     },
+    "ride.display.face.swept_arc.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open 200° reserve dial with red 20% alarm tick and crisp endpoints." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Dial abierto de 200° con marca roja de alarma al 20%." } }
+      }
+    },
+    "ride.display.face.swept_arc.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Swept arc" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Arco barrido" } }
+      }
+    },
     "ride.display.face.trail_map.description" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Swept arc gauge and headroom trace designed for outdoor glare." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Indicador de arco y traza de margen para exterior." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rolling 10s headroom curve with alarm line and signal dropout gaps." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Curva de margen de 10 s con línea de alarma y huecos de señal." } }
       }
     },
     "ride.display.face.trail_map.title" : {

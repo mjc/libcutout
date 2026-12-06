@@ -211,9 +211,15 @@ class LocalRideCockpitTest {
                 "Stale headroom did not expose '$lostText', got ${headroom.contentDescription}"
             }
 
-            // Verify mechanical counter also switches to Telemetry lost cleanly without green bars.
+            // Verify mechanical counter and swept arc also switch to Telemetry lost cleanly.
             ride.applyDisplayPreferences(
                 ride.currentDisplayPreferences().copy(faceStyle = MobileRideFaceStyleDto.MECHANICAL_COUNTER),
+            )
+            layoutView(ride, 1080, 2200)
+            check(headroom.contentDescription.toString().contains(lostText))
+
+            ride.applyDisplayPreferences(
+                ride.currentDisplayPreferences().copy(faceStyle = MobileRideFaceStyleDto.SWEPT_ARC),
             )
             layoutView(ride, 1080, 2200)
             check(headroom.contentDescription.toString().contains(lostText))

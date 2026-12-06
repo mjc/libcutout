@@ -894,7 +894,11 @@ public struct RideCockpitHeadroomInstrument: View {
         } else {
             let root = VStack(alignment: .leading, spacing: compact ? 6 : 8) {
                 if let heroSpeed {
-                    integratedSpeedRow(speed: heroSpeed)
+                    if faceStyle == .trailMap {
+                        trailMapHeroHeader(speed: heroSpeed)
+                    } else {
+                        integratedSpeedRow(speed: heroSpeed)
+                    }
                 }
                 if effectivelyStale {
                     stalePlate
@@ -972,6 +976,44 @@ public struct RideCockpitHeadroomInstrument: View {
         .accessibilityIdentifier("ride.hero.speed")
     }
 
+    private var singlePercentHeroBody: Bool {
+        faceStyle == .roadSign || faceStyle == .sweptArc
+    }
+
+    private func trailMapHeroHeader(speed: RideCockpitHeroSpeed) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Headroom (last 10 s)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+                Text(
+                    activeHeadroomPermille == nil
+                        ? pevLocalizedText("ride.cockpit.telemetry_lost")
+                        : "\(headroomPercentText) remaining"
+                )
+                .font(
+                    dynamicTypeSize.isAccessibilitySize
+                        ? .title3.weight(.black)
+                        : .system(size: compact ? 18 : 21, weight: .black)
+                )
+                .monospacedDigit()
+                .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .contentTransition(.identity)
+            }
+            .transaction { $0.animation = nil }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabelText)
+            .accessibilityValue(computedAccessibilityValue)
+
+            Spacer(minLength: 4)
+
+            speedValueReadout(speed: speed)
+        }
+    }
+
     private func integratedSpeedRow(speed: RideCockpitHeroSpeed) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 8) {
             speedValueReadout(speed: speed)
@@ -984,16 +1026,23 @@ public struct RideCockpitHeadroomInstrument: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(palette.mutedInk)
                         .lineLimit(1)
-                    Text(headroomPercentText)
-                        .font(
-                            dynamicTypeSize.isAccessibilitySize
-                                ? .title3.weight(.black)
-                                : .system(size: compact ? 22 : 27, weight: .black)
-                        )
-                        .monospacedDigit()
-                        .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
-                        .lineLimit(1)
-                        .contentTransition(.identity)
+                    if singlePercentHeroBody {
+                        Text(trendInfo(for: projection.trend).title)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                            .lineLimit(1)
+                    } else {
+                        Text(headroomPercentText)
+                            .font(
+                                dynamicTypeSize.isAccessibilitySize
+                                    ? .title3.weight(.black)
+                                    : .system(size: compact ? 22 : 27, weight: .black)
+                            )
+                            .monospacedDigit()
+                            .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                            .lineLimit(1)
+                            .contentTransition(.identity)
+                    }
                 }
                 .transaction { $0.animation = nil }
                 .accessibilityElement(children: .ignore)
@@ -1071,6 +1120,8 @@ public struct RideCockpitHeadroomInstrument: View {
             roadSignFace
         case .mechanicalCounter:
             mechanicalCounterFace
+        case .sweptArc:
+            sweptArcFace
         }
     }
 
@@ -1177,13 +1228,25 @@ public struct RideCockpitHeadroomInstrument: View {
             )
             .frame(height: compact ? 20 : 24)
             HStack(spacing: 4) {
-                Text(pevLocalizedText("ride.cockpit.load_readout", loadPercentText))
+                Text("Idle")
+                    .foregroundStyle(palette.mutedInk)
+                Spacer(minLength: 4)
+                Text("50% load")
                     .foregroundStyle(palette.mutedInk)
                 Spacer(minLength: 4)
                 Text("ALARM")
                     .fontWeight(.bold)
                     .foregroundStyle(palette.alert)
-                Text("· \(max(0, 100 - Int(projection.alarmThresholdPermille / 10)))%")
+                Spacer(minLength: 4)
+                Text("Cutout")
+                    .foregroundStyle(palette.mutedInk)
+            }
+            .font(.system(size: 9, weight: .bold))
+            HStack(spacing: 4) {
+                Text(pevLocalizedText("ride.cockpit.load_readout", loadPercentText))
+                    .foregroundStyle(palette.mutedInk)
+                Spacer(minLength: 4)
+                Text("\(max(0, 100 - Int(projection.alarmThresholdPermille / 10)))% alarm")
                     .foregroundStyle(palette.mutedInk)
             }
             .font(.caption2.weight(.semibold).monospacedDigit())
@@ -1243,7 +1306,7 @@ public struct RideCockpitHeadroomInstrument: View {
                     .clipShape(roadShape)
             }
         }
-        .frame(height: compact ? 64 : 76)
+        .frame(height: compact ? 72 : 86)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1254,22 +1317,110 @@ public struct RideCockpitHeadroomInstrument: View {
     private func roadSignOverlayContent(ink: Color) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("CLOSING ROOM")
+                Text("HEADROOM REMAINING")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(ink.opacity(0.80))
+                    .foregroundStyle(ink.opacity(0.82))
                 Text(headroomPercentText)
-                    .font(.system(size: compact ? 24 : 28, weight: .black))
+                    .font(.system(size: compact ? 28 : 34, weight: .black))
                     .monospacedDigit()
                     .foregroundStyle(ink)
+                    .contentTransition(.identity)
             }
+            .transaction { $0.animation = nil }
             Spacer(minLength: 4)
-            Text(activeHeadroomPermille == nil ? "NO SIGNAL" : "SAFE FIELD")
-                .font(.caption2.weight(.black))
-                .foregroundStyle(ink)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(activeHeadroomPermille == nil ? "NO SIGNAL" : "ROOM")
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(ink.opacity(0.85))
+                Text("PWM")
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(ink.opacity(0.85))
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private var sweptArcFace: some View {
+        let fraction = activeHeadroomPermille.map { max(0.0, min(1.0, Double($0) / 1_000.0)) } ?? 0.0
+        let alarmFraction = max(0.05, min(0.5, Double(projection.alarmThresholdPermille) / 1_000.0))
+        let wellColor =
+            palette.colorScheme == .dark
+            ? Color(red: 0.031, green: 0.051, blue: 0.039)
+            : Color(red: 0.894, green: 0.906, blue: 0.863)
+        let strokeWidth: CGFloat = compact ? 11 : 13
+        let arcHeight: CGFloat = compact ? 106 : 126
+
+        return VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            if heroSpeed == nil {
+                headerRow
+            }
+            GeometryReader { geometry in
+                let radius = min(geometry.size.width * 0.38, geometry.size.height * 0.64)
+                let center = CGPoint(x: geometry.size.width / 2, y: radius + strokeWidth * 0.65)
+                let alarmAngle = (170.0 + 200.0 * alarmFraction) * .pi / 180.0
+                let tickInner = CGPoint(
+                    x: center.x + (radius - strokeWidth * 0.65) * cos(alarmAngle),
+                    y: center.y + (radius - strokeWidth * 0.65) * sin(alarmAngle)
+                )
+                let tickOuter = CGPoint(
+                    x: center.x + (radius + strokeWidth * 0.65) * cos(alarmAngle),
+                    y: center.y + (radius + strokeWidth * 0.65) * sin(alarmAngle)
+                )
+                let zeroPoint = CGPoint(
+                    x: center.x + radius * cos(170.0 * .pi / 180.0),
+                    y: center.y + radius * sin(170.0 * .pi / 180.0) + strokeWidth + 2
+                )
+                let fullPoint = CGPoint(
+                    x: center.x + radius * cos(370.0 * .pi / 180.0),
+                    y: center.y + radius * sin(370.0 * .pi / 180.0) + strokeWidth + 2
+                )
+
+                ZStack {
+                    RideCockpitSweptArcPath(center: center, radius: radius)
+                        .stroke(wellColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
+
+                    if fraction > 0.005 {
+                        RideCockpitSweptArcPath(center: center, radius: radius)
+                            .trim(from: 0, to: fraction)
+                            .stroke(activeColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
+                    }
+
+                    Path { path in
+                        path.move(to: tickInner)
+                        path.addLine(to: tickOuter)
+                    }
+                    .stroke(palette.alert, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+
+                    VStack(spacing: 1) {
+                        Text(headroomPercentText)
+                            .font(.system(size: compact ? 30 : 38, weight: .black))
+                            .monospacedDigit()
+                            .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                            .contentTransition(.identity)
+                        Text(trendInfo(for: projection.trend).title.uppercased())
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(0.6)
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                    .transaction { $0.animation = nil }
+                    .position(x: center.x, y: center.y - radius * 0.10)
+
+                    Text("0")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                        .position(zeroPoint)
+
+                    Text("100")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                        .position(fullPoint)
+                }
+            }
+            .frame(height: arcHeight)
+            faceFooterRow(leading: "Swept reserve dial")
+        }
     }
 
     private var mechanicalCounterFace: some View {
@@ -1372,6 +1523,23 @@ public struct RideCockpitHeadroomInstrument: View {
         case .steady:
             (pevLocalizedText("ride.cockpit.trend.steady"), "minus", palette.safe)
         }
+    }
+}
+
+private struct RideCockpitSweptArcPath: Shape {
+    let center: CGPoint
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(170),
+            endAngle: .degrees(370),
+            clockwise: false
+        )
+        return path
     }
 }
 
@@ -1529,10 +1697,6 @@ private struct RideCockpitTraceCanvas: View {
                 context.draw(caption, at: CGPoint(x: 4, y: height - 5), anchor: .bottomLeading)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.elevatedCard)
-        )
     }
 }
 
@@ -1560,6 +1724,11 @@ private struct RideCockpitEnvelopeRibbon: View {
         let alarmLoadPermille = max(0, min(1_000, 1_000 - Int(alarmThresholdPermille)))
         let filledCount = loadPermille.map { Int((Double($0) / 1_000.0 * Double(segmentCount)).rounded(.up)) } ?? 0
 
+        let unlitWellColor =
+            palette.colorScheme == .dark
+            ? Color(red: 0.031, green: 0.051, blue: 0.039)
+            : Color(red: 0.894, green: 0.906, blue: 0.863)
+
         GeometryReader { geometry in
             let spacing: CGFloat = 2.5
             let totalSpacing = spacing * CGFloat(segmentCount - 1)
@@ -1570,7 +1739,7 @@ private struct RideCockpitEnvelopeRibbon: View {
                 HStack(spacing: spacing) {
                     ForEach(0..<segmentCount, id: \.self) { index in
                         let isLit = index < filledCount
-                        let fillColor = isLit ? segmentColor(forIndex: index) : palette.barTrack
+                        let fillColor = isLit ? segmentColor(forIndex: index) : unlitWellColor
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(fillColor)
                             .frame(width: segWidth, height: geometry.size.height)
@@ -1783,12 +1952,21 @@ public struct RideCockpitSessionStrip: View {
                 "\(RideUnits.percentText($0))%"
             } ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
 
+        let peakAccentColor =
+            palette.colorScheme == .dark
+            ? Color(red: 1.0, green: 0.875, blue: 0.345)
+            : palette.caution
+
         HStack(spacing: 6) {
             statCell(label: pevLocalizedText("ride.cockpit.session.ride"), value: distanceText)
             divider
             statCell(label: pevLocalizedText("ride.cockpit.session.max_speed"), value: maxSpeedText)
             divider
-            statCell(label: pevLocalizedText("ride.cockpit.session.peak_pwm"), value: peakPwmText)
+            statCell(
+                label: pevLocalizedText("ride.cockpit.session.peak_pwm"),
+                value: peakPwmText,
+                accentColor: sessionPeaks.peakPwmPermille == nil ? nil : peakAccentColor
+            )
             divider
             statCell(label: pevLocalizedText("ride.cockpit.session.used"), value: batteryUsedText)
         }
@@ -1812,22 +1990,25 @@ public struct RideCockpitSessionStrip: View {
             .accessibilityHidden(true)
     }
 
-    private func statCell(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.caption2.weight(.medium))
+    private func statCell(label: String, value: String, accentColor: Color? = nil) -> some View {
+        VStack(alignment: .center, spacing: 1) {
+            Text(label.uppercased())
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.4)
                 .foregroundStyle(palette.mutedInk)
                 .lineLimit(1)
             Text(value)
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(
-                    value == RideCockpitTelemetryFormatter.unavailablePlaceholder ? palette.mutedInk : palette.ink
+                    value == RideCockpitTelemetryFormatter.unavailablePlaceholder
+                        ? palette.mutedInk
+                        : (accentColor ?? palette.ink)
                 )
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(

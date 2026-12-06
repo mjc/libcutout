@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS ride_display_preferences (
         device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
-        face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter')),
+        face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc')),
         palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
         tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
         show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
@@ -18,6 +18,35 @@ pub(super) const SCHEMA: &str = "
 
 pub(super) fn ensure_schema(connection: &Connection) -> Result<(), StorageError> {
     connection.execute_batch(SCHEMA)?;
+    let table_sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ride_display_preferences'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if table_sql.is_some_and(|sql| !sql.contains("'swept_arc'")) {
+        connection.execute_batch(
+            "SAVEPOINT migrate_ride_display_faces;
+             DROP TABLE IF EXISTS ride_display_preferences_migrated;
+             CREATE TABLE ride_display_preferences_migrated (
+                 device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+                 face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc')),
+                 palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
+                 tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
+                 show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
+                 show_envelope_ribbon INTEGER NOT NULL CHECK (show_envelope_ribbon IN (0, 1)),
+                 alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
+             );
+             INSERT INTO ride_display_preferences_migrated
+                 (device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille)
+             SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille
+               FROM ride_display_preferences;
+             DROP TABLE ride_display_preferences;
+             ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;
+             RELEASE SAVEPOINT migrate_ride_display_faces;",
+        )?;
+    }
     Ok(())
 }
 

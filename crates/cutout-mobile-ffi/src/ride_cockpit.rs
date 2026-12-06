@@ -31,6 +31,8 @@ pub enum MobileRideFaceStyleDto {
     RoadSign,
     /// Visually still rectangular speed window over a solid state plate.
     MechanicalCounter,
+    /// Open swept arc headroom dial with alarm tick and crisp endpoints.
+    SweptArc,
 }
 
 impl From<RideFaceStyle> for MobileRideFaceStyleDto {
@@ -41,6 +43,7 @@ impl From<RideFaceStyle> for MobileRideFaceStyleDto {
             RideFaceStyle::EnvelopeRibbon => Self::EnvelopeRibbon,
             RideFaceStyle::RoadSign => Self::RoadSign,
             RideFaceStyle::MechanicalCounter => Self::MechanicalCounter,
+            RideFaceStyle::SweptArc => Self::SweptArc,
         }
     }
 }
@@ -53,6 +56,7 @@ impl From<MobileRideFaceStyleDto> for RideFaceStyle {
             MobileRideFaceStyleDto::EnvelopeRibbon => Self::EnvelopeRibbon,
             MobileRideFaceStyleDto::RoadSign => Self::RoadSign,
             MobileRideFaceStyleDto::MechanicalCounter => Self::MechanicalCounter,
+            MobileRideFaceStyleDto::SweptArc => Self::SweptArc,
         }
     }
 }

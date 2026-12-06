@@ -58,6 +58,7 @@
     <string name="ride_face_envelope_ribbon">Envelope ribbon</string>
     <string name="ride_face_road_sign">Road sign</string>
     <string name="ride_face_mechanical_counter">Mechanical counter</string>
+    <string name="ride_face_swept_arc">Swept arc</string>
     <string name="ride_display_palette">Palette</string>
     <string name="ride_palette_trail_pine">Trail Pine</string>
     <string name="ride_palette_graphite_signal">Graphite Signal</string>
@@ -74,6 +75,14 @@
     <string name="ride_display_load_failed">Could not load display preferences.</string>
     <string name="ride_display_save_failed">Could not save display preferences.</string>
     <string name="ride_cockpit_headroom">Headroom</string>
+    <string name="ride_cockpit_headroom_last_10s">Headroom (last 10 s)</string>
+    <string name="ride_cockpit_headroom_remaining_format">%1$d%% remaining</string>
+    <string name="ride_cockpit_headroom_remaining_title">HEADROOM REMAINING</string>
+    <string name="ride_cockpit_ribbon_idle">Idle</string>
+    <string name="ride_cockpit_ribbon_mid">50% load</string>
+    <string name="ride_cockpit_ribbon_alarm">ALARM</string>
+    <string name="ride_cockpit_ribbon_cutout">Cutout</string>
+    <string name="ride_cockpit_swept_dial">Swept reserve dial</string>
     <string name="ride_cockpit_load">Load</string>
     <string name="ride_cockpit_alarm_at">Alarm %1$d%%</string>
     <string name="ride_cockpit_telemetry_lost">Telemetry lost</string>
