@@ -49,6 +49,10 @@ protocol RideHistoryQuerying: Sendable {
         nowWallClockMs: UInt64,
         filter: MobileRideHistoryFilterDto
     ) throws -> MobileRideHistoryRollupDto
+    func storedHistoryWindow(
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> [MobileRideMapHistorySummaryDto]
 }
 
 extension RideHistoryQuerying {
@@ -88,6 +92,14 @@ extension RideHistoryQuerying {
             peakSpeedMmPerS: nil,
             averageSpeedMmPerS: nil
         )
+    }
+
+    func storedHistoryWindow(
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> [MobileRideMapHistorySummaryDto] {
+        _ = (nowWallClockMs, filter)
+        return []
     }
 }
 
@@ -129,6 +141,8 @@ final class RideHistoryModel {
 
     private(set) var error: MobileRideMapError?
     private(set) var rides = [MobileRideMapHistorySummaryDto]()
+    private(set) var weeklyWindowRides = [MobileRideMapHistorySummaryDto]()
+    private(set) var weeklyNowWallClockMs: UInt64 = 0
     private(set) var periodRollups = [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto]()
     private(set) var canLoadMore = false
     var searchText = "" {
@@ -243,6 +257,7 @@ final class RideHistoryModel {
         self.error = error
         if rides.isEmpty {
             periodRollups = [:]
+            weeklyWindowRides = []
         }
         routeLoading = false
         routeError = error
@@ -517,14 +532,9 @@ final class RideHistoryModel {
                     self.detailAggregates = aggregates
                     self.detailAggregatesByRideID[request.rideID] = aggregates
                     let thumbnail = RideRouteThumbnailView.buildPolyline(
-                        from: projectedTimeline.timeline.points.map {
-                            MobileRouteThumbnailInputPointDto(
-                                latitudeE7: $0.latitudeE7,
-                                longitudeE7: $0.longitudeE7,
-                                speedMmPerS: $0.speedMmPerS,
-                                segmentId: $0.segmentId
-                            )
-                        }
+                        from: RideDetailTimelineBuilder.thumbnailInputPoints(
+                            from: projectedTimeline.timeline.points
+                        )
                     )
                     if !thumbnail.isEmpty {
                         self.routeThumbnailsByRideID[request.rideID] = thumbnail
@@ -788,6 +798,11 @@ final class RideHistoryModel {
                             filter: filter
                         ),
                     ]
+                    let weeklyRides = try state.storedHistoryWindow(
+                        nowWallClockMs: nowWallClockMs,
+                        filter: filter
+                    )
+
                     var summaries = page.summaries
                     var retainedRide: MobileRideMapHistorySummaryDto?
                     if let requestedRideID,
@@ -809,7 +824,7 @@ final class RideHistoryModel {
                             } ?? summaries.endIndex
                         summaries.insert(retainedRide, at: insertionIndex)
                     }
-                    return (summaries, page.nextCursor, vehicleOptions, rollups)
+                    return (summaries, page.nextCursor, vehicleOptions, rollups, weeklyRides)
                 }
                 guard let self,
                     self.accepts(generation: generation, isCancelled: Task.isCancelled)
@@ -818,6 +833,8 @@ final class RideHistoryModel {
                 self.isLoading = false
                 self.rides = result.0
                 self.periodRollups = result.3
+                self.weeklyWindowRides = result.4
+                self.weeklyNowWallClockMs = nowWallClockMs
                 self.vehicleIdentities = Self.mergeVehicleIdentities(
                     existing: result.2.map(\.platformIdentifier),
                     incoming: result.0.flatMap { [$0.associatedVehicle, $0.candidateVehicle].compactMap { $0 } }

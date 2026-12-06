@@ -241,9 +241,10 @@ class RideHistoryPanel(
             prChipsView.visibility = View.GONE
             return
         }
+        val allRidesHaveAggregates = sourceRides.all { state.knownRideAggregates.containsKey(rideIdKey(it.id)) }
         val candidates = sourceRides.map { ride ->
             val key = rideIdKey(ride.id)
-            val agg = state.knownRideAggregates[key]
+            val agg = if (allRidesHaveAggregates) state.knownRideAggregates[key] else null
             MobileRideHistoryRecordCandidateDto(
                 rideId = key,
                 vehicleKind = ride.associatedVehicle?.let { state.vehicleKindsByPlatformId[it] },
@@ -299,6 +300,7 @@ class RideHistoryPanel(
         listeningEventRows.clear()
         highlightedListeningIndex = null
         mapView.clearDetailCursorMarker()
+        mapView.setLayerMode(RideMapLayerMode.STANDARD)
         state.listPreviewRoute?.let(mapView::show) ?: mapView.clearRoute()
         rows.removeAllViews()
         if (state.loading) {

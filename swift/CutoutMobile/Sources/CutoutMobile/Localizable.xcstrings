@@ -1882,217 +1882,278 @@
     },
     "ride_analytics.weekly.title" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Last 8 weeks" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Last 8 weeks" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Últimas 8 semanas" } }
       }
     },
     "ride_analytics.weekly.clear" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear week filter" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear week filter" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Limpiar filtro semanal" } }
       }
     },
     "ride_analytics.weekly.selected_range" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Week of %@" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Week of %@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Semana del %@" } }
       }
     },
     "ride_analytics.weekly.empty_week" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "No rides recorded in this week." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No rides recorded in this week." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "No hay viajes en esta semana." } }
       }
     },
     "ride_analytics.weekly.bar_accessibility" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@, %2$@, %3$@" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@, %2$@, %3$@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "%1$@, %2$@, %3$@" } }
       }
     },
     "ride_analytics.weekly.ride_count.one" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "1 ride" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "1 ride" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "1 viaje" } }
       }
     },
     "ride_analytics.weekly.ride_count.other" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld rides" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld rides" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "%lld viajes" } }
       }
     },
     "ride_analytics.pr.title" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Personal records" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Personal records" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Récords personales" } }
       }
     },
     "ride_analytics.pr.longest" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Longest" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Longest" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Más largo" } }
       }
     },
     "ride_analytics.pr.fastest" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fastest" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fastest" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Más rápido" } }
       }
     },
     "ride_analytics.pr.most_climb" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Most climb" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Most climb" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mayor ascenso" } }
       }
     },
     "ride_analytics.month.summary" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ · %2$@" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ · %2$@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ · %2$@" } }
       }
     },
     "ride_analytics.thumbnail.accessibility" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Route thumbnail" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Route thumbnail" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Miniatura de ruta" } }
       }
     },
     "ride_analytics.intensity.title" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Speed intensity" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Speed intensity" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Intensidad de velocidad" } }
       }
     },
     "ride_analytics.intensity.cruise" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cruise" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cruise" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Crucero" } }
       }
     },
     "ride_analytics.intensity.fast" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fast" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fast" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Rápido" } }
       }
     },
     "ride_analytics.intensity.send" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Send" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Send" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Máximo" } }
       }
     },
     "ride_analytics.intensity.unknown" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unknown" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unknown" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Desconocido" } }
       }
     },
     "ride_analytics.map_layer.label" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Map style" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Map style" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Estilo de mapa" } }
       }
     },
     "ride_analytics.map_layer.standard" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Standard" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Standard" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Estándar" } }
       }
     },
     "ride_analytics.map_layer.satellite" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Satellite" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Satellite" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Satélite" } }
       }
     },
     "ride_analytics.map_layer.hybrid" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hybrid" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hybrid" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Híbrido" } }
       }
     },
     "ride_analytics.peaks.title" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Peak telemetry" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Peak telemetry" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Picos de telemetría" } }
       }
     },
     "ride_analytics.peaks.max_speed" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max speed" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max speed" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Vel. máx." } }
       }
     },
     "ride_analytics.peaks.avg_speed" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Avg speed" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Avg speed" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Vel. media" } }
       }
     },
     "ride_analytics.peaks.peak_pwm" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Peak PWM" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Peak PWM" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "PWM máx." } }
       }
     },
     "ride_analytics.peaks.peak_pwm_held" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ · held %2$@" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ · held %2$@" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ · sostenido %2$@" } }
       }
     },
     "ride_analytics.peaks.elevation" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Climb / Descent" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Climb / Descent" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Ascenso / Descenso" } }
       }
     },
     "ride_analytics.peaks.max_temp" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max temp" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max temp" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Temp. máx." } }
       }
     },
     "ride_analytics.peaks.battery" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Battery" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Battery" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Batería" } }
       }
     },
     "ride_analytics.peaks.max_pitch" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max pitch" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max pitch" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Inclinación máx." } }
       }
     },
     "ride_analytics.peaks.max_accel" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max G" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max G" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "G máx." } }
       }
     },
     "demo.section.title" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Try Demo Vehicle" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Try Demo Vehicle" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Probar vehículo de demo" } }
       }
     },
     "demo.section.subtitle" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Simulated telemetry without Bluetooth or saved rides." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Simulated telemetry without Bluetooth or saved rides." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Telemetría simulada sin Bluetooth ni viajes guardados." } }
       }
     },
     "demo.badge" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "DEMO" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "DEMO" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "DEMO" } }
       }
     },
     "demo.action.start" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Start" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Start" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Iniciar" } }
       }
     },
     "demo.action.test_dropout" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Test dropout" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Test dropout" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Probar pérdida" } }
       }
     },
     "demo.action.exit" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exit demo" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exit demo" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Salir de demo" } }
+      }
+    },
+    "demo.profile.euc.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Demo Trail EUC" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Monociclo trail (demo)" } }
+      }
+    },
+    "demo.profile.vesc.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Demo VESC Board" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tabla VESC (demo)" } }
+      }
+    },
+    "demo.profile.eskate.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Demo Street Board" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Skate eléctrico (demo)" } }
       }
     },
     "demo.profile.euc.subtitle" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "134V trail EUC · PWM headroom" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "134V trail EUC · PWM headroom" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "EUC trail de 134 V · margen PWM" } }
       }
     },
     "demo.profile.vesc.subtitle" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Self-balancing board · PWM headroom" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Self-balancing board · PWM headroom" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tabla autoequilibrada · margen PWM" } }
       }
     },
     "demo.profile.eskate.subtitle" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Speed and power · No PWM headroom" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Speed and power · No PWM headroom" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad y potencia · sin margen PWM" } }
       }
     },
     "demo.status.isolated" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Simulated ride" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Simulated ride" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Viaje simulado" } }
       }
     },
     "demo.accessibility.badge" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Demo mode active" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Demo mode active" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Modo demo activo" } }
       }
     }
   },

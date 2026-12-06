@@ -133,6 +133,13 @@ final class GatedRideHistoryQuery: RideHistoryQuerying, @unchecked Sendable {
         try base.rideHistoryRollup(period: period, nowWallClockMs: nowWallClockMs, filter: filter)
     }
 
+    func storedHistoryWindow(
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> [MobileRideMapHistorySummaryDto] {
+        try base.storedHistoryWindow(nowWallClockMs: nowWallClockMs, filter: filter)
+    }
+
     func projectStoredHistoryContext(
         filter: MobileRideHistoryFilterDto,
         selectedRideID: String?,

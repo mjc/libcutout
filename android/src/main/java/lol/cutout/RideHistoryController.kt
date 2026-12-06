@@ -3,6 +3,7 @@ package lol.cutout
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileRideCursorDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
@@ -100,6 +101,31 @@ internal fun historyRouteMatchesRide(projectedIdentity: ByteArray?, selectedIden
 internal fun shouldFitHistoryRoute(previousIdentity: ByteArray?, currentIdentity: ByteArray, explicitFit: Boolean): Boolean =
     explicitFit || previousIdentity?.contentEquals(currentIdentity) != true
 
+/** Split detail timeline points into thumbnail segments on explicit discontinuities as well as segment ID changes. */
+internal fun buildThumbnailInputPointsFromTimeline(
+    points: List<MobileRideDetailPointDto>,
+): List<MobileRouteThumbnailInputPointDto> {
+    if (points.isEmpty()) return emptyList()
+    var syntheticSegmentId = 0u
+    var lastOriginalSegmentId: UInt? = null
+    val result = ArrayList<MobileRouteThumbnailInputPointDto>(points.size)
+    for ((index, pt) in points.withIndex()) {
+        if (index > 0 && (!pt.connectedToPrevious || pt.segmentId != lastOriginalSegmentId)) {
+            syntheticSegmentId += 1u
+        }
+        lastOriginalSegmentId = pt.segmentId
+        result.add(
+            MobileRouteThumbnailInputPointDto(
+                latitudeE7 = pt.latitudeE7,
+                longitudeE7 = pt.longitudeE7,
+                speedMmPerS = pt.speedMmPerS,
+                segmentId = syntheticSegmentId,
+            ),
+        )
+    }
+    return result
+}
+
 /** Rust-backed bounded ride-history queries. Stale asynchronous page and detail results are ignored. */
 class RideHistoryController(private val runtime: RideMapRuntime, private val now: () -> Long = System::currentTimeMillis) {
     var state = RideHistoryState()
@@ -149,6 +175,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         val retainedRide = selected ?: preview
         val retainedCount = if (preserveSelection) state.baseRides.size else 0
         state = state.copy(loading = true, loadingMore = false, error = null, selected = selected,
+            mapLayerMode = if (selected != null) state.mapLayerMode else RideMapLayerMode.STANDARD,
             listPreviewRide = preview, listPreviewRoute = if (preserveSelection) state.listPreviewRoute else null,
             route = if (preserveSelection) state.route else null,
             routeRideId = if (preserveSelection) state.routeRideId else null,
@@ -259,7 +286,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                     val retained = restoreRideSelection(retainedRide?.id?.bytes, searchList) { it.id.bytes }
                     when {
                         selected != null && retained != null -> select(retained)
-                        selected != null -> state = state.copy(selected = null)
+                        selected != null -> state = state.copy(selected = null, mapLayerMode = RideMapLayerMode.STANDARD)
                         preview != null -> state = state.copy(
                             listPreviewRide = retained,
                             listPreviewRoute = state.listPreviewRoute.takeIf { retained != null },
@@ -327,14 +354,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             result.fold(
                 onSuccess = { payload ->
                     val key = rideIdKey(ride.id)
-                    val enrichedThumb = payload.timeline.points.map { pt ->
-                        MobileRouteThumbnailInputPointDto(
-                            latitudeE7 = pt.latitudeE7,
-                            longitudeE7 = pt.longitudeE7,
-                            speedMmPerS = pt.speedMmPerS,
-                            segmentId = pt.segmentId,
-                        )
-                    }
+                    val enrichedThumb = buildThumbnailInputPointsFromTimeline(payload.timeline.points)
                     state = state.copy(
                         route = payload.route,
                         routeRideId = ride.id,
@@ -407,7 +427,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
 
     fun closeDetail() {
         detailGeneration++
-        state = state.copy(selected = null, listPreviewRide = state.selected,
+        state = state.copy(selected = null, mapLayerMode = RideMapLayerMode.STANDARD, listPreviewRide = state.selected,
             listPreviewRoute = state.route.takeIf {
                 state.selected?.let { historyRouteMatchesRide(state.routeRideId?.bytes, it.id.bytes) } == true
             }, route = null, routeRideId = null, detailTimeline = null, detailAggregates = null,

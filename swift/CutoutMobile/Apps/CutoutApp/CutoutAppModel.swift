@@ -1589,6 +1589,7 @@ final class CutoutAppModel {
             return false
         case .accepted(let selectedRow):
             lastGarageUpsert = nil
+            exitDemoSession()
             rideCockpitTracker.reset()
             refreshRideDisplayPreferencesForActiveDevice()
             retireStartupRestoration()
@@ -1643,6 +1644,7 @@ final class CutoutAppModel {
             return false
         }
         lastGarageUpsert = nil
+        exitDemoSession()
         rideCockpitTracker.reset()
         refreshRideDisplayPreferencesForActiveDevice()
         retireStartupRestoration()
@@ -1813,6 +1815,7 @@ final class CutoutAppModel {
         }
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
         lastGarageUpsert = nil
+        exitDemoSession()
         rideCockpitTracker.reset()
         applyPhoneAlarmActions(core.rideSessionStateHandle.deactivatePhoneAlarmDevice())
         phoneAlarmSettings = nil
@@ -1959,6 +1962,7 @@ final class CutoutAppModel {
         }
         switch phase {
         case .connecting, .discoveringServices, .subscribing:
+            exitDemoSession()
             if let selection = connectionState.selection {
                 device.connectionState = .connecting(selection, phase: phase)
             }
@@ -1982,6 +1986,7 @@ final class CutoutAppModel {
                 syncLiveActivity()
                 break
             }
+            exitDemoSession()
             if let selection = DevicePresentationModel.connectionSelection(
                 from: device.protocolIdentityCandidate
             ) {

@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -19,6 +20,7 @@ import lol.cutout.MainActivity
 import lol.cutout.PersonalRecordChipsView
 import lol.cutout.R
 import lol.cutout.RideCockpitPalette
+import lol.cutout.RideDashboardView
 import lol.cutout.RideDetailAggregatesView
 import lol.cutout.RideHistoryController
 import lol.cutout.RideHistoryPanel
@@ -29,6 +31,7 @@ import lol.cutout.RideMapSurface
 import lol.cutout.RouteThumbnailView
 import lol.cutout.SpeedColoredRouteSegment
 import lol.cutout.WeeklyRideChartView
+import lol.cutout.buildThumbnailInputPointsFromTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -49,8 +52,12 @@ import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailAggregateSampleDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
@@ -63,7 +70,12 @@ import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedIntensityTierDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailInputPointDto
+import uniffi.cutout_mobile_ffi.MobileValueQualityDto
+import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
+import uniffi.cutout_mobile_ffi.Speed
+import uniffi.cutout_mobile_ffi.SpeedReading
 import uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries
 import java.text.SimpleDateFormat
 import java.time.Duration
@@ -182,6 +194,21 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertNull(controller.state.selectedWeek)
             assertEquals(totalBeforeFilter, controller.state.rides.size)
             assertEquals(View.GONE, clearWeekBtn.visibility)
+
+            // AccessibilityNodeProvider exposes all 8 virtual weekly bars and supports ACTION_CLICK.
+            val provider = weeklyChart.accessibilityNodeProviderForTest()
+            val hostNode = checkNotNull(provider.createAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeProvider.HOST_VIEW_ID))
+            assertEquals(8, hostNode.childCount)
+            val week8Node = checkNotNull(provider.createAccessibilityNodeInfo(7))
+            assertTrue(week8Node.contentDescription.toString().isNotBlank())
+            assertTrue(week8Node.isClickable)
+            assertFalse(week8Node.isSelected)
+            assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertEquals(7.toUByte(), controller.state.selectedWeek?.weekIndex)
+            val week8SelectedNode = checkNotNull(provider.createAccessibilityNodeInfo(7))
+            assertTrue(week8SelectedNode.isSelected)
+            assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertNull(controller.state.selectedWeek)
 
             // Tap week 7 -> filters to current week, then Clear button clears it.
             val bar7 = checkNotNull(weeklyChart.barBounds(7))
@@ -334,9 +361,25 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertEquals(RideMapLayerMode.HYBRID, mapSurface.currentLayerMode())
             assertTrue(tagged<Button>(switcher, "ride_detail_layer_hybrid").isSelected)
 
-            // Navigating back restores Standard layer mode on the map surface.
+            // Navigating back restores Standard layer mode on both the map surface and controller state.
             assertTrue(panel.handleBack())
             assertEquals(RideMapLayerMode.STANDARD, mapSurface.currentLayerMode())
+            assertEquals(RideMapLayerMode.STANDARD, controller.state.mapLayerMode)
+
+            // Partial aggregate coverage (second ride never opened in detail) suppresses Fastest & Most climb PRs.
+            recordShortRide(runtime, System.currentTimeMillis() - 30_000L, latDelta = 0.0009)
+            val secondRefreshLatch = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading) secondRefreshLatch.countDown()
+            }
+            controller.refresh()
+            assertTrue(awaitWithMainLooper(secondRefreshLatch, 10, TimeUnit.SECONDS))
+            layoutAtPhoneSize(activity, panel)
+            assertTrue(controller.state.rides.size >= 2)
+            assertNotNull(findTag(panel, "ride_history_pr_longest"))
+            assertNull("Partial aggregate coverage must not claim Fastest PR", findTag(panel, "ride_history_pr_fastest"))
+            assertNull("Partial aggregate coverage must not claim Most climb PR", findTag(panel, "ride_history_pr_most_climb"))
         } finally {
             cleanupRide(runtime)
             panel.dispose()
@@ -459,6 +502,70 @@ class LocalPhase2AnalyticsAndDemoTest {
                 app.rides.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().toULong()) }, done)
             }
             assertNull("Demo Mode must never start a SQLite ride recording", activeRecording)
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(activity.mainLooper).idle()
+        }
+    }
+
+    @Test
+    fun phase2RoundOneRegressionsAreGuarded() {
+        val segmented = buildThumbnailInputPointsFromTimeline(
+            listOf(
+                MobileRideDetailPointDto(0uL, 400_000_000, -1_050_000_000, 4_000, 900u, 90u, 0u, false),
+                MobileRideDetailPointDto(1_000uL, 400_001_000, -1_050_000_000, 5_000, 880u, 90u, 0u, true),
+                MobileRideDetailPointDto(10_000uL, 400_010_000, -1_050_000_000, 6_000, 860u, 89u, 0u, false),
+                MobileRideDetailPointDto(11_000uL, 400_011_000, -1_050_000_000, 7_000, 850u, 89u, 0u, true),
+            ),
+        )
+        assertEquals(listOf(0u, 0u, 1u, 1u), segmented.map { it.segmentId })
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        controller.visible()
+        val app = activity.application as CutoutApplication
+        app.bluetooth.observe(null)
+        app.bluetooth.stopScan()
+
+        try {
+            val root = activity.window.decorView
+            layoutAtPhoneSize(activity, root)
+            assertTrue(tagged<Button>(root, "demo_profile_euc").performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutAtPhoneSize(activity, root)
+
+            val demoCtrl = activity.demoControllerForTest()
+            demoCtrl.stepTo(2_000uL)
+            val rideView = children(root).filterIsInstance<RideDashboardView>().first()
+            val gpsTextBefore = findTag(root, "ride.gps.speed")?.let { (it as TextView).text.toString() }
+            val sessionStrip = checkNotNull(findTag(root, "ride.cockpit.session_strip"))
+            val sessionTextsBefore = children(sessionStrip).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+
+            rideView.renderRecording(null)
+            rideView.renderPhoneSpeed(
+                MobilePhoneLocationReadbackDto(
+                    snapshot = MobilePhoneLocationSnapshotDto(
+                        latestSample = null,
+                        gpsSpeed = SpeedReading(
+                            Speed(22_000),
+                            MobileValueSourceDto.REPORTED,
+                            MobileValueQualityDto.KNOWN,
+                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                    ),
+                    receivedAtMonotonicMs = 1_000uL,
+                    freshness = MobilePhoneLocationFreshnessDto.FRESH,
+                    staleAfterMs = 3_000uL,
+                ),
+            )
+            layoutAtPhoneSize(activity, root)
+            val gpsTextAfter = findTag(root, "ride.gps.speed")?.let { (it as TextView).text.toString() }
+            val sessionTextsAfter = children(sessionStrip).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            assertEquals(gpsTextBefore, gpsTextAfter)
+            assertEquals(sessionTextsBefore, sessionTextsAfter)
+
+            assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
+            shadowOf(activity.mainLooper).idle()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(activity.mainLooper).idle()

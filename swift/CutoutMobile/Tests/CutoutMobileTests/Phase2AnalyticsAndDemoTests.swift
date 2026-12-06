@@ -301,7 +301,7 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         ])
 
         let segments = RideDetailRouteTraceBuilder.segments(from: timeline.points)
-        XCTAssertGreaterThanOrEqual(segments.count, 2)
+        XCTAssertEqual(segments.map(\.tier), [.fast, .send, .cruise])
         // Transition between tier 0 and tier 1 overlaps vertex, while gap does NOT bridge lat 40.002 to 40.008.
         for segment in segments {
             XCTAssertGreaterThanOrEqual(segment.coordinates.count, 2)
@@ -309,6 +309,28 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
                 XCTAssertLessThan(abs(pair.1.latitude - pair.0.latitude), 0.003)
             }
         }
+        let nonGapSegments = RideDetailRouteTraceBuilder.segments(
+            from: timeline.points,
+            backgroundGapSegmentIDs: [1]
+        )
+        XCTAssertEqual(nonGapSegments.map(\.tier), [.fast, .send])
+
+        let disconnectedSameSegment = mobileBuildRideDetailTimeline(samples: [
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 0, latitudeE7: 400_000_000, longitudeE7: -105_000_000,
+                speedMmPerS: 4_000, headroomPermille: 850, batteryPercent: 95, segmentId: 0
+            ),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 1_000, latitudeE7: 400_010_000, longitudeE7: -105_000_100,
+                speedMmPerS: 5_000, headroomPermille: 840, batteryPercent: 95, segmentId: 0
+            ),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 12_000, latitudeE7: 400_060_000, longitudeE7: -105_000_600,
+                speedMmPerS: 6_000, headroomPermille: 830, batteryPercent: 94, segmentId: 0
+            ),
+        ])
+        let thumbInputs = RideDetailTimelineBuilder.thumbnailInputPoints(from: disconnectedSameSegment.points)
+        XCTAssertEqual(thumbInputs.map(\.segmentId), [0, 0, 1])
 
         let fullAggregates = mobileComputeRideDetailAggregates(samples: [
             MobileRideDetailAggregateSampleDto(
@@ -477,6 +499,9 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
             "demo.badge",
             "demo.action.test_dropout",
             "demo.action.exit",
+            "demo.profile.euc.title",
+            "demo.profile.vesc.title",
+            "demo.profile.eskate.title",
         ]
         for key in keys {
             let resolved = pevLocalizedText(key)
