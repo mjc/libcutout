@@ -1,3 +1,4 @@
+import CoreLocation
 import CutoutMobile
 import CutoutMobileFFI
 import MapKit
@@ -45,6 +46,8 @@ struct RideMapHistoryDetailView: View {
     var routePresence: MobileRideMapRoutePresence = .emptyRide
     let music: RideMapHistoryMusicDetail
     let projectionRideID: String?
+    var detailTimeline: MobileRideDetailTimelineDto? = nil
+    var detailTimelineOriginWallClockMs: UInt64 = 0
     /// Rust's bounded projection supplies the camera; the default keeps older route-shell
     /// callers source-compatible until they pass the projection metadata through.
     var cameraRegion: MobileRideMapCameraRegion? = nil
@@ -68,6 +71,41 @@ struct RideMapHistoryDetailView: View {
     @Binding var isApplyingCamera: Bool
     let close: () -> Void
     @State private var startedSelectionTaskID: String?
+    @State private var cursorElapsedMs: UInt64 = 0
+
+    private var timelineOriginWallClockMs: UInt64 {
+        if detailTimelineOriginWallClockMs > 0 {
+            return detailTimelineOriginWallClockMs
+        }
+        return selectedRide?.createdAtMilliseconds ?? 0
+    }
+
+    private var timelineListeningEvents: [MobileRideDetailListeningEventInputDto] {
+        RideDetailTimelineBuilder.listeningEventInputs(
+            from: music.events,
+            originWallClockMs: timelineOriginWallClockMs
+        )
+    }
+
+    private var detailCursor: MobileRideDetailCursorDto? {
+        guard let detailTimeline, !detailTimeline.points.isEmpty else { return nil }
+        return RideDetailSyncedTimelineView.projectCursor(
+            timeline: detailTimeline,
+            listeningEvents: timelineListeningEvents,
+            cursorElapsedMs: cursorElapsedMs
+        )
+    }
+
+    private var scrubCursorCoordinate: CLLocationCoordinate2D? {
+        guard let detailCursor,
+            let latE7 = detailCursor.latitudeE7,
+            let lonE7 = detailCursor.longitudeE7
+        else { return nil }
+        return CLLocationCoordinate2D(
+            latitude: Double(latE7) / 10_000_000.0,
+            longitude: Double(lonE7) / 10_000_000.0
+        )
+    }
 
     private var selectedRide: MobileRideMapHistorySummaryDto? {
         guard let activeHistoryID else { return nil }
@@ -216,7 +254,9 @@ struct RideMapHistoryDetailView: View {
                                     ),
                                     mapPosition: $mapPosition,
                                     isApplyingCamera: $isApplyingCamera,
-                                    cameraDidChange: cameraDidChange
+                                    cameraDidChange: cameraDidChange,
+                                    scrubCursorCoordinate: scrubCursorCoordinate,
+                                    scrubCursorInGap: detailCursor?.inGap ?? false
                                 )
                                 .frame(height: Self.mapHeight(for: visibleHeight))
                                 .overlay(alignment: .bottomTrailing) {
@@ -274,7 +314,19 @@ struct RideMapHistoryDetailView: View {
                                     loadRoutePreview: loadRoutePreview,
                                     shareText: Self.shareText(for: ride),
                                     mapPosition: $mapPosition,
-                                    isApplyingCamera: $isApplyingCamera
+                                    isApplyingCamera: $isApplyingCamera,
+                                    detailTimeline: detailTimeline,
+                                    timelineListeningEvents: timelineListeningEvents,
+                                    cursorElapsedMs: $cursorElapsedMs,
+                                    activeListeningEventIndex: detailCursor?.activeListeningEventIndex.map(Int.init),
+                                    onSelectListeningEvent: { _, event in
+                                        let targetMs = RideDetailTimelineBuilder.elapsedMs(
+                                            for: event,
+                                            originWallClockMs: timelineOriginWallClockMs
+                                        )
+                                        let maxMs = detailTimeline?.totalDurationMs ?? targetMs
+                                        cursorElapsedMs = min(targetMs, maxMs)
+                                    }
                                 )
                             } else if !isWaitingForInitialProjection && activeHistoryID != nil && routeState != .loading
                             {
@@ -296,7 +348,11 @@ struct RideMapHistoryDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: selectionTaskID) {
             startedSelectionTaskID = selectionTaskID
+            cursorElapsedMs = 0
             ensureSelection(initialHistoryID)
+        }
+        .onChange(of: detailTimeline) { _, updatedTimeline in
+            cursorElapsedMs = updatedTimeline?.points.first?.elapsedMs ?? 0
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride-map.detail")

@@ -370,6 +370,15 @@ impl DatabaseWorker<'_> {
             Command::PhoneControl(command) => {
                 super::phone_control::dispatch(connection, command);
             }
+            Command::RideAnalytics(command) => {
+                super::ride_analytics::dispatch(connection, command);
+            }
+            Command::RideDisplay(command) => {
+                super::ride_display::dispatch(connection, command);
+            }
+            Command::Garage(command) => {
+                super::garage::dispatch(connection, command);
+            }
             Command::DeviceDrivetrain(command) => {
                 super::device_drivetrain::dispatch(connection, command);
             }

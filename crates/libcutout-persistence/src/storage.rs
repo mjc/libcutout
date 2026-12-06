@@ -69,6 +69,8 @@ pub use charging::*;
 pub(super) mod bms_voltage;
 mod device_drivetrain;
 mod device_vehicle;
+mod garage;
+pub use garage::GarageVehicleRecord;
 mod migrations;
 mod normalization;
 #[cfg(test)]
@@ -76,6 +78,9 @@ pub(crate) use normalization::pause_legacy_archive_for_test;
 #[cfg(test)]
 pub(crate) use normalization::test_compaction_completed_for;
 mod phone_control;
+mod ride_analytics;
+pub use ride_analytics::ProjectedRideDetailTimeline;
+mod ride_display;
 mod ride_inactivity;
 mod ride_write;
 mod service;
@@ -90,6 +95,27 @@ use ride_write::{
 
 const COMMAND_QUEUE_CAPACITY: usize = 64;
 pub(crate) const DATABASE_PAGE_SIZE_BYTES: u32 = 16 * 1024;
+/// Canonical `SQLite` expression computing one ride's duration in milliseconds.
+pub(super) const RIDE_DURATION_MS_SQL: &str = "CASE
+    WHEN rides.state IN ('stopped', 'interrupted', 'saved', 'discarded', 'imported')
+        THEN rides.completed_duration_ms
+    WHEN rides.monotonic_created_at_ms IS NOT NULL
+        AND rides.monotonic_last_event_ms IS NOT NULL
+        THEN MAX(0, rides.monotonic_last_event_ms - rides.monotonic_created_at_ms
+            - rides.paused_duration_ms
+            - CASE WHEN rides.state = 'paused' AND rides.paused_at_ms IS NOT NULL
+                THEN rides.monotonic_last_event_ms - rides.paused_at_ms ELSE 0 END)
+    WHEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id) IS NULL
+        OR (rides.monotonic_created_at_ms IS NOT NULL
+            AND (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
+                < rides.monotonic_created_at_ms)
+        THEN 0
+    WHEN rides.monotonic_created_at_ms IS NOT NULL
+        THEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
+             - rides.monotonic_created_at_ms
+    ELSE (SELECT MAX(monotonic_ms) - MIN(monotonic_ms)
+          FROM ride_points WHERE ride_id = rides.id)
+END";
 const MAX_QUERY_LIMIT: u32 = 500;
 /// Default number of rides loaded for one history page.
 pub const DEFAULT_HISTORY_PAGE_LIMIT: u32 = 50;
@@ -3763,6 +3789,46 @@ impl RideDatabase {
         })
     }
 
+    /// Loads per-device ride display preferences, falling back to any saved `"default"`
+    /// pre-connection profile and then to capability-appropriate vehicle-class defaults.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid or stored values are corrupt.
+    pub fn ride_display_preferences(
+        &self,
+        device_identity: &str,
+        vehicle_kind: cutout_core::VehicleKind,
+    ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::LoadForDevice {
+                device_identity,
+                vehicle_kind,
+                reply,
+            })
+        })
+    }
+
+    /// Atomically persists normalized per-device ride display preferences and returns the
+    /// stored normalized configuration.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid or the database cannot commit.
+    pub fn save_ride_display_preferences(
+        &self,
+        device_identity: &str,
+        preferences: cutout_core::RideDisplayPreferences,
+    ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::SaveForDevice {
+                device_identity,
+                preferences,
+                reply,
+            })
+        })
+    }
+
     /// Loads the saved phone-drive mode and limits for one stable device identity.
     ///
     /// A device with no explicit saved settings receives the disabled default. Legacy global
@@ -5835,6 +5901,9 @@ struct LiveCaptureEventWrite {
 
 enum Command {
     PhoneControl(phone_control::Command),
+    RideAnalytics(ride_analytics::Command),
+    RideDisplay(ride_display::Command),
+    Garage(garage::Command),
     DeviceVehicle(device_vehicle::Command),
     DeviceDrivetrain(device_drivetrain::Command),
     CaptureSubmission(capture_submission::Command),

@@ -1400,6 +1400,7 @@ public enum TelemetryPackVoltageDetail: Equatable, Hashable, Sendable {
 public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let at: MonotonicMilliseconds?
     public let speed: Speed?
+    public let speedObservedAt: MonotonicMilliseconds?
     public let speedSource: ReadbackSource?
     public let speedQuality: ReadbackQuality?
     public let operatingState: RideOperatingState
@@ -1410,6 +1411,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let batteryCurrent: BatteryCurrent?
     public let batteryCurrentObservedAt: MonotonicMilliseconds?
     public let voltageObservedAt: MonotonicMilliseconds?
+    public let pwmObservedAt: MonotonicMilliseconds?
     public let motorCurrent: PhaseCurrent?
     public let power: Power?
     public let powerFlow: PowerFlowDirection?
@@ -1434,6 +1436,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public init(
         at: MonotonicMilliseconds? = nil,
         speed: Speed? = nil,
+        speedObservedAt: MonotonicMilliseconds? = nil,
         speedSource: ReadbackSource? = nil,
         speedQuality: ReadbackQuality? = nil,
         operatingState: RideOperatingState = .unknown,
@@ -1444,6 +1447,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         batteryCurrent: BatteryCurrent? = nil,
         batteryCurrentObservedAt: MonotonicMilliseconds? = nil,
         voltageObservedAt: MonotonicMilliseconds? = nil,
+        pwmObservedAt: MonotonicMilliseconds? = nil,
         motorCurrent: PhaseCurrent? = nil,
         power: Power? = nil,
         powerFlow: PowerFlowDirection? = nil,
@@ -1467,6 +1471,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     ) {
         self.at = at
         self.speed = speed
+        self.speedObservedAt = speedObservedAt
         self.speedSource = speedSource
         self.speedQuality = speedQuality
         self.operatingState = operatingState
@@ -1477,6 +1482,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.batteryCurrent = batteryCurrent
         self.batteryCurrentObservedAt = batteryCurrentObservedAt
         self.voltageObservedAt = voltageObservedAt
+        self.pwmObservedAt = pwmObservedAt
         self.motorCurrent = motorCurrent
         self.power = power
         self.powerFlow = powerFlow
@@ -1522,6 +1528,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.init(
             at: dto.atMs.map { MonotonicMilliseconds($0.milliseconds) },
             speed: dto.speed?.value,
+            speedObservedAt: dto.speedObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             speedSource: dto.speed.map { ReadbackSource($0.source) },
             speedQuality: dto.speed.map { ReadbackQuality($0.quality) },
             operatingState: dto.operatingState,
@@ -1534,6 +1543,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
                 MonotonicMilliseconds($0.milliseconds)
             },
             voltageObservedAt: dto.voltageObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
+            pwmObservedAt: dto.pwmObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
             motorCurrent: dto.motorCurrent?.value,
@@ -1941,6 +1953,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
     public let warning: VescRideWarning
     public let stopReason: VescRideStopReason
     public let boardSpeed: Speed?
+    public let speedObservedAt: MonotonicMilliseconds?
     /// Trip shown on the ride screen. VESC uses the current logical ride route. Backfire uses the board's reported trip.
     public let tripDistance: Distance?
     /// Board lifetime distance when the connected protocol publishes one.
@@ -1975,6 +1988,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         warning: VescRideWarning = .unknown,
         stopReason: VescRideStopReason = .none,
         boardSpeed: Speed? = nil,
+        speedObservedAt: MonotonicMilliseconds? = nil,
         tripDistance: Distance? = nil,
         odometer: Distance? = nil,
         rideDuration: MonotonicMilliseconds? = nil,
@@ -2004,6 +2018,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         self.warning = warning
         self.stopReason = stopReason
         self.boardSpeed = boardSpeed
+        self.speedObservedAt = speedObservedAt
         self.tripDistance = tripDistance
         self.odometer = odometer
         self.rideDuration = rideDuration
@@ -2072,6 +2087,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
             warning: telemetry.vescWarning ?? .unknown,
             stopReason: telemetry.vescStopReason ?? .none,
             boardSpeed: telemetry.speed,
+            speedObservedAt: telemetry.speedObservedAt,
             tripDistance: tripDistance,
             odometer: boardDistances ? telemetry.distance : nil,
             rideDuration: statistics.map { MonotonicMilliseconds($0.durationMilliseconds) },
@@ -2335,15 +2351,29 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
         if case .available = self { true } else { false }
     }
 
+    public var isStale: Bool {
+        switch self {
+        case .available(_, _, .stale, _), .unavailable(.stale, _): true
+        default: false
+        }
+    }
+
     public static func euc(
         state: EucRideScreenState?,
         now: MonotonicMilliseconds
     ) -> Self {
-        let freshness =
+        let baseFreshness =
             state?.updateAge(
                 at: now,
                 staleAfter: RideTelemetryFreshnessPolicy.staleAfter
             ).freshness ?? .unavailable
+        let speedFreshness: EucRideUpdateFreshness =
+            if baseFreshness == .fresh, let speedAt = state?.telemetry?.speedObservedAt {
+                RideDisplayPolicy.telemetryIsFresh(observedAt: speedAt, now: now)
+                    ? .fresh : .stale
+            } else {
+                baseFreshness
+            }
         let severity = rideHeroSeverity(
             state?.warningState(
                 at: now,
@@ -2351,12 +2381,12 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
             ).severity ?? .unavailable
         )
         guard let state, state.telemetry?.speed != nil else {
-            return .unavailable(freshness: freshness, severity: severity)
+            return .unavailable(freshness: speedFreshness, severity: severity)
         }
         return .available(
             value: state.speedText,
             unit: state.speedUnit,
-            freshness: freshness,
+            freshness: speedFreshness,
             severity: severity
         )
     }
@@ -2365,20 +2395,27 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
         snapshot: VescRideSnapshot?,
         now: MonotonicMilliseconds
     ) -> Self {
-        let freshness =
+        let baseFreshness =
             snapshot?.updateAge(
                 at: now,
                 staleAfter: RideTelemetryFreshnessPolicy.staleAfter
             ).freshness ?? .unavailable
+        let speedFreshness: EucRideUpdateFreshness =
+            if baseFreshness == .fresh, let speedAt = snapshot?.speedObservedAt {
+                RideDisplayPolicy.telemetryIsFresh(observedAt: speedAt, now: now)
+                    ? .fresh : .stale
+            } else {
+                baseFreshness
+            }
         let severity = rideHeroSeverity(snapshot?.warning ?? .unknown)
         guard let boardSpeed = snapshot?.boardSpeed else {
-            return .unavailable(freshness: freshness, severity: severity)
+            return .unavailable(freshness: speedFreshness, severity: severity)
         }
         let readout = SpeedReadout(millimetersPerSecond: boardSpeed.value)
         return .available(
             value: readout.displayValue,
             unit: readout.displayUnit,
-            freshness: freshness,
+            freshness: speedFreshness,
             severity: severity
         )
     }
@@ -4320,7 +4357,7 @@ public struct EucRideScreenState: Equatable, Hashable, Sendable {
 }
 
 extension TelemetrySnapshot {
-    fileprivate var hasVisibleRideValues: Bool {
+    public var hasVisibleRideValues: Bool {
         speed != nil
             || voltage != nil
             || batteryCurrent != nil

@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 import SwiftUI
 
 /// Shared instrument composition; vehicle adapters supply meaning and supported readings.
@@ -79,11 +80,13 @@ struct PevRidePrimaryInstruments<Accessory: View, Instrument: View>: View {
     let instrument: (CGSize) -> Instrument
     let speedFraction: CGFloat
     let muted: Color
+    let clearsVisualValue: Bool
 
     init(
         speed: RideHeroReadout, caption: String, landscape: Bool,
         speedFraction: CGFloat = 0.42,
         muted: Color = PevColors.muted,
+        clearsVisualValue: Bool = false,
         @ViewBuilder speedAccessory: () -> Accessory,
         @ViewBuilder instrument: @escaping (CGSize) -> Instrument
     ) {
@@ -94,6 +97,7 @@ struct PevRidePrimaryInstruments<Accessory: View, Instrument: View>: View {
         self.instrument = instrument
         self.speedFraction = speedFraction
         self.muted = muted
+        self.clearsVisualValue = clearsVisualValue
     }
 
     var body: some View {
@@ -109,7 +113,9 @@ struct PevRidePrimaryInstruments<Accessory: View, Instrument: View>: View {
                 VStack(spacing: 0) {
                     PevRideSpeedReading(
                         speed: speed, caption: caption,
-                        pointSize: min(170, speedWidth, speedHeight * 0.88), muted: muted
+                        pointSize: min(170, speedWidth, speedHeight * 0.88),
+                        muted: muted,
+                        clearsVisualValue: clearsVisualValue
                     )
                     speedAccessory
                 }
@@ -137,10 +143,10 @@ extension PevRidePrimaryInstruments where Accessory == EmptyView {
 struct EucRideInstruments: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var showsReadings = false
-
-    private let portraitSpeedPointSize: CGFloat = 110
-    private let portraitGaugeWidth: CGFloat = 260
+    @State private var showsDisplaySettings = false
 
     let title: String
     let subtitle: String
@@ -153,13 +159,123 @@ struct EucRideInstruments: View {
     let tiles: [PevDashboardTile]
     let gpsSpeed: PevDashboardTile
     var disconnect: (() -> Void)? = nil
+    var telemetry: TelemetrySnapshot? = nil
+    var bmsSnapshot: BmsSnapshot? = nil
+    var phoneLocationReadback: PhoneLocationReadback? = nil
+    var now: MonotonicMilliseconds = MonotonicMilliseconds(0)
+    var displayPreferences: MobileRideDisplayPreferencesDto? = nil
+    var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
+    var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
+        maxSpeedMmPerS: nil,
+        minHeadroomPermille: nil,
+        peakPwmPermille: nil,
+        startBatteryPercent: nil,
+        latestBatteryPercent: nil,
+        batteryUsedPercent: nil,
+        maxPowerMilliwatts: nil,
+        maxTemperatureMillicelsius: nil
+    )
+    var rideDistanceMillimetres: UInt64? = nil
+    var isStale: Bool = false
+    var warningTitle: String? = nil
+    var isLoadingDisplayPreferences: Bool = false
+    var displayPreferencesLoadError: String? = nil
+    var displayPreferencesError: String? = nil
+    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
+    var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
+
+    private var effectivePreferences: MobileRideDisplayPreferencesDto {
+        displayPreferences
+            ?? MobileRideDisplayPreferencesDto(
+                faceStyle: .fused,
+                palette: .graphiteSignal,
+                tiles: [.packVoltage, .power, .temperature, .gpsSpeed],
+                showSessionStrip: false,
+                showEnvelopeRibbon: true,
+                alarmHeadroomPermille: 200
+            )
+    }
+
+    private var effectiveProjection: MobileHeadroomTraceProjectionDto {
+        if let headroomProjection {
+            return headroomProjection
+        }
+        let permille: Int? = {
+            guard !isStale, let headroom, case .available = headroom.metricValue, let progress = headroom.progress
+            else { return nil }
+            return Int((max(0, min(1, progress)) * 1_000).rounded())
+        }()
+        return RideCockpitTelemetryFormatter.singleSampleProjection(
+            headroomPermille: permille,
+            isStale: isStale,
+            alarmThresholdPermille: effectivePreferences.alarmHeadroomPermille
+        )
+    }
+
+    private var headroomIsStale: Bool {
+        isStale || effectiveProjection.isStale
+    }
+
+    private var batteryPercentValue: Int? {
+        if let reported = telemetry?.batteryLevelReported {
+            return Int(reported.value)
+        }
+        if let estimated = telemetry?.batteryLevelEstimated {
+            return Int(estimated.value)
+        }
+        if let batteryProgress {
+            return Int((max(0, min(1, batteryProgress)) * 100).rounded())
+        }
+        return nil
+    }
+
+    private var isBatteryEstimated: Bool {
+        guard let telemetry else { return false }
+        return telemetry.batteryLevelReported == nil && telemetry.batteryLevelEstimated != nil
+    }
+
+    private var packVoltageText: String? {
+        if let voltage = telemetry?.voltage {
+            return RideUnits.voltageText(millivolts: voltage.value, fractionDigits: 1)
+        }
+        if let tile = tile(.packVoltage), case .available(let display, _) = tile.metricValue {
+            return display
+        }
+        return nil
+    }
+
+    private var tileReadings: [RideCockpitTileReading] {
+        if let telemetry {
+            return RideCockpitTelemetryFormatter.tileReadings(
+                for: effectivePreferences.tiles,
+                telemetry: telemetry,
+                bmsSnapshot: bmsSnapshot,
+                phoneLocation: phoneLocationReadback
+                    ?? PhoneLocationReadback(
+                        snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
+                    ),
+                now: now,
+                isStale: isStale,
+                speedUnit: speed.displayUnit ?? RideUnits.speedUnit
+            )
+        }
+        return RideCockpitTelemetryFormatter.tileReadings(
+            for: effectivePreferences.tiles,
+            legacyTiles: tiles,
+            gpsSpeed: gpsSpeed,
+            isStale: isStale
+        )
+    }
 
     var body: some View {
+        let prefs = effectivePreferences
+        let palette = RideCockpitPaletteTokens.resolve(
+            palette: prefs.palette,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
         GeometryReader { geometry in
             let bounds = geometry.frame(in: .global)
-            // The compact player can cover this surface without changing its proposal.
-            // Shorten only when that player intersects the viewport. The speed, gauge,
-            // and readings stay in one block under the header, above the tab bar.
             let obstruction = musicCompactPlayerFrame?.intersection(bounds)
             let visibleHeight =
                 obstruction.map {
@@ -168,61 +284,186 @@ struct EucRideInstruments: View {
             let landscape =
                 verticalSizeClass == .compact
                 || (verticalSizeClass == nil && geometry.size.width > geometry.size.height)
-            // Full-size instruments fit in 600pt. A player below that line must not
-            // resize them; a player that cuts into the cluster scales to the room left.
-            let fullPortraitLayoutHeight: CGFloat = 600
-            let scaleBasis =
-                visibleHeight >= fullPortraitLayoutHeight ? geometry.size.height : visibleHeight
-            let constrainedScale = max(0.45, min(1, (scaleBasis - 344) / 256))
-            let speedPointSize = portraitSpeedPointSize * constrainedScale
-            let gaugeWidth = min(portraitGaugeWidth, max(0, geometry.size.width - 48)) * constrainedScale
-            VStack(spacing: 12) {
-                header
+            let fullPortraitLayoutHeight: CGFloat = 580
+            let scaleBasis = visibleHeight >= fullPortraitLayoutHeight ? fullPortraitLayoutHeight : visibleHeight
+            let compact = !landscape && scaleBasis < 560
+            let constrainedScale = max(0.50, min(1, (scaleBasis - 220) / 360))
+            let speedPointSize: CGFloat = landscape ? min(116, geometry.size.width * 0.18) : 72 * constrainedScale
+            let spacing: CGFloat = compact ? 5 : 7
+
+            VStack(spacing: spacing) {
+                header(palette: palette)
                 if landscape {
-                    HStack(spacing: 24) {
-                        primaryInstruments(
-                            landscape: true, speedPointSize: min(132, geometry.size.width * 0.2),
-                            gaugeWidth: min(220, max(0, geometry.size.width * 0.34))
-                        )
-                        VStack(spacing: 12) {
-                            energyReadings
-                            secondaryReadings
+                    HStack(alignment: .top, spacing: 18) {
+                        VStack(spacing: 8) {
+                            PevRideSpeedReading(
+                                speed: speed,
+                                caption: localizedAppText("euc.speed.caption"),
+                                pointSize: speedPointSize,
+                                muted: palette.mutedInk,
+                                clearsVisualValue: isStale
+                            )
+                            .frame(maxWidth: .infinity)
+                            RideCockpitHeadroomInstrument(
+                                faceStyle: prefs.faceStyle,
+                                palette: palette,
+                                projection: effectiveProjection,
+                                showEnvelopeRibbon: prefs.showEnvelopeRibbon,
+                                isStale: headroomIsStale,
+                                warningTitle: warningTitle,
+                                compact: true,
+                                accessibilityLabelText: localizedAppText("ride.safety.pwm_headroom"),
+                                accessibilityValueOverride: headroomAccessibilityValue
+                            )
+                            .accessibilityIdentifier("euc.ride.headroom")
                         }
-                        .frame(width: min(320, geometry.size.width * 0.4))
+                        .frame(maxWidth: .infinity)
+
+                        VStack(spacing: 6) {
+                            if prefs.showSessionStrip {
+                                RideCockpitSessionStrip(
+                                    rideDistanceMillimetres: rideDistanceMillimetres ?? telemetry?.tripDistance?.value,
+                                    sessionPeaks: sessionPeaks,
+                                    palette: palette,
+                                    compact: true,
+                                    speedUnit: speed.displayUnit ?? RideUnits.speedUnit
+                                )
+                            }
+                            RideCockpitBatteryBar(
+                                batteryPercent: batteryPercentValue,
+                                isEstimated: isBatteryEstimated,
+                                packVoltageText: packVoltageText,
+                                cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
+                                isStale: isStale,
+                                palette: palette,
+                                compact: true,
+                                onTap: { showsReadings = true }
+                            )
+                            RideCockpitTileDeck(
+                                readings: tileReadings,
+                                palette: palette,
+                                compact: true,
+                                tileMinHeight: 34
+                            )
+                        }
+                        .frame(width: min(360, geometry.size.width * 0.48))
                     }
                 } else {
-                    primaryInstruments(
-                        landscape: false, speedPointSize: speedPointSize, gaugeWidth: gaugeWidth
+                    PevRideSpeedReading(
+                        speed: speed,
+                        caption: localizedAppText("euc.speed.caption"),
+                        pointSize: speedPointSize,
+                        muted: palette.mutedInk,
+                        clearsVisualValue: isStale
                     )
-                    VStack(spacing: 10) {
-                        energyReadings
-                        secondaryReadings
+                    .frame(maxWidth: .infinity)
+                    .frame(height: speedPointSize * 1.05)
+
+                    RideCockpitHeadroomInstrument(
+                        faceStyle: prefs.faceStyle,
+                        palette: palette,
+                        projection: effectiveProjection,
+                        showEnvelopeRibbon: prefs.showEnvelopeRibbon,
+                        isStale: headroomIsStale,
+                        warningTitle: warningTitle,
+                        compact: compact,
+                        accessibilityLabelText: localizedAppText("ride.safety.pwm_headroom"),
+                        accessibilityValueOverride: headroomAccessibilityValue
+                    )
+                    .accessibilityIdentifier("euc.ride.headroom")
+
+                    if prefs.showSessionStrip {
+                        RideCockpitSessionStrip(
+                            rideDistanceMillimetres: rideDistanceMillimetres ?? telemetry?.tripDistance?.value,
+                            sessionPeaks: sessionPeaks,
+                            palette: palette,
+                            compact: compact,
+                            speedUnit: speed.displayUnit ?? RideUnits.speedUnit
+                        )
                     }
-                    .fixedSize(horizontal: false, vertical: true)
+
+                    RideCockpitBatteryBar(
+                        batteryPercent: batteryPercentValue,
+                        isEstimated: isBatteryEstimated,
+                        packVoltageText: packVoltageText,
+                        cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
+                        isStale: isStale,
+                        palette: palette,
+                        compact: compact,
+                        onTap: { showsReadings = true }
+                    )
+
+                    RideCockpitTileDeck(
+                        readings: tileReadings,
+                        palette: palette,
+                        compact: compact,
+                        tileMinHeight: compact ? 32 : 42
+                    )
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 16)
             .padding(.top, landscape ? 8 : 0)
-            .padding(.bottom, 12)
+            .padding(.bottom, compact ? 6 : 10)
             .frame(width: geometry.size.width, height: visibleHeight, alignment: .top)
-            .foregroundStyle(PevColors.primaryText)
+            .foregroundStyle(palette.ink)
         }
-        .background(PevColors.pageBackground)
+        .background(palette.canvas.ignoresSafeArea())
         .sheet(isPresented: $showsReadings) {
             PevRideReadingsDetail(tiles: tiles + [gpsSpeed], footpadText: nil)
         }
+        .sheet(isPresented: $showsDisplaySettings) {
+            if let onSaveDisplayPreferences {
+                RideDisplaySettingsSheet(
+                    vehicleKind: .electricUnicycle,
+                    preferences: prefs,
+                    isLoading: isLoadingDisplayPreferences,
+                    loadError: displayPreferencesLoadError,
+                    saveError: displayPreferencesError,
+                    onRetryLoad: onRetryLoadDisplayPreferences,
+                    onUpdate: onSaveDisplayPreferences
+                )
+            }
+        }
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
+    private var headroomAccessibilityValue: String {
+        guard !headroomIsStale else {
+            return PevDashboardMetricValue.unavailable.accessibilityText
+        }
+        if let headroom {
+            return headroom.metricValue.accessibilityText
+        }
+        if let latest = effectiveProjection.latestHeadroomPermille {
+            return RideUnits.permillePercentText(latest) + "%"
+        }
+        return PevDashboardMetricValue.unavailable.accessibilityText
+    }
+
+    private func header(palette: RideCockpitPaletteTokens) -> some View {
+        HStack(spacing: 4) {
             PevRideStatusHeader(
                 title: title, subtitle: subtitle, statusTone: statusTone,
                 captureStatusText: captureStatusText, quietStatus: true
             )
+            if onSaveDisplayPreferences != nil {
+                Button {
+                    showsDisplaySettings = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pevLocalizedText("ride.display.customize"))
+                .accessibilityIdentifier("ride.display.customize")
+            }
             if let disconnect {
                 Button(action: disconnect) {
                     Image(systemName: "xmark")
                         .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.ink)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -233,90 +474,6 @@ struct EucRideInstruments: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dashboard.top.navigation")
-    }
-
-    private func primaryInstruments(landscape: Bool, speedPointSize: CGFloat, gaugeWidth: CGFloat) -> some View {
-        let gaugeHeight = gaugeWidth / 2 + 60
-        let layout = landscape ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 4))
-        return layout {
-            speedReading(pointSize: speedPointSize)
-                .frame(maxWidth: .infinity)
-                .frame(height: speedPointSize * 1.15)
-            EucHeadroomGauge(headroom: headroom, percentage: headroomNumber)
-                .frame(width: gaugeWidth, height: gaugeHeight)
-        }
-    }
-
-    private func speedReading(pointSize: CGFloat) -> some View {
-        PevRideSpeedReading(speed: speed, caption: localizedAppText("euc.speed.caption"), pointSize: pointSize)
-    }
-
-    private var energyReadings: some View {
-        HStack(alignment: .top) {
-            // Limp-home distance is not a range-at-current-pace estimate.
-            PevInstrumentReading(
-                label: localizedAppText("euc.ride.range"), value: .unavailable,
-                unit: RideUnits.distanceUnit(forSpeedUnit: speed.displayUnit ?? RideUnits.speedUnit),
-                pointSize: 52, identifier: "euc.ride.range"
-            )
-            Spacer(minLength: 16)
-            batteryReading
-        }
-        .padding(.vertical, 14)
-        .overlay(alignment: .top) { Rectangle().fill(PevColors.cardStroke).frame(height: 1) }
-        .overlay(alignment: .bottom) { Rectangle().fill(PevColors.cardStroke).frame(height: 1) }
-    }
-
-    private var batteryReading: some View {
-        let battery = tile(.batteryLevel)
-        let value = battery?.metricValue ?? .unavailable
-        return Button {
-            showsReadings = true
-        } label: {
-            PevInstrumentReading(
-                label: localizedAppText("ride.metric.battery"), value: value,
-                unit: RideUnits.percentUnit, pointSize: 52, identifier: "euc.ride.battery",
-                alignment: .trailing, showsDisclosure: true, showsProgress: true, progress: batteryProgress
-            )
-            .visualContent
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(localizedAppText("ride.metric.battery"))
-        .accessibilityValue(value.accessibilityValue(unit: RideUnits.percentUnit, detail: battery?.detail ?? ""))
-        .accessibilityHint(localizedAppText("ride.readings.open"))
-        .accessibilityIdentifier("ride.readings.open")
-    }
-
-    private var secondaryReadings: some View {
-        HStack(alignment: .top, spacing: 12) {
-            secondary(.packVoltage, alignment: .leading)
-            Spacer(minLength: 0)
-            secondary(.power, alignment: .center)
-            Spacer(minLength: 0)
-            secondary(.thermal, alignment: .trailing)
-        }
-    }
-
-    private func secondary(_ kind: PevDashboardTileKind, alignment: HorizontalAlignment) -> some View {
-        let reading = tile(kind)
-        return PevInstrumentReading(
-            label: secondaryLabel(kind), value: reading?.metricValue ?? .unavailable,
-            unit: reading?.unit ?? "", pointSize: 23, identifier: "euc.ride.\(kind)", alignment: alignment,
-            detail: reading?.detail ?? ""
-        )
-    }
-
-    private func secondaryLabel(_ kind: PevDashboardTileKind) -> String {
-        switch kind {
-        case .packVoltage: localizedAppText("euc.ride.voltage")
-        case .power: localizedAppText("euc.ride.power")
-        case .thermal: localizedAppText("euc.ride.temperature")
-        default: tile(kind)?.label ?? ""
-        }
     }
 
     private func tile(_ kind: PevDashboardTileKind) -> PevDashboardTile? {
@@ -330,9 +487,22 @@ struct PevRideSpeedReading: View {
     let caption: String
     let pointSize: CGFloat
     var muted: Color = PevColors.muted
+    var clearsVisualValue: Bool = false
+
+    var resolvedDisplayText: String {
+        (clearsVisualValue || speed.isStale)
+            ? RideCockpitTelemetryFormatter.unavailablePlaceholder
+            : (speed.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
+    }
+
+    var resolvedAccessibilityValue: String {
+        (clearsVisualValue || speed.isStale)
+            ? RideHeroReadout.unavailable(freshness: .stale, severity: .caution).accessibilityValue
+            : speed.accessibilityValue
+    }
 
     var body: some View {
-        let value = Text(speed.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
+        let value = Text(resolvedDisplayText)
             .font(.system(size: pointSize, weight: .bold))
             .monospacedDigit()
             .tracking(-pointSize * 0.055)
@@ -343,7 +513,7 @@ struct PevRideSpeedReading: View {
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .accessibilityLabel(caption)
-            .accessibilityValue(speed.accessibilityValue)
+            .accessibilityValue(resolvedAccessibilityValue)
             .accessibilityIdentifier("ride.hero.speed")
     }
 }

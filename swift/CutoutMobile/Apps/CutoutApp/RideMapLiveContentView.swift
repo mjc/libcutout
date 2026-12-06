@@ -7,7 +7,13 @@ import SwiftUI
 #endif
 
 struct RideMapLiveContentView: View {
+    static let cameraControlSize: CGFloat = 56
+    static let drawerCornerRadius: CGFloat = 24
+
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
+    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let displayPoints: [MobileRideMapRouteDisplayPoint]
     let routeID: String
@@ -42,52 +48,77 @@ struct RideMapLiveContentView: View {
 
     @State private var isDiscardConfirmationPresented = false
     @State private var didPlaceInitialCamera = false
+    @State private var drawerContentHeight: CGFloat = 0
+
+    private var palette: RideCockpitPaletteTokens {
+        paletteTokens
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
 
     var body: some View {
         GeometryReader { viewport in
             let visibleHeight = RideViewportLayout.visibleHeight(
                 in: viewport, musicPlayerFrame: musicCompactPlayerFrame)
-            VStack(spacing: 0) {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        RideMapCanvasView(
-                            points: displayPoints,
-                            routeID: routeID,
-                            projectionVersion: projectionVersion,
-                            showsStartMarker: showsRecordedBounds,
-                            showsEndMarker: showsRecordedBounds,
-                            showsCurrentMarker: true,
-                            endpointMetadata: endpointMetadata,
-                            cameraRegion: cameraRegion,
-                            segments: segments,
-                            contextRoutes: [],
-                            fitsRouteOnChange: isTerminalRide,
-                            cameraFitID: cameraFitID,
-                            mapPosition: $mapPosition,
-                            isApplyingCamera: $isApplyingCamera,
-                            cameraDidChange: { _ in
-                                followsLatestPoint = false
-                            },
-                            cameraSpanDidChange: cameraSpanDidChange,
-                            defaultCameraSpan: isTerminalRide ? nil : cameraSpan,
-                            defaultCameraCenter: isTerminalRide
-                                ? nil : RideMapCanvasView.validatedCoordinate(userLocationCenter),
-                            currentLocation: Self.phoneLocationAnnotationCoordinate(
-                                routePoints: displayPoints,
-                                location: userLocationCenter
-                            )
-                        )
-                        .frame(height: RideViewportLayout.mapHeight(for: visibleHeight))
-                        .frame(maxWidth: .infinity)
-                        .overlay(alignment: .topTrailing) {
-                            RideMapCameraControlsView(
-                                mode: cameraActionMode,
-                                action: performCameraAction
-                            )
-                            .padding(12)
-                        }
+            let maxDrawerHeight = min(visibleHeight, max(180, visibleHeight * 0.58))
+            let resolvedDrawerHeight: CGFloat? =
+                drawerContentHeight > 0 ? min(drawerContentHeight, maxDrawerHeight) : nil
+            let drawerShape = UnevenRoundedRectangle(
+                topLeadingRadius: Self.drawerCornerRadius,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: Self.drawerCornerRadius,
+                style: .continuous
+            )
+            let topBorderWidth = max(1.5, palette.borderWidth)
 
-                        VStack(alignment: .leading, spacing: 12) {
+            ZStack(alignment: .bottom) {
+                RideMapCanvasView(
+                    points: displayPoints,
+                    routeID: routeID,
+                    projectionVersion: projectionVersion,
+                    showsStartMarker: showsRecordedBounds,
+                    showsEndMarker: showsRecordedBounds,
+                    showsCurrentMarker: true,
+                    endpointMetadata: endpointMetadata,
+                    cameraRegion: cameraRegion,
+                    segments: segments,
+                    contextRoutes: [],
+                    fitsRouteOnChange: isTerminalRide,
+                    cameraFitID: cameraFitID,
+                    mapPosition: $mapPosition,
+                    isApplyingCamera: $isApplyingCamera,
+                    cameraDidChange: { _ in
+                        followsLatestPoint = false
+                    },
+                    cameraSpanDidChange: cameraSpanDidChange,
+                    defaultCameraSpan: isTerminalRide ? nil : cameraSpan,
+                    defaultCameraCenter: isTerminalRide
+                        ? nil : RideMapCanvasView.validatedCoordinate(userLocationCenter),
+                    currentLocation: Self.phoneLocationAnnotationCoordinate(
+                        routePoints: displayPoints,
+                        location: userLocationCenter
+                    )
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Spacer(minLength: 0)
+                        RideMapCameraControlsView(
+                            mode: cameraActionMode,
+                            palette: palette,
+                            action: performCameraAction
+                        )
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 14) {
                             RideMapLiveStatusView(
                                 displayPointCount: displayPoints.count,
                                 snapshot: snapshot,
@@ -100,7 +131,8 @@ struct RideMapLiveContentView: View {
                                 pointsTruncated: pointsTruncated,
                                 segmentsOmittedByBudget: segmentsOmittedByBudget,
                                 segments: segments,
-                                canonicalBackgroundGapCount: canonicalBackgroundGapCount
+                                canonicalBackgroundGapCount: canonicalBackgroundGapCount,
+                                palette: palette
                             )
                             RideMapSummaryView(snapshot: snapshot, speed: speed, vehicleName: vehicleName)
                             RideMapControlsView(
@@ -119,22 +151,37 @@ struct RideMapLiveContentView: View {
                                 stop: stop,
                                 start: start
                             )
-
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 16)
                         .padding(.bottom, 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            PevColors.pageBackground,
-                            in: UnevenRoundedRectangle(
-                                topLeadingRadius: 28,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: 28
-                            )
-                        )
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.size.height
+                        } action: { height in
+                            if abs(drawerContentHeight - height) > 0.5 {
+                                drawerContentHeight = height
+                            }
+                        }
                     }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: resolvedDrawerHeight)
+                    .frame(maxWidth: .infinity, maxHeight: maxDrawerHeight)
+                    .background(palette.canvas, in: drawerShape)
+                    .overlay(alignment: .top) {
+                        drawerShape
+                            .strokeBorder(palette.border, lineWidth: topBorderWidth)
+                            .mask(alignment: .top) {
+                                VStack(spacing: 0) {
+                                    Rectangle().frame(height: Self.drawerCornerRadius + 2)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            .allowsHitTesting(false)
+                    }
+                    .clipShape(drawerShape)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("ride-map.live-viewport")
                 }
             }
             .frame(height: visibleHeight, alignment: .top)
@@ -142,8 +189,6 @@ struct RideMapLiveContentView: View {
             // and hit testing to the measured viewport above its music accessory.
             .clipped()
             .contentShape(Rectangle())
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("ride-map.live-viewport")
         }
         .onChange(of: routeID) { _, _ in
             followsLatestPoint = true
@@ -368,22 +413,43 @@ struct RideMapLiveContentView: View {
 
 private struct RideMapCameraControlsView: View {
     let mode: RideMapLiveContentView.CameraActionMode
+    let palette: RideCockpitPaletteTokens
     let action: () -> Void
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let borderWidth = max(1.5, palette.borderWidth)
+        let fill = mode == .unavailable ? palette.elevatedCard : palette.card
+        let foreground: Color =
+            switch mode {
+            case .following: palette.accent
+            case .notFollowing, .showFullRide: palette.ink
+            case .unavailable: palette.mutedInk.opacity(0.55)
+            }
+        let border: Color =
+            switch mode {
+            case .following: palette.accent
+            case .notFollowing, .showFullRide: palette.ink.opacity(0.45)
+            case .unavailable: palette.border
+            }
+
         let button = Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: 20, weight: .semibold))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .font(.system(size: 22, weight: .bold))
+                .frame(
+                    width: RideMapLiveContentView.cameraControlSize,
+                    height: RideMapLiveContentView.cameraControlSize
+                )
+                .contentShape(shape)
                 .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(mode == .unavailable ? PevColors.muted : PevColors.brand)
-        .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 14))
+        .foregroundStyle(foreground)
+        .background(fill, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: 14).strokeBorder(PevColors.cardStroke, lineWidth: 1)
+            shape.strokeBorder(border, lineWidth: borderWidth)
         }
+        .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
         .disabled(mode == .unavailable)
         .accessibilityLabel(localizedAppText(mode == .showFullRide ? "ride_map.show_full_ride" : "ride_map.recenter"))
         .accessibilityIdentifier("ride-map.recenter")
@@ -425,6 +491,7 @@ private struct RideMapLiveStatusView: View {
     let segmentsOmittedByBudget: Bool
     let segments: [MobileRideMapSegmentDisplayMetadata]
     let canonicalBackgroundGapCount: UInt64
+    let palette: RideCockpitPaletteTokens
 
     var body: some View {
 
@@ -433,19 +500,27 @@ private struct RideMapLiveStatusView: View {
                 localizedAppText("ride_map.persistence_unavailable"),
                 systemImage: "exclamationmark.triangle.fill"
             )
-            .font(.subheadline)
-            .foregroundStyle(.orange)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.warningInk)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.warningFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.warningBorder, lineWidth: max(1.5, palette.borderWidth))
+            }
             .accessibilityIdentifier("ride-map.persistence-warning")
         } else if availability != .ready && availability != .storageUnavailable {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "location.slash")
-                    .font(.system(size: 20))
+                    .font(.system(size: 20, weight: .semibold))
                     .accessibilityHidden(true)
                 Text(availabilityVisibleText)
-                    .font(.subheadline)
+                    .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(.orange)
+            .foregroundStyle(palette.caution)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(availabilityText)
             .accessibilityIdentifier("ride-map.location-availability")
@@ -453,12 +528,21 @@ private struct RideMapLiveStatusView: View {
 
         #if os(iOS)
             if snapshot?.locationAcquisition?.recoveryAction == .openSettings {
+                let buttonShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
                 Button {
                     openLocationSettings()
                 } label: {
                     Label(localizedAppText("ride_map.open_settings"), systemImage: "gear")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(palette.card, in: buttonShape)
+                        .overlay {
+                            buttonShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                        }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("ride-map.location-settings")
             }
         #endif
@@ -468,20 +552,29 @@ private struct RideMapLiveStatusView: View {
                 localizedAppText("ride_map.command_failed"),
                 systemImage: "exclamationmark.circle.fill"
             )
-            .font(.subheadline)
-            .foregroundStyle(.orange)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.warningInk)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.warningFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.warningBorder, lineWidth: max(1.5, palette.borderWidth))
+            }
             .accessibilityIdentifier("ride-map.command-error")
         }
 
         HStack(spacing: 8) {
             if snapshot?.state == .active || snapshot?.state == .paused {
-                Circle()
-                    .fill(snapshot?.state == .paused ? PevColors.brand : PevColors.green)
-                    .frame(width: 8, height: 8)
+                Image(systemName: snapshot?.state == .paused ? "pause.circle.fill" : "record.circle.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(snapshot?.state == .paused ? palette.caution : palette.safe)
                     .accessibilityHidden(true)
             }
             Text(statusTitle)
-                .font(.headline.weight(.semibold))
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.ink)
                 .accessibilityAddTraits(.isHeader)
         }
         .accessibilityElement(children: .combine)

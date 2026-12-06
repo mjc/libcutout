@@ -585,6 +585,10 @@ public final class CutoutSessionCore: NSObject {
     private var connectionGattInventory: [MobileGattFingerprintDto] = []
     private var suppressReconnect = false
     private var pendingReconnectToken: UInt64?
+    private var pendingSavedConnect: (platformIdentifier: String, displayName: String?, generation: UInt64)?
+    private var pendingSavedConnectGeneration: UInt64 = 0
+    private var pendingSavedConnectTimeoutWorkItem: DispatchWorkItem?
+    private let savedVehicleConnectTimeoutMilliseconds: UInt64
     private var admittedRetryTokenForPreparation: ConnectionAttemptToken?
     private let reconnectController: ConnectionReconnectController
     private let reconnectJitter: () -> Double
@@ -795,6 +799,7 @@ public final class CutoutSessionCore: NSObject {
         #endif
         connectionDeadlineWorkItem?.cancel()
         protocolDetectionExpiryWorkItem?.cancel()
+        pendingSavedConnectTimeoutWorkItem?.cancel()
         captureProgressTimer?.cancel()
     }
 
@@ -851,6 +856,7 @@ public final class CutoutSessionCore: NSObject {
             displayPublisher: (any CutoutSessionDisplayPublishing)? = nil,
             phoneLocationAdapter: (any CutoutSessionPhoneLocationAdapting)? = nil,
             rideMapRecorder: (any CutoutSessionRideMapRecording)? = nil,
+            savedVehicleConnectTimeoutMilliseconds: UInt64 = 10_000,
             bleQueue: DispatchQueue = DispatchQueue(label: "io.cutout.corebluetooth")
         ) {
             let rustSessionState =
@@ -880,6 +886,7 @@ public final class CutoutSessionCore: NSObject {
             self.injectedDisplayPublisher = displayPublisher
             self.injectedPhoneLocationAdapter = phoneLocationAdapter
             self.injectedRideMapRecorder = rideMapRecorder
+            self.savedVehicleConnectTimeoutMilliseconds = savedVehicleConnectTimeoutMilliseconds
             super.init()
             bleQueue.setSpecific(key: bleQueueKey, value: ())
         }
@@ -917,6 +924,7 @@ public final class CutoutSessionCore: NSObject {
             self.injectedDisplayPublisher = nil
             self.injectedPhoneLocationAdapter = nil
             self.injectedRideMapRecorder = nil
+            self.savedVehicleConnectTimeoutMilliseconds = 10_000
             super.init()
             bleQueue.setSpecific(key: bleQueueKey, value: ())
         }
@@ -975,17 +983,193 @@ public final class CutoutSessionCore: NSObject {
             let snapshot = rustSessionState.observeDiscovery(observation: DiscoveryObservation(advertisement))
             storedScanState = DevicePickerScanState(status: .scanning, discoverySnapshot: snapshot)
             publishScanState()
+            fulfillPendingSavedConnectIfMatching(advertisement: advertisement, snapshot: snapshot)
         }
+    }
+
+    @discardableResult
+    public func connectSavedVehicle(platformIdentifier: String, displayName: String? = nil) -> Bool {
+        let trimmedIdentifier = platformIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedIdentifier.isEmpty else { return false }
+        #if DEBUG
+            if let testScript {
+                return onBleQueue {
+                    connectSavedVehicle(
+                        testScript: testScript,
+                        platformIdentifier: trimmedIdentifier,
+                        displayName: displayName
+                    )
+                }
+            }
+        #endif
+        return onBleQueue {
+            guard rustSessionState.captureLifecycleSnapshot().canPair else { return false }
+            cancelPendingSavedConnect()
+
+            if let connected = connectIfDiscoveredOrRetrievedOnBleQueue(
+                platformIdentifier: trimmedIdentifier,
+                fallbackName: displayName
+            ) {
+                return connected
+            }
+
+            if let central {
+                switch central.state {
+                case .unauthorized, .poweredOff, .unsupported:
+                    return false
+                case .unknown, .resetting, .poweredOn:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+
+            if connectionAttempt != nil || peripheral != nil {
+                let sameTarget =
+                    connectionAttempt?.token.platformIdentifier == trimmedIdentifier
+                    || peripheral?.identifier.uuidString == trimmedIdentifier
+                let stagedVescBoardProfile = sameTarget ? vescBoardProfile : nil
+                let stagedChargeEstimateProfile = sameTarget ? chargeEstimateProfile : nil
+                disconnectAndScanOnBleQueue()
+                if sameTarget {
+                    vescBoardProfile = stagedVescBoardProfile
+                    chargeEstimateProfile = stagedChargeEstimateProfile
+                }
+            }
+
+            queuePendingSavedConnectOnBleQueue(
+                platformIdentifier: trimmedIdentifier,
+                displayName: displayName
+            )
+            return true
+        }
+    }
+
+    private func connectIfDiscoveredOrRetrievedOnBleQueue(
+        platformIdentifier: String,
+        fallbackName: String?
+    ) -> Bool? {
+        assertOnBleQueue()
+        let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
+        if let peripheral = discoveredPeripherals[identifier] {
+            let snapshot = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
+            let advertisement =
+                snapshot.advertisement(platformIdentifier: platformIdentifier)
+                ?? CoreBluetoothAdvertisement(
+                    peripheralIdentifier: identifier,
+                    localName: peripheral.name ?? fallbackName,
+                    advertisedServiceUuids: (peripheral.services ?? [])
+                        .compactMap { BluetoothUuid(coreBluetoothUuid: $0.uuid) }
+                ).withVescNordicUartFallbackName()
+            return connectForProtocolDetection(to: peripheral, using: advertisement)
+        }
+
+        if let central,
+            central.state == .poweredOn,
+            let uuid = UUID(uuidString: platformIdentifier),
+            let retrieved = central.retrievePeripherals(withIdentifiers: [uuid]).first
+        {
+            let advertisement = CoreBluetoothAdvertisement(
+                peripheralIdentifier: identifier,
+                localName: retrieved.name ?? fallbackName,
+                advertisedServiceUuids: (retrieved.services ?? [])
+                    .compactMap { BluetoothUuid(coreBluetoothUuid: $0.uuid) }
+            ).withVescNordicUartFallbackName()
+            _ = rustSessionState.observeDiscovery(observation: DiscoveryObservation(advertisement))
+            _ = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
+            discoveredPeripherals[identifier] = retrieved
+            return connectForProtocolDetection(to: retrieved, using: advertisement)
+        }
+
+        return nil
+    }
+
+    private func queuePendingSavedConnectOnBleQueue(
+        platformIdentifier: String,
+        displayName: String?
+    ) {
+        assertOnBleQueue()
+        cancelPendingSavedConnect()
+        pendingSavedConnectGeneration &+= 1
+        let generation = pendingSavedConnectGeneration
+        pendingSavedConnect = (
+            platformIdentifier: platformIdentifier,
+            displayName: displayName,
+            generation: generation
+        )
+        cancelPendingReconnect()
+        if let central, central.state == .poweredOn {
+            if !central.isScanning {
+                central.scanForPeripherals(
+                    withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids
+                )
+                record("central_scan=\(central.isScanning)")
+            }
+            storedScanState = DevicePickerScanState(
+                status: .scanning,
+                discoverySnapshot: rustSessionState.discoverySnapshot()
+            )
+            publishScanState()
+        }
+        if case .failed = phase {
+            setPhase(.scanning)
+        }
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self,
+                let pending = self.pendingSavedConnect,
+                pending.generation == generation,
+                pending.platformIdentifier == platformIdentifier
+            else { return }
+            self.cancelPendingSavedConnect()
+            self.setPhase(.failed(.connectFailed("Device is no longer available")))
+        }
+        pendingSavedConnectTimeoutWorkItem = timeout
+        bleQueue.asyncAfter(
+            deadline: .now() + .milliseconds(Int(clamping: savedVehicleConnectTimeoutMilliseconds)),
+            execute: timeout
+        )
+    }
+
+    private func fulfillPendingSavedConnectIfMatching(
+        advertisement: CoreBluetoothAdvertisement,
+        snapshot: DiscoverySnapshot
+    ) {
+        assertOnBleQueue()
+        guard let pending = pendingSavedConnect,
+            pending.platformIdentifier == advertisement.peripheralIdentifier.rawValue,
+            let peripheral = discoveredPeripherals[advertisement.peripheralIdentifier]
+        else { return }
+        cancelPendingSavedConnect()
+        let selected = rustSessionState.selectDiscoveredPlatform(platformIdentifier: pending.platformIdentifier)
+        let resolvedAdvertisement =
+            selected.advertisement(platformIdentifier: pending.platformIdentifier)
+            ?? snapshot.advertisement(platformIdentifier: pending.platformIdentifier)
+            ?? advertisement
+        if !connectForProtocolDetection(to: peripheral, using: resolvedAdvertisement) {
+            setPhase(.failed(.connectFailed("Device is no longer available")))
+        }
+    }
+
+    private func cancelPendingSavedConnect() {
+        assertOnBleQueue()
+        pendingSavedConnectTimeoutWorkItem?.cancel()
+        pendingSavedConnectTimeoutWorkItem = nil
+        pendingSavedConnect = nil
+        pendingSavedConnectGeneration &+= 1
     }
 
     @discardableResult
     public func pair(platformIdentifier: String) -> Bool {
         #if DEBUG
             if let testScript {
-                return onBleQueue { pair(testScript: testScript, platformIdentifier: platformIdentifier) }
+                return onBleQueue {
+                    cancelPendingSavedConnect()
+                    return pair(testScript: testScript, platformIdentifier: platformIdentifier)
+                }
             }
         #endif
         return onBleQueue {
+            cancelPendingSavedConnect()
             let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
             let snapshot = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
             let advertisement = snapshot.advertisement(platformIdentifier: platformIdentifier)
@@ -1001,11 +1185,13 @@ public final class CutoutSessionCore: NSObject {
         #if DEBUG
             if let testScript {
                 return onBleQueue {
-                    pair(testScript: testScript, platformIdentifier: platformIdentifier, model: model)
+                    cancelPendingSavedConnect()
+                    return pair(testScript: testScript, platformIdentifier: platformIdentifier, model: model)
                 }
             }
         #endif
         return onBleQueue {
+            cancelPendingSavedConnect()
             let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
             let snapshot = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
             guard let peripheral = discoveredPeripherals[identifier],
@@ -1020,11 +1206,13 @@ public final class CutoutSessionCore: NSObject {
         #if DEBUG
             if let testScript {
                 return onBleQueue {
-                    pair(testScript: testScript, platformIdentifier: platformIdentifier)
+                    cancelPendingSavedConnect()
+                    return pair(testScript: testScript, platformIdentifier: platformIdentifier)
                 }
             }
         #endif
         return onBleQueue {
+            cancelPendingSavedConnect()
             let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
             let snapshot = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
             guard
@@ -1085,6 +1273,7 @@ public final class CutoutSessionCore: NSObject {
                 )
             }
             let identifier = CoreBluetoothPeripheralIdentifier(platformIdentifier)
+            cancelPendingSavedConnect()
             let snapshot = rustSessionState.selectDiscoveredPlatform(platformIdentifier: platformIdentifier)
             guard
                 let peripheral = discoveredPeripherals[identifier],
@@ -1635,6 +1824,25 @@ public final class CutoutSessionCore: NSObject {
             }
         }
 
+        private func connectSavedVehicle(
+            testScript: CutoutSessionTestScript,
+            platformIdentifier: String,
+            displayName: String?
+        ) -> Bool {
+            guard rustSessionState.captureLifecycleSnapshot().canPair else { return false }
+            cancelPendingSavedConnect()
+            if platformIdentifier == testScript.candidate.platformIdentifier,
+                storedScanState.rows.contains(where: { $0.id == platformIdentifier })
+            {
+                return pair(testScript: testScript, platformIdentifier: platformIdentifier)
+            }
+            queuePendingSavedConnectOnBleQueue(
+                platformIdentifier: platformIdentifier,
+                displayName: displayName
+            )
+            return true
+        }
+
         private func pair(
             testScript: CutoutSessionTestScript,
             platformIdentifier: String,
@@ -1973,6 +2181,7 @@ public final class CutoutSessionCore: NSObject {
         #endif
         suppressReconnect = true
         cancelPendingReconnect()
+        cancelPendingSavedConnect()
         #if DEBUG
             if testScript != nil, isRecordOnly, captureRecorder.hasWriter {
                 finishCaptureAfterLinkDown()
@@ -2260,6 +2469,14 @@ public final class CutoutSessionCore: NSObject {
     private func prepareConnectionAttempt(to peripheral: CBPeripheral) {
         assertOnBleQueue()
         let previous = self.peripheral
+        let previousPlatformIdentifier =
+            connectionAttempt?.token.platformIdentifier ?? previous?.identifier.uuidString
+        if let previousPlatformIdentifier,
+            previousPlatformIdentifier != peripheral.identifier.uuidString
+        {
+            vescBoardProfile = nil
+            chargeEstimateProfile = nil
+        }
         liveOwner?.invalidate()
         liveOwner = nil
         let snapshot: ConnectionSnapshot
@@ -3532,6 +3749,9 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         record("central_state=\(state.rawValue)")
         guard state == .poweredOn else {
             cancelPendingReconnect()
+            if state != .unknown && state != .resetting {
+                cancelPendingSavedConnect()
+            }
             if let token = connectionSnapshot.token {
                 connectionLinkDownOnBleQueue(token: token)
                 connectionDeadlineWorkItem?.cancel()
@@ -3588,6 +3808,17 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         let services = CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids
         record("scan_supported_services=\(services.map(\.uuidString).joined(separator: ","))")
         startScan()
+        if let pending = pendingSavedConnect {
+            if let connected = connectIfDiscoveredOrRetrievedOnBleQueue(
+                platformIdentifier: pending.platformIdentifier,
+                fallbackName: pending.displayName
+            ) {
+                cancelPendingSavedConnect()
+                if !connected {
+                    setPhase(.failed(.connectFailed("Device is no longer available")))
+                }
+            }
+        }
     }
 
     public func centralManager(

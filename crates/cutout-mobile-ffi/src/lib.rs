@@ -53,6 +53,12 @@ pub use music_privacy::spotify_content_url;
 pub use spotify_playback::*;
 mod ride_activity_work;
 pub use ride_activity_work::*;
+mod garage;
+pub use garage::*;
+mod ride_analytics;
+pub use ride_analytics::*;
+mod ride_cockpit;
+pub use ride_cockpit::*;
 mod capture_start;
 pub use capture_start::*;
 mod diagnostic_consent;
@@ -5813,6 +5819,10 @@ pub struct MobileTelemetrySnapshotDto {
 
     /// Timestamp of the most recent delta that supplied the retained pack voltage.
     pub voltage_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
+    /// Timestamp of the most recent delta that supplied the retained PWM duty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pwm_observed_at_ms: Option<MobileMonotonicMillisDto>,
 
     /// Reported or calculated speed.
     pub speed: Option<SpeedReading>,
@@ -15727,6 +15737,13 @@ impl MobilePevcapCaptureBuilder {
                             milliseconds: relative.get(),
                         })
                 });
+            snapshot.pwm_observed_at_ms = snapshot.pwm_observed_at_ms.and_then(|timestamp| {
+                capture_relative_timestamp(self, timestamp)
+                    .ok()
+                    .map(|relative| MobileMonotonicMillisDto {
+                        milliseconds: relative.get(),
+                    })
+            });
             let Ok(snapshot_json) = serde_json::to_string(&snapshot) else {
                 return MobileCaptureWriteOutcomeDto::Failed;
             };
@@ -16886,6 +16903,9 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
                 .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             voltage_observed_at_ms: snapshot
                 .voltage_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+            pwm_observed_at_ms: snapshot
+                .pwm_observed_at_ms
                 .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             speed: snapshot.speed.map(Into::into),
             // Bare telemetry has no persisted profile or connection identity. The
@@ -24352,6 +24372,7 @@ mod tests {
             speed_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             battery_current_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             voltage_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
+            pwm_observed_at_ms: None,
             speed: Some(SpeedReading {
                 value: Speed { value: 0 },
                 source: MobileValueSourceDto::Reported,

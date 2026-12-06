@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 import Foundation
 import MapKit
 import SwiftUI
@@ -10,6 +11,7 @@ struct RideMapHistoryContentView: View {
     let isRecording: Bool
     let isPaused: Bool
     let rides: [MobileRideMapHistorySummaryDto]
+    var periodRollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [:]
     @Binding var searchText: String
     let canLoadMore: Bool
     let displayPoints: [MobileRideMapRouteDisplayPoint]
@@ -49,6 +51,7 @@ struct RideMapHistoryContentView: View {
 
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
+    @State private var rollupPeriod: MobileRideHistoryPeriodDto = .last30Days
 
     private var vehicleOptions: [RideMapVehicleOption] {
         Self.uniqueVehicleIdentities(
@@ -128,6 +131,11 @@ struct RideMapHistoryContentView: View {
         isLoading && rideCount > 0
     }
 
+    @MainActor
+    static func shouldShowRollupCard(historyError: MobileRideMapError?, isLoading: Bool) -> Bool {
+        historyError == nil && !isLoading
+    }
+
     enum RetainedRefreshStatus: Equatable {
         case hidden
         case loading
@@ -180,6 +188,14 @@ struct RideMapHistoryContentView: View {
                         VStack(spacing: 0) {
                             if dynamicTypeSize.isAccessibilitySize {
                                 filterControls
+                            }
+                            if Self.shouldShowRollupCard(historyError: historyError, isLoading: isLoading) {
+                                RideHistoryPeriodRollupCard(
+                                    rollups: periodRollups,
+                                    period: $rollupPeriod
+                                )
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 10)
                             }
                             if isLoading && rides.isEmpty {
                                 ProgressView(localizedAppText("ride_map.history_loading"))
@@ -241,6 +257,23 @@ struct RideMapHistoryContentView: View {
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ride-map.history-viewport")
+            }
+        }
+        .onChange(of: rollupPeriod) { _, updatedPeriod in
+            if updatedPeriod == .allTime, dateFilter != .allTime {
+                setDateFilter(.allTime)
+            }
+        }
+        .onChange(of: dateFilter, initial: true) { _, updatedFilter in
+            switch updatedFilter {
+            case .last30Days:
+                if rollupPeriod == .allTime {
+                    rollupPeriod = .last30Days
+                }
+            case .allTime:
+                if rollupPeriod == .last30Days {
+                    rollupPeriod = .allTime
+                }
             }
         }
     }

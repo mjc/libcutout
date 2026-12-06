@@ -33,6 +33,14 @@ struct PhoneDriveRideSurface<Content: View>: View {
     let model: PhoneDriveModel
     let content: Content
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
+    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
+
+    private var rideInk: Color { paletteTokens?.ink ?? PevDashboardColors.rideInk }
+    private var rideCanvas: Color { paletteTokens?.canvas ?? PevDashboardColors.rideCanvas }
+    private var rideAccent: Color { paletteTokens?.accent ?? PevDashboardColors.rideAccent }
+    private var rideControlFill: Color { paletteTokens?.controlFill ?? PevDashboardColors.rideControlFill }
+    private var rideControlInk: Color { paletteTokens?.controlInk ?? PevDashboardColors.rideAccent }
+    private var rideMuted: Color { paletteTokens?.mutedInk ?? PevDashboardColors.rideMuted }
 
     init(model: PhoneDriveModel, @ViewBuilder content: () -> Content) {
         self.model = model
@@ -75,8 +83,8 @@ struct PhoneDriveRideSurface<Content: View>: View {
             }
             .onChange(of: geometry.size) { _, _ in model.cancel(.layoutChanged) }
         }
-        .foregroundStyle(PevDashboardColors.rideInk)
-        .background(PevDashboardColors.rideCanvas.ignoresSafeArea())
+        .foregroundStyle(rideInk)
+        .background(rideCanvas.ignoresSafeArea())
         .overlay(alignment: .topLeading) {
             #if DEBUG && targetEnvironment(simulator)
                 if model.isInputPreview {
@@ -142,20 +150,20 @@ struct PhoneDriveRideSurface<Content: View>: View {
                     .opacity(0.7)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(throttle ? PevDashboardColors.rideAccent : PevDashboardColors.rideInk)
+            .foregroundStyle(throttle ? rideControlInk : rideInk)
             .background(
-                throttle ? PevDashboardColors.rideControlFill : PevDashboardColors.rideCanvas,
+                throttle ? rideControlFill : rideCanvas,
                 in: RoundedRectangle(cornerRadius: 24)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 24)
                     .strokeBorder(
-                        throttle ? PevDashboardColors.rideControlFill : PevDashboardColors.rideInk,
+                        throttle ? rideControlFill : rideInk,
                         lineWidth: 2
                     )
                 if pressed {
                     RoundedRectangle(cornerRadius: 27)
-                        .strokeBorder(PevDashboardColors.rideAccent, lineWidth: 3)
+                        .strokeBorder(rideAccent, lineWidth: 3)
                         .padding(-4)
                 }
             }
@@ -171,7 +179,7 @@ struct PhoneDriveRideSurface<Content: View>: View {
         VStack(spacing: 6) {
             Text(localizedAppText("phone_control.area_hint"))
                 .font(.caption)
-                .foregroundStyle(PevDashboardColors.rideMuted)
+                .foregroundStyle(rideMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
             if case .pressed = model.snapshot.phase {
@@ -194,8 +202,8 @@ struct PhoneDriveRideSurface<Content: View>: View {
 
     private var areaFeedback: some View {
         HStack(spacing: 0) {
-            PevDashboardColors.rideAccent.opacity(isPressed(.brake) ? 0.12 : 0)
-            PevDashboardColors.rideAccent.opacity(isPressed(.throttle) ? 0.12 : 0)
+            rideAccent.opacity(isPressed(.brake) ? 0.12 : 0)
+            rideAccent.opacity(isPressed(.throttle) ? 0.12 : 0)
         }
         .allowsHitTesting(false)
     }

@@ -2,12 +2,19 @@ import CutoutMobile
 import SwiftUI
 
 struct RideMapControlsView: View {
+    static let minimumActionHeight: CGFloat = 56
+    static let controlSpacing: CGFloat = 14
+
     enum ControlSet: Equatable {
         case recording
         case resumable
         case terminal
         case start
     }
+
+    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let state: MobileRideMapStateDto?
     let allowedActions: [MobileRideMapActionDto]
@@ -17,6 +24,19 @@ struct RideMapControlsView: View {
     let save: () -> Void
     let stop: () -> Void
     let start: () -> Void
+
+    private var palette: RideCockpitPaletteTokens {
+        paletteTokens
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
+
+    private var prominentAlertFill: Color {
+        colorScheme == .dark ? Color(red: 0.76, green: 0.13, blue: 0.17) : palette.alert
+    }
 
     static func controlSet(for state: MobileRideMapStateDto?) -> ControlSet {
         switch state {
@@ -35,11 +55,19 @@ struct RideMapControlsView: View {
                 if allows(.stop) { stopButton(prominent: true) }
             }
         case .resumable:
-            RideMapAdaptiveControls {
-                if allows(.resume) { resumeButton }
-                if allows(.stop) { stopButton(prominent: false) }
-                if allows(.save) { saveButton }
-                if allows(.discard) { discardButton }
+            VStack(spacing: Self.controlSpacing) {
+                if allows(.resume) || allows(.stop) {
+                    RideMapAdaptiveControls {
+                        if allows(.resume) { resumeButton }
+                        if allows(.stop) { stopButton(prominent: false) }
+                    }
+                }
+                if allows(.save) || allows(.discard) {
+                    RideMapAdaptiveControls {
+                        if allows(.save) { saveButton }
+                        if allows(.discard) { discardButton }
+                    }
+                }
             }
         case .terminal:
             RideMapAdaptiveControls {
@@ -52,80 +80,117 @@ struct RideMapControlsView: View {
     }
 
     private var pauseButton: some View {
-        Button(action: pause) {
-            Label(localizedAppText("ride_map.pause"), systemImage: "pause.fill")
-                .frame(maxWidth: .infinity, minHeight: 48)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(PevColors.yellow)
-        .accessibilityIdentifier("ride-map.pause")
+        actionButton(
+            title: localizedAppText("ride_map.pause"),
+            systemImage: "pause.fill",
+            fill: palette.caution,
+            foreground: palette.accentInk,
+            border: palette.caution,
+            identifier: "ride-map.pause",
+            action: pause
+        )
     }
 
     private var resumeButton: some View {
-        Button(action: resume) {
-            Label(localizedAppText("ride_map.resume"), systemImage: "play.fill")
-                .frame(maxWidth: .infinity, minHeight: 48)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(PevColors.yellow)
-        .accessibilityIdentifier("ride-map.resume")
+        actionButton(
+            title: localizedAppText("ride_map.resume"),
+            systemImage: "play.fill",
+            fill: palette.safe,
+            foreground: palette.accentInk,
+            border: palette.safe,
+            identifier: "ride-map.resume",
+            action: resume
+        )
     }
 
-    @ViewBuilder
     private func stopButton(prominent: Bool) -> some View {
-        Button(role: .destructive, action: stop) {
-            Label(localizedAppText("ride_map.stop"), systemImage: "stop.fill")
-                .frame(maxWidth: .infinity, minHeight: 48)
-        }
-        .modifier(StopButtonStyle(prominent: prominent))
-        .tint(PevColors.red)
-        .accessibilityIdentifier("ride-map.stop")
-    }
-
-    private struct StopButtonStyle: ViewModifier {
-        let prominent: Bool
-
-        @ViewBuilder
-        func body(content: Content) -> some View {
-            if prominent {
-                content.buttonStyle(.borderedProminent)
-            } else {
-                content.buttonStyle(.bordered)
-            }
-        }
+        actionButton(
+            title: localizedAppText("ride_map.stop"),
+            systemImage: "stop.fill",
+            role: .destructive,
+            fill: prominent ? prominentAlertFill : palette.warningFill,
+            foreground: prominent ? .white : palette.warningInk,
+            border: prominent ? palette.alert : palette.warningBorder,
+            borderWidth: max(2, palette.borderWidth),
+            identifier: "ride-map.stop",
+            action: stop
+        )
     }
 
     private var startButton: some View {
-        Button(action: start) {
-            Label(
-                localizedAppText(state == nil ? "ride_map.start" : "ride_map.start_new"),
-                systemImage: "location.fill"
-            )
-            .frame(maxWidth: .infinity, minHeight: 48)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(PevColors.yellow)
-        .accessibilityIdentifier("ride-map.start")
+        actionButton(
+            title: localizedAppText(state == nil ? "ride_map.start" : "ride_map.start_new"),
+            systemImage: "record.circle.fill",
+            fill: palette.accent,
+            foreground: palette.accentInk,
+            border: palette.accent,
+            identifier: "ride-map.start",
+            action: start
+        )
     }
 
     private var saveButton: some View {
-        Button(action: save) {
-            Label(localizedAppText("ride_map.save"), systemImage: "checkmark.circle.fill")
-                .frame(maxWidth: .infinity, minHeight: 48)
-        }
-        .buttonStyle(.borderedProminent)
-        .accessibilityIdentifier("ride-map.save")
+        actionButton(
+            title: localizedAppText("ride_map.save"),
+            systemImage: "checkmark.circle.fill",
+            fill: palette.safe,
+            foreground: palette.accentInk,
+            border: palette.safe,
+            identifier: "ride-map.save",
+            action: save
+        )
     }
 
     private var discardButton: some View {
-        Button(role: .destructive) {
+        actionButton(
+            title: localizedAppText("ride_map.discard"),
+            systemImage: "trash.fill",
+            role: .destructive,
+            fill: palette.elevatedCard,
+            foreground: palette.alert,
+            border: palette.warningBorder,
+            borderWidth: max(1.5, palette.borderWidth),
+            identifier: "ride-map.discard"
+        ) {
             isDiscardConfirmationPresented = true
-        } label: {
-            Label(localizedAppText("ride_map.discard"), systemImage: "trash")
-                .frame(maxWidth: .infinity, minHeight: 48)
         }
-        .buttonStyle(.bordered)
-        .accessibilityIdentifier("ride-map.discard")
+    }
+
+    private func actionButton(
+        title: String,
+        systemImage: String,
+        role: ButtonRole? = nil,
+        fill: Color,
+        foreground: Color,
+        border: Color,
+        borderWidth: CGFloat? = nil,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let resolvedBorderWidth = borderWidth ?? max(1.5, palette.borderWidth)
+        return Button(role: role, action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .bold))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.headline.weight(.bold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: Self.minimumActionHeight)
+            .background(fill, in: shape)
+            .overlay {
+                shape.strokeBorder(border, lineWidth: resolvedBorderWidth)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 
     private func allows(_ action: MobileRideMapActionDto) -> Bool {
@@ -134,6 +199,7 @@ struct RideMapControlsView: View {
 }
 
 private struct RideMapAdaptiveControls<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -141,12 +207,18 @@ private struct RideMapAdaptiveControls<Content: View>: View {
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: RideMapControlsView.controlSpacing) {
                 content
             }
-            VStack(alignment: .leading, spacing: 12) {
-                content
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: RideMapControlsView.controlSpacing) {
+                    content
+                }
+                VStack(alignment: .leading, spacing: RideMapControlsView.controlSpacing) {
+                    content
+                }
             }
         }
     }

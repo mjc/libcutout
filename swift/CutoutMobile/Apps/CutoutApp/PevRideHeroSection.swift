@@ -58,6 +58,8 @@ extension RideHeroSeverity {
 
 struct PevRideHeroSection: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let style: PevRideHeroStyle
     let title: String
@@ -69,16 +71,75 @@ struct PevRideHeroSection: View {
     var speedPointSize: CGFloat = 124
     var gpsSpeed: PevDashboardTile? = nil
     var compactLayout = false
+    var palette: RideCockpitPaletteTokens? = nil
+    var isStale = false
+    var clearsVisualValue = false
+    var warningTitle: String? = nil
+    var onOpenDisplaySettings: (() -> Void)? = nil
+
+    private var resolvedPalette: RideCockpitPaletteTokens {
+        palette
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
+
+    var resolvedDisplaySpeedText: String {
+        (clearsVisualValue || speedReadout.isStale)
+            ? RideCockpitTelemetryFormatter.unavailablePlaceholder
+            : (speedReadout.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
+    }
+
+    var resolvedSpeedAccessibilityValue: String {
+        (clearsVisualValue || speedReadout.isStale)
+            ? RideHeroReadout.unavailable(freshness: .stale, severity: .caution).accessibilityValue
+            : speedReadout.accessibilityValue
+    }
 
     var body: some View {
+        let displaySpeedText = resolvedDisplaySpeedText
+        let speedAccessibilityValue = resolvedSpeedAccessibilityValue
+
         VStack(spacing: 6) {
-            PevRideStatusHeader(
-                title: title, subtitle: subtitle, statusTone: statusTone,
-                captureStatusText: captureStatusText
-            )
+            HStack(alignment: .top, spacing: 8) {
+                PevRideStatusHeader(
+                    title: title, subtitle: subtitle, statusTone: statusTone,
+                    captureStatusText: captureStatusText
+                )
+                if let onOpenDisplaySettings {
+                    Button(action: onOpenDisplaySettings) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(resolvedPalette.ink)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(pevLocalizedText("ride.display.customize"))
+                    .accessibilityIdentifier("ride.display.customize")
+                }
+            }
+
+            if isStale {
+                RideCockpitStatusBanner(
+                    kind: .stale,
+                    palette: resolvedPalette,
+                    compact: true
+                )
+                .accessibilityIdentifier("ride.cockpit.stale")
+            } else if let warningTitle, !warningTitle.isEmpty {
+                RideCockpitStatusBanner(
+                    kind: .warning(title: warningTitle),
+                    palette: resolvedPalette,
+                    compact: true
+                )
+                .accessibilityIdentifier("ride.cockpit.warning")
+            }
 
             HStack(alignment: .center, spacing: 8) {
-                Text(speedReadout.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
+                Text(displaySpeedText)
                     .font(
                         dynamicTypeSize.isAccessibilitySize
                             ? .title2.weight(.black) : .system(size: speedPointSize, weight: .black)
@@ -87,7 +148,7 @@ struct PevRideHeroSection: View {
                     .lineLimit(1)
                     .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.4)
                     .accessibilityLabel(speedCaption)
-                    .accessibilityValue(speedReadout.accessibilityValue)
+                    .accessibilityValue(speedAccessibilityValue)
                     .accessibilityIdentifier("ride.hero.speed")
                 VStack(alignment: .leading, spacing: 8) {
                     Text(speedReadout.displayUnit ?? RideUnits.speedUnit)

@@ -3414,6 +3414,9 @@ pub struct TelemetrySnapshotDto {
     /// Observation time of the retained battery-current reading.
     pub battery_current_observed_at_ms: Option<MonotonicMillisDto>,
 
+    /// Observation time of the retained PWM duty reading.
+    pub pwm_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Reported or calculated speed in millimeters per second.
     pub speed: Option<SpeedReadingDto>,
 
@@ -3493,6 +3496,9 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
                 .map(MonotonicMillisDto::from_core),
             battery_current_observed_at_ms: snapshot
                 .battery_current_observed_at_ms
+                .map(MonotonicMillisDto::from_core),
+            pwm_observed_at_ms: snapshot
+                .pwm_observed_at_ms
                 .map(MonotonicMillisDto::from_core),
             speed: snapshot.speed.map(Into::into),
             voltage: snapshot.voltage.map(Into::into),
@@ -4082,6 +4088,7 @@ mod tests {
             speed_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             battery_current_observed_at_ms: None,
             voltage_observed_at_ms: Some(MonotonicTimestamp::new(42)),
+            pwm_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             speed: Some(Measured::reported(Speed::from_millimetres_per_second(
                 1_200,
             ))),

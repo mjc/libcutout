@@ -68,6 +68,8 @@
     <string name="charging_report_sending">Submitting report…</string>
     <string name="charging_report_retry_note">The earlier report has no receipt yet. Retry it with the same details.</string>
     <string name="charging_more_actions">More charging actions</string>
+    <string name="charging_banner_live">Live map</string>
+    <string name="charging_banner_accessibility">%1$s, %2$s. Open live map</string>
     <string name="charging_selected">Selected</string>
     <string name="charging_report_explanation">Tell the community moderator what is wrong with this charging location.</string>
     <string name="charging_report_auth">A contributor account is required to submit this report.</string>

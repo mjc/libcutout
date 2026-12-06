@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 import SwiftUI
 
 struct PickerDeviceRow: View {
@@ -148,5 +149,56 @@ struct ManualPickerRow: View {
         Text(row.title)
             .font(.body.weight(.semibold))
             .foregroundStyle(PevColors.muted)
+    }
+}
+
+struct DevicePickerGarageSection: View {
+    let vehicles: [MobileGarageVehicleDto]
+    let connectionState: ConnectionState
+    let scanStatus: DevicePickerScanStatus
+    let lastAttemptedPlatformID: String?
+    let onConnect: (MobileGarageVehicleDto) -> Void
+    let onRename: (String, String?) -> Void
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        if !vehicles.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                PevDashboardSectionLabel(
+                    title: localizedAppText("garage.section.title"),
+                    font: .headline.weight(.semibold)
+                )
+                .accessibilityIdentifier("device-picker.garage-header")
+
+                ForEach(vehicles, id: \.platformIdentifier) { vehicle in
+                    GarageVehicleCard(
+                        vehicle: vehicle,
+                        actionState: actionState(for: vehicle),
+                        onConnect: { onConnect(vehicle) },
+                        onRename: { nickname in onRename(vehicle.platformIdentifier, nickname) },
+                        onRemove: { onRemove(vehicle.platformIdentifier) }
+                    )
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("device-picker.garage-section")
+        }
+    }
+
+    func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
+        if connectionState.selection?.platformIdentifier == vehicle.platformIdentifier {
+            switch connectionState {
+            case .identified, .connecting, .retrying:
+                return .connecting
+            case .failed:
+                return .retry
+            case .picker, .connected:
+                break
+            }
+        }
+        if case .failed = scanStatus, lastAttemptedPlatformID == vehicle.platformIdentifier {
+            return .retry
+        }
+        return .connect
     }
 }

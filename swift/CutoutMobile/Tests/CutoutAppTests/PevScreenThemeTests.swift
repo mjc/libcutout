@@ -1,8 +1,13 @@
 import CutoutMobile
 import CutoutMobileFFI
+import SwiftUI
 import XCTest
 
 @testable import CutoutApp
+
+#if os(macOS)
+    import AppKit
+#endif
 
 @MainActor
 final class PevScreenThemeTests: XCTestCase {
@@ -1383,4 +1388,182 @@ final class PevScreenThemeTests: XCTestCase {
             .available(display: "25.5", accessibility: "25.5")
         )
     }
+
+    func testStaleSpeedReadingClearsVisualAndSpokenValuesWithoutStaleNumber() {
+        let reading = PevRideSpeedReading(
+            speed: .available(value: "28.4", unit: "km/h", freshness: .stale, severity: .caution),
+            caption: "Speed",
+            pointSize: 120,
+            clearsVisualValue: true
+        )
+        XCTAssertEqual(reading.resolvedDisplayText, "—")
+        XCTAssertTrue(reading.resolvedAccessibilityValue.contains("stale"))
+        XCTAssertFalse(reading.resolvedAccessibilityValue.contains("28.4"))
+
+        let hero = PevRideHeroSection(
+            style: .vesc,
+            title: "VESC",
+            subtitle: "Connected",
+            statusTone: .warning,
+            captureStatusText: nil,
+            speedReadout: .available(value: "28.4", unit: "km/h", freshness: .stale, severity: .caution),
+            speedCaption: "Speed",
+            isStale: true,
+            clearsVisualValue: true,
+            warningTitle: "PWM warning",
+            onOpenDisplaySettings: {}
+        )
+        XCTAssertEqual(hero.resolvedDisplaySpeedText, "—")
+        XCTAssertTrue(hero.resolvedSpeedAccessibilityValue.contains("stale"))
+        XCTAssertFalse(hero.resolvedSpeedAccessibilityValue.contains("28.4"))
+    }
+
+    #if os(macOS)
+        @MainActor
+        func testRefloatHeaderIncludesDisconnectAndAccessibilityModeExposesCustomizeAndBanners() {
+            let refloatSnapshot = VescRideSnapshot(
+                title: "Onewheel XR",
+                vehicleKind: .onewheel,
+                application: .refloat,
+                controllerState: .unknown,
+                boardSpeed: Speed(value: 6_667),
+                dutyCycle: DutyCycle(permille: 480),
+                dutyHeadroom: BatteryLevel(value: 52),
+                batteryVoltage: Voltage(value: 60_200),
+                batteryLevelReported: BatteryLevel(value: 84),
+                lastUpdate: MonotonicMilliseconds(2_000)
+            )
+
+            let standardRefloat = VescRideScreenView(
+                liveSnapshot: refloatSnapshot,
+                phase: .live,
+                now: MonotonicMilliseconds(2_200),
+                captureStatusText: nil,
+                connectionStatusText: "Connected",
+                disconnect: {},
+                telemetry: TelemetrySnapshot(
+                    at: MonotonicMilliseconds(2_000),
+                    speed: Speed(value: 6_667),
+                    operatingState: .riding,
+                    pwm: DutyCycle(permille: 480),
+                    batteryLevelReported: BatteryLevel(value: 84)
+                ),
+                displayPreferences: mobileDefaultRideDisplayPreferences(vehicleKind: .onewheel),
+                onSaveDisplayPreferences: { _ in }
+            )
+            .environment(\.dynamicTypeSize, .large)
+            .frame(width: 390, height: 844)
+
+            let standardWindow = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 390, height: 844),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            standardWindow.isReleasedWhenClosed = false
+            defer { standardWindow.close() }
+            let standardHost = NSHostingView(rootView: standardRefloat)
+            standardWindow.contentView = standardHost
+            standardHost.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(standardHost.fittingSize.height, 0)
+
+            let rawStandardRefloat = VescRideScreenView(
+                liveSnapshot: refloatSnapshot,
+                phase: .live,
+                now: MonotonicMilliseconds(2_200),
+                captureStatusText: nil,
+                connectionStatusText: "Connected",
+                disconnect: {},
+                telemetry: nil,
+                displayPreferences: mobileDefaultRideDisplayPreferences(vehicleKind: .onewheel),
+                onSaveDisplayPreferences: { _ in }
+            )
+            XCTAssertTrue(rawStandardRefloat.refloatCockpitState.exposesDisconnectInHeader)
+            XCTAssertTrue(rawStandardRefloat.refloatCockpitState.exposesCustomize)
+            XCTAssertFalse(rawStandardRefloat.refloatCockpitState.isStale)
+
+            let rawAccessibleStaleRefloat = VescRideScreenView(
+                liveSnapshot: refloatSnapshot,
+                phase: .live,
+                now: MonotonicMilliseconds(20_000),
+                captureStatusText: nil,
+                connectionStatusText: "Reconnecting",
+                disconnect: {},
+                telemetry: nil,
+                displayPreferences: mobileDefaultRideDisplayPreferences(vehicleKind: .onewheel),
+                onSaveDisplayPreferences: { _ in }
+            )
+            XCTAssertTrue(rawAccessibleStaleRefloat.refloatCockpitState.isStale)
+            XCTAssertTrue(rawAccessibleStaleRefloat.refloatCockpitState.clearsVisualValue)
+            XCTAssertTrue(rawAccessibleStaleRefloat.refloatCockpitState.exposesCustomize)
+            XCTAssertNil(rawAccessibleStaleRefloat.resolvedRefloatReadingsFootpadText)
+            XCTAssertTrue(rawAccessibleStaleRefloat.dashboardTiles.allSatisfy { $0.metricValue == .unavailable })
+
+            let accessibleStaleRefloat =
+                rawAccessibleStaleRefloat
+                .environment(\.dynamicTypeSize, .accessibility3)
+                .frame(width: 390, height: 844)
+
+            let staleWindow = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 390, height: 844),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            staleWindow.isReleasedWhenClosed = false
+            defer { staleWindow.close() }
+            let staleHost = NSHostingView(rootView: accessibleStaleRefloat)
+            staleWindow.contentView = staleHost
+            staleHost.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(staleHost.fittingSize.height, 0)
+
+            let staleHero = PevRideHeroSection(
+                style: .vesc,
+                title: "Onewheel XR",
+                subtitle: "Reconnecting",
+                statusTone: .warning,
+                captureStatusText: nil,
+                speedReadout: .available(value: "24.0", unit: "km/h", freshness: .stale, severity: .caution),
+                speedCaption: "Speed",
+                isStale: true,
+                clearsVisualValue: true,
+                warningTitle: "PWM alarm",
+                onOpenDisplaySettings: {}
+            )
+            XCTAssertEqual(staleHero.resolvedDisplaySpeedText, "—")
+            XCTAssertTrue(staleHero.resolvedSpeedAccessibilityValue.contains("stale"))
+
+            let eucView = EucRideScreenView(
+                rideState: EucRideScreenState(
+                    phase: .live,
+                    displayState: RideDisplayState(
+                        speed: SpeedReadout(millimetersPerSecond: 10_000),
+                        telemetry: TelemetrySnapshot(
+                            at: MonotonicMilliseconds(2_000),
+                            speed: Speed(value: 10_000),
+                            operatingState: .riding
+                        ),
+                        lastUpdate: MonotonicMilliseconds(2_000)
+                    )
+                ),
+                rideTitle: "Lynx",
+                now: MonotonicMilliseconds(20_000),
+                captureStatusText: nil,
+                connectionStatusText: "Reconnecting",
+                phoneLocationReadback: PhoneLocationReadback(
+                    snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
+                ),
+                disconnect: {},
+                onSaveDisplayPreferences: { _ in }
+            )
+            XCTAssertTrue(eucView.accessibilityCockpitState.isStale)
+            XCTAssertTrue(eucView.accessibilityCockpitState.clearsVisualValue)
+            XCTAssertTrue(eucView.accessibilityCockpitState.exposesCustomize)
+
+            let eucHost = NSHostingView(
+                rootView: eucView.environment(\.dynamicTypeSize, .accessibility3).frame(width: 390, height: 844)
+            )
+            XCTAssertGreaterThan(eucHost.fittingSize.height, 0)
+        }
+    #endif
 }
