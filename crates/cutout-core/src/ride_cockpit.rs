@@ -440,14 +440,19 @@ impl HeadroomTraceBuffer {
         snapshot: &TelemetrySnapshot,
         fallback_at: MonotonicTimestamp,
     ) {
-        let RiderMetricValue::Available(headroom) = pwm_headroom_permille(snapshot.pwm) else {
-            self.latest_headroom_permille = None;
-            return;
-        };
         let at = snapshot
             .pwm_observed_at_ms
             .or(snapshot.at_ms)
             .unwrap_or(fallback_at);
+        let RiderMetricValue::Available(headroom) = pwm_headroom_permille(snapshot.pwm) else {
+            if self
+                .latest_at_ms
+                .is_none_or(|prev| at.as_milliseconds() >= prev)
+            {
+                self.latest_headroom_permille = None;
+            }
+            return;
+        };
         self.record(at, headroom);
     }
 

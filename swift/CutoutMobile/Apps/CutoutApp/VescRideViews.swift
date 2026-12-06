@@ -200,8 +200,7 @@ struct VescRideScreenView: View {
     }
 
     var resolvedRefloatReadingsFootpadText: String? {
-        let effectiveIsStale = isTelemetryStale || effectiveRefloatProjection.isStale
-        return effectiveIsStale ? nil : liveSnapshot?.footpad?.stateDisplayText
+        isTelemetryStale ? nil : liveSnapshot?.footpad?.stateDisplayText
     }
 
     var refloatCockpitState:
@@ -213,10 +212,9 @@ struct VescRideScreenView: View {
             exposesDisconnectInHeader: Bool
         )
     {
-        let effectiveIsStale = isTelemetryStale || effectiveRefloatProjection.isStale
         return (
-            isStale: effectiveIsStale,
-            clearsVisualValue: effectiveIsStale,
+            isStale: isTelemetryStale,
+            clearsVisualValue: isTelemetryStale,
             warningTitle: presentation.warningCard?.title,
             exposesCustomize: onSaveDisplayPreferences != nil,
             exposesDisconnectInHeader: disconnect != nil
@@ -227,7 +225,7 @@ struct VescRideScreenView: View {
     private var refloatInstruments: some View {
         let palette = cockpitPalette
         let projection = effectiveRefloatProjection
-        let effectiveIsStale = isTelemetryStale || projection.isStale
+        let headroomIsStale = isTelemetryStale || projection.isStale
         if dynamicTypeSize.isAccessibilitySize {
             PevRideDashboardShell(
                 heroStyle: .vesc,
@@ -238,15 +236,15 @@ struct VescRideScreenView: View {
                 speedReadout: presentation.speedReadout,
                 speedCaption: localizedAppText("vesc.speed.caption"),
                 palette: palette,
-                isStale: effectiveIsStale,
-                clearsVisualValue: effectiveIsStale,
+                isStale: isTelemetryStale,
+                clearsVisualValue: isTelemetryStale,
                 warningTitle: presentation.warningCard?.title,
                 onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil
             ) {
                 PevRideAccessibleReadings(
                     headroomLabel: localizedAppText("vesc.duty_headroom.label"),
-                    headroom: effectiveIsStale ? .unavailable : (liveSnapshot?.dutyHeadroomMetricValue ?? .unavailable),
-                    headroomProgress: effectiveIsStale ? nil : liveSnapshot?.dutyHeadroomProgress,
+                    headroom: headroomIsStale ? .unavailable : (liveSnapshot?.dutyHeadroomMetricValue ?? .unavailable),
+                    headroomProgress: headroomIsStale ? nil : liveSnapshot?.dutyHeadroomProgress,
                     tiles: dashboardTiles,
                     footpadText: resolvedRefloatReadingsFootpadText
                 )
@@ -260,7 +258,7 @@ struct VescRideScreenView: View {
                 bmsSnapshot: bmsSnapshot,
                 phoneLocation: phoneLocationReadback,
                 now: now,
-                isStale: effectiveIsStale
+                isStale: isTelemetryStale
             )
             let batteryPercent = (liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated).map {
                 Int($0.value)
@@ -332,20 +330,20 @@ struct VescRideScreenView: View {
                                     caption: localizedAppText("vesc.speed.caption"),
                                     pointSize: speedPointSize,
                                     muted: palette.mutedInk,
-                                    clearsVisualValue: effectiveIsStale
+                                    clearsVisualValue: isTelemetryStale
                                 )
                                 RideCockpitHeadroomInstrument(
                                     faceStyle: prefs.faceStyle,
                                     palette: palette,
                                     projection: projection,
                                     showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                                    isStale: effectiveIsStale,
+                                    isStale: headroomIsStale,
                                     warningTitle: presentation.warningCard?.title,
                                     compact: true,
                                     accessibilityLabelText: localizedAppText("vesc.duty_headroom.label")
                                 )
                                 RideCockpitFootpadBar(
-                                    footpad: effectiveIsStale ? nil : liveSnapshot?.footpad,
+                                    footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
                                     palette: palette,
                                     compact: true
                                 )
@@ -367,7 +365,7 @@ struct VescRideScreenView: View {
                                     isEstimated: batteryEstimated,
                                     packVoltageText: packVoltageText,
                                     cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                                    isStale: effectiveIsStale,
+                                    isStale: isTelemetryStale,
                                     palette: palette,
                                     compact: true,
                                     onTap: { showsRefloatReadings = true }
@@ -387,7 +385,7 @@ struct VescRideScreenView: View {
                             caption: localizedAppText("vesc.speed.caption"),
                             pointSize: speedPointSize,
                             muted: palette.mutedInk,
-                            clearsVisualValue: effectiveIsStale
+                            clearsVisualValue: isTelemetryStale
                         )
                         .frame(maxWidth: .infinity)
                         .frame(height: speedPointSize * 1.05)
@@ -397,7 +395,7 @@ struct VescRideScreenView: View {
                             palette: palette,
                             projection: projection,
                             showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                            isStale: effectiveIsStale,
+                            isStale: headroomIsStale,
                             warningTitle: presentation.warningCard?.title,
                             compact: compact,
                             accessibilityLabelText: localizedAppText("vesc.duty_headroom.label")
@@ -418,14 +416,14 @@ struct VescRideScreenView: View {
                             isEstimated: batteryEstimated,
                             packVoltageText: packVoltageText,
                             cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                            isStale: effectiveIsStale,
+                            isStale: isTelemetryStale,
                             palette: palette,
                             compact: compact,
                             onTap: { showsRefloatReadings = true }
                         )
 
                         RideCockpitFootpadBar(
-                            footpad: effectiveIsStale ? nil : liveSnapshot?.footpad,
+                            footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
                             palette: palette,
                             compact: compact
                         )

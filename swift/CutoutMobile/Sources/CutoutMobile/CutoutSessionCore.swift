@@ -1014,7 +1014,11 @@ public final class CutoutSessionCore: NSObject {
             }
 
             if connectionAttempt != nil || peripheral != nil {
+                let stagedVescBoardProfile = vescBoardProfile
+                let stagedChargeEstimateProfile = chargeEstimateProfile
                 disconnectAndScanOnBleQueue()
+                vescBoardProfile = stagedVescBoardProfile
+                chargeEstimateProfile = stagedChargeEstimateProfile
             }
 
             queuePendingSavedConnectOnBleQueue(

@@ -160,7 +160,7 @@ pub struct RideDetailTimelinePoint {
 pub struct RideDetailTimelineTrack {
     /// Ordered timeline points with explicit gap breaks.
     pub points: Vec<RideDetailTimelinePoint>,
-    /// Total elapsed span covered by the last point, or `0` when empty.
+    /// Total elapsed span of the full ride, or `0` when empty. Bounded tracks keep this value.
     pub total_duration_ms: u64,
     /// Number of interior continuity breaks caused by pauses, segment changes, or dropouts.
     pub gap_count: u32,

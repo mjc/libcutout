@@ -490,7 +490,8 @@ final class CutoutAppModel {
 
         if !identityChanged,
             rideDisplayPreferencesSaveTask != nil,
-            rideDisplayPreferencesSavingIdentity == identity
+            rideDisplayPreferencesSavingIdentity == identity,
+            rideDisplayPreferencesLoadTask == nil
         {
             // Preserve the user's in-flight edit for this same vehicle while kind metadata finishes settling.
             return

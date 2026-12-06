@@ -85,9 +85,9 @@ struct EucRideScreenView: View {
 
     private var dashboardTiles: [PevDashboardTile] {
         let state = rideState ?? EucRideScreenState(phase: .starting, displayState: RideDisplayState())
-        let snapshot = effectiveIsStale ? TelemetrySnapshot() : (state.telemetry ?? TelemetrySnapshot())
+        let snapshot = isTelemetryStale ? TelemetrySnapshot() : (state.telemetry ?? TelemetrySnapshot())
         let tiles = liveDashboardTiles(from: state, telemetry: snapshot)
-        guard effectiveIsStale else { return tiles }
+        guard isTelemetryStale else { return tiles }
         return tiles.map { tile in
             PevDashboardTile(
                 kind: tile.kind,
@@ -112,7 +112,7 @@ struct EucRideScreenView: View {
         ).freshness == .stale
     }
 
-    private var effectiveIsStale: Bool {
+    private var headroomIsStale: Bool {
         isTelemetryStale || (headroomProjection?.isStale == true)
     }
 
@@ -195,10 +195,9 @@ struct EucRideScreenView: View {
             exposesCustomize: Bool
         )
     {
-        let stale = isTelemetryStale || (headroomProjection?.isStale ?? false)
         return (
-            isStale: stale,
-            clearsVisualValue: stale,
+            isStale: isTelemetryStale,
+            clearsVisualValue: isTelemetryStale,
             warningTitle: warningTitle,
             exposesCustomize: onSaveDisplayPreferences != nil
         )
@@ -215,13 +214,13 @@ struct EucRideScreenView: View {
             speedCaption: localizedAppText("euc.speed.caption"),
             gpsSpeed: gpsSpeedTile,
             palette: cockpitPalette,
-            isStale: effectiveIsStale,
-            clearsVisualValue: effectiveIsStale,
+            isStale: isTelemetryStale,
+            clearsVisualValue: isTelemetryStale,
             warningTitle: warningTitle,
             onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil
         ) {
             EucRideReadingsSection(
-                safetyBars: effectiveIsStale ? [] : safetyBars,
+                safetyBars: headroomIsStale ? [] : safetyBars,
                 tiles: dashboardTiles,
                 gpsSpeed: gpsSpeedTile
             )

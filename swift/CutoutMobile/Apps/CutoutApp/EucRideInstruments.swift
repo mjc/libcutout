@@ -212,7 +212,7 @@ struct EucRideInstruments: View {
         )
     }
 
-    private var effectiveIsStale: Bool {
+    private var headroomIsStale: Bool {
         isStale || effectiveProjection.isStale
     }
 
@@ -255,7 +255,7 @@ struct EucRideInstruments: View {
                         snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
                     ),
                 now: now,
-                isStale: effectiveIsStale,
+                isStale: isStale,
                 speedUnit: speed.displayUnit ?? RideUnits.speedUnit
             )
         }
@@ -263,7 +263,7 @@ struct EucRideInstruments: View {
             for: effectivePreferences.tiles,
             legacyTiles: tiles,
             gpsSpeed: gpsSpeed,
-            isStale: effectiveIsStale
+            isStale: isStale
         )
     }
 
@@ -301,7 +301,7 @@ struct EucRideInstruments: View {
                                 caption: localizedAppText("euc.speed.caption"),
                                 pointSize: speedPointSize,
                                 muted: palette.mutedInk,
-                                clearsVisualValue: effectiveIsStale
+                                clearsVisualValue: isStale
                             )
                             .frame(maxWidth: .infinity)
                             RideCockpitHeadroomInstrument(
@@ -309,7 +309,7 @@ struct EucRideInstruments: View {
                                 palette: palette,
                                 projection: effectiveProjection,
                                 showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                                isStale: effectiveIsStale,
+                                isStale: headroomIsStale,
                                 warningTitle: warningTitle,
                                 compact: true,
                                 accessibilityLabelText: localizedAppText("ride.safety.pwm_headroom"),
@@ -334,7 +334,7 @@ struct EucRideInstruments: View {
                                 isEstimated: isBatteryEstimated,
                                 packVoltageText: packVoltageText,
                                 cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                                isStale: effectiveIsStale,
+                                isStale: isStale,
                                 palette: palette,
                                 compact: true,
                                 onTap: { showsReadings = true }
@@ -354,7 +354,7 @@ struct EucRideInstruments: View {
                         caption: localizedAppText("euc.speed.caption"),
                         pointSize: speedPointSize,
                         muted: palette.mutedInk,
-                        clearsVisualValue: effectiveIsStale
+                        clearsVisualValue: isStale
                     )
                     .frame(maxWidth: .infinity)
                     .frame(height: speedPointSize * 1.05)
@@ -364,7 +364,7 @@ struct EucRideInstruments: View {
                         palette: palette,
                         projection: effectiveProjection,
                         showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                        isStale: effectiveIsStale,
+                        isStale: headroomIsStale,
                         warningTitle: warningTitle,
                         compact: compact,
                         accessibilityLabelText: localizedAppText("ride.safety.pwm_headroom"),
@@ -387,7 +387,7 @@ struct EucRideInstruments: View {
                         isEstimated: isBatteryEstimated,
                         packVoltageText: packVoltageText,
                         cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                        isStale: effectiveIsStale,
+                        isStale: isStale,
                         palette: palette,
                         compact: compact,
                         onTap: { showsReadings = true }
@@ -427,7 +427,7 @@ struct EucRideInstruments: View {
     }
 
     private var headroomAccessibilityValue: String {
-        guard !effectiveIsStale else {
+        guard !headroomIsStale else {
             return PevDashboardMetricValue.unavailable.accessibilityText
         }
         if let headroom {
