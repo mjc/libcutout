@@ -3726,7 +3726,9 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         record("central_state=\(state.rawValue)")
         guard state == .poweredOn else {
             cancelPendingReconnect()
-            cancelPendingSavedConnect()
+            if state != .unknown && state != .resetting {
+                cancelPendingSavedConnect()
+            }
             if let token = connectionSnapshot.token {
                 connectionLinkDownOnBleQueue(token: token)
                 connectionDeadlineWorkItem?.cancel()

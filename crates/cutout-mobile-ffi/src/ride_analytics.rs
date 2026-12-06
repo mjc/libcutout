@@ -384,9 +384,9 @@ impl RideDatabaseHandle {
                     started_at_ms: ride.created_at_milliseconds(),
                     distance_mm: summary.distance_millimetres(),
                     duration_ms: ride.duration_milliseconds(),
-                    max_speed_mm_per_s: ride
-                        .average_speed_millimetres_per_second()
-                        .and_then(|speed| i32::try_from(speed).ok()),
+                    // RideRecord stores average speed, not peak speed; leave peak unavailable
+                    // rather than mislabeling per-ride averages as Peak speed.
+                    max_speed_mm_per_s: None,
                 });
             }
             cursor = page.next_cursor();
@@ -454,9 +454,16 @@ impl RideDatabaseHandle {
         let first_wall = first.wall_clock_unix_milliseconds().as_u64();
 
         // Pick one canonical clock and origin shared by both route points and listening events.
+        // Require every point to carry a positive, non-decreasing monotonic timestamp before
+        // using the monotonic clock; otherwise fall back to wall-clock so post-reboot segments
+        // never collapse to elapsed_ms == 0.
         let use_monotonic = raw_points
             .iter()
-            .any(|point| point.sample().monotonic_milliseconds().as_u64() > 0);
+            .all(|point| point.sample().monotonic_milliseconds().as_u64() > 0)
+            && raw_points.windows(2).all(|pair| {
+                pair[1].sample().monotonic_milliseconds().as_u64()
+                    >= pair[0].sample().monotonic_milliseconds().as_u64()
+            });
 
         let (mono_origin, wall_origin) = if use_monotonic {
             if let Some(created_mono) = ride.monotonic_created_at_milliseconds()

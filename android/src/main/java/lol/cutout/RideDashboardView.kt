@@ -72,6 +72,7 @@ class RideDashboardView(
     private var warningStatus = false
     private var displayKind = DisplayKind.UNKNOWN
     private var details: List<Pair<String, String>> = emptyList()
+    private var detailsDialog: AlertDialog? = null
 
     private var headingView: TextView? = null
     private var statusView: TextView? = null
@@ -462,6 +463,7 @@ class RideDashboardView(
             setBoardDistance("board_trip", liveSnapshot?.tripDistance)
             setBoardDistance("odometer", liveSnapshot?.distance)
         }
+        refreshOpenDetailsDialog()
     }
 
     /** Present the connected vehicle's Rust recording. Another open ride stays off these instruments. */
@@ -476,6 +478,7 @@ class RideDashboardView(
                     else -> reading
                 }
             }
+            refreshOpenDetailsDialog()
         }
         sessionStripView?.let { strip ->
             if (strip.visibility == VISIBLE) {
@@ -556,6 +559,8 @@ class RideDashboardView(
 
     override fun onDetachedFromWindow() {
         cancelStalenessRefresh()
+        detailsDialog?.dismiss()
+        detailsDialog = null
         super.onDetachedFromWindow()
     }
 
@@ -1387,11 +1392,32 @@ class RideDashboardView(
 
     internal fun currentDetailsSnapshot(): List<Pair<String, String>> = details
 
+    private fun formattedDetailsMessage(): String =
+        details.joinToString("\n") { "${it.first}    ${it.second}" }
+
+    private fun refreshOpenDetailsDialog() {
+        val openDialog = detailsDialog ?: return
+        if (!openDialog.isShowing) {
+            detailsDialog = null
+            return
+        }
+        openDialog.setMessage(formattedDetailsMessage())
+    }
+
     private fun showDetails() {
         if (details.isEmpty()) return
-        AlertDialog.Builder(context).setTitle(context.getString(R.string.ride_readings))
-            .setMessage(details.joinToString("\n") { "${it.first}    ${it.second}" })
-            .setPositiveButton(context.getString(R.string.done), null).show()
+        detailsDialog?.dismiss()
+        val dialog = AlertDialog.Builder(context).setTitle(context.getString(R.string.ride_readings))
+            .setMessage(formattedDetailsMessage())
+            .setPositiveButton(context.getString(R.string.done), null)
+            .create()
+        dialog.setOnDismissListener {
+            if (detailsDialog === dialog) {
+                detailsDialog = null
+            }
+        }
+        detailsDialog = dialog
+        dialog.show()
     }
 
     private fun chargeEstimateDisplayValue(state: MobileChargeEstimateStateDto): String = when (state.kind) {

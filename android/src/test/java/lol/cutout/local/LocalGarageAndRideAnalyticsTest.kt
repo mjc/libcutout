@@ -313,7 +313,8 @@ class LocalGarageAndRideAnalyticsTest {
             assertTrue("Expected at least 1 ride in 30D rollup, got $thirtyDayCount", thirtyDayCount >= 1)
             assertTrue(distView.text.toString() != unavailable)
             assertTrue(longestView.text.toString() != unavailable)
-            assertTrue(peakView.text.toString() != unavailable)
+            // RideRecord persists average speed, not peak speed; Peak speed must stay unavailable.
+            assertEquals(unavailable, peakView.text.toString())
             assertTrue(avgView.text.toString() != unavailable)
 
             // Switch to 7D -> rides from 15d ago fall outside 7D window.

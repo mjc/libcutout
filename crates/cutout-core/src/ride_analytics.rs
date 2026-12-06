@@ -273,54 +273,78 @@ pub fn build_bounded_ride_detail_timeline(
     runs.push((run_start, total - 1));
 
     // Mandatory indices: start and end of every connected run (covers first/last + all gap edges).
-    let mut keep = vec![false; total];
-    let mut kept_count = 0_usize;
+    let mut mandatory: Vec<usize> = Vec::with_capacity(runs.len().saturating_mul(2));
     for &(start, end) in &runs {
-        if !keep[start] {
-            keep[start] = true;
-            kept_count += 1;
+        if mandatory.last().copied() != Some(start) {
+            mandatory.push(start);
         }
-        if !keep[end] {
-            keep[end] = true;
-            kept_count += 1;
+        if end != start {
+            mandatory.push(end);
         }
     }
 
-    // Distribute remaining interior budget proportionally across connected runs.
-    let remaining_budget = budget.saturating_sub(kept_count);
-    if remaining_budget > 0 {
-        let total_interior: usize = runs
-            .iter()
-            .map(|&(start, end)| end.saturating_sub(start).saturating_sub(1))
-            .sum();
-        if total_interior > 0 {
-            let mut allocated = 0_usize;
-            for &(start, end) in &runs {
-                let interior = end.saturating_sub(start).saturating_sub(1);
-                if interior == 0 {
-                    continue;
-                }
-                let share = ((interior as u128 * remaining_budget as u128)
-                    / (total_interior as u128)) as usize;
-                let take = share
-                    .min(interior)
-                    .min(remaining_budget.saturating_sub(allocated));
-                if take == 0 {
-                    continue;
-                }
-                for step in 1..=take {
-                    let offset = (step * (interior + 1)) / (take + 1);
-                    let idx = (start + offset).clamp(start + 1, end - 1);
-                    if !keep[idx] {
-                        keep[idx] = true;
-                        allocated += 1;
+    let mut keep = vec![false; total];
+
+    if mandatory.len() > budget {
+        // Hard-cap output to `budget` even on heavily fragmented routes while always retaining
+        // the ride's exact first and last points.
+        let last_mandatory = mandatory.len() - 1;
+        for slot in 0..budget {
+            let pick_pos = if slot == 0 {
+                0
+            } else if slot + 1 == budget {
+                last_mandatory
+            } else {
+                (slot * last_mandatory) / (budget - 1)
+            };
+            let idx = mandatory[pick_pos];
+            keep[idx] = true;
+        }
+    } else {
+        let mut kept_count = 0_usize;
+        for idx in mandatory {
+            if !keep[idx] {
+                keep[idx] = true;
+                kept_count += 1;
+            }
+        }
+
+        // Distribute remaining interior budget proportionally across connected runs.
+        let remaining_budget = budget.saturating_sub(kept_count);
+        if remaining_budget > 0 {
+            let total_interior: usize = runs
+                .iter()
+                .map(|&(start, end)| end.saturating_sub(start).saturating_sub(1))
+                .sum();
+            if total_interior > 0 {
+                let mut allocated = 0_usize;
+                for &(start, end) in &runs {
+                    let interior = end.saturating_sub(start).saturating_sub(1);
+                    if interior == 0 {
+                        continue;
+                    }
+                    let share = ((interior as u128 * remaining_budget as u128)
+                        / (total_interior as u128)) as usize;
+                    let take = share
+                        .min(interior)
+                        .min(remaining_budget.saturating_sub(allocated));
+                    if take == 0 {
+                        continue;
+                    }
+                    for step in 1..=take {
+                        let offset = (step * (interior + 1)) / (take + 1);
+                        let idx = (start + offset).clamp(start + 1, end - 1);
+                        if !keep[idx] {
+                            keep[idx] = true;
+                            allocated += 1;
+                        }
                     }
                 }
             }
         }
     }
 
-    let mut points = Vec::with_capacity(budget.max(kept_count));
+    let mut points = Vec::with_capacity(budget);
     for (idx, point) in full.points.into_iter().enumerate() {
         if keep[idx] {
             points.push(point);
@@ -731,5 +755,41 @@ mod tests {
         let late = project_ride_detail_cursor(&bounded, &[], 5_028_000);
         assert!(!late.in_gap);
         assert_eq!(late.segment_id, Some(1));
+    }
+
+    #[test]
+    fn bounded_timeline_enforces_hard_cap_on_heavily_fragmented_rides() {
+        let mut samples = Vec::with_capacity(800);
+        for run in 0_u32..400 {
+            let base_ms = u64::from(run) * 20_000;
+            samples.push(RideDetailSampleInput {
+                elapsed_ms: base_ms,
+                latitude_e7: 400_000_000,
+                longitude_e7: -1_050_000_000,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(90),
+                segment_id: run,
+            });
+            samples.push(RideDetailSampleInput {
+                elapsed_ms: base_ms + 1_000,
+                latitude_e7: 400_000_100,
+                longitude_e7: -1_050_000_100,
+                speed_mm_per_s: Some(6_000),
+                headroom_permille: Some(680),
+                battery_percent: Some(90),
+                segment_id: run,
+            });
+        }
+
+        let bounded = build_bounded_ride_detail_timeline(&samples, 100);
+        assert!(bounded.points.len() <= 100);
+        assert_eq!(bounded.gap_count, 399);
+        assert_eq!(bounded.total_duration_ms, 399 * 20_000 + 1_000);
+        assert_eq!(bounded.points.first().map(|p| p.elapsed_ms), Some(0));
+        assert_eq!(
+            bounded.points.last().map(|p| p.elapsed_ms),
+            Some(399 * 20_000 + 1_000)
+        );
     }
 }

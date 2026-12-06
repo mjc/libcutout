@@ -104,16 +104,29 @@ struct VescRideScreenView: View {
         )
     }
 
+    private func staleClearedTile(_ tile: PevDashboardTile, stale: Bool) -> PevDashboardTile {
+        guard stale else { return tile }
+        return PevDashboardTile(
+            kind: tile.kind,
+            label: tile.label,
+            metricValue: .unavailable,
+            unit: tile.unit,
+            detail: "",
+            accent: tile.accent
+        )
+    }
+
     var dashboardTiles: [PevDashboardTile] {
+        let stale = isTelemetryStale || effectiveRefloatProjection.isStale
         guard liveSnapshot != nil else {
             return VescRideScreenPresentation(
                 snapshot: VescRideSnapshot(
                     title: presentation.title, vehicleKind: .unknown,
                     application: .absent, controllerState: .unknown),
                 phase: phase, now: now, connectionStatusText: connectionStatusText
-            ).dashboardTiles
+            ).dashboardTiles.map { staleClearedTile($0, stale: stale) }
         }
-        return presentation.dashboardTiles
+        return presentation.dashboardTiles.map { staleClearedTile($0, stale: stale) }
     }
 
     var body: some View {
@@ -562,8 +575,8 @@ struct VescRideScreenView: View {
     }
 
     private func eskateBatteryReading(palette: RideCockpitPaletteTokens) -> some View {
-        let tile = presentation.standardEnergyTile
-        let level = liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated
+        let tile = staleClearedTile(presentation.standardEnergyTile, stale: isTelemetryStale)
+        let level = isTelemetryStale ? nil : (liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated)
         return Button {
             showsStandardReadings = true
         } label: {
@@ -634,7 +647,7 @@ struct VescRideScreenView: View {
     }
 
     private func standardEnergyReading(pointSize: CGFloat) -> some View {
-        let tile = presentation.standardEnergyTile
+        let tile = staleClearedTile(presentation.standardEnergyTile, stale: isTelemetryStale)
         return Button {
             showsStandardReadings = true
         } label: {
@@ -660,7 +673,7 @@ struct VescRideScreenView: View {
 
     private var standardSummaryReadings: some View {
         HStack(alignment: .top, spacing: 24) {
-            let tiles = presentation.standardSummaryTiles
+            let tiles = presentation.standardSummaryTiles.map { staleClearedTile($0, stale: isTelemetryStale) }
             ForEach(Array(tiles.enumerated()), id: \.element.kind) { index, tile in
                 let textAlignment: HorizontalAlignment =
                     tiles.count > 2 && index == 1 ? .center : (index == 0 ? .leading : .trailing)
@@ -684,7 +697,12 @@ struct VescRideScreenView: View {
 
     private var standardSecondaryReadings: some View {
         HStack(alignment: .top, spacing: 12) {
-            ForEach(Array(presentation.standardSecondaryTiles.enumerated()), id: \.element.kind) { index, tile in
+            ForEach(
+                Array(
+                    presentation.standardSecondaryTiles.map { staleClearedTile($0, stale: isTelemetryStale) }
+                        .enumerated()),
+                id: \.element.kind
+            ) { index, tile in
                 PevInstrumentReading(
                     label: tile.label, value: tile.metricValue, unit: tile.unit,
                     pointSize: usesCompactPhoneInstruments ? 18 : 23, identifier: "vesc.ride.\(tile.kind)",

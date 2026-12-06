@@ -643,6 +643,7 @@ internal data class GarageSnapshotState(
     val batteryObservedAtMs: ULong?,
     val persistedAtMs: ULong,
     val telemetryObservedAtMonotonicMs: ULong? = null,
+    val voltageObservedAtMonotonicMs: ULong? = null,
 )
 
 /**
@@ -690,34 +691,56 @@ internal fun nextGarageSnapshotState(
         (sameVehicleActive?.telemetryObservedAtMonotonicMs == null ||
             telemetryAtMs > sameVehicleActive.telemetryObservedAtMonotonicMs)
 
-    val incomingBattery = if (isNewerSample) {
-        (telemetry.batteryLevelReported?.value?.value
-            ?: telemetry.batteryLevelEstimated?.value?.value)
-            ?.toInt()
-            ?.coerceIn(0, 100)
-            ?.toUByte()
-    } else null
-    val incomingVoltage = if (isNewerSample) {
-        telemetry.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
-    } else null
+    val rawBattery = (telemetry?.batteryLevelReported?.value?.value
+        ?: telemetry?.batteryLevelEstimated?.value?.value)
+        ?.toInt()
+        ?.coerceIn(0, 100)
+        ?.toUByte()
+    val rawVoltage = telemetry?.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
+    val voltageObservedAtMs = telemetry?.voltageObservedAtMs?.milliseconds
+    val voltageObservedFreshly = if (voltageObservedAtMs != null) {
+        rawVoltage != null &&
+            telemetrySampleIsFresh(voltageObservedAtMs, nowMonotonicMs) &&
+            (sameVehicleActive?.voltageObservedAtMonotonicMs == null ||
+                voltageObservedAtMs > sameVehicleActive.voltageObservedAtMonotonicMs)
+    } else {
+        isNewerSample && rawVoltage != null
+    }
+    val isSpeedOrOtherOnlyDelta =
+        voltageObservedAtMs != null && telemetryAtMs != null && voltageObservedAtMs != telemetryAtMs
+    val batteryObservedFreshly = if (isNewerSample && rawBattery != null) {
+        if (isSpeedOrOtherOnlyDelta) {
+            rawBattery != sameVehicleActive?.batteryPercent
+        } else {
+            true
+        }
+    } else {
+        false
+    }
+
+    val incomingBattery = if (batteryObservedFreshly) rawBattery else null
+    val incomingVoltage = if (voltageObservedFreshly) rawVoltage else null
     val incomingOdometer = if (isNewerSample) {
-        telemetry.distance?.value?.value
+        telemetry?.distance?.value?.value
     } else null
 
     val hasFreshBatteryOrVoltage = incomingBattery != null || incomingVoltage != null
     val batteryObservedAtMs = if (hasFreshBatteryOrVoltage) nowWallMs else sameVehicleActive?.batteryObservedAtMs
     val telemetryObservedAtMonotonicMs = if (isNewerSample) telemetryAtMs else sameVehicleActive?.telemetryObservedAtMonotonicMs
+    val nextVoltageObservedAtMonotonicMs =
+        if (voltageObservedFreshly) voltageObservedAtMs else sameVehicleActive?.voltageObservedAtMonotonicMs
 
     val current = GarageSnapshotState(
         platformIdentifier = id,
         displayName = displayName,
         vehicleKind = vehicleKind,
-        batteryPercent = incomingBattery ?: sameVehicleActive?.batteryPercent,
-        voltageMv = incomingVoltage ?: sameVehicleActive?.voltageMv,
+        batteryPercent = if (hasFreshBatteryOrVoltage) incomingBattery else sameVehicleActive?.batteryPercent,
+        voltageMv = if (hasFreshBatteryOrVoltage) incomingVoltage else sameVehicleActive?.voltageMv,
         odometerMm = incomingOdometer ?: sameVehicleActive?.odometerMm,
         batteryObservedAtMs = batteryObservedAtMs,
         persistedAtMs = sameVehiclePersisted?.persistedAtMs ?: nowWallMs,
         telemetryObservedAtMonotonicMs = telemetryObservedAtMonotonicMs,
+        voltageObservedAtMonotonicMs = nextVoltageObservedAtMonotonicMs,
     )
 
     val shouldPersist = sameVehiclePersisted == null ||

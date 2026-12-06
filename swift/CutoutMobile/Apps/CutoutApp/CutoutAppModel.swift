@@ -68,7 +68,7 @@ final class CutoutAppModel {
     @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
     @ObservationIgnored private var rideDisplayPreferencesSaveTask: Task<Void, Never>?
     @ObservationIgnored private var rideDisplayPreferencesGeneration: UInt64 = 0
-    @ObservationIgnored private var rideDisplayPreferencesSaveGeneration: UInt64 = 0
+    @ObservationIgnored private var rideDisplayPreferencesSaveGenerations: [String: UInt64] = [:]
     @ObservationIgnored private var activeCockpitDeviceIdentity: String?
     @ObservationIgnored private var activeCockpitVehicleKind: MobileVehicleKindDto = .unknown
 
@@ -77,6 +77,7 @@ final class CutoutAppModel {
         let lastUpsertMonotonicMs: UInt64
         let lastBatteryPercent: UInt8?
         let lastVoltageMv: UInt32?
+        let lastVoltageObservedAtMs: UInt64?
         let lastVehicleKind: MobileVehicleKindDto
         let lastDisplayName: String
     }
@@ -384,25 +385,23 @@ final class CutoutAppModel {
         rideDisplayPreferencesLoadTask?.cancel()
         rideDisplayPreferencesLoadTask = nil
         rideDisplayPreferencesGeneration &+= 1
-        rideDisplayPreferencesSaveGeneration &+= 1
-        let saveGeneration = rideDisplayPreferencesSaveGeneration
         let identity = effectiveRideDisplayDeviceIdentity
+        let saveGeneration = (rideDisplayPreferencesSaveGenerations[identity] ?? 0) &+ 1
+        rideDisplayPreferencesSaveGenerations[identity] = saveGeneration
         activeCockpitDeviceIdentity = identity
         activeCockpitVehicleKind = currentCockpitVehicleKind
         let overrideDatabase = garageDatabaseOverride
         let usesDefaultStore = usesDefaultPersistenceStore
 
         let priorSave = rideDisplayPreferencesSaveTask
-        rideDisplayPreferencesSaveTask = Task { @MainActor [weak self] in
-            // Serialize persistence writes so rapid customization taps commit in order.
+        let saveTask = Task { @MainActor [weak self] in
+            // Serialize persistence writes so rapid customization taps commit in order without
+            // allowing edits on a different vehicle to drop an already-queued save.
             _ = await priorSave?.value
-            guard let self, !Task.isCancelled, self.rideDisplayPreferencesSaveGeneration == saveGeneration else {
+            guard let self, !Task.isCancelled,
+                self.rideDisplayPreferencesSaveGenerations[identity] == saveGeneration
+            else {
                 return
-            }
-            defer {
-                if self.rideDisplayPreferencesSaveGeneration == saveGeneration {
-                    self.rideDisplayPreferencesSaveTask = nil
-                }
             }
             do {
                 let database: RideDatabaseHandle?
@@ -420,14 +419,27 @@ final class CutoutAppModel {
                         preferences: normalized
                     )
                 }.value
-                guard !Task.isCancelled, self.rideDisplayPreferencesSaveGeneration == saveGeneration else { return }
+                guard !Task.isCancelled,
+                    self.effectiveRideDisplayDeviceIdentity == identity,
+                    self.rideDisplayPreferencesSaveGenerations[identity] == saveGeneration
+                else { return }
                 self.rideDisplayPreferences = saved
                 self.rideDisplayPreferencesError = nil
             } catch {
-                guard !Task.isCancelled, self.rideDisplayPreferencesSaveGeneration == saveGeneration else { return }
+                guard !Task.isCancelled,
+                    self.effectiveRideDisplayDeviceIdentity == identity,
+                    self.rideDisplayPreferencesSaveGenerations[identity] == saveGeneration
+                else { return }
                 // Do not leave rejected state displayed as saved.
                 self.rideDisplayPreferences = previous
                 self.rideDisplayPreferencesError = error.localizedDescription
+            }
+        }
+        rideDisplayPreferencesSaveTask = saveTask
+        Task { @MainActor [weak self] in
+            await saveTask.value
+            if let self, self.rideDisplayPreferencesSaveTask == saveTask {
+                self.rideDisplayPreferencesSaveTask = nil
             }
         }
     }
@@ -596,15 +608,45 @@ final class CutoutAppModel {
         else { return }
 
         let nowMonotonicMs = core.now().rawValue
-        let hasFreshBatteryObservation = RideDisplayPolicy.telemetryIsFresh(
-            observedAt: telemetry.at ?? displayState.lastUpdate,
+        let previousForVehicle =
+            lastGarageUpsert?.platformIdentifier == platformIdentifier ? lastGarageUpsert : nil
+        let snapshotObservedAt = telemetry.at ?? displayState.lastUpdate
+        let snapshotFresh = RideDisplayPolicy.telemetryIsFresh(
+            observedAt: snapshotObservedAt,
             now: MonotonicMilliseconds(nowMonotonicMs)
         )
         let rawBatteryPercent = (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated)?.value
         let rawVoltageMv = telemetry.voltage.flatMap { $0.value >= 0 ? UInt32($0.value) : nil }
-        let batteryPercent = hasFreshBatteryObservation ? rawBatteryPercent : nil
-        let voltageMv = hasFreshBatteryObservation ? rawVoltageMv : nil
-        let hasBatteryReading = batteryPercent != nil || voltageMv != nil
+        let voltageObservedAt = telemetry.voltageObservedAt
+        let voltageObservedFreshly: Bool
+        if let voltageObservedAt {
+            voltageObservedFreshly =
+                rawVoltageMv != nil
+                && RideDisplayPolicy.telemetryIsFresh(
+                    observedAt: voltageObservedAt,
+                    now: MonotonicMilliseconds(nowMonotonicMs)
+                )
+                && (previousForVehicle == nil
+                    || previousForVehicle?.lastVoltageObservedAtMs != voltageObservedAt.rawValue)
+        } else {
+            voltageObservedFreshly = snapshotFresh && rawVoltageMv != nil
+        }
+        let isSpeedOrOtherOnlyDelta =
+            voltageObservedAt != nil && telemetry.at != nil && voltageObservedAt != telemetry.at
+        let batteryObservedFreshly: Bool
+        if let rawBatteryPercent, snapshotFresh {
+            if isSpeedOrOtherOnlyDelta {
+                batteryObservedFreshly = previousForVehicle?.lastBatteryPercent != rawBatteryPercent
+            } else {
+                batteryObservedFreshly = true
+            }
+        } else {
+            batteryObservedFreshly = false
+        }
+        let hasFreshBatteryOrVoltage = batteryObservedFreshly || voltageObservedFreshly
+        let batteryPercent = batteryObservedFreshly ? rawBatteryPercent : nil
+        let voltageMv = voltageObservedFreshly ? rawVoltageMv : nil
+        let hasBatteryReading = hasFreshBatteryOrVoltage
         let odometerMm = telemetry.distance?.value
         let vehicleKind = currentCockpitVehicleKind
         let candidateName = (device.rideMapVehicleName ?? device.selectedRideTitle ?? platformIdentifier)
@@ -631,18 +673,21 @@ final class CutoutAppModel {
         let storedBatteryPercent =
             hasBatteryReading
             ? batteryPercent
-            : (lastGarageUpsert?.platformIdentifier == platformIdentifier
-                ? lastGarageUpsert?.lastBatteryPercent : nil)
+            : previousForVehicle?.lastBatteryPercent
         let storedVoltageMv =
             hasBatteryReading
             ? voltageMv
-            : (lastGarageUpsert?.platformIdentifier == platformIdentifier
-                ? lastGarageUpsert?.lastVoltageMv : nil)
+            : previousForVehicle?.lastVoltageMv
+        let storedVoltageObservedAtMs =
+            voltageObservedFreshly
+            ? voltageObservedAt?.rawValue
+            : previousForVehicle?.lastVoltageObservedAtMs
         lastGarageUpsert = GarageUpsertThrottleState(
             platformIdentifier: platformIdentifier,
             lastUpsertMonotonicMs: nowMonotonicMs,
             lastBatteryPercent: storedBatteryPercent,
             lastVoltageMv: storedVoltageMv,
+            lastVoltageObservedAtMs: storedVoltageObservedAtMs,
             lastVehicleKind: vehicleKind,
             lastDisplayName: displayName
         )

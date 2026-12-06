@@ -82,7 +82,19 @@ struct EucRideScreenView: View {
 
     private var dashboardTiles: [PevDashboardTile] {
         let state = rideState ?? EucRideScreenState(phase: .starting, displayState: RideDisplayState())
-        return liveDashboardTiles(from: state, telemetry: state.telemetry ?? TelemetrySnapshot())
+        let snapshot = effectiveIsStale ? TelemetrySnapshot() : (state.telemetry ?? TelemetrySnapshot())
+        let tiles = liveDashboardTiles(from: state, telemetry: snapshot)
+        guard effectiveIsStale else { return tiles }
+        return tiles.map { tile in
+            PevDashboardTile(
+                kind: tile.kind,
+                label: tile.label,
+                metricValue: .unavailable,
+                unit: tile.unit,
+                detail: "",
+                accent: tile.accent
+            )
+        }
     }
 
     private var gpsSpeedTile: PevDashboardTile {
