@@ -372,11 +372,13 @@ class MainActivity : Activity() {
             ride.renderDemo(state)
             updateNavigation()
         } else {
+            loadedDisplayVehicle = null
+            failedDisplayVehicle = null
             val connected = latest.session?.connection?.token != null
             navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
             navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
             navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
-            ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
+            render(latest)
             if (!connected && page == R.string.ride) {
                 showPage(R.string.devices)
             } else {

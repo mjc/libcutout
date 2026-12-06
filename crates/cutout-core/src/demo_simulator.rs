@@ -396,6 +396,7 @@ pub struct DemoTelemetrySimulator {
     headroom_trace: HeadroomTraceBuffer,
     session_peaks: RideSessionPeaksTracker,
     dropout_windows: Vec<(u64, u64)>,
+    last_step_ms: Option<u64>,
 }
 
 impl DemoTelemetrySimulator {
@@ -407,6 +408,7 @@ impl DemoTelemetrySimulator {
             headroom_trace: HeadroomTraceBuffer::new(),
             session_peaks: RideSessionPeaksTracker::new(),
             dropout_windows: Vec::new(),
+            last_step_ms: None,
         }
     }
 
@@ -419,6 +421,11 @@ impl DemoTelemetrySimulator {
     /// Advances or samples the simulation at `elapsed_ms`, updating internal trace and peaks
     /// unless `elapsed_ms` falls inside an injected dropout window.
     pub fn step(&mut self, elapsed_ms: u64) -> DemoTelemetryFrame {
+        if self.last_step_ms.is_some_and(|prev| elapsed_ms < prev) {
+            self.headroom_trace.clear();
+            self.session_peaks.reset();
+        }
+        self.last_step_ms = Some(elapsed_ms);
         let frame = sample_demo_telemetry(self.profile, elapsed_ms);
         if !self.is_in_dropout(elapsed_ms) {
             let snapshot = frame.to_telemetry_snapshot();
@@ -463,6 +470,7 @@ impl DemoTelemetrySimulator {
         self.headroom_trace.clear();
         self.session_peaks.reset();
         self.dropout_windows.clear();
+        self.last_step_ms = None;
     }
 
     fn is_in_dropout(&self, elapsed_ms: u64) -> bool {

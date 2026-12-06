@@ -387,7 +387,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
         canvas.drawText(valueText, left + titleWidth + dp(8f), valueBaseline, valuePaint)
 
         // Trend / status pill on the right
-        val trend = traceProjection?.trend ?: MobileHeadroomTrendDto.UNAVAILABLE
+        val trend = if (stale) MobileHeadroomTrendDto.UNAVAILABLE else (traceProjection?.trend ?: MobileHeadroomTrendDto.UNAVAILABLE)
         val pillText = when {
             stale -> context.getString(R.string.ride_cockpit_telemetry_lost)
             headroomValue is MobileRiderHeadroomValueDto.NotApplicable && livePermille == null ->
@@ -491,17 +491,19 @@ class HeadroomCockpitView(context: Context) : View(context) {
             var segStarted = false
             var segFirstX = 0f
             var prevX = 0f
+            val liveRightEdgeFresh = !stale && trailingGap == null && livePermille != null
 
             if (points.size == 1 && !stale) {
                 val p = points[0]
-                val x = left + (p.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW
-                val y = bottom - (p.headroomPermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
-                tracePath.moveTo(left, y)
-                tracePath.lineTo(x, y)
-                areaPath.moveTo(left, y)
-                areaPath.lineTo(x, y)
-                areaPath.lineTo(x, bottom)
-                areaPath.lineTo(left, bottom)
+                val endX = if (liveRightEdgeFresh) right else (left + (p.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW)
+                val y = bottom - ((livePermille ?: p.headroomPermille.toInt()).toFloat() / 1000f).coerceIn(0f, 1f) * plotH
+                val startX = (endX - dp(6f)).coerceAtLeast(left)
+                tracePath.moveTo(startX, y)
+                tracePath.lineTo(endX, y)
+                areaPath.moveTo(startX, y)
+                areaPath.lineTo(endX, y)
+                areaPath.lineTo(endX, bottom)
+                areaPath.lineTo(startX, bottom)
                 areaPath.close()
             } else {
                 for (i in 0 until points.size) {
@@ -523,6 +525,12 @@ class HeadroomCockpitView(context: Context) : View(context) {
                         areaPath.lineTo(x, y)
                     }
                     prevX = x
+                }
+                if (liveRightEdgeFresh && segStarted && prevX < right) {
+                    val liveY = bottom - (livePermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
+                    tracePath.lineTo(right, liveY)
+                    areaPath.lineTo(right, liveY)
+                    prevX = right
                 }
                 if (segStarted) {
                     areaPath.lineTo(prevX, bottom)
@@ -546,7 +554,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
 
             if (!stale && livePermille != null) {
                 val last = points[points.lastIndex]
-                val lx = left + (last.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW
+                val lx = if (liveRightEdgeFresh) right else (left + (last.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW)
                 val ly = bottom - (livePermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
                 fillPaint.color = cockpitColorWithAlpha(activeColor, 0.28f)
                 canvas.drawCircle(lx, ly, dp(6.5f), fillPaint)
@@ -608,15 +616,17 @@ class HeadroomCockpitView(context: Context) : View(context) {
             val sx = left + i * (segW + gap)
             segRect.set(sx, top, sx + segW, bottom)
             val segMidLoad = ((i + 0.5f) / segments) * 1000f
+            val segUpperLoad = ((i + 1f) / segments) * 1000f
             val active = currentLoad >= 0 && segMidLoad <= currentLoad
             fillPaint.color = if (!active) {
                 if (stale) cockpitColorWithAlpha(unlitWell, 0.72f) else unlitWell
             } else {
                 when {
-                    segMidLoad < midLoad -> palette.safe
-                    segMidLoad < cautionLoad -> SIGNAL_YELLOW
-                    segMidLoad < alarmLoad -> palette.caution
-                    else -> palette.alert
+                    segUpperLoad >= alarmLoad && currentLoad >= alarmLoad -> palette.alert
+                    segMidLoad >= alarmLoad -> palette.alert
+                    segMidLoad >= cautionLoad -> palette.caution
+                    segMidLoad >= midLoad -> SIGNAL_YELLOW
+                    else -> palette.safe
                 }
             }
             canvas.drawRoundRect(segRect, corner, corner, fillPaint)
@@ -656,8 +666,8 @@ class HeadroomCockpitView(context: Context) : View(context) {
         canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_idle), left, axisY, labelPaint)
         val alarmFrac = ((1000 - alarmHeadroomPermille.toInt()).coerceIn(500, 950) / 1000f).coerceIn(0.18f, 0.84f)
         labelPaint.textAlign = Paint.Align.CENTER
-        if (kotlin.math.abs(alarmFrac - 0.42f) >= 0.16f) {
-            canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_mid), left + axisSpan * 0.42f, axisY, labelPaint)
+        if (kotlin.math.abs(alarmFrac - 0.50f) >= 0.16f) {
+            canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_mid), left + axisSpan * 0.50f, axisY, labelPaint)
         }
         labelPaint.color = palette.alert
         canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_alarm), left + axisSpan * alarmFrac, axisY, labelPaint)
@@ -928,7 +938,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
         labelPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(stateText.uppercase(), leftX + dp(16f), cy - dp(6f), labelPaint)
 
-        val trend = traceProjection?.trend ?: MobileHeadroomTrendDto.UNAVAILABLE
+        val trend = if (stale) MobileHeadroomTrendDto.UNAVAILABLE else (traceProjection?.trend ?: MobileHeadroomTrendDto.UNAVAILABLE)
         bodyPaint.color = cockpitColorWithAlpha(plateInk, 0.84f)
         bodyPaint.textSize = sp(12f)
         bodyPaint.typeface = mediumBoldTypeface

@@ -260,7 +260,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     override fun showRoute(projection: MobileRideMapRouteProjectionDto, fitCamera: Boolean) {
         latestProjection = projection
         latestSpeedSegments = emptyList()
-        pendingFit = fitCamera
+        pendingFit = pendingFit || fitCamera
         val activeMap = map ?: return
         if (!styleLoaded) return
         val normalJson = routeFeatureCollection(projection, backgroundGap = false)
@@ -291,7 +291,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         }
         latestProjection = projection
         latestSpeedSegments = segments
-        pendingFit = fitCamera
+        pendingFit = pendingFit || fitCamera
         val activeMap = map ?: return
         if (!styleLoaded) return
         val style = activeMap.style ?: return
@@ -903,7 +903,13 @@ class RideMapPanel(
         historyPage.visibility = View.GONE
         chargingPage.visibility = View.GONE
         chargingPage.onLayoutModeChanged = ::updatePresentationOrder
-        history.onChanged = { historyPage.render(); updateMapVisibility(); updateMapHeight(height) }
+        history.onChanged = {
+            if (mode == Mode.HISTORY) {
+                historyPage.render()
+                updateMapVisibility()
+                updateMapHeight(height)
+            }
+        }
         updatePresentationOrder()
         refreshModeButtons()
         closeObserver = runtime.observe(::render)

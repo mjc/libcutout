@@ -73,7 +73,6 @@ public final class DemoSessionModel: Identifiable {
             let normalized = mobileNormalizeRideDisplayPreferences(preferences: displayPreferences)
             if normalized != displayPreferences {
                 displayPreferences = normalized
-                return
             }
             headroomProjection = simulator.projectHeadroomTrace(
                 nowMs: elapsedMs,

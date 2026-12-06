@@ -218,12 +218,19 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             }
             val rollupFilter = currentFilter.copy(createdAfterMilliseconds = null)
             val rollupRides = mutableListOf<MobileRideRecordDto>()
-            var rollupCursor: MobileRideCursorDto? = null
-            do {
-                val rollupPage = db.listRidesFiltered(rollupCursor, rollupFilter, pageLimit)
-                rollupRides.addAll(rollupPage.rides)
-                rollupCursor = rollupPage.nextCursor
-            } while (rollupCursor != null && rollupRides.size < 1_000)
+            try {
+                var rollupCursor: MobileRideCursorDto? = null
+                do {
+                    val rollupPage = db.listRidesFiltered(rollupCursor, rollupFilter, pageLimit)
+                    rollupRides.addAll(rollupPage.rides)
+                    rollupCursor = rollupPage.nextCursor
+                } while (rollupCursor != null && rollupRides.size < 1_000)
+            } catch (error: MobileRideDatabaseException) {
+                Log.w(TAG, "Failed to page weekly history window; falling back to loaded page", error)
+                if (rollupRides.isEmpty()) {
+                    rollupRides.addAll(rides)
+                }
+            }
 
             val contextThumbnails = try {
                 db.projectHistoryContext(

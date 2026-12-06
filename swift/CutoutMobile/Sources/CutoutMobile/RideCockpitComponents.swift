@@ -1610,7 +1610,9 @@ private struct RideCockpitTraceCanvas: View {
             let height = size.height
             guard width > 0, height > 0 else { return }
 
+            let insetX: CGFloat = 5
             let insetY: CGFloat = 7
+            let plotWidth = max(1, width - insetX * 2)
             let plotHeight = max(1, height - insetY * 2)
             let baselineY = height - insetY
             let windowMs = max(1, Double(projection.windowMs))
@@ -1622,15 +1624,15 @@ private struct RideCockpitTraceCanvas: View {
 
             func xPosition(forOffsetMs offsetMs: UInt32) -> CGFloat {
                 let normalized = max(0, min(1, Double(offsetMs) / windowMs))
-                return (width - 4) * normalized
+                return insetX + plotWidth * normalized
             }
 
             if showsGridLines {
                 for permille in [250.0, 500.0, 750.0] {
                     let y = yPosition(forPermille: permille)
                     var guide = Path()
-                    guide.move(to: CGPoint(x: 0, y: y))
-                    guide.addLine(to: CGPoint(x: width, y: y))
+                    guide.move(to: CGPoint(x: insetX, y: y))
+                    guide.addLine(to: CGPoint(x: insetX + plotWidth, y: y))
                     context.stroke(guide, with: .color(palette.border.opacity(0.65)), lineWidth: 0.75)
                 }
             }
@@ -1638,8 +1640,8 @@ private struct RideCockpitTraceCanvas: View {
             // Alarm threshold gate line.
             let alarmY = yPosition(forPermille: Double(projection.alarmThresholdPermille))
             var alarmLine = Path()
-            alarmLine.move(to: CGPoint(x: 0, y: alarmY))
-            alarmLine.addLine(to: CGPoint(x: width, y: alarmY))
+            alarmLine.move(to: CGPoint(x: insetX, y: alarmY))
+            alarmLine.addLine(to: CGPoint(x: insetX + plotWidth, y: alarmY))
             context.stroke(
                 alarmLine,
                 with: .color(palette.alert.opacity(0.75)),
@@ -1661,10 +1663,28 @@ private struct RideCockpitTraceCanvas: View {
                     }
                 }
 
-                // Expand an isolated single live point into a clean baseline segment so initial steady state shows a filled trace.
+                let liveRightEdgeFresh =
+                    !projection.isStale
+                    && projection.trailingGapMs == nil
+                    && projection.latestHeadroomPermille != nil
+                if liveRightEdgeFresh, let lastPoint = rawPoints.last, !runs.isEmpty {
+                    let livePermille = projection.latestHeadroomPermille ?? lastPoint.headroomPermille
+                    let rightEdgePoint = CGPoint(
+                        x: insetX + plotWidth,
+                        y: yPosition(forPermille: Double(livePermille))
+                    )
+                    if lastPoint.offsetMs < projection.windowMs {
+                        runs[runs.count - 1].append(rightEdgePoint)
+                    }
+                }
+
+                // Keep a compact baseline stub for an isolated single live point without jumping from x=0.
                 if runs.count == 1, runs[0].count == 1 {
                     let p = runs[0][0]
-                    runs[0] = [CGPoint(x: 0, y: p.y), p]
+                    let stubStartX = max(insetX, p.x - 6)
+                    if p.x - stubStartX > 0.5 {
+                        runs[0] = [CGPoint(x: stubStartX, y: p.y), p]
+                    }
                 }
 
                 let areaShading = GraphicsContext.Shading.linearGradient(
@@ -1699,13 +1719,13 @@ private struct RideCockpitTraceCanvas: View {
                 if let trailingGapMs = projection.trailingGapMs, let lastPoint = rawPoints.last {
                     let lastX = xPosition(forOffsetMs: lastPoint.offsetMs)
                     let lastY = yPosition(forPermille: Double(lastPoint.headroomPermille))
-                    let gapWidth = max(0, width - lastX)
+                    let gapWidth = max(0, (insetX + plotWidth) - lastX)
                     if gapWidth > 1 {
                         let gapRect = CGRect(x: lastX, y: 0, width: gapWidth, height: height)
                         context.fill(Path(gapRect), with: .color(palette.alert.opacity(0.08)))
                         var gapPath = Path()
                         gapPath.move(to: CGPoint(x: lastX, y: lastY))
-                        gapPath.addLine(to: CGPoint(x: width, y: lastY))
+                        gapPath.addLine(to: CGPoint(x: insetX + plotWidth, y: lastY))
                         context.stroke(
                             gapPath,
                             with: .color(palette.alert.opacity(0.8)),
@@ -1717,8 +1737,12 @@ private struct RideCockpitTraceCanvas: View {
 
                 if let lastPoint = rawPoints.last {
                     let livePermille = projection.latestHeadroomPermille ?? lastPoint.headroomPermille
+                    let dotX =
+                        liveRightEdgeFresh
+                        ? (insetX + plotWidth)
+                        : xPosition(forOffsetMs: lastPoint.offsetMs)
                     let dotPoint = CGPoint(
-                        x: xPosition(forOffsetMs: lastPoint.offsetMs),
+                        x: dotX,
                         y: yPosition(forPermille: Double(livePermille))
                     )
                     let dotRect = CGRect(x: dotPoint.x - 4, y: dotPoint.y - 4, width: 8, height: 8)
@@ -1732,9 +1756,10 @@ private struct RideCockpitTraceCanvas: View {
                 let caption = Text("\(alarmPercent)% ALARM · 10S TRACE")
                     .font(.system(size: 8, weight: .bold, design: .monospaced))
                     .foregroundColor(palette.mutedInk.opacity(0.85))
-                context.draw(caption, at: CGPoint(x: 4, y: height - 5), anchor: .bottomLeading)
+                context.draw(caption, at: CGPoint(x: insetX, y: height - 5), anchor: .bottomLeading)
             }
         }
+        .transaction { $0.animation = nil }
     }
 }
 
@@ -1745,9 +1770,12 @@ private struct RideCockpitEnvelopeRibbon: View {
 
     private let segmentCount = 20
 
-    private func segmentColor(forIndex index: Int, alarmLoadPermille: Int) -> Color {
+    private func segmentColor(forIndex index: Int, alarmLoadPermille: Int, loadPermille: Int?) -> Color {
         let segMidLoad = (Double(index) + 0.5) / Double(segmentCount) * 1_000.0
-        if segMidLoad >= Double(alarmLoadPermille) {
+        let segUpperLoad = Double(index + 1) / Double(segmentCount) * 1_000.0
+        if segMidLoad >= Double(alarmLoadPermille)
+            || (loadPermille.map { $0 >= alarmLoadPermille } == true && segUpperLoad >= Double(alarmLoadPermille))
+        {
             return palette.alert
         } else if segMidLoad >= Double(alarmLoadPermille - 150) {
             return palette.caution
@@ -1780,7 +1808,8 @@ private struct RideCockpitEnvelopeRibbon: View {
                         let isLit = index < filledCount
                         let fillColor =
                             isLit
-                            ? segmentColor(forIndex: index, alarmLoadPermille: alarmLoadPermille)
+                            ? segmentColor(
+                                forIndex: index, alarmLoadPermille: alarmLoadPermille, loadPermille: loadPermille)
                             : unlitWellColor
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(fillColor)

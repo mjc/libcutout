@@ -255,7 +255,7 @@ final class RideHistoryModel {
         invalidateProjectionWork()
         isLoading = false
         self.error = error
-        if rides.isEmpty {
+        if rides.isEmpty && weeklyWindowRides.isEmpty {
             periodRollups = [:]
             weeklyWindowRides = []
         }

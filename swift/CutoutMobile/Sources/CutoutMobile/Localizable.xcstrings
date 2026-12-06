@@ -1552,8 +1552,8 @@
     },
     "ride.display.face.swept_arc.description" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open 200° reserve dial with red 20% alarm tick and crisp endpoints." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Dial abierto de 200° con marca roja de alarma al 20%." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open 200° reserve dial with red alarm gate tick and crisp endpoints." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Dial abierto de 200° con marca roja de umbral de alarma." } }
       }
     },
     "ride.display.face.swept_arc.title" : {
