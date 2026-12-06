@@ -1,0 +1,524 @@
+import CutoutMobileFFI
+import Foundation
+import SwiftUI
+import XCTest
+
+@testable import CutoutMobile
+
+@MainActor
+final class Phase2AnalyticsAndDemoTests: XCTestCase {
+    func testWeeklySeriesChartFiltersRidesAndRenders() throws {
+        let nowMs: UInt64 = 1_800_000_000_000
+        let dayMs: UInt64 = 24 * 60 * 60 * 1_000
+
+        struct MockRide {
+            let id: String
+            let startedAtMs: UInt64
+            let distanceMm: UInt64
+        }
+
+        let rides = [
+            MockRide(id: "r-recent", startedAtMs: nowMs - 2 * dayMs, distanceMm: 8_000_000),
+            MockRide(id: "r-mid", startedAtMs: nowMs - 16 * dayMs, distanceMm: 14_000_000),
+            MockRide(id: "r-old", startedAtMs: nowMs - 45 * dayMs, distanceMm: 22_000_000),
+        ]
+
+        let items = rides.map {
+            MobileRideHistoryRollupInputDto(
+                startedAtMs: $0.startedAtMs,
+                distanceMm: $0.distanceMm,
+                durationMs: 900_000,
+                maxSpeedMmPerS: 12_000
+            )
+        }
+
+        let series = RideHistoryWeeklyChartView.computeSeries(nowWallClockMs: nowMs, items: items)
+        XCTAssertEqual(series.count, 8)
+        XCTAssertEqual(series[7].rideCount, 1)
+        XCTAssertEqual(series[7].totalDistanceMm, 8_000_000)
+
+        let filteredRecent = RideHistoryWeeklyChartView.filterRides(
+            rides,
+            bucket: series[7],
+            startedAtMs: \.startedAtMs
+        )
+        XCTAssertEqual(filteredRecent.map(\.id), ["r-recent"])
+
+        let midBucket = try XCTUnwrap(series.first(where: { $0.weekIndex == 5 }))
+        let filteredMid = RideHistoryWeeklyChartView.filterRides(
+            rides,
+            bucket: midBucket,
+            startedAtMs: \.startedAtMs
+        )
+        XCTAssertEqual(filteredMid.map(\.id), ["r-mid"])
+
+        let cleared = RideHistoryWeeklyChartView.filterRides(
+            rides,
+            bucket: nil,
+            startedAtMs: \.startedAtMs
+        )
+        XCTAssertEqual(cleared.count, 3)
+
+        let axLabel = RideHistoryWeeklyChartView.accessibilityLabel(for: series[7])
+        XCTAssertTrue(axLabel.contains("1 ride"))
+
+        for scheme in [ColorScheme.dark, .light] {
+            let palette = RideCockpitPaletteTokens.resolve(palette: .trailPine, colorScheme: scheme)
+            let chart = RideHistoryWeeklyChartView(
+                items: items,
+                selectedWeek: .constant(series[7]),
+                nowWallClockMs: nowMs
+            )
+            .environment(\.rideCockpitPaletteTokens, palette)
+            .environment(\.colorScheme, scheme)
+            .frame(width: 340)
+            .padding(8)
+
+            try assertRendersNonEmptyImage(chart)
+        }
+    }
+
+    func testPersonalRecordChipsTruthfullyOmitMissingMetrics() throws {
+        let partialCandidates = [
+            MobileRideHistoryRecordCandidateDto(
+                rideId: "gps-1",
+                vehicleKind: .electricUnicycle,
+                distanceMm: 12_500_000,
+                maxSpeedMmPerS: nil,
+                elevationGainMm: nil
+            ),
+            MobileRideHistoryRecordCandidateDto(
+                rideId: "gps-2",
+                vehicleKind: .electricUnicycle,
+                distanceMm: 4_000_000,
+                maxSpeedMmPerS: nil,
+                elevationGainMm: nil
+            ),
+        ]
+
+        let partialRecords = mobileComputeRidePersonalRecords(
+            candidates: partialCandidates,
+            vehicleKindFilter: nil
+        )
+        let partialChips = RideHistoryPersonalRecordsBar.chips(for: partialRecords)
+        XCTAssertEqual(partialChips.map(\.kind), [.longest])
+        XCTAssertEqual(partialChips.first?.rideID, "gps-1")
+
+        let fullCandidates = [
+            MobileRideHistoryRecordCandidateDto(
+                rideId: "r-long",
+                vehicleKind: .electricUnicycle,
+                distanceMm: 32_000_000,
+                maxSpeedMmPerS: 13_000,
+                elevationGainMm: 180_000
+            ),
+            MobileRideHistoryRecordCandidateDto(
+                rideId: "r-fast",
+                vehicleKind: .electricUnicycle,
+                distanceMm: 11_000_000,
+                maxSpeedMmPerS: 22_000,
+                elevationGainMm: 450_000
+            ),
+        ]
+
+        let fullRecords = mobileComputeRidePersonalRecords(
+            candidates: fullCandidates,
+            vehicleKindFilter: .electricUnicycle
+        )
+        let fullChips = RideHistoryPersonalRecordsBar.chips(for: fullRecords)
+        XCTAssertEqual(fullChips.map(\.kind), [.longest, .fastest, .mostClimb])
+        XCTAssertEqual(fullChips[0].rideID, "r-long")
+        XCTAssertEqual(fullChips[1].rideID, "r-fast")
+        XCTAssertEqual(fullChips[2].rideID, "r-fast")
+
+        let bar = RideHistoryPersonalRecordsBar(
+            candidates: fullCandidates,
+            vehicleKindFilter: .electricUnicycle,
+            onSelectRide: { _ in }
+        )
+        .frame(width: 340)
+        .padding(8)
+
+        try assertRendersNonEmptyImage(bar)
+    }
+
+    func testRouteThumbnailPreservesGapBreaksAndRendersAcrossPalettes() throws {
+        let inputPoints = [
+            MobileRouteThumbnailInputPointDto(
+                latitudeE7: 400_000_000,
+                longitudeE7: -1_050_000_000,
+                speedMmPerS: 4_500,
+                segmentId: 0
+            ),
+            MobileRouteThumbnailInputPointDto(
+                latitudeE7: 400_020_000,
+                longitudeE7: -1_049_980_000,
+                speedMmPerS: 11_000,
+                segmentId: 0
+            ),
+            MobileRouteThumbnailInputPointDto(
+                latitudeE7: 400_040_000,
+                longitudeE7: -1_049_960_000,
+                speedMmPerS: 18_500,
+                segmentId: 0
+            ),
+            // Gap to segment 1
+            MobileRouteThumbnailInputPointDto(
+                latitudeE7: 400_090_000,
+                longitudeE7: -1_049_900_000,
+                speedMmPerS: 6_000,
+                segmentId: 1
+            ),
+            MobileRouteThumbnailInputPointDto(
+                latitudeE7: 400_110_000,
+                longitudeE7: -1_049_880_000,
+                speedMmPerS: nil,
+                segmentId: 1
+            ),
+        ]
+
+        let polyline = RideRouteThumbnailView.buildPolyline(from: inputPoints, maxPoints: 16)
+        XCTAssertEqual(polyline.count, 5)
+        XCTAssertFalse(polyline[0].connectedToPrevious)
+        XCTAssertTrue(polyline[1].connectedToPrevious)
+        XCTAssertTrue(polyline[2].connectedToPrevious)
+        XCTAssertFalse(polyline[3].connectedToPrevious)
+        XCTAssertTrue(polyline[4].connectedToPrevious)
+        XCTAssertEqual(RideRouteThumbnailView.connectedSegmentCount(in: polyline), 2)
+
+        for paletteKind in [MobileRidePaletteDto.trailPine, .graphiteSignal] {
+            for scheme in [ColorScheme.dark, .light] {
+                let palette = RideCockpitPaletteTokens.resolve(palette: paletteKind, colorScheme: scheme)
+                let thumbnail = RideRouteThumbnailView(points: polyline)
+                    .environment(\.rideCockpitPaletteTokens, palette)
+                    .environment(\.colorScheme, scheme)
+                    .frame(width: 64, height: 48)
+                try assertRendersNonEmptyImage(thumbnail)
+            }
+        }
+    }
+
+    func testMonthGroupingAggregatesCountsAndDistances() throws {
+        struct RideStub {
+            let id: String
+            let createdAtMs: UInt64
+            let distanceMm: UInt64
+            let durationMs: UInt64
+        }
+
+        // Fixed UTC dates in Dec 2026 and Nov 2026
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        let dec10 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12)))
+        let dec02 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 12)))
+        let nov21 = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 11, day: 21, hour: 12)))
+
+        let stubs = [
+            RideStub(
+                id: "d1", createdAtMs: UInt64(dec10.timeIntervalSince1970 * 1_000), distanceMm: 5_000_000,
+                durationMs: 300_000),
+            RideStub(
+                id: "d2", createdAtMs: UInt64(dec02.timeIntervalSince1970 * 1_000), distanceMm: 7_500_000,
+                durationMs: 450_000),
+            RideStub(
+                id: "n1", createdAtMs: UInt64(nov21.timeIntervalSince1970 * 1_000), distanceMm: 10_000_000,
+                durationMs: 600_000),
+        ]
+
+        let sections = RideHistoryMonthGrouping.group(
+            stubs,
+            calendar: utc,
+            createdAtMs: \.createdAtMs,
+            distanceMm: \.distanceMm,
+            durationMs: \.durationMs
+        )
+
+        XCTAssertEqual(sections.map(\.id), ["2026-12", "2026-11"])
+        XCTAssertEqual(sections[0].rides.map(\.id), ["d1", "d2"])
+        XCTAssertEqual(sections[0].totalDistanceMm, 12_500_000)
+        XCTAssertEqual(sections[1].rides.map(\.id), ["n1"])
+        XCTAssertEqual(sections[1].totalDistanceMm, 10_000_000)
+
+        let header = RideHistoryMonthSectionHeader(
+            title: sections[0].title,
+            rideCount: sections[0].rides.count,
+            totalDistanceMm: sections[0].totalDistanceMm
+        )
+        .frame(width: 340)
+        .padding(8)
+        try assertRendersNonEmptyImage(header)
+    }
+
+    func testRideDetailRouteTraceClassificationAndPeakTelemetryGrid() throws {
+        let timeline = mobileBuildRideDetailTimeline(samples: [
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 0,
+                latitudeE7: 400_000_000,
+                longitudeE7: -105_000_000,
+                speedMmPerS: 4_000,
+                headroomPermille: 850,
+                batteryPercent: 95,
+                segmentId: 0
+            ),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 1_000,
+                latitudeE7: 400_010_000,
+                longitudeE7: -105_000_100,
+                speedMmPerS: 10_000,
+                headroomPermille: 600,
+                batteryPercent: 94,
+                segmentId: 0
+            ),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 2_000,
+                latitudeE7: 400_020_000,
+                longitudeE7: -105_000_200,
+                speedMmPerS: 18_000,
+                headroomPermille: 200,
+                batteryPercent: 93,
+                segmentId: 0
+            ),
+            // Background / segment gap
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 15_000,
+                latitudeE7: 400_080_000,
+                longitudeE7: -105_000_800,
+                speedMmPerS: 5_000,
+                headroomPermille: 780,
+                batteryPercent: 90,
+                segmentId: 1
+            ),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 16_000,
+                latitudeE7: 400_090_000,
+                longitudeE7: -105_000_900,
+                speedMmPerS: 6_000,
+                headroomPermille: 760,
+                batteryPercent: 89,
+                segmentId: 1
+            ),
+        ])
+
+        let segments = RideDetailRouteTraceBuilder.segments(from: timeline.points)
+        XCTAssertEqual(segments.map(\.tier), [.fast, .send, .cruise])
+        // Transition between tier 0 and tier 1 overlaps vertex, while gap does NOT bridge lat 40.002 to 40.008.
+        for segment in segments {
+            XCTAssertGreaterThanOrEqual(segment.coordinates.count, 2)
+            for pair in zip(segment.coordinates, segment.coordinates.dropFirst()) {
+                XCTAssertLessThan(abs(pair.1.latitude - pair.0.latitude), 0.003)
+            }
+        }
+        let nonGapSegments = RideDetailRouteTraceBuilder.segments(
+            from: timeline.points,
+            backgroundGapSegmentIDs: [1]
+        )
+        XCTAssertEqual(nonGapSegments.map(\.tier), [.fast, .send])
+
+        let disconnectedSameSegment = mobileBuildRideDetailTimeline(samples: [
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 0, latitudeE7: 400_000_000, longitudeE7: -105_000_000,
+                speedMmPerS: 4_000, headroomPermille: 850, batteryPercent: 95, segmentId: 0
+            ),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 1_000, latitudeE7: 400_010_000, longitudeE7: -105_000_100,
+                speedMmPerS: 5_000, headroomPermille: 840, batteryPercent: 95, segmentId: 0
+            ),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 12_000, latitudeE7: 400_060_000, longitudeE7: -105_000_600,
+                speedMmPerS: 6_000, headroomPermille: 830, batteryPercent: 94, segmentId: 0
+            ),
+        ])
+        let thumbInputs = RideDetailTimelineBuilder.thumbnailInputPoints(from: disconnectedSameSegment.points)
+        XCTAssertEqual(thumbInputs.map(\.segmentId), [0, 0, 1])
+
+        let fullAggregates = mobileComputeRideDetailAggregates(samples: [
+            MobileRideDetailAggregateSampleDto(
+                elapsedMs: 0,
+                speedMmPerS: 5_000,
+                pwmPermille: 450,
+                altitudeMm: 1_600_000,
+                temperatureMc: 35_000,
+                batteryPercent: 94,
+                pitchMillidegrees: -1_800,
+                accelMilliG: 240,
+                segmentId: 0
+            ),
+            MobileRideDetailAggregateSampleDto(
+                elapsedMs: 2_500,
+                speedMmPerS: 16_500,
+                pwmPermille: 870,
+                altitudeMm: 1_605_000,
+                temperatureMc: 43_000,
+                batteryPercent: 90,
+                pitchMillidegrees: 3_400,
+                accelMilliG: 580,
+                segmentId: 0
+            ),
+        ])
+
+        let fullCells = RideDetailPeakTelemetryFormatter.cells(for: fullAggregates)
+        XCTAssertEqual(fullCells.count, 8)
+        XCTAssertTrue(fullCells.allSatisfy(\.isAvailable))
+        XCTAssertEqual(
+            fullCells.map(\.id),
+            [
+                "max_speed", "avg_speed", "peak_pwm", "elevation",
+                "max_temp", "battery", "max_pitch", "max_accel",
+            ])
+
+        let gpsOnlyAggregates = mobileComputeRideDetailAggregates(samples: [
+            MobileRideDetailAggregateSampleDto(
+                elapsedMs: 0,
+                speedMmPerS: 7_000,
+                pwmPermille: nil,
+                altitudeMm: nil,
+                temperatureMc: nil,
+                batteryPercent: nil,
+                pitchMillidegrees: nil,
+                accelMilliG: nil,
+                segmentId: 0
+            )
+        ])
+        let gpsCells = RideDetailPeakTelemetryFormatter.cells(for: gpsOnlyAggregates)
+        XCTAssertEqual(gpsCells.map(\.id), ["max_speed", "avg_speed", "peak_pwm", "elevation"])
+        XCTAssertEqual(gpsCells.first(where: { $0.id == "peak_pwm" })?.value, "—")
+        XCTAssertEqual(gpsCells.first(where: { $0.id == "elevation" })?.value, "—")
+
+        let section = VStack(spacing: 12) {
+            RideMapLayerSwitcher(selection: .constant(.hybrid))
+            RideSpeedIntensityLegendPill()
+            RideDetailPeakTelemetrySection(aggregates: fullAggregates)
+        }
+        .frame(width: 340)
+        .padding(8)
+        try assertRendersNonEmptyImage(section)
+    }
+
+    func testDemoModeLifecycleProfilesDropoutAndDatabaseIsolation() throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let mapState = MobileRideMapState(database: database)
+        let garageCountBefore = try database.listGarageVehicles().count
+        let historyCountBefore = try mapState.storedSummaries(limit: 50).count
+
+        // 1. EUC profile: headroom trace + peak warning plate at t=24_000 + dropout recovery
+        let eucModel = DemoSessionModel(profile: .electricUnicycle)
+        XCTAssertTrue(eucModel.supportsHeadroom)
+        XCTAssertTrue(eucModel.latestFrame.isDemoIsolated)
+        XCTAssertEqual(eucModel.latestFrame.displayName, "Demo EUC — Trail 134V")
+
+        eucModel.step(toMs: 24_000)
+        XCTAssertTrue(eucModel.latestFrame.warningActive)
+        XCTAssertEqual(eucModel.warningTitle, "Reduce acceleration")
+        XCTAssertNotNil(eucModel.headroomProjection.latestHeadroomPermille)
+        XCTAssertFalse(eucModel.isTelemetryLost)
+
+        eucModel.injectDropout(durationMs: 3_500)
+        XCTAssertTrue(eucModel.isTelemetryLost)
+        XCTAssertTrue(eucModel.tileReadings.allSatisfy { !$0.isAvailable && $0.value == "—" })
+
+        eucModel.step(toMs: 26_500)
+        XCTAssertTrue(eucModel.isTelemetryLost)
+
+        eucModel.step(toMs: 27_500)
+        eucModel.step(toMs: 28_000)
+        XCTAssertFalse(eucModel.isTelemetryLost)
+        XCTAssertTrue(
+            eucModel.headroomProjection.points.dropFirst().contains { !$0.connectedToPrevious }
+        )
+
+        // 2. VESC profile: headroom trace + peak warning
+        let vescModel = DemoSessionModel(profile: .vescBalanceBoard)
+        XCTAssertTrue(vescModel.supportsHeadroom)
+        vescModel.step(toMs: 24_000)
+        XCTAssertTrue(vescModel.latestFrame.warningActive)
+        XCTAssertNotNil(vescModel.latestFrame.pwmPermille)
+
+        // 3. E-Skate profile: truthfully omits headroom & warning plate, supports dropout
+        let eskateModel = DemoSessionModel(profile: .electricSkateboard)
+        XCTAssertFalse(eskateModel.supportsHeadroom)
+        eskateModel.step(toMs: 24_000)
+        XCTAssertNil(eskateModel.latestFrame.pwmPermille)
+        XCTAssertNil(eskateModel.warningTitle)
+        XCTAssertTrue(eskateModel.headroomProjection.points.isEmpty)
+        XCTAssertTrue(eskateModel.tileReadings.contains(where: \.isAvailable))
+
+        eskateModel.injectDropout(durationMs: 2_000)
+        XCTAssertTrue(eskateModel.isTelemetryLost)
+        eskateModel.step(toMs: 26_500)
+        XCTAssertFalse(eskateModel.isTelemetryLost)
+
+        // Render picker + all 3 profiles + dropout state
+        let picker = DevicePickerDemoSection(onSelectProfile: { _ in })
+            .frame(width: 340)
+            .padding(8)
+        try assertRendersNonEmptyImage(picker)
+
+        for (demoModel, scheme) in [
+            (eucModel, ColorScheme.dark),
+            (vescModel, ColorScheme.light),
+            (eskateModel, ColorScheme.dark),
+        ] {
+            let view = DemoSessionView(model: demoModel, onExit: {})
+                .environment(\.colorScheme, scheme)
+                .frame(width: 360, height: 740)
+            try assertRendersNonEmptyImage(view)
+        }
+
+        // Strict isolation: zero writes to garage_vehicles or ride history
+        let garageCountAfter = try database.listGarageVehicles().count
+        let historyCountAfter = try mapState.storedSummaries(limit: 50).count
+        XCTAssertEqual(garageCountAfter, garageCountBefore)
+        XCTAssertEqual(historyCountAfter, historyCountBefore)
+    }
+
+    func testPhase2LocalizationKeysResolveInEnglish() {
+        let keys = [
+            "ride_analytics.weekly.title",
+            "ride_analytics.weekly.clear",
+            "ride_analytics.weekly.empty_week",
+            "ride_analytics.pr.longest",
+            "ride_analytics.pr.fastest",
+            "ride_analytics.pr.most_climb",
+            "ride_analytics.intensity.cruise",
+            "ride_analytics.intensity.fast",
+            "ride_analytics.intensity.send",
+            "ride_analytics.map_layer.standard",
+            "ride_analytics.map_layer.satellite",
+            "ride_analytics.map_layer.hybrid",
+            "ride_analytics.peaks.title",
+            "ride_analytics.peaks.max_speed",
+            "ride_analytics.peaks.avg_speed",
+            "ride_analytics.peaks.peak_pwm",
+            "ride_analytics.peaks.elevation",
+            "ride_analytics.peaks.max_temp",
+            "ride_analytics.peaks.battery",
+            "ride_analytics.peaks.max_pitch",
+            "ride_analytics.peaks.max_accel",
+            "demo.section.title",
+            "demo.badge",
+            "demo.action.test_dropout",
+            "demo.action.exit",
+            "demo.profile.euc.title",
+            "demo.profile.vesc.title",
+            "demo.profile.eskate.title",
+        ]
+        for key in keys {
+            let resolved = pevLocalizedText(key)
+            XCTAssertNotEqual(resolved, key, "Missing localization for \(key)")
+            XCTAssertFalse(resolved.isEmpty)
+        }
+    }
+
+    private func assertRendersNonEmptyImage<V: View>(
+        _ view: V,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let cgImage = try XCTUnwrap(renderer.cgImage, file: file, line: line)
+        XCTAssertGreaterThan(cgImage.width, 0, file: file, line: line)
+        XCTAssertGreaterThan(cgImage.height, 0, file: file, line: line)
+    }
+}

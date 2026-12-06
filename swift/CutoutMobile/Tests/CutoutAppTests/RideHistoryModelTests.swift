@@ -1750,6 +1750,63 @@ final class RideHistoryModelTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testSelectingOlderWeeklyWindowRideWhileFilteredToLast30Days() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let state = MobileRideMapState()
+        try state.setRideAutostartEnabled(false)
+        try state.observeLocationEnvironment(
+            MobileRideMapLocationEnvironmentDto(
+                authorization: .whenInUse,
+                servicesEnabled: true,
+                temporarilyUnavailable: false
+            )
+        )
+
+        let vehicleID = "older-week-\(UUID().uuidString)"
+        let startMs: UInt64 = 10_000
+        let olderRideID = try await Self.saveHistoryRide(in: state, startingAt: startMs)
+        defer { Self.deleteDebugDatabaseRides([olderRideID]) }
+        let rideUUID = try XCTUnwrap(UUID(uuidString: olderRideID))
+        try database.updateRideMapMetadata(
+            id: MobileRideIdDto(bytes: withUnsafeBytes(of: rideUUID.uuid) { Data($0) }),
+            candidateVehicle: nil,
+            associatedVehicle: vehicleID,
+            associatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000),
+            lastTelemetryAtMilliseconds: nil
+        )
+
+        let fixedNow = Date().addingTimeInterval(40 * 24 * 60 * 60)
+        let model = RideHistoryModel(stateProvider: { state }, dateProvider: { fixedNow })
+        model.setVehicleFilter(vehicleID)
+        model.setIncludeShortRides(true)
+        model.setDateFilter(.last30Days)
+        await Self.waitUntil("weekly window loads older 40-day ride") {
+            !model.isLoading && model.weeklyWindowRides.contains(where: { $0.rideID == olderRideID })
+        }
+
+        XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
+        model.loadRouteThumbnailsIfNeeded()
+        model.selectFromHistoryList(olderRideID)
+        model.ensureSelection(requestedRideID: olderRideID)
+        await Self.waitUntil("older week ride detail and thumbnails load without mutating 30-day list") {
+            !model.routeLoading
+                && !model.detailDisplayPoints.isEmpty
+                && model.routeThumbnailsByRideID[olderRideID] != nil
+        }
+
+        XCTAssertEqual(model.selectedRideID, olderRideID)
+        XCTAssertTrue(model.knownRides.contains(where: { $0.rideID == olderRideID }))
+        XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
+
+        model.reloadPreservingSelection()
+        await Self.waitUntil("reloadPreservingSelection retains 40-day ride") {
+            !model.isLoading && !model.routeLoading && model.selectedRideID == olderRideID
+        }
+        XCTAssertEqual(model.selectedRideID, olderRideID)
+        XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
+    }
+
     private static func deleteDebugDatabaseRides(_ rideIDs: [String]) {
         guard !rideIDs.isEmpty else { return }
         var connection: OpaquePointer?

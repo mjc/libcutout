@@ -63,6 +63,7 @@ final class CutoutAppModel {
     private(set) var cameraMediaReferences: [CameraMediaReference] = []
 
     let rideCockpitTracker = MobileRideCockpitTracker()
+    private(set) var activeDemoSession: DemoSessionModel?
     private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
     private(set) var rideDisplayPreferencesError: String?
     @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
@@ -365,6 +366,16 @@ final class CutoutAppModel {
 
     var cockpitRideDistanceMillimetres: UInt64? {
         liveRide.snapshot?.liveActivityStatistics?.distanceMillimetres
+    }
+
+    func startDemoSession(profile: MobileDemoVehicleProfileDto) {
+        activeDemoSession?.stop()
+        activeDemoSession = DemoSessionModel(profile: profile)
+    }
+
+    func exitDemoSession() {
+        activeDemoSession?.stop()
+        activeDemoSession = nil
     }
 
     func cockpitHeadroomProjection(
@@ -848,6 +859,7 @@ final class CutoutAppModel {
     @ObservationIgnored private var websiteScreenshotRideFeed: Task<Void, Never>?
 
     isolated deinit {
+        activeDemoSession?.stop()
         rideMapRestoreTask?.cancel()
         musicHistoryRestoreTask?.cancel()
         restorationMarkerLoadTask?.cancel()
@@ -1492,6 +1504,7 @@ final class CutoutAppModel {
             return false
         case .accepted(let selectedRow):
             lastGarageUpsert = nil
+            exitDemoSession()
             rideCockpitTracker.reset()
             refreshRideDisplayPreferencesForActiveDevice()
             retireStartupRestoration()
@@ -1546,6 +1559,7 @@ final class CutoutAppModel {
             return false
         }
         lastGarageUpsert = nil
+        exitDemoSession()
         rideCockpitTracker.reset()
         refreshRideDisplayPreferencesForActiveDevice()
         retireStartupRestoration()
@@ -1716,6 +1730,7 @@ final class CutoutAppModel {
         }
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
         lastGarageUpsert = nil
+        exitDemoSession()
         rideCockpitTracker.reset()
         applyPhoneAlarmActions(core.rideSessionStateHandle.deactivatePhoneAlarmDevice())
         phoneAlarmSettings = nil
@@ -1862,6 +1877,7 @@ final class CutoutAppModel {
         }
         switch phase {
         case .connecting, .discoveringServices, .subscribing:
+            exitDemoSession()
             if let selection = connectionState.selection {
                 device.connectionState = .connecting(selection, phase: phase)
             }
@@ -1885,6 +1901,7 @@ final class CutoutAppModel {
                 syncLiveActivity()
                 break
             }
+            exitDemoSession()
             if let selection = DevicePresentationModel.connectionSelection(
                 from: device.protocolIdentityCandidate
             ) {

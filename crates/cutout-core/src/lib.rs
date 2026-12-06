@@ -72,6 +72,8 @@ mod ride_cockpit;
 pub use ride_cockpit::*;
 mod ride_display;
 pub use ride_display::*;
+mod demo_simulator;
+pub use demo_simulator::*;
 mod camera;
 pub use camera::*;
 mod energy_estimate;

@@ -73,6 +73,15 @@ struct ContentView: View {
                     }
                 }
             }
+            #if os(iOS)
+                .fullScreenCover(item: demoSessionBinding) { demoModel in
+                    DemoSessionView(model: demoModel, onExit: { model.exitDemoSession() })
+                }
+            #else
+                .sheet(item: demoSessionBinding) { demoModel in
+                    DemoSessionView(model: demoModel, onExit: { model.exitDemoSession() })
+                }
+            #endif
             .safeAreaInset(edge: .top) {
                 if let presentation = model.liveActivityError?.failurePresentation {
                     liveActivityFailureBanner(presentation)
@@ -159,6 +168,17 @@ struct ContentView: View {
                     AccessibilityNotification.Announcement(error.accessibilityAnnouncement).post()
                 }
             }
+    }
+
+    private var demoSessionBinding: Binding<DemoSessionModel?> {
+        Binding(
+            get: { model.activeDemoSession },
+            set: { updated in
+                if updated == nil {
+                    model.exitDemoSession()
+                }
+            }
+        )
     }
 
     private var chargingPromptBaseEligible: Bool {
@@ -578,6 +598,9 @@ struct ContentView: View {
                 },
                 removeGarageVehicle: { id in
                     model.removeGarageVehicle(platformIdentifier: id)
+                },
+                startDemo: { profile in
+                    model.startDemoSession(profile: profile)
                 }
             )
             .accessibilityLabel(localizedAppText("picker.title"))

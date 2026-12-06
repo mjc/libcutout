@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -14,13 +15,18 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import uniffi.cutout_mobile_ffi.MobileRideDetailAggregateSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailCursorDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
+import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
 import uniffi.cutout_mobile_ffi.mobileProjectRideDetailCursor
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 internal data class TimelineRenderGeometry(
@@ -478,6 +484,272 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 }
             }
             return super.onTouchEvent(event)
+        }
+    }
+}
+
+internal fun buildAggregateSamplesFromTimeline(
+    timeline: MobileRideDetailTimelineDto,
+): List<MobileRideDetailAggregateSampleDto> = timeline.points.map { point ->
+    MobileRideDetailAggregateSampleDto(
+        elapsedMs = point.elapsedMs,
+        speedMmPerS = point.speedMmPerS,
+        pwmPermille = point.headroomPermille?.let { headroom ->
+            (1_000 - headroom.toInt().coerceIn(0, 1_000)).toUShort()
+        },
+        altitudeMm = null,
+        temperatureMc = null,
+        batteryPercent = point.batteryPercent,
+        pitchMillidegrees = null,
+        accelMilliG = null,
+        segmentId = point.segmentId,
+    )
+}
+
+/**
+ * Proportional Cruise / Fast / Send speed intensity bar and hairline peak-telemetry grid
+ * backed by `mobileComputeRideDetailAggregates`. Missing fields stay truthfully unavailable (`—`).
+ */
+class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
+    private val ui = CutoutUi(context)
+    private val palette = analyticsPalette(ui)
+    private var current: MobileRideDetailTelemetryAggregatesDto? = null
+
+    private val titleView = ui.text(context.getString(R.string.ride_detail_aggregates_title), 17f, true, palette.ink).apply {
+        isAccessibilityHeading = true
+    }
+    private val intensityBar = IntensityShareBarView(context).apply {
+        tag = "ride_detail_intensity_bar"
+    }
+    private val intensitySharesView = ui.text("", 12f, true, palette.muted).apply {
+        tag = "ride_detail_intensity_shares"
+    }
+    private val gridContainer = ui.column().apply {
+        tag = "ride_detail_peak_grid"
+        background = cockpitCardDrawable(context, palette.canvas, palette.stroke, radiusDp = 12f)
+    }
+    private val maxSpeedValueView: TextView
+    private val avgSpeedValueView: TextView
+    private val peakPwmValueView: TextView
+    private val climbDescentValueView: TextView
+    private val maxTempValueView: TextView
+    private val batteryValueView: TextView
+    private val maxPitchValueView: TextView
+    private val maxGValueView: TextView
+
+    init {
+        tag = "ride_detail_aggregates"
+        orientation = VERTICAL
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 18f)
+
+        addView(titleView, LayoutParams(-1, -2))
+        addView(intensityBar, LayoutParams(-1, ui.dp(12)).apply { topMargin = ui.dp(10) })
+        addView(intensitySharesView, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        addView(gridContainer, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+
+        val singleColumn = resources.configuration.fontScale >= 1.4f
+        val cells = mutableListOf<Pair<Int, String>>()
+        cells += R.string.ride_detail_agg_max_speed to "ride_detail_agg_max_speed"
+        cells += R.string.ride_detail_agg_avg_speed to "ride_detail_agg_avg_speed"
+        cells += R.string.ride_detail_agg_peak_pwm to "ride_detail_agg_peak_pwm"
+        cells += R.string.ride_detail_agg_climb_descent to "ride_detail_agg_climb_descent"
+        cells += R.string.ride_detail_agg_max_temp to "ride_detail_agg_max_temp"
+        cells += R.string.ride_detail_agg_battery to "ride_detail_agg_battery"
+        cells += R.string.ride_detail_agg_max_pitch to "ride_detail_agg_max_pitch"
+        cells += R.string.ride_detail_agg_max_g to "ride_detail_agg_max_g"
+
+        val valueViews = linkedMapOf<String, TextView>()
+        val chunkSize = if (singleColumn) 1 else 2
+        val rows = cells.chunked(chunkSize)
+        rows.forEachIndexed { rowIndex, rowItems ->
+            if (rowIndex > 0) {
+                gridContainer.addView(hairlineHorizontal())
+            }
+            val rowLayout = ui.row()
+            rowItems.forEachIndexed { colIndex, (labelRes, valueTag) ->
+                if (colIndex > 0) {
+                    rowLayout.addView(hairlineVertical())
+                }
+                val cell = ui.column().apply {
+                    setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                }
+                cell.addView(ui.text(context.getString(labelRes), 11.5f, true, palette.muted))
+                val value = ui.text(context.getString(R.string.unavailable), 15f, true, palette.ink).apply {
+                    tag = valueTag
+                    fontFeatureSettings = "tnum"
+                }
+                valueViews[valueTag] = value
+                cell.addView(value, LayoutParams(-1, -2).apply { topMargin = ui.dp(3) })
+                rowLayout.addView(cell, LayoutParams(0, -2, 1f))
+            }
+            gridContainer.addView(rowLayout, LayoutParams(-1, -2))
+        }
+
+        maxSpeedValueView = valueViews.getValue("ride_detail_agg_max_speed")
+        avgSpeedValueView = valueViews.getValue("ride_detail_agg_avg_speed")
+        peakPwmValueView = valueViews.getValue("ride_detail_agg_peak_pwm")
+        climbDescentValueView = valueViews.getValue("ride_detail_agg_climb_descent")
+        maxTempValueView = valueViews.getValue("ride_detail_agg_max_temp")
+        batteryValueView = valueViews.getValue("ride_detail_agg_battery")
+        maxPitchValueView = valueViews.getValue("ride_detail_agg_max_pitch")
+        maxGValueView = valueViews.getValue("ride_detail_agg_max_g")
+    }
+
+    private fun hairlineHorizontal(): View = View(context).apply {
+        setBackgroundColor(palette.stroke)
+        layoutParams = LayoutParams(-1, ui.dp(1).coerceAtLeast(1))
+    }
+
+    private fun hairlineVertical(): View = View(context).apply {
+        setBackgroundColor(palette.stroke)
+        layoutParams = LayoutParams(ui.dp(1).coerceAtLeast(1), -1)
+    }
+
+    fun setSamples(samples: List<MobileRideDetailAggregateSampleDto>) {
+        setAggregates(mobileComputeRideDetailAggregates(samples))
+    }
+
+    fun setAggregates(aggregates: MobileRideDetailTelemetryAggregatesDto) {
+        current = aggregates
+        val unavailable = context.getString(R.string.unavailable)
+        val speedUnit = RideMetricFormatting.speedUnit(context)
+
+        intensityBar.update(aggregates)
+        val totalShares = aggregates.cruiseSharePermille.toInt() +
+            aggregates.fastSharePermille.toInt() +
+            aggregates.sendSharePermille.toInt() +
+            aggregates.unknownSharePermille.toInt()
+        if (totalShares == 0) {
+            intensitySharesView.text = unavailable
+            intensitySharesView.setTextColor(palette.muted)
+        } else {
+            val parts = buildList {
+                if (aggregates.cruiseSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_speed_cruise)} ${(aggregates.cruiseSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+                if (aggregates.fastSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_speed_fast)} ${(aggregates.fastSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+                if (aggregates.sendSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_speed_send)} ${(aggregates.sendSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+                if (aggregates.unknownSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_intensity_unknown)} ${(aggregates.unknownSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+            }
+            intensitySharesView.text = parts.joinToString(" · ")
+            intensitySharesView.setTextColor(palette.muted)
+        }
+
+        fun bind(view: TextView, text: String?) {
+            view.text = text ?: unavailable
+            view.setTextColor(if (text != null) palette.ink else palette.muted)
+        }
+
+        bind(
+            maxSpeedValueView,
+            aggregates.maxSpeedMmPerS?.let { "${RideMetricFormatting.speed(abs(it).toLong())} $speedUnit" },
+        )
+        bind(
+            avgSpeedValueView,
+            aggregates.averageSpeedMmPerS?.let { "${RideMetricFormatting.speed(abs(it).toLong())} $speedUnit" },
+        )
+        bind(
+            peakPwmValueView,
+            aggregates.maxPwmPermille?.let { pwm ->
+                val pct = "${ridePermillePercentLabel(pwm.toLong()).text}%"
+                val held = aggregates.peakPwmHeldMs
+                if (held != null && held > 0uL) {
+                    context.getString(R.string.ride_detail_agg_pwm_held, pct, RideMetricFormatting.duration(held))
+                } else {
+                    pct
+                }
+            },
+        )
+        val gainMm = aggregates.elevationGainMm
+        val lossMm = aggregates.elevationLossMm
+        bind(
+            climbDescentValueView,
+            if (gainMm != null && lossMm != null) {
+                "+${formatElevationFeet(gainMm)} / -${formatElevationFeet(lossMm)}"
+            } else null,
+        )
+        bind(
+            maxTempValueView,
+            aggregates.maxTemperatureMc?.let { String.format(Locale.getDefault(), "%.0f °C", it.toDouble() / 1_000.0) },
+        )
+        val startBattery = aggregates.batteryStartPercent
+        val endBattery = aggregates.batteryEndPercent
+        bind(
+            batteryValueView,
+            if (startBattery != null && endBattery != null) {
+                val base = "${startBattery.toInt()}% → ${endBattery.toInt()}%"
+                val used = aggregates.batteryUsedPercent
+                if (used != null && used > 0u) "$base (-${used.toInt()}%)" else base
+            } else null,
+        )
+        bind(
+            maxPitchValueView,
+            aggregates.maxPitchMillidegrees?.let { String.format(Locale.getDefault(), "%.1f°", abs(it).toDouble() / 1_000.0) },
+        )
+        bind(
+            maxGValueView,
+            aggregates.maxAccelMilliG?.let { String.format(Locale.getDefault(), "%.2f g", it.toDouble() / 1_000.0) },
+        )
+    }
+
+    internal fun currentAggregates(): MobileRideDetailTelemetryAggregatesDto? = current
+
+    private inner class IntensityShareBarView(context: Context) : View(context) {
+        private var agg: MobileRideDetailTelemetryAggregatesDto? = null
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val clipPath = Path()
+        private val bounds = RectF()
+        private val segRect = RectF()
+
+        fun update(aggregates: MobileRideDetailTelemetryAggregatesDto) {
+            agg = aggregates
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val radius = h / 2f
+            bounds.set(0f, 0f, w, h)
+
+            clipPath.reset()
+            clipPath.addRoundRect(bounds, radius, radius, Path.Direction.CW)
+            val save = canvas.save()
+            canvas.clipPath(clipPath)
+
+            paint.color = cockpitColorWithAlpha(palette.stroke, 0.5f)
+            canvas.drawRect(bounds, paint)
+
+            val data = agg
+            if (data != null) {
+                val slices = listOf(
+                    data.cruiseSharePermille.toInt() to palette.safe,
+                    data.fastSharePermille.toInt() to palette.caution,
+                    data.sendSharePermille.toInt() to palette.alert,
+                    data.unknownSharePermille.toInt() to cockpitColorWithAlpha(palette.muted, 0.4f),
+                ).filter { it.first > 0 }
+                val total = slices.sumOf { it.first }.toFloat()
+                if (total > 0f) {
+                    var x = 0f
+                    slices.forEachIndexed { idx, (share, color) ->
+                        val segW = if (idx == slices.lastIndex) (w - x) else (share / total) * w
+                        segRect.set(x, 0f, (x + segW).coerceAtMost(w), h)
+                        paint.color = color
+                        canvas.drawRect(segRect, paint)
+                        x += segW
+                    }
+                }
+            }
+            canvas.restoreToCount(save)
         }
     }
 }

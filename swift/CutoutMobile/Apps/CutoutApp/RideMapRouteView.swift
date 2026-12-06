@@ -310,6 +310,8 @@ struct RideMapRouteView: View {
             isRecording: liveRide.snapshot?.state == .active,
             isPaused: liveRide.snapshot?.state == .paused,
             rides: history.rides,
+            weeklyWindowRides: history.weeklyWindowRides,
+            weeklyNowWallClockMs: history.weeklyNowWallClockMs,
             periodRollups: history.periodRollups,
             searchText: $history.searchText,
             canLoadMore: history.canLoadMore,
@@ -354,6 +356,9 @@ struct RideMapRouteView: View {
             cameraSpanDidChange: presentation.recordUserCameraSpan,
             previouslyFittedCameraID: presentation.historyFittedCameraID,
             cameraFitDidApply: { presentation.historyFittedCameraID = $0 },
+            thumbnailsByRideID: history.routeThumbnailsByRideID,
+            detailAggregatesByRideID: history.detailAggregatesByRideID,
+            onLoadThumbnails: { history.loadRouteThumbnailsIfNeeded() },
             mapPosition: $presentation.historyMapPosition,
             isApplyingCamera: $presentation.historyIsApplyingCamera
         )
@@ -367,7 +372,7 @@ struct RideMapRouteView: View {
         if let initialHistoryID {
             RideMapHistoryDetailView(
                 initialHistoryID: initialHistoryID,
-                rides: history.rides,
+                rides: history.knownRides,
                 displayPoints: history.detailDisplayPoints,
                 routePresence: history.detailRoutePresence,
                 music: RideMapHistoryMusicDetail(
@@ -381,6 +386,7 @@ struct RideMapRouteView: View {
                 projectionRideID: history.detailProjectionRideID,
                 detailTimeline: history.detailTimeline,
                 detailTimelineOriginWallClockMs: history.detailTimelineOriginWallClockMs,
+                detailAggregates: history.detailAggregates,
                 cameraRegion: history.detailCameraRegion,
                 endpointMetadata: history.detailEndpointMetadata,
                 segments: history.detailSegments,
