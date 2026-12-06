@@ -11,8 +11,9 @@
 
 use arrayvec::ArrayString;
 use cutout_core::{
-    BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel, MonotonicTimestamp,
-    SessionOutput, Speed, TelemetryDelta, VehicleKind, Voltage,
+    BatteryLevel, Capabilities, CommandKind, DeviceEvent, Distance, GattChannel,
+    MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, TransportAction, VehicleKind,
+    Voltage, WriteMode, WritePayload,
 };
 
 use crate::gatt::bluetooth_base_uuid;
@@ -177,11 +178,28 @@ impl ReadOnlyProtocolCodec for MahleCodec {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities::from_supported_commands([CommandKind::RequestFirmwareInfo])
     }
 
     fn subscribe_channels(&self) -> &'static [GattChannel] {
         SUBSCRIBE_CHANNELS
+    }
+
+    fn encode_read_command(
+        &mut self,
+        kind: CommandKind,
+        _at: MonotonicTimestamp,
+        output: &mut Vec<SessionOutput>,
+    ) {
+        if kind == CommandKind::RequestFirmwareInfo
+            && let Ok(bytes) = WritePayload::try_from_slice(&MAHLE_QUERY_PROTOCOL)
+        {
+            output.push(SessionOutput::Transport(TransportAction::Write {
+                channel: MAHLE_WRITE_CHANNEL,
+                mode: WriteMode::WithoutResponse,
+                bytes,
+            }));
+        }
     }
 
     fn reset(&mut self) {
@@ -298,5 +316,47 @@ mod tests {
         frame19[6..10].copy_from_slice(&500_u32.to_be_bytes());
         assert!(decode_telemetry(&MahleProtocolVersion::Ebm, &frame19).is_some());
         assert!(decode_telemetry(&MahleProtocolVersion::Ebm, &frame20).is_none());
+    }
+
+    #[test]
+    fn mahle_encodes_explicit_protocol_version_query() {
+        let mut codec = MahleCodec::default();
+        assert!(
+            codec
+                .capabilities()
+                .supports_command_kind(CommandKind::RequestFirmwareInfo)
+        );
+        assert!(
+            !codec
+                .capabilities()
+                .supports_command_kind(CommandKind::RequestBatteryInfo)
+        );
+
+        let mut out = Vec::new();
+        codec.encode_read_command(
+            CommandKind::RequestBatteryInfo,
+            MonotonicTimestamp::new(10),
+            &mut out,
+        );
+        assert_eq!(out, []);
+
+        codec.encode_read_command(
+            CommandKind::RequestFirmwareInfo,
+            MonotonicTimestamp::new(20),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        match out.first() {
+            Some(SessionOutput::Transport(TransportAction::Write {
+                channel,
+                mode,
+                bytes,
+            })) => {
+                assert_eq!(*channel, MAHLE_WRITE_CHANNEL);
+                assert_eq!(*mode, WriteMode::WithoutResponse);
+                assert_eq!(bytes.as_slice(), &MAHLE_QUERY_PROTOCOL);
+            }
+            other => panic!("expected MAHLE_QUERY_PROTOCOL write, got {other:?}"),
+        }
     }
 }

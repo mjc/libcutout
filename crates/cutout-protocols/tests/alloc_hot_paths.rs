@@ -1098,9 +1098,11 @@ fn expanded_standalone_bms_extended_codecs_do_not_allocate() {
 
 #[test]
 fn tuya_ble_transport_hot_path_does_not_allocate() {
-    // Tuya BLE Transport multi-fragment frame (FD50).
+    // Two consecutive Tuya BLE Transport multi-fragment frames (FD50).
     let tuya_frag0: [u8; 7] = [0x00, 0x05, 0x31, 0xaa, 0xbb, 0xcc, 0xdd];
     let tuya_frag1: [u8; 2] = [0x01, 0xee];
+    let tuya_frame2_frag0: [u8; 7] = [0x00, 0x05, 0x32, 0x11, 0x22, 0x33, 0x44];
+    let tuya_frame2_frag1: [u8; 2] = [0x01, 0x55];
     let mut tuya = cutout_protocols::GenericReadOnlySession::new(
         cutout_protocols::protocols::tuya_ble::TuyaBleTransportCodec::default(),
     );
@@ -1132,6 +1134,34 @@ fn tuya_ble_transport_hot_path_does_not_allocate() {
             },
             &mut tuya_output,
         );
+        tuya_output.clear();
+        tuya.handle(
+            SessionInput::Notification {
+                channel: cutout_protocols::protocols::tuya_ble::TUYA_FD50_NOTIFY_CHANNEL,
+                service: Some(cutout_protocols::protocols::tuya_ble::TUYA_FD50_SERVICE_CHANNEL),
+                bytes: &tuya_frame2_frag0,
+                monotonic_ms: ms(4),
+            },
+            &mut tuya_output,
+        );
+        tuya.handle(
+            SessionInput::Notification {
+                channel: cutout_protocols::protocols::tuya_ble::TUYA_FD50_NOTIFY_CHANNEL,
+                service: Some(cutout_protocols::protocols::tuya_ble::TUYA_FD50_SERVICE_CHANNEL),
+                bytes: &tuya_frame2_frag1,
+                monotonic_ms: ms(5),
+            },
+            &mut tuya_output,
+        );
     });
-    assert!(tuya.codec().last_frame().is_some());
+    let frame = tuya
+        .codec()
+        .last_frame()
+        .expect("second Tuya frame completed");
+    assert_eq!(frame.frame_seq, 2);
+    assert_eq!(frame.body.as_slice(), &[0x11, 0x22, 0x33, 0x44, 0x55]);
+    assert_eq!(
+        cutout_protocols::ReadOnlyProtocolCodec::silent_detection_evidence_count(tuya.codec()),
+        2
+    );
 }
