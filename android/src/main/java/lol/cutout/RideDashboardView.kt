@@ -217,6 +217,7 @@ class RideDashboardView(
         expectedDeviceIdentity: String,
         expectedVehicleKind: MobileVehicleKindDto,
     ): Boolean {
+        if (demoState != null) return false
         val loadingIdentity = loadingPreferencesTarget?.deviceIdentity
         if (loadingIdentity != null && loadingIdentity != expectedDeviceIdentity) return false
         val activeIdentity = latestPresentation?.let { current ->
@@ -280,6 +281,10 @@ class RideDashboardView(
 
     /** Renders an isolated Demo Mode telemetry frame without persisting or touching live BLE state. */
     fun renderDemo(state: DemoDashboardState) {
+        if (demoState == null) {
+            loadingPreferencesKey = null
+            loadingPreferencesGeneration += 1
+        }
         demoState = state
         renderPresentation(state.presentation, null, null, state)
     }
@@ -678,6 +683,7 @@ class RideDashboardView(
     private fun recordingTripText(): String {
         val activeDemo = demoState
         if (activeDemo != null) {
+            if (activeDemo.inDropout) return context.getString(R.string.unavailable)
             return RideMetricFormatting.distance(context, activeDemo.frame.tripDistanceMm.toDouble() / 1_000.0)
         }
         val snapshot = recordingForThisVehicle()
@@ -1467,7 +1473,7 @@ class RideDashboardView(
         addView(readout, LinearLayout.LayoutParams(-2, -2))
     }
 
-    private fun showsBoardDistances(): Boolean = when (latestPresentation?.session?.identity?.protocol) {
+    private fun showsBoardDistances(): Boolean = when ((demoState?.presentation ?: latestPresentation)?.session?.identity?.protocol) {
         MobileProtocolFamilyDto.BACKFIRE, MobileProtocolFamilyDto.CATALOG -> true
         MobileProtocolFamilyDto.VETERAN_LEAPERKIM_NOSFET,
         MobileProtocolFamilyDto.BEGODE_GOTWAY,
@@ -1701,11 +1707,15 @@ class RideDashboardView(
                     recordingTripText()
                 }
             MobileRideTelemetryTileKindDto.GPS_SPEED ->
-                phoneSpeedReadback
-                    ?.takeIf { it.freshness == MobilePhoneLocationFreshnessDto.FRESH }
-                    ?.snapshot?.gpsSpeed?.value?.value?.let {
-                        "${RideMetricFormatting.speed(it.toLong())} ${RideMetricFormatting.speedUnit(context)}"
-                    } ?: unavailable
+                if (demoState != null) {
+                    unavailable
+                } else {
+                    phoneSpeedReadback
+                        ?.takeIf { it.freshness == MobilePhoneLocationFreshnessDto.FRESH }
+                        ?.snapshot?.gpsSpeed?.value?.value?.let {
+                            "${RideMetricFormatting.speed(it.toLong())} ${RideMetricFormatting.speedUnit(context)}"
+                        } ?: unavailable
+                }
             MobileRideTelemetryTileKindDto.CELL_SPREAD ->
                 bms?.cellDelta?.value?.value?.let { "$it mV" } ?: unavailable
         }
@@ -1713,7 +1723,7 @@ class RideDashboardView(
 
     private fun updatePhoneSpeed(palette: RideCockpitPalette = activePalette()) {
         val view = gpsSpeedView ?: return
-        val readback = phoneSpeedReadback
+        val readback = if (demoState != null) null else phoneSpeedReadback
         val reading = readback?.snapshot?.gpsSpeed
         val value = reading?.let { RideMetricFormatting.speed(it.value.value.toLong()) }
             ?: ui.label("ride.hero.value.unavailable")

@@ -294,11 +294,22 @@ final class RideHistoryModel {
         )
     }
 
+    private var knownRides: [MobileRideMapHistorySummaryDto] {
+        if weeklyWindowRides.isEmpty { return rides }
+        let listedIDs = Set(rides.map(\.rideID))
+        return rides + weeklyWindowRides.filter { listedIDs.contains($0.rideID) == false }
+    }
+
+    private func containsKnownRide(id rideID: String) -> Bool {
+        rides.contains(where: { $0.rideID == rideID })
+            || weeklyWindowRides.contains(where: { $0.rideID == rideID })
+    }
+
     func ensureSelection(requestedRideID: String?) {
         switch Self.selectionAction(
             requestedID: requestedRideID,
             currentID: selectedRideID,
-            summaries: rides
+            summaries: knownRides
         ) {
         case .none:
             return
@@ -311,7 +322,7 @@ final class RideHistoryModel {
 
     func projectDetailViewport(_ viewport: MobileGeoBoundsDto?) {
         guard let selectedRideID,
-            rides.contains(where: { $0.rideID == selectedRideID }),
+            containsKnownRide(id: selectedRideID),
             let projectionRideID = detailProjectionRideID,
             projectionRideID == selectedRideID
         else {
@@ -402,7 +413,7 @@ final class RideHistoryModel {
     }
 
     func select(rideID: String, requestedPointLimit: Int? = nil) {
-        guard rides.contains(where: { $0.rideID == rideID }) else {
+        guard containsKnownRide(id: rideID) else {
             routeLoading = false
             routeError = nil
             detailRouteLoading = false
@@ -715,14 +726,29 @@ final class RideHistoryModel {
     }
 
     func loadRouteThumbnailsIfNeeded() {
-        guard !rides.isEmpty, let mapState = stateProvider() as? MobileRideMapState else { return }
-        let missingRideIDs = Set(rides.map(\.rideID)).subtracting(routeThumbnailsByRideID.keys)
+        let candidateRides = knownRides
+        guard !candidateRides.isEmpty, let mapState = stateProvider() as? MobileRideMapState else { return }
+        let missingRideIDs = Set(candidateRides.map(\.rideID)).subtracting(routeThumbnailsByRideID.keys)
         guard !missingRideIDs.isEmpty else { return }
 
         thumbnailTask?.cancel()
         thumbnailGeneration &+= 1
         let generation = thumbnailGeneration
-        let filter = historyFilter
+        let baseFilter = historyFilter
+        let filter: MobileRideHistoryFilterDto
+        if !weeklyWindowRides.isEmpty, weeklyNowWallClockMs > 0 {
+            let fiftySixDaysMs: UInt64 = 56 * 24 * 60 * 60 * 1_000
+            let weeklyCutoff = weeklyNowWallClockMs > fiftySixDaysMs ? weeklyNowWallClockMs - fiftySixDaysMs : 0
+            let effectiveCutoff = min(baseFilter.createdAfterMilliseconds ?? weeklyCutoff, weeklyCutoff)
+            filter = MobileRideHistoryFilterDto(
+                createdAfterMilliseconds: baseFilter.createdAfterMilliseconds == nil ? nil : effectiveCutoff,
+                vehicleIdentity: baseFilter.vehicleIdentity,
+                searchText: baseFilter.searchText,
+                includeShortRides: baseFilter.includeShortRides
+            )
+        } else {
+            filter = baseFilter
+        }
 
         thumbnailTask = Task { [weak self] in
             do {

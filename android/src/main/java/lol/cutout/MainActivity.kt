@@ -183,7 +183,12 @@ class MainActivity : Activity() {
         showPage(page)
     }
 
-    override fun onStart() { super.onStart(); hostStarted = true; map?.onHostStart() }
+    override fun onStart() {
+        super.onStart()
+        hostStarted = true
+        map?.onHostStart()
+        demoController.resumeTicker()
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -208,6 +213,7 @@ class MainActivity : Activity() {
         app.music.sceneDidEnterBackground()
         client.observe(null); client.stopScan(); lighting?.setActive(false); camera?.setActive(false)
         if (page == R.string.devices) scanned = false
+        demoController.pauseTicker()
         hostStarted = false; map?.onHostStop(); super.onStop()
     }
     @Deprecated("The capture picker uses the Activity document result contract")

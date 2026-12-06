@@ -496,7 +496,7 @@ public struct DemoSessionView: View {
                     .accessibilityIdentifier("demo.badge")
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(frame.displayName)
+                    Text(DemoVehicleProfileCatalog.displayName(for: frame.profile))
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
