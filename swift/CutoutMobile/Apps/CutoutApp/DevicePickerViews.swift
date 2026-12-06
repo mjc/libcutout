@@ -12,6 +12,7 @@ struct DevicePickerView: View {
     var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
     var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
     var removeGarageVehicle: (String) -> Void = { _ in }
+    var startDemo: (MobileDemoVehicleProfileDto) -> Void = { _ in }
     @State private var lastAttemptedGaragePlatformID: String?
 
     private var renderedScanState: DevicePickerScanState {
@@ -99,6 +100,8 @@ struct DevicePickerView: View {
                         rows: nearbyRows,
                         action: pair
                     )
+
+                    DevicePickerDemoSection(onSelectProfile: startDemo)
 
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -356,6 +356,9 @@ struct RideMapRouteView: View {
             cameraSpanDidChange: presentation.recordUserCameraSpan,
             previouslyFittedCameraID: presentation.historyFittedCameraID,
             cameraFitDidApply: { presentation.historyFittedCameraID = $0 },
+            thumbnailsByRideID: history.routeThumbnailsByRideID,
+            detailAggregatesByRideID: history.detailAggregatesByRideID,
+            onLoadThumbnails: { history.loadRouteThumbnailsIfNeeded() },
             mapPosition: $presentation.historyMapPosition,
             isApplyingCamera: $presentation.historyIsApplyingCamera
         )
@@ -383,6 +386,7 @@ struct RideMapRouteView: View {
                 projectionRideID: history.detailProjectionRideID,
                 detailTimeline: history.detailTimeline,
                 detailTimelineOriginWallClockMs: history.detailTimelineOriginWallClockMs,
+                detailAggregates: history.detailAggregates,
                 cameraRegion: history.detailCameraRegion,
                 endpointMetadata: history.detailEndpointMetadata,
                 segments: history.detailSegments,

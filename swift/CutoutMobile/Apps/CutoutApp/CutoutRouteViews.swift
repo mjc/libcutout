@@ -203,6 +203,7 @@ struct DevicePickerRouteView: View {
     var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
     var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
     var removeGarageVehicle: (String) -> Void = { _ in }
+    var startDemo: (MobileDemoVehicleProfileDto) -> Void = { _ in }
 
     var body: some View {
         DevicePickerView(
@@ -214,7 +215,8 @@ struct DevicePickerRouteView: View {
             garageVehicles: garageVehicles,
             connectGarageVehicle: connectGarageVehicle,
             renameGarageVehicle: renameGarageVehicle,
-            removeGarageVehicle: removeGarageVehicle
+            removeGarageVehicle: removeGarageVehicle,
+            startDemo: startDemo
         )
 
     }

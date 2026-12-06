@@ -1,14 +1,24 @@
 import CutoutMobile
+import CutoutMobileFFI
 import SwiftUI
 
 struct RideMapHistoryListView: View {
     let rides: [MobileRideMapHistorySummaryDto]
     let canLoadMore: Bool
     let selectedRideID: String?
+    var thumbnailsByRideID: [String: [MobileRouteThumbnailPointDto]] = [:]
+    var emptyMessage: String? = nil
     let select: (String) -> Void
     let loadMore: () -> Void
 
     var body: some View {
+        let monthSections = RideHistoryMonthGrouping.group(
+            rides,
+            createdAtMs: \.createdAtMilliseconds,
+            distanceMm: { UInt64(max(0, ($0.summary.distanceMeters * 1_000).rounded())) },
+            durationMs: \.summary.durationMilliseconds
+        )
+
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(localizedAppText("ride_map.history_recent"))
@@ -26,24 +36,42 @@ struct RideMapHistoryListView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 12)
 
-            LazyVStack(spacing: 8) {
-                ForEach(rides, id: \.rideID) { ride in
-                    RideMapHistoryRow(
-                        rideID: ride.rideID,
-                        isSelected: ride.rideID == selectedRideID,
-                        title: rideTitle(for: ride),
-                        vehicle: RideMapMetricFormatting.vehicleLabel(
-                            identity: ride.associatedVehicle ?? ride.candidateVehicle,
-                            resolve: { _ in ride.vehicleDisplayName },
-                            noIdentityFallback: localizedAppText("ride_map.gps_only")
-                        ),
-                        distance: distanceText(for: ride.summary),
-                        elapsedTime: RideMapMetricFormatting.elapsedTimeText(for: ride.summary),
-                        elapsedTimeSpokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: ride.summary),
-                        movingTime: RideMapMetricFormatting.movingTimeText(for: ride.summary),
-                        movingTimeSpokenValue: RideMapMetricFormatting.movingTimeSpokenValue(for: ride.summary),
-                        select: { select(ride.rideID) }
-                    )
+            if rides.isEmpty, let emptyMessage {
+                Text(emptyMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(PevColors.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
+                    .accessibilityIdentifier("ride-map.history-week-empty")
+            } else {
+                LazyVStack(spacing: 8) {
+                    ForEach(monthSections) { section in
+                        RideHistoryMonthSectionHeader(
+                            title: section.title,
+                            rideCount: section.rides.count,
+                            totalDistanceMm: section.totalDistanceMm
+                        )
+                        ForEach(section.rides, id: \.rideID) { ride in
+                            RideMapHistoryRow(
+                                rideID: ride.rideID,
+                                isSelected: ride.rideID == selectedRideID,
+                                title: rideTitle(for: ride),
+                                vehicle: RideMapMetricFormatting.vehicleLabel(
+                                    identity: ride.associatedVehicle ?? ride.candidateVehicle,
+                                    resolve: { _ in ride.vehicleDisplayName },
+                                    noIdentityFallback: localizedAppText("ride_map.gps_only")
+                                ),
+                                distance: distanceText(for: ride.summary),
+                                elapsedTime: RideMapMetricFormatting.elapsedTimeText(for: ride.summary),
+                                elapsedTimeSpokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(
+                                    for: ride.summary),
+                                movingTime: RideMapMetricFormatting.movingTimeText(for: ride.summary),
+                                movingTimeSpokenValue: RideMapMetricFormatting.movingTimeSpokenValue(for: ride.summary),
+                                thumbnailPoints: thumbnailsByRideID[ride.rideID],
+                                select: { select(ride.rideID) }
+                            )
+                        }
+                    }
                 }
             }
             if canLoadMore {
@@ -84,11 +112,16 @@ struct RideMapHistoryRow: View {
     var elapsedTimeSpokenValue: String? = nil
     let movingTime: String
     var movingTimeSpokenValue: String? = nil
+    var thumbnailPoints: [MobileRouteThumbnailPointDto]? = nil
     let select: () -> Void
 
     var body: some View {
         Button(action: select) {
             HStack(alignment: .center, spacing: 12) {
+                if let thumbnailPoints, !thumbnailPoints.isEmpty {
+                    RideRouteThumbnailView(points: thumbnailPoints)
+                        .frame(width: 56, height: 42)
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title)
                         .font(.headline)

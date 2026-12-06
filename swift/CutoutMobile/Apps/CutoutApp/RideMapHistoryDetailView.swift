@@ -48,6 +48,7 @@ struct RideMapHistoryDetailView: View {
     let projectionRideID: String?
     var detailTimeline: MobileRideDetailTimelineDto? = nil
     var detailTimelineOriginWallClockMs: UInt64 = 0
+    var detailAggregates: MobileRideDetailTelemetryAggregatesDto? = nil
     /// Rust's bounded projection supplies the camera; the default keeps older route-shell
     /// callers source-compatible until they pass the projection metadata through.
     var cameraRegion: MobileRideMapCameraRegion? = nil
@@ -72,6 +73,12 @@ struct RideMapHistoryDetailView: View {
     let close: () -> Void
     @State private var startedSelectionTaskID: String?
     @State private var cursorElapsedMs: UInt64 = 0
+    @State private var mapLayerStyle: RideMapLayerStyle = .standard
+
+    private var coloredRouteSegments: [RideDetailColoredSegment] {
+        guard let detailTimeline, !detailTimeline.points.isEmpty else { return [] }
+        return RideDetailRouteTraceBuilder.segments(from: detailTimeline.points)
+    }
 
     private var timelineOriginWallClockMs: UInt64 {
         if detailTimelineOriginWallClockMs > 0 {
@@ -256,7 +263,9 @@ struct RideMapHistoryDetailView: View {
                                     isApplyingCamera: $isApplyingCamera,
                                     cameraDidChange: cameraDidChange,
                                     scrubCursorCoordinate: scrubCursorCoordinate,
-                                    scrubCursorInGap: detailCursor?.inGap ?? false
+                                    scrubCursorInGap: detailCursor?.inGap ?? false,
+                                    coloredRouteSegments: coloredRouteSegments,
+                                    mapLayerStyle: $mapLayerStyle
                                 )
                                 .frame(height: Self.mapHeight(for: visibleHeight))
                                 .overlay(alignment: .bottomTrailing) {
@@ -316,6 +325,7 @@ struct RideMapHistoryDetailView: View {
                                     mapPosition: $mapPosition,
                                     isApplyingCamera: $isApplyingCamera,
                                     detailTimeline: detailTimeline,
+                                    detailAggregates: detailAggregates,
                                     timelineListeningEvents: timelineListeningEvents,
                                     cursorElapsedMs: $cursorElapsedMs,
                                     activeListeningEventIndex: detailCursor?.activeListeningEventIndex.map(Int.init),

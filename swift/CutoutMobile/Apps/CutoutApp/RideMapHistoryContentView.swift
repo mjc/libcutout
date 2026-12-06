@@ -48,10 +48,14 @@ struct RideMapHistoryContentView: View {
     let cameraSpanDidChange: (MKCoordinateSpan) -> Void
     let previouslyFittedCameraID: String?
     let cameraFitDidApply: (String) -> Void
+    var thumbnailsByRideID: [String: [MobileRouteThumbnailPointDto]] = [:]
+    var detailAggregatesByRideID: [String: MobileRideDetailTelemetryAggregatesDto] = [:]
+    var onLoadThumbnails: () -> Void = {}
 
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
     @State private var rollupPeriod: MobileRideHistoryPeriodDto = .last30Days
+    @State private var selectedWeekBucket: MobileRideHistoryWeeklyBucketDto?
 
     private var vehicleOptions: [RideMapVehicleOption] {
         Self.uniqueVehicleIdentities(
@@ -211,6 +215,20 @@ struct RideMapHistoryContentView: View {
                                     loadMore: loadMore
                                 )
                             } else {
+                                RideHistoryWeeklyChartView(
+                                    items: rollupItems,
+                                    selectedWeek: $selectedWeekBucket
+                                )
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 10)
+
+                                RideHistoryPersonalRecordsBar(
+                                    candidates: prCandidates,
+                                    onSelectRide: select
+                                )
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 10)
+
                                 RideMapHistoryRouteSection(
                                     displayPoints: displayPoints,
                                     routeID: selectedRideID ?? "history",
@@ -231,9 +249,13 @@ struct RideMapHistoryContentView: View {
                                     cameraFitDidApply: cameraFitDidApply
                                 )
                                 RideMapHistoryListSection(
-                                    rides: rides,
+                                    rides: visibleRides,
                                     canLoadMore: canLoadMore,
                                     selectedRideID: selectedRideID,
+                                    thumbnailsByRideID: thumbnailsByRideID,
+                                    emptyMessage: selectedWeekBucket != nil
+                                        ? pevLocalizedText("ride_analytics.weekly.empty_week")
+                                        : nil,
                                     select: select,
                                     loadMore: loadMore
                                 )
@@ -275,6 +297,44 @@ struct RideMapHistoryContentView: View {
                     rollupPeriod = .allTime
                 }
             }
+        }
+        .task(id: rides.map(\.rideID)) {
+            onLoadThumbnails()
+        }
+    }
+
+    private var rollupItems: [MobileRideHistoryRollupInputDto] {
+        rides.map { ride in
+            let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
+            let aggregates = detailAggregatesByRideID[ride.rideID]
+            return MobileRideHistoryRollupInputDto(
+                startedAtMs: ride.createdAtMilliseconds,
+                distanceMm: distanceMm,
+                durationMs: ride.summary.durationMilliseconds,
+                maxSpeedMmPerS: aggregates?.maxSpeedMmPerS
+            )
+        }
+    }
+
+    private var visibleRides: [MobileRideMapHistorySummaryDto] {
+        RideHistoryWeeklyChartView.filterRides(
+            rides,
+            bucket: selectedWeekBucket,
+            startedAtMs: \.createdAtMilliseconds
+        )
+    }
+
+    private var prCandidates: [MobileRideHistoryRecordCandidateDto] {
+        visibleRides.map { ride in
+            let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
+            let aggregates = detailAggregatesByRideID[ride.rideID]
+            return MobileRideHistoryRecordCandidateDto(
+                rideId: ride.rideID,
+                vehicleKind: nil,
+                distanceMm: distanceMm,
+                maxSpeedMmPerS: aggregates?.maxSpeedMmPerS,
+                elevationGainMm: aggregates?.elevationGainMm
+            )
         }
     }
 
@@ -383,7 +443,10 @@ struct RideMapHistoryContentView: View {
                 setDateFilter: setDateFilter,
                 setVehicleFilter: setVehicleFilter,
                 setIncludeShortRides: setIncludeShortRides,
-                clearFilters: clearFilters
+                clearFilters: {
+                    selectedWeekBucket = nil
+                    clearFilters()
+                }
             )
         }
         .padding(.horizontal, 16)
