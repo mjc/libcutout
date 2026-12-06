@@ -76,7 +76,7 @@ impl<'a> ProtoWireReader<'a> {
         let tag = self.read_varint()?;
         let field_number = tag >> 3;
         let wire_type = tag & 0x07;
-        if field_number == 0 {
+        if field_number == 0 || field_number > (1 << 29) - 1 {
             return Err(ProtoWireError::InvalidTag);
         }
         let value = match wire_type {

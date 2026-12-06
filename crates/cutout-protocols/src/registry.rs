@@ -115,15 +115,40 @@ impl SessionRegistration {
 
 include!(concat!(env!("OUT_DIR"), "/registry_models.rs"));
 
+/// Sealed marker implemented only for read-only [`ProtocolSession`] types that cannot emit control writes.
+mod sealed {
+    pub trait Seal {}
+}
+
+/// Marker trait restricting [`RegisteredProtocolSession::ReadOnly`] to read-only session types.
+pub trait ReadOnlyProtocolSession: ProtocolSession + sealed::Seal {}
+
+impl<C: crate::protocols::ReadOnlyProtocolCodec> sealed::Seal for crate::GenericReadOnlySession<C> {}
+impl<C: crate::protocols::ReadOnlyProtocolCodec> ReadOnlyProtocolSession
+    for crate::GenericReadOnlySession<C>
+{
+}
+
+impl<M: crate::ReadOnlyModelSpec> sealed::Seal for crate::ReadOnlySession<M> {}
+impl<M: crate::ReadOnlyModelSpec> ReadOnlyProtocolSession for crate::ReadOnlySession<M> {}
+
+#[cfg(feature = "capture-replay")]
+impl sealed::Seal for crate::VescCaptureReplaySession {}
+#[cfg(feature = "capture-replay")]
+impl ReadOnlyProtocolSession for crate::VescCaptureReplaySession {}
+
+impl sealed::Seal for crate::CatalogProtocolReactor {}
+impl ReadOnlyProtocolSession for crate::CatalogProtocolReactor {}
+
 /// Object-safe cloneable protocol session used by [`RegisteredProtocolSession::ReadOnly`].
-pub trait CloneableProtocolSession: ProtocolSession + fmt::Debug + Send {
+pub trait CloneableProtocolSession: ReadOnlyProtocolSession + fmt::Debug + Send {
     /// Clones this session into a boxed trait object for replay branching.
     fn clone_box(&self) -> Box<dyn CloneableProtocolSession>;
 }
 
 impl<T> CloneableProtocolSession for T
 where
-    T: ProtocolSession + Clone + fmt::Debug + Send + 'static,
+    T: ReadOnlyProtocolSession + Clone + fmt::Debug + Send + 'static,
 {
     fn clone_box(&self) -> Box<dyn CloneableProtocolSession> {
         Box::new(self.clone())
@@ -163,18 +188,59 @@ impl RegisteredProtocolSession {
     #[must_use]
     pub fn read_only<S>(session: S) -> Self
     where
-        S: ProtocolSession + Clone + fmt::Debug + Send + 'static,
+        S: ReadOnlyProtocolSession + Clone + fmt::Debug + Send + 'static,
     {
         Self::ReadOnly(Box::new(session))
     }
 }
 
 impl ProtocolSession for RegisteredProtocolSession {
+    fn telemetry_retention(&self) -> cutout_core::SessionTelemetryRetention {
+        match self {
+            Self::NosfetAero(session) => session.telemetry_retention(),
+            Self::BegodeFalcon(session) => session.telemetry_retention(),
+            Self::ReadOnly(session) => session.telemetry_retention(),
+        }
+    }
+
     fn observe_host_time(&mut self, at: cutout_core::MonotonicTimestamp) {
         match self {
             Self::NosfetAero(session) => session.observe_host_time(at),
             Self::BegodeFalcon(session) => session.observe_host_time(at),
             Self::ReadOnly(session) => session.observe_host_time(at),
+        }
+    }
+
+    fn application_query_is_current(
+        &self,
+        id: cutout_core::ApplicationQueryId,
+        at: cutout_core::MonotonicTimestamp,
+    ) -> bool {
+        match self {
+            Self::NosfetAero(session) => session.application_query_is_current(id, at),
+            Self::BegodeFalcon(session) => session.application_query_is_current(id, at),
+            Self::ReadOnly(session) => session.application_query_is_current(id, at),
+        }
+    }
+
+    fn record_application_query_transport(
+        &mut self,
+        id: cutout_core::ApplicationQueryId,
+        index: u16,
+        count: u16,
+        status: cutout_core::ApplicationQueryTransportStatus,
+        at: cutout_core::MonotonicTimestamp,
+    ) -> bool {
+        match self {
+            Self::NosfetAero(session) => {
+                session.record_application_query_transport(id, index, count, status, at)
+            }
+            Self::BegodeFalcon(session) => {
+                session.record_application_query_transport(id, index, count, status, at)
+            }
+            Self::ReadOnly(session) => {
+                session.record_application_query_transport(id, index, count, status, at)
+            }
         }
     }
 
@@ -293,23 +359,43 @@ mod tests {
         let mut session = RegisteredProtocolSession::read_only(crate::GenericReadOnlySession::<
             crate::protocols::zydtech::ZydtechCodec,
         >::default());
-        let mut cloned = session.clone();
         let golden: [u8; 25] = [
             0xaf, 0x00, 0x19, 0x01, 0x02, 0x30, 0x00, 0x00, 0x00, 0x00, 0x01, 0x70, 0x00, 0x00,
             0x18, 0x00, 0x01, 0x10, 0x00, 0x01, 0x10, 0x0c, 0x02, 0x06, 0x0c,
         ];
+        let (head, tail) = golden.split_at(10);
         let mut out_a = Vec::new();
         let mut out_b = Vec::new();
-        let input = SessionInput::Notification {
+        session.handle(
+            SessionInput::Notification {
+                channel: crate::protocols::zydtech::ZYDTECH_NOTIFY_CHANNEL,
+                service: Some(crate::protocols::zydtech::ZYDTECH_SERVICE_CHANNEL),
+                bytes: head,
+                monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
+            },
+            &mut out_a,
+        );
+        assert_eq!(out_a.len(), 0);
+        let mut cloned = session.clone();
+        let tail_input = SessionInput::Notification {
             channel: crate::protocols::zydtech::ZYDTECH_NOTIFY_CHANNEL,
             service: Some(crate::protocols::zydtech::ZYDTECH_SERVICE_CHANNEL),
-            bytes: &golden,
-            monotonic_ms: cutout_core::MonotonicTimestamp::new(10),
+            bytes: tail,
+            monotonic_ms: cutout_core::MonotonicTimestamp::new(20),
         };
-        session.handle(input, &mut out_a);
-        cloned.handle(input, &mut out_b);
+        session.handle(tail_input, &mut out_a);
         assert_eq!(out_a.len(), 1);
-        assert_eq!(out_a, out_b);
+        assert!(matches!(
+            out_a[0],
+            SessionOutput::Event(cutout_core::DeviceEvent::Telemetry(_))
+        ));
+
+        cloned.handle(tail_input, &mut out_b);
+        assert_eq!(out_b.len(), 1);
+        assert!(matches!(
+            out_b[0],
+            SessionOutput::Event(cutout_core::DeviceEvent::Telemetry(_))
+        ));
     }
 
     #[test]

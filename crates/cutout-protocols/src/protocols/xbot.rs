@@ -344,12 +344,13 @@ impl ReadOnlyProtocolCodec for XbotCodec {
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
-        _service: Option<GattChannel>,
+        service: Option<GattChannel>,
         bytes: &[u8],
         monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
-        if channel != XBOT_NOTIFY_CHANNEL {
+        if channel != XBOT_NOTIFY_CHANNEL || service.is_some_and(|svc| svc != XBOT_SERVICE_CHANNEL)
+        {
             return;
         }
         let last_fault_bits = &mut self.last_fault_bits;

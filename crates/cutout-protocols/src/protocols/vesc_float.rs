@@ -8,9 +8,9 @@
 
 use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
-    Angle, Capabilities, DeviceEvent, DutyCycle, FootpadContactState, FootpadTelemetry,
-    GattChannel, MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, TelemetryFieldUpdate,
-    VehicleKind, Voltage,
+    Angle, Capabilities, DeviceEvent, DutyCycle, FirmwareInfo, FootpadContactState,
+    FootpadTelemetry, GattChannel, Measured, MonotonicTimestamp, ReadOnlyResponse, SessionOutput,
+    Speed, TelemetryDelta, TelemetryFieldUpdate, VehicleKind, Voltage,
 };
 
 use crate::protocols::{
@@ -426,6 +426,13 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
         self.decoder.buffer_state()
     }
 
+    fn is_corroborated(&self) -> bool {
+        match self.identity {
+            Some(FloatPackageIdentity::Float { .. }) => true,
+            _ => false,
+        }
+    }
+
     fn reset(&mut self) {
         self.decoder.reset();
         self.identity = None;
@@ -438,11 +445,16 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
-        _service: Option<GattChannel>,
+        service: Option<GattChannel>,
         bytes: &[u8],
         monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
+        if let Some(svc) = service
+            && svc != VESC_FLOAT_SERVICE_CHANNEL
+        {
+            return;
+        }
         if channel != VESC_FLOAT_NOTIFY_CHANNEL {
             return;
         }
@@ -452,7 +464,18 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
                 return;
             };
             match message {
-                FloatMessage::Info(info) => *identity = Some(info),
+                FloatMessage::Info(info) => {
+                    *identity = Some(info);
+                    if let FloatPackageIdentity::Float { major, minor, .. } = info {
+                        output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                            ReadOnlyResponse::Firmware(FirmwareInfo {
+                                firmware_major: Some(Measured::reported(u16::from(major))),
+                                firmware_minor: Some(Measured::reported(u16::from(minor))),
+                                ..FirmwareInfo::default()
+                            }),
+                        )));
+                    }
+                }
                 FloatMessage::Realtime(rt) => {
                     if let Some(FloatPackageIdentity::OtherPackage { .. }) = *identity {
                         return;

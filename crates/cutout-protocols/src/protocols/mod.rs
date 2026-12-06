@@ -136,6 +136,11 @@ pub trait ReadOnlyProtocolCodec: fmt::Debug + Send {
         true
     }
 
+    /// Monotonic counter of validated frames that provide detection evidence even without emitting telemetry.
+    fn silent_detection_evidence_count(&self) -> u64 {
+        0
+    }
+
     /// Clears partial reassembly buffers and transient link state on disconnect.
     fn reset(&mut self);
 
@@ -312,6 +317,7 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
 pub(crate) trait CatalogSessionBackend: ProtocolSession + fmt::Debug + Send {
     fn notification_buffer_state(&self) -> NotificationBufferState;
     fn is_corroborated(&self) -> bool;
+    fn silent_detection_evidence_count(&self) -> u64;
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend>;
 }
 
@@ -324,6 +330,10 @@ impl<C: ReadOnlyProtocolCodec + Clone + 'static> CatalogSessionBackend
 
     fn is_corroborated(&self) -> bool {
         self.codec.is_corroborated()
+    }
+
+    fn silent_detection_evidence_count(&self) -> u64 {
+        self.codec.silent_detection_evidence_count()
     }
 
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend> {
@@ -360,6 +370,7 @@ pub(crate) struct CatalogDetectorProbe {
     descriptor: &'static ProtocolDescriptor,
     reactor: BoxedCatalogReactor,
     tick_ms: u64,
+    outputs_scratch: Vec<SessionOutput>,
 }
 
 impl CatalogDetectorProbe {
@@ -378,11 +389,16 @@ impl CatalogDetectorProbe {
             descriptor,
             reactor,
             tick_ms: 0,
+            outputs_scratch: Vec::new(),
         }
     }
 
     pub(crate) fn matches_id(&self, id: ProtocolId) -> bool {
         self.descriptor.id == id
+    }
+
+    pub(crate) fn notification_buffer_state(&self) -> NotificationBufferState {
+        self.reactor.0.notification_buffer_state()
     }
 
     pub(crate) fn probe_notification(
@@ -392,7 +408,8 @@ impl CatalogDetectorProbe {
         bytes: &[u8],
     ) -> bool {
         self.tick_ms = self.tick_ms.saturating_add(1);
-        let mut outputs = Vec::new();
+        let prev_silent = self.reactor.0.silent_detection_evidence_count();
+        self.outputs_scratch.clear();
         self.reactor.handle(
             SessionInput::Notification {
                 channel,
@@ -400,11 +417,11 @@ impl CatalogDetectorProbe {
                 bytes,
                 monotonic_ms: MonotonicTimestamp::new(self.tick_ms),
             },
-            &mut outputs,
+            &mut self.outputs_scratch,
         );
-        let mut produced_valid = false;
+        let mut produced_valid = self.reactor.0.silent_detection_evidence_count() > prev_silent;
         let mut had_rejection = false;
-        for output in &outputs {
+        for output in &self.outputs_scratch {
             match output {
                 SessionOutput::Event(
                     DeviceEvent::Telemetry(_) | DeviceEvent::ReadOnlyResponse(_),
@@ -489,24 +506,28 @@ impl CatalogProtocolSession {
         }
     }
 
-    /// Wraps any explicitly configured [`ReadOnlyProtocolCodec`] (for example
-    /// `XbotCodec::with_mode(...)` or `BleCyclingSensorCodec::with_wheel_circumference_mm(...)`).
+    /// Wraps any explicitly configured [`ReadOnlyProtocolCodec`] for a registered catalog ID
+    /// with caller-supplied verification provenance (returns `None` for unregistered IDs).
     #[must_use]
-    pub fn from_codec<C: ReadOnlyProtocolCodec + Clone + 'static>(codec: C) -> Self {
+    pub fn from_codec<C: ReadOnlyProtocolCodec + Clone + 'static>(
+        codec: C,
+        verification: VerificationStatus,
+    ) -> Option<Self> {
+        let protocol_id = ProtocolId::from_known_slug(codec.protocol_id())?;
         let metadata = CatalogSessionMetadata {
-            protocol_id: ProtocolId::new(codec.protocol_id()),
+            protocol_id,
             display_name: codec.display_name(),
             endpoint_role: codec.endpoint_role(),
             inherent_vehicle_kind: codec.inherent_vehicle_kind(),
             capabilities: codec.capabilities(),
-            verification: VerificationStatus::SourceVerified,
+            verification,
         };
-        Self {
+        Some(Self {
             host: HostSession::new(BoxedCatalogReactor(Box::new(GenericReadOnlySession::new(
                 codec,
             )))),
             metadata,
-        }
+        })
     }
 
     /// Returns this session's typed protocol identifier.
@@ -558,9 +579,9 @@ impl CatalogProtocolSession {
     #[must_use]
     pub fn ingest_typed(&mut self, input: &SessionInputDto) -> DeviceSessionStep {
         if let SessionInputDto::CommandAt { monotonic_ms, .. } = input {
-            self.host.ingest(SessionInput::Tick {
-                monotonic_ms: MonotonicTimestamp::new(monotonic_ms.milliseconds),
-            });
+            self.host
+                .session_mut()
+                .observe_host_time(MonotonicTimestamp::new(monotonic_ms.milliseconds));
         }
         let capabilities = self.metadata.capabilities;
         self.host.ingest(input.as_session_input());
@@ -751,6 +772,14 @@ pub(crate) mod wire {
         let end = start.checked_add(4)?;
         let raw: [u8; 4] = bytes.get(start..end)?.try_into().ok()?;
         Some(u32::from_be_bytes(raw))
+    }
+
+    /// Reads a big-endian `i32` at `start..start + 4`.
+    #[must_use]
+    pub(crate) fn be_i32(bytes: &[u8], start: usize) -> Option<i32> {
+        let end = start.checked_add(4)?;
+        let raw: [u8; 4] = bytes.get(start..end)?.try_into().ok()?;
+        Some(i32::from_be_bytes(raw))
     }
 
     /// Reads a little-endian `u32` at `start..start + 4`.

@@ -1057,7 +1057,6 @@ enum CatalogProtocolCode {
     StarkVarg = 27,
     ZeroGen3 = 28,
     FarDriver = 29,
-    Custom = 30,
 }
 
 impl CatalogProtocolCode {
@@ -1162,7 +1161,6 @@ impl CatalogProtocolCode {
             Self::StarkVarg => "stark-varg",
             Self::ZeroGen3 => "zero-gen3",
             Self::FarDriver => "fardriver",
-            Self::Custom => "custom",
         }
     }
 
@@ -1198,7 +1196,6 @@ impl CatalogProtocolCode {
             Self::StarkVarg => "Stark VARG E-Moto",
             Self::ZeroGen3 => "Zero Motorcycles Gen3 BLE",
             Self::FarDriver => "FarDriver / Nanjing Controller",
-            Self::Custom => "Custom Catalog Protocol",
         }
     }
 }
@@ -1211,13 +1208,71 @@ impl CatalogProtocolCode {
 pub struct ProtocolId(CatalogProtocolCode);
 
 impl ProtocolId {
-    /// Creates a typed protocol identifier from a static lowercase kebab-case slug.
+    /// Registered `jbd-bms` catalog identifier.
+    pub const JBD_BMS: Self = Self(CatalogProtocolCode::JbdBms);
+    /// Registered `daly-bms` catalog identifier.
+    pub const DALY_BMS: Self = Self(CatalogProtocolCode::DalyBms);
+    /// Registered `jikong-bms` catalog identifier.
+    pub const JIKONG_BMS: Self = Self(CatalogProtocolCode::JikongBms);
+    /// Registered `ant-bms` catalog identifier.
+    pub const ANT_BMS: Self = Self(CatalogProtocolCode::AntBms);
+    /// Registered `greenway-bms` catalog identifier.
+    pub const GREENWAY_BMS: Self = Self(CatalogProtocolCode::GreenwayBms);
+    /// Registered `ennoid-vesc-bms` catalog identifier.
+    pub const ENNOID_VESC_BMS: Self = Self(CatalogProtocolCode::EnnoidVescBms);
+    /// Registered `kingsong` catalog identifier.
+    pub const KINGSONG: Self = Self(CatalogProtocolCode::KingSong);
+    /// Registered `inmotion-v2` catalog identifier.
+    pub const INMOTION_V2: Self = Self(CatalogProtocolCode::InMotionV2);
+    /// Registered `inmotion-v1` catalog identifier.
+    pub const INMOTION_V1: Self = Self(CatalogProtocolCode::InMotionV1);
+    /// Registered `ninebot-one` catalog identifier.
+    pub const NINEBOT_ONE: Self = Self(CatalogProtocolCode::NinebotOne);
+    /// Registered `ninebot-z` catalog identifier.
+    pub const NINEBOT_Z: Self = Self(CatalogProtocolCode::NinebotZ);
+    /// Registered `vesc-float` catalog identifier.
+    pub const VESC_FLOAT: Self = Self(CatalogProtocolCode::VescFloat);
+    /// Registered `onewheel-fm-legacy` catalog identifier.
+    pub const ONEWHEEL_FM_LEGACY: Self = Self(CatalogProtocolCode::OnewheelFmLegacy);
+    /// Registered `xiaomi-m365` catalog identifier.
+    pub const XIAOMI_M365: Self = Self(CatalogProtocolCode::XiaomiM365);
+    /// Registered `ninebot-es` catalog identifier.
+    pub const NINEBOT_ES: Self = Self(CatalogProtocolCode::NinebotEs);
+    /// Registered `zydtech-epf1` catalog identifier.
+    pub const ZYDTECH_EPF1: Self = Self(CatalogProtocolCode::ZydtechEpf1);
+    /// Registered `lenzod` catalog identifier.
+    pub const LENZOD: Self = Self(CatalogProtocolCode::Lenzod);
+    /// Registered `xbot-v3` catalog identifier.
+    pub const XBOT_V3: Self = Self(CatalogProtocolCode::XbotV3);
+    /// Registered `tuya-ble-transport` catalog identifier.
+    pub const TUYA_BLE_TRANSPORT: Self = Self(CatalogProtocolCode::TuyaBleTransport);
+    /// Registered `robogotchi-bridge` catalog identifier.
+    pub const ROBOGOTCHI_BRIDGE: Self = Self(CatalogProtocolCode::RobogotchiBridge);
+    /// Registered `ble-cycling-sensors` catalog identifier.
+    pub const BLE_CYCLING_SENSORS: Self = Self(CatalogProtocolCode::BleCyclingSensors);
+    /// Registered `shimano-steps` catalog identifier.
+    pub const SHIMANO_STEPS: Self = Self(CatalogProtocolCode::ShimanoSteps);
+    /// Registered `tenways-cgo600` catalog identifier.
+    pub const TENWAYS_CGO600: Self = Self(CatalogProtocolCode::TenwaysCgo600);
+    /// Registered `mahle-ebikemotion` catalog identifier.
+    pub const MAHLE_EBIKEMOTION: Self = Self(CatalogProtocolCode::MahleEbikemotion);
+    /// Registered `bosch-ldi` catalog identifier.
+    pub const BOSCH_LDI: Self = Self(CatalogProtocolCode::BoschLdi);
+    /// Registered `fiido-ebike` catalog identifier.
+    pub const FIIDO_EBIKE: Self = Self(CatalogProtocolCode::FiidoEbike);
+    /// Registered `cowboy-ebike` catalog identifier.
+    pub const COWBOY_EBIKE: Self = Self(CatalogProtocolCode::CowboyEbike);
+    /// Registered `stark-varg` catalog identifier.
+    pub const STARK_VARG: Self = Self(CatalogProtocolCode::StarkVarg);
+    /// Registered `zero-gen3` catalog identifier.
+    pub const ZERO_GEN3: Self = Self(CatalogProtocolCode::ZeroGen3);
+    /// Registered `fardriver` catalog identifier.
+    pub const FARDRIVER: Self = Self(CatalogProtocolCode::FarDriver);
+
+    /// Resolves a registered lowercase kebab-case protocol identifier (`None` if unregistered).
     #[must_use]
-    pub const fn new(value: &'static str) -> Self {
-        match CatalogProtocolCode::from_bytes(value.as_bytes()) {
-            Some(code) => Self(code),
-            None => Self(CatalogProtocolCode::Custom),
-        }
+    pub const fn new(value: &'static str) -> Option<Self> {
+        Self::from_known_slug(value)
     }
 
     /// Returns the underlying lowercase kebab-case identifier slice.

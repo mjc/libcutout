@@ -2042,6 +2042,9 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         let routeDistance =
             (recording?.summary.pointCount ?? 0) > 0
             ? statistics.map { Distance(value: $0.distanceMillimetres) } : nil
+        let boardDistances = identity?.protocol == .backfire || identity?.protocol == .catalog
+        let application: VescApplication =
+            boardDistances ? .absent : (identity?.vescApplication ?? .pending)
         let tripDistance: Distance? =
             switch identity?.protocol {
             case .backfire:

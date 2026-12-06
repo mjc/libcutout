@@ -237,11 +237,10 @@ pub fn decode_jbd_cell_voltages(frame: &JbdFrame) -> Option<StandaloneBmsSnapsho
     let mut snapshot = StandaloneBmsSnapshot::default();
     for idx in 0..cell_count {
         if let Some(mv) = wire::be_u16(frame.payload.as_slice(), idx.saturating_mul(2)) {
-            let _ = snapshot
-                .cell_voltages
-                .try_push(Voltage::from_millivolts(i32::from(mv)));
+            snapshot.push_cell_slot(mv);
         }
     }
+    snapshot.trim_trailing_empty_cell_slots();
     Some(snapshot)
 }
 
@@ -265,10 +264,7 @@ impl ReadOnlyProtocolCodec for JbdBmsCodec {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::from_supported_commands([
-            CommandKind::RequestBatteryInfo,
-            CommandKind::RequestIdentity,
-        ])
+        Capabilities::from_supported_commands([CommandKind::RequestBatteryInfo])
     }
 
     fn subscribe_channels(&self) -> &'static [GattChannel] {
@@ -316,7 +312,6 @@ impl ReadOnlyProtocolCodec for JbdBmsCodec {
     ) {
         let cmds: &[u8] = match kind {
             CommandKind::RequestBatteryInfo => &[JBD_CMD_BASIC_INFO, JBD_CMD_CELL_VOLTAGES],
-            CommandKind::RequestIdentity => &[JBD_CMD_HARDWARE_VERSION],
             _ => &[],
         };
         for &cmd in cmds {

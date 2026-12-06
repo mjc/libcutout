@@ -212,11 +212,10 @@ pub fn decode_ant_status(frame: &AntFrame) -> Option<StandaloneBmsSnapshot> {
     for idx in 0..cell_count {
         let offset = 34_usize.saturating_add(idx.saturating_mul(2));
         if let Some(mv) = wire::le_u16(body, offset) {
-            let _ = snap
-                .cell_voltages
-                .try_push(Voltage::from_millivolts(i32::from(mv)));
+            snap.push_cell_slot(mv);
         }
     }
+    snap.trim_trailing_empty_cell_slots();
 
     let temp_start = 34_usize.saturating_add(raw_cell_count.saturating_mul(2));
     for idx in 0..temp_count
@@ -254,10 +253,7 @@ impl ReadOnlyProtocolCodec for AntBmsCodec {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::from_supported_commands([
-            CommandKind::RequestBatteryInfo,
-            CommandKind::RequestIdentity,
-        ])
+        Capabilities::from_supported_commands([CommandKind::RequestBatteryInfo])
     }
 
     fn subscribe_channels(&self) -> &'static [GattChannel] {
@@ -301,9 +297,6 @@ impl ReadOnlyProtocolCodec for AntBmsCodec {
         let req = match kind {
             CommandKind::RequestBatteryInfo => {
                 Some(encode_ant_read_request(ANT_CMD_STATUS, 0, 0xbe))
-            }
-            CommandKind::RequestIdentity => {
-                Some(encode_ant_read_request(ANT_CMD_DEVICE_INFO, 0x026c, 0x20))
             }
             _ => None,
         };

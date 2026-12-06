@@ -103,20 +103,44 @@ fn jbd_basic_info_frame() -> Vec<u8> {
 
 fn ennoid_bms_frame() -> Vec<u8> {
     let mut payload = vec![VESC_COMM_BMS_GET_VALUES];
-    payload.extend_from_slice(&75.6_f32.to_be_bytes()); // v_tot
-    payload.extend_from_slice(&0.0_f32.to_be_bytes()); // v_charge
-    payload.extend_from_slice(&(-12.5_f32).to_be_bytes()); // i_in (discharge)
-    payload.extend_from_slice(&0.0_f32.to_be_bytes()); // i_in_ic
-    payload.extend_from_slice(&1.2_f32.to_be_bytes()); // ah_cnt
-    payload.extend_from_slice(&90.0_f32.to_be_bytes()); // wh_cnt
+    for scaled in [
+        75_600_000_i32,  // v_tot (75.6 V * 1e6)
+        0_i32,           // v_charge
+        -12_500_000_i32, // i_in (-12.5 A discharge * 1e6)
+        0_i32,           // i_in_ic
+        1_200_i32,       // ah_cnt
+        90_000_i32,      // wh_cnt
+    ] {
+        payload.extend_from_slice(&scaled.to_be_bytes());
+    }
     payload.push(2); // 2 cells
     payload.extend_from_slice(&4200_i16.to_be_bytes());
     payload.extend_from_slice(&4195_i16.to_be_bytes());
+    payload.extend(core::iter::repeat_n(0_u8, 2)); // per-cell balancing flags
     payload.push(1); // 1 temp
     payload.extend_from_slice(&3150_i16.to_be_bytes()); // 31.50 C
-    payload.extend_from_slice(&0.85_f32.to_be_bytes()); // 85% SOC
-    payload.extend_from_slice(&0.98_f32.to_be_bytes()); // 98% SOH
+    payload.extend_from_slice(&2800_i16.to_be_bytes()); // temp_ic
+    payload.extend_from_slice(&2700_i16.to_be_bytes()); // temp_pcb
+    payload.extend_from_slice(&4500_i16.to_be_bytes()); // hum_pcb
+    payload.extend_from_slice(&3150_i16.to_be_bytes()); // temp_cells_max
+    payload.extend_from_slice(&850_i16.to_be_bytes()); // 85% SOC (0.85 * 1e3)
+    payload.extend_from_slice(&980_i16.to_be_bytes()); // 98% SOH (0.98 * 1e3)
     encode_vesc_frame(&payload).expect("encode ennoid frame")
+}
+
+fn vesc_float_info_frame() -> Vec<u8> {
+    use cutout_protocols::VESC_COMM_CUSTOM_APP_DATA;
+    use cutout_protocols::protocols::vesc_float::{FLOAT_CMD_GET_INFO, FLOAT_PACKAGE_INTERFACE_ID};
+    let mut body = vec![
+        VESC_COMM_CUSTOM_APP_DATA,
+        FLOAT_PACKAGE_INTERFACE_ID,
+        FLOAT_CMD_GET_INFO,
+        2,
+        1,
+        0,
+    ];
+    body.extend_from_slice(b"Float\0");
+    encode_vesc_frame(&body).expect("encode float info")
 }
 
 fn vesc_float_rtdata_frame() -> Vec<u8> {
@@ -126,7 +150,6 @@ fn vesc_float_rtdata_frame() -> Vec<u8> {
         FLOAT_CMD_GET_RTDATA,
         0x02, // running
         0x03, // both footpads
-        0x00, // beep
     ];
     for val in [
         1.5_f32, -0.3_f32, 0.0_f32, 0.2_f32, 0.5_f32, 0.0_f32, 0.1_f32, 3.1_f32, 3.2_f32, 0.42_f32,
@@ -177,7 +200,7 @@ fn kingsong_split_ble_chunks_resolve_through_connection_session_into_live_teleme
         .expect("current attempt");
     assert_eq!(
         second.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("kingsong"))
+        ProtocolFamilyState::Catalog(ProtocolId::KINGSONG)
     );
 
     connection.resolve(&token, false, MonotonicTimestamp::new(120));
@@ -186,24 +209,29 @@ fn kingsong_split_ble_chunks_resolve_through_connection_session_into_live_teleme
     let identity = snapshot.identity.expect("verified identity");
     assert_eq!(
         identity.protocol,
-        ProtocolFamily::Catalog(ProtocolId::new("kingsong"))
+        ProtocolFamily::Catalog(ProtocolId::KINGSONG)
     );
     assert_eq!(identity.vehicle_kind(), VehicleKind::ElectricUnicycle);
 
-    let _ = connection.ingest(
-        &token,
-        &SessionInputDto::LinkUp {
-            monotonic_ms: MonotonicMillisDto { milliseconds: 130 },
-            max_write_len: None,
-        },
-    );
+    let link_step = connection
+        .ingest(
+            &token,
+            &SessionInputDto::LinkUp {
+                monotonic_ms: MonotonicMillisDto { milliseconds: 130 },
+                max_write_len: None,
+            },
+        )
+        .expect("link step");
+    assert!(link_step.telemetry.voltage.is_none());
+
+    // Live ingress passes ONLY chunk 2 (never needing the entire frame re-sent after LinkUp).
     let step = connection
         .ingest(
             &token,
             &SessionInputDto::Notification {
                 channel: KINGSONG_DATA_CHANNEL.as_bytes(),
                 service: Some(KINGSONG_SERVICE_CHANNEL.as_bytes()),
-                bytes: frame.to_vec(),
+                bytes: frame[10..].to_vec(),
                 monotonic_ms: MonotonicMillisDto { milliseconds: 140 },
             },
         )
@@ -234,7 +262,7 @@ fn shared_f1f0_distinguishes_zydtech_and_backfire_cleanly() {
     );
     assert_eq!(
         res_zyd.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("zydtech-epf1"))
+        ProtocolFamilyState::Catalog(ProtocolId::ZYDTECH_EPF1)
     );
     let device_zyd = DeviceSession::from_detection(&res_zyd).expect("zydtech device session");
     assert_eq!(device_zyd.identity().vehicle_kind(), VehicleKind::Scooter);
@@ -271,7 +299,7 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
     );
     assert_eq!(
         res.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("jbd-bms"))
+        ProtocolFamilyState::Catalog(ProtocolId::JBD_BMS)
     );
     let jbd_session = DeviceSession::from_detection(&res).expect("jbd session");
     assert_eq!(jbd_session.identity().vehicle_kind(), VehicleKind::Unknown);
@@ -294,12 +322,12 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
     );
     assert_eq!(
         res.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("stark-varg"))
+        ProtocolFamilyState::Catalog(ProtocolId::STARK_VARG)
     );
     let stark_session = DeviceSession::from_detection(&res).expect("stark session");
     assert_eq!(
         stark_session.identity().protocol,
-        ProtocolFamily::Catalog(ProtocolId::new("stark-varg"))
+        ProtocolFamily::Catalog(ProtocolId::STARK_VARG)
     );
 
     // 3. ENNOID VESC-BMS on NUS (0x60 COMM_BMS_GET_VALUES does not collide with standard VESC)
@@ -317,7 +345,7 @@ fn jbd_stark_shimano_and_ennoid_resolve_through_device_detection_and_session() {
     );
     assert_eq!(
         res.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("ennoid-vesc-bms"))
+        ProtocolFamilyState::Catalog(ProtocolId::ENNOID_VESC_BMS)
     );
 }
 
@@ -359,7 +387,7 @@ fn shimano_steps_requires_two_frame_corroboration_before_resolving() {
     );
     assert_eq!(
         res.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("shimano-steps"))
+        ProtocolFamilyState::Catalog(ProtocolId::SHIMANO_STEPS)
     );
     let shimano_session = DeviceSession::from_detection(&res).expect("shimano session");
     assert_eq!(
@@ -445,7 +473,7 @@ fn catalog_detection_fails_closed_without_channel_across_rediscovery_and_on_conf
     );
     assert_eq!(
         resolved.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("kingsong"))
+        ProtocolFamilyState::Catalog(ProtocolId::KINGSONG)
     );
     let conflict = detector.observe(
         &mut state,
@@ -632,7 +660,7 @@ fn paired_gatt_bindings_coexistence_and_link_up_filtering_work_without_conflicts
         .expect("csc detection");
     assert_eq!(
         csc_res.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("ble-cycling-sensors"))
+        ProtocolFamilyState::Catalog(ProtocolId::BLE_CYCLING_SENSORS)
     );
     ble_conn.resolve(&csc_token, false, MonotonicTimestamp::new(20));
     let link_step = ble_conn
@@ -661,7 +689,37 @@ fn paired_gatt_bindings_coexistence_and_link_up_filtering_work_without_conflicts
 
 #[test]
 fn vesc_float_before_vesc_promotes_without_conflict() {
-    // 3. vesc-float arriving BEFORE standard VESC converges to Vesc instead of Conflict.
+    use cutout_core::{ProtocolSession, SessionInput, SessionOutput};
+    use cutout_protocols::GenericReadOnlySession;
+    use cutout_protocols::protocols::vesc_float::{
+        FloatMessage, VescFloatCodec, decode_float_payload,
+    };
+
+    let rt_frame = vesc_float_rtdata_frame();
+    let rt_payload = &rt_frame[2..rt_frame.len() - 3];
+    let Some(FloatMessage::Realtime(rt)) = decode_float_payload(rt_payload) else {
+        panic!("expected decoded VESC Float realtime message");
+    };
+    assert_eq!(rt.voltage_v, Some(75.6));
+    let mut positive_session = GenericReadOnlySession::<VescFloatCodec>::default();
+    let mut positive_out = Vec::new();
+    positive_session.handle(
+        SessionInput::Notification {
+            channel: VESC_FLOAT_NOTIFY_CHANNEL,
+            service: Some(VESC_FLOAT_SERVICE_CHANNEL),
+            bytes: &rt_frame,
+            monotonic_ms: MonotonicTimestamp::new(5),
+        },
+        &mut positive_out,
+    );
+    assert!(positive_out.iter().any(|item| match item {
+        SessionOutput::Event(cutout_core::DeviceEvent::Telemetry(delta)) =>
+            delta.voltage.map(|v| v.value.as_millivolts()) == Some(75_600),
+        _ => false,
+    }));
+
+    // 3. Confirmed vesc-float arriving BEFORE standard VESC converges to Vesc instead of Conflict;
+    //    RTDATA alone must not admit vesc-float without GET_INFO confirmation.
     let mut vesc_state = CutoutSessionState::default();
     let mut vesc_det = DeviceDetectionSession::new();
     let nus_gatt = [notify_fp(
@@ -672,17 +730,27 @@ fn vesc_float_before_vesc_promotes_without_conflict() {
         &mut vesc_state,
         DeviceDetectionEvent::Gatt { gatt: &nus_gatt },
     );
-    let first_float = vesc_det.observe(
+    let rt_only = vesc_det.observe(
         &mut vesc_state,
         DeviceDetectionEvent::NotificationOnChannel {
             channel: VESC_FLOAT_NOTIFY_CHANNEL,
             service: Some(VESC_FLOAT_SERVICE_CHANNEL),
-            bytes: &vesc_float_rtdata_frame(),
+            bytes: &rt_frame,
+        },
+    );
+    assert_eq!(rt_only.protocol, ProtocolFamilyState::Unknown);
+
+    let after_info = vesc_det.observe(
+        &mut vesc_state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: VESC_FLOAT_NOTIFY_CHANNEL,
+            service: Some(VESC_FLOAT_SERVICE_CHANNEL),
+            bytes: &vesc_float_info_frame(),
         },
     );
     assert_eq!(
-        first_float.protocol,
-        ProtocolFamilyState::Catalog(ProtocolId::new("vesc-float"))
+        after_info.protocol,
+        ProtocolFamilyState::Catalog(ProtocolId::VESC_FLOAT)
     );
     let promoted = vesc_det.observe(
         &mut vesc_state,

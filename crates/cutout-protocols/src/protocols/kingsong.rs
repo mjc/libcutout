@@ -9,9 +9,10 @@
 
 use arrayvec::ArrayString;
 use cutout_core::{
-    BatteryCurrent, Capabilities, ChargeMode, CommandKind, DeviceEvent, Distance, GattChannel,
-    MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, Temperature, TransportAction,
-    VehicleKind, Voltage, WriteMode, WritePayload,
+    BatteryCurrent, Capabilities, ChargeMode, CommandKind, DeviceEvent, Distance, FirmwareInfo,
+    GattChannel, Measured, MonotonicTimestamp, RawFieldValue, ReadOnlyResponse, SessionOutput,
+    Speed, TelemetryDelta, Temperature, TransportAction, VehicleKind, Voltage, WriteMode,
+    WritePayload,
 };
 
 use crate::protocols::{
@@ -412,7 +413,12 @@ impl ReadOnlyProtocolCodec for KingSongCodec {
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
                 }
                 KingSongMessage::Serial(serial) => *last_serial = Some(serial),
-                KingSongMessage::ModelBanner(banner) => *last_banner = Some(banner),
+                KingSongMessage::ModelBanner(banner) => {
+                    *last_banner = Some(banner);
+                    output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                        ReadOnlyResponse::Firmware(encode_kingsong_firmware_info(banner.as_str())),
+                    )));
+                }
                 KingSongMessage::SpeedAlarms(alarms) => *last_alarms = Some(alarms),
                 KingSongMessage::DiagnosticPage { .. } => {}
             }
@@ -437,6 +443,42 @@ impl ReadOnlyProtocolCodec for KingSongCodec {
                 }
             }
         }
+    }
+}
+
+const KINGSONG_RAW_BANNER_FIELD_ID: u16 = 0xbb;
+
+fn encode_kingsong_firmware_info(banner: &str) -> FirmwareInfo {
+    let bytes = banner.as_bytes();
+    let take = bytes.len().min(7);
+    let mut packed = 0_i64;
+    if let Some(head) = bytes.get(..take) {
+        for &b in head {
+            packed = (packed << 8) | i64::from(b);
+        }
+    }
+    let trailing_digits = banner
+        .rsplit('-')
+        .next()
+        .filter(|tail| tail.len() == 4 && tail.bytes().all(|b| b.is_ascii_digit()));
+    let (firmware_major, firmware_minor) = if let Some(digits) = trailing_digits {
+        let major = digits
+            .get(..2)
+            .and_then(|s| s.parse::<u16>().ok())
+            .map(Measured::reported);
+        let minor = digits
+            .get(2..4)
+            .and_then(|s| s.parse::<u16>().ok())
+            .map(Measured::reported);
+        (major, minor)
+    } else {
+        (None, None)
+    };
+    FirmwareInfo {
+        firmware_major,
+        firmware_minor,
+        build_id: Some(RawFieldValue::new(KINGSONG_RAW_BANNER_FIELD_ID, packed)),
+        ..FirmwareInfo::default()
     }
 }
 
@@ -558,6 +600,37 @@ mod tests {
                 tiltback_kph: 45,
             })
         );
+
+        let mut fw_codec = KingSongCodec::default();
+        let mut fw_out = Vec::new();
+        fw_codec.encode_read_command(
+            CommandKind::RequestFirmwareInfo,
+            MonotonicTimestamp::new(10),
+            &mut fw_out,
+        );
+        assert!(matches!(
+            fw_out.first(),
+            Some(SessionOutput::Transport(TransportAction::Write { .. }))
+        ));
+        fw_out.clear();
+        let mut ver_banner = [0_u8; 14];
+        ver_banner[..12].copy_from_slice(b"KS-18XL-0205");
+        let ver_frame = build_kingsong_frame(0xbb, ver_banner, false);
+        fw_codec.ingest_notification(
+            KINGSONG_DATA_CHANNEL,
+            Some(KINGSONG_SERVICE_CHANNEL),
+            &ver_frame,
+            MonotonicTimestamp::new(20),
+            &mut fw_out,
+        );
+        assert!(matches!(
+            fw_out.first(),
+            Some(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+                ReadOnlyResponse::Firmware(fw)
+            ))) if fw.firmware_major.map(|v| v.value) == Some(2)
+                && fw.firmware_minor.map(|v| v.value) == Some(5)
+                && fw.build_id.is_some()
+        ));
     }
 
     #[test]

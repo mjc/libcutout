@@ -240,7 +240,8 @@ pub fn decode_message(frame: &FiidoRxFrame) -> Option<FiidoMessage> {
 /// Read-only `Fiido` Adult and Air ebike protocol codec.
 #[derive(Clone, Debug, Default)]
 pub struct FiidoCodec {
-    decoder: FiidoFrameDecoder,
+    adult_decoder: FiidoFrameDecoder,
+    air_decoder: FiidoFrameDecoder,
 }
 
 impl ReadOnlyProtocolCodec for FiidoCodec {
@@ -269,11 +270,18 @@ impl ReadOnlyProtocolCodec for FiidoCodec {
     }
 
     fn reset(&mut self) {
-        self.decoder.reset();
+        self.adult_decoder.reset();
+        self.air_decoder.reset();
     }
 
     fn notification_buffer_state(&self) -> NotificationBufferState {
-        self.decoder.buffer_state()
+        if self.adult_decoder.buffer_state() == NotificationBufferState::Buffered
+            || self.air_decoder.buffer_state() == NotificationBufferState::Buffered
+        {
+            NotificationBufferState::Buffered
+        } else {
+            NotificationBufferState::Empty
+        }
     }
 
     fn ingest_notification(
@@ -284,15 +292,19 @@ impl ReadOnlyProtocolCodec for FiidoCodec {
         monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
-        // Strictly enforce exact 128-bit Fiido Adult or Air bindings (never Bluetooth-base FFE0/FFE1!).
-        let valid_binding = (channel == FIIDO_ADULT_NOTIFY_CHANNEL
-            && (service.is_none() || service == Some(FIIDO_ADULT_SERVICE_CHANNEL)))
-            || (channel == FIIDO_AIR_NOTIFY_CHANNEL
-                && (service.is_none() || service == Some(FIIDO_AIR_SERVICE_CHANNEL)));
-        if !valid_binding {
+        // Strictly separate Adult vs Air streams and enforce exact 128-bit Fiido bindings.
+        let decoder = if channel == FIIDO_ADULT_NOTIFY_CHANNEL
+            && service.is_none_or(|svc| svc == FIIDO_ADULT_SERVICE_CHANNEL)
+        {
+            &mut self.adult_decoder
+        } else if channel == FIIDO_AIR_NOTIFY_CHANNEL
+            && service.is_none_or(|svc| svc == FIIDO_AIR_SERVICE_CHANNEL)
+        {
+            &mut self.air_decoder
+        } else {
             return;
-        }
-        self.decoder.feed_bytes(bytes, |frame| {
+        };
+        decoder.feed_bytes(bytes, |frame| {
             let Some(message) = decode_message(&frame) else {
                 return;
             };

@@ -1066,6 +1066,7 @@ impl ReadOnlyNotificationDecoder for VescNotificationDecoder {
         self.app_settings_generation = 0;
         self.firmware_version = None;
         self.controller_id = None;
+        self.learned_board_profile = None;
         self.refloat_stream_pending = false;
         self.generic_stream_pending = false;
         self.generic_prefix.clear();
@@ -1503,6 +1504,7 @@ impl VescNotificationDecoder {
         let mut refloat_handled = false;
         let mut refloat_buffered = false;
         let mut generic_bytes = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
+        let mut source_len = bytes.len();
         let feed_generic = if self.generic_stream_pending {
             if generic_bytes.try_extend_from_slice(bytes).is_err() {
                 self.reject_oversized_notification(output);
@@ -1510,9 +1512,16 @@ impl VescNotificationDecoder {
             }
             true
         } else if !self.generic_prefix.is_empty() {
+            let prefix_len = self.generic_prefix.len();
+            let take_len = bytes
+                .len()
+                .min(VESC_MAX_FRAME_LEN.saturating_sub(prefix_len));
+            let Some(head_bytes) = bytes.get(..take_len) else {
+                return;
+            };
             if generic_bytes
                 .try_extend_from_slice(&self.generic_prefix)
-                .and_then(|()| generic_bytes.try_extend_from_slice(bytes))
+                .and_then(|()| generic_bytes.try_extend_from_slice(head_bytes))
                 .is_err()
             {
                 self.reject_oversized_notification(output);
@@ -1525,23 +1534,44 @@ impl VescNotificationDecoder {
             match generic_frame_kind(&generic_bytes) {
                 Some(is_generic) => {
                     self.generic_prefix.clear();
-                    if !is_generic {
+                    if is_generic && take_len < bytes.len() {
                         if let Some(frame_len) = complete_vesc_frame_len(&generic_bytes)
-                            .filter(|frame_len| *frame_len < generic_bytes.len())
+                            && let Some(consumed_from_bytes) =
+                                frame_len.checked_sub(prefix_len).filter(|n| *n > 0)
                         {
+                            generic_bytes.truncate(frame_len);
+                            source_len = consumed_from_bytes;
+                            if consumed_from_bytes < bytes.len()
+                                && !self.enqueue_notification_tail(
+                                    pending,
+                                    bytes,
+                                    borrowed_source,
+                                    consumed_from_bytes,
+                                    output,
+                                )
+                            {
+                                return;
+                            }
+                        } else {
+                            self.reject_oversized_notification(output);
+                            return;
+                        }
+                    } else if !is_generic {
+                        if let Some(frame_len) =
+                            complete_vesc_frame_len(&generic_bytes).filter(|frame_len| {
+                                *frame_len < generic_bytes.len() || take_len < bytes.len()
+                            })
+                        {
+                            let Some(consumed_from_bytes) = frame_len.checked_sub(prefix_len)
+                            else {
+                                self.reject_oversized_notification(output);
+                                return;
+                            };
                             let mut refloat_frame = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
                             let Some(refloat_bytes) = generic_bytes.get(..frame_len) else {
                                 return;
                             };
                             if refloat_frame.try_extend_from_slice(refloat_bytes).is_err() {
-                                self.reject_oversized_notification(output);
-                                return;
-                            }
-                            let mut trailing = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
-                            let Some(trailing_bytes) = generic_bytes.get(frame_len..) else {
-                                return;
-                            };
-                            if trailing.try_extend_from_slice(trailing_bytes).is_err() {
                                 self.reject_oversized_notification(output);
                                 return;
                             }
@@ -1552,13 +1582,21 @@ impl VescNotificationDecoder {
                                 metadata.monotonic_ms,
                                 output,
                             );
-                            if pending
-                                .try_push(PendingVescNotification::from_owned(trailing))
-                                .is_err()
+                            if consumed_from_bytes < bytes.len()
+                                && !self.enqueue_notification_tail(
+                                    pending,
+                                    bytes,
+                                    borrowed_source,
+                                    consumed_from_bytes,
+                                    output,
+                                )
                             {
-                                self.reject_oversized_notification(output);
                                 return;
                             }
+                            return;
+                        }
+                        if take_len < bytes.len() {
+                            self.reject_oversized_notification(output);
                             return;
                         }
                         refloat_handled = self.handle_refloat_notification(
@@ -1631,7 +1669,7 @@ impl VescNotificationDecoder {
                 &generic_bytes,
                 metadata.monotonic_ms,
                 output,
-                NotificationByteLen::from_bytes(bytes.len()),
+                NotificationByteLen::from_bytes(source_len),
                 !refloat_handled,
                 !refloat_handled,
             );
@@ -1893,14 +1931,15 @@ fn generic_frame_kind(bytes: &[u8]) -> Option<bool> {
 
 const fn vesc_reply_event_count(reply: &VescReadOnlyReply) -> SemanticEventCount {
     match reply {
-        VescReadOnlyReply::FirmwareInfo { .. }
-        | VescReadOnlyReply::Stats(_)
-        | VescReadOnlyReply::MotorConfig(_)
+        VescReadOnlyReply::FirmwareInfo { .. } | VescReadOnlyReply::Stats(_) => {
+            SemanticEventCount::from_events(1)
+        }
+        VescReadOnlyReply::MotorConfig(_)
         | VescReadOnlyReply::MotorSetupConfig(_)
         | VescReadOnlyReply::CustomConfig { .. }
         | VescReadOnlyReply::CustomConfigDispatched
         | VescReadOnlyReply::AppConfig(_)
-        | VescReadOnlyReply::ConfigurationStored => SemanticEventCount::from_events(1),
+        | VescReadOnlyReply::ConfigurationStored => SemanticEventCount::from_events(0),
         VescReadOnlyReply::Values(_) => SemanticEventCount::from_events(2),
     }
 }

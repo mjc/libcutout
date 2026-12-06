@@ -341,6 +341,12 @@ where
     (session, output)
 }
 
+fn has_semantic_event(output: &[SessionOutput]) -> bool {
+    output
+        .iter()
+        .any(|item| matches!(item, SessionOutput::Event(_)))
+}
+
 fn assert_generic_session_zero_alloc<C>(
     label: &str,
     codec: C,
@@ -373,10 +379,9 @@ fn assert_generic_session_zero_alloc<C>(
                 },
                 &mut output,
             );
-            assert_ne!(
-                output,
-                [] as [SessionOutput; 0],
-                "{label}: split frame emitted no events"
+            assert!(
+                has_semantic_event(&output),
+                "{label}: split frame emitted no semantic event"
             );
             output.clear();
         }
@@ -390,10 +395,9 @@ fn assert_generic_session_zero_alloc<C>(
                 },
                 &mut output,
             );
-            assert_ne!(
-                output,
-                [] as [SessionOutput; 0],
-                "{label}: full frame emitted no events"
+            assert!(
+                has_semantic_event(&output),
+                "{label}: full frame emitted no semantic event"
             );
             output.clear();
         }
@@ -807,7 +811,10 @@ fn expanded_ebike_and_cycling_codecs_do_not_allocate() {
                 },
                 &mut mahle_out,
             );
-            assert_ne!(mahle_out, [] as [SessionOutput; 0]);
+            assert!(
+                has_semantic_event(&mahle_out),
+                "Mahle v200 emitted no semantic event"
+            );
             mahle_out.clear();
         }
     });
@@ -881,11 +888,11 @@ fn expanded_emoto_and_controller_codecs_do_not_allocate() {
         false,
     );
 
-    // Zero Gen3 live packet.
-    let mut zero_payload = [0_u8; 16];
-    zero_payload[0..2].copy_from_slice(&855_i16.to_le_bytes());
-    zero_payload[2] = 72;
-    zero_payload[4..6].copy_from_slice(&10_640_u16.to_le_bytes());
+    // Zero Gen3 live packet (ZeroBLE LiveDataPacket.kt layout: 39+ bytes).
+    let mut zero_payload = [0_u8; 40];
+    zero_payload[0..4].copy_from_slice(&1_000_u32.to_le_bytes());
+    zero_payload[10..12].copy_from_slice(&8_550_i16.to_le_bytes());
+    zero_payload[38] = 72;
     let zero =
         ZeroGen3Packet::encode(ZERO_PACKET_LIVE_DATA, 0, &zero_payload).expect("encode zero");
     assert_generic_session_zero_alloc(
@@ -919,7 +926,7 @@ fn expanded_standalone_bms_serial_codecs_do_not_allocate() {
         jbd::{JBD_CMD_BASIC_INFO, JBD_NOTIFY_CHANNEL, JBD_SERVICE_CHANNEL, JbdBmsCodec},
         jikong::{
             JIKONG_DATA_CHANNEL, JIKONG_FRAME_CELL_STATUS, JIKONG_RX_FRAME_LEN,
-            JIKONG_SERVICE_CHANNEL, JikongBmsCodec,
+            JIKONG_SERVICE_CHANNEL, JikongBmsCodec, Jk02Layout,
         },
     };
 
@@ -984,7 +991,7 @@ fn expanded_standalone_bms_serial_codecs_do_not_allocate() {
     jk[299] = jk[..299].iter().fold(0_u8, |a, &b| a.wrapping_add(b));
     assert_generic_session_zero_alloc(
         "Jikong JK02 300-byte frame",
-        JikongBmsCodec::default(),
+        JikongBmsCodec::with_layout(Jk02Layout::Cells32S),
         JIKONG_DATA_CHANNEL,
         Some(JIKONG_SERVICE_CHANNEL),
         &jk,
@@ -1053,18 +1060,31 @@ fn expanded_standalone_bms_extended_codecs_do_not_allocate() {
         true,
     );
 
-    // ENNOID VESC-BMS COMM_BMS_GET_VALUES frame.
+    // ENNOID VESC-BMS COMM_BMS_GET_VALUES frame (scaled integers per vesc_bms_fw).
     let mut ennoid_payload = vec![VESC_COMM_BMS_GET_VALUES];
-    for f in [75.6_f32, 0.0_f32, -12.5_f32, -12.5_f32, 1.2_f32, 90.0_f32] {
-        ennoid_payload.extend_from_slice(&f.to_be_bytes());
+    for scaled in [
+        75_600_000_i32,
+        0_i32,
+        -12_500_000_i32,
+        -12_500_000_i32,
+        1_200_i32,
+        90_000_i32,
+    ] {
+        ennoid_payload.extend_from_slice(&scaled.to_be_bytes());
     }
     ennoid_payload.push(4);
     for mv in [4180_i16, 4181, 4182, 4183] {
         ennoid_payload.extend_from_slice(&mv.to_be_bytes());
     }
+    ennoid_payload.extend(core::iter::repeat_n(0_u8, 4));
     ennoid_payload.push(1);
     ennoid_payload.extend_from_slice(&2650_i16.to_be_bytes());
-    ennoid_payload.extend_from_slice(&0.88_f32.to_be_bytes());
+    ennoid_payload.extend_from_slice(&2800_i16.to_be_bytes());
+    ennoid_payload.extend_from_slice(&2700_i16.to_be_bytes());
+    ennoid_payload.extend_from_slice(&4500_i16.to_be_bytes());
+    ennoid_payload.extend_from_slice(&2650_i16.to_be_bytes());
+    ennoid_payload.extend_from_slice(&880_i16.to_be_bytes());
+    ennoid_payload.extend_from_slice(&990_i16.to_be_bytes());
     let ennoid = encode_vesc_frame(&ennoid_payload).expect("encode ennoid");
     assert_generic_session_zero_alloc(
         "ENNOID VESC-BMS values",

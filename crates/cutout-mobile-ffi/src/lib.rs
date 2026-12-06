@@ -4412,12 +4412,28 @@ pub fn mobile_discovery_candidate_from_detection_resolution(
         };
     }
 
-    if resolution.protocol_family == Some(MobileProtocolFamilyDto::Catalog)
-        && let Some(descriptor) = resolution
+    if resolution.protocol_family == Some(MobileProtocolFamilyDto::Catalog) {
+        let Some(descriptor) = resolution
             .catalog_protocol_id
             .as_deref()
             .and_then(cutout_protocols::find_protocol_descriptor)
-    {
+        else {
+            return DiscoveryCandidate {
+                platform_identifier,
+                display_name,
+                product_category: "Catalog device".to_owned(),
+                evidence: "Unresolved catalog protocol".to_owned(),
+                detail: "Detected catalog protocol is missing a registered descriptor.".to_owned(),
+                is_picker_candidate: false,
+                support: DiscoveryCandidateSupport::Unsupported,
+                recommended_action: DiscoveryCandidateSupport::Unsupported.recommended_action(),
+                section: DiscoveryCandidateSupport::Unsupported.picker_section(),
+                connection_route: None,
+                electric_unicycle_model: None,
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                disabled_reason: Some("Catalog protocol identity is unresolved".to_owned()),
+            };
+        };
         let (product_category, connection_route) =
             match (descriptor.endpoint_role, descriptor.inherent_vehicle_kind) {
                 (cutout_protocols::ProtocolEndpointRole::StandaloneBms, _) => ("Smart BMS", None),
@@ -20688,9 +20704,7 @@ mod tests {
         .into();
         assert_eq!(
             resolved.protocol_family,
-            Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::new(
-                "kingsong"
-            )))
+            Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::KINGSONG))
         );
     }
 

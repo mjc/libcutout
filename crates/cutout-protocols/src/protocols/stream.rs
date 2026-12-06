@@ -138,8 +138,18 @@ impl<const CAP: usize> BoundedStreamBuffer<CAP> {
         }
         loop {
             let Some(start) = buf.as_slice().windows(magic_len).position(|w| w == magic) else {
-                // Retain at most `magic_len - 1` trailing bytes that could prefix the magic header.
-                let keep = buf.len().min(magic_len.saturating_sub(1));
+                // Retain only the longest suffix that can start `magic`.
+                let max_keep = buf.len().min(magic_len.saturating_sub(1));
+                let mut keep = 0_usize;
+                for candidate_len in (1..=max_keep).rev() {
+                    let start_idx = buf.len().saturating_sub(candidate_len);
+                    if let Some(tail) = buf.get(start_idx..)
+                        && magic.starts_with(tail)
+                    {
+                        keep = candidate_len;
+                        break;
+                    }
+                }
                 let drop_count = buf.len().saturating_sub(keep);
                 if drop_count > 0 {
                     buf.drain(..drop_count);

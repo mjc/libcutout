@@ -1008,6 +1008,8 @@ impl VescReadOnlyCodec {
     }
 }
 
+const MAX_TRACKED_OVERSIZED_EXTENDED_LEN: usize = VESC_MAX_FRAME_LEN * 8;
+
 /// Bounded streaming VESC decoder with libcutout-owned output types.
 #[derive(Clone, Debug)]
 pub struct VescReadOnlyStreamDecoder {
@@ -1015,6 +1017,7 @@ pub struct VescReadOnlyStreamDecoder {
     read_position: usize,
     write_position: usize,
     last_hardware_identity: Option<VescHardwareIdentity>,
+    discard_oversized_remaining: usize,
 }
 
 impl Default for VescReadOnlyStreamDecoder {
@@ -1032,6 +1035,7 @@ impl VescReadOnlyStreamDecoder {
             read_position: 0,
             write_position: 0,
             last_hardware_identity: None,
+            discard_oversized_remaining: 0,
         }
     }
 
@@ -1052,29 +1056,85 @@ impl VescReadOnlyStreamDecoder {
         &mut self,
         bytes: &[u8],
     ) -> Result<VescReadOnlyStreamResult, VescCodecError> {
-        self.compact();
-        if bytes.len() > self.buffer.len().saturating_sub(self.write_position) {
-            return Err(VescCodecError::DecodeFailed);
-        }
-        let write_end = self
-            .write_position
-            .checked_add(bytes.len())
-            .ok_or(VescCodecError::DecodeFailed)?;
-        self.buffer
-            .get_mut(self.write_position..write_end)
-            .ok_or(VescCodecError::DecodeFailed)?
-            .copy_from_slice(bytes);
-        self.write_position = write_end;
-
         let mut replies = ArrayVec::new();
         let mut saw_invalid_frame = false;
+        let mut offset = 0_usize;
+
+        if self.discard_oversized_remaining > 0 {
+            let skipped = bytes.len().min(self.discard_oversized_remaining);
+            self.discard_oversized_remaining -= skipped;
+            offset += skipped;
+            saw_invalid_frame = true;
+        }
+
+        let mut skip_before = 0_usize;
+        self.drain_buffered_frames(
+            &mut replies,
+            &mut saw_invalid_frame,
+            bytes.get(offset..).unwrap_or(&[]),
+            &mut skip_before,
+        )?;
+        offset += skip_before;
+
+        while offset < bytes.len() {
+            if replies.is_full() {
+                return Err(VescCodecError::DecodeFailed);
+            }
+            self.compact();
+            let free = self.buffer.len().saturating_sub(self.write_position);
+            if free == 0 {
+                return Err(VescCodecError::DecodeFailed);
+            }
+            let take = bytes.len().saturating_sub(offset).min(free);
+            let end = offset + take;
+            let write_end = self
+                .write_position
+                .checked_add(take)
+                .ok_or(VescCodecError::DecodeFailed)?;
+            let slice = bytes.get(offset..end).ok_or(VescCodecError::DecodeFailed)?;
+            self.buffer
+                .get_mut(self.write_position..write_end)
+                .ok_or(VescCodecError::DecodeFailed)?
+                .copy_from_slice(slice);
+            self.write_position = write_end;
+            offset = end;
+
+            let mut skip_after = 0_usize;
+            self.drain_buffered_frames(
+                &mut replies,
+                &mut saw_invalid_frame,
+                bytes.get(offset..).unwrap_or(&[]),
+                &mut skip_after,
+            )?;
+            offset += skip_after;
+        }
+        if replies.is_empty() && saw_invalid_frame {
+            return Err(VescCodecError::DecodeFailed);
+        }
+        Ok(if replies.is_empty() {
+            VescReadOnlyStreamResult::Buffered
+        } else {
+            VescReadOnlyStreamResult::Replies {
+                replies,
+                malformed_frames: saw_invalid_frame,
+            }
+        })
+    }
+
+    fn drain_buffered_frames(
+        &mut self,
+        replies: &mut ArrayVec<VescReadOnlyReply, VESC_MAX_STREAM_REPLIES>,
+        saw_invalid_frame: &mut bool,
+        unpulled_bytes: &[u8],
+        consumed_unpulled: &mut usize,
+    ) -> Result<(), VescCodecError> {
         while self.read_position < self.write_position {
             let frame = self
                 .buffer
                 .get(self.read_position..self.write_position)
                 .ok_or(VescCodecError::DecodeFailed)?;
-            match frame_len(frame) {
-                Ok(Some(len)) => {
+            match frame_parts(frame) {
+                Ok(Some((_payload_start, _payload_len, len))) => {
                     let frame = frame.get(..len).ok_or(VescCodecError::DecodeFailed)?;
                     if replies.is_full() {
                         break;
@@ -1090,34 +1150,37 @@ impl VescReadOnlyStreamDecoder {
                             self.read_position += len;
                         }
                         Err(_error) => {
-                            saw_invalid_frame = true;
-                            // `frame_len` already validated the complete frame,
-                            // including its terminator and CRC. The payload is
-                            // semantically invalid, so consume this frame before
-                            // looking for the next frame boundary.
+                            *saw_invalid_frame = true;
+                            // `frame_parts` already validated the complete frame, including
+                            // its terminator and CRC, so consume this invalid payload before
+                            // scanning for the next frame boundary.
                             self.read_position += len;
                         }
                     }
                 }
                 Ok(None) => break,
+                Err(VescCodecError::UnsupportedExtendedFrame) => {
+                    *saw_invalid_frame = true;
+                    let (discarded_len, extra_discard) = extended_frame_discard_plan(frame);
+                    self.read_position += discarded_len;
+                    if extra_discard > 0 {
+                        self.discard_oversized_remaining = extra_discard;
+                        let skip_tail = unpulled_bytes
+                            .len()
+                            .saturating_sub(*consumed_unpulled)
+                            .min(self.discard_oversized_remaining);
+                        self.discard_oversized_remaining -= skip_tail;
+                        *consumed_unpulled += skip_tail;
+                    }
+                }
                 Err(_error) => {
-                    saw_invalid_frame = true;
+                    *saw_invalid_frame = true;
                     let discarded_len = recoverable_frame_len(frame).unwrap_or(1);
                     self.read_position += discarded_len;
                 }
             }
         }
-        if replies.is_empty() && saw_invalid_frame {
-            return Err(VescCodecError::DecodeFailed);
-        }
-        Ok(if replies.is_empty() {
-            VescReadOnlyStreamResult::Buffered
-        } else {
-            VescReadOnlyStreamResult::Replies {
-                replies,
-                malformed_frames: saw_invalid_frame,
-            }
-        })
+        Ok(())
     }
 
     fn compact(&mut self) {
@@ -1551,8 +1614,41 @@ fn voltage_from_deci_volts(value: i16) -> Voltage {
     Voltage::from_millivolts(i32::from(value) * 100)
 }
 
-fn frame_len(bytes: &[u8]) -> Result<Option<usize>, VescCodecError> {
-    frame_parts(bytes).map(|parts| parts.map(|(_payload_start, _payload_len, len)| len))
+fn extended_frame_discard_plan(bytes: &[u8]) -> (usize, usize) {
+    if bytes.first().copied() != Some(VESC_FRAME_START_EXTENDED_24) {
+        return (1, 0);
+    }
+    let Some(len_slice) = bytes.get(1..4) else {
+        return (bytes.len(), 0);
+    };
+    let Ok(len_bytes): Result<[u8; 3], _> = len_slice.try_into() else {
+        return (bytes.len(), 0);
+    };
+    let payload_len = usize::try_from(u32::from_be_bytes([
+        0,
+        len_bytes[0],
+        len_bytes[1],
+        len_bytes[2],
+    ]))
+    .ok();
+    let Some(total_len) = payload_len.and_then(|len| 4_usize.checked_add(len)?.checked_add(3))
+    else {
+        return (bytes.len(), 0);
+    };
+    if total_len > VESC_MAX_FRAME_LEN {
+        let extra = if total_len <= MAX_TRACKED_OVERSIZED_EXTENDED_LEN {
+            total_len.saturating_sub(bytes.len())
+        } else {
+            // Bound recovery for absurd/corrupt 24-bit length headers.
+            0
+        };
+        return (bytes.len(), extra);
+    }
+    if bytes.len() >= total_len && bytes.get(total_len - 1) == Some(&VESC_FRAME_END) {
+        (total_len, 0)
+    } else {
+        (1, 0)
+    }
 }
 
 fn recoverable_frame_len(bytes: &[u8]) -> Option<usize> {
@@ -1563,22 +1659,7 @@ fn recoverable_frame_len(bytes: &[u8]) -> Option<usize> {
             (3, usize::from(u16::from_be_bytes(length)))
         }
         VESC_FRAME_START_EXTENDED_24 => {
-            let len_bytes: [u8; 3] = bytes.get(1..4)?.try_into().ok()?;
-            let payload_len = usize::try_from(u32::from_be_bytes([
-                0,
-                len_bytes[0],
-                len_bytes[1],
-                len_bytes[2],
-            ]))
-            .ok()?;
-            let total_len = 4_usize.checked_add(payload_len)?.checked_add(3)?;
-            if total_len > VESC_MAX_FRAME_LEN {
-                // Consume the buffered oversized 04 frame bytes cleanly without allocating
-                // from the 24-bit length or re-scanning inner bytes as fake short frames.
-                return Some(bytes.len());
-            }
-            return (bytes.len() >= total_len && bytes.get(total_len - 1) == Some(&VESC_FRAME_END))
-                .then_some(total_len);
+            return Some(extended_frame_discard_plan(bytes).0);
         }
         _ => return None,
     };
@@ -3042,6 +3123,69 @@ mod tests {
         let err_huge = decoder.feed_result(&huge_04);
         assert!(err_huge.is_err());
         assert_eq!(decoder.last_hardware_identity(), None);
+
+        // Split oversized 04 frame (within tracked bound) keeps rejecting across feeds
+        // and recovers cleanly after the declared frame length.
+        let split_payload_len = VESC_MAX_FRAME_LEN + 64;
+        let split_len_be = u32::try_from(split_payload_len).unwrap().to_be_bytes();
+        let mut split_04 = vec![
+            VESC_FRAME_START_EXTENDED_24,
+            split_len_be[1],
+            split_len_be[2],
+            split_len_be[3],
+        ];
+        split_04.extend_from_slice(&embedded_short);
+        split_04.resize(4 + split_payload_len, 0x55);
+        split_04.extend_from_slice(&[0x00, 0x00, VESC_FRAME_END]);
+        let mut split_decoder = VescReadOnlyStreamDecoder::new();
+        assert!(split_decoder.feed_result(&split_04[..4]).is_err());
+        assert!(
+            split_decoder
+                .feed_result(&split_04[4..4 + embedded_short.len()])
+                .is_err()
+        );
+        assert_eq!(split_decoder.last_hardware_identity(), None);
+        let mut trailing_plus_reply = split_04[4 + embedded_short.len()..].to_vec();
+        trailing_plus_reply.extend_from_slice(&embedded_short);
+        match split_decoder.feed_result(&trailing_plus_reply).unwrap() {
+            VescReadOnlyStreamResult::Replies {
+                replies,
+                malformed_frames,
+            } => {
+                assert!(malformed_frames);
+                assert_eq!(replies.len(), 1);
+            }
+            VescReadOnlyStreamResult::Buffered => panic!("expected following reply"),
+        }
+
+        // Bounded 1024-byte 04 frame split at 1010 bytes followed by 14 completion bytes + reply.
+        let bounded_payload_len = VESC_MAX_FRAME_LEN - 7;
+        let bounded_len_be = u32::try_from(bounded_payload_len).unwrap().to_be_bytes();
+        let mut bounded_1024 = vec![
+            VESC_FRAME_START_EXTENDED_24,
+            bounded_len_be[1],
+            bounded_len_be[2],
+            bounded_len_be[3],
+        ];
+        bounded_1024.resize(VESC_MAX_FRAME_LEN - 1, 0x11);
+        bounded_1024.push(VESC_FRAME_END);
+        let mut full_decoder = VescReadOnlyStreamDecoder::new();
+        assert_eq!(
+            full_decoder.feed_result(&bounded_1024[..VESC_MAX_FRAME_LEN - 14]),
+            Ok(VescReadOnlyStreamResult::Buffered)
+        );
+        let mut completion_plus_reply = bounded_1024[VESC_MAX_FRAME_LEN - 14..].to_vec();
+        completion_plus_reply.extend_from_slice(&embedded_short);
+        match full_decoder.feed_result(&completion_plus_reply).unwrap() {
+            VescReadOnlyStreamResult::Replies {
+                replies,
+                malformed_frames,
+            } => {
+                assert!(malformed_frames);
+                assert_eq!(replies.len(), 1);
+            }
+            VescReadOnlyStreamResult::Buffered => panic!("expected reply after bounded 04"),
+        }
     }
 
     #[test]

@@ -507,6 +507,9 @@ fn phone_drive_ffi_returns_an_admitted_write_while_evidence_storage_is_locked() 
     );
     gate.execute_batch("COMMIT").unwrap();
     pressing.join().unwrap();
+    handle
+        .phone_drive_evidence
+        .kick_pending(database.inner.clone());
     handle.phone_drive_evidence.wait_until_idle();
     let stored = database.inner.phone_drive_evidence("board-a").unwrap();
     database.shutdown().unwrap();

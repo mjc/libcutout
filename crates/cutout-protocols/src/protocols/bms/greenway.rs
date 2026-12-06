@@ -203,17 +203,15 @@ pub fn decode_greenway_frame(frame: &GreenwayFrame) -> Option<StandaloneBmsSnaps
                 snap.cell_voltage_offset = 16;
             }
             for idx in 0..(p.len() / 2).min(16) {
-                if let Some(mv) = wire::le_u16(p, idx.saturating_mul(2))
-                    && mv > 0
-                {
-                    let _ = snap
-                        .cell_voltages
-                        .try_push(Voltage::from_millivolts(i32::from(mv)));
+                if let Some(mv) = wire::le_u16(p, idx.saturating_mul(2)) {
+                    snap.push_cell_slot(mv);
                 }
             }
+            snap.trim_trailing_empty_cell_slots();
         }
         _ => return None,
     }
+    snap.raw_page_selector = frame.register;
     snap.has_any_measurement().then_some(snap)
 }
 
@@ -237,10 +235,7 @@ impl ReadOnlyProtocolCodec for GreenwayBmsCodec {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::from_supported_commands([
-            CommandKind::RequestBatteryInfo,
-            CommandKind::RequestIdentity,
-        ])
+        Capabilities::from_supported_commands([CommandKind::RequestBatteryInfo])
     }
 
     fn subscribe_channels(&self) -> &'static [GattChannel] {
@@ -282,7 +277,6 @@ impl ReadOnlyProtocolCodec for GreenwayBmsCodec {
         output: &mut Vec<SessionOutput>,
     ) {
         let requests: &[(u8, u8)] = match kind {
-            CommandKind::RequestIdentity => &[(GREENWAY_REG_MANUFACTURER, 16), (0x21, 32)],
             CommandKind::RequestBatteryInfo => &[
                 (GREENWAY_REG_VOLTAGE, 4),
                 (GREENWAY_REG_CURRENT, 4),
@@ -370,5 +364,36 @@ mod tests {
         let snap = decode_greenway_frame(&frame).expect("cells page 2 snapshot");
         assert_eq!(snap.cell_voltage_offset, 16);
         assert_eq!(snap.cell_voltages.len(), 2);
+    }
+
+    #[test]
+    fn greenway_partial_register_replies_preserve_current_when_soc_arrives() {
+        let current_frame =
+            build_greenway_response(GREENWAY_REG_CURRENT, &(-12_500_i32).to_le_bytes());
+        let soc_frame = build_greenway_response(GREENWAY_REG_SOC, &[88, 0, 0, 0]);
+        let mut host = cutout_core::HostSession::new(crate::protocols::GenericReadOnlySession::<
+            GreenwayBmsCodec,
+        >::default());
+        host.ingest(cutout_core::SessionInput::Notification {
+            channel: GREENWAY_DATA_CHANNEL,
+            service: Some(GREENWAY_SERVICE_CHANNEL),
+            bytes: &current_frame,
+            monotonic_ms: MonotonicTimestamp::new(10),
+        });
+        host.ingest(cutout_core::SessionInput::Notification {
+            channel: GREENWAY_DATA_CHANNEL,
+            service: Some(GREENWAY_SERVICE_CHANNEL),
+            bytes: &soc_frame,
+            monotonic_ms: MonotonicTimestamp::new(20),
+        });
+        let current_summary = host.session_state().telemetry().bms.current_summary();
+        assert!(current_summary.current.is_some());
+        let snapshot = host.current_snapshot();
+        assert_eq!(
+            snapshot
+                .battery_level_reported
+                .map(|b| b.value.as_percent()),
+            Some(88)
+        );
     }
 }

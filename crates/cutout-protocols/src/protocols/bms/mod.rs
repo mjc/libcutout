@@ -65,22 +65,37 @@ pub struct StandaloneBmsSnapshot {
     pub balancer_active: Option<bool>,
     /// Raw protocol fault / protection bitmask.
     pub fault_flags: Option<u64>,
-    /// Individual series cell voltages in millivolts (up to 48S).
-    pub cell_voltages: ArrayVec<Voltage, MAX_STANDALONE_BMS_CELLS>,
+    /// Individual series cell slots in millivolts (`None` = unpopulated slot up to 48S).
+    pub cell_voltages: ArrayVec<Option<Voltage>, MAX_STANDALONE_BMS_CELLS>,
     /// Starting 0-based series cell index for multi-page protocols such as Greenway page 2.
     pub cell_voltage_offset: u16,
+    /// Protocol-native raw summary page selector so partial register replies do not overwrite each other.
+    pub raw_page_selector: u8,
     /// Temperature sensor readings in millicelsius (up to 12 sensors).
     pub temperatures: ArrayVec<Temperature, MAX_STANDALONE_BMS_TEMPERATURES>,
 }
 
 impl StandaloneBmsSnapshot {
+    /// Appends one cell slot (`0` mV records an unpopulated `None` slot to preserve indices).
+    pub fn push_cell_slot(&mut self, millivolts: u16) {
+        let entry = (millivolts > 0).then(|| Voltage::from_millivolts(i32::from(millivolts)));
+        let _ = self.cell_voltages.try_push(entry);
+    }
+
+    /// Removes trailing empty (`None`) slots while preserving interior gaps.
+    pub fn trim_trailing_empty_cell_slots(&mut self) {
+        while self.cell_voltages.last() == Some(&None) {
+            let _ = self.cell_voltages.pop();
+        }
+    }
+
     /// Returns whether this snapshot carries at least one usable measurement.
     #[must_use]
     pub fn has_any_measurement(&self) -> bool {
         self.pack_voltage.is_some()
             || self.pack_current.is_some()
             || self.soc.is_some()
-            || !self.cell_voltages.is_empty()
+            || self.cell_voltages.iter().any(Option::is_some)
             || !self.temperatures.is_empty()
     }
 
@@ -131,7 +146,7 @@ impl StandaloneBmsSnapshot {
                 raw_info.temperature = None;
             }
             let meta_page = BatteryPageMetadata::raw(
-                ProtocolSelector::new(0),
+                ProtocolSelector::new(self.raw_page_selector),
                 VerificationStatus::SourceVerified,
             );
             let readback = BatteryReadback::available(BatteryPagePayload::raw(meta_page, raw_info));
@@ -140,23 +155,40 @@ impl StandaloneBmsSnapshot {
             )));
         }
 
-        // Emit cell voltages in 15-cell pages so BmsObservationSummary stabilizes all cells up to 48S.
+        self.emit_cell_voltage_pages(battery_info, output);
+        self.emit_temperature_pages(battery_info, output);
+    }
+
+    fn emit_cell_voltage_pages(&self, battery_info: BatteryInfo, output: &mut Vec<SessionOutput>) {
+        // Emit populated cell runs in up to 15-cell pages so interior gaps preserve physical indices.
         let base_page = usize::from(self.cell_voltage_offset) / BATTERY_CELL_VOLTAGE_VALUES_MAX;
-        for (page_idx, chunk) in self
-            .cell_voltages
-            .chunks(BATTERY_CELL_VOLTAGE_VALUES_MAX)
-            .enumerate()
-        {
-            let mut page_cells = BatteryCellVoltages::new();
-            for &cell in chunk {
-                let _ = page_cells.try_push(cell);
+        let mut emitted_pages = 0_usize;
+        let mut idx = 0_usize;
+        while idx < self.cell_voltages.len() {
+            if self.cell_voltages.get(idx).copied().flatten().is_none() {
+                idx += 1;
+                continue;
             }
-            let selector_num = u8::try_from(base_page.saturating_add(page_idx).saturating_add(1))
-                .unwrap_or(u8::MAX);
-            let first_cell = self.cell_voltage_offset.saturating_add(
-                u16::try_from(page_idx.saturating_mul(BATTERY_CELL_VOLTAGE_VALUES_MAX))
-                    .unwrap_or(u16::MAX),
-            );
+            let run_start = idx;
+            let mut page_cells = BatteryCellVoltages::new();
+            while idx < self.cell_voltages.len()
+                && page_cells.len() < BATTERY_CELL_VOLTAGE_VALUES_MAX
+            {
+                let Some(voltage) = self.cell_voltages.get(idx).copied().flatten() else {
+                    break;
+                };
+                if page_cells.try_push(voltage).is_err() {
+                    break;
+                }
+                idx += 1;
+            }
+            let selector_num =
+                u8::try_from(base_page.saturating_add(emitted_pages).saturating_add(1))
+                    .unwrap_or(u8::MAX);
+            emitted_pages = emitted_pages.saturating_add(1);
+            let first_cell = self
+                .cell_voltage_offset
+                .saturating_add(u16::try_from(run_start).unwrap_or(u16::MAX));
             let page_meta = BatteryPageMetadata::cell_voltage(
                 ProtocolSelector::new(selector_num),
                 VerificationStatus::SourceVerified,
@@ -172,7 +204,9 @@ impl StandaloneBmsSnapshot {
                 ReadOnlyResponse::Battery(readback),
             )));
         }
+    }
 
+    fn emit_temperature_pages(&self, battery_info: BatteryInfo, output: &mut Vec<SessionOutput>) {
         // Emit temperature pages (up to 6 sensors per page) so BmsTemperatureSummary retains all sensors.
         for (page_idx, chunk) in self
             .temperatures
@@ -252,7 +286,7 @@ mod tests {
             for i in 0..20_i32 {
                 let _ = snapshot
                     .cell_voltages
-                    .try_push(Voltage::from_millivolts(3_690 + i * 2));
+                    .try_push(Some(Voltage::from_millivolts(3_690 + i * 2)));
             }
             let _ = snapshot
                 .temperatures

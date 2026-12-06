@@ -341,7 +341,14 @@ fn vesc_host_estimate_invalidation_respects_coalesced_reply_order() {
                 _ => count,
             },
         );
-        assert_eq!(events, SemanticEventCount::from_events(4));
+        assert_eq!(events, SemanticEventCount::from_events(3));
+        assert_eq!(
+            outputs
+                .iter()
+                .filter(|output| matches!(output, SessionOutput::Event(_)))
+                .count(),
+            3
+        );
     }
 }
 
@@ -4290,24 +4297,45 @@ fn expired_stationary_arm_cancels_pending_sequence_without_writing() {
 
 #[test]
 fn renewing_an_arm_does_not_extend_a_pending_sequence_deadline() {
-    let mut session = StationarySettingsWriteSession::<NosfetAeroModel>::default();
-    let mut outputs = Vec::new();
     let policy = StationarySettingsPolicy {
-        model: NosfetAeroModel::MODEL,
-        arm_duration: Duration::from_milliseconds(100),
+        model: BegodeFalconModel::MODEL,
+        arm_duration: Duration::from_milliseconds(105),
     };
+    let delayed_command = DeviceCommand::SetSetting {
+        id: cutout_core::SettingId::MaximumSpeed,
+        value: cutout_core::DeviceSettingValue::Number(300),
+    };
+
+    // Control: without expiration/cancellation interference, the 100ms-delayed follow-up write runs at 112ms (< 115ms expiry).
+    let mut control = StationarySettingsWriteSession::<BegodeFalconModel>::default();
+    let mut control_outputs = Vec::new();
+    control.arm(
+        policy
+            .arm(RideOperatingState::Parked, ms(10))
+            .expect("stationary"),
+    );
+    control.handle(SessionInput::Command(delayed_command), &mut control_outputs);
+    control_outputs.clear();
+    control.handle(
+        SessionInput::Tick {
+            monotonic_ms: ms(112),
+        },
+        &mut control_outputs,
+    );
+    assert!(control_outputs.iter().any(|output| matches!(
+        output,
+        SessionOutput::Transport(TransportAction::Write { .. })
+    )));
+
+    // Under test: renewing the arm at t = 50ms must not extend the t = 10ms arm's 115ms sequence deadline.
+    let mut session = StationarySettingsWriteSession::<BegodeFalconModel>::default();
+    let mut outputs = Vec::new();
     session.arm(
         policy
             .arm(RideOperatingState::Parked, ms(10))
             .expect("stationary"),
     );
-    session.handle(
-        SessionInput::Command(DeviceCommand::SetSetting {
-            id: cutout_core::SettingId::HighBeam,
-            value: cutout_core::DeviceSettingValue::Boolean(true),
-        }),
-        &mut outputs,
-    );
+    session.handle(SessionInput::Command(delayed_command), &mut outputs);
     session.arm(
         policy
             .arm(RideOperatingState::Parked, ms(50))
@@ -4316,7 +4344,7 @@ fn renewing_an_arm_does_not_extend_a_pending_sequence_deadline() {
     outputs.clear();
     session.handle(
         SessionInput::Tick {
-            monotonic_ms: ms(111),
+            monotonic_ms: ms(116),
         },
         &mut outputs,
     );

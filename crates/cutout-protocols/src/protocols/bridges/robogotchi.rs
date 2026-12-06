@@ -9,14 +9,14 @@
 
 use arrayvec::ArrayVec;
 use cutout_core::{
-    Capabilities, DeviceEvent, GattChannel, MonotonicTimestamp, SessionOutput, TelemetryDelta,
-    VehicleKind, Voltage,
+    Capabilities, DeviceEvent, FirmwareInfo, GattChannel, Measured, MonotonicTimestamp,
+    ReadOnlyResponse, SessionOutput, VehicleKind, Voltage,
 };
 
 use crate::NotificationBufferState;
 
 use crate::gatt::NORDIC_UART_SERVICE_CHANNEL;
-use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
+use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, wire};
 
 /// Nordic UART / `FreeSK8` service UUID hosting both pass-through VESC and `Robogotchi` logger chars.
 pub const ROBOGOTCHI_SERVICE_CHANNEL: GattChannel = NORDIC_UART_SERVICE_CHANNEL;
@@ -195,6 +195,7 @@ pub struct RobogotchiCodec {
     decoder: RobogotchiFrameDecoder,
     last_firmware: Option<(u8, u8, u8)>,
     logging_active: Option<bool>,
+    last_supply_voltage: Option<Voltage>,
 }
 
 impl RobogotchiCodec {
@@ -208,6 +209,12 @@ impl RobogotchiCodec {
     #[must_use]
     pub const fn logging_active(&self) -> Option<bool> {
         self.logging_active
+    }
+
+    /// Returns the bridge's own reported supply rail voltage, kept separate from traction pack voltage.
+    #[must_use]
+    pub const fn last_supply_voltage(&self) -> Option<Voltage> {
+        self.last_supply_voltage
     }
 }
 
@@ -240,6 +247,7 @@ impl ReadOnlyProtocolCodec for RobogotchiCodec {
         self.decoder.reset();
         self.last_firmware = None;
         self.logging_active = None;
+        self.last_supply_voltage = None;
     }
 
     fn notification_buffer_state(&self) -> NotificationBufferState {
@@ -249,17 +257,20 @@ impl ReadOnlyProtocolCodec for RobogotchiCodec {
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
-        _service: Option<GattChannel>,
+        service: Option<GattChannel>,
         bytes: &[u8],
-        monotonic_ms: MonotonicTimestamp,
+        _monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
         // Strictly ignore NUS VESC pass-through (0003) so bridge and VESC streams never collide.
-        if channel != ROBOGOTCHI_LOGGER_NOTIFY_CHANNEL {
+        if channel != ROBOGOTCHI_LOGGER_NOTIFY_CHANNEL
+            || service.is_some_and(|svc| svc != ROBOGOTCHI_SERVICE_CHANNEL)
+        {
             return;
         }
         let last_firmware = &mut self.last_firmware;
         let logging_active_slot = &mut self.logging_active;
+        let last_supply_voltage = &mut self.last_supply_voltage;
         self.decoder.feed_bytes(bytes, |frame| {
             if let RobogotchiMessage::Status {
                 fw_major,
@@ -271,11 +282,15 @@ impl ReadOnlyProtocolCodec for RobogotchiCodec {
             {
                 *last_firmware = Some((fw_major, fw_minor, fw_patch));
                 *logging_active_slot = Some(logging_active);
-                if let Some(voltage) = supply_voltage {
-                    let mut delta = TelemetryDelta::empty(monotonic_ms);
-                    delta.voltage = Some(source_verified(voltage));
-                    output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
-                }
+                *last_supply_voltage = supply_voltage;
+                output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                    ReadOnlyResponse::Firmware(FirmwareInfo {
+                        firmware_major: Some(Measured::reported(u16::from(fw_major))),
+                        firmware_minor: Some(Measured::reported(u16::from(fw_minor))),
+                        firmware_patch: Some(Measured::reported(u16::from(fw_patch))),
+                        ..FirmwareInfo::default()
+                    }),
+                )));
             }
         });
     }
@@ -296,7 +311,7 @@ mod tests {
         let valid = RobogotchiFrame {
             version: 1,
             msg_type: 0x01,
-            payload, // fw 0.11.2, logging=true, 50.00 V
+            payload, // fw 0.11.2, logging=true, 50.00 V bridge supply
         }
         .encode()
         .expect("encode status");
@@ -310,6 +325,58 @@ mod tests {
             &corrupt,
         );
         assert_eq!(events.len(), 1);
+        assert!(matches!(
+            events.first(),
+            Some(DeviceEvent::ReadOnlyResponse(ReadOnlyResponse::Firmware(fw)))
+                if fw.firmware_major.map(|v| v.value) == Some(0)
+                    && fw.firmware_minor.map(|v| v.value) == Some(11)
+                    && fw.firmware_patch.map(|v| v.value) == Some(2)
+        ));
+
+        // Status without supply voltage still emits bridge firmware response and stores metadata.
+        let mut no_v_payload = ArrayVec::new();
+        no_v_payload
+            .try_extend_from_slice(&[0, 11, 2, 0])
+            .expect("fits short status");
+        let no_v_frame = RobogotchiFrame {
+            version: 1,
+            msg_type: 0x01,
+            payload: no_v_payload,
+        }
+        .encode()
+        .expect("encode short status");
+        let mut codec_no_v = RobogotchiCodec::default();
+        let mut out_no_v = Vec::new();
+        codec_no_v.ingest_notification(
+            ROBOGOTCHI_LOGGER_NOTIFY_CHANNEL,
+            Some(ROBOGOTCHI_SERVICE_CHANNEL),
+            &no_v_frame,
+            MonotonicTimestamp::new(10),
+            &mut out_no_v,
+        );
+        assert_eq!(out_no_v.len(), 1);
+        assert_eq!(codec_no_v.last_supply_voltage(), None);
+        assert_eq!(codec_no_v.logging_active(), Some(false));
+
+        // Supply voltage stays in bridge metadata rather than overwriting traction pack telemetry.
+        let mut codec_with_v = RobogotchiCodec::default();
+        let mut out_with_v = Vec::new();
+        codec_with_v.ingest_notification(
+            ROBOGOTCHI_LOGGER_NOTIFY_CHANNEL,
+            Some(ROBOGOTCHI_SERVICE_CHANNEL),
+            &valid,
+            MonotonicTimestamp::new(10),
+            &mut out_with_v,
+        );
+        assert_eq!(
+            codec_with_v.last_supply_voltage(),
+            Some(Voltage::from_millivolts(50_000))
+        );
+        assert!(
+            out_with_v
+                .iter()
+                .all(|item| !matches!(item, SessionOutput::Event(DeviceEvent::Telemetry(_))))
+        );
 
         // VESC frame arriving on NUS 0003 must not contaminate Robogotchi's logger decoder.
         let mut codec = RobogotchiCodec::default();

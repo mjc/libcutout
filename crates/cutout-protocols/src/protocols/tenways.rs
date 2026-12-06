@@ -261,12 +261,14 @@ impl ReadOnlyProtocolCodec for TenwaysCodec {
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
-        _service: Option<GattChannel>,
+        service: Option<GattChannel>,
         bytes: &[u8],
         monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
-        if channel != TENWAYS_NOTIFY_CHANNEL {
+        if channel != TENWAYS_NOTIFY_CHANNEL
+            || service.is_some_and(|svc| svc != TENWAYS_SERVICE_CHANNEL)
+        {
             return;
         }
         let last_assist_level = &mut self.last_assist_level;

@@ -329,16 +329,21 @@ pub fn decode_message(frame: &M365Frame) -> Option<M365Message> {
             })
         }
         (M365Module::Bms, 0x40) if p.len() >= 2 && p.len().is_multiple_of(2) => {
-            let mut cells = ArrayVec::new();
+            let mut raw_mvs: ArrayVec<u16, 15> = ArrayVec::new();
             for &[lo, hi] in p.as_chunks::<2>().0 {
-                let mv = u16::from_le_bytes([lo, hi]);
-                if mv > 0
-                    && cells
-                        .try_push(Voltage::from_millivolts(i32::from(mv)))
-                        .is_err()
-                {
+                if raw_mvs.try_push(u16::from_le_bytes([lo, hi])).is_err() {
                     break;
                 }
+            }
+            while raw_mvs.last() == Some(&0) {
+                raw_mvs.pop();
+            }
+            if raw_mvs.is_empty() || raw_mvs.contains(&0) {
+                return None;
+            }
+            let mut cells = ArrayVec::new();
+            for mv in raw_mvs {
+                let _ = cells.try_push(Voltage::from_millivolts(i32::from(mv)));
             }
             (!cells.is_empty()).then_some(M365Message::BmsCells { cells })
         }

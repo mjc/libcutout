@@ -1261,7 +1261,13 @@ fn collect_managed_file(
     file_digests: &mut HashMap<String, String>,
     notify: &ReviewNotify<'_>,
 ) -> Result<(), CaptureSubmissionError> {
+    let before_len = inventory.candidates.len();
     let Some((fingerprint, digest)) = inspect_managed_file(&path, &mut inventory.candidates) else {
+        if let Some(added) = inventory.candidates.get(before_len..) {
+            for candidate in added {
+                publish(candidate, notify);
+            }
+        }
         return Ok(());
     };
     let locator = ManagedFileLocator {

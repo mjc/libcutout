@@ -264,14 +264,19 @@ impl ReadOnlyProtocolCodec for OnewheelFmCodec {
         }
 
         // Guard against locked boards emitting all-zero voltage / battery / temp reads.
-        if (channel == ONEWHEEL_FM_BATTERY_VOLTAGE_CHANNEL
-            || channel == ONEWHEEL_FM_BATTERY_REMAINING_CHANNEL
-            || channel == ONEWHEEL_FM_TEMPERATURES_CHANNEL)
-            && raw_be == 0
-            && self.access_state != OnewheelAccessState::Unlocked
-        {
-            self.access_state = OnewheelAccessState::AuthRequired;
-            return;
+        // Zero battery percentage or temperature can legitimately appear provisionally on
+        // pre-handshake firmware (e.g. HW 4208 / FW 4134), so suppress without permanently locking
+        // unless pack voltage itself is still locked at 0.0 V.
+        if raw_be == 0 && self.access_state != OnewheelAccessState::Unlocked {
+            if channel == ONEWHEEL_FM_BATTERY_VOLTAGE_CHANNEL {
+                self.access_state = OnewheelAccessState::AuthRequired;
+                return;
+            }
+            if channel == ONEWHEEL_FM_BATTERY_REMAINING_CHANNEL
+                || channel == ONEWHEEL_FM_TEMPERATURES_CHANNEL
+            {
+                return;
+            }
         }
 
         if let Some(delta) =
@@ -501,5 +506,51 @@ mod tests {
             &mut out,
         );
         assert_eq!(out.len(), 0);
+    }
+
+    #[test]
+    fn provisional_zero_soc_or_temp_on_unlocked_firmware_does_not_lock_out_voltage() {
+        let mut codec = OnewheelFmCodec::default();
+        let mut out = Vec::new();
+        codec.ingest_notification(
+            ONEWHEEL_FM_HARDWARE_REV_CHANNEL,
+            Some(ONEWHEEL_FM_SERVICE_CHANNEL),
+            &4208_u16.to_be_bytes(),
+            MonotonicTimestamp::new(10),
+            &mut out,
+        );
+        codec.ingest_notification(
+            ONEWHEEL_FM_FIRMWARE_REV_CHANNEL,
+            Some(ONEWHEEL_FM_SERVICE_CHANNEL),
+            &4134_u16.to_be_bytes(),
+            MonotonicTimestamp::new(11),
+            &mut out,
+        );
+        codec.ingest_notification(
+            ONEWHEEL_FM_BATTERY_REMAINING_CHANNEL,
+            Some(ONEWHEEL_FM_SERVICE_CHANNEL),
+            &[0x00, 0x00],
+            MonotonicTimestamp::new(12),
+            &mut out,
+        );
+        codec.ingest_notification(
+            ONEWHEEL_FM_TEMPERATURES_CHANNEL,
+            Some(ONEWHEEL_FM_SERVICE_CHANNEL),
+            &[0x00, 0x00],
+            MonotonicTimestamp::new(13),
+            &mut out,
+        );
+        assert_eq!(out.len(), 0);
+        assert_eq!(codec.access_state(), OnewheelAccessState::Unknown);
+
+        codec.ingest_notification(
+            ONEWHEEL_FM_BATTERY_VOLTAGE_CHANNEL,
+            Some(ONEWHEEL_FM_SERVICE_CHANNEL),
+            &600_u16.to_be_bytes(),
+            MonotonicTimestamp::new(14),
+            &mut out,
+        );
+        assert_eq!(codec.access_state(), OnewheelAccessState::Unlocked);
+        assert_eq!(out.len(), 1);
     }
 }

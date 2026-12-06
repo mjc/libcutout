@@ -12,8 +12,8 @@
 
 use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
-    BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel,
-    MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
+    BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel, MonotonicTimestamp,
+    SessionOutput, Speed, TelemetryDelta, VehicleKind,
 };
 
 use crate::NotificationBufferState;
@@ -21,8 +21,7 @@ use crate::NotificationBufferState;
 use crate::gatt::bluetooth_base_uuid;
 use crate::protocols::stream::{BoundedStreamBuffer, FrameScan};
 use crate::protocols::{
-    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string,
-    current_from_positive_discharge_ma, source_verified, wire,
+    ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string, source_verified, wire,
 };
 use crate::wire_crc::crc32_ieee;
 
@@ -241,29 +240,19 @@ pub enum ZeroGen3Message {
     Status {
         /// Battery SOC percentage (`0..=100`%).
         battery_level: Option<BatteryLevel>,
-        /// Total odometer distance.
-        odometer: Distance,
-        /// Trimmed model label from status body.
+        /// Trimmed model label from status body (`bytes[35..51]`).
         model: Option<ArrayString<32>>,
-        /// Trimmed VIN string from status body.
+        /// Trimmed VIN string from status body (`bytes[0..18]`).
         vin: Option<ArrayString<32>>,
     },
-    /// Live data packet (`type == 22`).
+    /// Live data packet (`type == 22`, requires `>= 39`-byte body).
     LiveData {
-        /// Vehicle speed.
+        /// Total odometer distance (`bytes[0..4]`, 100 m units).
+        odometer: Distance,
+        /// Vehicle speed (`bytes[10..12]`, 0.01 km/h units).
         speed: Speed,
-        /// Battery SOC percentage (`0..=100`%).
+        /// Battery SOC percentage (`bytes[38]`, `0..=100`%).
         battery_level: Option<BatteryLevel>,
-        /// Pack voltage.
-        voltage: Voltage,
-        /// Pack current (positive wire value = discharge).
-        current: BatteryCurrent,
-        /// Motor temperature.
-        motor_temperature: Temperature,
-        /// Controller temperature.
-        controller_temperature: Temperature,
-        /// Battery temperature.
-        battery_temperature: Temperature,
     },
 }
 
@@ -273,47 +262,32 @@ pub fn decode_message(pkt: &ZeroGen3Packet) -> Option<ZeroGen3Message> {
     let p = pkt.payload.as_slice();
     match pkt.packet_type {
         ZERO_PACKET_STATUS => {
-            // Full described status body requires at least 70 bytes (N >= 18 => 72 padded bytes).
+            // ZeroBLE StatusPacket.kt: VIN 0..18, manufacturer 18..35, model 35..51, SOC 55, chargeTime 68..70.
             if p.len() < 70 {
                 return None;
             }
-            let battery_level = BatteryLevel::try_from_percent(*p.first()?);
-            let odometer =
-                Distance::from_millimetres(u64::from(wire::le_u32(p, 4)?).saturating_mul(1_000));
-            let model = wire::ascii_trimmed(p.get(36..52)?).map(bounded_array_string);
-            let vin = wire::ascii_trimmed(p.get(52..70)?).map(bounded_array_string);
+            let vin = wire::ascii_trimmed(p.get(0..18)?).map(bounded_array_string);
+            let model = wire::ascii_trimmed(p.get(35..51)?).map(bounded_array_string);
+            let battery_level = BatteryLevel::try_from_percent(*p.get(55)?);
             Some(ZeroGen3Message::Status {
                 battery_level,
-                odometer,
                 model,
                 vin,
             })
         }
         ZERO_PACKET_LIVE_DATA => {
-            if p.len() < 16 {
+            // ZeroBLE LiveDataPacket.kt: odo 0..4 (* 100m), speed 10..12 (* 0.01 km/h), batteryLevel 38.
+            if p.len() < 39 {
                 return None;
             }
-            let speed = Speed::from_deci_kmh(i32::from(wire::le_i16(p, 0)?));
-            let battery_level = BatteryLevel::try_from_percent(*p.get(2)?);
-            let voltage =
-                Voltage::from_millivolts(i32::from(wire::le_u16(p, 4)?).saturating_mul(10));
-            let current = current_from_positive_discharge_ma(
-                i32::from(wire::le_i16(p, 6)?).saturating_mul(100),
-            );
-            let motor_temperature =
-                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 8)?).saturating_mul(100));
-            let controller_temperature =
-                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 10)?).saturating_mul(100));
-            let battery_temperature =
-                Temperature::from_millicelsius(i32::from(wire::le_i16(p, 12)?).saturating_mul(100));
+            let odometer =
+                Distance::from_millimetres(u64::from(wire::le_u32(p, 0)?).saturating_mul(100_000));
+            let speed = Speed::from_milli_kmh(i32::from(wire::le_i16(p, 10)?).saturating_mul(10));
+            let battery_level = BatteryLevel::try_from_percent(*p.get(38)?);
             Some(ZeroGen3Message::LiveData {
+                odometer,
                 speed,
                 battery_level,
-                voltage,
-                current,
-                motor_temperature,
-                controller_temperature,
-                battery_temperature,
             })
         }
         _ => None,
@@ -423,7 +397,6 @@ impl ReadOnlyProtocolCodec for ZeroGen3Codec {
             match message {
                 ZeroGen3Message::Status {
                     battery_level,
-                    odometer,
                     model,
                     vin,
                 } => {
@@ -434,24 +407,15 @@ impl ReadOnlyProtocolCodec for ZeroGen3Codec {
                         *last_vin = Some(v);
                     }
                     delta.battery_level_reported = battery_level.map(source_verified);
-                    delta.distance = Some(source_verified(odometer));
                 }
                 ZeroGen3Message::LiveData {
+                    odometer,
                     speed,
                     battery_level,
-                    voltage,
-                    current,
-                    motor_temperature,
-                    controller_temperature,
-                    battery_temperature,
                 } => {
+                    delta.distance = Some(source_verified(odometer));
                     delta.speed = Some(source_verified(speed));
                     delta.battery_level_reported = battery_level.map(source_verified);
-                    delta.voltage = Some(source_verified(voltage));
-                    delta.battery_current = Some(source_verified(current));
-                    delta.motor_temperature = Some(source_verified(motor_temperature));
-                    delta.controller_temperature = Some(source_verified(controller_temperature));
-                    delta.battery_temperature = Some(source_verified(battery_temperature));
                 }
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
@@ -466,14 +430,10 @@ mod tests {
 
     #[test]
     fn zero_gen3_live_passes_streaming_matrix_and_enforces_footer_and_n_bounds() {
-        let mut payload = vec![0_u8; 16];
-        payload[0..2].copy_from_slice(&855_i16.to_le_bytes()); // 85.5 km/h
-        payload[2] = 72; // 72% SOC
-        payload[4..6].copy_from_slice(&10_640_u16.to_le_bytes()); // 106.40 V
-        payload[6..8].copy_from_slice(&450_i16.to_le_bytes()); // 45.0 A
-        payload[8..10].copy_from_slice(&520_i16.to_le_bytes()); // 52.0 C motor
-        payload[10..12].copy_from_slice(&410_i16.to_le_bytes()); // 41.0 C ctrl
-        payload[12..14].copy_from_slice(&310_i16.to_le_bytes()); // 31.0 C batt
+        let mut payload = vec![0_u8; 40];
+        payload[0..4].copy_from_slice(&1_000_u32.to_le_bytes()); // 100.0 km odometer (* 100 m)
+        payload[10..12].copy_from_slice(&8_550_i16.to_le_bytes()); // 85.50 km/h (0.01 km/h units)
+        payload[38] = 72; // 72% SOC
 
         let valid = ZeroGen3Packet::encode(ZERO_PACKET_LIVE_DATA, 0, &payload).expect("encode");
         let mut bad_footer = valid.clone();
@@ -495,9 +455,14 @@ mod tests {
         let Some(DeviceEvent::Telemetry(delta)) = events.first() else {
             panic!("expected live telemetry");
         };
+        assert_eq!(delta.speed.map(|s| s.value.as_milli_kmh()), Some(85_500));
         assert_eq!(
-            delta.voltage.map(|v| v.value.as_millivolts()),
-            Some(106_400)
+            delta.distance.map(|d| d.value.as_millimetres()),
+            Some(100_000_000)
+        );
+        assert_eq!(
+            delta.battery_level_reported.map(|b| b.value.as_percent()),
+            Some(72)
         );
 
         // Overflowing N (0x4000_0001) must fail safely without panic or allocation.
@@ -513,12 +478,12 @@ mod tests {
         let pkt_short = ZeroGen3Packet::decode(&short_status).unwrap();
         assert_eq!(decode_message(&pkt_short), None);
 
-        // 72-byte body (N = 18) with model and VIN decodes cleanly.
+        // 72-byte body (N = 18) with ZeroBLE offsets: VIN 0..18, model 35..51, SOC 55.
         let mut full_body = vec![0_u8; 72];
-        full_body[0] = 89;
-        full_body[4..8].copy_from_slice(&12_345_000_u32.to_le_bytes());
-        full_body[36..41].copy_from_slice(b"SR/F\0");
-        full_body[52..69].copy_from_slice(b"538SM2A76PCB00001");
+        full_body[0..17].copy_from_slice(b"538SM2A76PCB00001");
+        full_body[18..22].copy_from_slice(b"Zero");
+        full_body[35..39].copy_from_slice(b"SR/F");
+        full_body[55] = 89;
         let full_pkt = ZeroGen3Packet::encode(ZERO_PACKET_STATUS, 0, &full_body).unwrap();
 
         let mut codec = ZeroGen3Codec::default();
@@ -548,5 +513,11 @@ mod tests {
         assert_eq!(codec.credit_flow().profile_chunk_size, Some(244));
         assert_eq!(codec.last_model(), Some("SR/F"));
         assert_eq!(codec.last_vin(), Some("538SM2A76PCB00001"));
+        assert!(matches!(
+            out.first(),
+            Some(SessionOutput::Event(DeviceEvent::Telemetry(delta)))
+                if delta.battery_level_reported.map(|b| b.value.as_percent()) == Some(89)
+                    && delta.distance.is_none()
+        ));
     }
 }

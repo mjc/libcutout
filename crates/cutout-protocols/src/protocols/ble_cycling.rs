@@ -92,7 +92,7 @@ pub struct CyclingPowerMeasurement {
     pub instantaneous_power_w: i16,
 }
 
-/// Decodes a Bluetooth SIG Cycling Power Measurement (`2A63`) validating minimum length.
+/// Decodes a Bluetooth SIG Cycling Power Measurement (`2A63`) validating flag-declared length.
 #[must_use]
 pub fn decode_cycling_power(bytes: &[u8]) -> Option<CyclingPowerMeasurement> {
     if bytes.len() < 4 {
@@ -100,6 +100,40 @@ pub fn decode_cycling_power(bytes: &[u8]) -> Option<CyclingPowerMeasurement> {
     }
     let flags = wire::le_u16(bytes, 0)?;
     let instantaneous_power_w = wire::le_i16(bytes, 2)?;
+    let mut required_len = 4_usize;
+    if (flags & 0x0001) != 0 {
+        required_len += 1; // Bit 0: Pedal Power Balance (u8)
+    }
+    if (flags & 0x0004) != 0 {
+        required_len += 2; // Bit 2: Accumulated Torque (u16)
+    }
+    if (flags & 0x0010) != 0 {
+        required_len += 6; // Bit 4: Wheel Revolution Data (u32 revs + u16 event_time)
+    }
+    if (flags & 0x0020) != 0 {
+        required_len += 4; // Bit 5: Crank Revolution Data (u16 revs + u16 event_time)
+    }
+    if (flags & 0x0040) != 0 {
+        required_len += 4; // Bit 6: Extreme Force Magnitudes (i16 max + i16 min)
+    }
+    if (flags & 0x0080) != 0 {
+        required_len += 4; // Bit 7: Extreme Torque Magnitudes (i16 max + i16 min)
+    }
+    if (flags & 0x0100) != 0 {
+        required_len += 3; // Bit 8: Extreme Angles (2 x 12-bit packed)
+    }
+    if (flags & 0x0200) != 0 {
+        required_len += 2; // Bit 9: Top Dead Spot Angle (u16)
+    }
+    if (flags & 0x0400) != 0 {
+        required_len += 2; // Bit 10: Bottom Dead Spot Angle (u16)
+    }
+    if (flags & 0x0800) != 0 {
+        required_len += 2; // Bit 11: Accumulated Energy (u16)
+    }
+    if bytes.len() < required_len {
+        return None;
+    }
     Some(CyclingPowerMeasurement {
         flags,
         instantaneous_power_w,
@@ -156,18 +190,43 @@ pub fn decode_ftms_indoor_bike(bytes: &[u8]) -> Option<FtmsIndoorBikeData> {
         }
         pos += 3;
     }
-    // Bit 5: Resistance Level (i16)
+    // Bit 5: Resistance Level (uint8 per Bluetooth SIG GATT Specification Supplement)
     if (flags & 0x0020) != 0 {
-        let _ = wire::le_i16(bytes, pos)?;
-        pos += 2;
+        if bytes.len() <= pos {
+            return None;
+        }
+        pos += 1;
     }
     // Bit 6: Instantaneous Power (i16, watts)
     let power_w = if (flags & 0x0040) != 0 {
         let v = wire::le_i16(bytes, pos)?;
+        pos += 2;
         Some(v)
     } else {
         None
     };
+    // Bits 7..12 trailing fields (must be present when flagged).
+    if (flags & 0x0080) != 0 {
+        pos += 2; // Bit 7: Average Power (i16)
+    }
+    if (flags & 0x0100) != 0 {
+        pos += 5; // Bit 8: Expended Energy (u16 total + u16/hr + u8/min)
+    }
+    if (flags & 0x0200) != 0 {
+        pos += 1; // Bit 9: Heart Rate (u8)
+    }
+    if (flags & 0x0400) != 0 {
+        pos += 1; // Bit 10: Metabolic Equivalent (u8)
+    }
+    if (flags & 0x0800) != 0 {
+        pos += 2; // Bit 11: Elapsed Time (u16)
+    }
+    if (flags & 0x1000) != 0 {
+        pos += 2; // Bit 12: Remaining Time (u16)
+    }
+    if bytes.len() < pos {
+        return None;
+    }
 
     Some(FtmsIndoorBikeData {
         speed_centi_kph,
@@ -184,6 +243,8 @@ pub struct BleCyclingSensorCodec {
     prev_crank: Option<(u16, u16)>,
     last_cadence_rpm: Option<u16>,
     last_sensor_battery_pct: Option<u8>,
+    validated_cycling_packet_count: u64,
+    has_semantic_event: bool,
 }
 
 impl BleCyclingSensorCodec {
@@ -197,6 +258,8 @@ impl BleCyclingSensorCodec {
             prev_crank: None,
             last_cadence_rpm: None,
             last_sensor_battery_pct: None,
+            validated_cycling_packet_count: 0,
+            has_semantic_event: false,
         }
     }
 
@@ -229,8 +292,6 @@ impl BleCyclingSensorCodec {
                     if let Ok(speed_i32) = i32::try_from(mm_per_s) {
                         computed_speed = Some(Speed::from_millimetres_per_second(speed_i32));
                     }
-                } else if d_revs == 0 {
-                    computed_speed = Some(Speed::from_millimetres_per_second(0));
                 }
             }
             self.prev_wheel = Some((revs, event_time));
@@ -242,8 +303,6 @@ impl BleCyclingSensorCodec {
                 if d_ticks > 0 {
                     let rpm = (u64::from(d_revs).saturating_mul(60 * 1_024)) / u64::from(d_ticks);
                     self.last_cadence_rpm = u16::try_from(rpm).ok();
-                } else if d_revs == 0 {
-                    self.last_cadence_rpm = Some(0);
                 }
             }
             self.prev_crank = Some((revs, event_time));
@@ -282,38 +341,66 @@ impl ReadOnlyProtocolCodec for BleCyclingSensorCodec {
         self.prev_crank = None;
         self.last_cadence_rpm = None;
         self.last_sensor_battery_pct = None;
+        self.validated_cycling_packet_count = 0;
+        self.has_semantic_event = false;
+    }
+
+    fn silent_detection_evidence_count(&self) -> u64 {
+        self.validated_cycling_packet_count
+    }
+
+    fn is_corroborated(&self) -> bool {
+        self.has_semantic_event || self.validated_cycling_packet_count >= 2
     }
 
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
-        _service: Option<GattChannel>,
+        service: Option<GattChannel>,
         bytes: &[u8],
         monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
+        let valid_pair = match channel {
+            BLE_CSC_MEASUREMENT_CHANNEL => service.is_none_or(|s| s == BLE_CSC_SERVICE_CHANNEL),
+            BLE_CPS_MEASUREMENT_CHANNEL => service.is_none_or(|s| s == BLE_CPS_SERVICE_CHANNEL),
+            BLE_FTMS_INDOOR_BIKE_CHANNEL => service.is_none_or(|s| s == BLE_FTMS_SERVICE_CHANNEL),
+            BLE_BATTERY_LEVEL_CHANNEL => service.is_none_or(|s| s == BLE_BATTERY_SERVICE_CHANNEL),
+            _ => false,
+        };
+        if !valid_pair {
+            return;
+        }
         if channel == BLE_CSC_MEASUREMENT_CHANNEL {
             let Some(sample) = decode_csc_measurement(bytes) else {
                 return;
             };
+            self.validated_cycling_packet_count =
+                self.validated_cycling_packet_count.saturating_add(1);
             if let Some(speed) = self.update_csc(sample) {
                 let mut delta = TelemetryDelta::empty(monotonic_ms);
                 delta.speed = Some(source_verified(speed));
                 output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
+                self.has_semantic_event = true;
             }
         } else if channel == BLE_CPS_MEASUREMENT_CHANNEL {
             let Some(power) = decode_cycling_power(bytes) else {
                 return;
             };
+            self.validated_cycling_packet_count =
+                self.validated_cycling_packet_count.saturating_add(1);
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             delta.power = Some(source_verified(Power::from_milliwatts(
                 i64::from(power.instantaneous_power_w).saturating_mul(1_000),
             )));
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
+            self.has_semantic_event = true;
         } else if channel == BLE_FTMS_INDOOR_BIKE_CHANNEL {
             let Some(ftms) = decode_ftms_indoor_bike(bytes) else {
                 return;
             };
+            self.validated_cycling_packet_count =
+                self.validated_cycling_packet_count.saturating_add(1);
             if let Some(half_rpm) = ftms.cadence_half_rpm {
                 self.last_cadence_rpm = Some(half_rpm / 2);
             }
@@ -333,6 +420,7 @@ impl ReadOnlyProtocolCodec for BleCyclingSensorCodec {
             }
             if emit {
                 output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
+                self.has_semantic_event = true;
             }
         } else if channel == BLE_BATTERY_LEVEL_CHANNEL
             && bytes.len() == 1
@@ -443,5 +531,49 @@ mod tests {
         let parsed = decode_ftms_indoor_bike(&ftms_no_speed).expect("ftms without speed");
         assert_eq!(parsed.speed_centi_kph, None);
         assert_eq!(parsed.power_w, Some(180));
+
+        // FTMS with Resistance Level (bit 5, 1 byte uint8) + Instantaneous Power (bit 6).
+        let ftms_res = [0x60_u8, 0x00, 0xC4, 0x09, 0x05, 0xF0, 0x00];
+        let parsed_res = decode_ftms_indoor_bike(&ftms_res).expect("ftms resistance");
+        assert_eq!(parsed_res.speed_centi_kph, Some(2_500));
+        assert_eq!(parsed_res.power_w, Some(240));
+
+        // FTMS truncated trailing field (bit 7 set without 2 Average Power bytes) rejects.
+        assert_eq!(decode_ftms_indoor_bike(&[0xC1_u8, 0x00, 0xF0, 0x00]), None);
+
+        // CPS truncated flag-declared bytes (bit 4 wheel rev present without 6 bytes) rejects.
+        assert_eq!(decode_cycling_power(&[0x10_u8, 0x00, 0xF0, 0x00]), None);
+        assert!(decode_cycling_power(&[0x00_u8, 0x00, 0xF0, 0x00]).is_some());
+
+        // Duplicate CSC sample does not synthesize 0 m/s speed, and wrong service pair is rejected.
+        let mut dup = BleCyclingSensorCodec::with_wheel_circumference_mm(2_100);
+        let mut out_dup = Vec::new();
+        let sample = csc_wheel_crank(10, 1_000, 5, 1_000);
+        dup.ingest_notification(
+            BLE_CSC_MEASUREMENT_CHANNEL,
+            Some(BLE_CSC_SERVICE_CHANNEL),
+            &sample,
+            MonotonicTimestamp::new(10),
+            &mut out_dup,
+        );
+        dup.ingest_notification(
+            BLE_CSC_MEASUREMENT_CHANNEL,
+            Some(BLE_CSC_SERVICE_CHANNEL),
+            &sample,
+            MonotonicTimestamp::new(20),
+            &mut out_dup,
+        );
+        assert_eq!(out_dup, [] as [cutout_core::SessionOutput; 0]);
+
+        let mut mismatch = BleCyclingSensorCodec::default();
+        let mut out_bad_svc = Vec::new();
+        mismatch.ingest_notification(
+            BLE_CPS_MEASUREMENT_CHANNEL,
+            Some(BLE_BATTERY_SERVICE_CHANNEL),
+            &[0x00_u8, 0x00, 0xF0, 0x00],
+            MonotonicTimestamp::new(10),
+            &mut out_bad_svc,
+        );
+        assert_eq!(out_bad_svc, [] as [cutout_core::SessionOutput; 0]);
     }
 }

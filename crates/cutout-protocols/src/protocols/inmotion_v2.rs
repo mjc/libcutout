@@ -89,6 +89,7 @@ enum DecoderState {
 pub struct InMotionV2FrameDecoder {
     state: DecoderState,
     pending_escape: bool,
+    just_unescaped_sync: bool,
     body: ArrayVec<u8, { MAX_PAYLOAD_LEN + 1 }>,
 }
 
@@ -97,6 +98,7 @@ impl InMotionV2FrameDecoder {
     pub fn reset(&mut self) {
         self.state = DecoderState::WaitSync1;
         self.pending_escape = false;
+        self.just_unescaped_sync = false;
         self.body.clear();
     }
 
@@ -128,6 +130,7 @@ impl InMotionV2FrameDecoder {
                 if raw == SYNC_BYTE {
                     self.state = DecoderState::ReadFlag;
                     self.pending_escape = false;
+                    self.just_unescaped_sync = false;
                     self.body.clear();
                 } else {
                     self.state = DecoderState::WaitSync1;
@@ -138,15 +141,22 @@ impl InMotionV2FrameDecoder {
             | DecoderState::ReadBody { .. } => {
                 let byte = if self.pending_escape {
                     self.pending_escape = false;
+                    self.just_unescaped_sync = raw == SYNC_BYTE;
                     raw
                 } else if raw == ESCAPE_BYTE {
                     self.pending_escape = true;
+                    self.just_unescaped_sync = false;
                     return;
                 } else if raw == SYNC_BYTE {
                     self.body.clear();
-                    self.state = DecoderState::WaitSync2;
+                    self.state = if core::mem::take(&mut self.just_unescaped_sync) {
+                        DecoderState::ReadFlag
+                    } else {
+                        DecoderState::WaitSync2
+                    };
                     return;
                 } else {
+                    self.just_unescaped_sync = false;
                     raw
                 };
                 self.consume_unescaped(byte, on_frame);
@@ -583,5 +593,40 @@ mod tests {
             );
         }
         assert_eq!(out.len(), 0);
+    }
+
+    #[test]
+    fn inmotion_v2_resyncs_after_truncated_escape_while_preserving_split_escape() {
+        let valid = realtime_frame_with_escape_bytes();
+        // Truncated frame ending mid-escape `A5` followed immediately by `AA AA` sync of a valid frame.
+        let mut truncated_a5_then_valid = vec![0xaa, 0xaa, 0x14, 0x08, 0xa5];
+        truncated_a5_then_valid.extend_from_slice(&valid);
+        let mut dec = InMotionV2FrameDecoder::default();
+        let mut decoded = Vec::new();
+        dec.feed_bytes(&truncated_a5_then_valid, |frame| decoded.push(frame));
+        assert_eq!(decoded.len(), 1);
+
+        // An escaped A5 AA AA inside valid payload split across chunks must not abort the outer frame.
+        let payload = [0xaa, 0xaa, 0x01, 0x02];
+        let full = frame_from(0x14, &payload);
+        let escape_pos = full
+            .iter()
+            .enumerate()
+            .skip(2)
+            .find_map(|(idx, &b)| (b == ESCAPE_BYTE).then_some(idx))
+            .expect("escape byte present");
+        let events = collect_codec_events(
+            &mut InMotionV2Codec::default(),
+            INMOTION_V2_NOTIFY_CHANNEL,
+            Some(INMOTION_V2_SERVICE_CHANNEL),
+            &[&full[..=escape_pos], &full[escape_pos + 1..]],
+        );
+        let _ = events;
+        let mut dec2 = InMotionV2FrameDecoder::default();
+        let mut decoded2 = Vec::new();
+        dec2.feed_bytes(&full[..=escape_pos], |f| decoded2.push(f));
+        dec2.feed_bytes(&full[escape_pos + 1..], |f| decoded2.push(f));
+        assert_eq!(decoded2.len(), 1);
+        assert_eq!(decoded2[0].payload.as_slice(), &payload);
     }
 }

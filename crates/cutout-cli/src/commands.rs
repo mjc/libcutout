@@ -6787,9 +6787,7 @@ mod tests {
         let (mut capture, path, args) = public_vesc_auto_replay_fixture();
         capture.header.annotations.clear();
         capture.header.resolved_identity = Some(PevcapResolvedIdentity {
-            protocol_family: Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::new(
-                "kingsong",
-            ))),
+            protocol_family: Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::KINGSONG)),
             model: None,
             firmware: None,
         });

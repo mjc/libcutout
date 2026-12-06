@@ -144,8 +144,14 @@ impl TuyaFragmentReassembler {
     /// Rejects and resets on out-of-order packet indices, oversized lengths, truncated varints,
     /// or fragments overflowing the declared `total_len`.
     pub fn push_fragment(&mut self, fragment: &[u8]) -> Option<TuyaReassembledFrame> {
-        let (packet_index, idx_len) = decode_varint(fragment)?;
-        let rest = fragment.get(idx_len..)?;
+        let Some((packet_index, idx_len)) = decode_varint(fragment) else {
+            self.reset();
+            return None;
+        };
+        let Some(rest) = fragment.get(idx_len..) else {
+            self.reset();
+            return None;
+        };
 
         if packet_index == 0 {
             self.reset();
@@ -242,7 +248,8 @@ pub fn strip_explicit_padding(plaintext: &[u8], mode: TuyaPaddingMode) -> Option
         TuyaPaddingMode::ZeroPad => {
             let data_len = usize::from(wire::be_u16(plaintext, 10)?);
             let frame_len = 14_usize.checked_add(data_len)?;
-            if frame_len > plaintext.len() {
+            let padded_len = frame_len.div_ceil(16).checked_mul(16)?;
+            if plaintext.len() != padded_len {
                 return None;
             }
             let trailing = plaintext.get(frame_len..)?;
@@ -254,7 +261,8 @@ pub fn strip_explicit_padding(plaintext: &[u8], mode: TuyaPaddingMode) -> Option
         TuyaPaddingMode::CountPad => {
             let data_len = usize::from(wire::be_u16(plaintext, 10)?);
             let frame_len = 14_usize.checked_add(data_len)?;
-            if frame_len > plaintext.len() {
+            let padded_len = frame_len.div_ceil(16).checked_mul(16)?;
+            if plaintext.len() != padded_len {
                 return None;
             }
             let pad_len = plaintext.len().saturating_sub(frame_len);
@@ -407,8 +415,10 @@ pub fn decode_dp_tlv_v3(bytes: &[u8]) -> Option<Vec<TuyaDatapoint>> {
 /// schema binding, which remain outside this transport codec.
 #[derive(Clone, Debug, Default)]
 pub struct TuyaBleTransportCodec {
-    reassembler: TuyaFragmentReassembler,
+    fd50_reassembler: TuyaFragmentReassembler,
+    a201_reassembler: TuyaFragmentReassembler,
     last_frame: Option<TuyaReassembledFrame>,
+    validated_frame_count: u64,
 }
 
 impl TuyaBleTransportCodec {
@@ -445,27 +455,46 @@ impl ReadOnlyProtocolCodec for TuyaBleTransportCodec {
     }
 
     fn reset(&mut self) {
-        self.reassembler.reset();
+        self.fd50_reassembler.reset();
+        self.a201_reassembler.reset();
         self.last_frame = None;
+        self.validated_frame_count = 0;
     }
 
     fn notification_buffer_state(&self) -> NotificationBufferState {
-        self.reassembler.buffer_state()
+        if self.fd50_reassembler.buffer_state() == NotificationBufferState::Buffered
+            || self.a201_reassembler.buffer_state() == NotificationBufferState::Buffered
+        {
+            NotificationBufferState::Buffered
+        } else {
+            NotificationBufferState::Empty
+        }
+    }
+
+    fn silent_detection_evidence_count(&self) -> u64 {
+        self.validated_frame_count
     }
 
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
-        _service: Option<GattChannel>,
+        service: Option<GattChannel>,
         bytes: &[u8],
         _monotonic_ms: MonotonicTimestamp,
         _output: &mut Vec<SessionOutput>,
     ) {
-        if channel != TUYA_FD50_NOTIFY_CHANNEL && channel != TUYA_A201_NOTIFY_CHANNEL {
-            return;
-        }
-        if let Some(frame) = self.reassembler.push_fragment(bytes) {
+        let reassembler = match (channel, service) {
+            (TUYA_FD50_NOTIFY_CHANNEL, None | Some(TUYA_FD50_SERVICE_CHANNEL)) => {
+                &mut self.fd50_reassembler
+            }
+            (TUYA_A201_NOTIFY_CHANNEL, None | Some(TUYA_A201_SERVICE_CHANNEL)) => {
+                &mut self.a201_reassembler
+            }
+            _ => return,
+        };
+        if let Some(frame) = reassembler.push_fragment(bytes) {
             self.last_frame = Some(frame);
+            self.validated_frame_count = self.validated_frame_count.saturating_add(1);
         }
     }
 }
@@ -596,5 +625,59 @@ mod tests {
         let mut unaligned = valid_env.clone();
         unaligned.push(0x99);
         assert!(TuyaEncryptedEnvelope::parse(&unaligned).is_none());
+    }
+
+    #[test]
+    fn tuya_truncated_varint_resets_excess_padding_fails_and_channels_do_not_interleave() {
+        let body: Vec<u8> = (0_u8..36).collect();
+        let frags = fragment_body(3, 2, &body, 20);
+        let mut reassembler = TuyaFragmentReassembler::default();
+        assert_eq!(reassembler.push_fragment(&frags[0]), None);
+        // Truncated varint (continuation bit set on final byte) must clear stale reassembly state.
+        assert_eq!(reassembler.push_fragment(&[0x80]), None);
+        assert_eq!(reassembler.push_fragment(&frags[1]), None);
+
+        // Excess trailing 0x00 blocks beyond 16-byte padding rounding must be rejected.
+        let inner = TuyaInnerFrame {
+            seq: 1,
+            ack: 0,
+            opcode: TUYA_OPCODE_DP_REPORT_V3,
+            data: vec![0x01],
+        };
+        let mut padded = inner
+            .encode_padded(TuyaPaddingMode::ZeroPad)
+            .expect("encode");
+        padded.extend_from_slice(&[0_u8; 16]);
+        assert_eq!(
+            TuyaInnerFrame::decode(&padded, TuyaPaddingMode::ZeroPad),
+            None
+        );
+
+        // Interleaving partial FD50 and A201 fragments on one codec must not cross-contaminate.
+        let mut codec = TuyaBleTransportCodec::default();
+        let mut out = Vec::new();
+        let a201_frags = fragment_body(3, 1, &padded[..16], 16);
+        codec.ingest_notification(
+            TUYA_FD50_NOTIFY_CHANNEL,
+            Some(TUYA_FD50_SERVICE_CHANNEL),
+            &frags[0],
+            MonotonicTimestamp::new(1),
+            &mut out,
+        );
+        codec.ingest_notification(
+            TUYA_A201_NOTIFY_CHANNEL,
+            Some(TUYA_A201_SERVICE_CHANNEL),
+            &a201_frags[0],
+            MonotonicTimestamp::new(2),
+            &mut out,
+        );
+        assert_eq!(
+            codec.fd50_reassembler.buffer_state(),
+            NotificationBufferState::Buffered
+        );
+        assert_eq!(
+            codec.a201_reassembler.buffer_state(),
+            NotificationBufferState::Buffered
+        );
     }
 }

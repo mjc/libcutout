@@ -8,11 +8,11 @@
 
 use arrayvec::ArrayVec;
 use cutout_core::{
-    Angle, BatteryCellVoltages, BatteryCurrent, BatteryInfo, BatteryLevel, BatteryPageMetadata,
-    BatteryPagePayload, BatteryReadback, BmsCellIndex, BmsObservationIndex, BmsPackIndex,
-    Capabilities, DeviceEvent, Distance, GattChannel, MonotonicTimestamp, ProtocolSelector,
-    ReadOnlyResponse, SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind,
-    VerificationStatus, Voltage,
+    Angle, BATTERY_CELL_VOLTAGE_VALUES_MAX, BatteryCellVoltages, BatteryCurrent, BatteryInfo,
+    BatteryLevel, BatteryPageMetadata, BatteryPagePayload, BatteryReadback, BmsCellIndex,
+    BmsObservationIndex, BmsPackIndex, Capabilities, DeviceEvent, Distance, GattChannel,
+    MonotonicTimestamp, ProtocolSelector, ReadOnlyResponse, SessionOutput, Speed, TelemetryDelta,
+    Temperature, VehicleKind, VerificationStatus, Voltage,
 };
 
 use crate::protocols::{
@@ -186,6 +186,18 @@ impl NinebotZBmsPack {
             Self::Bms2 => 2,
         }
     }
+
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "BATTERY_CELL_VOLTAGE_VALUES_MAX is 15, fitting trivially in u16"
+    )]
+    const fn global_observation_offset(self) -> u16 {
+        match self {
+            Self::Bms1 => 0,
+            Self::Bms2 => BATTERY_CELL_VOLTAGE_VALUES_MAX as u16,
+        }
+    }
 }
 
 /// Decoded `Ninebot` One Z semantic message using typed `cutout_core` domain units.
@@ -287,16 +299,22 @@ pub fn decode_message(frame: &NinebotZFrame) -> Option<NinebotZMessage> {
                     })
                 }
                 0x40 if p.len() >= 2 && p.len().is_multiple_of(2) => {
-                    let mut cells = BatteryCellVoltages::new();
+                    let mut raw_mvs: ArrayVec<u16, BATTERY_CELL_VOLTAGE_VALUES_MAX> =
+                        ArrayVec::new();
                     for &[lo, hi] in p.as_chunks::<2>().0 {
-                        let mv = u16::from_le_bytes([lo, hi]);
-                        if mv > 0
-                            && cells
-                                .try_push(Voltage::from_millivolts(i32::from(mv)))
-                                .is_err()
-                        {
+                        if raw_mvs.try_push(u16::from_le_bytes([lo, hi])).is_err() {
                             break;
                         }
+                    }
+                    while raw_mvs.last() == Some(&0) {
+                        raw_mvs.pop();
+                    }
+                    if raw_mvs.is_empty() || raw_mvs.contains(&0) {
+                        return None;
+                    }
+                    let mut cells = BatteryCellVoltages::new();
+                    for mv in raw_mvs {
+                        let _ = cells.try_push(Voltage::from_millivolts(i32::from(mv)));
                     }
                     (!cells.is_empty()).then_some(NinebotZMessage::BmsCells { pack, cells })
                 }
@@ -349,12 +367,14 @@ impl ReadOnlyProtocolCodec for NinebotZCodec {
     fn ingest_notification(
         &mut self,
         channel: GattChannel,
-        _service: Option<GattChannel>,
+        service: Option<GattChannel>,
         bytes: &[u8],
         monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
-        if channel != NINEBOT_Z_NOTIFY_CHANNEL {
+        if channel != NINEBOT_Z_NOTIFY_CHANNEL
+            || service.is_some_and(|svc| svc != NINEBOT_Z_SERVICE_CHANNEL)
+        {
             return;
         }
         self.decoder.feed_bytes(bytes, |frame| {
@@ -432,7 +452,9 @@ fn emit_ninebot_z_message(
             );
             let readback =
                 BatteryReadback::available(BatteryPagePayload::cell_voltage(meta, info, cells))
-                    .with_first_observation_index(BmsObservationIndex::new(0))
+                    .with_first_observation_index(BmsObservationIndex::new(
+                        pack.global_observation_offset(),
+                    ))
                     .with_observation_pack(pack.pack_index(), BmsCellIndex::new(0));
             output.push(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
                 ReadOnlyResponse::Battery(readback),
@@ -542,6 +564,43 @@ mod tests {
         assert_eq!(
             packs,
             vec![Some(BmsPackIndex::new(0)), Some(BmsPackIndex::new(1))]
+        );
+
+        let mut host = cutout_core::HostSession::new(crate::protocols::GenericReadOnlySession::<
+            NinebotZCodec,
+        >::default());
+        host.ingest(cutout_core::SessionInput::Notification {
+            channel: NINEBOT_Z_NOTIFY_CHANNEL,
+            service: Some(NINEBOT_Z_SERVICE_CHANNEL),
+            bytes: &f1,
+            monotonic_ms: MonotonicTimestamp::new(10),
+        });
+        host.ingest(cutout_core::SessionInput::Notification {
+            channel: NINEBOT_Z_NOTIFY_CHANNEL,
+            service: Some(NINEBOT_Z_SERVICE_CHANNEL),
+            bytes: &f2,
+            monotonic_ms: MonotonicTimestamp::new(20),
+        });
+        let summary = host.session_state().telemetry().bms.observation_summary();
+        assert_eq!(summary.observations.len(), 28);
+        assert!(summary.observations.iter().all(|obs| {
+            let expected = if obs.pack_index == Some(BmsPackIndex::new(0)) {
+                4_050
+            } else {
+                4_010
+            };
+            obs.voltage.as_millivolts() == expected
+        }));
+
+        // Interior zero cell reading must be rejected rather than shifting later cell indices.
+        let mut gapped = Vec::new();
+        for mv in [4050_u16, 0_u16, 4010_u16] {
+            gapped.extend_from_slice(&mv.to_le_bytes());
+        }
+        let gapped_frame = frame_with(ADDR_BMS1, 0x3e, 0x04, 0x40, &gapped);
+        assert_eq!(
+            decode_message(&NinebotZFrame::decode(&gapped_frame).unwrap()),
+            None
         );
     }
 }

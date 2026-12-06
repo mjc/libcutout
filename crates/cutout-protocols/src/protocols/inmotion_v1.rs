@@ -143,6 +143,7 @@ enum V1State {
 pub struct InMotionV1FrameDecoder {
     state: V1State,
     pending_escape: bool,
+    prev_unescaped_sync: bool,
     body: ArrayVec<u8, MAX_BODY_LEN>,
 }
 
@@ -151,6 +152,7 @@ impl InMotionV1FrameDecoder {
     pub fn reset(&mut self) {
         self.state = V1State::WaitHeader1;
         self.pending_escape = false;
+        self.prev_unescaped_sync = false;
         self.body.clear();
     }
 
@@ -182,6 +184,7 @@ impl InMotionV1FrameDecoder {
                 if raw == SYNC_BYTE {
                     self.state = V1State::InBody;
                     self.pending_escape = false;
+                    self.prev_unescaped_sync = false;
                     self.body.clear();
                 } else {
                     self.state = V1State::WaitHeader1;
@@ -190,14 +193,28 @@ impl InMotionV1FrameDecoder {
             V1State::InBody => {
                 if self.pending_escape {
                     self.pending_escape = false;
+                    self.prev_unescaped_sync = false;
                     self.push_body_byte(raw);
                     return;
                 }
                 if raw == ESCAPE_BYTE {
                     self.pending_escape = true;
+                    self.prev_unescaped_sync = false;
                 } else if raw == TRAILER_BYTE {
                     self.state = V1State::SawTrailer1;
+                    self.prev_unescaped_sync = false;
+                } else if raw == SYNC_BYTE {
+                    if self.prev_unescaped_sync {
+                        // Missing trailer followed by a fresh unescaped AA AA sync header.
+                        self.body.clear();
+                        self.pending_escape = false;
+                        self.prev_unescaped_sync = false;
+                    } else {
+                        self.prev_unescaped_sync = true;
+                        let _ = self.push_body_byte(raw);
+                    }
                 } else {
+                    self.prev_unescaped_sync = false;
                     self.push_body_byte(raw);
                 }
             }
@@ -211,9 +228,11 @@ impl InMotionV1FrameDecoder {
                     if self.push_body_byte(TRAILER_BYTE) {
                         self.state = V1State::InBody;
                         self.pending_escape = true;
+                        self.prev_unescaped_sync = false;
                     }
                 } else if self.push_body_byte(TRAILER_BYTE) && self.push_body_byte(raw) {
                     self.state = V1State::InBody;
+                    self.prev_unescaped_sync = raw == SYNC_BYTE;
                 }
             }
         }
@@ -463,5 +482,36 @@ mod tests {
         let mut decoded = Vec::new();
         dec.feed_bytes(&stream, |frame| decoded.push(frame));
         assert_eq!(decoded.len(), 1);
+    }
+
+    #[test]
+    fn inmotion_v1_resyncs_on_unescaped_header_but_ignores_escaped_a5_aa_pair() {
+        let valid = fast_info_frame_with_escapes();
+        // Unescaped AA AA after a truncated header/body restarts framing and decodes the second frame.
+        let mut truncated_then_valid = vec![0xaa, 0xaa, 0x13, 0x01];
+        truncated_then_valid.extend_from_slice(&valid);
+        let mut dec = InMotionV1FrameDecoder::default();
+        let mut decoded = Vec::new();
+        dec.feed_bytes(&truncated_then_valid, |frame| decoded.push(frame));
+        assert_eq!(decoded.len(), 1);
+
+        // Escaped A5 AA inside a frame body followed by a literal AA must NOT restart framing.
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(&[0x11, 0xaa, 0xaa, 0x22])
+            .expect("payload fits");
+        let escaped_frame = InMotionV1Frame {
+            can_id: 0x0f,
+            payload,
+            format: 0,
+            command_ordinal: 0,
+        }
+        .encode_ordinary()
+        .expect("encode escaped frame");
+        assert!(escaped_frame.windows(3).any(|w| w == [0xa5, 0xaa, 0xa5]));
+        let mut dec2 = InMotionV1FrameDecoder::default();
+        let mut decoded2 = Vec::new();
+        dec2.feed_bytes(&escaped_frame, |frame| decoded2.push(frame));
+        assert_eq!(decoded2.len(), 1);
     }
 }

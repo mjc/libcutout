@@ -241,11 +241,10 @@ pub fn decode_daly_d2_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> {
 
     for idx in 0..cell_count {
         if let Some(mv) = wire::be_u16(p, idx.saturating_mul(2)) {
-            let _ = snap
-                .cell_voltages
-                .try_push(Voltage::from_millivolts(i32::from(mv)));
+            snap.push_cell_slot(mv);
         }
     }
+    snap.trim_trailing_empty_cell_slots();
     for idx in 0..temp_count {
         let offset = 64_usize.saturating_add(idx.saturating_mul(2));
         if let Some(raw) = wire::be_u16(p, offset) {
@@ -287,11 +286,10 @@ pub fn decode_daly_x81_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> 
 
     for idx in 0..cell_count {
         if let Some(mv) = wire::be_u16(p, idx.saturating_mul(2)) {
-            let _ = snap
-                .cell_voltages
-                .try_push(Voltage::from_millivolts(i32::from(mv)));
+            snap.push_cell_slot(mv);
         }
     }
+    snap.trim_trailing_empty_cell_slots();
     for idx in 0..temp_count {
         let offset = 96_usize.saturating_add(idx.saturating_mul(2));
         if let Some(raw) = wire::be_u16(p, offset) {
@@ -308,6 +306,7 @@ pub fn decode_daly_x81_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> 
 /// Read-only Daly Smart BMS BLE codec.
 #[derive(Clone, Debug)]
 pub struct DalyBmsCodec {
+    initial_variant: DalyVariant,
     variant: DalyVariant,
     reassembler: DalyFrameReassembler,
 }
@@ -323,6 +322,7 @@ impl DalyBmsCodec {
     #[must_use]
     pub fn new(variant: DalyVariant) -> Self {
         Self {
+            initial_variant: variant,
             variant,
             reassembler: DalyFrameReassembler::default(),
         }
@@ -351,6 +351,7 @@ impl ReadOnlyProtocolCodec for DalyBmsCodec {
     }
 
     fn reset(&mut self) {
+        self.variant = self.initial_variant;
         self.reassembler.reset();
     }
 
@@ -376,6 +377,7 @@ impl ReadOnlyProtocolCodec for DalyBmsCodec {
                     DalyVariant::X81 => decode_daly_x81_live(&frame),
                 };
                 if let Some(snap) = snap {
+                    self.variant = frame.variant;
                     snap.emit_events(monotonic_ms, output);
                 }
             }
@@ -484,5 +486,42 @@ mod tests {
             &[&greenway_frame],
         );
         assert_eq!(events.len(), 0);
+    }
+
+    #[test]
+    fn daly_x81_response_switches_catalog_poll_to_x81_64_words() {
+        let mut payload = vec![0_u8; 128];
+        payload[0..2].copy_from_slice(&3_700_u16.to_be_bytes());
+        payload[96..98].copy_from_slice(&65_u16.to_be_bytes());
+        payload[112..114].copy_from_slice(&592_u16.to_be_bytes());
+        payload[114..116].copy_from_slice(&30_000_u16.to_be_bytes());
+        payload[116..118].copy_from_slice(&800_u16.to_be_bytes());
+        payload[120..122].copy_from_slice(&1_u16.to_be_bytes());
+        payload[122..124].copy_from_slice(&1_u16.to_be_bytes());
+        let x81 = build_daly_response(DalyVariant::X81.response_address(), &payload);
+
+        let mut codec = DalyBmsCodec::default();
+        let mut out = Vec::new();
+        codec.ingest_notification(
+            DALY_NOTIFY_CHANNEL,
+            Some(DALY_SERVICE_CHANNEL),
+            &x81,
+            MonotonicTimestamp::new(10),
+            &mut out,
+        );
+        assert_ne!(out, [] as [cutout_core::SessionOutput; 0]);
+
+        out.clear();
+        codec.encode_read_command(
+            CommandKind::RequestBatteryInfo,
+            MonotonicTimestamp::new(20),
+            &mut out,
+        );
+        let expected_poll = encode_daly_read_request(DalyVariant::X81, 0x0000, 64);
+        assert!(matches!(
+            out.first(),
+            Some(SessionOutput::Transport(TransportAction::Write { bytes, .. }))
+                if bytes.as_slice() == expected_poll.as_slice()
+        ));
     }
 }

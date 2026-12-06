@@ -47,21 +47,23 @@ pub fn encode_bms_values_request() -> Vec<u8> {
 }
 
 /// Decodes a validated VESC `COMM_BMS_GET_VALUES` (`0x60`) payload into [`StandaloneBmsSnapshot`].
+///
+/// Follows `vedderb/vesc_bms_fw` (`commands.c`): `v_tot`/`v_charge`/`i_in`/`i_in_ic` are signed
+/// big-endian `i32` scaled by `1e6` (µV/µA), `ah_cnt`/`wh_cnt` by `1e3`, cell voltages (`1e3`) and
+/// temperatures (`1e2`) are `i16`, per-cell balancing states (`u8`) follow the cell array, and four
+/// environmental `i16` values (`temp_ic`, `temp_pcb`, `hum_pcb`, `temp_cells_max`) precede `soc`/`soh`
+/// (`i16` scaled by `1e3`).
 #[must_use]
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "bounded finite floats rounded into fixed-point BMS telemetry units"
-)]
 pub fn decode_bms_values(payload: &[u8]) -> Option<StandaloneBmsSnapshot> {
     if payload.first().copied() != Some(VESC_COMM_BMS_GET_VALUES) || payload.len() < 26 {
         return None;
     }
-    let v_tot = wire::be_f32(payload, 1)?;
-    let _v_charge = wire::be_f32(payload, 5)?;
-    let i_in = wire::be_f32(payload, 9)?;
-    let _i_in_ic = wire::be_f32(payload, 13)?;
-    let _ah_cnt = wire::be_f32(payload, 17)?;
-    let _wh_cnt = wire::be_f32(payload, 21)?;
+    let v_tot_uv = wire::be_i32(payload, 1)?;
+    let _v_charge_uv = wire::be_i32(payload, 5)?;
+    let i_in_ua = wire::be_i32(payload, 9)?;
+    let _i_in_ic_ua = wire::be_i32(payload, 13)?;
+    let _ah_cnt_mah = wire::be_i32(payload, 17)?;
+    let _wh_cnt_mwh = wire::be_i32(payload, 21)?;
     let cell_count = usize::from(*payload.get(25)?);
     if cell_count > MAX_STANDALONE_BMS_CELLS {
         return None;
@@ -69,25 +71,25 @@ pub fn decode_bms_values(payload: &[u8]) -> Option<StandaloneBmsSnapshot> {
 
     let mut pos = 26_usize;
     let mut snapshot = StandaloneBmsSnapshot::default();
-    if (0.0..500.0).contains(&v_tot) {
-        snapshot.pack_voltage = Some(Voltage::from_millivolts((v_tot * 1_000.0).round() as i32));
+    if (0..500_000_000).contains(&v_tot_uv) {
+        snapshot.pack_voltage = Some(Voltage::from_millivolts((v_tot_uv + 500) / 1_000));
     }
-    if i_in.abs() < 2_000.0 {
+    if i_in_ua.saturating_abs() < 2_000_000_000 {
         // VESC-BMS i_in: positive = charging into pack, negative = discharging.
-        let ma = (i_in * 1_000.0).round() as i32;
+        let sign_offset = if i_in_ua >= 0 { 500 } else { -500 };
+        let ma = (i_in_ua + sign_offset) / 1_000;
         snapshot.pack_current = Some(source_verified(current_from_positive_charge_milliamps(ma)));
     }
 
     for _ in 0..cell_count {
         let cell_mv = wire::be_i16(payload, pos)?;
         pos = pos.checked_add(2)?;
-        if cell_mv > 0 {
-            let _ = snapshot
-                .cell_voltages
-                .try_push(Voltage::from_millivolts(i32::from(cell_mv)));
-        }
+        snapshot.push_cell_slot(u16::try_from(cell_mv).unwrap_or(0));
     }
+    snapshot.trim_trailing_empty_cell_slots();
 
+    // Per-cell balancing flag (`u8` per cell) immediately precedes `temp_num`.
+    pos = pos.checked_add(cell_count)?;
     let temp_count = usize::from(*payload.get(pos)?);
     pos = pos.checked_add(1)?;
     if temp_count > MAX_STANDALONE_BMS_TEMPERATURES {
@@ -103,16 +105,17 @@ pub fn decode_bms_values(payload: &[u8]) -> Option<StandaloneBmsSnapshot> {
             ));
     }
 
-    // Optional trailing SOC and SOH floats (0.0..=1.0).
-    if let Some(soc_frac) = wire::be_f32(payload, pos)
-        && (0.0..=1.0).contains(&soc_frac)
-        && let Ok(pct) = u8::try_from((soc_frac * 100.0).round() as i32)
+    // `temp_ic`, `temp_pcb`, `hum_pcb`, `temp_cells_max` (4 x be_i16 = 8 bytes), then `soc`, `soh` (be_i16 * 1e3).
+    let suffix_pos = pos.checked_add(8)?;
+    if let Some(soc_pm) = wire::be_i16(payload, suffix_pos)
+        && (0..=1_000).contains(&soc_pm)
+        && let Ok(pct) = u8::try_from((i32::from(soc_pm) + 5) / 10)
     {
         snapshot.soc = BatteryLevel::try_from_percent(pct);
     }
-    if let Some(soh_frac) = wire::be_f32(payload, pos.saturating_add(4))
-        && (0.0..=1.0).contains(&soh_frac)
-        && let Ok(health_pct) = u8::try_from((soh_frac * 100.0).round() as i32)
+    if let Some(soh_pm) = wire::be_i16(payload, suffix_pos.saturating_add(2))
+        && (0..=1_000).contains(&soh_pm)
+        && let Ok(health_pct) = u8::try_from((i32::from(soh_pm) + 5) / 10)
     {
         snapshot.soh_percent = Some(health_pct);
     }
@@ -199,18 +202,30 @@ mod tests {
 
     fn sample_ennoid_frame() -> Vec<u8> {
         let mut payload = vec![VESC_COMM_BMS_GET_VALUES];
-        for f in [75.6_f32, 0.0_f32, -12.5_f32, -12.5_f32, 1.2_f32, 90.0_f32] {
-            payload.extend_from_slice(&f.to_be_bytes());
+        for scaled in [
+            75_600_000_i32,  // v_tot (75.6 V * 1e6)
+            0_i32,           // v_charge
+            -12_500_000_i32, // i_in (-12.5 A * 1e6)
+            -12_500_000_i32, // i_in_ic
+            1_200_i32,       // ah_cnt (1.2 Ah * 1e3)
+            90_000_i32,      // wh_cnt (90.0 Wh * 1e3)
+        ] {
+            payload.extend_from_slice(&scaled.to_be_bytes());
         }
         payload.push(18); // 18S pack
         for i in 0_i16..18 {
             payload.extend_from_slice(&(4180 + i).to_be_bytes());
         }
+        payload.extend(core::iter::repeat_n(0_u8, 18)); // 18 balancing flags (disabled)
         payload.push(2); // 2 temperature sensors
         payload.extend_from_slice(&2650_i16.to_be_bytes()); // 26.50 C
         payload.extend_from_slice(&2780_i16.to_be_bytes()); // 27.80 C
-        payload.extend_from_slice(&0.88_f32.to_be_bytes()); // 88% SOC
-        payload.extend_from_slice(&0.99_f32.to_be_bytes()); // 99% SOH
+        payload.extend_from_slice(&2800_i16.to_be_bytes()); // temp_ic
+        payload.extend_from_slice(&2700_i16.to_be_bytes()); // temp_pcb
+        payload.extend_from_slice(&4500_i16.to_be_bytes()); // hum_pcb
+        payload.extend_from_slice(&2780_i16.to_be_bytes()); // temp_cells_max
+        payload.extend_from_slice(&880_i16.to_be_bytes()); // 88% SOC (0.88 * 1e3)
+        payload.extend_from_slice(&990_i16.to_be_bytes()); // 99% SOH (0.99 * 1e3)
         encode_vesc_frame(&payload).expect("encode ennoid")
     }
 
@@ -229,6 +244,12 @@ mod tests {
         );
         // 1 Telemetry + 1 Raw page + 2 Cell pages (15 + 3) + 1 Temperature page = 5 events
         assert_eq!(events.len(), 5);
+        assert!(matches!(
+            events.first(),
+            Some(cutout_core::DeviceEvent::Telemetry(delta))
+                if delta.voltage.map(|v| v.value.as_millivolts()) == Some(75_600)
+                    && delta.battery_level_reported.map(|b| b.value.as_percent()) == Some(88)
+        ));
         assert_eq!(EnnoidBmsCodec::default().inherent_vehicle_kind(), None);
         assert_eq!(
             EnnoidBmsCodec::default().endpoint_role(),

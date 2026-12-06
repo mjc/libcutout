@@ -4,7 +4,9 @@
 //! GATT service/characteristic bindings, endpoint role, inherent `VehicleKind` (if any),
 //! honest [`VerificationStatus::SourceVerified`] provenance, and both bare
 //! [`ProtocolSession`] and `HostSession`-backed [`crate::protocols::CatalogProtocolSession`]
-//! constructors without central enum fan-out.
+//! constructors without central enum fan-out. Active request-response protocols with
+//! undocumented or non-passive startup (`mahle-ebikemotion`, `fardriver`) require explicit
+//! selection or active host queries before live telemetry streams arrive.
 
 use cutout_core::{Capabilities, GattChannel, ProtocolSession, VehicleKind, VerificationStatus};
 
@@ -105,7 +107,7 @@ fn build_backend<C: ReadOnlyProtocolCodec + Clone + Default + 'static>()
 }
 
 const fn descriptor<C: ReadOnlyProtocolCodec + Clone + Default + 'static>(
-    id: &'static str,
+    id: ProtocolId,
     display_name: &'static str,
     endpoint_role: ProtocolEndpointRole,
     inherent_vehicle_kind: Option<VehicleKind>,
@@ -130,7 +132,7 @@ const fn descriptor<C: ReadOnlyProtocolCodec + Clone + Default + 'static>(
     reason = "Static table helper centralizes descriptor construction."
 )]
 const fn descriptor_with_bindings<C: ReadOnlyProtocolCodec + Clone + Default + 'static>(
-    id: &'static str,
+    id: ProtocolId,
     display_name: &'static str,
     endpoint_role: ProtocolEndpointRole,
     inherent_vehicle_kind: Option<VehicleKind>,
@@ -140,7 +142,7 @@ const fn descriptor_with_bindings<C: ReadOnlyProtocolCodec + Clone + Default + '
     notify_bindings: &'static [(GattChannel, GattChannel)],
 ) -> ProtocolDescriptor {
     ProtocolDescriptor {
-        id: ProtocolId::new(id),
+        id,
         display_name,
         endpoint_role,
         inherent_vehicle_kind,
@@ -158,7 +160,7 @@ const fn descriptor_with_bindings<C: ReadOnlyProtocolCodec + Clone + Default + '
 pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
     // --- Standalone Smart BMS (6) ---
     descriptor::<JbdBmsCodec>(
-        "jbd-bms",
+        ProtocolId::JBD_BMS,
         "JBD / Xiaoxiang Smart BMS",
         ProtocolEndpointRole::StandaloneBms,
         None,
@@ -167,7 +169,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[JBD_WRITE_CHANNEL],
     ),
     descriptor::<DalyBmsCodec>(
-        "daly-bms",
+        ProtocolId::DALY_BMS,
         "Daly / Sinowealth Smart BMS",
         ProtocolEndpointRole::StandaloneBms,
         None,
@@ -176,7 +178,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[DALY_WRITE_CHANNEL],
     ),
     descriptor::<JikongBmsCodec>(
-        "jikong-bms",
+        ProtocolId::JIKONG_BMS,
         "JK / Jikong Smart BMS",
         ProtocolEndpointRole::StandaloneBms,
         None,
@@ -185,7 +187,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[JIKONG_DATA_CHANNEL],
     ),
     descriptor::<AntBmsCodec>(
-        "ant-bms",
+        ProtocolId::ANT_BMS,
         "ANT Smart BMS",
         ProtocolEndpointRole::StandaloneBms,
         None,
@@ -194,7 +196,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[ANT_DATA_CHANNEL],
     ),
     descriptor::<GreenwayBmsCodec>(
-        "greenway-bms",
+        ProtocolId::GREENWAY_BMS,
         "Greenway Smart BMS",
         ProtocolEndpointRole::StandaloneBms,
         None,
@@ -203,7 +205,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[GREENWAY_DATA_CHANNEL],
     ),
     descriptor::<EnnoidBmsCodec>(
-        "ennoid-vesc-bms",
+        ProtocolId::ENNOID_VESC_BMS,
         "ENNOID / VESC-BMS Standalone BMS",
         ProtocolEndpointRole::StandaloneBms,
         None,
@@ -213,7 +215,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
     ),
     // --- Electric Unicycles (5) ---
     descriptor::<KingSongCodec>(
-        "kingsong",
+        ProtocolId::KINGSONG,
         "KingSong EUC",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::ElectricUnicycle),
@@ -222,7 +224,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[KINGSONG_DATA_CHANNEL],
     ),
     descriptor::<InMotionV2Codec>(
-        "inmotion-v2",
+        ProtocolId::INMOTION_V2,
         "InMotion V2 EUC",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::ElectricUnicycle),
@@ -231,7 +233,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[INMOTION_V2_WRITE_CHANNEL],
     ),
     descriptor_with_bindings::<InMotionV1Codec>(
-        "inmotion-v1",
+        ProtocolId::INMOTION_V1,
         "InMotion V1 Legacy EUC",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::ElectricUnicycle),
@@ -241,7 +243,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[(INMOTION_V1_NOTIFY_SERVICE, INMOTION_V1_NOTIFY_CHANNEL)],
     ),
     descriptor::<NinebotOneCodec>(
-        "ninebot-one",
+        ProtocolId::NINEBOT_ONE,
         "Ninebot One EUC",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::ElectricUnicycle),
@@ -250,7 +252,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[NINEBOT_ONE_DATA_CHANNEL],
     ),
     descriptor::<NinebotZCodec>(
-        "ninebot-z",
+        ProtocolId::NINEBOT_Z,
         "Ninebot One Z EUC",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::ElectricUnicycle),
@@ -260,7 +262,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
     ),
     // --- Onewheel & VESC Custom Balance (2) ---
     descriptor::<VescFloatCodec>(
-        "vesc-float",
+        ProtocolId::VESC_FLOAT,
         "VESC Float Package",
         ProtocolEndpointRole::Controller,
         None,
@@ -269,7 +271,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[VESC_FLOAT_WRITE_CHANNEL],
     ),
     descriptor::<OnewheelFmCodec>(
-        "onewheel-fm-legacy",
+        ProtocolId::ONEWHEEL_FM_LEGACY,
         "Future Motion Onewheel Legacy GATT",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Onewheel),
@@ -285,7 +287,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
     ),
     // --- Electric Scooters (5) ---
     descriptor::<XiaomiM365Codec>(
-        "xiaomi-m365",
+        ProtocolId::XIAOMI_M365,
         "Xiaomi M365 Classic Scooter",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Scooter),
@@ -294,7 +296,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[M365_WRITE_CHANNEL],
     ),
     descriptor::<NinebotEsCodec>(
-        "ninebot-es",
+        ProtocolId::NINEBOT_ES,
         "Ninebot ES / Max G30 Classic Scooter",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Scooter),
@@ -303,7 +305,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[NINEBOT_ES_WRITE_CHANNEL],
     ),
     descriptor::<ZydtechCodec>(
-        "zydtech-epf1",
+        ProtocolId::ZYDTECH_EPF1,
         "Zydtech / ePowerFun ePF-1 Scooter",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Scooter),
@@ -312,7 +314,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[ZYDTECH_WRITE_CHANNEL],
     ),
     descriptor::<LenzodCodec>(
-        "lenzod",
+        ProtocolId::LENZOD,
         "LENZOD Clone Scooter",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Scooter),
@@ -321,7 +323,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[LENZOD_WRITE_CHANNEL],
     ),
     descriptor::<XbotVariant3Codec>(
-        "xbot-v3",
+        ProtocolId::XBOT_V3,
         "XBOT / LebiTEC Variant 3 Scooter",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Scooter),
@@ -331,7 +333,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
     ),
     // --- Generic E-Skate Transport & BLE Bridges (2) ---
     descriptor::<TuyaBleTransportCodec>(
-        "tuya-ble-transport",
+        ProtocolId::TUYA_BLE_TRANSPORT,
         "Tuya BLE Generic Transport",
         ProtocolEndpointRole::Controller,
         None,
@@ -340,7 +342,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[TUYA_FD50_WRITE_CHANNEL, TUYA_A201_WRITE_CHANNEL],
     ),
     descriptor::<RobogotchiCodec>(
-        "robogotchi-bridge",
+        ProtocolId::ROBOGOTCHI_BRIDGE,
         "FreeSK8 / Robogotchi BLE Bridge",
         ProtocolEndpointRole::Bridge,
         None,
@@ -349,8 +351,8 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[ROBOGOTCHI_LOGGER_WRITE_CHANNEL],
     ),
     // --- Pedal Ebikes & Standard Cycling Sensors (7) ---
-    descriptor::<BleCyclingSensorCodec>(
-        "ble-cycling-sensors",
+    descriptor_with_bindings::<BleCyclingSensorCodec>(
+        ProtocolId::BLE_CYCLING_SENSORS,
         "Bluetooth SIG Cycling Sensors (CSC/CPS/FTMS/BAS)",
         ProtocolEndpointRole::CyclingSensor,
         None,
@@ -367,9 +369,15 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
             BLE_BATTERY_LEVEL_CHANNEL,
         ],
         &[],
+        &[
+            (BLE_CSC_SERVICE_CHANNEL, BLE_CSC_MEASUREMENT_CHANNEL),
+            (BLE_CPS_SERVICE_CHANNEL, BLE_CPS_MEASUREMENT_CHANNEL),
+            (BLE_FTMS_SERVICE_CHANNEL, BLE_FTMS_INDOOR_BIKE_CHANNEL),
+            (BLE_BATTERY_SERVICE_CHANNEL, BLE_BATTERY_LEVEL_CHANNEL),
+        ],
     ),
     descriptor::<ShimanoStepsCodec>(
-        "shimano-steps",
+        ProtocolId::SHIMANO_STEPS,
         "Shimano STEPS / EW-EN100 Ebike",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Ebike),
@@ -378,7 +386,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[],
     ),
     descriptor::<TenwaysCodec>(
-        "tenways-cgo600",
+        ProtocolId::TENWAYS_CGO600,
         "Tenways CGO600 Ebike",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Ebike),
@@ -387,7 +395,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[TENWAYS_WRITE_CHANNEL],
     ),
     descriptor::<MahleCodec>(
-        "mahle-ebikemotion",
+        ProtocolId::MAHLE_EBIKEMOTION,
         "Mahle / ebikemotion Ebike",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Ebike),
@@ -396,7 +404,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[MAHLE_WRITE_CHANNEL],
     ),
     descriptor::<BoschLdiCodec>(
-        "bosch-ldi",
+        ProtocolId::BOSCH_LDI,
         "Bosch Smart System Official LDI",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Ebike),
@@ -405,7 +413,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[],
     ),
     descriptor::<FiidoCodec>(
-        "fiido-ebike",
+        ProtocolId::FIIDO_EBIKE,
         "Fiido Adult / Air Ebike",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Ebike),
@@ -414,7 +422,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         &[FIIDO_ADULT_WRITE_CHANNEL, FIIDO_AIR_WRITE_CHANNEL],
     ),
     descriptor::<CowboyCodec>(
-        "cowboy-ebike",
+        ProtocolId::COWBOY_EBIKE,
         "Cowboy Ebike Dashboard",
         ProtocolEndpointRole::WholeVehicle,
         Some(VehicleKind::Ebike),
@@ -424,7 +432,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
     ),
     // --- E-Motos & Aftermarket Controllers (3) ---
     descriptor_with_bindings::<StarkVargCodec>(
-        "stark-varg",
+        ProtocolId::STARK_VARG,
         "Stark VARG E-Moto",
         ProtocolEndpointRole::WholeVehicle,
         None,
@@ -448,7 +456,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         ],
     ),
     descriptor::<ZeroGen3Codec>(
-        "zero-gen3",
+        ProtocolId::ZERO_GEN3,
         "Zero Motorcycles Gen3 BLE",
         ProtocolEndpointRole::WholeVehicle,
         None,
@@ -465,7 +473,7 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         ],
     ),
     descriptor::<FarDriverCodec>(
-        "fardriver",
+        ProtocolId::FARDRIVER,
         "FarDriver / Nanjing Controller",
         ProtocolEndpointRole::Controller,
         None,

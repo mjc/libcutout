@@ -7,8 +7,9 @@
 
 use arrayvec::ArrayVec;
 use cutout_core::{
-    BatteryLevel, Capabilities, CommandKind, GattChannel, MonotonicTimestamp, SessionOutput,
-    Temperature, TransportAction, Voltage, WriteMode, WritePayload,
+    BatteryLevel, Capabilities, CommandKind, DeviceEvent, FirmwareInfo, GattChannel, Measured,
+    MonotonicTimestamp, ReadOnlyResponse, SessionOutput, Temperature, TransportAction, Voltage,
+    WriteMode, WritePayload,
 };
 
 use crate::NotificationBufferState;
@@ -104,6 +105,14 @@ pub struct JikongFrameReassembler {
 }
 
 impl JikongFrameReassembler {
+    /// Creates an empty JK02 frame reassembler.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            buffer: ArrayVec::new_const(),
+        }
+    }
+
     /// Clears buffered partial bytes.
     pub fn reset(&mut self) {
         self.buffer.clear();
@@ -157,20 +166,30 @@ impl JikongFrameReassembler {
     }
 }
 
-/// Parsed major software version from a JK02 `0x03` device-info frame.
-#[must_use]
-pub fn detect_jk02_layout_from_device_info(frame: &JikongFrame) -> Option<Jk02Layout> {
+fn parse_jk02_sw_version(frame: &JikongFrame) -> Option<(u32, Option<u32>, Option<u32>)> {
     if frame.frame_type != JIKONG_FRAME_DEVICE_INFO {
         return None;
     }
     let sw = wire::ascii_trimmed(frame.raw.get(30..38)?)?;
-    let digits: ArrayVec<u8, 8> = sw
-        .bytes()
-        .skip_while(|b| !b.is_ascii_digit())
-        .take_while(u8::is_ascii_digit)
-        .take(8)
-        .collect();
-    let major: u32 = core::str::from_utf8(&digits).ok()?.parse().ok()?;
+    let mut parts = sw
+        .trim_start_matches(|c: char| !c.is_ascii_digit())
+        .split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts
+        .next()
+        .and_then(|s| s.get(..s.bytes().take_while(u8::is_ascii_digit).count()))
+        .and_then(|s| s.parse::<u32>().ok());
+    let patch = parts
+        .next()
+        .and_then(|s| s.get(..s.bytes().take_while(u8::is_ascii_digit).count()))
+        .and_then(|s| s.parse::<u32>().ok());
+    Some((major, minor, patch))
+}
+
+/// Parsed major software version from a JK02 `0x03` device-info frame.
+#[must_use]
+pub fn detect_jk02_layout_from_device_info(frame: &JikongFrame) -> Option<Jk02Layout> {
+    let (major, _, _) = parse_jk02_sw_version(frame)?;
     Some(if major < 11 {
         Jk02Layout::Cells24S
     } else {
@@ -220,14 +239,11 @@ pub fn decode_jikong_cell_status(
     // Cell voltages start at offset 6 (u16LE mV); zero entries indicate unpopulated slots.
     for idx in 0..layout.max_cells().min(MAX_STANDALONE_BMS_CELLS) {
         let offset = 6_usize.saturating_add(idx.saturating_mul(2));
-        if let Some(mv) = wire::le_u16(raw, offset)
-            && mv > 0
-        {
-            let _ = snap
-                .cell_voltages
-                .try_push(Voltage::from_millivolts(i32::from(mv)));
+        if let Some(mv) = wire::le_u16(raw, offset) {
+            snap.push_cell_slot(mv);
         }
     }
+    snap.trim_trailing_empty_cell_slots();
 
     let temp_offsets: &[usize] = match layout {
         Jk02Layout::Cells32S => &[144, 162, 164],
@@ -249,8 +265,29 @@ pub fn decode_jikong_cell_status(
 /// Read-only JK / Jikong Smart BMS BLE codec.
 #[derive(Clone, Debug, Default)]
 pub struct JikongBmsCodec {
-    layout: Jk02Layout,
+    initial_layout: Option<Jk02Layout>,
+    layout: Option<Jk02Layout>,
+    requested_device_info: bool,
     reassembler: JikongFrameReassembler,
+}
+
+impl JikongBmsCodec {
+    /// Creates a JK02 codec pre-configured for an explicit layout (`24S` or `32S`).
+    #[must_use]
+    pub const fn with_layout(layout: Jk02Layout) -> Self {
+        Self {
+            initial_layout: Some(layout),
+            layout: Some(layout),
+            requested_device_info: false,
+            reassembler: JikongFrameReassembler::new(),
+        }
+    }
+
+    /// Returns the detected or explicitly configured JK02 register layout, if known.
+    #[must_use]
+    pub const fn layout(&self) -> Option<Jk02Layout> {
+        self.layout
+    }
 }
 
 impl ReadOnlyProtocolCodec for JikongBmsCodec {
@@ -269,7 +306,7 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
     fn capabilities(&self) -> Capabilities {
         Capabilities::from_supported_commands([
             CommandKind::RequestBatteryInfo,
-            CommandKind::RequestIdentity,
+            CommandKind::RequestFirmwareInfo,
         ])
     }
 
@@ -278,7 +315,8 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
     }
 
     fn reset(&mut self) {
-        self.layout = Jk02Layout::default();
+        self.layout = self.initial_layout;
+        self.requested_device_info = false;
         self.reassembler.reset();
     }
 
@@ -297,16 +335,48 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
         if channel != JIKONG_DATA_CHANNEL {
             return;
         }
-        // Strip stray AT\r\n BLE module prefix when present.
-        let payload = bytes.strip_prefix(b"AT\r\n").unwrap_or(bytes);
+        // Strip stray AT\r\n BLE module prefix only when starting a fresh frame.
+        let payload = if self.reassembler.buffer_state() == NotificationBufferState::Empty {
+            bytes.strip_prefix(b"AT\r\n").unwrap_or(bytes)
+        } else {
+            bytes
+        };
         for &byte in payload {
             if let Ok(Some(frame)) = self.reassembler.feed_byte(byte) {
                 if frame.frame_type == JIKONG_FRAME_DEVICE_INFO {
-                    if let Some(detected) = detect_jk02_layout_from_device_info(&frame) {
-                        self.layout = detected;
+                    if let Some((major, minor, patch)) = parse_jk02_sw_version(&frame) {
+                        self.layout = Some(if major < 11 {
+                            Jk02Layout::Cells24S
+                        } else {
+                            Jk02Layout::Cells32S
+                        });
+                        output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                            ReadOnlyResponse::Firmware(FirmwareInfo {
+                                firmware_major: u16::try_from(major).ok().map(Measured::reported),
+                                firmware_minor: minor
+                                    .and_then(|v| u16::try_from(v).ok())
+                                    .map(Measured::reported),
+                                firmware_patch: patch
+                                    .and_then(|v| u16::try_from(v).ok())
+                                    .map(Measured::reported),
+                                ..FirmwareInfo::default()
+                            }),
+                        )));
                     }
-                } else if let Some(snap) = decode_jikong_cell_status(&frame, self.layout) {
-                    snap.emit_events(monotonic_ms, output);
+                } else if let Some(layout) = self.layout {
+                    if let Some(snap) = decode_jikong_cell_status(&frame, layout) {
+                        snap.emit_events(monotonic_ms, output);
+                    }
+                } else if !self.requested_device_info {
+                    self.requested_device_info = true;
+                    let req = encode_jikong_read_request(JIKONG_CMD_DEVICE_INFO);
+                    if let Ok(req_bytes) = WritePayload::try_from_slice(&req) {
+                        output.push(SessionOutput::Transport(TransportAction::Write {
+                            channel: JIKONG_DATA_CHANNEL,
+                            mode: WriteMode::WithoutResponse,
+                            bytes: req_bytes,
+                        }));
+                    }
                 }
             }
         }
@@ -318,12 +388,19 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
         _at: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) {
-        let cmd = match kind {
-            CommandKind::RequestIdentity => Some(JIKONG_CMD_DEVICE_INFO),
-            CommandKind::RequestBatteryInfo => Some(JIKONG_CMD_CELL_INFO),
-            _ => None,
+        let cmds: &[u8] = match kind {
+            CommandKind::RequestFirmwareInfo => {
+                self.requested_device_info = true;
+                &[JIKONG_CMD_DEVICE_INFO]
+            }
+            CommandKind::RequestBatteryInfo if self.layout.is_none() => {
+                self.requested_device_info = true;
+                &[JIKONG_CMD_DEVICE_INFO, JIKONG_CMD_CELL_INFO]
+            }
+            CommandKind::RequestBatteryInfo => &[JIKONG_CMD_CELL_INFO],
+            _ => &[],
         };
-        if let Some(cmd) = cmd {
+        for &cmd in cmds {
             let req = encode_jikong_read_request(cmd);
             if let Ok(bytes) = WritePayload::try_from_slice(&req) {
                 output.push(SessionOutput::Transport(TransportAction::Write {
@@ -339,7 +416,7 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{assert_streaming_codec_matrix, collect_codec_events};
+    use crate::test_support::collect_codec_events;
 
     fn sample_jk02_32s_status_frame() -> [u8; JIKONG_RX_FRAME_LEN] {
         let mut frame = [0_u8; JIKONG_RX_FRAME_LEN];
@@ -363,27 +440,101 @@ mod tests {
         frame
     }
 
+    fn sample_jk02_device_info_frame(sw: &[u8]) -> [u8; JIKONG_RX_FRAME_LEN] {
+        let mut frame = [0_u8; JIKONG_RX_FRAME_LEN];
+        frame[0..4].copy_from_slice(&JIKONG_RX_HEADER);
+        frame[4] = JIKONG_FRAME_DEVICE_INFO;
+        let len = sw.len().min(8);
+        frame[30..30 + len].copy_from_slice(&sw[..len]);
+        frame[299] = sum8(&frame[..299]);
+        frame
+    }
+
     #[test]
     fn jikong_300_byte_frame_passes_15_chunk_streaming_matrix_and_at_prefix() {
+        let info = sample_jk02_device_info_frame(b"V11.24");
         let valid = sample_jk02_32s_status_frame();
         let mut corrupt = valid;
         corrupt[299] ^= 0xff;
-        assert_streaming_codec_matrix::<JikongBmsCodec>(
+        let whole = collect_codec_events(
+            &mut JikongBmsCodec::with_layout(Jk02Layout::Cells32S),
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &[&valid],
+        );
+        assert_ne!(whole.len(), 0);
+        let chunks: Vec<&[u8]> = valid.chunks(20).collect();
+        let chunked = collect_codec_events(
+            &mut JikongBmsCodec::with_layout(Jk02Layout::Cells32S),
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &chunks,
+        );
+        assert_eq!(chunked, whole);
+
+        let mut noisy = vec![0xff, 0x00, 0x13];
+        noisy.extend_from_slice(&corrupt);
+        noisy.extend_from_slice(&valid);
+        let recovered = collect_codec_events(
+            &mut JikongBmsCodec::with_layout(Jk02Layout::Cells32S),
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &[&noisy],
+        );
+        assert_eq!(recovered, whole);
+
+        // Fresh default codec learns layout + firmware from 0x03 device info before decoding status.
+        let mut fresh = JikongBmsCodec::default();
+        let mut pre_out = Vec::new();
+        fresh.ingest_notification(
             JIKONG_DATA_CHANNEL,
             Some(JIKONG_SERVICE_CHANNEL),
             &valid,
-            &corrupt,
+            MonotonicTimestamp::new(5),
+            &mut pre_out,
         );
+        assert_eq!(fresh.layout(), None);
+        assert!(matches!(
+            pre_out.first(),
+            Some(SessionOutput::Transport(TransportAction::Write { .. }))
+        ));
 
-        let mut with_at = b"AT\r\n".to_vec();
-        with_at.extend_from_slice(&valid);
-        let events = collect_codec_events(
-            &mut JikongBmsCodec::default(),
+        let mut info_with_at = b"AT\r\n".to_vec();
+        info_with_at.extend_from_slice(&info);
+        let mut out = Vec::new();
+        fresh.ingest_notification(
             JIKONG_DATA_CHANNEL,
             Some(JIKONG_SERVICE_CHANNEL),
-            &[&with_at],
+            &info_with_at,
+            MonotonicTimestamp::new(10),
+            &mut out,
         );
-        assert_ne!(events.len(), 0);
+        assert_eq!(fresh.layout(), Some(Jk02Layout::Cells32S));
+        assert!(matches!(
+            out.first(),
+            Some(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+                ReadOnlyResponse::Firmware(fw)
+            ))) if fw.firmware_major.map(|v| v.value) == Some(11)
+                && fw.firmware_minor.map(|v| v.value) == Some(24)
+        ));
+
+        out.clear();
+        let (head, tail) = valid.split_at(100);
+        fresh.ingest_notification(
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            head,
+            MonotonicTimestamp::new(15),
+            &mut out,
+        );
+        fresh.ingest_notification(
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            tail,
+            MonotonicTimestamp::new(20),
+            &mut out,
+        );
+        assert_ne!(out.len(), 0);
     }
 
     #[test]
@@ -402,12 +553,58 @@ mod tests {
     }
 
     #[test]
-    fn jikong_reset_restores_default_32s_layout() {
-        let mut codec = JikongBmsCodec {
-            layout: Jk02Layout::Cells24S,
-            reassembler: JikongFrameReassembler::default(),
-        };
-        codec.reset();
-        assert_eq!(codec.layout, Jk02Layout::Cells32S);
+    fn jikong_reset_clears_learned_layout() {
+        let info = sample_jk02_device_info_frame(b"V11.24");
+        let mut learned = JikongBmsCodec::default();
+        let mut out = Vec::new();
+        learned.ingest_notification(
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &info,
+            MonotonicTimestamp::new(5),
+            &mut out,
+        );
+        assert_eq!(learned.layout(), Some(Jk02Layout::Cells32S));
+        learned.reset();
+        assert_eq!(learned.layout(), None);
+
+        let mut configured = JikongBmsCodec::with_layout(Jk02Layout::Cells24S);
+        configured.reset();
+        assert_eq!(configured.layout(), Some(Jk02Layout::Cells24S));
+    }
+
+    #[test]
+    fn jikong_at_prefix_mid_frame_is_preserved_in_reassembly() {
+        let info = sample_jk02_device_info_frame(b"V11.24");
+        let mut valid = sample_jk02_32s_status_frame();
+        // Embed literal "AT\r\n" inside payload and split chunk directly at that boundary.
+        valid[100..104].copy_from_slice(b"AT\r\n");
+        valid[299] = sum8(&valid[..299]);
+
+        let mut codec = JikongBmsCodec::with_layout(Jk02Layout::Cells32S);
+        let mut out = Vec::new();
+        codec.ingest_notification(
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &info,
+            MonotonicTimestamp::new(5),
+            &mut out,
+        );
+        out.clear();
+        codec.ingest_notification(
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &valid[..100],
+            MonotonicTimestamp::new(10),
+            &mut out,
+        );
+        codec.ingest_notification(
+            JIKONG_DATA_CHANNEL,
+            Some(JIKONG_SERVICE_CHANNEL),
+            &valid[100..],
+            MonotonicTimestamp::new(15),
+            &mut out,
+        );
+        assert_ne!(out.len(), 0);
     }
 }

@@ -4922,7 +4922,7 @@ impl RideDatabase {
     ) -> Result<PendingRideLifecycleTransition, StorageError> {
         let occurred_at_ms = wall_clock_now_milliseconds()?;
         let (reply, response) = response_channel();
-        self.enqueue(Command::Transition {
+        self.enqueue_blocking(Command::Transition {
             ride_id,
             event,
             occurred_at_ms,
@@ -9977,7 +9977,8 @@ fn transition_ride_with_telemetry(
     monotonic_at_ms: Option<u64>,
     last_telemetry_at_ms: Option<u64>,
 ) -> Result<CommittedRideMovingTimeCheckpoint, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let lifecycle = transition_ride_in_transaction(
         &transaction,
         ride_id,

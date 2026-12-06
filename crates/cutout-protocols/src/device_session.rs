@@ -856,11 +856,11 @@ mod tests {
         let mut session = DeviceSession::from_catalog_session(catalog_session);
         assert_eq!(
             session.identity().protocol,
-            ProtocolFamily::Catalog(crate::ProtocolId::new("zydtech-epf1"))
+            ProtocolFamily::Catalog(crate::ProtocolId::ZYDTECH_EPF1)
         );
         assert_eq!(
             session.catalog_protocol_id(),
-            Some(crate::ProtocolId::new("zydtech-epf1"))
+            Some(crate::ProtocolId::ZYDTECH_EPF1)
         );
         assert_eq!(session.identity().vehicle_kind(), VehicleKind::Scooter);
         assert_eq!(

@@ -9,8 +9,9 @@ pub use phone_drive::PhoneDriveActivationError;
 
 use cutout_core::{
     ConnectionAttemptSnapshot, ConnectionAttemptToken, ConnectionReadiness, CutoutSessionState,
-    DeviceEvent, DeviceSettingsState, GattFingerprint, MonotonicTimestamp, ParserDiagnosticsDto,
-    ProtocolFamily, ReadOnlyResponse, SessionInputDto, SessionOutput, TelemetrySnapshotDto,
+    DeviceEvent, DeviceSettingsState, GattChannel, GattFingerprint, MonotonicTimestamp,
+    ParserDiagnosticsDto, ProtocolFamily, ReadOnlyResponse, SessionInputDto, SessionOutput,
+    TelemetrySnapshotDto,
 };
 
 use crate::{
@@ -144,6 +145,8 @@ pub struct DeviceConnectionSession {
     detected_devices: std::collections::BTreeMap<String, DeviceDetectionResolution>,
     /// Protocol-selected decoder, never selected by native model dispatch.
     device: Option<DeviceSession>,
+    /// Bounded buffered catalog detection prefix chunks replayed once after `LinkUp`.
+    pending_catalog_buffered_prefix: Vec<(GattChannel, Option<GattChannel>, Vec<u8>)>,
     last_input_at: MonotonicTimestamp,
     vesc_board_profile: Option<crate::VescBoardProfile>,
     user_vesc_drivetrains: std::collections::BTreeMap<
@@ -462,6 +465,7 @@ impl DeviceConnectionSession {
         self.state.actions.disconnect();
         self.detector = DeviceDetectionSession::default();
         self.device = None;
+        self.pending_catalog_buffered_prefix.clear();
     }
 
     /// Prepares a local user geometry change for a verified standard VESC.
@@ -826,6 +830,7 @@ impl DeviceConnectionSession {
         self.setting_operations.clear();
         self.state.actions.disconnect();
         self.device = None;
+        self.pending_catalog_buffered_prefix.clear();
         self.validation_grant = None;
     }
 
@@ -855,6 +860,7 @@ impl DeviceConnectionSession {
         self.cancel_phone_drive(cutout_core::PhoneDriveCancelReason::ConnectionChanged);
         self.invalidated_capture_attempt = Some(token.clone());
         self.device = None;
+        self.pending_catalog_buffered_prefix.clear();
         self.validation_grant = None;
         self.state.settings.disconnect();
         self.state.actions.disconnect();
@@ -864,6 +870,7 @@ impl DeviceConnectionSession {
     fn clear_failed_device(&mut self) {
         if self.state.connection.snapshot().readiness == ConnectionReadiness::Failed {
             self.device = None;
+            self.pending_catalog_buffered_prefix.clear();
             self.state.settings.disconnect();
             self.state.actions.disconnect();
         }
@@ -879,7 +886,39 @@ impl DeviceConnectionSession {
         if !self.state.connection.is_current(token) {
             return None;
         }
+        let was_catalog_buffered = self.detector.catalog_probes_have_buffered_input();
+        if let DeviceDetectionEvent::Gatt { .. } = event {
+            self.pending_catalog_buffered_prefix.clear();
+        }
+        let notification_record = match event {
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel,
+                service,
+                bytes,
+            } => Some((channel, service, bytes.to_vec())),
+            _ => None,
+        };
         let resolution = self.detector.observe(&mut self.state, event);
+        if let Some((channel, service, bytes)) = notification_record {
+            let now_catalog_buffered = self.detector.catalog_probes_have_buffered_input();
+            if resolution.protocol == crate::ProtocolFamilyState::Unknown && now_catalog_buffered {
+                let total_bytes: usize = self
+                    .pending_catalog_buffered_prefix
+                    .iter()
+                    .map(|(_, _, chunk)| chunk.len())
+                    .sum();
+                if self.pending_catalog_buffered_prefix.len() < 8
+                    && total_bytes.saturating_add(bytes.len()) <= 2_048
+                {
+                    self.pending_catalog_buffered_prefix
+                        .push((channel, service, bytes));
+                } else {
+                    self.pending_catalog_buffered_prefix.clear();
+                }
+            } else if !was_catalog_buffered && !now_catalog_buffered {
+                self.pending_catalog_buffered_prefix.clear();
+            }
+        }
         // Retain accepted evidence before a terminal transition retires its token.
         // Repeated telemetry with unchanged identity does not replace stored evidence.
         if resolution.protocol != crate::ProtocolFamilyState::Unknown
@@ -967,6 +1006,33 @@ impl DeviceConnectionSession {
         self.ingest_validated(token, input)
     }
 
+    fn replay_pending_catalog_prefix(
+        pending_prefix: &mut Vec<(GattChannel, Option<GattChannel>, Vec<u8>)>,
+        is_catalog: bool,
+        device: &mut DeviceSession,
+        input: &SessionInputDto,
+        result: &mut DeviceSessionStep,
+    ) {
+        if is_catalog
+            && !pending_prefix.is_empty()
+            && let SessionInputDto::LinkUp { monotonic_ms, .. } = input
+        {
+            for (channel, service, prefix_bytes) in core::mem::take(pending_prefix) {
+                let replay_step = device.ingest_typed(&SessionInputDto::Notification {
+                    channel: channel.as_bytes(),
+                    service: service.map(GattChannel::as_bytes),
+                    bytes: prefix_bytes,
+                    monotonic_ms: *monotonic_ms,
+                });
+                result.outputs.extend(replay_step.outputs);
+                result.error = result.error.or(replay_step.error);
+                result.bms_observation_summary = replay_step.bms_observation_summary;
+                result.bms_temperature_summary = replay_step.bms_temperature_summary;
+                result.bms_current_summary = replay_step.bms_current_summary;
+            }
+        }
+    }
+
     fn ingest_validated(
         &mut self,
         token: &ConnectionAttemptToken,
@@ -1014,6 +1080,13 @@ impl DeviceConnectionSession {
         let is_catalog = device.catalog_protocol_id().is_some();
         let mut result = device.ingest_typed(input);
         Self::filter_catalog_subscribe_outputs(is_catalog, &self.state.identity.gatt, &mut result);
+        Self::replay_pending_catalog_prefix(
+            &mut self.pending_catalog_buffered_prefix,
+            is_catalog,
+            device,
+            input,
+            &mut result,
+        );
         if let Some(operation) = device.take_failed_setting_operation() {
             self.state
                 .settings

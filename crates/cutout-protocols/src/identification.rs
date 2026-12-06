@@ -13,9 +13,9 @@ use cutout_core::{
 use crate::protocols::{CatalogDetectorProbe, PROTOCOL_DESCRIPTORS};
 use crate::{
     BegodeBanner, BegodeBannerParse, BegodeFrame, BegodeFrameParseResult, BegodeFrameReassembler,
-    ProtocolFamilyClassification, VescReadOnlyStreamDecoder, VescReadOnlyStreamResult,
-    VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler, VeteranTelemetry,
-    classify_begode_ascii_banner,
+    NotificationBufferState, ProtocolFamilyClassification, VescReadOnlyStreamDecoder,
+    VescReadOnlyStreamResult, VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler,
+    VeteranTelemetry, classify_begode_ascii_banner,
 };
 
 /// Protocol-owned result of requesting identification queries.
@@ -482,6 +482,12 @@ impl DeviceDetectionSession {
         self.resolution(state)
     }
 
+    pub(crate) fn catalog_probes_have_buffered_input(&self) -> bool {
+        self.catalog_probes
+            .iter()
+            .any(|probe| probe.notification_buffer_state() == NotificationBufferState::Buffered)
+    }
+
     fn probe_catalog_matches(
         &mut self,
         gatt: &[GattFingerprint],
@@ -525,10 +531,10 @@ impl DeviceDetectionSession {
         bytes: &[u8],
         current: &DeviceDetectionResolution,
     ) {
-        let gatt = state.identity().gatt.clone();
+        let gatt = state.identity().gatt.as_slice();
         let admits_backfire =
-            crate::backfire::admits_from_notification(gatt.as_slice(), service, channel, bytes);
-        let catalog_matches = self.probe_catalog_matches(gatt.as_slice(), service, channel, bytes);
+            crate::backfire::admits_from_notification(gatt, service, channel, bytes);
+        let catalog_matches = self.probe_catalog_matches(gatt, service, channel, bytes);
 
         let mut veteran_frame = None;
         let mut begode_frame = None;
