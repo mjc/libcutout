@@ -124,6 +124,46 @@ struct RideMapHistoryDetailMap: View {
     let cameraDidChange: (MKCoordinateRegion) -> Void
     var scrubCursorCoordinate: CLLocationCoordinate2D? = nil
     var scrubCursorInGap: Bool = false
+    var coloredRouteSegments: [RideDetailColoredSegment] = []
+    @Binding var mapLayerStyle: RideMapLayerStyle
+
+    init(
+        points: [MobileRideMapRouteDisplayPoint],
+        showsRecordedEnd: Bool,
+        showsCurrentMarker: Bool,
+        routeID: String,
+        projectionVersion: UInt64,
+        endpointMetadata: MobileRideMapRouteEndpointMetadata,
+        cameraRegion: MobileRideMapCameraRegion?,
+        segments: [MobileRideMapSegmentDisplayMetadata],
+        state: RideMapHistoryRouteState,
+        cameraFitID: String?,
+        mapPosition: Binding<MapCameraPosition>,
+        isApplyingCamera: Binding<Bool>,
+        cameraDidChange: @escaping (MKCoordinateRegion) -> Void,
+        scrubCursorCoordinate: CLLocationCoordinate2D? = nil,
+        scrubCursorInGap: Bool = false,
+        coloredRouteSegments: [RideDetailColoredSegment] = [],
+        mapLayerStyle: Binding<RideMapLayerStyle> = .constant(.standard)
+    ) {
+        self.points = points
+        self.showsRecordedEnd = showsRecordedEnd
+        self.showsCurrentMarker = showsCurrentMarker
+        self.routeID = routeID
+        self.projectionVersion = projectionVersion
+        self.endpointMetadata = endpointMetadata
+        self.cameraRegion = cameraRegion
+        self.segments = segments
+        self.state = state
+        self.cameraFitID = cameraFitID
+        self._mapPosition = mapPosition
+        self._isApplyingCamera = isApplyingCamera
+        self.cameraDidChange = cameraDidChange
+        self.scrubCursorCoordinate = scrubCursorCoordinate
+        self.scrubCursorInGap = scrubCursorInGap
+        self.coloredRouteSegments = coloredRouteSegments
+        self._mapLayerStyle = mapLayerStyle
+    }
 
     var body: some View {
         ZStack {
@@ -144,8 +184,25 @@ struct RideMapHistoryDetailMap: View {
                 isApplyingCamera: $isApplyingCamera,
                 cameraDidChange: cameraDidChange,
                 scrubCursorCoordinate: scrubCursorCoordinate,
-                scrubCursorInGap: scrubCursorInGap
+                scrubCursorInGap: scrubCursorInGap,
+                coloredRouteSegments: coloredRouteSegments,
+                mapLayerStyle: mapLayerStyle
             )
+
+            VStack {
+                HStack {
+                    Spacer(minLength: 0)
+                    RideMapLayerSwitcher(selection: $mapLayerStyle)
+                }
+                Spacer(minLength: 0)
+                if !coloredRouteSegments.isEmpty {
+                    HStack {
+                        RideSpeedIntensityLegendPill()
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .padding(12)
 
             if state == .loading {
                 HStack(spacing: 8) {
@@ -233,6 +290,7 @@ struct RideMapHistoryDetailSummary: View {
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
     let detailTimeline: MobileRideDetailTimelineDto?
+    let detailAggregates: MobileRideDetailTelemetryAggregatesDto?
     let timelineListeningEvents: [MobileRideDetailListeningEventInputDto]
     @Binding var cursorElapsedMs: UInt64
     let activeListeningEventIndex: Int?
@@ -269,6 +327,7 @@ struct RideMapHistoryDetailSummary: View {
         mapPosition: Binding<MapCameraPosition>,
         isApplyingCamera: Binding<Bool>,
         detailTimeline: MobileRideDetailTimelineDto? = nil,
+        detailAggregates: MobileRideDetailTelemetryAggregatesDto? = nil,
         timelineListeningEvents: [MobileRideDetailListeningEventInputDto] = [],
         cursorElapsedMs: Binding<UInt64> = .constant(0),
         activeListeningEventIndex: Int? = nil,
@@ -302,6 +361,7 @@ struct RideMapHistoryDetailSummary: View {
         self._mapPosition = mapPosition
         self._isApplyingCamera = isApplyingCamera
         self.detailTimeline = detailTimeline
+        self.detailAggregates = detailAggregates
         self.timelineListeningEvents = timelineListeningEvents
         self._cursorElapsedMs = cursorElapsedMs
         self.activeListeningEventIndex = activeListeningEventIndex
@@ -356,6 +416,10 @@ struct RideMapHistoryDetailSummary: View {
                         cursorElapsedMs: $cursorElapsedMs
                     )
                     .padding(.top, 4)
+                }
+                if let detailAggregates {
+                    RideDetailPeakTelemetrySection(aggregates: detailAggregates)
+                        .padding(.top, 4)
                 }
                 RideMapRouteTruthView(
                     displayedPointCount: displayPointCount,

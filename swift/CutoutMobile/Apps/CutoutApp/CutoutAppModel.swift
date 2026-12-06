@@ -63,6 +63,7 @@ final class CutoutAppModel {
     private(set) var cameraMediaReferences: [CameraMediaReference] = []
 
     let rideCockpitTracker = MobileRideCockpitTracker()
+    private(set) var activeDemoSession: DemoSessionModel?
     private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
     private(set) var rideDisplayPreferencesError: String?
     @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
@@ -365,6 +366,16 @@ final class CutoutAppModel {
 
     var cockpitRideDistanceMillimetres: UInt64? {
         liveRide.snapshot?.liveActivityStatistics?.distanceMillimetres
+    }
+
+    func startDemoSession(profile: MobileDemoVehicleProfileDto) {
+        activeDemoSession?.stop()
+        activeDemoSession = DemoSessionModel(profile: profile)
+    }
+
+    func exitDemoSession() {
+        activeDemoSession?.stop()
+        activeDemoSession = nil
     }
 
     func cockpitHeadroomProjection(
@@ -848,6 +859,7 @@ final class CutoutAppModel {
     @ObservationIgnored private var websiteScreenshotRideFeed: Task<Void, Never>?
 
     isolated deinit {
+        activeDemoSession?.stop()
         rideMapRestoreTask?.cancel()
         musicHistoryRestoreTask?.cancel()
         restorationMarkerLoadTask?.cancel()

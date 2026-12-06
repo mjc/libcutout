@@ -124,6 +124,8 @@ final class RideHistoryModel {
     private var selectionCancellation: MobileRideMapProjectionCancellation?
     private var viewportTask: Task<Void, Never>?
     private var viewportCancellation: MobileRideMapProjectionCancellation?
+    private var thumbnailTask: Task<Void, Never>?
+    private var thumbnailGeneration: UInt64 = 0
 
     private(set) var error: MobileRideMapError?
     private(set) var rides = [MobileRideMapHistorySummaryDto]()
@@ -159,6 +161,9 @@ final class RideHistoryModel {
     private(set) var detailMusicError: MobileRideMapError?
     private(set) var detailTimeline: MobileRideDetailTimelineDto?
     private(set) var detailTimelineOriginWallClockMs: UInt64 = 0
+    private(set) var detailAggregates: MobileRideDetailTelemetryAggregatesDto?
+    private(set) var detailAggregatesByRideID = [String: MobileRideDetailTelemetryAggregatesDto]()
+    private(set) var routeThumbnailsByRideID = [String: [MobileRouteThumbnailPointDto]]()
     private(set) var detailProjectionRideID: String?
     private(set) var detailCameraRegion: MobileRideMapCameraRegion?
     private(set) var detailEndpointMetadata = MobileRideMapRouteEndpointMetadata.empty
@@ -203,6 +208,9 @@ final class RideHistoryModel {
         loadTask = nil
         pageTask?.cancel()
         pageTask = nil
+        thumbnailTask?.cancel()
+        thumbnailTask = nil
+        thumbnailGeneration &+= 1
         queryGeneration &+= 1
         invalidateProjectionWork()
         error = nil
@@ -492,9 +500,47 @@ final class RideHistoryModel {
                         projectedTimeline.originWallClockMs > 0
                         ? projectedTimeline.originWallClockMs
                         : rideCreatedAt
+                    let aggregateSamples = projectedTimeline.timeline.points.map {
+                        MobileRideDetailAggregateSampleDto(
+                            elapsedMs: $0.elapsedMs,
+                            speedMmPerS: $0.speedMmPerS,
+                            pwmPermille: $0.headroomPermille.map { $0 >= 1_000 ? 0 : 1_000 - $0 },
+                            altitudeMm: nil,
+                            temperatureMc: nil,
+                            batteryPercent: $0.batteryPercent,
+                            pitchMillidegrees: nil,
+                            accelMilliG: nil,
+                            segmentId: $0.segmentId
+                        )
+                    }
+                    let aggregates = mobileComputeRideDetailAggregates(samples: aggregateSamples)
+                    self.detailAggregates = aggregates
+                    self.detailAggregatesByRideID[request.rideID] = aggregates
+                    let thumbnail = RideRouteThumbnailView.buildPolyline(
+                        from: projectedTimeline.timeline.points.map {
+                            MobileRouteThumbnailInputPointDto(
+                                latitudeE7: $0.latitudeE7,
+                                longitudeE7: $0.longitudeE7,
+                                speedMmPerS: $0.speedMmPerS,
+                                segmentId: $0.segmentId
+                            )
+                        }
+                    )
+                    if !thumbnail.isEmpty {
+                        self.routeThumbnailsByRideID[request.rideID] = thumbnail
+                    }
                 } else {
                     self.detailTimeline = nil
                     self.detailTimelineOriginWallClockMs = 0
+                    self.detailAggregates = nil
+                    if !projection.points.isEmpty {
+                        let thumbnail = RideRouteThumbnailView.buildPolyline(
+                            from: RideDetailTimelineBuilder.thumbnailInputPoints(from: projection.points)
+                        )
+                        if !thumbnail.isEmpty {
+                            self.routeThumbnailsByRideID[request.rideID] = thumbnail
+                        }
+                    }
                 }
                 self.detailProjectionRideID = request.rideID
                 self.detailRoutePresence = projection.presence
@@ -527,6 +573,7 @@ final class RideHistoryModel {
                 self.detailMusicError = mappedError
                 self.detailTimeline = nil
                 self.detailTimelineOriginWallClockMs = 0
+                self.detailAggregates = nil
                 self.detailProjectionRideID = nil
                 self.detailRoutePresence = .emptyRide
                 self.replaceDisplayPoints([], truncated: false)
@@ -609,6 +656,7 @@ final class RideHistoryModel {
         clearMusicMetadata()
         detailTimeline = nil
         detailTimelineOriginWallClockMs = 0
+        detailAggregates = nil
         detailProjectionRideID = nil
         detailSourcePointsOmittedByBudget = false
         detailSourceSegmentsOmittedByBudget = false
@@ -649,10 +697,52 @@ final class RideHistoryModel {
         searchTask?.cancel()
         loadTask?.cancel()
         pageTask?.cancel()
+        thumbnailTask?.cancel()
         selectionTask?.cancel()
         selectionCancellation?.cancel()
         viewportTask?.cancel()
         viewportCancellation?.cancel()
+    }
+
+    func loadRouteThumbnailsIfNeeded() {
+        guard !rides.isEmpty, let mapState = stateProvider() as? MobileRideMapState else { return }
+        let missingRideIDs = Set(rides.map(\.rideID)).subtracting(routeThumbnailsByRideID.keys)
+        guard !missingRideIDs.isEmpty else { return }
+
+        thumbnailTask?.cancel()
+        thumbnailGeneration &+= 1
+        let generation = thumbnailGeneration
+        let filter = historyFilter
+
+        thumbnailTask = Task { [weak self] in
+            do {
+                let thumbnails = try await Self.runCancellableDetached(priority: .utility) {
+                    let context = try mapState.projectStoredHistoryContext(
+                        filter: filter,
+                        selectedRideID: nil,
+                        budget: .overview
+                    )
+                    var computed = [String: [MobileRouteThumbnailPointDto]]()
+                    for route in context.routes where !route.projection.points.isEmpty {
+                        let polyline = RideRouteThumbnailView.buildPolyline(
+                            from: RideDetailTimelineBuilder.thumbnailInputPoints(from: route.projection.points)
+                        )
+                        if !polyline.isEmpty {
+                            computed[route.rideID] = polyline
+                        }
+                    }
+                    return computed
+                }
+                guard let self, !Task.isCancelled, self.thumbnailGeneration == generation else { return }
+                self.thumbnailTask = nil
+                for (rideID, polyline) in thumbnails where self.routeThumbnailsByRideID[rideID] == nil {
+                    self.routeThumbnailsByRideID[rideID] = polyline
+                }
+            } catch {
+                guard let self, self.thumbnailGeneration == generation else { return }
+                self.thumbnailTask = nil
+            }
+        }
     }
 
     private func load(selecting requestedRideID: String? = nil) {
