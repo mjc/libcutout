@@ -5,7 +5,7 @@ use cutout_core::{
 };
 use cutout_protocols::{
     BEGODE_DATA_CHANNEL, BEGODE_SERVICE_CHANNEL, BegodeFalconModel, BenignControlSession,
-    MODEL_CATALOG, RegisteredEucSession, RegisteredModelDefinition,
+    MODEL_CATALOG, RegisteredModelDefinition, RegisteredProtocolSession,
 };
 const FAKE_PARSER_KEY: ParserKey = ParserKey::new("example-structured-parser");
 const FAKE_SESSION_KEY: SessionKey = SessionKey::new("example-structured-read-only");
@@ -34,8 +34,8 @@ const FAKE_AUTHORING: CompleteModelAuthoring = ModelAuthoring::new()
 
 static FAKE_MODEL: ModelRegistryEntry = FAKE_AUTHORING.registry_entry();
 
-fn fake_session() -> RegisteredEucSession {
-    RegisteredEucSession::BegodeFalcon(BenignControlSession::<BegodeFalconModel>::default())
+fn fake_session() -> RegisteredProtocolSession {
+    RegisteredProtocolSession::BegodeFalcon(BenignControlSession::<BegodeFalconModel>::default())
 }
 
 const FAKE_DEFINITION: RegisteredModelDefinition = RegisteredModelDefinition::new(
@@ -65,8 +65,10 @@ fn main() {
     assert_eq!(registration.model.model, "Structured Fixture Wheel");
     assert!(
         (match registration.construct() {
-            RegisteredEucSession::BegodeFalcon(_) => true,
-            RegisteredEucSession::NosfetAero(_) => false,
+            RegisteredProtocolSession::BegodeFalcon(_) => true,
+            RegisteredProtocolSession::NosfetAero(_) | RegisteredProtocolSession::ReadOnly(_) => {
+                false
+            }
         })
     );
     println!(

@@ -66,7 +66,7 @@ fn location_batch_uses_the_live_ingress_and_failed_start_stays_failed() {
     ));
     assert!(!service.start(missing));
     match service.flush() {
-        CaptureFlushOutcome::Failed { message } => assert!(!message.is_empty()),
+        CaptureFlushOutcome::Failed { message } => assert_ne!(message, ""),
         outcome => panic!("failed start was reported as {outcome:?}"),
     }
 

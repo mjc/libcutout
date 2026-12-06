@@ -1628,18 +1628,18 @@ impl PevcapWriteDisposition {
     /// every chunk is submitted. An empty write is rejected.
     #[must_use]
     pub fn aggregate(chunks: &[Self]) -> Self {
-        if chunks.is_empty() || chunks.iter().any(|chunk| *chunk == Self::Rejected) {
+        if chunks.is_empty() || chunks.contains(&Self::Rejected) {
             return Self::Rejected;
         }
-        let cancelled = chunks.iter().any(|chunk| *chunk == Self::Cancelled);
-        let submitted = chunks.iter().any(|chunk| *chunk == Self::Submitted);
+        let cancelled = chunks.contains(&Self::Cancelled);
+        let submitted = chunks.contains(&Self::Submitted);
         if cancelled && submitted {
             return Self::Rejected;
         }
         if cancelled {
             return Self::Cancelled;
         }
-        if chunks.iter().any(|chunk| *chunk == Self::Queued) {
+        if chunks.contains(&Self::Queued) {
             return Self::Queued;
         }
         Self::Submitted
@@ -3616,35 +3616,37 @@ impl VerifiedStringJson {
 }
 
 #[cfg(feature = "serde")]
-#[derive(Clone, Copy, Deserialize, Serialize)]
-enum ProtocolFamilyJson {
-    VeteranLeaperkimNosfet,
-    BegodeGotway,
-    Vesc,
-    Backfire,
+#[derive(Clone, Copy)]
+struct ProtocolFamilyJson(ProtocolFamily);
+
+#[cfg(feature = "serde")]
+impl Serialize for ProtocolFamilyJson {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0.canonical_name())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> Deserialize<'de> for ProtocolFamilyJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        ProtocolFamily::parse_slug(&raw)
+            .map(Self)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown protocol family: {raw}")))
+    }
 }
 
 #[cfg(feature = "serde")]
 impl From<ProtocolFamily> for ProtocolFamilyJson {
     fn from(family: ProtocolFamily) -> Self {
-        match family {
-            ProtocolFamily::VeteranLeaperkimNosfet => Self::VeteranLeaperkimNosfet,
-            ProtocolFamily::BegodeGotway => Self::BegodeGotway,
-            ProtocolFamily::Vesc => Self::Vesc,
-            ProtocolFamily::Backfire => Self::Backfire,
-        }
+        Self(family)
     }
 }
 
 #[cfg(feature = "serde")]
 impl ProtocolFamilyJson {
     const fn into_family(self) -> ProtocolFamily {
-        match self {
-            Self::VeteranLeaperkimNosfet => ProtocolFamily::VeteranLeaperkimNosfet,
-            Self::BegodeGotway => ProtocolFamily::BegodeGotway,
-            Self::Vesc => ProtocolFamily::Vesc,
-            Self::Backfire => ProtocolFamily::Backfire,
-        }
+        self.0
     }
 }
 
@@ -7023,5 +7025,51 @@ mod tests {
                 ),
             ],
         )
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn pevcap_header_round_trips_catalog_protocol_family_slugs() {
+        for slug in [
+            "kingsong",
+            "jbd-bms",
+            "zydtech-epf1",
+            "shimano-steps",
+            "stark-varg",
+        ] {
+            let family = ProtocolFamily::Catalog(
+                crate::ProtocolId::from_known_slug(slug).expect("registered catalog slug"),
+            );
+            let header = PevcapHeader::new(
+                WallClockUnixTimestamp::from_milliseconds(1_700_000_000_000),
+                "test-host",
+                None,
+                &[],
+                &[],
+                None,
+                Some(PevcapResolvedIdentity {
+                    protocol_family: Some(family),
+                    model: None,
+                    firmware: None,
+                }),
+                "0.1.0",
+                [0_u8; 32],
+                &[],
+            )
+            .expect("build pevcap header");
+            let mut jsonl = header.to_jsonl_line().expect("serialize pevcap header");
+            assert!(jsonl.contains(slug));
+            jsonl.push('\n');
+            let reader = PevcapReader::new(Cursor::new(jsonl.into_bytes()), PevcapEncoding::Jsonl)
+                .expect("read pevcap header");
+            assert_eq!(
+                reader
+                    .header()
+                    .resolved_identity
+                    .as_ref()
+                    .and_then(|identity| identity.protocol_family),
+                Some(family)
+            );
+        }
     }
 }

@@ -142,31 +142,98 @@ enum DeviceSessionEngine {
     Begode(Box<ConcreteFalconBenignControlSession>),
     Vesc(Box<VescSettingsSession>),
     Backfire(Box<crate::backfire::BackfireSession>),
+    ReadOnly(Box<crate::CatalogProtocolSession>),
+}
+
+impl DeviceSessionEngine {
+    fn as_vesc(&self) -> Option<&VescSettingsSession> {
+        match self {
+            Self::Vesc(session) => Some(session),
+            Self::Veteran(_) | Self::Begode(_) | Self::Backfire(_) | Self::ReadOnly(_) => None,
+        }
+    }
+
+    fn as_vesc_mut(&mut self) -> Option<&mut VescSettingsSession> {
+        match self {
+            Self::Vesc(session) => Some(session),
+            Self::Veteran(_) | Self::Begode(_) | Self::Backfire(_) | Self::ReadOnly(_) => None,
+        }
+    }
+
+    fn as_veteran(&self) -> Option<&ConcreteAeroBenignControlSession> {
+        match self {
+            Self::Veteran(session) => Some(session),
+            Self::Begode(_) | Self::Vesc(_) | Self::Backfire(_) | Self::ReadOnly(_) => None,
+        }
+    }
 }
 
 impl DeviceSession {
-    pub(crate) fn phone_drive_step(&self) -> Option<DeviceSessionStep> {
+    /// Constructs a read-only [`DeviceSession`] backed by any registered [`crate::CatalogProtocolSession`].
+    #[must_use]
+    pub fn from_catalog_session(session: crate::CatalogProtocolSession) -> Self {
+        let protocol = ProtocolFamily::Catalog(session.protocol_id());
+        let vehicle_kind = session.vehicle_kind();
+        Self {
+            identity: DeviceSessionIdentity {
+                protocol,
+                classification: VehicleClassification::from_protocol(vehicle_kind),
+                classification_requirement: if vehicle_kind == VehicleKind::Unknown {
+                    VehicleClassificationRequirement::UserSelectionRequired
+                } else {
+                    VehicleClassificationRequirement::Resolved
+                },
+                vesc_application: None,
+                vesc_application_query: None,
+                model: None,
+            },
+            engine: DeviceSessionEngine::ReadOnly(Box::new(session)),
+            user_classification: None,
+        }
+    }
+
+    /// Returns the catalog protocol identifier when this session is backed by [`crate::CatalogProtocolSession`].
+    #[must_use]
+    pub fn catalog_protocol_id(&self) -> Option<crate::ProtocolId> {
         match &self.engine {
-            DeviceSessionEngine::Vesc(session) => Some(session.current_step()),
+            DeviceSessionEngine::ReadOnly(session) => Some(session.protocol_id()),
             DeviceSessionEngine::Veteran(_)
             | DeviceSessionEngine::Begode(_)
+            | DeviceSessionEngine::Vesc(_)
             | DeviceSessionEngine::Backfire(_) => None,
         }
     }
 
+    /// Returns `true` when a catalog session lacks an inherent `VehicleKind` and allows user classification.
+    #[must_use]
+    pub(crate) fn is_catalog_vehicle_kind_configurable(&self) -> bool {
+        match &self.engine {
+            DeviceSessionEngine::ReadOnly(session) => {
+                session.vehicle_kind() == VehicleKind::Unknown
+            }
+            DeviceSessionEngine::Veteran(_)
+            | DeviceSessionEngine::Begode(_)
+            | DeviceSessionEngine::Vesc(_)
+            | DeviceSessionEngine::Backfire(_) => false,
+        }
+    }
+
+    pub(crate) fn phone_drive_step(&self) -> Option<DeviceSessionStep> {
+        self.engine.as_vesc().map(VescSettingsSession::current_step)
+    }
+
     pub(crate) fn configure_user_drivetrain(&mut self, value: cutout_core::VescDrivetrain) {
-        if let DeviceSessionEngine::Vesc(session) = &mut self.engine {
+        if let Some(session) = self.engine.as_vesc_mut() {
             session.configure_user_drivetrain(value);
         }
     }
     pub(crate) fn application_query_deadline(&self) -> Option<MonotonicTimestamp> {
-        match &self.engine {
-            DeviceSessionEngine::Vesc(session) => session.application_query_deadline(),
-            _ => None,
-        }
+        self.engine
+            .as_vesc()
+            .and_then(VescSettingsSession::application_query_deadline)
     }
     pub(crate) fn advance_application_query_deadlines(&mut self, at: MonotonicTimestamp) {
-        if let DeviceSessionEngine::Vesc(session) = &mut self.engine {
+        if let Some(session) = self.engine.as_vesc_mut() {
             session.advance_application_query_deadlines(at);
         }
     }
@@ -175,10 +242,9 @@ impl DeviceSession {
         id: cutout_core::ApplicationQueryId,
         at: MonotonicTimestamp,
     ) -> bool {
-        match &self.engine {
-            DeviceSessionEngine::Vesc(session) => session.application_query_is_current(id, at),
-            _ => false,
-        }
+        self.engine
+            .as_vesc()
+            .is_some_and(|session| session.application_query_is_current(id, at))
     }
     pub(crate) fn record_application_query_transport(
         &mut self,
@@ -188,21 +254,15 @@ impl DeviceSession {
         status: cutout_core::ApplicationQueryTransportStatus,
         at: MonotonicTimestamp,
     ) -> bool {
-        match &mut self.engine {
-            DeviceSessionEngine::Vesc(session) => {
-                session.record_application_query_transport(id, index, count, status, at)
-            }
-            _ => false,
-        }
+        self.engine.as_vesc_mut().is_some_and(|session| {
+            session.record_application_query_transport(id, index, count, status, at)
+        })
     }
 
     pub(crate) fn take_failed_setting_operation(&mut self) -> Option<u64> {
-        match &mut self.engine {
-            DeviceSessionEngine::Vesc(session) => session.take_failed_setting_operation(),
-            DeviceSessionEngine::Veteran(_)
-            | DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Backfire(_) => None,
-        }
+        self.engine
+            .as_vesc_mut()
+            .and_then(VescSettingsSession::take_failed_setting_operation)
     }
     pub(crate) fn record_setting_transport(
         &mut self,
@@ -210,7 +270,7 @@ impl DeviceSession {
         status: cutout_core::SettingTransportStatus,
         at: cutout_core::MonotonicTimestamp,
     ) {
-        if let DeviceSessionEngine::Vesc(session) = &mut self.engine {
+        if let Some(session) = self.engine.as_vesc_mut() {
             session.record_setting_transport(operation_id, status, at);
         }
     }
@@ -219,14 +279,9 @@ impl DeviceSession {
         operation_id: u64,
         at: cutout_core::MonotonicTimestamp,
     ) -> bool {
-        match &self.engine {
-            DeviceSessionEngine::Vesc(session) => {
-                session.setting_read_transport_is_current(operation_id, at)
-            }
-            DeviceSessionEngine::Veteran(_)
-            | DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Backfire(_) => false,
-        }
+        self.engine
+            .as_vesc()
+            .is_some_and(|session| session.setting_read_transport_is_current(operation_id, at))
     }
     pub(crate) fn record_setting_read_transport(
         &mut self,
@@ -234,27 +289,17 @@ impl DeviceSession {
         status: cutout_core::SettingTransportStatus,
         at: cutout_core::MonotonicTimestamp,
     ) -> bool {
-        match &mut self.engine {
-            DeviceSessionEngine::Vesc(session) => {
-                session.record_setting_read_transport(operation_id, status, at)
-            }
-            DeviceSessionEngine::Veteran(_)
-            | DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Backfire(_) => false,
-        }
+        self.engine
+            .as_vesc_mut()
+            .is_some_and(|session| session.record_setting_read_transport(operation_id, status, at))
     }
     pub(crate) fn setting_mutation_submitted_at(
         &self,
         operation_id: u64,
     ) -> Option<cutout_core::MonotonicTimestamp> {
-        match &self.engine {
-            DeviceSessionEngine::Vesc(session) => {
-                session.setting_mutation_submitted_at(operation_id)
-            }
-            DeviceSessionEngine::Veteran(_)
-            | DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Backfire(_) => None,
-        }
+        self.engine
+            .as_vesc()
+            .and_then(|session| session.setting_mutation_submitted_at(operation_id))
     }
     pub(crate) fn next_tick_at(&self) -> Option<cutout_core::MonotonicTimestamp> {
         match &self.engine {
@@ -262,6 +307,7 @@ impl DeviceSession {
             DeviceSessionEngine::Begode(session) => session.next_tick_at(),
             DeviceSessionEngine::Vesc(session) => session.next_tick_at(),
             DeviceSessionEngine::Backfire(_) => None,
+            DeviceSessionEngine::ReadOnly(session) => session.next_tick_at(),
         }
     }
 
@@ -279,13 +325,14 @@ impl DeviceSession {
             DeviceSessionEngine::Vesc(session) => {
                 session.setting_authorization_expires_at(authorization)
             }
-            DeviceSessionEngine::Backfire(_) => None,
+            DeviceSessionEngine::Backfire(_) | DeviceSessionEngine::ReadOnly(_) => None,
         }
     }
 
     pub(crate) fn notification_buffer_state(&self) -> crate::NotificationBufferState {
         match &self.engine {
             DeviceSessionEngine::Veteran(session) => session.notification_buffer_state(),
+            DeviceSessionEngine::ReadOnly(session) => session.notification_buffer_state(),
             DeviceSessionEngine::Begode(_)
             | DeviceSessionEngine::Vesc(_)
             | DeviceSessionEngine::Backfire(_) => crate::NotificationBufferState::Unknown,
@@ -295,12 +342,9 @@ impl DeviceSession {
     /// Latest validated raw settings pages exposed without client protocol parsing.
     #[must_use]
     pub fn raw_settings_pages(&self) -> &[crate::RawSettingsPage] {
-        match &self.engine {
-            DeviceSessionEngine::Veteran(session) => session.raw_settings_pages(),
-            DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Vesc(_)
-            | DeviceSessionEngine::Backfire(_) => &[],
-        }
+        self.engine
+            .as_veteran()
+            .map_or(&[], ConcreteAeroBenignControlSession::raw_settings_pages)
     }
 
     /// Constructs only from validated protocol evidence retained by the detector.
@@ -335,19 +379,37 @@ impl DeviceSession {
                 VehicleKind::Eskate,
                 DeviceSessionEngine::Backfire(Box::new(crate::backfire::BackfireSession::new())),
             ),
+            ProtocolFamilyState::Catalog(id) => {
+                let session = crate::CatalogProtocolSession::by_id(id.as_str())?;
+                let vehicle_kind = session.vehicle_kind();
+                (
+                    ProtocolFamily::Catalog(id),
+                    vehicle_kind,
+                    DeviceSessionEngine::ReadOnly(Box::new(session)),
+                )
+            }
         };
         let model = resolution.staged.model.filter(|model| {
             resolution.staged.confidence == IdentityConfidence::Model
                 && model.protocol_family == protocol
         });
+        let is_read_only_catalog = match &engine {
+            DeviceSessionEngine::ReadOnly(_) => true,
+            DeviceSessionEngine::Veteran(_)
+            | DeviceSessionEngine::Begode(_)
+            | DeviceSessionEngine::Vesc(_)
+            | DeviceSessionEngine::Backfire(_) => false,
+        };
         Some(Self {
             identity: DeviceSessionIdentity {
                 protocol,
                 classification: VehicleClassification::from_protocol(vehicle_kind),
-                classification_requirement: if vehicle_kind == VehicleKind::Unknown {
-                    VehicleClassificationRequirement::Pending
-                } else {
+                classification_requirement: if vehicle_kind != VehicleKind::Unknown {
                     VehicleClassificationRequirement::Resolved
+                } else if is_read_only_catalog {
+                    VehicleClassificationRequirement::UserSelectionRequired
+                } else {
+                    VehicleClassificationRequirement::Pending
                 },
                 vesc_application: None,
                 vesc_application_query: None,
@@ -401,9 +463,19 @@ impl DeviceSession {
                 self.user_classification = Some(classification);
                 true
             }
+            DeviceSessionEngine::ReadOnly(session)
+                if session.vehicle_kind() == VehicleKind::Unknown =>
+            {
+                self.user_classification = Some(classification);
+                self.identity.classification = classification;
+                self.identity.classification_requirement =
+                    VehicleClassificationRequirement::Resolved;
+                true
+            }
             DeviceSessionEngine::Veteran(_)
             | DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Backfire(_) => false,
+            | DeviceSessionEngine::Backfire(_)
+            | DeviceSessionEngine::ReadOnly(_) => false,
         }
     }
 
@@ -467,6 +539,7 @@ impl DeviceSession {
                 step
             }
             DeviceSessionEngine::Backfire(session) => session.ingest_typed(input),
+            DeviceSessionEngine::ReadOnly(session) => session.ingest_typed(input),
         }
     }
 
@@ -478,6 +551,7 @@ impl DeviceSession {
             DeviceSessionEngine::Begode(session) => session.current_snapshot(),
             DeviceSessionEngine::Vesc(session) => session.current_snapshot(),
             DeviceSessionEngine::Backfire(session) => session.current_snapshot(),
+            DeviceSessionEngine::ReadOnly(session) => session.current_snapshot(),
         }
     }
 
@@ -489,29 +563,24 @@ impl DeviceSession {
             DeviceSessionEngine::Begode(session) => session.diagnostics(),
             DeviceSessionEngine::Vesc(session) => session.diagnostics(),
             DeviceSessionEngine::Backfire(session) => session.diagnostics(),
+            DeviceSessionEngine::ReadOnly(session) => session.diagnostics(),
         }
     }
 
     /// Whether a full-configuration operation already owns the device's write slot.
     pub(crate) fn settings_busy(&self) -> bool {
-        match &self.engine {
-            DeviceSessionEngine::Vesc(session) => session.settings_busy(),
-            DeviceSessionEngine::Veteran(_)
-            | DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Backfire(_) => false,
-        }
+        self.engine
+            .as_vesc()
+            .is_some_and(VescSettingsSession::settings_busy)
     }
 
     pub(crate) fn settings_read_requires_reconnect(
         &self,
         at: cutout_core::MonotonicTimestamp,
     ) -> bool {
-        match &self.engine {
-            DeviceSessionEngine::Vesc(session) => session.settings_read_requires_reconnect(at),
-            DeviceSessionEngine::Veteran(_)
-            | DeviceSessionEngine::Begode(_)
-            | DeviceSessionEngine::Backfire(_) => false,
-        }
+        self.engine
+            .as_vesc()
+            .is_some_and(|session| session.settings_read_requires_reconnect(at))
     }
 
     /// Associates delayed settings stages with their original transport operation.
@@ -523,7 +592,7 @@ impl DeviceSession {
             DeviceSessionEngine::Veteran(session) => session.bind_setting_operation(id),
             DeviceSessionEngine::Begode(session) => session.bind_setting_operation(id),
             DeviceSessionEngine::Vesc(session) => session.bind_setting_operation(id),
-            DeviceSessionEngine::Backfire(_) => (None, 0),
+            DeviceSessionEngine::Backfire(_) | DeviceSessionEngine::ReadOnly(_) => (None, 0),
         }
     }
 
@@ -542,7 +611,7 @@ impl DeviceSession {
             DeviceSessionEngine::Vesc(session) => {
                 session.setting_write_is_current(authorization, at)
             }
-            DeviceSessionEngine::Backfire(_) => false,
+            DeviceSessionEngine::Backfire(_) | DeviceSessionEngine::ReadOnly(_) => false,
         }
     }
 
@@ -564,7 +633,7 @@ impl DeviceSession {
                 session.arm_settings_writes(state, speed, at_ms)
             }
             DeviceSessionEngine::Vesc(session) => session.arm_settings_writes(state, speed, at_ms),
-            DeviceSessionEngine::Backfire(_) => false,
+            DeviceSessionEngine::Backfire(_) | DeviceSessionEngine::ReadOnly(_) => false,
         }
     }
 }
@@ -779,5 +848,52 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn device_session_hosts_catalog_read_only_protocols_without_brand_match_arms() {
+        let catalog_session =
+            crate::CatalogProtocolSession::by_id("zydtech-epf1").expect("zydtech catalog entry");
+        let mut session = DeviceSession::from_catalog_session(catalog_session);
+        assert_eq!(
+            session.identity().protocol,
+            ProtocolFamily::Catalog(crate::ProtocolId::ZYDTECH_EPF1)
+        );
+        assert_eq!(
+            session.catalog_protocol_id(),
+            Some(crate::ProtocolId::ZYDTECH_EPF1)
+        );
+        assert_eq!(session.identity().vehicle_kind(), VehicleKind::Scooter);
+        assert_eq!(
+            session.notification_buffer_state(),
+            crate::NotificationBufferState::Empty
+        );
+
+        let link = session.ingest_typed(&SessionInputDto::LinkUp {
+            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+            max_write_len: None,
+        });
+        assert!(
+            link.outputs
+                .iter()
+                .any(|item| matches!(item, SessionOutput::Event(DeviceEvent::LinkUp(_))))
+        );
+
+        let golden: [u8; 25] = [
+            0xaf, 0x00, 0x19, 0x01, 0x02, 0x30, 0x00, 0x00, 0x00, 0x00, 0x01, 0x70, 0x00, 0x00,
+            0x18, 0x00, 0x01, 0x10, 0x00, 0x01, 0x10, 0x0c, 0x02, 0x06, 0x0c,
+        ];
+        let step = session.ingest_typed(&SessionInputDto::Notification {
+            channel: crate::protocols::zydtech::ZYDTECH_NOTIFY_CHANNEL.as_bytes(),
+            service: Some(crate::protocols::zydtech::ZYDTECH_SERVICE_CHANNEL.as_bytes()),
+            bytes: golden.to_vec(),
+            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 20 },
+        });
+        assert_eq!(step.error, None);
+        assert_eq!(
+            session.current_snapshot().voltage.map(|v| v.value),
+            Some(36_800)
+        );
+        assert!(!session.arm_settings_writes(RideOperatingStateDto::Parked, Some(0), 25));
     }
 }

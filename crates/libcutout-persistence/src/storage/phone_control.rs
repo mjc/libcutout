@@ -266,7 +266,8 @@ fn record_evidence(
     device_identity: &str,
     evidence: PhoneDriveEvidence,
 ) -> Result<(), StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let sequence = next_sequence(&transaction, device_identity)?;
     let affected = transaction
         .execute(

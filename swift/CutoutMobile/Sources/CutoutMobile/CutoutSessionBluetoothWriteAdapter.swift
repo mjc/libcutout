@@ -12,6 +12,7 @@ final class CutoutSessionBluetoothWriteAdapter {
             UInt64
         ) -> (CoreBluetoothWriteDisposition) -> Bool
     private let recordWrite: (BluetoothUuid, Data) -> Void
+    private let recordWriteWithResponse: (BluetoothUuid, Data) -> Void
 
     init(
         makeCaptureReceipt:
@@ -20,22 +21,35 @@ final class CutoutSessionBluetoothWriteAdapter {
                 Data,
                 UInt64
             ) -> (CoreBluetoothWriteDisposition) -> Bool,
-        recordWrite: @escaping (BluetoothUuid, Data) -> Void
+        recordWrite: @escaping (BluetoothUuid, Data) -> Void,
+        recordWriteWithResponse: @escaping (BluetoothUuid, Data) -> Void = { _, _ in }
     ) {
         self.makeCaptureReceipt = makeCaptureReceipt
         self.recordWrite = recordWrite
+        self.recordWriteWithResponse = recordWriteWithResponse
     }
 
     func submit(
         channel: BluetoothUuid,
         bytes: Data,
+        writeType: CBCharacteristicWriteType = .withoutResponse,
         priority: CoreBluetoothWritePriority = .ordinary,
         peripheral: CBPeripheral,
         characteristic: CBCharacteristic,
         isCurrent: @escaping () -> Bool,
         onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
     ) -> CoreBluetoothWriteDisposition {
-        submit(
+        if writeType == .withResponse {
+            guard isCurrent() else {
+                onReceipt(.cancelled)
+                return .cancelled
+            }
+            peripheral.writeValue(bytes, for: characteristic, type: .withResponse)
+            recordWriteWithResponse(channel, bytes)
+            onReceipt(.submitted)
+            return .submitted
+        }
+        return submit(
             channel: channel,
             bytes: bytes,
             priority: priority,

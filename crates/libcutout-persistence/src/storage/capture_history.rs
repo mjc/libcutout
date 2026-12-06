@@ -132,6 +132,13 @@ pub(super) fn list(
     cursor: Option<PevcapCaptureCursor>,
     limit: QueryLimit,
 ) -> Result<PevcapCapturePage, StorageError> {
+    struct ListedCapture {
+        imported_at_milliseconds: u64,
+        artifact_digest: String,
+        artifact_size: u64,
+        decoded: Option<StoredPevcapCapture>,
+    }
+
     let count =
         usize::try_from(limit.get()).map_err(|_| StorageError::InvalidQueryLimit(limit.get()))?;
     let fetch_limit = i64::from(limit.get()) + 1;
@@ -145,6 +152,7 @@ pub(super) fn list(
         "{SELECT_CAPTURES} {predicate}
         ORDER BY i.imported_at_ms DESC, i.artifact_digest DESC LIMIT ?1"
     );
+
     let mut statement = connection.prepare(&sql)?;
     let mut rows = if let Some(cursor) = cursor {
         statement.query(params![
@@ -155,12 +163,6 @@ pub(super) fn list(
     } else {
         statement.query([fetch_limit])?
     };
-    struct ListedCapture {
-        imported_at_milliseconds: u64,
-        artifact_digest: String,
-        artifact_size: u64,
-        decoded: Option<StoredPevcapCapture>,
-    }
 
     let mut listed = Vec::with_capacity(count + 1);
     while let Some(row) = rows.next()? {
@@ -732,7 +734,7 @@ mod tests {
         }
 
         let page = list(&connection, None, QueryLimit::new(10).unwrap()).unwrap();
-        assert!(page.unreadable.is_empty());
+        assert_eq!(page.unreadable.len(), 0);
         assert_eq!(page.captures.len(), 1);
         assert_eq!(
             page.captures[0].submission.source_artifact_id,
@@ -805,7 +807,7 @@ mod tests {
             .unwrap();
 
         let page = list(&connection, None, QueryLimit::new(10).unwrap()).unwrap();
-        assert!(page.unreadable.is_empty());
+        assert_eq!(page.unreadable.len(), 0);
         assert_eq!(page.captures.len(), 1);
         assert_eq!(page.captures[0].encoding, PevcapEncoding::Jsonl);
         assert_eq!(
@@ -835,7 +837,7 @@ mod tests {
         );
 
         let page = list(&connection, None, QueryLimit::new(10).unwrap()).unwrap();
-        assert!(page.unreadable.is_empty());
+        assert_eq!(page.unreadable.len(), 0);
         assert_eq!(page.captures.len(), 1);
         assert_eq!(
             page.captures[0].submission.source_artifact_id,
@@ -872,8 +874,8 @@ mod tests {
         );
 
         let page = list(&connection, None, QueryLimit::new(10).unwrap()).unwrap();
-        assert!(page.captures.is_empty());
-        assert!(page.unreadable.is_empty());
+        assert_eq!(page.captures.len(), 0);
+        assert_eq!(page.unreadable.len(), 0);
     }
 
     #[test]

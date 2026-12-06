@@ -78,6 +78,7 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
     case begodeGotway
     case vesc
     case backfire
+    case catalog
 
     init(_ dto: MobileProtocolFamilyDto) {
         switch dto {
@@ -89,6 +90,8 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
             self = .vesc
         case .backfire:
             self = .backfire
+        case .catalog:
+            self = .catalog
         }
     }
 
@@ -102,6 +105,8 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
             .vesc
         case .backfire:
             .backfire
+        case .catalog:
+            .catalog
         }
     }
 
@@ -109,8 +114,12 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
         switch self {
         case .veteranLeaperkimNosfet: .aero
         case .begodeGotway: .falcon
-        case .vesc, .backfire: nil
+        case .vesc, .backfire, .catalog: nil
         }
+    }
+
+    public var allowsRoutelessAdmission: Bool {
+        self == .vesc || self == .backfire || self == .catalog
     }
 
     var detectionAnnotation: String {
@@ -119,6 +128,7 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
         case .begodeGotway: "begode_gotway"
         case .vesc: "vesc"
         case .backfire: "backfire"
+        case .catalog: "catalog"
         }
     }
 }
@@ -153,6 +163,7 @@ public enum DeviceDetectionPendingProbe: Equatable, Hashable, Sendable {
 
 public struct DeviceDetectionResolution: Equatable, Hashable, Sendable {
     public let protocolFamily: DeviceDetectionProtocolFamily?
+    public let catalogProtocolID: String?
     public let awaitsPassiveEvidence: Bool
     public let protocolConflict: Bool
     public let veteranProtocolModelID: UInt16?
@@ -165,6 +176,7 @@ public struct DeviceDetectionResolution: Equatable, Hashable, Sendable {
 
     init(_ record: DeviceDetectionResolutionRecord) {
         self.protocolFamily = record.protocolFamily.map(DeviceDetectionProtocolFamily.init)
+        self.catalogProtocolID = record.catalogProtocolId
         self.awaitsPassiveEvidence = record.awaitsPassiveEvidence
         self.protocolConflict = record.protocolConflict
         self.veteranProtocolModelID = record.veteranProtocolModelId
@@ -192,6 +204,7 @@ extension DeviceDetectionResolution {
     ) -> DiscoveryCandidate {
         let resolution = DeviceDetectionResolutionRecord(
             protocolFamily: protocolFamily.map(\.dto),
+            catalogProtocolId: catalogProtocolID,
             awaitsPassiveEvidence: awaitsPassiveEvidence,
             protocolConflict: protocolConflict,
             veteranProtocolModelId: veteranProtocolModelID,
@@ -531,6 +544,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
     public let kind: SessionActionKind
     public let channel: Data
     public let bytes: Data
+    public let writeMode: MobileWriteModeDto?
     /// Rust-owned transport operation identity for native receipt correlation.
     public let operationID: UInt64?
     /// Typed admission for application discovery, independent from the settings lane.
@@ -547,6 +561,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
         kind: SessionActionKind,
         channel: Data,
         bytes: Data,
+        writeMode: MobileWriteModeDto? = nil,
         operationID: UInt64? = nil,
         applicationQuery: MobileApplicationQueryWriteDto? = nil,
         phoneDrive: MobilePhoneDriveWriteDto? = nil,
@@ -559,6 +574,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
         self.kind = kind
         self.channel = channel
         self.bytes = bytes
+        self.writeMode = writeMode
         self.operationID = operationID
         self.applicationQuery = applicationQuery
         self.phoneDrive = phoneDrive
@@ -620,6 +636,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
         self.kind = SessionActionKind(dto.kind)
         self.channel = dto.channel
         self.bytes = dto.bytes
+        self.writeMode = dto.writeMode
         self.operationID = dto.operationId
         self.applicationQuery = dto.applicationQuery
         self.phoneDrive = dto.phoneDrive
@@ -2015,7 +2032,9 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         connectedPlatformIdentifier: String? = nil
     ) {
         let telemetry = displayState.telemetry ?? TelemetrySnapshot()
-        guard telemetry.hasVisibleRideValues || identity?.protocol == .vesc || identity?.protocol == .backfire
+        guard
+            telemetry.hasVisibleRideValues || identity?.protocol == .vesc || identity?.protocol == .backfire
+                || identity?.protocol == .catalog
         else { return nil }
         let recording = displayState.logicalRide
         let statistics = recording.flatMap {
@@ -2031,18 +2050,29 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         let routeDistance =
             (recording?.summary.pointCount ?? 0) > 0
             ? statistics.map { Distance(value: $0.distanceMillimetres) } : nil
-        let boardDistances = identity?.protocol == .backfire
+        let boardDistances = identity?.protocol == .backfire || identity?.protocol == .catalog
+        let application: VescApplication =
+            boardDistances ? .absent : (identity?.vescApplication ?? .pending)
+        let tripDistance: Distance? =
+            switch identity?.protocol {
+            case .backfire:
+                telemetry.tripDistance
+            case .catalog:
+                telemetry.tripDistance ?? routeDistance
+            default:
+                routeDistance
+            }
         self.init(
             title: title ?? Self.defaultTitle,
             vehicleKind: identity?.vehicleKind ?? .unknown,
-            application: identity?.protocol == .backfire ? .absent : (identity?.vescApplication ?? .pending),
+            application: application,
             controllerState: .unknown,
             operatingState: telemetry.operatingState,
             operatingMode: telemetry.vescOperatingMode ?? .unknown,
             warning: telemetry.vescWarning ?? .unknown,
             stopReason: telemetry.vescStopReason ?? .none,
             boardSpeed: telemetry.speed,
-            tripDistance: boardDistances ? telemetry.tripDistance : routeDistance,
+            tripDistance: tripDistance,
             odometer: boardDistances ? telemetry.distance : nil,
             rideDuration: statistics.map { MonotonicMilliseconds($0.durationMilliseconds) },
             dutyCycle: telemetry.pwm,
@@ -2060,7 +2090,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
             motorTemperature: telemetry.motorTemperature,
             footpad: telemetry.footpad,
             lastUpdate: telemetry.at ?? displayState.lastUpdate,
-            isVescProtocol: identity?.protocol != .backfire
+            isVescProtocol: identity?.protocol != .backfire && identity?.protocol != .catalog
         )
     }
 
@@ -4868,6 +4898,13 @@ public enum CoreBluetoothPlannedOperation: Equatable, Hashable, Sendable {
         bytes: Data,
         operationID: UInt64
     )
+    case writeWithResponse(channel: BluetoothUuid, bytes: Data)
+    /// A native write-with-response carrying the Rust operation identity that owns it.
+    case writeWithResponseWithOperationID(
+        channel: BluetoothUuid,
+        bytes: Data,
+        operationID: UInt64
+    )
     case disconnect
 }
 
@@ -4889,15 +4926,24 @@ public struct CoreBluetoothTransportPlanner: Equatable, Hashable, Sendable {
             guard let channel = BluetoothUuid(action.channel) else {
                 return []
             }
+            let withResponse = action.writeMode == .withResponse
             return chunked(action.bytes, by: Int(writeLimit.rawValue)).map { bytes in
                 if let operationID = action.operationID {
-                    return .writeWithoutResponseWithOperationID(
-                        channel: channel,
-                        bytes: bytes,
-                        operationID: operationID
-                    )
+                    return withResponse
+                        ? .writeWithResponseWithOperationID(
+                            channel: channel,
+                            bytes: bytes,
+                            operationID: operationID
+                        )
+                        : .writeWithoutResponseWithOperationID(
+                            channel: channel,
+                            bytes: bytes,
+                            operationID: operationID
+                        )
                 }
-                return .writeWithoutResponse(channel: channel, bytes: bytes)
+                return withResponse
+                    ? .writeWithResponse(channel: channel, bytes: bytes)
+                    : .writeWithoutResponse(channel: channel, bytes: bytes)
             }
         case .disconnect:
             return [.disconnect]
@@ -4971,6 +5017,10 @@ public protocol CoreBluetoothOperationSink: AnyObject {
         channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
         onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
     ) -> CoreBluetoothWriteDisposition
+    func writeWithResponse(
+        channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+    ) -> CoreBluetoothWriteDisposition
     func canSubmitWithoutResponse() -> Bool
     func disconnect()
     func peripheralIsReadyToSendWithoutResponse()
@@ -5011,6 +5061,14 @@ extension CoreBluetoothOperationSink {
     public func canSubmitWithoutResponse() -> Bool { true }
     public func peripheralIsReadyToSendWithoutResponse() {}
     public func clearPendingWithoutResponseWrites() {}
+
+    public func writeWithResponse(
+        channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+    ) -> CoreBluetoothWriteDisposition {
+        onReceipt(.rejected)
+        return .rejected
+    }
 }
 
 /// Queue-confined pending native writes, including their eventual transport receipts.
@@ -5141,6 +5199,20 @@ public struct CoreBluetoothOperationExecutor {
                 return .rejected
             }
             return sink.writeWithoutResponse(
+                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
+        case .writeWithResponse(let channel, let bytes):
+            guard let sink else {
+                onWriteReceipt(.rejected)
+                return .rejected
+            }
+            return sink.writeWithResponse(
+                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
+        case .writeWithResponseWithOperationID(let channel, let bytes, _):
+            guard let sink else {
+                onWriteReceipt(.rejected)
+                return .rejected
+            }
+            return sink.writeWithResponse(
                 channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
         case .disconnect:
             sink?.disconnect()
@@ -5535,13 +5607,45 @@ extension CoreBluetoothScanPolicy {
             channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
             onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
         ) -> CoreBluetoothWriteDisposition {
+            submitWrite(
+                channel: channel, bytes: bytes, writeType: .withoutResponse,
+                priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
+            )
+        }
+
+        public func writeWithResponse(
+            channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+            onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+        ) -> CoreBluetoothWriteDisposition {
+            submitWrite(
+                channel: channel, bytes: bytes, writeType: .withResponse,
+                priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
+            )
+        }
+
+        private func submitWrite(
+            channel: BluetoothUuid, bytes: Data, writeType: CBCharacteristicWriteType,
+            priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+            onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+        ) -> CoreBluetoothWriteDisposition {
             guard let characteristic = peripheral.characteristic(for: channel) else {
                 onReceipt(.rejected)
                 return .rejected
             }
-            guard characteristic.properties.contains(.writeWithoutResponse) else {
+            let requiredProperty: CBCharacteristicProperties =
+                writeType == .withResponse ? .write : .writeWithoutResponse
+            guard characteristic.properties.contains(requiredProperty) else {
                 onReceipt(.rejected)
                 return .rejected
+            }
+            if writeType == .withResponse {
+                guard isCurrent() else {
+                    onReceipt(.cancelled)
+                    return .cancelled
+                }
+                peripheral.writeValue(bytes, for: characteristic, type: .withResponse)
+                onReceipt(.submitted)
+                return .submitted
             }
             return pendingWithoutResponseWrites.submit(
                 canSend: { peripheral.canSendWriteWithoutResponse },

@@ -1001,6 +1001,30 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
         XCTAssertEqual(LiveActivityRideIdentity.accessibilityLabel, "Device")
         XCTAssertEqual(LiveActivityRideSnapshot.activityAccessibilityLabel, "CutOut ride")
     }
+
+    func testCatalogDeviceIdentitySelectsElectricUnicycleInstrumentOnlyForEucVehicleKind() {
+        let ride = liveRideState(
+            speed: 12_000,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(1_000), operatingState: .riding, pwm: DutyCycle(permille: 800)))
+        let eucSnapshot = LiveActivityRideSnapshot(
+            identity: .device("KingSong"),
+            deviceIdentity: MobileDeviceIdentityDto(
+                protocol: .catalog, vehicleKind: .electricUnicycle,
+                classificationProvenance: .protocol, classificationRequirement: .resolved,
+                vescApplication: nil, vescApplicationQuery: nil, model: nil),
+            rideState: ride)
+        XCTAssertEqual(eucSnapshot.headroomSeverity, .reduceAcceleration)
+
+        let ebikeSnapshot = LiveActivityRideSnapshot(
+            identity: .device("Fiido"),
+            deviceIdentity: MobileDeviceIdentityDto(
+                protocol: .catalog, vehicleKind: .ebike,
+                classificationProvenance: .protocol, classificationRequirement: .resolved,
+                vescApplication: nil, vescApplicationQuery: nil, model: nil),
+            rideState: ride)
+        XCTAssertEqual(ebikeSnapshot.headroomSeverity, .notApplicable)
+    }
 }
 
 private func liveRideState(speed: Int32?, telemetry: TelemetrySnapshot) -> EucRideScreenState {

@@ -52,7 +52,7 @@ public func opensBoardRideShell(
     case .electricUnicycle:
         false
     case nil:
-        protocolFamily == .vesc || protocolFamily == .backfire
+        protocolFamily?.allowsRoutelessAdmission == true
     }
 }
 

@@ -401,7 +401,7 @@ final class DeviceSessionTransport: @unchecked Sendable {
             guard !invalidated, state.verifiedConnectionAttemptIsCurrent(token: token) else { return }
             if waitingForSubscription != nil {
                 pendingOperations.append((operation, applicationQuery, phoneDrive, onReceipt))
-                if case .writeWithoutResponse = operation { onReceipt(.queued) }
+                if isWrite(operation) { onReceipt(.queued) }
                 continue
             }
             // An already-enabled characteristic can acknowledge synchronously.
@@ -446,7 +446,8 @@ final class DeviceSessionTransport: @unchecked Sendable {
 
     private func isWrite(_ operation: CoreBluetoothPlannedOperation) -> Bool {
         switch operation {
-        case .writeWithoutResponse, .writeWithoutResponseWithOperationID:
+        case .writeWithoutResponse, .writeWithoutResponseWithOperationID,
+            .writeWithResponse, .writeWithResponseWithOperationID:
             return true
         case .subscribe, .disconnect:
             return false
@@ -454,10 +455,13 @@ final class DeviceSessionTransport: @unchecked Sendable {
     }
 
     private func operationID(of operation: CoreBluetoothPlannedOperation) -> UInt64? {
-        guard case .writeWithoutResponseWithOperationID(_, _, let operationID) = operation else {
+        switch operation {
+        case .writeWithoutResponseWithOperationID(_, _, let operationID),
+            .writeWithResponseWithOperationID(_, _, let operationID):
+            return operationID
+        case .subscribe, .writeWithoutResponse, .writeWithResponse, .disconnect:
             return nil
         }
-        return operationID
     }
 
     private func publishPhoneDriveSnapshot() {

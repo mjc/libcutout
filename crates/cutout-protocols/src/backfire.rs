@@ -14,23 +14,17 @@ use cutout_core::{
 use crate::DeviceSessionStep;
 
 /// Service `0000f1f0-0000-1000-8000-00805f9b34fb`.
-pub const BACKFIRE_SERVICE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf0, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BACKFIRE_SERVICE_CHANNEL: GattChannel = crate::SHARED_F1F0_SERVICE_CHANNEL;
 
 /// Write characteristic `0000f1f1-0000-1000-8000-00805f9b34fb`.
 ///
 /// Present in the archived controller and intentionally unused. No payload is pinned.
-pub const BACKFIRE_WRITE_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf1, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BACKFIRE_WRITE_CHANNEL: GattChannel = crate::SHARED_F1F1_WRITE_CHANNEL;
 
 /// Telemetry characteristic `0000f1f2-0000-1000-8000-00805f9b34fb`.
 ///
 /// The archived map marks it readable. Discovery observes it only through notify.
-pub const BACKFIRE_TELEMETRY_CHANNEL: GattChannel = GattChannel::from_bytes([
-    0x00, 0x00, 0xf1, 0xf2, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
-]);
+pub const BACKFIRE_TELEMETRY_CHANNEL: GattChannel = crate::SHARED_F1F2_NOTIFY_CHANNEL;
 
 const FRAME_LEN: usize = 25;
 const BODY_LEN: usize = 23;
@@ -99,7 +93,7 @@ impl BackfireReport {
         }
         let body = bytes.get(..BODY_LEN)?;
         let stored = stored_crc(bytes)?;
-        if crc16_modbus(body) != stored {
+        if crate::wire_crc::crc16_modbus(body) != stored {
             return None;
         }
         let mode = BackfireRideMode::from_byte(*bytes.get(MODE_INDEX)?);
@@ -213,7 +207,9 @@ pub(crate) fn admits_from_notification(
 /// Characteristics a host may enable before a protocol frame arrives.
 ///
 /// FFE0, FFF0, and Nordic UART contribute each notify or indicate characteristic
-/// except the Backfire telemetry UUID. F1F0 contributes that UUID only when it notifies.
+/// except the Backfire telemetry UUID. F1F0 contributes that UUID only when it notifies,
+/// and registered catalog protocols contribute their exact pinned `(service, notify_channel)`
+/// pairs only when that characteristic notifies.
 #[must_use]
 pub fn discovery_subscription_channels(fingerprints: &[GattFingerprint]) -> Vec<GattChannel> {
     let mut channels = passive_observation_channels(fingerprints);
@@ -222,9 +218,19 @@ pub fn discovery_subscription_channels(fingerprints: &[GattFingerprint]) -> Vec<
         let blanket = BluetoothServiceUuid::DISCOVERY_NOTIFICATION_SERVICES
             .iter()
             .any(|known| known.as_bytes() == &service);
-        if blanket
+        let is_standard_battery_level = fingerprint.service
+            == crate::protocols::ble_cycling::BLE_BATTERY_SERVICE_CHANNEL
+            && fingerprint.characteristic
+                == crate::protocols::ble_cycling::BLE_BATTERY_LEVEL_CHANNEL;
+        let pinned_catalog = !is_standard_battery_level
+            && fingerprint.roles.supports_notify()
+            && crate::PROTOCOL_DESCRIPTORS.iter().any(|descriptor| {
+                descriptor.allows_notify_pair(fingerprint.service, fingerprint.characteristic)
+            });
+        if ((blanket
             && fingerprint.characteristic != BACKFIRE_TELEMETRY_CHANNEL
-            && (fingerprint.roles.supports_notify() || fingerprint.roles.supports_indicate())
+            && (fingerprint.roles.supports_notify() || fingerprint.roles.supports_indicate()))
+            || pinned_catalog)
             && !channels.contains(&fingerprint.characteristic)
         {
             channels.push(fingerprint.characteristic);
@@ -306,19 +312,6 @@ impl ProtocolSession for BackfireReactor {
     }
 }
 
-/// CRC-16/MODBUS: init `0xFFFF`, reflected polynomial `0xA001`, xorout `0x0000`.
-fn crc16_modbus(bytes: &[u8]) -> u16 {
-    bytes.iter().fold(0xffff, |crc, byte| {
-        (0..8).fold(crc ^ u16::from(*byte), |crc, _| {
-            if crc & 1 == 1 {
-                (crc >> 1) ^ 0xa001
-            } else {
-                crc >> 1
-            }
-        })
-    })
-}
-
 fn stored_crc(bytes: &[u8]) -> Option<u16> {
     let suffix = bytes.get(BODY_LEN..FRAME_LEN)?;
     let [low, high]: [u8; 2] = suffix.try_into().ok()?;
@@ -357,6 +350,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::wire_crc::crc16_modbus;
     use crate::{
         DeviceDetectionEvent, DeviceDetectionResolution, DeviceDetectionSession, DeviceSession,
         ProtocolFamilyState,
@@ -874,6 +868,21 @@ mod tests {
         assert_eq!(
             discovery_subscription_channels(&[telemetry, telemetry, other_notify, ffe1_notify]),
             vec![BACKFIRE_TELEMETRY_CHANNEL, ffe1]
+        );
+
+        let vesc_notify = fingerprint(
+            crate::NORDIC_UART_SERVICE_CHANNEL,
+            crate::VESC_NOTIFY_CHANNEL,
+            GattRoles::empty().with_notify(),
+        );
+        let battery_level = fingerprint(
+            crate::protocols::ble_cycling::BLE_BATTERY_SERVICE_CHANNEL,
+            crate::protocols::ble_cycling::BLE_BATTERY_LEVEL_CHANNEL,
+            GattRoles::empty().with_notify(),
+        );
+        assert_eq!(
+            discovery_subscription_channels(&[vesc_notify, battery_level]),
+            vec![crate::VESC_NOTIFY_CHANNEL]
         );
     }
 

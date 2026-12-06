@@ -724,7 +724,9 @@ class AndroidBleClient(
                     inventory.forEach { diagnostics.recordFingerprint(token, it) }
                 }
                 view = view.copy(phase = NativePhase.IDENTIFYING)
-                mobileDiscoverySubscriptionChannels(inventory).forEach { subscribe(it) }
+                val discoveryChannels = mobileDiscoverySubscriptionChannels(inventory)
+                hasDiscoverySubscriptions = discoveryChannels.isNotEmpty()
+                discoveryChannels.forEach { subscribe(it) }
                 characteristics.zip(inventory).filter { (characteristic, fingerprint) ->
                     characteristic.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0
                         && mobileDiscoveryReadPermitted(fingerprint)
@@ -826,8 +828,20 @@ class AndroidBleClient(
             output.bmsSnapshot?.let { view = view.copy(bms = it) }
             when (output.kind) {
                 MobileSessionOutputKindDto.SUBSCRIBE -> subscribe(output.channel)
-                MobileSessionOutputKindDto.WRITE -> write(output.channel, output.bytes,
-                    output.operationId, applicationQuery = output.applicationQuery)
+                MobileSessionOutputKindDto.WRITE -> {
+                    val mode = when (output.writeMode) {
+                        MobileWriteModeDto.WITH_RESPONSE -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                        MobileWriteModeDto.WITHOUT_RESPONSE -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        null -> null
+                    }
+                    write(
+                        output.channel,
+                        output.bytes,
+                        output.operationId,
+                        mode = mode,
+                        applicationQuery = output.applicationQuery,
+                    )
+                }
                 MobileSessionOutputKindDto.DISCONNECT -> fail("Device requested disconnect")
                 else -> Unit // Semantic outputs are already projected by Rust into the paired snapshot.
             }
@@ -867,6 +881,7 @@ class AndroidBleClient(
         }
 
         private var vescIdentificationRequested = false
+        private var hasDiscoverySubscriptions = false
 
         private fun requestVescIdentification() {
             if (vescIdentificationRequested || !current()) return
@@ -914,7 +929,7 @@ class AndroidBleClient(
         private fun armProtocolDetectionSilence() {
             if (protocolSilenceArmed || !current()) return
             if (state.connectionAttemptSnapshot().readiness != MobileConnectionReadinessDto.PENDING) return
-            if (characteristics.none { it.uuid == VESC_NOTIFY }) return
+            if (characteristics.none { it.uuid == VESC_NOTIFY } && !hasDiscoverySubscriptions) return
             protocolSilenceArmed = true
             cancelDetectionSilence = timers.after(protocolDetectionResponseTimeoutMs().toLong()) {
                 cancelDetectionSilence = null
