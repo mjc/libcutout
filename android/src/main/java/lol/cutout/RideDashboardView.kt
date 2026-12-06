@@ -57,6 +57,7 @@ class RideDashboardView(
     private var surfaceKey: String? = null
     private var latestPresentation: BlePresentation? = null
     private var latestChargeEstimate: MobileChargeEstimateStateDto? = null
+    private var latestVehicleNickname: String? = null
     private val stalenessHandler = Handler(Looper.getMainLooper())
     private val stalenessRefreshRunnable = Runnable {
         val current = latestPresentation ?: return@Runnable
@@ -186,9 +187,14 @@ class RideDashboardView(
         }
     }
 
-    fun render(value: BlePresentation, chargeEstimate: MobileChargeEstimateStateDto? = null) {
+    fun render(
+        value: BlePresentation,
+        chargeEstimate: MobileChargeEstimateStateDto? = null,
+        vehicleNickname: String? = latestVehicleNickname,
+    ) {
         latestPresentation = value
         latestChargeEstimate = chargeEstimate
+        latestVehicleNickname = vehicleNickname
         val identity = value.session?.identity
         val connection = value.session?.connection
         val token = connection?.token
@@ -224,7 +230,8 @@ class RideDashboardView(
         val palette = activePalette()
         setBackgroundColor(palette.canvas)
 
-        identityTitle = identity?.model
+        identityTitle = vehicleNickname?.trim()?.takeIf(String::isNotBlank)
+            ?: identity?.model
             ?: token?.platformIdentifier?.let { id -> value.devices.firstOrNull { it.id == id }?.name }
             ?: if (identity?.protocol == MobileProtocolFamilyDto.VESC) context.getString(R.string.ride_vesc_default_title)
             else context.getString(R.string.find_pev)

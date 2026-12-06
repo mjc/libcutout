@@ -2455,6 +2455,14 @@ public final class CutoutSessionCore: NSObject {
     private func prepareConnectionAttempt(to peripheral: CBPeripheral) {
         assertOnBleQueue()
         let previous = self.peripheral
+        let previousPlatformIdentifier =
+            connectionAttempt?.token.platformIdentifier ?? previous?.identifier.uuidString
+        if let previousPlatformIdentifier,
+            previousPlatformIdentifier != peripheral.identifier.uuidString
+        {
+            vescBoardProfile = nil
+            chargeEstimateProfile = nil
+        }
         liveOwner?.invalidate()
         liveOwner = nil
         let snapshot: ConnectionSnapshot

@@ -394,13 +394,17 @@ final class DevicePresentationModel {
         }
         return rideState
     }
-    var vescRideSnapshot: VescRideSnapshot? {
+    func vescRideSnapshot(titleOverride: String? = nil) -> VescRideSnapshot? {
         VescRideSnapshot(
             displayState: displayState,
-            title: selectedRideTitle,
+            title: titleOverride ?? selectedRideTitle,
             identity: deviceSessionSnapshot?.identity,
             connectedPlatformIdentifier: selectedRideIdentifier
         )
+    }
+
+    var vescRideSnapshot: VescRideSnapshot? {
+        vescRideSnapshot(titleOverride: nil)
     }
     var connectionStatusText: String { connectionState.statusText ?? phase.displayText }
 

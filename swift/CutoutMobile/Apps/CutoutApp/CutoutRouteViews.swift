@@ -254,7 +254,7 @@ struct EucRideRouteView: View {
             let projection = resolvedProjection(for: currentState, at: now)
             EucRideScreenView(
                 rideState: currentState,
-                rideTitle: model.device.selectedRideTitle,
+                rideTitle: model.selectedRideTitle,
                 now: now,
                 captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
                 connectionStatusText: model.device.connectionStatusText,

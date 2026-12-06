@@ -96,7 +96,19 @@ final class CutoutAppModel {
     @ObservationIgnored private var garageGeneration: UInt64 = 0
     @ObservationIgnored private var lastGarageUpsert: GarageUpsertThrottleState?
 
-    var selectedRideTitle: String? { device.selectedRideTitle }
+    func garageNickname(for platformIdentifier: String?) -> String? {
+        guard let platformIdentifier else { return nil }
+        let trimmed =
+            garageVehicles
+            .first { $0.platformIdentifier == platformIdentifier }?
+            .nickname?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
+    }
+
+    var selectedRideTitle: String? {
+        garageNickname(for: currentCockpitDeviceIdentity) ?? device.selectedRideTitle
+    }
 
     /// The private-send review survives leaving the sheet. A finished send starts a new one.
     func captureSubmissionBatchReview(
@@ -333,7 +345,11 @@ final class CutoutAppModel {
 
     var rideState: EucRideScreenState { device.rideState }
     var eucRidePresentationState: EucRideScreenState? { device.eucRidePresentationState }
-    var vescRideSnapshot: VescRideSnapshot? { device.vescRideSnapshot }
+    var vescRideSnapshot: VescRideSnapshot? {
+        device.vescRideSnapshot(
+            titleOverride: garageNickname(for: currentCockpitDeviceIdentity)
+        )
+    }
     var connectionStatusText: String { device.connectionStatusText }
 
     func selectVehicleKind(_ kind: VehicleKind, token: ConnectionAttemptToken) async throws {

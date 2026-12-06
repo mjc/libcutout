@@ -165,7 +165,8 @@ struct RideMapRouteView: View {
 
     private func vehicleName(for identity: String?) -> String? {
         guard let identity else { return nil }
-        return history.vehicleNames[identity]
+        return model.garageNickname(for: identity)
+            ?? history.vehicleNames[identity]
             ?? model.device.rideMapVehicleName(for: identity)
     }
 
@@ -283,7 +284,8 @@ struct RideMapRouteView: View {
             availability: liveRide.availability,
             storageError: liveRide.storageError,
             speed: model.rideMapSpeed,
-            vehicleName: model.device.rideMapVehicleName,
+            vehicleName: model.garageNickname(for: model.currentCockpitDeviceIdentity)
+                ?? model.device.rideMapVehicleName,
             mapError: liveRide.error,
             telemetryState: liveRide.telemetryState,
             pointsTruncated: liveRide.pointsTruncated,

@@ -286,7 +286,7 @@ class MainActivity : Activity() {
                 ride.resetDisplayPreferences(displayVehicleKind)
             }
         }
-        ride.render(value, value.chargeEstimate)
+        ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
         persistGarageSnapshotIfNeeded(value)
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         settings.render(value.settings)
@@ -298,10 +298,18 @@ class MainActivity : Activity() {
         if (resumed) maintainForegroundWork()
     }
 
+    private fun activeVehicleNickname(value: BlePresentation = latest): String? {
+        val id = value.session?.connection?.token?.platformIdentifier
+            ?: value.selectedVehicleIdentifier
+            ?: return null
+        return garageVehiclesById[id]?.nickname?.trim()?.takeIf(String::isNotBlank)
+    }
+
     private fun applyGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
         if (isFinishing || isDestroyed) return
         garageVehiclesById = vehicles.associateBy { it.platformIdentifier }
         picker.setGarageVehicles(vehicles)
+        ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
     }
 
     private fun loadGarageVehicles() {
