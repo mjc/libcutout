@@ -172,6 +172,54 @@ import XCTest
             )
         }
 
+        func testGloveReadyMapControlsFitAtNarrowAndAccessibleSizes() throws {
+            let states: [(MobileRideMapStateDto?, [MobileRideMapActionDto], String)] = [
+                (nil, [.start], "controls-start"),
+                (.active, [.pause, .stop], "controls-active"),
+                (.paused, [.resume, .stop, .save, .discard], "controls-paused"),
+                (.stopped, [.save, .discard], "controls-stopped"),
+            ]
+            for (state, actions, label) in states {
+                for width: CGFloat in [288, 358] {
+                    for textSize in [DynamicTypeSize.large, .accessibility3] {
+                        let controls = RideMapControlsView(
+                            state: state,
+                            allowedActions: actions,
+                            isDiscardConfirmationPresented: .constant(false),
+                            pause: {},
+                            resume: {},
+                            save: {},
+                            stop: {},
+                            start: {}
+                        )
+                        let size = try renderedSize(
+                            controls, width: width, textSize: textSize, name: label
+                        )
+                        XCTAssertGreaterThanOrEqual(size.height, 56)
+                    }
+                }
+            }
+        }
+
+        func testChargingActiveRideBannerFitsAtNarrowAndAccessibleSizes() throws {
+            let palette = RideCockpitPaletteTokens.resolve(palette: .graphiteSignal, colorScheme: .dark)
+            let state = ChargingMapContentView.ActiveRideBannerState(
+                isPaused: false,
+                elapsedText: "14:32",
+                distanceText: "6.4 mi",
+                elapsedSpokenValue: "14:32"
+            )
+            for width: CGFloat in [288, 358] {
+                for textSize in [DynamicTypeSize.large, .accessibility3] {
+                    let banner = ChargingActiveRideBanner(state: state, palette: palette, action: {})
+                    let size = try renderedSize(
+                        banner, width: width, textSize: textSize, name: "charging-active-banner"
+                    )
+                    XCTAssertGreaterThanOrEqual(size.height, 48)
+                }
+            }
+        }
+
         private func renderedSize<Content: View>(
             _ content: Content, width: CGFloat, textSize: DynamicTypeSize, name: String,
             constrainWidth: Bool = true

@@ -288,6 +288,11 @@ struct ContentView: View {
         guard model.pair(platformIdentifier: row.id) else { return }
     }
 
+    private func connectGarageVehicle(_ vehicle: MobileGarageVehicleDto) {
+        connectionAnnouncements.beginUserInitiatedAttempt()
+        _ = model.connectGarageVehicle(vehicle)
+    }
+
     private func selectTarget(_ target: PevNavigationTarget) {
         navigate(
             to: route.destination(
@@ -522,7 +527,11 @@ struct ContentView: View {
                 submitAction: model.submitDeviceAction
             )
         case .vescRide:
-            VescRideRouteView(model: model, disconnect: disconnectAction(for: destination))
+            VescRideRouteView(
+                model: model,
+                disconnect: disconnectAction(for: destination),
+                showsOwnHeaderDisconnect: vescRideUsesOwnHeader
+            )
         case .vescDebug:
             VescDebugRouteView(device: model.device, capture: model.capture)
         case .capture:
@@ -561,7 +570,15 @@ struct ContentView: View {
                 device: model.device,
                 pair: pair,
                 navigate: navigate,
-                openSetup: { presentedSheet = .setup }
+                openSetup: { presentedSheet = .setup },
+                garageVehicles: model.garageVehicles,
+                connectGarageVehicle: connectGarageVehicle,
+                renameGarageVehicle: { id, nickname in
+                    model.renameGarageVehicle(platformIdentifier: id, nickname: nickname)
+                },
+                removeGarageVehicle: { id in
+                    model.removeGarageVehicle(platformIdentifier: id)
+                }
             )
             .accessibilityLabel(localizedAppText("picker.title"))
         }

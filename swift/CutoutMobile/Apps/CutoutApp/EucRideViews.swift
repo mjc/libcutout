@@ -1,9 +1,13 @@
 import Accessibility
 import CutoutMobile
+import CutoutMobileFFI
 import SwiftUI
 
 struct EucRideScreenView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var showsDisplaySettings = false
     let rideState: EucRideScreenState?
     let rideTitle: String?
     let now: MonotonicMilliseconds
@@ -11,6 +15,25 @@ struct EucRideScreenView: View {
     let connectionStatusText: String
     let phoneLocationReadback: PhoneLocationReadback
     var disconnect: (() -> Void)? = nil
+    var bmsSnapshot: BmsSnapshot? = nil
+    var displayPreferences: MobileRideDisplayPreferencesDto? = nil
+    var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
+    var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
+        maxSpeedMmPerS: nil,
+        minHeadroomPermille: nil,
+        peakPwmPermille: nil,
+        startBatteryPercent: nil,
+        latestBatteryPercent: nil,
+        batteryUsedPercent: nil,
+        maxPowerMilliwatts: nil,
+        maxTemperatureMillicelsius: nil
+    )
+    var rideDistanceMillimetres: UInt64? = nil
+    var isLoadingDisplayPreferences: Bool = false
+    var displayPreferencesLoadError: String? = nil
+    var displayPreferencesError: String? = nil
+    var onRetryLoadDisplayPreferences: (() -> Void)? = nil
+    var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
 
     private var speedReadout: RideHeroReadout {
         .euc(state: rideState, now: now)
@@ -62,11 +85,54 @@ struct EucRideScreenView: View {
 
     private var dashboardTiles: [PevDashboardTile] {
         let state = rideState ?? EucRideScreenState(phase: .starting, displayState: RideDisplayState())
-        return liveDashboardTiles(from: state, telemetry: state.telemetry ?? TelemetrySnapshot())
+        let snapshot = isTelemetryStale ? TelemetrySnapshot() : (state.telemetry ?? TelemetrySnapshot())
+        let tiles = liveDashboardTiles(from: state, telemetry: snapshot)
+        guard isTelemetryStale else { return tiles }
+        return tiles.map { tile in
+            PevDashboardTile(
+                kind: tile.kind,
+                label: tile.label,
+                metricValue: .unavailable,
+                unit: tile.unit,
+                detail: "",
+                accent: tile.accent
+            )
+        }
     }
 
     private var gpsSpeedTile: PevDashboardTile {
         eucGpsSpeedTile(from: phoneLocationReadback, at: now)
+    }
+
+    private var isTelemetryStale: Bool {
+        guard let rideState, rideState.phase == .live else { return false }
+        return rideState.updateAge(
+            at: now,
+            staleAfter: RideTelemetryFreshnessPolicy.staleAfter
+        ).freshness == .stale
+    }
+
+    private var headroomIsStale: Bool {
+        isTelemetryStale || (headroomProjection?.isStale == true)
+    }
+
+    private var effectivePreferences: MobileRideDisplayPreferencesDto {
+        displayPreferences ?? mobileDefaultRideDisplayPreferences(vehicleKind: .electricUnicycle)
+    }
+
+    private var cockpitPalette: RideCockpitPaletteTokens {
+        RideCockpitPaletteTokens.resolve(
+            palette: effectivePreferences.palette,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
+    }
+
+    private var warningTitle: String? {
+        guard let rideState, rideState.phase == .live,
+            rideState.warningState.severity == .reduceAcceleration
+        else { return nil }
+        return rideState.warningState.title
     }
 
     var body: some View {
@@ -81,16 +147,60 @@ struct EucRideScreenView: View {
                     headroomNumber: safetyBars.first == nil
                         ? nil : rideState?.pwmHeadroomPermille.map(RideUnits.permillePercentText),
                     batteryProgress: rideState?.controllerOnlyEstimatePercent.map { Double($0.value) / 100 },
-                    tiles: dashboardTiles, gpsSpeed: gpsSpeedTile, disconnect: disconnect
+                    tiles: dashboardTiles, gpsSpeed: gpsSpeedTile, disconnect: disconnect,
+                    telemetry: rideState?.telemetry,
+                    bmsSnapshot: bmsSnapshot,
+                    phoneLocationReadback: phoneLocationReadback,
+                    now: now,
+                    displayPreferences: displayPreferences,
+                    headroomProjection: headroomProjection,
+                    sessionPeaks: sessionPeaks,
+                    rideDistanceMillimetres: rideDistanceMillimetres,
+                    isStale: isTelemetryStale,
+                    warningTitle: warningTitle,
+                    isLoadingDisplayPreferences: isLoadingDisplayPreferences,
+                    displayPreferencesLoadError: displayPreferencesLoadError,
+                    displayPreferencesError: displayPreferencesError,
+                    onRetryLoadDisplayPreferences: onRetryLoadDisplayPreferences,
+                    onSaveDisplayPreferences: onSaveDisplayPreferences
                 )
             }
         }
         .accessibilityElement(children: .contain)
+        .sheet(isPresented: $showsDisplaySettings) {
+            if let onSaveDisplayPreferences {
+                RideDisplaySettingsSheet(
+                    vehicleKind: .electricUnicycle,
+                    preferences: effectivePreferences,
+                    isLoading: isLoadingDisplayPreferences,
+                    loadError: displayPreferencesLoadError,
+                    saveError: displayPreferencesError,
+                    onRetryLoad: onRetryLoadDisplayPreferences,
+                    onUpdate: onSaveDisplayPreferences
+                )
+            }
+        }
         .onChange(of: warningState?.severity) { _, severity in
             if let announcement = severity?.accessibilityAnnouncement {
                 AccessibilityNotification.Announcement(announcement).post()
             }
         }
+    }
+
+    var accessibilityCockpitState:
+        (
+            isStale: Bool,
+            clearsVisualValue: Bool,
+            warningTitle: String?,
+            exposesCustomize: Bool
+        )
+    {
+        return (
+            isStale: isTelemetryStale,
+            clearsVisualValue: isTelemetryStale,
+            warningTitle: warningTitle,
+            exposesCustomize: onSaveDisplayPreferences != nil
+        )
     }
 
     private var accessibleDashboard: some View {
@@ -102,9 +212,18 @@ struct EucRideScreenView: View {
             captureStatusText: captureStatusText,
             speedReadout: speedReadout,
             speedCaption: localizedAppText("euc.speed.caption"),
-            gpsSpeed: gpsSpeedTile
+            gpsSpeed: gpsSpeedTile,
+            palette: cockpitPalette,
+            isStale: isTelemetryStale,
+            clearsVisualValue: isTelemetryStale,
+            warningTitle: warningTitle,
+            onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil
         ) {
-            EucRideReadingsSection(safetyBars: safetyBars, tiles: dashboardTiles, gpsSpeed: gpsSpeedTile)
+            EucRideReadingsSection(
+                safetyBars: headroomIsStale ? [] : safetyBars,
+                tiles: dashboardTiles,
+                gpsSpeed: gpsSpeedTile
+            )
         }
     }
 }

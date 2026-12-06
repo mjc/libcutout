@@ -1,11 +1,13 @@
 package lol.cutout.ffitest
 
+import android.os.SystemClock
 import lol.cutout.BlePresentation
 import lol.cutout.NativePhase
 import lol.cutout.PevSession
 import lol.cutout.smoke.eucReplayGatt
 import lol.cutout.smoke.eucReplayInputs
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 
 /** The existing public capture through the production adapter; no Bluetooth effects execute. */
@@ -24,5 +26,11 @@ internal fun productionReplayPresentation(): BlePresentation = CutoutSessionStat
         session.notification(input.channel, input.bytes)
     }
     check(latest.telemetry?.voltage != null)
-    latest
+    val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().toULong())
+    latest.copy(
+        telemetry = latest.telemetry?.copy(
+            atMs = now,
+            speedObservedAtMs = latest.telemetry?.speedObservedAtMs?.let { now },
+        ),
+    )
 }

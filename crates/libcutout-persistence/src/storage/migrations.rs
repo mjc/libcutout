@@ -104,6 +104,8 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     }
     raise_capture_byte_ceiling(connection)?;
     super::phone_control::ensure_evidence_schema(connection)?;
+    super::ride_display::ensure_schema(connection)?;
+    super::garage::ensure_schema(connection)?;
     Ok(())
 }
 
@@ -290,6 +292,8 @@ fn migrate_v2_to_current(connection: &mut Connection) -> Result<(), StorageError
 )]
 pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), StorageError> {
     super::phone_control::create_schema(connection)?;
+    super::ride_display::ensure_schema(connection)?;
+    super::garage::ensure_schema(connection)?;
     connection.execute_batch(super::device_vehicle::SCHEMA)?;
     connection.execute_batch(super::device_drivetrain::SCHEMA)?;
     connection.execute_batch(RIDE_RECORDING_PREFERENCES_SCHEMA)?;
@@ -2078,6 +2082,8 @@ pub(super) fn verify_current_schema(connection: &Connection) -> Result<(), Stora
     super::device_drivetrain::verify_schema(connection)?;
     super::phone_control::verify_schema(connection)?;
     super::phone_control::verify_evidence_schema(connection)?;
+    super::ride_display::verify_schema(connection)?;
+    super::garage::verify_schema(connection)?;
     verify_last_recorded_point_duration_schema(connection)?;
     verify_ride_segment_schema(connection)?;
     verify_spatial_identity_schema(connection)?;
@@ -2097,6 +2103,8 @@ fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
         "phone_control_preferences",
         "phone_drive_preferences",
         "phone_drive_evidence",
+        "ride_display_preferences",
+        "garage_vehicles",
         "ride_recording_preferences",
         "diagnostic_recording_preferences",
         "capture_submissions",

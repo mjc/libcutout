@@ -43,11 +43,16 @@ struct ChargingMapContentView: View {
     @Binding private var editor: ChargingSpotEditorModel?
     @Binding private var mapPosition: MapCameraPosition
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
+    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
     private let cameraDidChange: (MapCameraUpdateContext) -> Void
     private let defaultCameraSpan: MKCoordinateSpan
     private let phoneLocationSample: MobilePhoneLocationSampleDto?
+    private let liveRideSnapshot: MobileRideMapSnapshotDto?
+    private let onReturnToLive: () -> Void
     @State private var locationSamples = ChargingLocationSampleSelector()
     @State private var mapCameraSnapshot = ChargingMapCameraSnapshot()
     @State private var pendingMapSelection = false
@@ -63,13 +68,43 @@ struct ChargingMapContentView: View {
 
     @ScaledMetric(relativeTo: .body) private var pinHeight: CGFloat = 46
     private let pinTailHeight: CGFloat = 7
+    static let thumbControlSize: CGFloat = 56
+    static let drawerCornerRadius: CGFloat = 24
+
+    struct ActiveRideBannerState: Equatable {
+        let isPaused: Bool
+        let elapsedText: String
+        let distanceText: String
+        let elapsedSpokenValue: String
+    }
+
+    static func activeRideBannerState(for snapshot: MobileRideMapSnapshotDto?) -> ActiveRideBannerState? {
+        guard let snapshot, snapshot.state.isOpen else { return nil }
+        return ActiveRideBannerState(
+            isPaused: snapshot.state == .paused,
+            elapsedText: RideMapMetricFormatting.elapsedTimeText(for: snapshot.summary),
+            distanceText: RideMapMetricFormatting.distanceText(for: snapshot.summary),
+            elapsedSpokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary)
+        )
+    }
+
+    private var palette: RideCockpitPaletteTokens {
+        paletteTokens
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
 
     init(
         model: ChargingMapModel, editor: Binding<ChargingSpotEditorModel?>,
         mapPosition: Binding<MapCameraPosition>,
         cameraDidChange: @escaping (MapCameraUpdateContext) -> Void = { _ in },
         defaultCameraSpan: MKCoordinateSpan = RideMapPresentationState.sharedLocalSpan,
-        phoneLocationSample: MobilePhoneLocationSampleDto? = nil
+        phoneLocationSample: MobilePhoneLocationSampleDto? = nil,
+        liveRideSnapshot: MobileRideMapSnapshotDto? = nil,
+        onReturnToLive: @escaping () -> Void = {}
     ) {
         self.model = model
         self._editor = editor
@@ -77,11 +112,18 @@ struct ChargingMapContentView: View {
         self.cameraDidChange = cameraDidChange
         self.defaultCameraSpan = defaultCameraSpan
         self.phoneLocationSample = phoneLocationSample
+        self.liveRideSnapshot = liveRideSnapshot
+        self.onReturnToLive = onReturnToLive
     }
 
     var body: some View {
         GeometryReader { presentation in
+            let visibleHeight = RideViewportLayout.visibleHeight(
+                in: presentation, musicPlayerFrame: musicCompactPlayerFrame)
             locationAwareContent
+                .frame(height: visibleHeight, alignment: .top)
+                .clipped()
+                .contentShape(Rectangle())
                 .sheet(item: presentedSheet) { route in
                     switch route {
                     case .details(let item):
@@ -111,12 +153,33 @@ struct ChargingMapContentView: View {
 
     private var mapLayout: some View {
         VStack(spacing: 0) {
+            if let bannerState = Self.activeRideBannerState(for: liveRideSnapshot) {
+                ChargingActiveRideBanner(
+                    state: bannerState,
+                    palette: palette,
+                    action: onReturnToLive
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+            }
             controls
             Group {
                 if displayMode == .list {
                     VStack(spacing: 0) {
                         spotList
-                        status
+                            .overlay(alignment: .bottomTrailing) {
+                                if editor == nil {
+                                    addSpotThumbButton
+                                        .padding(.trailing, 16)
+                                        .padding(.bottom, 16)
+                                }
+                            }
+                        if hasBottomStatusContent {
+                            chargingBottomDrawer {
+                                status
+                            }
+                        }
                     }
                 } else {
                     GeometryReader { mapArea in
@@ -141,10 +204,24 @@ struct ChargingMapContentView: View {
                                     }
                                 }
                                 .overlay(alignment: .bottom) {
-                                    if !placementIsAccessibilitySize {
-                                        VStack(spacing: 0) { if editor == nil { status } }
-                                            .frame(maxWidth: .infinity)
-                                            .background(.regularMaterial)
+                                    if editor == nil && !placementIsAccessibilitySize {
+                                        VStack(spacing: 0) {
+                                            HStack {
+                                                Spacer(minLength: 0)
+                                                VStack(spacing: 12) {
+                                                    addSpotThumbButton
+                                                    recenterThumbButton
+                                                }
+                                            }
+                                            .padding(.horizontal, 16)
+                                            .padding(.bottom, hasBottomStatusContent ? 12 : 16)
+
+                                            if hasBottomStatusContent {
+                                                chargingBottomDrawer {
+                                                    status
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             if placementIsAccessibilitySize {
@@ -153,6 +230,7 @@ struct ChargingMapContentView: View {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .frame(height: usableHeight * 0.6)
+                                .background(palette.canvas)
                                 .accessibilityIdentifier("charging.placement.scroll")
                             }
                         }
@@ -167,13 +245,20 @@ struct ChargingMapContentView: View {
             }
             .overlay(alignment: .top) {
                 if model.isLoading {
-                    HStack {
+                    let loadingShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    HStack(spacing: 8) {
                         ProgressView()
                         Text(localizedAppText("charging.status.loading"))
+                            .foregroundStyle(palette.ink)
                     }
-                    .font(.footnote)
-                    .padding(8)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(palette.card, in: loadingShape)
+                    .overlay {
+                        loadingShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                    }
+                    .padding(.top, 8)
                     .allowsHitTesting(false)
                 }
             }
@@ -277,23 +362,20 @@ struct ChargingMapContentView: View {
     private var controls: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 4) {
-                    displayModePicker
-                    HStack {
-                        filterMenu
-                        Spacer(minLength: 12)
-                        addButton
-                    }
-                }
-            } else {
-                HStack {
+                VStack(spacing: 8) {
                     displayModePicker
                     filterMenu
-                    addButton
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    displayModePicker
+                    Spacer(minLength: 8)
+                    filterMenu
                 }
             }
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
 
@@ -302,21 +384,121 @@ struct ChargingMapContentView: View {
             displayModeButton(.map)
             displayModeButton(.list)
         }
-        .padding(2)
-        .background(PevColors.cardFill, in: Capsule())
-        .overlay { Capsule().stroke(PevColors.cardStroke, lineWidth: 1) }
+        .padding(3)
+        .background(palette.card, in: Capsule())
+        .overlay { Capsule().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth)) }
     }
 
-    private var addButton: some View {
-        Button {
+    private var addSpotThumbButton: some View {
+        let isDisabled =
+            editor != nil || (visibleCenter == nil && locationSamples.freshLocation(at: Date()) == nil)
+        return thumbZoneActionButton(
+            systemImage: "plus",
+            accessibilityLabel: localizedAppText("charging.add"),
+            identifier: "charging.add",
+            prominent: true,
+            disabled: isDisabled
+        ) {
             beginAddingAtCurrentLocation()
-        } label: {
-            Image(systemName: "plus")
-                .frame(minWidth: 44, minHeight: 44)
         }
-        .disabled(editor != nil || (visibleCenter == nil && locationSamples.freshLocation(at: Date()) == nil))
-        .accessibilityLabel(localizedAppText("charging.add"))
-        .accessibilityIdentifier("charging.add")
+    }
+
+    private var recenterThumbButton: some View {
+        let isDisabled = locationSamples.freshLocation(at: Date()) == nil
+        return thumbZoneActionButton(
+            systemImage: "location.fill",
+            accessibilityLabel: localizedAppText("charging.location.center"),
+            identifier: "charging.location.center",
+            prominent: false,
+            disabled: isDisabled
+        ) {
+            guard let location = locationSamples.freshLocation(at: Date()) else { return }
+            model.cancelAutomaticDiscovery()
+            centerMap(on: location.coordinate, span: cameraSpan ?? defaultCameraSpan)
+        }
+    }
+
+    private func thumbZoneActionButton(
+        systemImage: String,
+        accessibilityLabel: String,
+        identifier: String,
+        prominent: Bool,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let borderWidth = max(1.5, palette.borderWidth)
+        let fill: Color = disabled ? palette.elevatedCard : (prominent ? palette.accent : palette.card)
+        let foreground: Color =
+            disabled ? palette.mutedInk.opacity(0.55) : (prominent ? palette.accentInk : palette.ink)
+        let border: Color =
+            disabled ? palette.border : (prominent ? palette.accent : palette.ink.opacity(0.45))
+
+        return Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 22, weight: .bold))
+                .frame(width: Self.thumbControlSize, height: Self.thumbControlSize)
+                .contentShape(shape)
+                .accessibilityHidden(true)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(foreground)
+        .background(fill, in: shape)
+        .overlay {
+            shape.strokeBorder(border, lineWidth: borderWidth)
+        }
+        .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
+        .disabled(disabled)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func chargingBottomDrawer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let drawerShape = UnevenRoundedRectangle(
+            topLeadingRadius: Self.drawerCornerRadius,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: Self.drawerCornerRadius,
+            style: .continuous
+        )
+        let topBorderWidth = max(1.5, palette.borderWidth)
+        return VStack(alignment: .leading, spacing: 6) {
+            content()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.canvas, in: drawerShape)
+        .overlay(alignment: .top) {
+            drawerShape
+                .strokeBorder(palette.border, lineWidth: topBorderWidth)
+                .mask(alignment: .top) {
+                    VStack(spacing: 0) {
+                        Rectangle().frame(height: Self.drawerCornerRadius + 2)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .allowsHitTesting(false)
+        }
+        .clipShape(drawerShape)
+    }
+
+    private var hasBottomStatusContent: Bool {
+        let hasError = (model.error ?? editorLaunchError) != nil
+        let isEmpty = model.spots.isEmpty && !model.isLoading
+        let hasSelectedFeedback =
+            selectedSpotVisibility == .feedback
+            && model.selectedSpot?.input != nil
+        let hasMore = !model.spots.isEmpty && model.hasMore && !model.limitReached
+        let hasCommunityStatus =
+            model.communitySyncStatus.messageKey != nil
+            || model.communitySyncPendingCount > 0
+            || !model.blockedChargingOperations.isEmpty
+            || model.blockedOperationsError != nil
+            || model.communitySyncStatus.needsReview
+        return hasError || isEmpty || model.limitReached || hasSelectedFeedback
+            || hasMore || hasCommunityStatus || model.voteError != nil
     }
 
     private func displayModeButton(_ mode: DisplayMode) -> some View {
@@ -326,9 +508,10 @@ struct ChargingMapContentView: View {
             displayMode = mode
         } label: {
             Text(localizedAppText(key))
-                .font(.callout)
+                .font(.callout.weight(selected ? .bold : .medium))
+                .foregroundStyle(selected ? palette.ink : palette.mutedInk)
                 .frame(minWidth: 64, maxWidth: .infinity, minHeight: 44)
-                .background(selected ? PevColors.pageBackground : .clear, in: Capsule())
+                .background(selected ? palette.canvas : .clear, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -371,8 +554,15 @@ struct ChargingMapContentView: View {
             }
         } label: {
             Label(localizedAppText("charging.filter.title"), systemImage: "line.3.horizontal.decrease")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(palette.card, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
         }
-        .frame(minWidth: 44, minHeight: 44)
         .accessibilityIdentifier("charging.filters")
     }
 
@@ -498,22 +688,6 @@ struct ChargingMapContentView: View {
                     placementControls(isAccessibilitySize: false)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
-                if editor == nil {
-                    Button {
-                        guard let location = locationSamples.freshLocation(at: Date()) else { return }
-                        model.cancelAutomaticDiscovery()
-                        centerMap(on: location.coordinate, span: cameraSpan ?? defaultCameraSpan)
-                    } label: {
-                        Image(systemName: "location.fill").padding(14)
-                    }
-                    .background(.regularMaterial, in: Circle())
-                    .disabled(locationSamples.freshLocation(at: Date()) == nil)
-                    .accessibilityLabel(localizedAppText("charging.location.center"))
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 48)
-                }
-            }
             .overlay {
                 GeometryReader { geometry in
                     if case nil = sheetRoute, editor == nil, let selected,
@@ -576,12 +750,15 @@ struct ChargingMapContentView: View {
     }
 
     private func placementControls(isAccessibilitySize: Bool) -> some View {
-        VStack(spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(spacing: 12) {
             Text(localizedAppText("charging.placement.title"))
-                .font(.headline)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.ink)
                 .accessibilityIdentifier("charging.placement.title")
             Text(localizedAppText("charging.placement.instructions"))
                 .font(.footnote)
+                .foregroundStyle(palette.mutedInk)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.leading)
                 .accessibilityIdentifier("charging.placement.instructions")
@@ -594,36 +771,49 @@ struct ChargingMapContentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(14)
+        .background(palette.canvas, in: shape)
+        .overlay {
+            shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+        }
         .padding(8)
     }
 
     private var useMyLocationButton: some View {
-        Button {
+        let isDisabled = locationSamples.freshLocation() == nil
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button {
             guard let location = locationSamples.freshLocation() else { return }
             editor?.move(to: Self.dto(location.coordinate))
             visibleCenter = location.coordinate
             centerMap(on: location.coordinate, span: cameraSpan ?? defaultCameraSpan)
         } label: {
             Label(localizedAppText("charging.placement.use_my_location"), systemImage: "location.fill")
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(isDisabled ? palette.mutedInk.opacity(0.55) : palette.ink)
+                .frame(maxWidth: .infinity, minHeight: Self.thumbControlSize)
+                .padding(.horizontal, 12)
+                .background(isDisabled ? palette.elevatedCard : palette.card, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .contentShape(shape)
         }
-        .disabled(locationSamples.freshLocation() == nil)
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
         .accessibilityIdentifier("charging.placement.use-my-location")
     }
 
     private func placementActions(fullWidth: Bool) -> some View {
         Group {
             if fullWidth {
-                VStack(spacing: 8) {
+                VStack(spacing: 12) {
                     cancelPlacementButton
                     confirmPlacementButton
                 }
             } else {
-                HStack {
+                HStack(spacing: 12) {
                     cancelPlacementButton
-                    Spacer()
                     confirmPlacementButton
                 }
             }
@@ -631,24 +821,43 @@ struct ChargingMapContentView: View {
     }
 
     private var cancelPlacementButton: some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button {
             cancelEditor()
         } label: {
             Text(localizedAppText("charging.editor.cancel"))
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.ink)
+                .frame(maxWidth: .infinity, minHeight: Self.thumbControlSize)
+                .padding(.horizontal, 12)
+                .background(palette.card, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .contentShape(shape)
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("charging.placement.cancel")
     }
 
     private var confirmPlacementButton: some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button {
             if let visibleCenter { editor?.move(to: Self.dto(visibleCenter)) }
             editor?.confirmLocation()
         } label: {
             Text(localizedAppText("charging.placement.confirm"))
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.accentInk)
+                .frame(maxWidth: .infinity, minHeight: Self.thumbControlSize)
+                .padding(.horizontal, 12)
+                .background(palette.accent, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.accent, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .contentShape(shape)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.plain)
         .accessibilityIdentifier("charging.placement.confirm")
     }
 
@@ -841,12 +1050,13 @@ struct ChargingMapContentView: View {
     }
 
     private func votePanel(_ spot: MobileChargingSpotDto, panelWidth: CGFloat) -> some View {
-        VStack(spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(spacing: 6) {
             HStack(alignment: .top) {
                 if let note = spot.input?.accessNote, !note.isEmpty {
                     Text(note)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.mutedInk)
                         .lineLimit(2)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -856,6 +1066,7 @@ struct ChargingMapContentView: View {
                 }
                 Button(action: model.deselect) {
                     Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(palette.mutedInk)
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.plain)
@@ -869,6 +1080,7 @@ struct ChargingMapContentView: View {
             if model.pendingVoteIDs.contains(spot.id) || spot.pendingVote {
                 Text(localizedAppText("charging.vote.queued"))
                     .font(.caption)
+                    .foregroundStyle(palette.mutedInk)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityIdentifier("charging.pending-vote")
             }
@@ -881,6 +1093,7 @@ struct ChargingMapContentView: View {
                     Image(systemName: "chevron.right")
                 }
                 .font(.callout.weight(.semibold))
+                .foregroundStyle(palette.ink)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -888,10 +1101,14 @@ struct ChargingMapContentView: View {
             .accessibilityLabel(localizedAppText("charging.details.open"))
             .accessibilityIdentifier("charging.details.open")
         }
-        .padding(8)
+        .padding(10)
         .frame(width: panelWidth)
         .fixedSize(horizontal: false, vertical: true)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(palette.card, in: shape)
+        .overlay {
+            shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+        }
+        .shadow(color: .black.opacity(0.24), radius: 8, y: 3)
     }
 
     private func voteButton(
@@ -910,14 +1127,16 @@ struct ChargingMapContentView: View {
                         .font(.system(size: 16, weight: .semibold))
                     if spot.remoteId != nil { Text("\(count)") }
                 }
-                .font(.callout)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(selected ? voteTint(vote) : palette.ink)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 if model.pendingVoteIDs.contains(spot.id) {
                     ProgressView().controlSize(.mini).offset(x: -2, y: 2)
                 }
             }
-            .background {
-                Capsule().stroke(selected ? voteTint(vote) : PevColors.cardStroke, lineWidth: selected ? 2 : 1)
+            .background(palette.elevatedCard, in: Capsule())
+            .overlay {
+                Capsule().stroke(selected ? voteTint(vote) : palette.border, lineWidth: selected ? 2 : 1)
             }
             .contentShape(Capsule())
         }
@@ -949,7 +1168,7 @@ struct ChargingMapContentView: View {
     }
 
     private func voteTint(_ vote: MobileChargingVoteDto) -> Color {
-        vote == .up ? PevColors.green : PevColors.red
+        vote == .up ? palette.safe : palette.alert
     }
 
     private func markerSymbol(for spot: MobileChargingSpotDto) -> String {
@@ -1011,42 +1230,52 @@ struct ChargingMapContentView: View {
             statusRow(ChargingSpotPresentation.loadErrorKey(error), retry: model.error != nil)
         } else if model.spots.isEmpty && !model.isLoading {
             Button(localizedAppText("charging.status.empty"), action: beginAddingAtCurrentLocation)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.ink)
                 .frame(minHeight: 44)
-                .font(.footnote)
                 .accessibilityIdentifier("charging.empty.add")
         } else if model.limitReached {
-            Text(localizedAppText("charging.status.limit")).font(.footnote).padding(8)
+            Text(localizedAppText("charging.status.limit"))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(palette.mutedInk)
+                .padding(.vertical, 4)
         }
         if selectedSpotVisibility == .feedback, let spot = model.selectedSpot, let input = spot.input {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(localizedAppText("charging.spot.selected.label"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.mutedInk)
                     Text(ChargingSpotPresentation.conflictName(input.name))
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.ink)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Button(localizedAppText("charging.details.button")) {
                     sheetRoute = .details(DetailItem(spot))
                 }
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(palette.accent)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("charging.saved-selection.details")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
         }
         if !model.spots.isEmpty && model.hasMore && !model.limitReached {
             Button(localizedAppText("charging.load_more")) { Task { await model.loadMore() } }
-                .frame(minHeight: 44).padding(.bottom, 4)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(palette.accent)
+                .frame(minHeight: 44)
         }
         ChargingCommunityStatusView(model: model) {
             sheetRoute = .issues
         }
         if let error = model.voteError {
             Text(localizedAppText(ChargingSpotPresentation.voteErrorKey(error)))
-                .font(.footnote).foregroundStyle(.secondary).padding(8)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(palette.warningInk)
+                .padding(.vertical, 4)
         }
     }
 
@@ -1059,11 +1288,104 @@ struct ChargingMapContentView: View {
     private func statusRow(_ key: String, retry: Bool) -> some View {
         HStack {
             Text(localizedAppText(key))
-            if retry { Button(localizedAppText("charging.retry")) { Task { await model.load() } } }
+                .foregroundStyle(palette.warningInk)
+            if retry {
+                Button(localizedAppText("charging.retry")) { Task { await model.load() } }
+                    .fontWeight(.bold)
+                    .foregroundStyle(palette.accent)
+            }
         }
-        .font(.footnote)
-        .padding(8)
+        .font(.footnote.weight(.semibold))
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct ChargingActiveRideBanner: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let state: ChargingMapContentView.ActiveRideBannerState
+    let palette: RideCockpitPaletteTokens
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let statusColor = state.isPaused ? palette.caution : palette.safe
+        let statusText = localizedAppText(state.isPaused ? "ride_map.status.paused" : "ride_map.status.recording")
+
+        return Button(action: action) {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 6) {
+                        statusHeader(statusColor: statusColor, statusText: statusText)
+                        metricsText
+                        liveJumpBadge
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        statusHeader(statusColor: statusColor, statusText: statusText)
+                        metricsText
+                        Spacer(minLength: 6)
+                        liveJumpBadge
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .background(palette.card, in: shape)
+            .overlay {
+                shape.strokeBorder(statusColor, lineWidth: max(1.5, palette.borderWidth))
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            localizedAppText(
+                "charging.recording_banner.accessibility",
+                statusText,
+                state.elapsedSpokenValue,
+                state.distanceText
+            )
+        )
+        .accessibilityHint(localizedAppText("ride_map.return_live"))
+        .accessibilityIdentifier("charging.recording-banner")
+    }
+
+    private func statusHeader(statusColor: Color, statusText: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: state.isPaused ? "pause.circle.fill" : "record.circle.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(statusColor)
+                .accessibilityHidden(true)
+            Text(statusText)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(palette.ink)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private var metricsText: some View {
+        Text("\(state.elapsedText) · \(state.distanceText)")
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .foregroundStyle(palette.mutedInk)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+    }
+
+    private var liveJumpBadge: some View {
+        HStack(spacing: 4) {
+            Text(localizedAppText("ride_map.mode.live"))
+                .font(.caption.weight(.bold))
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.bold))
+                .accessibilityHidden(true)
+        }
+        .foregroundStyle(palette.accentInk)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(palette.accent, in: Capsule())
     }
 }
 

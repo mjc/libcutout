@@ -5,10 +5,22 @@ import SwiftUI
 
 struct RideMapSummaryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let snapshot: MobileRideMapSnapshotDto?
     let speed: SpeedReadout
     let vehicleName: String?
+
+    private var palette: RideCockpitPaletteTokens {
+        paletteTokens
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
 
     enum IndicatorState: Equatable {
         case associatedFresh
@@ -78,7 +90,7 @@ struct RideMapSummaryView: View {
                         .accessibilityHidden(true)
                     Text(vehicleName ?? Self.vehicleLabel(for: snapshot.associatedVehicle))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(palette.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -86,10 +98,10 @@ struct RideMapSummaryView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(PevColors.cardFill, in: .rect(cornerRadius: 24))
+            .background(palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 24)
-                    .stroke(PevColors.cardStroke, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("ride-map.summary")
@@ -107,11 +119,11 @@ struct RideMapSummaryView: View {
     private func indicatorColor(for state: IndicatorState) -> Color {
         switch state {
         case .associatedFresh:
-            PevColors.green
+            palette.safe
         case .associatedWithoutTelemetry, .associatedStale:
-            PevColors.yellow
+            palette.caution
         case .gpsOnly, .terminal, .unavailable:
-            PevColors.muted
+            palette.mutedInk
         }
     }
 
@@ -131,17 +143,23 @@ struct RideMapSummaryView: View {
     private func metrics(for snapshot: MobileRideMapSnapshotDto) -> some View {
         RideMapMetric(
             value: distanceText(for: snapshot),
-            label: localizedAppText("ride_map.metric_distance")
+            label: localizedAppText("ride_map.metric_distance"),
+            ink: palette.ink,
+            mutedInk: palette.mutedInk
         )
         RideMapMetric(
             value: RideMapMetricFormatting.elapsedTimeText(for: snapshot.summary),
             label: localizedAppText("ride_map.metric_elapsed_time"),
-            spokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary)
+            spokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary),
+            ink: palette.ink,
+            mutedInk: palette.mutedInk
         )
         RideMapMetric(
             value: RideMapMetricFormatting.movingTimeText(for: snapshot.summary),
             label: localizedAppText("ride_map.metric_moving_time"),
-            spokenValue: RideMapMetricFormatting.movingTimeSpokenValue(for: snapshot.summary)
+            spokenValue: RideMapMetricFormatting.movingTimeSpokenValue(for: snapshot.summary),
+            ink: palette.ink,
+            mutedInk: palette.mutedInk
         )
         RideMapMetric(
             value: speed.millimetersPerSecond == nil ? speed.displayValue : Self.speedText(for: speed),
@@ -150,7 +168,9 @@ struct RideMapSummaryView: View {
                     ? "euc.metric.gps_speed"
                     : "ride_map.metric_speed"
             ),
-            spokenValue: Self.speedText(for: speed)
+            spokenValue: Self.speedText(for: speed),
+            ink: palette.ink,
+            mutedInk: palette.mutedInk
         )
     }
 }
@@ -159,15 +179,18 @@ private struct RideMapMetric: View {
     let value: String
     let label: String
     var spokenValue: String? = nil
+    let ink: Color
+    let mutedInk: Color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(value)
                 .font(.title2.weight(.bold).monospacedDigit())
+                .foregroundStyle(ink)
                 .fixedSize(horizontal: false, vertical: true)
             Text(label)
-                .font(.caption)
-                .foregroundStyle(PevColors.muted)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mutedInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

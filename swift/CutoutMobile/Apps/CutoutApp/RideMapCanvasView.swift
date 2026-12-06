@@ -76,6 +76,8 @@ struct RideMapCanvasView: View {
     var defaultCameraSpan: MKCoordinateSpan? = nil
     var defaultCameraCenter: CLLocationCoordinate2D? = nil
     var currentLocation: CLLocationCoordinate2D? = nil
+    var scrubCursorCoordinate: CLLocationCoordinate2D? = nil
+    var scrubCursorInGap: Bool = false
     var previouslyFittedCameraID: String? = nil
     var cameraFitDidApply: (String) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -372,6 +374,12 @@ struct RideMapCanvasView: View {
                             captionWidth: markerCaptionWidth
                         )
                         .accessibilityIdentifier("ride-map.latest-point-marker")
+                    }
+                }
+                if let scrubCoordinate = Self.validatedCoordinate(scrubCursorCoordinate) {
+                    Annotation("", coordinate: scrubCoordinate) {
+                        RideMapScrubCursorPin(inGap: scrubCursorInGap)
+                            .accessibilityIdentifier("ride-map.scrub-cursor-marker")
                     }
                 }
             }
@@ -681,5 +689,29 @@ struct RideMapRouteMarker: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title.isEmpty ? localizedAppText("ride_map.current_marker") : title)
+    }
+}
+
+private struct RideMapScrubCursorPin: View {
+    let inGap: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(.black.opacity(0.9))
+                .frame(width: 24, height: 24)
+            Circle()
+                .stroke(
+                    inGap ? PevColors.orange : PevColors.cyan,
+                    style: StrokeStyle(lineWidth: 3, dash: inGap ? [4, 3] : [])
+                )
+                .frame(width: 20, height: 20)
+            Circle()
+                .fill(inGap ? PevColors.orange : .white)
+                .frame(width: 9, height: 9)
+        }
+        .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(localizedAppText("ride_analytics.timeline.scrubber"))
     }
 }

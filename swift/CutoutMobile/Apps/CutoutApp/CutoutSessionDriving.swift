@@ -32,6 +32,7 @@ protocol CutoutSessionDriving: AnyObject {
     func start()
     func pair(platformIdentifier: String) -> Bool
     func pair(platformIdentifier: String, model: ElectricUnicycleModel) -> Bool
+    func connectSavedVehicle(platformIdentifier: String, displayName: String?) -> Bool
     func probe(platformIdentifier: String) -> Bool
     func recordOnly(platformIdentifier: String, note: String?, annotations: [String]) -> Bool
     func changeCaptureLabel(generation: CaptureGeneration, action: MobileCaptureLabelActionDto) throws
@@ -125,6 +126,9 @@ extension CutoutSessionDriving {
     }
 
     func setPresentationActive(_ active: Bool) {}
+    func connectSavedVehicle(platformIdentifier: String, displayName: String?) -> Bool {
+        pair(platformIdentifier: platformIdentifier)
+    }
     func checkpointRideMap() async throws {}
     func prepareRideMapForDisconnect(
         expectedRecordingToken: MobileRideMapRecordingTokenDto?,

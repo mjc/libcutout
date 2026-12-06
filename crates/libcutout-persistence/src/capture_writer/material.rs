@@ -83,6 +83,7 @@ fn material_record(record: &PevcapRecord) -> Option<PreparedMaterialRecord> {
         "speed_observed_at_ms",
         "battery_current_observed_at_ms",
         "voltage_observed_at_ms",
+        "pwm_observed_at_ms",
     ] {
         if let Some(value) = object.get_mut(key) {
             normalize_observation_clock(value)?;

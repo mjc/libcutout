@@ -239,7 +239,8 @@ class AndroidBleClient(
     fun stopScan() = postOnOwner { stopScanOnOwner(); publish() }
 
     fun connect(id: String) = postOnOwner {
-        if (found[id] == null) return@postOnOwner
+        val canResolveSavedAddress = found[id] != null || BluetoothAdapter.checkBluetoothAddress(id)
+        if (!canResolveSavedAddress) return@postOnOwner
         cancelPendingRetryOnOwner()
         restoreSuppressed = false
         selectedDeviceId = id
@@ -264,13 +265,19 @@ class AndroidBleClient(
     private fun connectPendingOnOwner() {
         val id = pendingConnectId ?: return
         pendingConnectId = null
-        val selected = found[id] ?: return
+        val selected = found[id]
+        val device = selected?.first ?: run {
+            if (!BluetoothAdapter.checkBluetoothAddress(id)) return
+            manager.adapter?.getRemoteDevice(id) ?: return
+        }
         if (!isEnabled()) { view = view.copy(problem = true); publish(); return }
         stopScanOnOwner()
         state.selectDiscoveredPlatform(id)
         val token = checkNotNull(state.beginConnectionAttempt(id, now()).token)
-        state.observeConnectionAdvertisement(token, selected.second.advertisedName?.encodeToByteArray())
-        startConnection(selected.first, token)
+        selected?.second?.advertisedName?.encodeToByteArray()?.let {
+            state.observeConnectionAdvertisement(token, it)
+        }
+        startConnection(device, token)
     }
 
     private fun startConnection(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto, recordOnly: Boolean = false) {

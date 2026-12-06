@@ -110,6 +110,29 @@ final class GatedRideHistoryQuery: RideHistoryQuerying, @unchecked Sendable {
         return page
     }
 
+    func storedPointsAfter(
+        rideId: String,
+        afterCursor: UInt64?,
+        limit: UInt32
+    ) throws -> MobileRideMapPointBatchDto {
+        try base.storedPointsAfter(rideId: rideId, afterCursor: afterCursor, limit: limit)
+    }
+
+    func projectRideDetailTimeline(
+        rideID: String,
+        maxPoints: UInt32
+    ) throws -> MobileProjectedRideDetailTimelineDto {
+        try base.projectRideDetailTimeline(rideID: rideID, maxPoints: maxPoints)
+    }
+
+    func rideHistoryRollup(
+        period: MobileRideHistoryPeriodDto,
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> MobileRideHistoryRollupDto {
+        try base.rideHistoryRollup(period: period, nowWallClockMs: nowWallClockMs, filter: filter)
+    }
+
     func projectStoredHistoryContext(
         filter: MobileRideHistoryFilterDto,
         selectedRideID: String?,

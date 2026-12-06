@@ -4,15 +4,19 @@ import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
-import android.location.Geocoder
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.location.Geocoder
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -25,6 +29,7 @@ class ChargingMapPanel(
     private val client: AndroidChargingClient,
     private val mapView: RideMapSurface,
     private val onRequestLocation: () -> Unit,
+    private val onJumpToLiveMap: () -> Unit = {},
 ) : ScrollView(context) {
     private enum class Mode { MAP, LIST, DETAILS, EDITOR, REVIEW }
     private val ui = CutoutUi(context)
@@ -84,25 +89,118 @@ class ChargingMapPanel(
     private var connectorChoices: List<MobileChargingConnectorDto> = mobileChargingConnectorChoices(null)
     private val status = ui.text("", 14f, false, ui.muted)
     private val communityActions = ui.row().apply { visibility = View.GONE }
-    private val emptyAction = ui.action(context.getString(R.string.charging_empty)) { addSpot() }.apply {
+    private val emptyAction = ui.gloveButton(context.getString(R.string.charging_empty)) { addSpot() }.apply {
         tag = "charging_empty_add"
         visibility = View.GONE
     }
+    private val statusSection = ui.column()
+    private val bannerDot = View(context)
+    private val bannerTitle = ui.text("", 14f, true)
+    private val bannerMetrics = ui.text("", 13f, true, ui.muted).apply {
+        fontFeatureSettings = "tnum"
+    }
+    private val bannerJumpLabel = ui.text(context.getString(R.string.charging_banner_live), 13f, true)
+    private val bannerChevron = ui.icon(CutoutSymbol.CHEVRON, ui.foreground, 14)
+    private val recordingBanner = ui.row().apply {
+        tag = "charging_recording_banner"
+        visibility = View.GONE
+        minimumHeight = ui.dp(52)
+        setPadding(ui.dp(14), ui.dp(10), ui.dp(12), ui.dp(10))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onJumpToLiveMap() }
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(
+                host: View,
+                info: android.view.accessibility.AccessibilityNodeInfo,
+            ) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Button::class.java.name
+            }
+        }
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+    }
+    private val drawerAddButton = ui.gloveButton(
+        context.getString(R.string.charging_add),
+        fill = ui.yellow,
+        textColor = Color.BLACK,
+        borderColor = if (ui.dark) Color.parseColor("#D4A800") else Color.parseColor("#8A5700"),
+    ) { addSpot() }.apply {
+        tag = "charging_drawer_add_spot"
+    }
+    private val drawerFilterButton = ui.gloveButton(
+        context.getString(R.string.charging_filter),
+        fill = ui.card,
+        textColor = ui.foreground,
+        borderColor = ui.drawerBorder,
+    ) { showFilters() }.apply {
+        tag = "charging_drawer_filter"
+    }
+    private val drawerActions = ui.row()
+    private val standaloneRecenterButton = ImageButton(context).apply {
+        tag = "charging_recenter"
+        contentDescription = context.getString(R.string.charging_location_center)
+        minimumWidth = ui.dp(56)
+        minimumHeight = ui.dp(56)
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        background = ui.opaqueFloatingSurface()
+        elevation = ui.dp(6).toFloat()
+        setImageDrawable(CutoutIcon(CutoutSymbol.POSITION, ui.foreground))
+        visibility = View.GONE
+        setOnClickListener { centerOnUserLocation() }
+    }
+    private val bottomDrawer = OpaqueBottomDrawer(context, ui, "charging_bottom_drawer", maxHeightFraction = 0.55f)
+    private var hostedMapOverlay = false
     private val page = ui.column()
     var onLayoutModeChanged: (() -> Unit)? = null
     val isMapMode: Boolean get() = directoryMode == Mode.MAP
+    val mapBottomDrawer: View get() = bottomDrawer
     private var reportedMapMode: Boolean? = null
 
     init {
-        isFillViewport = true
+        isFillViewport = false
         clipToPadding = false
-        content.setPadding(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(16))
+        content.setPadding(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(8))
         addView(content, LayoutParams(-1, -2))
+        recordingBanner.addView(bannerDot, LinearLayout.LayoutParams(ui.dp(10), ui.dp(10)).apply {
+            marginEnd = ui.dp(10)
+        })
+        val bannerTextColumn = ui.column().apply {
+            addView(bannerTitle)
+            addView(bannerMetrics, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+        }
+        recordingBanner.addView(bannerTextColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        val bannerJumpRow = ui.row().apply {
+            addView(bannerJumpLabel)
+            addView(bannerChevron, LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)).apply { marginStart = ui.dp(4) })
+        }
+        recordingBanner.addView(bannerJumpRow, LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(10) })
+        for (index in 0 until recordingBanner.childCount) {
+            recordingBanner.getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        content.addView(recordingBanner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
         content.addView(controls)
         content.addView(page, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        content.addView(emptyAction, LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(8) })
-        content.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        content.addView(communityActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        statusSection.addView(emptyAction, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
+        statusSection.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(6) })
+        statusSection.addView(communityActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
+        val stacked = resources.configuration.fontScale >= 1.3f || resources.configuration.screenWidthDp < 360
+        drawerActions.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        drawerActions.addView(drawerAddButton, (if (stacked) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)))
+        drawerActions.addView(
+            drawerFilterButton,
+            (if (stacked) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)).apply {
+                if (stacked) topMargin = ui.dp(12) else leftMargin = ui.dp(14)
+            },
+        )
+        bottomDrawer.addView(statusSection, LinearLayout.LayoutParams(-1, -2))
+        bottomDrawer.addView(drawerActions, LinearLayout.LayoutParams(-1, -2))
+        content.addView(standaloneRecenterButton, LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)).apply {
+            gravity = Gravity.END
+            topMargin = ui.dp(10)
+            bottomMargin = ui.dp(10)
+        })
+        content.addView(bottomDrawer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
         controller.onChanged = ::render
         mapView.onViewportChanged = { bounds ->
             lastViewport = bounds
@@ -114,6 +212,58 @@ class ChargingMapPanel(
         }
         controller.loadBlockedOperations()
         render()
+    }
+
+    fun setHostedMapOverlay(hosted: Boolean) {
+        if (hostedMapOverlay == hosted) return
+        hostedMapOverlay = hosted
+        if (hosted && bottomDrawer.parent === content) {
+            content.removeView(bottomDrawer)
+        }
+        render()
+    }
+
+    /** Updates the top persistent active-recording banner from authoritative Rust ride state. */
+    fun renderRecordingState(snapshot: MobileRideMapCoreSnapshotDto?) {
+        val state = snapshot?.state
+        if (snapshot == null || (state != MobileRideLifecycleStateDto.ACTIVE && state != MobileRideLifecycleStateDto.PAUSED)) {
+            recordingBanner.visibility = View.GONE
+            return
+        }
+        val paused = state == MobileRideLifecycleStateDto.PAUSED
+        val statusText = context.getString(if (paused) R.string.live_map_paused else R.string.live_map_recording)
+        val distanceText = RideMetricFormatting.distance(context, snapshot.summary.distanceMeters)
+        val elapsedText = when (val elapsed = snapshot.summary.elapsedTime) {
+            is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
+            is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
+            MobileRideElapsedTimeDto.Unavailable -> context.getString(R.string.unavailable)
+        }
+        val metricsText = "$distanceText · $elapsedText"
+        val accent = if (paused) ui.highContrastCaution else ui.highContrastGreen
+        val fill = if (ui.dark) {
+            if (paused) Color.parseColor("#241E10") else Color.parseColor("#122116")
+        } else {
+            if (paused) Color.parseColor("#FFF8E1") else Color.parseColor("#ECFDF3")
+        }
+        val strokePx = ui.dp(2).coerceAtLeast(2)
+        val cardSurface = ui.rounded(14, fill, outlined = false).apply { setStroke(strokePx, accent) }
+        recordingBanner.background = RippleDrawable(
+            ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
+            cardSurface,
+            null,
+        )
+        bannerDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(accent)
+        }
+        bannerTitle.text = statusText
+        bannerTitle.setTextColor(ui.foreground)
+        bannerMetrics.text = metricsText
+        bannerMetrics.setTextColor(if (ui.dark) Color.parseColor("#E5E5EA") else Color.parseColor("#2C2C2E"))
+        bannerJumpLabel.setTextColor(accent)
+        bannerChevron.setImageDrawable(CutoutIcon(CutoutSymbol.CHEVRON, accent))
+        recordingBanner.contentDescription = context.getString(R.string.charging_banner_accessibility, statusText, metricsText)
+        recordingBanner.visibility = View.VISIBLE
     }
 
     fun updateLocation(sample: MobilePhoneLocationSampleDto?) {
@@ -232,21 +382,50 @@ class ChargingMapPanel(
         if (syncNeedsAttention || reviewNeedsAttention) {
             communityActions.visibility = View.VISIBLE
             if (syncNeedsAttention) communityActions.addView(
-                ui.action(context.getString(if (client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED)
-                    R.string.charging_retry_sync else R.string.charging_sync)) {
+                ui.gloveButton(
+                    context.getString(if (client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED)
+                        R.string.charging_retry_sync else R.string.charging_sync),
+                    fill = ui.card,
+                    textColor = ui.foreground,
+                    borderColor = ui.drawerBorder,
+                ) {
                     synchronize(client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED)
-                }, LinearLayout.LayoutParams(0, ui.dp(48), 1f),
+                }, LinearLayout.LayoutParams(0, -2, 1f),
             )
             if (reviewNeedsAttention) communityActions.addView(
-                ui.action(context.getString(R.string.charging_review_changes)) {
+                ui.gloveButton(
+                    context.getString(R.string.charging_review_changes),
+                    fill = ui.card,
+                    textColor = ui.foreground,
+                    borderColor = ui.drawerBorder,
+                ) {
                     mode = Mode.REVIEW
                     controller.loadBlockedOperations()
                     render()
-                }, LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply {
-                    if (communityActions.childCount > 0) leftMargin = ui.dp(8)
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (communityActions.childCount > 0) leftMargin = ui.dp(12)
                 },
             )
         } else communityActions.visibility = View.GONE
+        val hasStatusItems = emptyAction.visibility == View.VISIBLE ||
+            status.visibility == View.VISIBLE ||
+            communityActions.visibility == View.VISIBLE
+        statusSection.visibility = if (hasStatusItems) View.VISIBLE else View.GONE
+        val listLayout = directoryMode == Mode.LIST
+        isFillViewport = listLayout
+        content.setPadding(ui.dp(18), ui.dp(8), ui.dp(18), if (listLayout) ui.dp(16) else ui.dp(6))
+        if (listLayout) {
+            attachStatusSection(content, content.indexOfChild(page))
+            standaloneRecenterButton.visibility = View.GONE
+            bottomDrawer.visibility = View.GONE
+        } else {
+            attachStatusSection(bottomDrawer, bottomDrawer.indexOfChild(drawerActions).coerceAtLeast(1))
+            if (!hostedMapOverlay && bottomDrawer.parent == null) {
+                content.addView(bottomDrawer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+            }
+            standaloneRecenterButton.visibility = if (hostedMapOverlay) View.GONE else View.VISIBLE
+            bottomDrawer.visibility = View.VISIBLE
+        }
         when (mode) {
             Mode.MAP -> Unit
             Mode.LIST -> renderDirectory()
@@ -1018,11 +1197,24 @@ class ChargingMapPanel(
 
     private fun currentBounds(): MobileGeoBoundsDto? = controller.currentBounds() ?: lastViewport
 
+    private fun attachStatusSection(target: ViewGroup, insertAt: Int) {
+        if (statusSection.parent === target) return
+        (statusSection.parent as? ViewGroup)?.removeView(statusSection)
+        target.addView(
+            statusSection,
+            insertAt.coerceIn(0, target.childCount),
+            LinearLayout.LayoutParams(-1, -2),
+        )
+    }
+
     private fun updateAddButtonEnabled() {
         val center = mapView.currentMapCenter()
         val hasUsableCenter = center != null && center.latitude.isFinite() && center.longitude.isFinite() &&
             center.latitude in -90.0..90.0 && center.longitude in -180.0..180.0
-        addButton.isEnabled = editor == null && (hasUsableCenter || locationClient.freshFix() != null)
+        val enabled = editor == null && (hasUsableCenter || locationClient.freshFix() != null)
+        addButton.isEnabled = enabled
+        drawerAddButton.isEnabled = enabled
+        drawerAddButton.alpha = if (enabled) 1f else 0.55f
     }
 
     private fun supplySummary(input: MobileChargingInputDto?): String {

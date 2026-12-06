@@ -236,6 +236,10 @@ fn thermal_value(
     })
 }
 
+pub(crate) fn pwm_headroom_permille(pwm: Option<Measured<DutyCycle>>) -> RiderMetricValue<u16> {
+    pwm_headroom(pwm)
+}
+
 fn pwm_headroom(pwm: Option<Measured<DutyCycle>>) -> RiderMetricValue<u16> {
     let Some(pwm) = pwm else {
         return RiderMetricValue::Unavailable;

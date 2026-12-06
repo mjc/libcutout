@@ -16,6 +16,18 @@ struct ChargingSpotDetailView: View {
     @State private var contentHeight: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var palette: RideCockpitPaletteTokens {
+        paletteTokens
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
 
     private var input: MobileChargingInputDto? { spot.input }
     private var canEdit: Bool { spot.owned && (spot.status == .queued || spot.status == .published) }
@@ -30,7 +42,7 @@ struct ChargingSpotDetailView: View {
                         Text(input.accessNote)
                             .font(.title3)
                             .lineSpacing(3)
-                            .foregroundStyle(PevColors.primaryText)
+                            .foregroundStyle(palette.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityLabel(localizedAppText("charging.editor.access_note"))
                             .accessibilityValue(input.accessNote)
@@ -50,7 +62,7 @@ struct ChargingSpotDetailView: View {
                 }
             }
         }
-        .background(PevColors.pageBackground)
+        .background(palette.canvas)
         #if os(iOS)
             .presentationDetents(
                 dynamicTypeSize.isAccessibilitySize
@@ -95,9 +107,12 @@ struct ChargingSpotDetailView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(palette.ink)
                     .frame(width: 44, height: 44)
-                    .background(PevColors.cardFill, in: Circle())
+                    .background(palette.card, in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                    }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(localizedAppText("ride.readings.done"))
@@ -117,7 +132,7 @@ struct ChargingSpotDetailView: View {
     private var spotTitle: some View {
         Text(input?.name ?? ChargingSpotPresentation.unknownName)
             .font(.system(.title, design: .rounded, weight: .bold))
-            .foregroundStyle(PevColors.primaryText)
+            .foregroundStyle(palette.ink)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
@@ -125,14 +140,17 @@ struct ChargingSpotDetailView: View {
     @ViewBuilder private var costBadge: some View {
         if let input {
             Text(localizedAppText(input.cost == .free ? "charging.cost.free" : "charging.cost.paid"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(PevColors.primaryText)
-                .padding(.horizontal, 9)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(
-                    (input.cost == .free ? PevColors.green : PevColors.yellow).opacity(0.14),
-                    in: Capsule()
-                )
+                .background(palette.card, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        input.cost == .free ? palette.safe : palette.caution,
+                        lineWidth: max(1.5, palette.borderWidth)
+                    )
+                }
                 .fixedSize()
         }
     }
@@ -144,14 +162,18 @@ struct ChargingSpotDetailView: View {
                 HStack(spacing: 14) {
                     if let connector = firstKnownConnector(in: supply) {
                         ChargingConnectorIcon(connector: connector, size: 40)
-                            .foregroundStyle(PevColors.brand)
+                            .foregroundStyle(palette.accent)
                             .frame(width: 56, height: 56)
-                            .background(PevColors.yellow.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+                            .background(palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                            }
                     }
                     Text(ChargingSpotPresentation.supplyText(supply))
                         .font(.headline)
                         .monospacedDigit()
-                        .foregroundStyle(PevColors.primaryText)
+                        .foregroundStyle(palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -159,14 +181,14 @@ struct ChargingSpotDetailView: View {
             if let venue = input.venue, venue != .other {
                 Label(ChargingSpotPresentation.venueName(venue), systemImage: "mappin.and.ellipse")
                     .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(palette.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let hours = input.hours, !hours.isEmpty {
                 Label(hours, systemImage: "clock")
                     .font(.subheadline)
                     .monospacedDigit()
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(palette.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(localizedAppText("charging.details.hours"))
                     .accessibilityValue(hours)
@@ -204,17 +226,17 @@ struct ChargingSpotDetailView: View {
                         showsContentReport = true
                     } label: {
                         Label(localizedAppText("charging.report.title"), systemImage: "flag")
-                            .font(.subheadline)
+                            .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(palette.mutedInk)
                     .accessibilityIdentifier("charging.details.report")
                 }
                 if let errorKey {
                     Text(localizedAppText(errorKey))
-                        .foregroundStyle(PevColors.red)
+                        .foregroundStyle(palette.alert)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if isDeleting { ProgressView() }
@@ -224,31 +246,39 @@ struct ChargingSpotDetailView: View {
     }
 
     private var editButton: some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button {
             onEdit(spot)
         } label: {
             Label(localizedAppText("charging.editor.edit"), systemImage: "pencil")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .padding(.horizontal, 12)
-                .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
-                .contentShape(RoundedRectangle(cornerRadius: 14))
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.accentInk)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .padding(.horizontal, 14)
+                .background(palette.accent, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.accent, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("charging.details.edit")
     }
 
     private var deleteButton: some View {
-        Button(role: .destructive) {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button(role: .destructive) {
             confirmsDeletion = true
         } label: {
-            Image(systemName: "trash")
-                .font(.body)
-                .foregroundStyle(PevColors.red)
-                .frame(minWidth: 48, minHeight: 48)
-                .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 14))
-                .contentShape(RoundedRectangle(cornerRadius: 14))
+            Image(systemName: "trash.fill")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(palette.alert)
+                .frame(minWidth: 56, minHeight: 56)
+                .background(palette.elevatedCard, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.warningBorder, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(localizedAppText("charging.editor.delete"))
@@ -260,10 +290,10 @@ struct ChargingSpotDetailView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(localizedAppText(key))
                     .font(.caption)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(palette.mutedInk)
                 Text(value)
                     .font(.subheadline)
-                    .foregroundStyle(PevColors.primaryText)
+                    .foregroundStyle(palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

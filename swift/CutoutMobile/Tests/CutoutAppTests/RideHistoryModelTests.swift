@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import SQLite3
 import XCTest
 
 @testable import CutoutApp
@@ -1580,5 +1581,186 @@ final class RideHistoryModelTests: XCTestCase {
                 sourceSegmentsOmittedByBudget: false,
                 viewportSegmentsOmittedByBudget: false
             ))
+    }
+
+    @MainActor
+    func testProjectRideDetailTimelineCoversOver2000PointsWithCanonicalOrigin() async throws {
+        let state = MobileRideMapState()
+        try state.setRideAutostartEnabled(false)
+        try state.observeLocationEnvironment(
+            MobileRideMapLocationEnvironmentDto(
+                authorization: .whenInUse,
+                servicesEnabled: true,
+                temporarilyUnavailable: false
+            )
+        )
+
+        let startMonotonicMs: UInt64 = 1_000
+        let originWallClockMs: UInt64 = 1_700_000_000_000
+        let snapshot = try state.startGpsOnly(atMs: startMonotonicMs)
+        let rideID = snapshot.rideID
+        defer { Self.deleteDebugDatabaseRides([rideID]) }
+        let pointCount = 2_100
+        let batchSize = 50
+        var settledWrites = 0
+        for batchStart in stride(from: 0, to: pointCount, by: batchSize) {
+            let batchEnd = min(batchStart + batchSize, pointCount)
+            let samples = (batchStart..<batchEnd).map { index in
+                let elapsedMs = UInt64(index) * 1_000
+                return MobilePhoneLocationSampleDto(
+                    wallClockUnixMs: originWallClockMs + elapsedMs,
+                    sourceTimestampUnixSeconds: nil,
+                    latitudeDegrees: 39.7392 + Double(index) * 0.0001,
+                    longitudeDegrees: -104.9903,
+                    altitudeMeters: 1_600,
+                    horizontalAccuracyMeters: 4,
+                    verticalAccuracyMeters: nil,
+                    speedMetersPerSecond: 7.5,
+                    speedAccuracyMetersPerSecond: nil,
+                    courseDegrees: nil,
+                    courseAccuracyDegrees: nil
+                )
+            }
+            let lastElapsedMs = UInt64(batchEnd - 1) * 1_000
+            let decisions = try state.ingestLocationBatch(
+                recordingToken: snapshot.recordingToken,
+                receiptMonotonicMs: startMonotonicMs + lastElapsedMs,
+                receiptWallClockUnixMs: originWallClockMs + lastElapsedMs,
+                samples: samples
+            )
+            let pendingCount = decisions.filter {
+                if case .pending = $0 { return true }
+                return false
+            }.count
+            let deadline = ContinuousClock.now + .seconds(5)
+            var batchSettled = 0
+            while batchSettled < pendingCount, ContinuousClock.now < deadline {
+                batchSettled += state.pollLocationWrites().count
+                if batchSettled < pendingCount {
+                    try await Task.sleep(for: .milliseconds(2))
+                }
+            }
+            XCTAssertEqual(batchSettled, pendingCount)
+            settledWrites += batchSettled
+        }
+        XCTAssertGreaterThanOrEqual(settledWrites, 2_050)
+        let endMonotonicMs = startMonotonicMs + UInt64(pointCount - 1) * 1_000
+        _ = try state.stop(atMs: endMonotonicMs + 1_000)
+        _ = try state.save()
+
+        let model = RideHistoryModel(stateProvider: { state })
+        model.setIncludeShortRides(true)
+        model.setDateFilter(.allTime)
+        model.reload(selecting: rideID)
+        await Self.waitUntil("projected full >2,000-point ride detail timeline") {
+            !model.isLoading && !model.detailRouteLoading && model.detailTimeline != nil
+        }
+
+        let timeline = try XCTUnwrap(model.detailTimeline)
+        XCTAssertGreaterThanOrEqual(timeline.totalDurationMs, 2_050_000)
+        XCTAssertGreaterThanOrEqual(model.detailTimelineOriginWallClockMs, originWallClockMs)
+
+        let lateSongOffsetMs: UInt64 = 2_050_000
+        let musicEvent = MobileMusicRideEventDto(
+            sequence: 0,
+            provider: .appleMusic,
+            itemIdentifier: "late-track",
+            title: "Late Track",
+            artist: "Artist",
+            kind: .play,
+            observedAtMs: model.detailTimelineOriginWallClockMs + lateSongOffsetMs,
+            monotonicAtMs: startMonotonicMs + lateSongOffsetMs,
+            wallClockAtMs: model.detailTimelineOriginWallClockMs + lateSongOffsetMs,
+            clockUncertaintyMs: 5
+        )
+        let listeningInputs = RideDetailTimelineBuilder.listeningEventInputs(
+            from: [musicEvent],
+            originWallClockMs: model.detailTimelineOriginWallClockMs
+        )
+        XCTAssertEqual(listeningInputs.first?.elapsedMs, lateSongOffsetMs)
+        XCTAssertLessThanOrEqual(listeningInputs.first?.elapsedMs ?? .max, timeline.totalDurationMs)
+    }
+
+    @MainActor
+    func testRideHistoryModelLoadsFullDBPeriodRollupsAcrossFiltersAndDatePresets() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let state = MobileRideMapState()
+        try state.setRideAutostartEnabled(false)
+        try state.observeLocationEnvironment(
+            MobileRideMapLocationEnvironmentDto(
+                authorization: .whenInUse,
+                servicesEnabled: true,
+                temporarilyUnavailable: false
+            )
+        )
+
+        let vehicleID = "rollup-vehicle-\(UUID().uuidString)"
+        var createdRideIDs = [String]()
+        defer { Self.deleteDebugDatabaseRides(createdRideIDs) }
+        var lastRideID = ""
+        for index in 0..<3 {
+            let startMs = UInt64(1_000 + index * 100_000)
+            let snapshot = try state.startGpsOnly(atMs: startMs)
+            lastRideID = snapshot.rideID
+            createdRideIDs.append(snapshot.rideID)
+            let rideUUID = try XCTUnwrap(UUID(uuidString: snapshot.rideID))
+            try database.updateRideMapMetadata(
+                id: MobileRideIdDto(bytes: withUnsafeBytes(of: rideUUID.uuid) { Data($0) }),
+                candidateVehicle: nil,
+                associatedVehicle: vehicleID,
+                associatedAtMilliseconds: startMs + 1,
+                lastTelemetryAtMilliseconds: nil
+            )
+            _ = try state.stop(atMs: startMs + 5_000)
+            _ = try state.save()
+        }
+
+        let now = Date()
+        let model = RideHistoryModel(stateProvider: { state }, dateProvider: { now })
+        model.setVehicleFilter(vehicleID)
+        model.setIncludeShortRides(true)
+        model.reload(selecting: lastRideID)
+        await Self.waitUntil("full DB period rollups load") {
+            !model.isLoading && !model.periodRollups.isEmpty
+        }
+
+        let allRollup = try XCTUnwrap(model.periodRollups[.allTime])
+        XCTAssertEqual(allRollup.rideCount, 3)
+
+        // Filtering dateFilter locally to last30Days keeps the All DB rollup exact.
+        model.setDateFilter(.last30Days)
+        await Self.waitUntil("dateFilter change keeps full DB rollups") {
+            !model.isLoading && model.periodRollups[.allTime]?.rideCount == 3
+        }
+        XCTAssertNotNil(model.periodRollups[.last7Days])
+        XCTAssertNotNil(model.periodRollups[.last30Days])
+        XCTAssertEqual(model.periodRollups[.allTime]?.rideCount, 3)
+
+        XCTAssertTrue(
+            RideMapHistoryContentView.shouldShowRollupCard(historyError: nil, isLoading: false)
+        )
+        XCTAssertFalse(
+            RideMapHistoryContentView.shouldShowRollupCard(
+                historyError: .storageError("boom"),
+                isLoading: false
+            )
+        )
+        XCTAssertFalse(
+            RideMapHistoryContentView.shouldShowRollupCard(historyError: nil, isLoading: true)
+        )
+    }
+
+    private static func deleteDebugDatabaseRides(_ rideIDs: [String]) {
+        guard !rideIDs.isEmpty else { return }
+        var connection: OpaquePointer?
+        guard sqlite3_open(MobileRideMapState.debugDatabasePath, &connection) == SQLITE_OK,
+            let connection
+        else { return }
+        defer { sqlite3_close(connection) }
+        _ = sqlite3_exec(connection, "PRAGMA foreign_keys = ON;", nil, nil, nil)
+        for rideID in rideIDs {
+            let escaped = rideID.replacingOccurrences(of: "'", with: "''")
+            _ = sqlite3_exec(connection, "DELETE FROM rides WHERE id = '\(escaped)';", nil, nil, nil)
+        }
     }
 }

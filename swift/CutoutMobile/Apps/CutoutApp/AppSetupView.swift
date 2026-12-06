@@ -18,6 +18,7 @@ struct AppSetupView: View {
     private enum Destination: Hashable {
         case music
         case captures
+        case rideDisplay
     }
 
     init(
@@ -72,6 +73,10 @@ struct AppSetupView: View {
                     }
                 }
                 Section {
+                    NavigationLink(value: Destination.rideDisplay) {
+                        Label(pevLocalizedText("ride.display.title"), systemImage: "gauge.with.dots.needle.33percent")
+                    }
+                    .accessibilityIdentifier("setup.ride-display")
                     NavigationLink(value: Destination.music) {
                         Label(pevLocalizedText("music.settings.title"), systemImage: "music.note")
                     }
@@ -162,6 +167,7 @@ struct AppSetupView: View {
             }
             .task { await model.loadRideAutostartSetting() }
             .task { await model.loadDiagnosticRecordingSetting() }
+            .task { model.loadRideDisplayPreferencesForSetup() }
             .task { await accountDeletion.refresh() }
             .formStyle(.grouped)
             .navigationTitle(localizedAppText("picker.section.setup"))
@@ -169,6 +175,23 @@ struct AppSetupView: View {
             .toolbar { doneToolbar }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
+                case .rideDisplay:
+                    let targetIdentity = model.effectiveRideDisplayDeviceIdentity
+                    RideDisplaySettingsView(
+                        vehicleKind: model.currentCockpitVehicleKind,
+                        preferences: model.rideDisplayPreferences,
+                        isLoading: model.isRideDisplayPreferencesLoading,
+                        loadError: model.rideDisplayPreferencesLoadError,
+                        saveError: model.rideDisplayPreferencesError,
+                        onRetryLoad: model.loadRideDisplayPreferencesForSetup,
+                        onUpdate: { updated in
+                            model.saveRideDisplayPreferences(
+                                updated,
+                                expectedDeviceIdentity: targetIdentity
+                            )
+                        }
+                    )
+                    .toolbar { doneToolbar }
                 case .captures:
                     BluetoothCapturesView(model: model)
                         .toolbar { doneToolbar }

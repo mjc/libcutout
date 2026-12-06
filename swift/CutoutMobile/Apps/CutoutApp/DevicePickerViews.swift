@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 import SwiftUI
 
 struct DevicePickerView: View {
@@ -6,6 +7,12 @@ struct DevicePickerView: View {
     var connectionPhase: SessionConnectionPhase? = nil
     let pair: (DevicePickerRow) -> Void
     let openSetup: () -> Void
+    var connectionState: ConnectionState = .picker
+    var garageVehicles: [MobileGarageVehicleDto] = []
+    var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
+    var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
+    var removeGarageVehicle: (String) -> Void = { _ in }
+    @State private var lastAttemptedGaragePlatformID: String?
 
     private var renderedScanState: DevicePickerScanState {
         scanState ?? DevicePickerScanState(status: .idle, rows: [])
@@ -68,8 +75,28 @@ struct DevicePickerView: View {
                 .accessibilityIdentifier("device-picker.connection-status")
 
                 VStack(alignment: .leading, spacing: 18) {
+                    DevicePickerGarageSection(
+                        vehicles: garageVehicles,
+                        connectionState: connectionState,
+                        scanStatus: renderedScanState.status,
+                        lastAttemptedPlatformID: lastAttemptedGaragePlatformID,
+                        onConnect: { vehicle in
+                            lastAttemptedGaragePlatformID = vehicle.platformIdentifier
+                            connectGarageVehicle(vehicle)
+                        },
+                        onRename: renameGarageVehicle,
+                        onRemove: removeGarageVehicle
+                    )
+
+                    let nearbyRows = sections.supported + sections.probeRecommended
+                    if !garageVehicles.isEmpty, !nearbyRows.isEmpty {
+                        PevDashboardSectionLabel(
+                            title: localizedAppText("picker.subtitle.nearby_devices"),
+                            font: .headline.weight(.semibold)
+                        )
+                    }
                     deviceSection(
-                        rows: sections.supported + sections.probeRecommended,
+                        rows: nearbyRows,
                         action: pair
                     )
 

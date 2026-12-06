@@ -3,22 +3,31 @@ package lol.cutout
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.text.Editable
+import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
-import android.text.Editable
-import android.text.TextWatcher
 import java.text.DateFormat
 import java.io.File
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePresenceDto
 import uniffi.cutout_mobile_ffi.MobileRideMovingTimeDto
@@ -29,6 +38,7 @@ import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
+import kotlin.math.abs
 
 /** Rust-backed ride history list and selected ride detail. */
 class RideHistoryPanel(
@@ -39,6 +49,21 @@ class RideHistoryPanel(
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
     private val content = ui.column()
+    private var selectedPeriod = MobileRideHistoryPeriodDto.LAST30_DAYS
+    private val rollupSection = ui.column().apply { tag = "ride_history_rollup_section" }
+    private val periodSelector = ui.row().apply { tag = "ride_history_period_selector" }
+    private val periodButtons = linkedMapOf<MobileRideHistoryPeriodDto, Button>()
+    private val rollupCard = ui.column().apply {
+        tag = "ride_history_rollup_card"
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        background = ui.rounded(18, ui.card, outlined = true)
+    }
+    private val rollupCountView: TextView
+    private val rollupDistanceView: TextView
+    private val rollupTimeView: TextView
+    private val rollupLongestView: TextView
+    private val rollupPeakSpeedView: TextView
+    private val rollupAvgSpeedView: TextView
     private val filters = ui.row()
     private val dateFilter = ui.action(context.getString(R.string.ride_map_last_30_days)) { showDateMenu() }
     private val vehicleFilter = ui.action(context.getString(R.string.ride_map_all_vehicles)) { showVehicleMenu() }
@@ -69,13 +94,57 @@ class RideHistoryPanel(
     private var musicForgetError: String? = null
     private var fittedRouteRideIdentity: ByteArray? = null
     private var explicitRouteFitRequested = false
+    private var activeTimelineView: RideDetailTimelineView? = null
+    private val listeningEventRows = mutableListOf<View>()
+    private var highlightedListeningIndex: Int? = null
 
     init {
         isFillViewport = true
         clipToPadding = false
         content.setPadding(0, 0, 0, ui.dp(12))
         addView(content, LayoutParams(-1, -2))
-        content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+
+        periodSelector.background = ui.rounded(12, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
+        periodSelector.setPadding(ui.dp(3), 0, ui.dp(3), 0)
+        listOf(
+            MobileRideHistoryPeriodDto.LAST7_DAYS to (R.string.ride_history_period_7d to "ride_history_period_7d"),
+            MobileRideHistoryPeriodDto.LAST30_DAYS to (R.string.ride_history_period_30d to "ride_history_period_30d"),
+            MobileRideHistoryPeriodDto.ALL_TIME to (R.string.ride_history_period_all to "ride_history_period_all"),
+        ).forEachIndexed { index, (period, meta) ->
+            val (labelRes, buttonTag) = meta
+            val button = ui.action(context.getString(labelRes), false) {
+                selectedPeriod = period
+                refreshPeriodButtons()
+                renderRollup(controller.state)
+            }.apply {
+                tag = buttonTag
+                textSize = 14f
+                setPadding(0, 0, 0, 0)
+                minimumHeight = ui.dp(44)
+                minHeight = ui.dp(44)
+            }
+            periodButtons[period] = button
+            periodSelector.addView(button, LinearLayout.LayoutParams(0, ui.dp(44), 1f).apply {
+                if (index > 0) leftMargin = ui.dp(2)
+            })
+        }
+        rollupSection.addView(periodSelector, LinearLayout.LayoutParams(-1, -2))
+
+        val rollupRow1 = ui.row()
+        val rollupRow2 = ui.row()
+        rollupCountView = addRollupMetricCell(rollupRow1, R.string.ride_history_rollup_rides, "ride_history_rollup_count")
+        rollupDistanceView = addRollupMetricCell(rollupRow1, R.string.ride_history_rollup_distance, "ride_history_rollup_distance")
+        rollupTimeView = addRollupMetricCell(rollupRow1, R.string.ride_history_rollup_time, "ride_history_rollup_time")
+        rollupLongestView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_longest, "ride_history_rollup_longest")
+        rollupPeakSpeedView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_peak_speed, "ride_history_rollup_peak_speed")
+        rollupAvgSpeedView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_avg_speed, "ride_history_rollup_avg_speed")
+        rollupCard.addView(rollupRow1, LinearLayout.LayoutParams(-1, -2))
+        rollupCard.addView(rollupRow2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        rollupSection.addView(rollupCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        content.addView(rollupSection, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        refreshPeriodButtons()
+
+        content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         filters.setPadding(ui.dp(4), 0, ui.dp(4), 0)
         filters.background = ui.rounded(14, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
         filters.addView(dateFilter, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
@@ -99,6 +168,58 @@ class RideHistoryPanel(
         message.visibility = View.GONE
     }
 
+    private fun addRollupMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
+        val cell = ui.column()
+        cell.addView(ui.text(context.getString(labelRes), 12f, false, ui.muted).apply {
+            maxLines = 1
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        val value = ui.text(context.getString(R.string.unavailable), 16f, true, ui.foreground).apply {
+            tag = valueTag
+            fontFeatureSettings = "tnum"
+            maxLines = 1
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        cell.addView(value, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+        row.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
+        return value
+    }
+
+    private fun refreshPeriodButtons() {
+        periodButtons.forEach { (period, button) ->
+            val selected = period == selectedPeriod
+            button.isSelected = selected
+            button.background = RippleDrawable(
+                ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x22000000),
+                InsetDrawable(ui.rounded(9, if (selected) ui.background else ui.card, false), 0, ui.dp(5), 0, ui.dp(5)),
+                null,
+            )
+            button.setTextColor(if (selected) ui.foreground else ui.muted)
+            button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun renderRollup(state: RideHistoryState) {
+        val rollup = state.rollups[selectedPeriod] ?: MobileRideHistoryRollupDto(0u, 0uL, 0uL, null, null, null)
+        val unavailable = context.getString(R.string.unavailable)
+        rollupCountView.text = rollup.rideCount.toString()
+        rollupDistanceView.text = if (rollup.rideCount == 0u) unavailable
+        else RideMetricFormatting.distance(context, rollup.totalDistanceMm.toDouble() / 1_000.0)
+        rollupTimeView.text = if (rollup.rideCount == 0u) unavailable
+        else RideMetricFormatting.duration(rollup.totalDurationMs)
+        rollupLongestView.text = rollup.longestRideMm?.let {
+            RideMetricFormatting.distance(context, it.toDouble() / 1_000.0)
+        } ?: unavailable
+        rollupPeakSpeedView.text = rollup.peakSpeedMmPerS?.let {
+            "${RideMetricFormatting.speed(abs(it).toLong())} ${RideMetricFormatting.speedUnit(context)}"
+        } ?: unavailable
+        rollupAvgSpeedView.text = rollup.averageSpeedMmPerS?.let {
+            "${RideMetricFormatting.speed(abs(it).toLong())} ${RideMetricFormatting.speedUnit(context)}"
+        } ?: unavailable
+    }
+
     fun render() {
         dateFilter.text = context.getString(if (controller.last30Days) R.string.ride_map_last_30_days else R.string.ride_map_all_time)
         vehicleFilter.text = controller.vehicleIdentity?.let { identity ->
@@ -110,13 +231,21 @@ class RideHistoryPanel(
 
         val state = controller.state
         val selected = state.selected
+        val showListControls = selected == null
+        rollupSection.visibility = if (showListControls) View.VISIBLE else View.GONE
+        search.visibility = if (showListControls) View.VISIBLE else View.GONE
+        filters.visibility = if (showListControls) View.VISIBLE else View.GONE
         if (selected != null) renderDetail(selected, state)
-        else renderList(state)
+        else {
+            renderRollup(state)
+            renderList(state)
+        }
     }
 
     /** Consume system Back only while a ride detail is open. */
     fun handleBack(): Boolean {
         if (controller.state.selected == null) return false
+        mapView.clearDetailCursorMarker()
         controller.closeDetail()
         return true
     }
@@ -127,6 +256,10 @@ class RideHistoryPanel(
     }
 
     private fun renderList(state: RideHistoryState) {
+        activeTimelineView = null
+        listeningEventRows.clear()
+        highlightedListeningIndex = null
+        mapView.clearDetailCursorMarker()
         state.listPreviewRoute?.let(mapView::show) ?: mapView.clearRoute()
         rows.removeAllViews()
         if (state.loading) {
@@ -207,9 +340,16 @@ class RideHistoryPanel(
 
     private fun renderDetail(ride: MobileRideRecordDto, state: RideHistoryState) {
         rows.removeAllViews()
+        activeTimelineView = null
+        listeningEventRows.clear()
+        highlightedListeningIndex = null
         val routeMatchesRide = historyRouteMatchesRide(state.routeRideId?.bytes, ride.id.bytes)
         val route = state.route.takeIf { routeMatchesRide }
-        val back = ui.action(context.getString(R.string.ride_map_back_to_history)) { controller.closeDetail() }
+        val detailTimeline = state.detailTimeline.takeIf { routeMatchesRide }
+        val back = ui.action(context.getString(R.string.ride_map_back_to_history)) {
+            mapView.clearDetailCursorMarker()
+            controller.closeDetail()
+        }
         rows.addView(back, LinearLayout.LayoutParams(-1, ui.dp(48)))
         rows.addView(ui.text(context.getString(R.string.ride_map_detail), 22f, true),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
@@ -222,6 +362,27 @@ class RideHistoryPanel(
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         rows.addView(ui.text("${context.getString(R.string.ride_map_average_speed)} · ${averageSpeed(ride)}", 14f, false, ui.muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+
+        val timelineView = if (detailTimeline != null && detailTimeline.points.isNotEmpty()) {
+            RideDetailTimelineView(context).also { view ->
+                activeTimelineView = view
+                view.onCursorChanged = { cursor ->
+                    val latE7 = cursor.latitudeE7
+                    val lonE7 = cursor.longitudeE7
+                    if (latE7 != null && lonE7 != null) {
+                        mapView.showDetailCursorMarker(latE7.toDouble() / 1e7, lonE7.toDouble() / 1e7)
+                    } else {
+                        mapView.clearDetailCursorMarker()
+                    }
+                    highlightListeningEvent(cursor.activeListeningEventIndex?.toInt())
+                }
+                rows.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+            }
+        } else {
+            mapView.clearDetailCursorMarker()
+            null
+        }
+
         route?.let { route ->
             val routeText = when (route.routePresence) {
                 MobileRideMapRoutePresenceDto.VISIBLE -> context.getString(R.string.ride_map_recorded_points_detail,
@@ -258,7 +419,10 @@ class RideHistoryPanel(
             if (shouldFit) fittedRouteRideIdentity = ride.id.bytes.copyOf()
             explicitRouteFitRequested = false
         } ?: mapView.clearRoute()
-        renderMusic(ride, state)
+        val detailListeningEvents = renderMusic(ride, state)
+        if (timelineView != null && detailTimeline != null) {
+            timelineView.setTimeline(detailTimeline, detailListeningEvents)
+        }
         state.error?.let { error ->
             rows.addView(ui.text(error, 14f, false, ui.red),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
@@ -291,42 +455,71 @@ class RideHistoryPanel(
         }, context.getString(R.string.ride_map_share)))
     }
 
-    private fun renderMusic(ride: MobileRideRecordDto, state: RideHistoryState) {
+    private fun renderMusic(ride: MobileRideRecordDto, state: RideHistoryState): List<MobileRideDetailListeningEventInputDto> {
         val history = state.musicHistory
         val retainedState = state.musicHistoryState
         val events = history?.events.orEmpty().filterNot {
             it.kind == MobileMusicRideEventKindDto.PROVIDER_DISCONNECTED ||
                 (it.kind == MobileMusicRideEventKindDto.STOPPED && it.itemIdentifier == null && it.title == null)
         }
+        val routeMatchesRide = historyRouteMatchesRide(state.routeRideId?.bytes, ride.id.bytes)
+        val anchorWallMs = state.detailAnchorWallClockMs.takeIf { routeMatchesRide } ?: ride.createdAtMilliseconds
+        val detailEvents = events.map { event ->
+            val elapsedMs = if (anchorWallMs > 0uL && event.wallClockAtMs >= anchorWallMs) {
+                event.wallClockAtMs - anchorWallMs
+            } else 0uL
+            MobileRideDetailListeningEventInputDto(
+                elapsedMs = elapsedMs,
+                trackTitle = event.title?.takeIf(String::isNotBlank)
+                    ?: context.getString(R.string.ride_map_music_event_no_title),
+                artist = event.artist.orEmpty(),
+            )
+        }
         val canForget = events.isNotEmpty() || retainedState == MobileMusicHistoryStateDto.REDACTED ||
             retainedState == MobileMusicHistoryStateDto.HUMAN_READABLE
-        if (events.isEmpty() && !canForget && state.musicError == null && history?.status != MobileMusicHistoryStatusDto.UNAVAILABLE) return
+        if (events.isEmpty() && !canForget && state.musicError == null && history?.status != MobileMusicHistoryStatusDto.UNAVAILABLE) {
+            return detailEvents
+        }
         rows.addView(ui.text(context.getString(R.string.ride_map_music_timeline), 18f, true), spaced())
         when {
             state.musicError != null || history?.status == MobileMusicHistoryStatusDto.UNAVAILABLE ->
                 rows.addView(ui.text(context.getString(R.string.ride_map_music_unavailable), 14f, false, ui.muted), spaced())
             events.isEmpty() -> rows.addView(ui.text(context.getString(musicStateString(retainedState)), 14f, false, ui.muted), spaced())
-            else -> events.forEach { event ->
+            else -> events.forEachIndexed { index, event ->
                 val item = event.title?.takeIf(String::isNotBlank) ?: context.getString(R.string.ride_map_music_event_no_title)
                 val artist = event.artist?.takeIf(String::isNotBlank)
                 val provider = context.getString(musicProviderString(event.provider))
                 val kind = context.getString(musicKindString(event.kind))
                 val time = DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault()).format(Date(event.wallClockAtMs.toLong()))
                 val label = ui.text(context.getString(R.string.ride_map_music_event,
-                    time, provider, listOfNotNull(item, artist, kind).joinToString(" · ")), 14f, false)
+                    time, provider, listOfNotNull(item, artist, kind).joinToString(" · ")), 14f, false).apply {
+                    tag = "ride_map_music_event_label_$index"
+                }
                 val contentLink = if (event.provider == MobileMusicProviderDto.SPOTIFY)
                     event.itemIdentifier?.let(::spotifyContentUrl) else null
-                if (contentLink == null) {
-                    rows.addView(label, spaced())
-                } else {
-                    val eventRow = ui.row()
-                    eventRow.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                val eventRow = ui.row().apply {
+                    tag = "ride_map_music_event_$index"
+                    isClickable = true
+                    isFocusable = true
+                    minimumHeight = ui.dp(44)
+                    setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
+                    background = ui.rounded(12, ui.card, outlined = true)
+                    setOnClickListener {
+                        activeTimelineView?.seekToElapsedMs(detailEvents[index].elapsedMs)
+                    }
+                }
+                eventRow.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                if (contentLink != null) {
                     eventRow.addView(ui.action(context.getString(R.string.ride_map_open_spotify), false) {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(contentLink)))
-                    }.apply { textSize = 13f; setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)); minimumHeight = ui.dp(44) },
-                        LinearLayout.LayoutParams(-2, ui.dp(44)).apply { marginStart = ui.dp(8) })
-                    rows.addView(eventRow, spaced())
+                    }.apply {
+                        textSize = 13f
+                        setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
+                        minimumHeight = ui.dp(44)
+                    }, LinearLayout.LayoutParams(-2, ui.dp(44)).apply { marginStart = ui.dp(8) })
                 }
+                listeningEventRows += eventRow
+                rows.addView(eventRow, spaced())
             }
         }
         musicForgetError?.let { rows.addView(ui.text(context.getString(R.string.ride_map_music_forget_failed), 14f, false, ui.red), spaced()) }
@@ -341,6 +534,26 @@ class RideHistoryPanel(
                     }
                 }.show()
         }, LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(8) })
+        return detailEvents
+    }
+
+    private fun highlightListeningEvent(activeIndex: Int?) {
+        highlightedListeningIndex = activeIndex
+        listeningEventRows.forEachIndexed { index, row ->
+            val selected = activeIndex == index
+            row.isSelected = selected
+            row.background = if (selected) {
+                ui.rounded(12, ui.background, outlined = false).apply {
+                    setStroke(ui.dp(2).coerceAtLeast(1), ui.brand)
+                }
+            } else {
+                ui.rounded(12, ui.card, outlined = true)
+            }
+            row.findViewWithTag<TextView>("ride_map_music_event_label_$index")?.apply {
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected) ui.foreground else ui.muted)
+            }
+        }
     }
 
     private fun musicStateString(value: MobileMusicHistoryStateDto?): Int = when (value) {

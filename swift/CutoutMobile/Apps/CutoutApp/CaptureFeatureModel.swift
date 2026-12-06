@@ -29,6 +29,12 @@ struct CaptureDeviceIdentity: Equatable {
     let title: String
     let advertisedName: String?
 
+    init(platformIdentifier: String, title: String, advertisedName: String? = nil) {
+        self.platformIdentifier = platformIdentifier
+        self.title = title
+        self.advertisedName = advertisedName
+    }
+
     init(row: DevicePickerRow) {
         platformIdentifier = row.id
         title = row.title

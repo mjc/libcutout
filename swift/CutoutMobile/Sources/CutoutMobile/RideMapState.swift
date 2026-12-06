@@ -1843,6 +1843,32 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
+    public func projectRideDetailTimeline(
+        rideID: String,
+        maxPoints: UInt32 = 600
+    ) throws -> MobileProjectedRideDetailTimelineDto {
+        try withDatabase { database in
+            try database.projectRideDetailTimeline(
+                rideId: try ffiRideID(rideID),
+                maxPoints: maxPoints
+            )
+        }
+    }
+
+    public func rideHistoryRollup(
+        period: MobileRideHistoryPeriodDto,
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> MobileRideHistoryRollupDto {
+        try withDatabase { database in
+            try database.rideHistoryRollup(
+                period: period,
+                nowWallClockMs: nowWallClockMs,
+                filter: filter
+            )
+        }
+    }
+
     private func transition(_ operation: (MobileRideMapCore) throws -> MobileRideMapCoreSnapshotDto) throws
         -> MobileRideMapSnapshotDto
     {

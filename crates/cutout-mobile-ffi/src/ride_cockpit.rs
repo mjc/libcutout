@@ -1,0 +1,794 @@
+//! UniFFI bindings for configurable Ride cockpit preferences, rolling headroom trace,
+//! and live session peaks.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cutout_core::{
+    BatteryCurrent as CoreBatteryCurrent, BatteryLevel as CoreBatteryLevel,
+    DutyCycle as CoreDutyCycle, HeadroomTraceBuffer, HeadroomTracePoint, HeadroomTraceProjection,
+    HeadroomTrend, Measured, MonotonicTimestamp, Power as CorePower, RideDisplayPreferences,
+    RideFaceStyle, RidePalette, RideSessionPeaks, RideSessionPeaksTracker, RideTelemetryTileKind,
+    Speed as CoreSpeed, TelemetrySnapshot, Temperature as CoreTemperature, VehicleKind,
+    Voltage as CoreVoltage,
+};
+
+use crate::{
+    MobileRideDatabaseError, MobileTelemetrySnapshotDto, MobileVehicleKindDto, RideDatabaseHandle,
+    core_battery_level, core_measured, core_measured_battery_current, core_measured_voltage,
+    core_temperature, map_ride_database_error,
+};
+
+/// Configurable primary Ride instrument presentation.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
+pub enum MobileRideFaceStyleDto {
+    /// Combined rolling headroom trace and segmented load envelope strip.
+    Fused,
+    /// Rolling 10-second headroom trace with explicit dropout gaps.
+    TrailMap,
+    /// Full-width 20-segment horizontal load envelope with alarm gate.
+    EnvelopeRibbon,
+    /// Oversized speed over a broad diagonal closing headroom field.
+    RoadSign,
+    /// Visually still rectangular speed window over a solid state plate.
+    MechanicalCounter,
+}
+
+impl From<RideFaceStyle> for MobileRideFaceStyleDto {
+    fn from(value: RideFaceStyle) -> Self {
+        match value {
+            RideFaceStyle::Fused => Self::Fused,
+            RideFaceStyle::TrailMap => Self::TrailMap,
+            RideFaceStyle::EnvelopeRibbon => Self::EnvelopeRibbon,
+            RideFaceStyle::RoadSign => Self::RoadSign,
+            RideFaceStyle::MechanicalCounter => Self::MechanicalCounter,
+        }
+    }
+}
+
+impl From<MobileRideFaceStyleDto> for RideFaceStyle {
+    fn from(value: MobileRideFaceStyleDto) -> Self {
+        match value {
+            MobileRideFaceStyleDto::Fused => Self::Fused,
+            MobileRideFaceStyleDto::TrailMap => Self::TrailMap,
+            MobileRideFaceStyleDto::EnvelopeRibbon => Self::EnvelopeRibbon,
+            MobileRideFaceStyleDto::RoadSign => Self::RoadSign,
+            MobileRideFaceStyleDto::MechanicalCounter => Self::MechanicalCounter,
+        }
+    }
+}
+
+/// Configurable visual palette for the Ride cockpit.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
+pub enum MobileRidePaletteDto {
+    /// Pine-black and warm bone in Dark; off-white and deep forest in Daylight.
+    TrailPine,
+    /// Matte graphite and signal yellow in Dark; warm chalk and near-black in Daylight.
+    GraphiteSignal,
+    /// Adaptive OS high-contrast palette.
+    SystemAdaptive,
+}
+
+impl From<RidePalette> for MobileRidePaletteDto {
+    fn from(value: RidePalette) -> Self {
+        match value {
+            RidePalette::TrailPine => Self::TrailPine,
+            RidePalette::GraphiteSignal => Self::GraphiteSignal,
+            RidePalette::SystemAdaptive => Self::SystemAdaptive,
+        }
+    }
+}
+
+impl From<MobileRidePaletteDto> for RidePalette {
+    fn from(value: MobileRidePaletteDto) -> Self {
+        match value {
+            MobileRidePaletteDto::TrailPine => Self::TrailPine,
+            MobileRidePaletteDto::GraphiteSignal => Self::GraphiteSignal,
+            MobileRidePaletteDto::SystemAdaptive => Self::SystemAdaptive,
+        }
+    }
+}
+
+/// Configurable secondary telemetry tile displayed on the Ride instrument deck.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
+pub enum MobileRideTelemetryTileKindDto {
+    /// Pack voltage in volts.
+    PackVoltage,
+    /// Battery/input current in amps.
+    BatteryCurrent,
+    /// Motor/phase current in amps.
+    MotorCurrent,
+    /// Electrical power in watts or kilowatts.
+    Power,
+    /// Hottest available vehicle temperature.
+    Temperature,
+    /// Controller/board temperature.
+    ControllerTemperature,
+    /// Motor temperature.
+    MotorTemperature,
+    /// Vehicle pitch angle in degrees.
+    Pitch,
+    /// Vehicle roll angle in degrees.
+    Roll,
+    /// Cumulative vehicle odometer distance.
+    Odometer,
+    /// Current trip distance.
+    TripDistance,
+    /// Phone GPS speed alongside wheel speed.
+    GpsSpeed,
+    /// BMS cell voltage spread in millivolts.
+    CellSpread,
+}
+
+impl From<RideTelemetryTileKind> for MobileRideTelemetryTileKindDto {
+    fn from(value: RideTelemetryTileKind) -> Self {
+        match value {
+            RideTelemetryTileKind::PackVoltage => Self::PackVoltage,
+            RideTelemetryTileKind::BatteryCurrent => Self::BatteryCurrent,
+            RideTelemetryTileKind::MotorCurrent => Self::MotorCurrent,
+            RideTelemetryTileKind::Power => Self::Power,
+            RideTelemetryTileKind::Temperature => Self::Temperature,
+            RideTelemetryTileKind::ControllerTemperature => Self::ControllerTemperature,
+            RideTelemetryTileKind::MotorTemperature => Self::MotorTemperature,
+            RideTelemetryTileKind::Pitch => Self::Pitch,
+            RideTelemetryTileKind::Roll => Self::Roll,
+            RideTelemetryTileKind::Odometer => Self::Odometer,
+            RideTelemetryTileKind::TripDistance => Self::TripDistance,
+            RideTelemetryTileKind::GpsSpeed => Self::GpsSpeed,
+            RideTelemetryTileKind::CellSpread => Self::CellSpread,
+        }
+    }
+}
+
+impl From<MobileRideTelemetryTileKindDto> for RideTelemetryTileKind {
+    fn from(value: MobileRideTelemetryTileKindDto) -> Self {
+        match value {
+            MobileRideTelemetryTileKindDto::PackVoltage => Self::PackVoltage,
+            MobileRideTelemetryTileKindDto::BatteryCurrent => Self::BatteryCurrent,
+            MobileRideTelemetryTileKindDto::MotorCurrent => Self::MotorCurrent,
+            MobileRideTelemetryTileKindDto::Power => Self::Power,
+            MobileRideTelemetryTileKindDto::Temperature => Self::Temperature,
+            MobileRideTelemetryTileKindDto::ControllerTemperature => Self::ControllerTemperature,
+            MobileRideTelemetryTileKindDto::MotorTemperature => Self::MotorTemperature,
+            MobileRideTelemetryTileKindDto::Pitch => Self::Pitch,
+            MobileRideTelemetryTileKindDto::Roll => Self::Roll,
+            MobileRideTelemetryTileKindDto::Odometer => Self::Odometer,
+            MobileRideTelemetryTileKindDto::TripDistance => Self::TripDistance,
+            MobileRideTelemetryTileKindDto::GpsSpeed => Self::GpsSpeed,
+            MobileRideTelemetryTileKindDto::CellSpread => Self::CellSpread,
+        }
+    }
+}
+
+/// Per-vehicle configurable Ride cockpit display preferences.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideDisplayPreferencesDto {
+    /// Selected primary headroom instrument face.
+    pub face_style: MobileRideFaceStyleDto,
+    /// Selected Dark/Daylight visual palette.
+    pub palette: MobileRidePaletteDto,
+    /// Ordered, deduplicated secondary telemetry tiles.
+    pub tiles: Vec<MobileRideTelemetryTileKindDto>,
+    /// Whether the live session peaks strip is shown.
+    pub show_session_strip: bool,
+    /// Whether the segmented load envelope strip is shown alongside the trace in Fused mode.
+    pub show_envelope_ribbon: bool,
+    /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
+    pub alarm_headroom_permille: u16,
+}
+
+impl From<RideDisplayPreferences> for MobileRideDisplayPreferencesDto {
+    fn from(value: RideDisplayPreferences) -> Self {
+        Self {
+            face_style: value.face_style.into(),
+            palette: value.palette.into(),
+            tiles: value.tiles.into_iter().map(Into::into).collect(),
+            show_session_strip: value.show_session_strip,
+            show_envelope_ribbon: value.show_envelope_ribbon,
+            alarm_headroom_permille: value.alarm_headroom_permille,
+        }
+    }
+}
+
+impl From<MobileRideDisplayPreferencesDto> for RideDisplayPreferences {
+    fn from(value: MobileRideDisplayPreferencesDto) -> Self {
+        Self {
+            face_style: value.face_style.into(),
+            palette: value.palette.into(),
+            tiles: value.tiles.into_iter().map(Into::into).collect(),
+            show_session_strip: value.show_session_strip,
+            show_envelope_ribbon: value.show_envelope_ribbon,
+            alarm_headroom_permille: value.alarm_headroom_permille,
+        }
+    }
+}
+
+/// Direction of remaining headroom over the recent rolling trace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHeadroomTrendDto {
+    /// No fresh headroom trace is available.
+    Unavailable,
+    /// Headroom is at or below the configured alarm threshold.
+    NearLimit,
+    /// Headroom has dropped meaningfully over the recent window.
+    Dipping,
+    /// Headroom has climbed meaningfully over the recent window.
+    Recovering,
+    /// Headroom is holding steady above the alarm threshold.
+    Steady,
+}
+
+impl From<HeadroomTrend> for MobileHeadroomTrendDto {
+    fn from(value: HeadroomTrend) -> Self {
+        match value {
+            HeadroomTrend::Unavailable => Self::Unavailable,
+            HeadroomTrend::NearLimit => Self::NearLimit,
+            HeadroomTrend::Dipping => Self::Dipping,
+            HeadroomTrend::Recovering => Self::Recovering,
+            HeadroomTrend::Steady => Self::Steady,
+        }
+    }
+}
+
+/// One projected point inside the rolling headroom trace window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHeadroomTracePointDto {
+    /// Milliseconds from the start of the rolling window.
+    pub offset_ms: u32,
+    /// Remaining headroom in permille (`0..=1_000`).
+    pub headroom_permille: u16,
+    /// False when preceded by a dropout gap.
+    pub connected_to_previous: bool,
+}
+
+impl From<HeadroomTracePoint> for MobileHeadroomTracePointDto {
+    fn from(value: HeadroomTracePoint) -> Self {
+        Self {
+            offset_ms: value.offset_ms,
+            headroom_permille: value.headroom_permille,
+            connected_to_previous: value.connected_to_previous,
+        }
+    }
+}
+
+/// Projected 10-second rolling headroom trace ready for native Canvas rendering.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHeadroomTraceProjectionDto {
+    /// Total time window covered by `offset_ms`.
+    pub window_ms: u32,
+    /// Ordered trace points within the rolling window.
+    pub points: Vec<MobileHeadroomTracePointDto>,
+    /// Latest fresh headroom permille when available and not stale.
+    pub latest_headroom_permille: Option<u16>,
+    /// Trailing gap duration in milliseconds when silence exceeds the gap threshold.
+    pub trailing_gap_ms: Option<u32>,
+    /// True when the latest sample is older than the caller's freshness threshold.
+    pub is_stale: bool,
+    /// Summary trend derived from recent samples and the alarm gate.
+    pub trend: MobileHeadroomTrendDto,
+    /// Configured remaining-headroom alarm threshold in permille.
+    pub alarm_threshold_permille: u16,
+}
+
+impl From<HeadroomTraceProjection> for MobileHeadroomTraceProjectionDto {
+    fn from(value: HeadroomTraceProjection) -> Self {
+        Self {
+            window_ms: value.window_ms,
+            points: value.points.into_iter().map(Into::into).collect(),
+            latest_headroom_permille: value.latest_headroom_permille,
+            trailing_gap_ms: value.trailing_gap_ms,
+            is_stale: value.is_stale,
+            trend: value.trend.into(),
+            alarm_threshold_permille: value.alarm_threshold_permille,
+        }
+    }
+}
+
+/// Live peaks and energy usage accumulated over the current connected ride session.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideSessionPeaksDto {
+    /// Highest observed speed magnitude in millimetres per second.
+    pub max_speed_mm_per_s: Option<i32>,
+    /// Lowest observed remaining headroom permille (`0..=1_000`).
+    pub min_headroom_permille: Option<u16>,
+    /// Highest observed PWM/duty usage permille (`0..=1_000`).
+    pub peak_pwm_permille: Option<u16>,
+    /// First observed battery percentage during this session.
+    pub start_battery_percent: Option<u8>,
+    /// Latest observed battery percentage during this session.
+    pub latest_battery_percent: Option<u8>,
+    /// Saturated battery percentage depleted since the start of this session.
+    pub battery_used_percent: Option<u8>,
+    /// Highest observed electrical power in milliwatts.
+    pub max_power_milliwatts: Option<i64>,
+    /// Highest observed vehicle temperature in millicelsius.
+    pub max_temperature_millicelsius: Option<i32>,
+}
+
+impl From<RideSessionPeaks> for MobileRideSessionPeaksDto {
+    fn from(value: RideSessionPeaks) -> Self {
+        Self {
+            max_speed_mm_per_s: value
+                .max_speed
+                .map(|speed| speed.as_millimetres_per_second()),
+            min_headroom_permille: value.min_headroom_permille,
+            peak_pwm_permille: value.peak_pwm_permille,
+            start_battery_percent: value.start_battery_percent,
+            latest_battery_percent: value.latest_battery_percent,
+            battery_used_percent: value.battery_used_percent(),
+            max_power_milliwatts: value.max_power.map(|power| power.as_milliwatts()),
+            max_temperature_millicelsius: value.max_temperature.map(|temp| temp.as_millicelsius()),
+        }
+    }
+}
+
+/// Returns capability-appropriate default Ride cockpit preferences for one vehicle class.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_default_ride_display_preferences(
+    vehicle_kind: MobileVehicleKindDto,
+) -> MobileRideDisplayPreferencesDto {
+    RideDisplayPreferences::default_for_vehicle(VehicleKind::from(vehicle_kind)).into()
+}
+
+/// Normalizes Ride cockpit preferences (deduplicating tiles and clamping alarm headroom).
+#[uniffi::export]
+#[must_use]
+pub fn mobile_normalize_ride_display_preferences(
+    preferences: MobileRideDisplayPreferencesDto,
+) -> MobileRideDisplayPreferencesDto {
+    RideDisplayPreferences::from(preferences)
+        .normalized()
+        .into()
+}
+
+/// Returns the canonical ordered list of all configurable Ride telemetry tiles.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_all_ride_telemetry_tiles() -> Vec<MobileRideTelemetryTileKindDto> {
+    vec![
+        MobileRideTelemetryTileKindDto::PackVoltage,
+        MobileRideTelemetryTileKindDto::BatteryCurrent,
+        MobileRideTelemetryTileKindDto::MotorCurrent,
+        MobileRideTelemetryTileKindDto::Power,
+        MobileRideTelemetryTileKindDto::Temperature,
+        MobileRideTelemetryTileKindDto::ControllerTemperature,
+        MobileRideTelemetryTileKindDto::MotorTemperature,
+        MobileRideTelemetryTileKindDto::Pitch,
+        MobileRideTelemetryTileKindDto::Roll,
+        MobileRideTelemetryTileKindDto::Odometer,
+        MobileRideTelemetryTileKindDto::TripDistance,
+        MobileRideTelemetryTileKindDto::GpsSpeed,
+        MobileRideTelemetryTileKindDto::CellSpread,
+    ]
+}
+
+#[derive(Debug, Default)]
+struct RideCockpitTrackerState {
+    headroom_trace: HeadroomTraceBuffer,
+    session_peaks: RideSessionPeaksTracker,
+}
+
+/// Compact live telemetry values for feeding [`MobileRideCockpitTracker`] from native wrappers.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideCockpitValuesDto {
+    /// Speed in millimetres per second.
+    pub speed_mm_per_s: Option<i32>,
+    /// Reported PWM / duty usage in permille (`-1_000..=1_000`).
+    pub pwm_permille: Option<i16>,
+    /// Monotonic timestamp of the PWM observation when tracked separately from `observed_at_ms`.
+    pub pwm_observed_at_ms: Option<u64>,
+    /// Reported or estimated battery percentage (`0..=100`).
+    pub battery_percent: Option<u8>,
+    /// Pack voltage in millivolts.
+    pub voltage_millivolts: Option<i32>,
+    /// Signed battery current in milliamps (positive = discharging out of pack, negative = regen in).
+    pub battery_current_milliamps: Option<i32>,
+    /// Reported electrical power in milliwatts.
+    pub power_milliwatts: Option<i64>,
+    /// Hottest vehicle temperature in millicelsius.
+    pub temperature_millicelsius: Option<i32>,
+}
+
+/// Rust-owned live Ride cockpit tracker retaining the rolling 10-second headroom trace
+/// and session peaks for the active connected ride.
+#[derive(Debug, uniffi::Object)]
+pub struct MobileRideCockpitTracker {
+    state: Mutex<RideCockpitTrackerState>,
+}
+
+#[uniffi::export]
+impl MobileRideCockpitTracker {
+    /// Creates an empty live cockpit tracker.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(RideCockpitTrackerState::default()),
+        })
+    }
+
+    /// Clears retained rolling trace samples and session peaks.
+    pub fn reset(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.headroom_trace.clear();
+        state.session_peaks.reset();
+    }
+
+    /// Observes one mobile telemetry snapshot at the given monotonic timestamp.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI record arguments cross this boundary by value"
+    )]
+    pub fn observe_snapshot(&self, snapshot: MobileTelemetrySnapshotDto, observed_at_ms: u64) {
+        let core_snapshot = core_snapshot_for_cockpit(&snapshot);
+        let fallback_at = MonotonicTimestamp::from_milliseconds(observed_at_ms);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .headroom_trace
+            .observe_snapshot(&core_snapshot, fallback_at);
+        state.session_peaks.observe(&core_snapshot);
+    }
+
+    /// Observes compact live telemetry values at the given monotonic timestamp.
+    pub fn observe_values(&self, values: MobileRideCockpitValuesDto, observed_at_ms: u64) {
+        let battery_current = values.battery_current_milliamps.map(|milliamps| {
+            let current = if milliamps > 0 {
+                CoreBatteryCurrent::current_out(milliamps.unsigned_abs())
+            } else if milliamps < 0 {
+                CoreBatteryCurrent::current_in(milliamps.unsigned_abs())
+            } else {
+                CoreBatteryCurrent::Zero
+            };
+            Measured::reported(current)
+        });
+        let core_snapshot = TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::from_milliseconds(observed_at_ms)),
+            pwm_observed_at_ms: values
+                .pwm_observed_at_ms
+                .map(MonotonicTimestamp::from_milliseconds),
+            speed: values
+                .speed_mm_per_s
+                .map(|value| Measured::reported(CoreSpeed::from_millimetres_per_second(value))),
+            voltage: values
+                .voltage_millivolts
+                .map(|value| Measured::reported(CoreVoltage::from_millivolts(value))),
+            battery_current,
+            power: values
+                .power_milliwatts
+                .map(|value| Measured::reported(CorePower::from_milliwatts(value))),
+            controller_temperature: values
+                .temperature_millicelsius
+                .map(|value| Measured::reported(CoreTemperature::from_millicelsius(value))),
+            pwm: values
+                .pwm_permille
+                .map(|value| Measured::reported(CoreDutyCycle::from_permille(value))),
+            battery_level_reported: values
+                .battery_percent
+                .map(|value| Measured::reported(CoreBatteryLevel::from_percent(value))),
+            ..TelemetrySnapshot::default()
+        };
+        let fallback_at = MonotonicTimestamp::from_milliseconds(observed_at_ms);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .headroom_trace
+            .observe_snapshot(&core_snapshot, fallback_at);
+        state.session_peaks.observe(&core_snapshot);
+    }
+
+    /// Records one direct remaining-headroom sample in permille (`0..=1_000`).
+    pub fn observe_headroom_sample(&self, at_ms: u64, headroom_permille: u16) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.headroom_trace.record(
+            MonotonicTimestamp::from_milliseconds(at_ms),
+            headroom_permille,
+        );
+    }
+
+    /// Projects the rolling 10-second headroom trace ending at `now_ms`.
+    #[must_use]
+    pub fn project_headroom_trace(
+        &self,
+        now_ms: u64,
+        stale_after_ms: u64,
+        alarm_threshold_permille: u16,
+    ) -> MobileHeadroomTraceProjectionDto {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .headroom_trace
+            .project(
+                MonotonicTimestamp::from_milliseconds(now_ms),
+                stale_after_ms,
+                alarm_threshold_permille,
+            )
+            .into()
+    }
+
+    /// Returns the accumulated live session peaks.
+    #[must_use]
+    pub fn session_peaks(&self) -> MobileRideSessionPeaksDto {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.session_peaks.snapshot().into()
+    }
+}
+
+fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> TelemetrySnapshot {
+    TelemetrySnapshot {
+        at_ms: snapshot
+            .at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
+        pwm_observed_at_ms: snapshot
+            .pwm_observed_at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
+        speed: snapshot.speed.map(|reading| {
+            core_measured(
+                CoreSpeed::from_millimetres_per_second(reading.value.value),
+                reading.source,
+                reading.quality,
+                reading.verification,
+            )
+        }),
+        voltage: snapshot.voltage.map(core_measured_voltage),
+        battery_current: snapshot.battery_current.map(core_measured_battery_current),
+        power: snapshot.power.map(|reading| {
+            core_measured(
+                CorePower::from_milliwatts(reading.value.value),
+                reading.source,
+                reading.quality,
+                reading.verification,
+            )
+        }),
+        controller_temperature: snapshot.controller_temperature.map(core_temperature),
+        motor_temperature: snapshot.motor_temperature.map(core_temperature),
+        battery_temperature: snapshot.battery_temperature.map(core_temperature),
+        pwm: snapshot
+            .pwm
+            .map(|duty| Measured::reported(CoreDutyCycle::from_permille(duty.permille))),
+        battery_level_reported: snapshot.battery_level_reported.map(core_battery_level),
+        battery_level_estimated: snapshot.battery_level_estimated.map(core_battery_level),
+        ..TelemetrySnapshot::default()
+    }
+}
+
+#[uniffi::export]
+impl RideDatabaseHandle {
+    /// Loads durable Ride cockpit display preferences for one device identity, falling back to
+    /// capability-appropriate defaults for `vehicle_kind` when none have been saved yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the identity is empty or SQLite read fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings"
+    )]
+    pub fn ride_display_preferences(
+        &self,
+        device_identity: String,
+        vehicle_kind: MobileVehicleKindDto,
+    ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
+        self.inner
+            .ride_display_preferences(&device_identity, VehicleKind::from(vehicle_kind))
+            .map(Into::into)
+            .map_err(map_ride_database_error)
+    }
+
+    /// Saves normalized Ride cockpit display preferences for one device identity and returns
+    /// the stored normalized preferences.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the identity is empty or SQLite write fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings and records"
+    )]
+    pub fn save_ride_display_preferences(
+        &self,
+        device_identity: String,
+        preferences: MobileRideDisplayPreferencesDto,
+    ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
+        let normalized = RideDisplayPreferences::from(preferences).normalized();
+        self.inner
+            .save_ride_display_preferences(&device_identity, normalized.clone())
+            .map_err(map_ride_database_error)?;
+        Ok(normalized.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BatteryCurrent, BatteryCurrentReading, BatteryLevel, BatteryLevelReading, DutyCycle,
+        MobileMonotonicMillisDto, MobileValueQualityDto, MobileValueSourceDto,
+        MobileVerificationStatusDto, Power, PowerReading, RideOperatingState, Speed, SpeedReading,
+        Temperature, TemperatureReading, Voltage, VoltageReading,
+    };
+
+    fn empty_snapshot() -> MobileTelemetrySnapshotDto {
+        MobileTelemetrySnapshotDto {
+            at_ms: None,
+            speed_observed_at_ms: None,
+            battery_current_observed_at_ms: None,
+            voltage_observed_at_ms: None,
+            pwm_observed_at_ms: None,
+            speed: None,
+            vesc_drivetrain_context: None,
+            configured_vesc_drivetrains: Vec::new(),
+            operating_state: RideOperatingState::Riding,
+            vesc_operating_mode: None,
+            vesc_warning: None,
+            vesc_stop_reason: None,
+            voltage: None,
+            battery_current: None,
+            charge_mode: None,
+            motor_current: None,
+            power: None,
+            power_flow: None,
+            voltage_sag: None,
+            controller_temperature: None,
+            motor_temperature: None,
+            battery_temperature: None,
+            pwm: None,
+            distance: None,
+            trip_distance: None,
+            limp_home_range: None,
+            pitch: None,
+            balance_angle: None,
+            roll: None,
+            footpad: None,
+            battery_level_reported: None,
+            battery_level_estimated: None,
+        }
+    }
+
+    #[test]
+    fn tracker_projects_headroom_trace_gaps_and_session_peaks() {
+        let tracker = MobileRideCockpitTracker::new();
+
+        let mut first = empty_snapshot();
+        first.at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 1_000,
+        });
+        first.speed = Some(SpeedReading {
+            value: Speed { value: 9_000 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        first.pwm = Some(DutyCycle { permille: 300 });
+        first.battery_level_reported = Some(BatteryLevelReading {
+            value: BatteryLevel { value: 85 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        first.voltage = Some(VoltageReading {
+            value: Voltage { value: 120_000 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        first.battery_current = Some(BatteryCurrentReading {
+            value: BatteryCurrent::CurrentOut { milliamps: 20_000 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        first.controller_temperature = Some(TemperatureReading {
+            value: Temperature { value: 42_000 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        tracker.observe_snapshot(first, 1_000);
+
+        // 2.5s dropout gap, then heavier load.
+        let mut second = empty_snapshot();
+        second.at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 3_500,
+        });
+        second.speed = Some(SpeedReading {
+            value: Speed { value: 14_500 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        second.pwm = Some(DutyCycle { permille: 820 });
+        second.battery_level_reported = Some(BatteryLevelReading {
+            value: BatteryLevel { value: 81 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        second.power = Some(PowerReading {
+            value: Power { value: 3_100_000 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        tracker.observe_snapshot(second, 3_500);
+
+        let projection = tracker.project_headroom_trace(3_600, 3_000, 200);
+        assert!(!projection.is_stale);
+        assert_eq!(projection.latest_headroom_permille, Some(180));
+        assert_eq!(projection.trend, MobileHeadroomTrendDto::NearLimit);
+        assert_eq!(projection.points.len(), 2);
+        assert!(!projection.points[0].connected_to_previous);
+        assert!(!projection.points[1].connected_to_previous);
+
+        let stale = tracker.project_headroom_trace(7_500, 3_000, 200);
+        assert!(stale.is_stale);
+        assert_eq!(stale.latest_headroom_permille, None);
+        assert_eq!(stale.trend, MobileHeadroomTrendDto::Unavailable);
+
+        let peaks = tracker.session_peaks();
+        assert_eq!(peaks.max_speed_mm_per_s, Some(14_500));
+        assert_eq!(peaks.peak_pwm_permille, Some(820));
+        assert_eq!(peaks.min_headroom_permille, Some(180));
+        assert_eq!(peaks.battery_used_percent, Some(4));
+        assert_eq!(peaks.max_power_milliwatts, Some(3_100_000));
+        assert_eq!(peaks.max_temperature_millicelsius, Some(42_000));
+    }
+
+    #[test]
+    fn observe_values_updates_trace_and_session_peaks() {
+        let tracker = MobileRideCockpitTracker::new();
+        tracker.observe_values(
+            MobileRideCockpitValuesDto {
+                speed_mm_per_s: Some(11_000),
+                pwm_permille: Some(450),
+                pwm_observed_at_ms: Some(2_000),
+                battery_percent: Some(90),
+                voltage_millivolts: Some(100_000),
+                battery_current_milliamps: Some(18_000),
+                power_milliwatts: None,
+                temperature_millicelsius: Some(38_000),
+            },
+            2_000,
+        );
+        let projection = tracker.project_headroom_trace(2_100, 3_000, 200);
+        assert_eq!(projection.latest_headroom_permille, Some(550));
+        let peaks = tracker.session_peaks();
+        assert_eq!(peaks.max_speed_mm_per_s, Some(11_000));
+        assert_eq!(peaks.peak_pwm_permille, Some(450));
+        assert_eq!(peaks.max_power_milliwatts, Some(1_800_000));
+        assert_eq!(peaks.max_temperature_millicelsius, Some(38_000));
+    }
+
+    #[test]
+    fn defaults_and_normalization_round_trip_through_ffi_dtos() {
+        let euc_defaults =
+            mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle);
+        assert_eq!(euc_defaults.face_style, MobileRideFaceStyleDto::Fused);
+        assert_eq!(euc_defaults.palette, MobileRidePaletteDto::TrailPine);
+        assert!(
+            euc_defaults
+                .tiles
+                .contains(&MobileRideTelemetryTileKindDto::Pitch)
+        );
+        assert!(
+            euc_defaults
+                .tiles
+                .contains(&MobileRideTelemetryTileKindDto::Roll)
+        );
+
+        let normalized =
+            mobile_normalize_ride_display_preferences(MobileRideDisplayPreferencesDto {
+                face_style: MobileRideFaceStyleDto::RoadSign,
+                palette: MobileRidePaletteDto::GraphiteSignal,
+                tiles: vec![
+                    MobileRideTelemetryTileKindDto::Power,
+                    MobileRideTelemetryTileKindDto::Power,
+                ],
+                show_session_strip: false,
+                show_envelope_ribbon: false,
+                alarm_headroom_permille: 999,
+            });
+        assert_eq!(
+            normalized.tiles,
+            vec![MobileRideTelemetryTileKindDto::Power]
+        );
+        assert_eq!(normalized.alarm_headroom_permille, 500);
+    }
+}

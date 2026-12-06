@@ -66,6 +66,10 @@ mod ride_lifecycle;
 pub use ride_lifecycle::*;
 mod rider_dashboard;
 pub use rider_dashboard::*;
+mod ride_analytics;
+pub use ride_analytics::*;
+mod ride_cockpit;
+pub use ride_cockpit::*;
 mod ride_display;
 pub use ride_display::*;
 mod camera;
@@ -7490,6 +7494,9 @@ pub struct TelemetrySnapshot {
     /// Timestamp of the delta that last supplied battery current.
     pub battery_current_observed_at_ms: Option<MonotonicTimestamp>,
 
+    /// Timestamp of the delta that last supplied PWM duty, retained across non-PWM deltas.
+    pub pwm_observed_at_ms: Option<MonotonicTimestamp>,
+
     /// Latest known speed in millimeters per second.
     pub speed: Option<Measured<Speed>>,
 
@@ -7618,8 +7625,14 @@ impl TelemetrySnapshot {
         }
         match delta.pwm {
             TelemetryFieldUpdate::Unchanged => {}
-            TelemetryFieldUpdate::Set(value) => self.pwm = Some(value),
-            TelemetryFieldUpdate::Invalid => self.pwm = None,
+            TelemetryFieldUpdate::Set(value) => {
+                self.pwm = Some(value);
+                self.pwm_observed_at_ms = Some(delta.at_ms);
+            }
+            TelemetryFieldUpdate::Invalid => {
+                self.pwm = None;
+                self.pwm_observed_at_ms = None;
+            }
         }
         if delta.distance.is_some() {
             self.distance = delta.distance;

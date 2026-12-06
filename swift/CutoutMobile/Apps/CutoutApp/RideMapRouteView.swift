@@ -148,6 +148,16 @@ struct RideMapRouteView: View {
     private let initialHistoryID: String?
     private let detailOnly: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var cockpitPalette: RideCockpitPaletteTokens {
+        RideCockpitPaletteTokens.resolve(
+            palette: model.rideDisplayPreferences.palette,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
+    }
 
     static func liveRouteID(for snapshot: MobileRideMapSnapshotDto?) -> String {
         snapshot?.rideID ?? "live"
@@ -215,14 +225,19 @@ struct RideMapRouteView: View {
                             }
                         },
                         defaultCameraSpan: presentation.sharedCameraSpan,
-                        phoneLocationSample: model.mapLocationSample
+                        phoneLocationSample: model.mapLocationSample,
+                        liveRideSnapshot: liveRide.snapshot,
+                        onReturnToLive: {
+                            presentation.mode = .live
+                        }
                     )
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(PevColors.pageBackground)
-        .foregroundStyle(PevColors.primaryText)
+        .background(cockpitPalette.canvas)
+        .foregroundStyle(cockpitPalette.ink)
+        .environment(\.rideCockpitPaletteTokens, cockpitPalette)
         // Keep the screen identity on one container instead of forwarding it to
         // the segmented picker and native scroll view as separate AX elements.
         .accessibilityElement(children: .contain)
@@ -295,6 +310,7 @@ struct RideMapRouteView: View {
             isRecording: liveRide.snapshot?.state == .active,
             isPaused: liveRide.snapshot?.state == .paused,
             rides: history.rides,
+            periodRollups: history.periodRollups,
             searchText: $history.searchText,
             canLoadMore: history.canLoadMore,
             displayPoints: history.displayPoints,
@@ -363,6 +379,8 @@ struct RideMapRouteView: View {
                     forgetMusicHistory: { await model.music.forgetHistory(for: $0) }
                 ),
                 projectionRideID: history.detailProjectionRideID,
+                detailTimeline: history.detailTimeline,
+                detailTimelineOriginWallClockMs: history.detailTimelineOriginWallClockMs,
                 cameraRegion: history.detailCameraRegion,
                 endpointMetadata: history.detailEndpointMetadata,
                 segments: history.detailSegments,

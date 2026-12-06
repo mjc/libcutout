@@ -1094,4 +1094,61 @@ final class RideMapPresentationTests: XCTestCase {
         XCTAssertEqual(localizedAppText("ride_map.current_marker"), "Latest recorded point")
         XCTAssertEqual(localizedAppText("ride_map.end_marker"), "Ride end")
     }
+
+    func testGloveReadyMapAndChargingControlDimensionsMeetFiftySixPointMinimum() {
+        XCTAssertGreaterThanOrEqual(RideMapControlsView.minimumActionHeight, 56)
+        XCTAssertGreaterThanOrEqual(RideMapLiveContentView.cameraControlSize, 56)
+        XCTAssertGreaterThanOrEqual(ChargingMapContentView.thumbControlSize, 56)
+    }
+
+    func testChargingActiveRideBannerOnlyAppearsWhileRecordingOrPaused() {
+        XCTAssertNil(ChargingMapContentView.activeRideBannerState(for: nil))
+
+        let summary = MobileRideMapSummaryDto(
+            pointCount: 12,
+            distanceMeters: 1_610.0,
+            durationMilliseconds: 125_000,
+            elapsedTime: .complete(durationMilliseconds: 125_000)
+        )
+        func snapshot(state: MobileRideMapStateDto) -> MobileRideMapSnapshotDto {
+            MobileRideMapSnapshotDto(
+                rideID: "ride-charging-banner",
+                state: state,
+                summary: summary,
+                segmentCount: 1,
+                associatedVehicle: nil
+            )
+        }
+
+        let active = ChargingMapContentView.activeRideBannerState(for: snapshot(state: .active))
+        XCTAssertEqual(active?.isPaused, false)
+        XCTAssertEqual(active?.elapsedText, "2:05")
+        XCTAssertEqual(active?.distanceText, "1.0 mi")
+
+        let paused = ChargingMapContentView.activeRideBannerState(for: snapshot(state: .paused))
+        XCTAssertEqual(paused?.isPaused, true)
+        XCTAssertEqual(paused?.elapsedText, "2:05")
+        XCTAssertEqual(paused?.distanceText, "1.0 mi")
+
+        for inactive in [
+            MobileRideMapStateDto.draft,
+            .stopped,
+            .interrupted,
+            .discarded,
+            .saved,
+            .imported,
+        ] {
+            XCTAssertNil(
+                ChargingMapContentView.activeRideBannerState(for: snapshot(state: inactive)),
+                "Banner must stay hidden in \(inactive)"
+            )
+        }
+    }
+
+    func testChargingRecordingBannerAccessibilityCopyResolves() {
+        XCTAssertEqual(
+            localizedAppText("charging.recording_banner.accessibility", "Recording", "2:05", "1.0 mi"),
+            "Recording, elapsed 2:05, distance 1.0 mi"
+        )
+    }
 }
