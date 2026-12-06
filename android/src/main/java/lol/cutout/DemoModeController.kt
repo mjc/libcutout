@@ -69,9 +69,11 @@ class DemoModeController(
     private val alarmHeadroomPermille: () -> UShort = { 200u },
     private val onUpdate: (DemoDashboardState?) -> Unit,
 ) : Closeable {
+    private data class DropoutWindow(val startMs: ULong, val endMs: ULong)
+
     private var simulator: MobileDemoTelemetrySimulator? = null
     private var elapsedMs: ULong = 0uL
-    private var dropoutWindow: Pair<ULong, ULong>? = null
+    private var dropoutWindow: DropoutWindow? = null
     private var connectionGeneration: ULong = 1uL
     private var revision: ULong = 0uL
     private var tickRunnable: Runnable? = null
@@ -130,7 +132,7 @@ class DemoModeController(
         val sim = simulator ?: return
         val startMs = elapsedMs + 1uL
         sim.injectDropout(startMs, durationMs)
-        dropoutWindow = startMs to (startMs + durationMs)
+        dropoutWindow = DropoutWindow(startMs, startMs + durationMs)
         stepBy(DROPOUT_IMMEDIATE_ADVANCE_MS)
     }
 
@@ -201,9 +203,9 @@ class DemoModeController(
         val trace = sim.projectHeadroomTrace(atMs, STALE_AFTER_MS, alarmHeadroomPermille())
         val peaks = sim.sessionPeaks()
         val window = dropoutWindow
-        val inDropout = (window != null && atMs >= window.first && atMs < window.second) ||
+        val inDropout = (window != null && atMs >= window.startMs && atMs < window.endMs) ||
             (frame.pwmPermille != null && trace.isStale)
-        if (window != null && atMs >= window.second) {
+        if (window != null && atMs >= window.endMs) {
             dropoutWindow = null
         }
         val presentation = demoFrameToBlePresentation(frame, connectionGeneration, revision)
@@ -281,6 +283,7 @@ internal fun demoFrameToBlePresentation(
         speedObservedAtMs = timestamp,
         batteryCurrentObservedAtMs = timestamp,
         voltageObservedAtMs = timestamp,
+        pwmObservedAtMs = frame.pwmPermille?.let { timestamp },
         speed = SpeedReading(Speed(frame.speedMmPerS), src, qual, ver),
         vescDrivetrainContext = null,
         configuredVescDrivetrains = emptyList(),

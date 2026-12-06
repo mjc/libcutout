@@ -12,6 +12,7 @@ import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -91,6 +92,18 @@ class DevicePickerPanel(
 
     private enum class GarageActionState { CONNECT, CONNECTING, RETRY }
 
+    private data class DemoProfileButtonSpec(
+        val profile: MobileDemoVehicleProfileDto,
+        val labelRes: Int,
+        val buttonTag: String,
+    )
+
+    private val demoProfileButtons = listOf(
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE, R.string.demo_profile_euc, "demo_profile_euc"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD, R.string.demo_profile_vesc, "demo_profile_vesc"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD, R.string.demo_profile_eskate, "demo_profile_eskate"),
+    )
+
     init {
         isFillViewport = true
         clipToPadding = false
@@ -163,14 +176,10 @@ class DevicePickerPanel(
         })
         demoSection.addView(
             ui.text(appContext.getString(R.string.demo_section_subtitle), 14f, false, ui.muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) },
         )
-        listOf(
-            Triple(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE, R.string.demo_profile_euc, "demo_profile_euc"),
-            Triple(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD, R.string.demo_profile_vesc, "demo_profile_vesc"),
-            Triple(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD, R.string.demo_profile_eskate, "demo_profile_eskate"),
-        ).forEachIndexed { index, (profile, labelRes, buttonTag) ->
-            val label = appContext.getString(labelRes)
+        demoProfileButtons.forEachIndexed { index, spec ->
+            val label = appContext.getString(spec.labelRes)
             val button = ui.gloveButton(
                 title = label,
                 fill = ui.background,
@@ -179,17 +188,17 @@ class DevicePickerPanel(
                 borderWidthDp = 1f,
                 minHeightDp = 52,
             ) {
-                onStartDemo(profile)
+                onStartDemo(spec.profile)
             }.apply {
-                tag = buttonTag
+                tag = spec.buttonTag
                 maxLines = 2
                 contentDescription = label
             }
-            demoSection.addView(button, LinearLayout.LayoutParams(-1, -2).apply {
+            demoSection.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(if (index == 0) 12 else 8)
             })
         }
-        content.addView(demoSection, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
+        content.addView(demoSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(20) })
     }
 
     /** Updates saved garage vehicles and refreshes their rows against current connection state. */

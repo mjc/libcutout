@@ -58,7 +58,9 @@ import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailAggregateSampleDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
 import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
@@ -614,6 +616,38 @@ class LocalPhase2AnalyticsAndDemoTest {
             shadowOf(activity.mainLooper).idle()
         } finally {
             controller.pause().stop().destroy()
+            shadowOf(activity.mainLooper).idle()
+        }
+    }
+
+    @Test
+    fun rideDetailTimelineAllowsSeekingToTrailingListeningEventsPastLastGpsPoint() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        try {
+            val timelineView = RideDetailTimelineView(activity)
+            val timeline = MobileRideDetailTimelineDto(
+                points = listOf(
+                    MobileRideDetailPointDto(0uL, 400_000_000, -1_050_000_000, 4_000, 900u, 90u, 0u, false),
+                    MobileRideDetailPointDto(10_000uL, 400_005_000, -1_050_000_000, 6_000, 860u, 89u, 0u, true),
+                ),
+                totalDurationMs = 10_000uL,
+                gapCount = 0u,
+                gapThresholdMs = 5_000uL,
+            )
+            val events = listOf(
+                MobileRideDetailListeningEventInputDto(2_000uL, "First Track", "Artist A"),
+                MobileRideDetailListeningEventInputDto(18_000uL, "Trailing Track", "Artist B"),
+            )
+            timelineView.setTimeline(timeline, events)
+            layoutAtPhoneSize(activity, timelineView, heightDp = 280)
+
+            timelineView.seekToElapsedMs(18_000uL)
+            val cursor = checkNotNull(timelineView.currentCursor())
+            assertEquals(18_000uL, cursor.cursorElapsedMs)
+            assertEquals(1u, cursor.activeListeningEventIndex)
+        } finally {
+            activityController.pause().stop().destroy()
             shadowOf(activity.mainLooper).idle()
         }
     }

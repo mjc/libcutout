@@ -758,10 +758,16 @@ public struct RideDetailSyncedTimelineView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    private var effectiveDurationMs: UInt64 {
+        let maxListeningMs = listeningEvents.map(\.elapsedMs).max() ?? 0
+        return max(timeline.totalDurationMs, maxListeningMs)
+    }
+
     private func chartCanvas(cursor: MobileRideDetailCursorDto) -> some View {
         let bands = Self.gapBands(in: timeline)
         let speedPeak = maxSpeedMagnitude
-        let spanMs = max(1.0, Double(timeline.totalDurationMs))
+        let totalDuration = effectiveDurationMs
+        let spanMs = max(1.0, Double(totalDuration))
 
         return GeometryReader { proxy in
             Canvas { context, size in
@@ -773,7 +779,7 @@ public struct RideDetailSyncedTimelineView: View {
                 let plotHeight = max(1, height - insetY * 2)
 
                 func xPos(for elapsedMs: UInt64) -> CGFloat {
-                    guard timeline.totalDurationMs > 0 else { return width / 2 }
+                    guard totalDuration > 0 else { return width / 2 }
                     return width * CGFloat(max(0, min(1, Double(elapsedMs) / spanMs)))
                 }
 
@@ -875,9 +881,9 @@ public struct RideDetailSyncedTimelineView: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        guard timeline.totalDurationMs > 0, proxy.size.width > 0 else { return }
+                        guard totalDuration > 0, proxy.size.width > 0 else { return }
                         let fraction = max(0, min(1, Double(value.location.x / proxy.size.width)))
-                        cursorElapsedMs = UInt64((fraction * Double(timeline.totalDurationMs)).rounded())
+                        cursorElapsedMs = UInt64((fraction * Double(totalDuration)).rounded())
                     }
             )
         }
@@ -934,17 +940,18 @@ public struct RideDetailSyncedTimelineView: View {
     }
 
     private var scrubberSlider: some View {
-        let maxDuration = max(1.0, Double(timeline.totalDurationMs))
+        let totalDuration = effectiveDurationMs
+        let maxDuration = max(1.0, Double(totalDuration))
         let binding = Binding<Double>(
             get: { min(maxDuration, Double(cursorElapsedMs)) },
             set: { newValue in
-                guard timeline.totalDurationMs > 0 else { return }
-                cursorElapsedMs = UInt64(max(0, min(Double(timeline.totalDurationMs), newValue)).rounded())
+                guard totalDuration > 0 else { return }
+                cursorElapsedMs = UInt64(max(0, min(Double(totalDuration), newValue)).rounded())
             }
         )
         return Slider(value: binding, in: 0...maxDuration)
             .tint(palette.accent)
-            .disabled(timeline.totalDurationMs == 0)
+            .disabled(totalDuration == 0)
             .accessibilityLabel(pevLocalizedText("ride_analytics.timeline.scrubber"))
             .accessibilityValue(RideUnits.durationText(milliseconds: cursorElapsedMs))
             .accessibilityIdentifier("ride-detail.timeline-slider")

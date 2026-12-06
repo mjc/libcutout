@@ -258,7 +258,8 @@ struct VescRideScreenView: View {
                 bmsSnapshot: bmsSnapshot,
                 phoneLocation: phoneLocationReadback,
                 now: now,
-                isStale: isTelemetryStale
+                isStale: isTelemetryStale,
+                rideDistanceMillimetres: rideDistanceMillimetres
             )
             let batteryPercent = (liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated).map {
                 Int($0.value)
@@ -289,7 +290,7 @@ struct VescRideScreenView: View {
                     readout: presentation.speedReadout,
                     captionText: localizedAppText("vesc.speed.caption"),
                     gpsText: (gpsTile?.isAvailable == true) ? gpsTile?.value : nil,
-                    clearsVisualValue: effectiveIsStale
+                    clearsVisualValue: isTelemetryStale
                 )
 
                 VStack(spacing: compact ? 5 : 7) {

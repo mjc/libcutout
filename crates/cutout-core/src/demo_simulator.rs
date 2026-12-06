@@ -112,12 +112,15 @@ impl DemoTelemetryFrame {
             ))
         });
 
+        let at = MonotonicTimestamp::from_milliseconds(self.elapsed_ms);
         TelemetrySnapshot {
-            at_ms: Some(MonotonicTimestamp::from_milliseconds(self.elapsed_ms)),
+            at_ms: Some(at),
             speed: Some(Measured::reported(Speed::from_millimetres_per_second(
                 self.speed_mm_per_s,
             ))),
+            speed_observed_at_ms: Some(at),
             voltage: Some(Measured::reported(Voltage::from_millivolts(voltage_mv))),
+            voltage_observed_at_ms: Some(at),
             battery_current: Some(Measured::reported(battery_current)),
             power: Some(Measured::reported(Power::from_milliwatts(i64::from(
                 self.power_milliwatts,
@@ -126,6 +129,7 @@ impl DemoTelemetryFrame {
                 self.temperature_millicelsius,
             ))),
             pwm,
+            pwm_observed_at_ms: pwm.as_ref().map(|_| at),
             battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(
                 self.battery_percent,
             ))),
@@ -562,5 +566,21 @@ mod tests {
         assert!(peaks.max_power.is_some());
         assert_eq!(peaks.peak_pwm_permille, None);
         assert_eq!(peaks.min_headroom_permille, None);
+    }
+
+    #[test]
+    fn demo_telemetry_snapshot_populates_per_field_observation_timestamps() {
+        let expected_at = Some(MonotonicTimestamp::from_milliseconds(12_500));
+        let euc_frame = sample_demo_telemetry(DemoVehicleProfile::ElectricUnicycle, 12_500);
+        let euc_snap = euc_frame.to_telemetry_snapshot();
+        assert_eq!(euc_snap.speed_observed_at_ms, expected_at);
+        assert_eq!(euc_snap.voltage_observed_at_ms, expected_at);
+        assert_eq!(euc_snap.pwm_observed_at_ms, expected_at);
+
+        let eskate_frame = sample_demo_telemetry(DemoVehicleProfile::ElectricSkateboard, 12_500);
+        let eskate_snap = eskate_frame.to_telemetry_snapshot();
+        assert_eq!(eskate_snap.speed_observed_at_ms, expected_at);
+        assert_eq!(eskate_snap.voltage_observed_at_ms, expected_at);
+        assert_eq!(eskate_snap.pwm_observed_at_ms, None);
     }
 }

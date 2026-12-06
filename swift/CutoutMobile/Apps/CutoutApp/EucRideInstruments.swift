@@ -256,7 +256,8 @@ struct EucRideInstruments: View {
                     ),
                 now: now,
                 isStale: isStale,
-                speedUnit: speed.displayUnit ?? RideUnits.speedUnit
+                speedUnit: speed.displayUnit ?? RideUnits.speedUnit,
+                rideDistanceMillimetres: rideDistanceMillimetres
             )
         }
         return RideCockpitTelemetryFormatter.tileReadings(

@@ -106,7 +106,8 @@ public enum RideCockpitTelemetryFormatter {
         phoneLocation: PhoneLocationReadback,
         now: MonotonicMilliseconds,
         isStale: Bool,
-        speedUnit: String = RideUnits.speedUnit
+        speedUnit: String = RideUnits.speedUnit,
+        rideDistanceMillimetres: UInt64? = nil
     ) -> [RideCockpitTileReading] {
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
         return kinds.map { kind in
@@ -116,7 +117,8 @@ public enum RideCockpitTelemetryFormatter {
                 bmsSnapshot: isStale ? nil : bmsSnapshot,
                 phoneLocation: phoneLocation,
                 now: now,
-                distanceUnit: distanceUnit
+                distanceUnit: distanceUnit,
+                rideDistanceMillimetres: isStale ? nil : rideDistanceMillimetres
             )
         }
     }
@@ -170,7 +172,8 @@ public enum RideCockpitTelemetryFormatter {
         bmsSnapshot: BmsSnapshot?,
         phoneLocation: PhoneLocationReadback,
         now: MonotonicMilliseconds,
-        isStale: Bool
+        isStale: Bool,
+        rideDistanceMillimetres: UInt64? = nil
     ) -> [RideCockpitTileReading] {
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
         let activeVesc = isStale ? nil : vescSnapshot
@@ -270,11 +273,14 @@ public enum RideCockpitTelemetryFormatter {
                         )
                     }
                 case .tripDistance:
-                    if let trip = vescSnapshot.tripDistance ?? telemetry?.tripDistance {
+                    if let tripMm = vescSnapshot.tripDistance?.value
+                        ?? telemetry?.tripDistance?.value
+                        ?? rideDistanceMillimetres
+                    {
                         return availableReading(
                             kind: kind,
                             value: RideUnits.distanceText(
-                                millimetres: trip.value,
+                                millimetres: tripMm,
                                 unit: distanceUnit,
                                 fractionDigits: 1
                             ),
@@ -291,7 +297,8 @@ public enum RideCockpitTelemetryFormatter {
                 bmsSnapshot: activeBms,
                 phoneLocation: phoneLocation,
                 now: now,
-                distanceUnit: distanceUnit
+                distanceUnit: distanceUnit,
+                rideDistanceMillimetres: isStale ? nil : rideDistanceMillimetres
             )
         }
     }
@@ -302,7 +309,8 @@ public enum RideCockpitTelemetryFormatter {
         bmsSnapshot: BmsSnapshot?,
         phoneLocation: PhoneLocationReadback,
         now: MonotonicMilliseconds,
-        distanceUnit: String
+        distanceUnit: String,
+        rideDistanceMillimetres: UInt64? = nil
     ) -> RideCockpitTileReading {
         switch kind {
         case .packVoltage:
@@ -388,11 +396,13 @@ public enum RideCockpitTelemetryFormatter {
                 unit: distanceUnit
             )
         case .tripDistance:
-            guard let trip = telemetry?.tripDistance else { return unavailableReading(kind: kind) }
+            guard let tripMm = telemetry?.tripDistance?.value ?? rideDistanceMillimetres else {
+                return unavailableReading(kind: kind)
+            }
             return availableReading(
                 kind: kind,
                 value: RideUnits.distanceText(
-                    millimetres: trip.value,
+                    millimetres: tripMm,
                     unit: distanceUnit,
                     fractionDigits: 1
                 ),
@@ -885,7 +895,7 @@ public struct RideCockpitHeadroomInstrument: View {
                 }
                 if showsFootpads {
                     RideCockpitFootpadBar(
-                        footpad: effectivelyStale ? nil : footpad,
+                        footpad: footpad,
                         palette: palette,
                         compact: compact
                     )
@@ -916,7 +926,7 @@ public struct RideCockpitHeadroomInstrument: View {
                 }
                 if showsFootpads {
                     RideCockpitFootpadBar(
-                        footpad: effectivelyStale ? nil : footpad,
+                        footpad: footpad,
                         palette: palette,
                         compact: compact
                     )
@@ -960,7 +970,7 @@ public struct RideCockpitHeadroomInstrument: View {
                 )
                 .monospacedDigit()
                 .tracking(compact ? -1.8 : -2.6)
-                .foregroundStyle(speed.isUnavailableOrStale || effectivelyStale ? palette.mutedInk : palette.ink)
+                .foregroundStyle(speed.isUnavailableOrStale ? palette.mutedInk : palette.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
                 .contentTransition(.identity)
@@ -989,7 +999,7 @@ public struct RideCockpitHeadroomInstrument: View {
                     .lineLimit(1)
                 Text(
                     activeHeadroomPermille == nil
-                        ? pevLocalizedText("ride.cockpit.telemetry_lost")
+                        ? RideCockpitTelemetryFormatter.unavailablePlaceholder
                         : "\(headroomPercentText) remaining"
                 )
                 .font(
@@ -1104,6 +1114,9 @@ public struct RideCockpitHeadroomInstrument: View {
                 .foregroundStyle(palette.mutedInk)
         }
         .frame(minHeight: compact ? 48 : 66)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityValue(computedAccessibilityValue)
         .accessibilityIdentifier("ride.cockpit.stale")
     }
 
@@ -1227,26 +1240,31 @@ public struct RideCockpitHeadroomInstrument: View {
                 palette: palette
             )
             .frame(height: compact ? 20 : 24)
-            HStack(spacing: 4) {
-                Text("Idle")
-                    .foregroundStyle(palette.mutedInk)
-                Spacer(minLength: 4)
-                Text("50% load")
-                    .foregroundStyle(palette.mutedInk)
-                Spacer(minLength: 4)
-                Text("ALARM")
-                    .fontWeight(.bold)
-                    .foregroundStyle(palette.alert)
-                Spacer(minLength: 4)
-                Text("Cutout")
-                    .foregroundStyle(palette.mutedInk)
+            let alarmHeadroomPercent = max(0, min(100, Int(projection.alarmThresholdPermille / 10)))
+            let alarmLoadPercent = max(0, min(100, 100 - alarmHeadroomPercent))
+            let alarmFraction = max(0.18, min(0.84, Double(alarmLoadPercent) / 100.0))
+            GeometryReader { axisGeometry in
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 4) {
+                        Text("Idle")
+                            .foregroundStyle(palette.mutedInk)
+                        Spacer(minLength: 4)
+                        Text("Cutout")
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                    Text("ALARM")
+                        .fontWeight(.bold)
+                        .foregroundStyle(palette.alert)
+                        .position(x: axisGeometry.size.width * alarmFraction, y: axisGeometry.size.height / 2)
+                }
             }
+            .frame(height: 12)
             .font(.system(size: 9, weight: .bold))
             HStack(spacing: 4) {
                 Text(pevLocalizedText("ride.cockpit.load_readout", loadPercentText))
                     .foregroundStyle(palette.mutedInk)
                 Spacer(minLength: 4)
-                Text("\(max(0, 100 - Int(projection.alarmThresholdPermille / 10)))% alarm")
+                Text("\(alarmHeadroomPercent)% headroom alarm (\(alarmLoadPercent)% load)")
                     .foregroundStyle(palette.mutedInk)
             }
             .font(.caption2.weight(.semibold).monospacedDigit())
@@ -1254,12 +1272,12 @@ public struct RideCockpitHeadroomInstrument: View {
     }
 
     private func faceFooterRow(leading: String) -> some View {
-        let alarmPercent = max(0, 100 - Int(projection.alarmThresholdPermille / 10))
+        let alarmHeadroomPercent = max(0, min(100, Int(projection.alarmThresholdPermille / 10)))
         return HStack(spacing: 6) {
             Text(leading)
                 .foregroundStyle(palette.mutedInk)
             Spacer(minLength: 4)
-            Text("\(alarmPercent)% alarm")
+            Text("\(alarmHeadroomPercent)% headroom alarm")
                 .foregroundStyle(palette.mutedInk)
         }
         .font(.caption2.weight(.semibold).monospacedDigit())
@@ -1274,20 +1292,30 @@ public struct RideCockpitHeadroomInstrument: View {
             : Color(red: 0.094, green: 0.110, blue: 0.102)
         let signalYellow = Color(red: 1.0, green: 0.875, blue: 0.345)
         let isNearLimit =
-            activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) } ?? false
-        let isDipping = projection.trend == .dipping
+            hasAlarmWarning
+            || (activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) } ?? false)
+        let isCaution =
+            projection.trend == .dipping
+            || (activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) + 120 } ?? false)
         let rightFieldColor: Color =
             if activeHeadroomPermille == nil {
                 usedFieldColor
             } else if isNearLimit {
                 palette.alert
-            } else if isDipping {
+            } else if isCaution {
                 palette.caution
             } else {
                 signalYellow
             }
-        let polygonInk = Color(red: 0.067, green: 0.075, blue: 0.071)
-        let darkFieldInk = Color(red: 0.969, green: 0.961, blue: 0.933)
+        let darkInk = Color(red: 0.067, green: 0.075, blue: 0.071)
+        let lightInk = Color(red: 0.969, green: 0.961, blue: 0.933)
+        // Use light ink on deep alert red and daylight amber to preserve >= 4.5:1 contrast.
+        let rightFieldInk: Color =
+            if activeHeadroomPermille == nil || isNearLimit || (isCaution && palette.colorScheme == .light) {
+                lightInk
+            } else {
+                darkInk
+            }
 
         let roadShape = DiagonalSplitFieldShape(splitFraction: splitFraction)
 
@@ -1299,11 +1327,12 @@ public struct RideCockpitHeadroomInstrument: View {
                     .fill(rightFieldColor)
             }
 
-            roadSignOverlayContent(ink: darkFieldInk)
+            roadSignOverlayContent(ink: lightInk)
 
             if activeHeadroomPermille != nil {
-                roadSignOverlayContent(ink: polygonInk)
+                roadSignOverlayContent(ink: rightFieldInk)
                     .clipShape(roadShape)
+                    .accessibilityHidden(true)
             }
         }
         .frame(height: compact ? 72 : 86)
@@ -1679,9 +1708,10 @@ private struct RideCockpitTraceCanvas: View {
                 }
 
                 if let lastPoint = rawPoints.last {
+                    let livePermille = projection.latestHeadroomPermille ?? lastPoint.headroomPermille
                     let dotPoint = CGPoint(
                         x: xPosition(forOffsetMs: lastPoint.offsetMs),
-                        y: yPosition(forPermille: Double(lastPoint.headroomPermille))
+                        y: yPosition(forPermille: Double(livePermille))
                     )
                     let dotRect = CGRect(x: dotPoint.x - 4, y: dotPoint.y - 4, width: 8, height: 8)
                     context.fill(Path(ellipseIn: dotRect), with: .color(lineColor))
@@ -1690,7 +1720,7 @@ private struct RideCockpitTraceCanvas: View {
             }
 
             if showsCaption {
-                let alarmPercent = max(0, Int(projection.alarmThresholdPermille / 10))
+                let alarmPercent = max(0, min(100, Int(projection.alarmThresholdPermille / 10)))
                 let caption = Text("\(alarmPercent)% ALARM · 10S TRACE")
                     .font(.system(size: 8, weight: .bold, design: .monospaced))
                     .foregroundColor(palette.mutedInk.opacity(0.85))
@@ -1707,15 +1737,16 @@ private struct RideCockpitEnvelopeRibbon: View {
 
     private let segmentCount = 20
 
-    private func segmentColor(forIndex index: Int) -> Color {
-        if index < 11 {
-            return palette.safe
-        } else if index < 15 {
-            return Color(red: 1.0, green: 0.875, blue: 0.345)
-        } else if index < 17 {
-            return palette.caution
-        } else {
+    private func segmentColor(forIndex index: Int, alarmLoadPermille: Int) -> Color {
+        let segMidLoad = (Double(index) + 0.5) / Double(segmentCount) * 1_000.0
+        if segMidLoad >= Double(alarmLoadPermille) {
             return palette.alert
+        } else if segMidLoad >= Double(alarmLoadPermille - 150) {
+            return palette.caution
+        } else if segMidLoad >= Double(alarmLoadPermille - 300) {
+            return Color(red: 1.0, green: 0.875, blue: 0.345)
+        } else {
+            return palette.safe
         }
     }
 
@@ -1739,7 +1770,10 @@ private struct RideCockpitEnvelopeRibbon: View {
                 HStack(spacing: spacing) {
                     ForEach(0..<segmentCount, id: \.self) { index in
                         let isLit = index < filledCount
-                        let fillColor = isLit ? segmentColor(forIndex: index) : unlitWellColor
+                        let fillColor =
+                            isLit
+                            ? segmentColor(forIndex: index, alarmLoadPermille: alarmLoadPermille)
+                            : unlitWellColor
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(fillColor)
                             .frame(width: segWidth, height: geometry.size.height)

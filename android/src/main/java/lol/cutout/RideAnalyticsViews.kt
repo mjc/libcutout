@@ -2,6 +2,7 @@ package lol.cutout
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PointF
@@ -17,6 +18,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -63,7 +65,7 @@ internal fun formatElevationFeet(millimetres: ULong): String {
  */
 class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     private val ui = CutoutUi(context)
-    private val palette = analyticsPalette(ui)
+    private val palette get() = analyticsPalette(ui)
     private var buckets: List<MobileRideHistoryWeeklyBucketDto> = emptyList()
     private var selectedWeekIndex: UByte? = null
 
@@ -116,14 +118,29 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
         background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 18f)
 
         val headerRow = ui.row()
-        headerRow.addView(titleView, LayoutParams(0, -2, 1f))
-        headerRow.addView(activeLabelView, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
-        headerRow.addView(clearButton, LayoutParams(-2, -2))
-        addView(headerRow, LayoutParams(-1, -2))
-        addView(canvasView, LayoutParams(-1, ui.dp(112)).apply { topMargin = ui.dp(8) })
+        headerRow.addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        headerRow.addView(activeLabelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
+        headerRow.addView(clearButton, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(headerRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(canvasView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(112)).apply { topMargin = ui.dp(8) })
 
         contentDescription = context.getString(R.string.ride_history_weekly_accessibility)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val activePalette = palette
+        background = cockpitCardDrawable(context, activePalette.card, activePalette.stroke, radiusDp = 18f)
+        titleView.setTextColor(activePalette.ink)
+        activeLabelView.setTextColor(activePalette.accent)
+        clearButton.setTextColor(activePalette.ink)
+        clearButton.background = RippleDrawable(
+            ColorStateList.valueOf(if (activePalette.dark) 0x33FFFFFF else 0x22000000),
+            cockpitCardDrawable(context, activePalette.canvas, activePalette.stroke, radiusDp = 10f),
+            null,
+        )
+        canvasView.invalidate()
     }
 
     fun setSeries(
@@ -212,7 +229,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
         private val virtualNodeProvider = object : AccessibilityNodeProvider() {
             override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
                 if (virtualViewId == HOST_VIEW_ID) {
-                    val info = AccessibilityNodeInfo.obtain(this@WeeklyBarsCanvasView)
+                    val info = AccessibilityNodeInfo(this@WeeklyBarsCanvasView)
                     onInitializeAccessibilityNodeInfo(info)
                     info.className = WeeklyBarsCanvasView::class.java.name
                     info.contentDescription = context.getString(R.string.ride_history_weekly_accessibility)
@@ -241,7 +258,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     parentRect.bottom + location[1],
                 )
                 val selected = activeWeekIndex == bucket.weekIndex
-                return AccessibilityNodeInfo.obtain().apply {
+                return AccessibilityNodeInfo().apply {
                     setSource(this@WeeklyBarsCanvasView, virtualViewId)
                     setParent(this@WeeklyBarsCanvasView)
                     packageName = context.packageName
@@ -256,11 +273,11 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     @Suppress("DEPRECATION")
                     setBoundsInParent(parentRect)
                     setBoundsInScreen(screenRect)
-                    addAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
                     if (focusedVirtualViewId == virtualViewId) {
-                        addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
+                        addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
                     } else {
-                        addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                        addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
                     }
                 }
             }
@@ -310,7 +327,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
             val manager = context.getSystemService(AccessibilityManager::class.java)
             if (manager == null || !manager.isEnabled) return
             val parent = parent ?: return
-            val event = AccessibilityEvent.obtain(eventType).apply {
+            val event = AccessibilityEvent(eventType).apply {
                 packageName = context.packageName
                 className = Button::class.java.name
                 setSource(this@WeeklyBarsCanvasView, virtualViewId)
@@ -340,12 +357,28 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
             fontFeatureSettings = "tnum"
         }
 
+        private val dateFormat = SimpleDateFormat("M/d", Locale.getDefault())
+        private val scratchDate = Date()
+        private val weekLabels = Array(8) { "" }
+
         private fun sp(v: Float): Float =
             TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
 
         fun update(buckets: List<MobileRideHistoryWeeklyBucketDto>, selected: UByte?) {
             items = buckets
             activeWeekIndex = selected
+            val nowLabel = context.getString(R.string.ride_history_weekly_now)
+            for (i in 0 until 8) {
+                val bucket = buckets.getOrNull(i)
+                weekLabels[i] = when {
+                    i == 7 -> nowLabel
+                    bucket != null && (i % 2 == 0) -> {
+                        scratchDate.time = bucket.weekStartMs.toLong()
+                        dateFormat.format(scratchDate)
+                    }
+                    else -> ""
+                }
+            }
             recomputeRects(width, height)
             invalidate()
         }
@@ -428,7 +461,6 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
             canvas.drawLine(plotLeft, plotBottom, plotRight, plotBottom, gridPaint)
 
             val radius = ui.dp(5).toFloat()
-            val dateFmt = SimpleDateFormat("M/d", Locale.getDefault())
 
             for (i in 0 until 8) {
                 val rect = barRects.getOrNull(i) ?: continue
@@ -452,11 +484,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     canvas.drawRoundRect(rect, radius, radius, borderPaint)
                 }
 
-                val label = when {
-                    i == 7 -> context.getString(R.string.ride_history_weekly_now)
-                    bucket != null && (i % 2 == 0) -> dateFmt.format(Date(bucket.weekStartMs.toLong()))
-                    else -> ""
-                }
+                val label = weekLabels[i]
                 if (label.isNotEmpty()) {
                     labelPaint.textSize = sp(10.5f)
                     labelPaint.color = if (selected) palette.ink else palette.muted
@@ -520,6 +548,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     val upIdx = columnAt(event.x)
                     if (!moved && startIdx != null && upIdx == startIdx) {
                         tapBar(upIdx)
+                        performClick()
                         return true
                     }
                     return true
@@ -531,6 +560,11 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
             }
             return super.onTouchEvent(event)
         }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
     }
 }
 
@@ -540,7 +574,8 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
  */
 class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) {
     private val ui = CutoutUi(context)
-    private val palette = analyticsPalette(ui)
+    private val palette get() = analyticsPalette(ui)
+    private var lastRecords: MobileRideHistoryPersonalRecordsDto? = null
     private val row = ui.row()
 
     var onSelectRideId: ((String) -> Unit)? = null
@@ -548,8 +583,13 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
     init {
         tag = "ride_history_pr_chips"
         isHorizontalScrollBarEnabled = false
-        addView(row, LayoutParams(-2, -2))
+        addView(row, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         visibility = View.GONE
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        lastRecords?.let(::update)
     }
 
     fun updateFromCandidates(
@@ -560,6 +600,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
     }
 
     fun update(records: MobileRideHistoryPersonalRecordsDto) {
+        lastRecords = records
         row.removeAllViews()
         val chips = buildList {
             val longestId = records.longestRideId
@@ -632,7 +673,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
                 )
                 setOnClickListener { onSelectRideId?.invoke(spec.rideId) }
             }
-            row.addView(button, LinearLayout.LayoutParams(-2, -2).apply {
+            row.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 if (index > 0) marginStart = ui.dp(8)
             })
         }
@@ -653,7 +694,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
  */
 class RouteThumbnailView(context: Context) : View(context) {
     private val ui = CutoutUi(context)
-    private val palette = analyticsPalette(ui)
+    private val palette get() = analyticsPalette(ui)
     private var projected: List<MobileRouteThumbnailPointDto> = emptyList()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -740,39 +781,54 @@ class RouteThumbnailView(context: Context) : View(context) {
 
 /** Crisp Cruise / Fast / Send legend strip for speed-colored route traces. */
 class RideIntensityLegendView(context: Context) : LinearLayout(context) {
+    private data class LegendEntry(val labelRes: Int, val color: Int)
+
     private val ui = CutoutUi(context)
-    private val palette = analyticsPalette(ui)
+    private val palette get() = analyticsPalette(ui)
 
     init {
         tag = "ride_detail_speed_legend"
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        rebuild()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        rebuild()
+    }
+
+    private fun rebuild() {
+        removeAllViews()
+        val activePalette = palette
         val items = listOf(
-            R.string.ride_detail_speed_cruise to palette.safe,
-            R.string.ride_detail_speed_fast to palette.caution,
-            R.string.ride_detail_speed_send to palette.alert,
+            LegendEntry(R.string.ride_detail_speed_cruise, activePalette.safe),
+            LegendEntry(R.string.ride_detail_speed_fast, activePalette.caution),
+            LegendEntry(R.string.ride_detail_speed_send, activePalette.alert),
         )
-        items.forEachIndexed { index, (labelRes, color) ->
+        items.forEachIndexed { index, entry ->
             val chip = ui.row()
             val dot = View(context).apply {
-                background = ui.rounded(4, color, outlined = false)
+                background = ui.rounded(4, entry.color, outlined = false)
             }
             chip.addView(dot, LayoutParams(ui.dp(8), ui.dp(8)))
-            chip.addView(ui.text(context.getString(labelRes), 12f, true, palette.muted).apply {
+            chip.addView(ui.text(context.getString(entry.labelRes), 12f, true, activePalette.muted).apply {
                 setPadding(ui.dp(5), 0, 0, 0)
             })
-            addView(chip, LayoutParams(-2, -2).apply {
+            addView(chip, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 if (index > 0) marginStart = ui.dp(14)
             })
         }
-        contentDescription = items.joinToString(", ") { context.getString(it.first) }
+        contentDescription = items.joinToString(", ") { context.getString(it.labelRes) }
     }
 }
 
 /** Accessible 3-way segmented control for Standard, Satellite, and Hybrid map layers. */
 class RideMapLayerSwitcherView(context: Context) : LinearLayout(context) {
+    private data class LayerEntry(val mode: RideMapLayerMode, val labelRes: Int, val tag: String)
+
     private val ui = CutoutUi(context)
-    private val palette = analyticsPalette(ui)
+    private val palette get() = analyticsPalette(ui)
     private val buttons = linkedMapOf<RideMapLayerMode, Button>()
     private var selectedMode = RideMapLayerMode.STANDARD
 
@@ -781,20 +837,18 @@ class RideMapLayerSwitcherView(context: Context) : LinearLayout(context) {
     init {
         tag = "ride_detail_map_layer_switcher"
         orientation = HORIZONTAL
-        background = ui.rounded(12, palette.card, false).also { it.setStroke(ui.dp(1).coerceAtLeast(1), palette.stroke) }
         setPadding(ui.dp(3), 0, ui.dp(3), 0)
         contentDescription = context.getString(R.string.ride_detail_map_layer_label)
 
         val entries = listOf(
-            RideMapLayerMode.STANDARD to (R.string.ride_detail_layer_standard to "ride_detail_layer_standard"),
-            RideMapLayerMode.SATELLITE to (R.string.ride_detail_layer_satellite to "ride_detail_layer_satellite"),
-            RideMapLayerMode.HYBRID to (R.string.ride_detail_layer_hybrid to "ride_detail_layer_hybrid"),
+            LayerEntry(RideMapLayerMode.STANDARD, R.string.ride_detail_layer_standard, "ride_detail_layer_standard"),
+            LayerEntry(RideMapLayerMode.SATELLITE, R.string.ride_detail_layer_satellite, "ride_detail_layer_satellite"),
+            LayerEntry(RideMapLayerMode.HYBRID, R.string.ride_detail_layer_hybrid, "ride_detail_layer_hybrid"),
         )
-        entries.forEachIndexed { index, (mode, meta) ->
-            val (labelRes, buttonTag) = meta
-            val label = context.getString(labelRes)
+        entries.forEachIndexed { index, entry ->
+            val label = context.getString(entry.labelRes)
             val button = Button(context).apply {
-                tag = buttonTag
+                tag = entry.tag
                 text = label
                 textSize = 13f
                 isAllCaps = false
@@ -817,15 +871,20 @@ class RideMapLayerSwitcherView(context: Context) : LinearLayout(context) {
                     }
                 }
                 setOnClickListener {
-                    setSelectedMode(mode)
-                    onModeSelected?.invoke(mode)
+                    setSelectedMode(entry.mode)
+                    onModeSelected?.invoke(entry.mode)
                 }
             }
-            buttons[mode] = button
+            buttons[entry.mode] = button
             addView(button, LayoutParams(0, ui.dp(44), 1f).apply {
                 if (index > 0) leftMargin = ui.dp(2)
             })
         }
+        refreshStyles()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
         refreshStyles()
     }
 
@@ -837,15 +896,17 @@ class RideMapLayerSwitcherView(context: Context) : LinearLayout(context) {
     fun currentMode(): RideMapLayerMode = selectedMode
 
     private fun refreshStyles() {
+        val activePalette = palette
+        background = ui.rounded(12, activePalette.card, false).also { it.setStroke(ui.dp(1).coerceAtLeast(1), activePalette.stroke) }
         buttons.forEach { (mode, button) ->
             val selected = mode == selectedMode
             button.isSelected = selected
             button.background = RippleDrawable(
-                ColorStateList.valueOf(if (palette.dark) 0x22FFFFFF else 0x22000000),
-                InsetDrawable(ui.rounded(9, if (selected) palette.canvas else palette.card, false), 0, ui.dp(5), 0, ui.dp(5)),
+                ColorStateList.valueOf(if (activePalette.dark) 0x22FFFFFF else 0x22000000),
+                InsetDrawable(ui.rounded(9, if (selected) activePalette.canvas else activePalette.card, false), 0, ui.dp(5), 0, ui.dp(5)),
                 null,
             )
-            button.setTextColor(if (selected) palette.ink else palette.muted)
+            button.setTextColor(if (selected) activePalette.ink else activePalette.muted)
             button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
         }
     }

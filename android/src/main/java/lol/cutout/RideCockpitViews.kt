@@ -147,6 +147,36 @@ class HeadroomCockpitView(context: Context) : View(context) {
     private val cardRect = RectF()
     private val innerRect = RectF()
     private val segRect = RectF()
+    private var cachedTraceShader: android.graphics.LinearGradient? = null
+    private var cachedTraceTop: Float = Float.NaN
+    private var cachedTraceBottom: Float = Float.NaN
+    private var cachedTraceColor: Int = 0
+    private var cachedTraceStale: Boolean = false
+
+    private fun resolveTraceShader(top: Float, bottom: Float, traceColor: Int, stale: Boolean): android.graphics.LinearGradient {
+        val existing = cachedTraceShader
+        if (
+            existing != null &&
+            cachedTraceTop == top &&
+            cachedTraceBottom == bottom &&
+            cachedTraceColor == traceColor &&
+            cachedTraceStale == stale
+        ) {
+            return existing
+        }
+        return android.graphics.LinearGradient(
+            0f, top, 0f, bottom,
+            cockpitColorWithAlpha(traceColor, if (stale) 0.10f else 0.28f),
+            cockpitColorWithAlpha(traceColor, if (stale) 0.02f else 0.04f),
+            android.graphics.Shader.TileMode.CLAMP,
+        ).also {
+            cachedTraceShader = it
+            cachedTraceTop = top
+            cachedTraceBottom = bottom
+            cachedTraceColor = traceColor
+            cachedTraceStale = stale
+        }
+    }
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
     private fun sp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
@@ -483,7 +513,8 @@ class HeadroomCockpitView(context: Context) : View(context) {
                 areaPath.lineTo(left, bottom)
                 areaPath.close()
             } else {
-                for (point in points) {
+                for (i in 0 until points.size) {
+                    val point = points[i]
                     val x = left + (point.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW
                     val y = bottom - (point.headroomPermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
                     if (!point.connectedToPrevious || !segStarted) {
@@ -503,12 +534,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
             }
 
             val traceColor = if (stale) palette.muted else activeColor
-            fillPaint.shader = android.graphics.LinearGradient(
-                0f, top, 0f, bottom,
-                cockpitColorWithAlpha(traceColor, if (stale) 0.10f else 0.28f),
-                cockpitColorWithAlpha(traceColor, if (stale) 0.02f else 0.04f),
-                android.graphics.Shader.TileMode.CLAMP,
-            )
+            fillPaint.shader = resolveTraceShader(top, bottom, traceColor, stale)
             canvas.drawPath(areaPath, fillPaint)
             fillPaint.shader = null
 
@@ -521,9 +547,9 @@ class HeadroomCockpitView(context: Context) : View(context) {
             strokePaint.strokeJoin = Paint.Join.MITER
 
             if (!stale && livePermille != null) {
-                val last = points.last()
+                val last = points[points.lastIndex]
                 val lx = left + (last.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW
-                val ly = bottom - (last.headroomPermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
+                val ly = bottom - (livePermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
                 fillPaint.color = cockpitColorWithAlpha(activeColor, 0.28f)
                 canvas.drawCircle(lx, ly, dp(6.5f), fillPaint)
                 fillPaint.color = activeColor
@@ -574,9 +600,11 @@ class HeadroomCockpitView(context: Context) : View(context) {
         val segW = ((totalW - gap * (segments - 1)) / segments).coerceAtLeast(dp(2f))
         val corner = dp(3f)
         val alarmLoad = (1000 - alarmHeadroomPermille.toInt()).coerceIn(500, 950)
+        val cautionLoad = (alarmLoad - 120).coerceAtLeast(350)
+        val midLoad = (cautionLoad * 0.72f).roundToInt()
         val currentLoad = if (stale || livePermille == null) -1 else (1000 - livePermille).coerceIn(0, 1000)
 
-        val unlitWell = if (palette.dark) Color.parseColor("#080D0A") else Color.parseColor("#E4E7DC")
+        val unlitWell = if (palette.dark) UNLIT_WELL_DARK else UNLIT_WELL_LIGHT
 
         for (i in 0 until segments) {
             val sx = left + i * (segW + gap)
@@ -587,9 +615,9 @@ class HeadroomCockpitView(context: Context) : View(context) {
                 if (stale) cockpitColorWithAlpha(unlitWell, 0.72f) else unlitWell
             } else {
                 when {
-                    i < 11 -> palette.safe
-                    i < 15 -> Color.parseColor("#FFDF58")
-                    i < 17 -> palette.caution
+                    segMidLoad < midLoad -> palette.safe
+                    segMidLoad < cautionLoad -> SIGNAL_YELLOW
+                    segMidLoad < alarmLoad -> palette.caution
                     else -> palette.alert
                 }
             }
@@ -630,8 +658,9 @@ class HeadroomCockpitView(context: Context) : View(context) {
         canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_idle), left, axisY, labelPaint)
         labelPaint.textAlign = Paint.Align.CENTER
         canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_mid), left + axisSpan * 0.42f, axisY, labelPaint)
+        val alarmFrac = ((1000 - alarmHeadroomPermille.toInt()).coerceIn(500, 950) / 1000f).coerceIn(0.18f, 0.84f)
         labelPaint.color = palette.alert
-        canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_alarm), left + axisSpan * 0.80f, axisY, labelPaint)
+        canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_alarm), left + axisSpan * alarmFrac, axisY, labelPaint)
         labelPaint.color = palette.muted
         labelPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_cutout), right, axisY, labelPaint)
@@ -668,21 +697,19 @@ class HeadroomCockpitView(context: Context) : View(context) {
         activeColor: Int,
     ) {
         val signBounds = if (integratedInHero) {
-            RectF(bounds.left, bounds.top + dp(2f), bounds.right, bounds.bottom - dp(2f))
+            segRect.set(bounds.left, bounds.top + dp(2f), bounds.right, bounds.bottom - dp(2f))
+            segRect
         } else {
             bounds
         }
         val signRadius = if (integratedInHero) dp(14f) else radius
-        val usedFill = if (palette.dark) Color.parseColor("#232B26") else Color.parseColor("#181C1A")
-        val signalYellow = Color.parseColor("#FFDF58")
+        val usedFill = if (palette.dark) ROAD_SIGN_USED_DARK else ROAD_SIGN_USED_LIGHT
         val rightFill = when {
             stale || livePermille == null -> usedFill
             warningActive || livePermille <= alarmHeadroomPermille.toInt() -> palette.alert
-            livePermille <= alarmHeadroomPermille.toInt() + 140 -> palette.caution
-            else -> signalYellow
+            livePermille <= alarmHeadroomPermille.toInt() + 120 -> palette.caution
+            else -> SIGNAL_YELLOW
         }
-        val darkTextOnLight = Color.parseColor("#111312")
-        val lightTextOnDark = Color.parseColor("#F7F5EE")
 
         clipPath.reset()
         clipPath.addRoundRect(signBounds, signRadius, signRadius, Path.Direction.CW)
@@ -739,11 +766,11 @@ class HeadroomCockpitView(context: Context) : View(context) {
                 canvas.drawText("PWM", signBounds.right - padX, signBounds.bottom - dp(11f), labelPaint)
             }
 
-            drawSignText(lightTextOnDark)
+            drawSignText(LIGHT_TEXT_ON_DARK)
             if (livePermille != null) {
                 val polySave = canvas.save()
                 canvas.clipPath(tracePath)
-                drawSignText(darkTextOnLight)
+                drawSignText(cockpitContrastInk(rightFill, LIGHT_TEXT_ON_DARK, DARK_TEXT_ON_LIGHT))
                 canvas.restoreToCount(polySave)
             }
             canvas.restoreToCount(save)
@@ -773,12 +800,12 @@ class HeadroomCockpitView(context: Context) : View(context) {
         val availableH = (footerY - sp(12f) - topY).coerceAtLeast(dp(64f))
         val availableW = (right - left).coerceAtLeast(dp(120f))
         val strokeW = dp(13f)
-        val radius = minOf(availableW * 0.36f, availableH * 0.68f).coerceAtLeast(dp(34f))
+        val radius = minOf(availableW * 0.36f, availableH * 0.56f).coerceAtLeast(dp(30f))
         val cx = (left + right) * 0.5f
         val cy = topY + radius + strokeW * 0.65f
         innerRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
 
-        val wellColor = if (palette.dark) Color.parseColor("#080D0A") else Color.parseColor("#E4E7DC")
+        val wellColor = if (palette.dark) UNLIT_WELL_DARK else UNLIT_WELL_LIGHT
         val prevCap = strokePaint.strokeCap
         strokePaint.strokeCap = Paint.Cap.ROUND
         strokePaint.strokeWidth = strokeW
@@ -827,19 +854,20 @@ class HeadroomCockpitView(context: Context) : View(context) {
         labelPaint.color = palette.muted
         canvas.drawText(trendText, cx, cy + dp(12f), labelPaint)
 
-        val endY = cy + radius * Math.sin(Math.toRadians(170.0)).toFloat() + strokeW + dp(4f)
+        val endY = (cy + radius * Math.sin(Math.toRadians(170.0)).toFloat() + strokeW * 0.75f + dp(4f))
+            .coerceAtMost(footerY - sp(12f))
         val zeroX = cx + radius * Math.cos(Math.toRadians(170.0)).toFloat()
         val fullX = cx + radius * Math.cos(Math.toRadians(370.0)).toFloat()
         canvas.drawText("0", zeroX, endY, labelPaint)
         canvas.drawText("100", fullX, endY, labelPaint)
 
         bodyPaint.textSize = sp(10f)
-        bodyPaint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        bodyPaint.typeface = mediumBoldTypeface
         bodyPaint.color = palette.muted
         bodyPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(context.getString(R.string.ride_cockpit_swept_dial), left, footerY, bodyPaint)
         bodyPaint.textAlign = Paint.Align.RIGHT
-        val alarmPct = 100 - ((alarmHeadroomPermille.toInt() + 5) / 10)
+        val alarmPct = (alarmHeadroomPermille.toInt() + 5) / 10
         canvas.drawText(context.getString(R.string.ride_cockpit_alarm_at, alarmPct), right, footerY, bodyPaint)
     }
 
@@ -854,16 +882,16 @@ class HeadroomCockpitView(context: Context) : View(context) {
         val nearLimit = livePermille != null && (warningActive || livePermille <= alarm)
         val dipping = livePermille != null && !nearLimit && livePermille <= alarm + 120
         val plateBg = when {
-            stale || livePermille == null -> if (palette.dark) Color.parseColor("#262927") else Color.parseColor("#E5E5E0")
-            nearLimit -> if (palette.dark) Color.parseColor("#451A03") else Color.parseColor("#FEE2E2")
-            dipping -> if (palette.dark) Color.parseColor("#451A03") else Color.parseColor("#FFEDD5")
-            else -> if (palette.dark) Color.parseColor("#203127") else Color.parseColor("#DCFCE7")
+            stale || livePermille == null -> if (palette.dark) MECH_STALE_BG_DARK else MECH_STALE_BG_LIGHT
+            nearLimit -> if (palette.dark) MECH_ALERT_BG_DARK else MECH_ALERT_BG_LIGHT
+            dipping -> if (palette.dark) MECH_CAUTION_BG_DARK else MECH_CAUTION_BG_LIGHT
+            else -> if (palette.dark) MECH_SAFE_BG_DARK else MECH_SAFE_BG_LIGHT
         }
         val plateInk = when {
-            stale || livePermille == null -> if (palette.dark) Color.parseColor("#D6DAD7") else Color.parseColor("#292524")
-            nearLimit -> if (palette.dark) Color.parseColor("#FCA5A5") else Color.parseColor("#991B1B")
-            dipping -> if (palette.dark) Color.parseColor("#FDBA74") else Color.parseColor("#9A3412")
-            else -> if (palette.dark) Color.parseColor("#86EFAC") else Color.parseColor("#14532D")
+            stale || livePermille == null -> if (palette.dark) MECH_STALE_INK_DARK else MECH_STALE_INK_LIGHT
+            nearLimit -> if (palette.dark) MECH_ALERT_INK_DARK else MECH_ALERT_INK_LIGHT
+            dipping -> if (palette.dark) MECH_CAUTION_INK_DARK else MECH_CAUTION_INK_LIGHT
+            else -> if (palette.dark) MECH_SAFE_INK_DARK else MECH_SAFE_INK_LIGHT
         }
 
         fillPaint.color = plateBg
@@ -983,6 +1011,32 @@ class HeadroomCockpitView(context: Context) : View(context) {
             canvas.drawLine(cx - radius * 0.1f, cy + radius * 0.4f, cx + radius * 0.55f, cy - radius * 0.4f, strokePaint)
         }
         strokePaint.strokeCap = Paint.Cap.BUTT
+    }
+
+    private companion object {
+        const val UNLIT_WELL_DARK = 0xFF080D0A.toInt()
+        const val UNLIT_WELL_LIGHT = 0xFFE4E7DC.toInt()
+        const val SIGNAL_YELLOW = 0xFFFFDF58.toInt()
+        const val ROAD_SIGN_USED_DARK = 0xFF232B26.toInt()
+        const val ROAD_SIGN_USED_LIGHT = 0xFF181C1A.toInt()
+        const val DARK_TEXT_ON_LIGHT = 0xFF111312.toInt()
+        const val LIGHT_TEXT_ON_DARK = 0xFFF7F5EE.toInt()
+        const val MECH_STALE_BG_DARK = 0xFF262927.toInt()
+        const val MECH_STALE_BG_LIGHT = 0xFFE5E5E0.toInt()
+        const val MECH_ALERT_BG_DARK = 0xFF451A03.toInt()
+        const val MECH_ALERT_BG_LIGHT = 0xFFFEE2E2.toInt()
+        const val MECH_CAUTION_BG_DARK = 0xFF451A03.toInt()
+        const val MECH_CAUTION_BG_LIGHT = 0xFFFFEDD5.toInt()
+        const val MECH_SAFE_BG_DARK = 0xFF203127.toInt()
+        const val MECH_SAFE_BG_LIGHT = 0xFFDCFCE7.toInt()
+        const val MECH_STALE_INK_DARK = 0xFFD6DAD7.toInt()
+        const val MECH_STALE_INK_LIGHT = 0xFF292524.toInt()
+        const val MECH_ALERT_INK_DARK = 0xFFFCA5A5.toInt()
+        const val MECH_ALERT_INK_LIGHT = 0xFF991B1B.toInt()
+        const val MECH_CAUTION_INK_DARK = 0xFFFDBA74.toInt()
+        const val MECH_CAUTION_INK_LIGHT = 0xFF9A3412.toInt()
+        const val MECH_SAFE_INK_DARK = 0xFF86EFAC.toInt()
+        const val MECH_SAFE_INK_LIGHT = 0xFF14532D.toInt()
     }
 }
 

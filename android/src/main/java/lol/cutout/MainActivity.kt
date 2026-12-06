@@ -30,6 +30,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.content.FileProvider
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
@@ -747,6 +748,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) { Toast.makeText(this, R.string.export_failed, Toast.LENGTH_LONG).show() }
     }
     companion object {
+        private const val TAG = "CutoutMainActivity"
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3
@@ -915,5 +917,3 @@ internal fun nextGarageSnapshotState(
         GarageSnapshotTransition(current, null)
     }
 }
-
-private const val TAG = "CutoutMainActivity"
