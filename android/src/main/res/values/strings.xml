@@ -108,6 +108,7 @@
     <string name="garage_connecting">Connecting</string>
     <string name="garage_retry">Retry</string>
     <string name="garage_odometer">Odo %1$s</string>
+    <string name="garage_saved_earlier">Saved earlier</string>
     <string name="garage_saved_just_now">Saved just now</string>
     <string name="garage_saved_minutes_ago">Saved %1$dm ago</string>
     <string name="garage_saved_hours_ago">Saved %1$dh ago</string>

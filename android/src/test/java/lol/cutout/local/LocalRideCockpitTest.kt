@@ -15,6 +15,7 @@ import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
 import lol.cutout.HeadroomCockpitView
+import lol.cutout.MainActivity
 import lol.cutout.R
 import lol.cutout.RideCockpitPalette
 import lol.cutout.RideDashboardView
@@ -44,7 +45,9 @@ import uniffi.cutout_mobile_ffi.MobileBmsAlertLevelDto
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileBmsTopologyDto
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileFootpadContactState
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
@@ -73,8 +76,10 @@ import uniffi.cutout_mobile_ffi.Speed
 import uniffi.cutout_mobile_ffi.SpeedReading
 import uniffi.cutout_mobile_ffi.Temperature
 import uniffi.cutout_mobile_ffi.TemperatureReading
+import uniffi.cutout_mobile_ffi.Voltage
 import uniffi.cutout_mobile_ffi.VoltageDelta
 import uniffi.cutout_mobile_ffi.VoltageDeltaReading
+import uniffi.cutout_mobile_ffi.VoltageReading
 import uniffi.cutout_mobile_ffi.mobileAllRideTelemetryTiles
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import java.time.Duration
@@ -527,6 +532,430 @@ class LocalRideCockpitTest {
             controller.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun silentBleStalenessTimerClearsVehicleReadingsWhilePreservingFreshPhoneGps() {
+        val app = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val context = configuredContext(app, dark = true)
+            val ride = RideDashboardView(context, {}, {})
+            activity.setContentView(ride)
+            controller.visible()
+
+            val t0 = SystemClock.elapsedRealtime().toULong()
+            val replay = productionReplayPresentation()
+            val session = checkNotNull(replay.session)
+            val bmsWithSpread = MobileBmsSnapshotDto(
+                2u, 2u, MobileReadbackAvailabilityDto.AVAILABLE,
+                MobileBmsTopologyDto("24S4P", 24u, 4u, 1u, 1u, MobileBmsTopologyConfidenceDto.VERIFIED),
+                null, null, null, null, null, null, null, null, null,
+                VoltageDeltaReading(
+                    VoltageDelta(24),
+                    MobileValueSourceDto.REPORTED,
+                    MobileValueQualityDto.KNOWN,
+                    MobileVerificationStatusDto.SOURCE_VERIFIED,
+                ),
+                1u, null, emptyList(), null, null, null, null, null,
+                emptyList(), emptyList(), emptyList(), null, null,
+            )
+            val freshVesc = replay.copy(
+                session = session.copy(
+                    connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
+                    identity = checkNotNull(session.identity).copy(
+                        protocol = MobileProtocolFamilyDto.VESC,
+                        vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                        classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+                        classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                        vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                    ),
+                ),
+                telemetry = checkNotNull(replay.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(t0),
+                    speedObservedAtMs = MobileMonotonicMillisDto(t0),
+                    speed = SpeedReading(
+                        Speed(11_176),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                    pwm = DutyCycle(400),
+                    voltage = VoltageReading(
+                        Voltage(63_200),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                    batteryLevelReported = BatteryLevelReading(
+                        BatteryLevel(78u),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                    motorCurrent = PhaseCurrentReading(
+                        PhaseCurrent(32_000),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                    footpad = MobileFootpadTelemetryDto(1u, MobileFootpadContactState.BOTH, null, null),
+                    operatingState = RideOperatingState.RIDING,
+                ),
+                bms = bmsWithSpread,
+            )
+
+            ride.applyDisplayPreferences(
+                mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ONEWHEEL).copy(
+                    tiles = listOf(
+                        MobileRideTelemetryTileKindDto.PACK_VOLTAGE,
+                        MobileRideTelemetryTileKindDto.MOTOR_CURRENT,
+                        MobileRideTelemetryTileKindDto.CELL_SPREAD,
+                        MobileRideTelemetryTileKindDto.GPS_SPEED,
+                    ),
+                ),
+            )
+            ride.render(freshVesc)
+
+            val locState = MobilePhoneLocationState()
+            locState.ingestAt(
+                MobilePhoneLocationSampleDto(
+                    wallClockUnixMs = 1_700_000_000_000UL,
+                    sourceTimestampUnixSeconds = null,
+                    latitudeDegrees = 39.7392358,
+                    longitudeDegrees = -104.990251,
+                    altitudeMeters = 1_609.344,
+                    horizontalAccuracyMeters = 1.0,
+                    verticalAccuracyMeters = 1.0,
+                    speedMetersPerSecond = 8.9408,
+                    speedAccuracyMetersPerSecond = 0.2,
+                    courseDegrees = 90.0,
+                    courseAccuracyDegrees = 2.0,
+                ),
+                t0,
+            )
+            ride.renderPhoneSpeed(locState.currentReadbackAt(t0))
+            layoutView(ride, 1080, 2200)
+
+            val unavailable = context.getString(R.string.unavailable)
+            val speed = tagged<TextView>(ride, "ride.hero.speed")
+            val headroom = tagged<HeadroomCockpitView>(ride, "euc.ride.headroom")
+            val batteryCard = tagged<View>(ride, "ride.readings.open")
+            val footpad = tagged<TextView>(ride, "vesc.ride.footpad")
+            val packVoltageTile = tagged<TextView>(ride, "ride.metric.tile.pack_voltage")
+            val motorCurrentTile = tagged<TextView>(ride, "ride.metric.tile.motor_current")
+            val cellSpreadTile = tagged<TextView>(ride, "ride.metric.tile.cell_spread")
+            val gpsTile = tagged<TextView>(ride, "ride.metric.tile.gps_speed")
+
+            check(speed.text.toString() != CutoutUi(context).label("ride.hero.value.unavailable"))
+            check(hasText(batteryCard, "78"))
+            check(hasText(batteryCard, "63.2 V"))
+            check(hasText(batteryCard, context.getString(R.string.ride_cockpit_cell_spread_value, 24)))
+            check(footpad.text.toString() == CutoutUi(context).label("footpad.contact.both"))
+            check(packVoltageTile.text.toString() == "63.2 V")
+            check(motorCurrentTile.text.toString() == "32.0 A")
+            check(cellSpreadTile.text.toString() == "24 mV")
+            check(gpsTile.text.toString().startsWith("20.0"))
+
+            // Do NOT call ride.render(...) again: advance Robolectric looper past 2s so the timer fires on its own.
+            ShadowLooper.idleMainLooper(2_100, TimeUnit.MILLISECONDS)
+
+            // Also tick fresh GPS speed after BLE went stale; vehicle tiles must stay cleared while GPS stays live.
+            val tAfter = SystemClock.elapsedRealtime().toULong()
+            locState.ingestAt(
+                MobilePhoneLocationSampleDto(
+                    wallClockUnixMs = 1_700_000_002_100UL,
+                    sourceTimestampUnixSeconds = null,
+                    latitudeDegrees = 39.7393,
+                    longitudeDegrees = -104.9902,
+                    altitudeMeters = 1_609.344,
+                    horizontalAccuracyMeters = 1.0,
+                    verticalAccuracyMeters = 1.0,
+                    speedMetersPerSecond = 8.9408,
+                    speedAccuracyMetersPerSecond = 0.2,
+                    courseDegrees = 90.0,
+                    courseAccuracyDegrees = 2.0,
+                ),
+                tAfter,
+            )
+            ride.renderPhoneSpeed(locState.currentReadbackAt(tAfter))
+            layoutView(ride, 1080, 2200)
+
+            val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
+            val currentSpeed = tagged<TextView>(ride, "ride.hero.speed")
+            val currentHeadroom = tagged<HeadroomCockpitView>(ride, "euc.ride.headroom")
+            val currentBatteryCard = tagged<View>(ride, "ride.readings.open")
+            val currentFootpad = tagged<TextView>(ride, "vesc.ride.footpad")
+            val currentPackVoltageTile = tagged<TextView>(ride, "ride.metric.tile.pack_voltage")
+            val currentMotorCurrentTile = tagged<TextView>(ride, "ride.metric.tile.motor_current")
+            val currentCellSpreadTile = tagged<TextView>(ride, "ride.metric.tile.cell_spread")
+            val currentGpsTile = tagged<TextView>(ride, "ride.metric.tile.gps_speed")
+            check(currentSpeed.text.toString() == CutoutUi(context).label("ride.hero.value.unavailable")) {
+                "Expected cleared speed after staleness timer, got ${currentSpeed.text}"
+            }
+            check(currentHeadroom.contentDescription.toString().contains(lostText)) {
+                "Expected Telemetry lost headroom description, got ${currentHeadroom.contentDescription}"
+            }
+            val warningBanner = tagged<View>(ride, "ride.cockpit.warning")
+            check(warningBanner.visibility == View.VISIBLE && hasText(warningBanner, lostText)) {
+                "Expected Telemetry lost warning banner"
+            }
+            check(!hasText(currentBatteryCard, "78") && !hasText(currentBatteryCard, "63.2 V")) {
+                "Stale battery card retained old battery or voltage readings"
+            }
+            check(!hasText(currentBatteryCard, context.getString(R.string.ride_cockpit_cell_spread_value, 24))) {
+                "Stale battery card retained BMS cell spread"
+            }
+            check(currentFootpad.text.toString().isEmpty()) {
+                "Stale footpad view retained contact state: ${currentFootpad.text}"
+            }
+            check(currentPackVoltageTile.text.toString() == unavailable) {
+                "Stale pack voltage tile was not cleared: ${currentPackVoltageTile.text}"
+            }
+            check(currentMotorCurrentTile.text.toString() == unavailable) {
+                "Stale motor current tile was not cleared: ${currentMotorCurrentTile.text}"
+            }
+            check(currentCellSpreadTile.text.toString() == unavailable) {
+                "Stale BMS cell spread tile was not cleared: ${currentCellSpreadTile.text}"
+            }
+            check(currentGpsTile.text.toString().startsWith("20.0")) {
+                "Fresh GPS speed tile should be preserved, got ${currentGpsTile.text}"
+            }
+            val detailsValues = ride.currentDetailsSnapshot().toMap()
+            check(detailsValues[CutoutUi(context).label("vesc.metric.battery_voltage")] == unavailable) {
+                "Details dialog retained stale voltage: $detailsValues"
+            }
+            check(detailsValues[CutoutUi(context).label("vesc.metric.motor_current")] == unavailable) {
+                "Details dialog retained stale motor current: $detailsValues"
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun largeTextAccessibilityLayoutShowsAssertiveWarningBannerForWarningsAndTelemetryLost() {
+        val app = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val baseConfig = Configuration(app.resources.configuration).apply {
+                fontScale = 1.6f
+            }
+            val context = app.createConfigurationContext(baseConfig)
+            val ride = RideDashboardView(context, {}, {})
+            activity.setContentView(ride)
+            controller.visible()
+
+            val t0 = SystemClock.elapsedRealtime().toULong()
+            val replay = productionReplayPresentation()
+            val session = checkNotNull(replay.session)
+            val highPwm = replay.copy(
+                session = session.copy(
+                    connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
+                ),
+                telemetry = checkNotNull(replay.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(t0),
+                    speedObservedAtMs = MobileMonotonicMillisDto(t0),
+                    pwm = DutyCycle(920),
+                    operatingState = RideOperatingState.RIDING,
+                ),
+            )
+            ride.render(highPwm)
+            layoutView(ride, 1080, 2200)
+
+            val warningBanner = tagged<View>(ride, "ride.cockpit.warning")
+            check(warningBanner.visibility == View.VISIBLE) {
+                "Large-text accessible layout omitted warning banner for active guidance warning"
+            }
+            check(warningBanner.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE) {
+                "Accessible warning banner lacked ACCESSIBILITY_LIVE_REGION_ASSERTIVE"
+            }
+            check(hasText(warningBanner, CutoutUi(context).label("euc.warning.reduce_acceleration"))) {
+                "Large-text warning banner did not show Reduce acceleration"
+            }
+
+            // Also verify VESC hardware warning and Telemetry lost clearing in large-text mode.
+            val t1 = SystemClock.elapsedRealtime().toULong()
+            val vescWarning = highPwm.copy(
+                session = session.copy(
+                    connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
+                    identity = checkNotNull(session.identity).copy(
+                        protocol = MobileProtocolFamilyDto.VESC,
+                        vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                        classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+                        classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                        vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                    ),
+                ),
+                telemetry = checkNotNull(highPwm.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(t1),
+                    speedObservedAtMs = MobileMonotonicMillisDto(t1),
+                    vescWarning = MobileVescRideWarningDto.LOW_VOLTAGE,
+                ),
+            )
+            ride.render(vescWarning)
+            layoutView(ride, 1080, 2200)
+            val accessibleWarning = tagged<View>(ride, "ride.cockpit.warning")
+            check(accessibleWarning.visibility == View.VISIBLE)
+            check(accessibleWarning.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE)
+            check(hasText(accessibleWarning, CutoutUi(context).label("vesc.warning.low_voltage")))
+
+            ShadowLooper.idleMainLooper(2_100, TimeUnit.MILLISECONDS)
+            layoutView(ride, 1080, 2200)
+            val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
+            val unavailable = context.getString(R.string.unavailable)
+            val staleWarningBanner = tagged<View>(ride, "ride.cockpit.warning")
+            check(staleWarningBanner.visibility == View.VISIBLE && hasText(staleWarningBanner, lostText)) {
+                "Large-text warning banner did not announce Telemetry lost when stale"
+            }
+            check(staleWarningBanner.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE) {
+                "Accessible warning banner lacked ACCESSIBILITY_LIVE_REGION_ASSERTIVE"
+            }
+            check(tagged<TextView>(ride, "ride.accessible.metric.headroom").text.toString() == unavailable) {
+                "Large-text headroom metric remained populated when stale"
+            }
+            check(tagged<TextView>(ride, "ride.accessible.metric.vesc_voltage").text.toString() == unavailable) {
+                "Large-text voltage metric remained populated when stale"
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun crossVehicleSwitchResetsDisplayDefaultsAndGuardsStaleAsyncSaveCallback() {
+        val app = RuntimeEnvironment.getApplication() as CutoutApplication
+        val wheelA = "race-guard-wheel-a"
+        val wheelB = "race-guard-wheel-b"
+        val wheelC = "race-guard-wheel-c"
+        val prefsA = MobileRideDisplayPreferencesDto(
+            faceStyle = MobileRideFaceStyleDto.MECHANICAL_COUNTER,
+            palette = MobileRidePaletteDto.GRAPHITE_SIGNAL,
+            tiles = listOf(MobileRideTelemetryTileKindDto.PACK_VOLTAGE),
+            showSessionStrip = false,
+            showEnvelopeRibbon = false,
+            alarmHeadroomPermille = 320u,
+        )
+        val prefsB = MobileRideDisplayPreferencesDto(
+            faceStyle = MobileRideFaceStyleDto.TRAIL_MAP,
+            palette = MobileRidePaletteDto.TRAIL_PINE,
+            tiles = listOf(MobileRideTelemetryTileKindDto.MOTOR_CURRENT, MobileRideTelemetryTileKindDto.PITCH),
+            showSessionStrip = true,
+            showEnvelopeRibbon = false,
+            alarmHeadroomPermille = 180u,
+        )
+        val defaultSaved = MobileRideDisplayPreferencesDto(
+            faceStyle = MobileRideFaceStyleDto.ENVELOPE_RIBBON,
+            palette = MobileRidePaletteDto.SYSTEM_ADAPTIVE,
+            tiles = listOf(MobileRideTelemetryTileKindDto.POWER),
+            showSessionStrip = true,
+            showEnvelopeRibbon = true,
+            alarmHeadroomPermille = 220u,
+        )
+
+        val setupLatch = CountDownLatch(1)
+        app.rides.withDatabase({ db ->
+            db.saveRideDisplayPreferences(wheelA, prefsA)
+            db.saveRideDisplayPreferences(wheelB, prefsB)
+            db.saveRideDisplayPreferences(RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY, defaultSaved)
+        }) { result ->
+            result.getOrThrow()
+            setupLatch.countDown()
+        }
+        check(awaitWithMainLooper(setupLatch))
+
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = activityController.get()
+        app.bluetooth.observe(null)
+        app.bluetooth.stopScan()
+        ShadowLooper.idleMainLooper()
+        try {
+            val base = freshReplay()
+            val baseSession = checkNotNull(base.session)
+            val baseToken = checkNotNull(baseSession.connection.token)
+            val baseIdentity = checkNotNull(baseSession.identity)
+
+            fun presentationFor(id: String, kind: MobileVehicleKindDto, protocol: MobileProtocolFamilyDto) = base.copy(
+                selectedVehicleIdentifier = id,
+                session = baseSession.copy(
+                    connection = baseSession.connection.copy(
+                        token = baseToken.copy(platformIdentifier = id),
+                        readiness = MobileConnectionReadinessDto.VERIFIED,
+                    ),
+                    identity = baseIdentity.copy(
+                        protocol = protocol,
+                        vehicleKind = kind,
+                        vescApplication = if (protocol == MobileProtocolFamilyDto.VESC) {
+                            MobileVescApplicationDiscoveryDto.REFLOAT
+                        } else null,
+                    ),
+                ),
+            )
+
+            // 1. Connect Wheel A and wait for its saved prefs to load.
+            activity.render(presentationFor(wheelA, MobileVehicleKindDto.ELECTRIC_UNICYCLE, MobileProtocolFamilyDto.BEGODE_GOTWAY))
+            val ride = findRideDashboard(activity.window.decorView)
+            check(awaitCondition { ride.currentDisplayPreferences() == prefsA }) {
+                "Expected Wheel A prefs $prefsA, got ${ride.currentDisplayPreferences()}"
+            }
+
+            // 2. Open display settings on Wheel A, change face style, click Save, and switch to Wheel B
+            // BEFORE draining the async save/load callbacks.
+            tagged<View>(ride, "ride.customize-display").performClick()
+            ShadowLooper.idleMainLooper()
+            val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            val decor = checkNotNull(dialog.window?.decorView)
+            tagged<View>(decor, "ride.display.face.road_sign").performClick()
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+
+            // Immediately switch to Wheel B while Wheel A's async save is still in flight.
+            activity.render(presentationFor(wheelB, MobileVehicleKindDto.ONEWHEEL, MobileProtocolFamilyDto.VESC))
+            // Synchronous reset to Wheel B's defaults must happen immediately before Wheel B loads from SQLite.
+            check(ride.currentDisplayPreferences() == mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ONEWHEEL)) {
+                "Expected immediate reset to Onewheel defaults on vehicle switch, got ${ride.currentDisplayPreferences()}"
+            }
+
+            // Drain async callbacks: Wheel A's late save callback must NOT clobber Wheel B or invalidate Wheel B's load.
+            check(awaitCondition { ride.currentDisplayPreferences() == prefsB }) {
+                "Expected Wheel B prefs $prefsB after late Wheel A save callback, got ${ride.currentDisplayPreferences()}"
+            }
+
+            // 3. Direct RideDashboardView guard check and Rust "default" fallback on an uncustomized Wheel C.
+            check(!ride.applyDisplayPreferences(prefsA, wheelA, MobileVehicleKindDto.ELECTRIC_UNICYCLE)) {
+                "Stale cross-vehicle applyDisplayPreferences call should be rejected"
+            }
+            activity.render(presentationFor(wheelC, MobileVehicleKindDto.ELECTRIC_UNICYCLE, MobileProtocolFamilyDto.BEGODE_GOTWAY))
+            check(ride.currentDisplayPreferences() == mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE)) {
+                "Expected immediate default reset before async fallback load for Wheel C"
+            }
+            check(awaitCondition { ride.currentDisplayPreferences() == defaultSaved }) {
+                "Expected Rust 'default' fallback prefs $defaultSaved for Wheel C, got ${ride.currentDisplayPreferences()}"
+            }
+        } finally {
+            val cleanupLatch = CountDownLatch(1)
+            app.rides.withDatabase({ db ->
+                db.saveRideDisplayPreferences(
+                    RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY,
+                    mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE),
+                )
+            }) { cleanupLatch.countDown() }
+            awaitWithMainLooper(cleanupLatch)
+            activityController.pause().stop().destroy()
+        }
+    }
+
+    private fun awaitCondition(predicate: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (!predicate() && System.currentTimeMillis() < deadline) {
+            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS)
+            Thread.sleep(10)
+        }
+        return predicate()
+    }
+
+    private fun findRideDashboard(root: View): RideDashboardView =
+        children(root).filterIsInstance<RideDashboardView>().first()
 
     private fun freshReplay() = productionReplayPresentation().let { replay ->
         val now = SystemClock.elapsedRealtime().toULong()

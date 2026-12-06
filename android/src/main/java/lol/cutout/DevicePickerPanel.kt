@@ -27,9 +27,13 @@ import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 
-internal fun formatGarageReadingAge(context: Context, observedAtMs: ULong, nowMs: Long): String {
-    val safeNow = maxOf(nowMs, observedAtMs.toLong())
-    val ageMs = safeNow - observedAtMs.toLong()
+internal fun formatGarageReadingAge(context: Context, observedAtMs: ULong?, nowMs: Long): String {
+    if (observedAtMs == null || observedAtMs == 0uL) {
+        return context.getString(R.string.garage_saved_earlier)
+    }
+    val observedLong = observedAtMs.toLong()
+    val safeNow = maxOf(nowMs, observedLong)
+    val ageMs = safeNow - observedLong
     val minutes = ageMs / 60_000L
     val hours = ageMs / 3_600_000L
     val days = ageMs / 86_400_000L
@@ -601,8 +605,7 @@ class DevicePickerPanel(
                 modelView.visibility = View.GONE
             }
 
-            val observedAt = vehicle.batteryObservedAtMs ?: vehicle.lastConnectedAtMs
-            val ageText = formatGarageReadingAge(appContext, observedAt, nowMs)
+            val ageText = formatGarageReadingAge(appContext, vehicle.batteryObservedAtMs, nowMs)
             val batteryParts = buildList {
                 vehicle.lastBatteryPercent?.let { add("${it.toInt()}%") }
                 vehicle.lastVoltageMv?.let { mv ->

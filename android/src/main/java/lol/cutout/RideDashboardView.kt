@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
@@ -54,6 +56,14 @@ class RideDashboardView(
 
     private var surfaceKey: String? = null
     private var latestPresentation: BlePresentation? = null
+    private var latestChargeEstimate: MobileChargeEstimateStateDto? = null
+    private val stalenessHandler = Handler(Looper.getMainLooper())
+    private val stalenessRefreshRunnable = Runnable {
+        val current = latestPresentation ?: return@Runnable
+        if (active) {
+            render(current, latestChargeEstimate)
+        }
+    }
     private var geometryWidth = 0
     private var geometryHeight = 0
     private var identityTitle = ""
@@ -107,10 +117,44 @@ class RideDashboardView(
         displayPreferences = mobileNormalizeRideDisplayPreferences(preferences)
         customPreferencesLoaded = true
         setBackgroundColor(activePalette().canvas)
-        latestPresentation?.let(::render)
+        latestPresentation?.let { render(it, latestChargeEstimate) }
+    }
+
+    /**
+     * Applies saved preferences only if [expectedDeviceIdentity] and [expectedVehicleKind]
+     * still match the active vehicle, avoiding cross-vehicle async save races.
+     */
+    fun applyDisplayPreferences(
+        preferences: MobileRideDisplayPreferencesDto,
+        expectedDeviceIdentity: String,
+        expectedVehicleKind: MobileVehicleKindDto,
+    ): Boolean {
+        val expectedKey = "$expectedDeviceIdentity:${expectedVehicleKind.name}"
+        if (loadingPreferencesKey != null && loadingPreferencesKey != expectedKey) return false
+        val activeKey = latestPresentation?.let { current ->
+            val currentId = current.session?.connection?.token?.platformIdentifier
+                ?: current.selectedVehicleIdentifier
+                ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
+            val currentKind = current.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+            "$currentId:${currentKind.name}"
+        }
+        if (activeKey != null && activeKey != expectedKey) return false
+        applyDisplayPreferences(preferences)
+        return true
     }
 
     fun currentDisplayPreferences(): MobileRideDisplayPreferencesDto = displayPreferences
+
+    /** Resets dashboard display preferences to defaults for [vehicleKind] without clearing saved DB state. */
+    fun resetDisplayPreferences(vehicleKind: MobileVehicleKindDto = MobileVehicleKindDto.ELECTRIC_UNICYCLE) {
+        loadingPreferencesKey = null
+        loadingPreferencesGeneration += 1
+        displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
+        customPreferencesLoaded = false
+        lastDefaultVehicleKind = vehicleKind
+        setBackgroundColor(activePalette().canvas)
+        latestPresentation?.let { render(it, latestChargeEstimate) }
+    }
 
     /** Loads per-device persisted display preferences from the shared Rust database. */
     fun loadDisplayPreferences(
@@ -119,9 +163,17 @@ class RideDashboardView(
         vehicleKind: MobileVehicleKindDto,
     ) {
         val key = "$deviceIdentity:${vehicleKind.name}"
+        val keyChanged = loadingPreferencesKey != key
         loadingPreferencesKey = key
         loadingPreferencesGeneration += 1
         val generation = loadingPreferencesGeneration
+        if (keyChanged) {
+            displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
+            customPreferencesLoaded = false
+            lastDefaultVehicleKind = vehicleKind
+            setBackgroundColor(activePalette().canvas)
+            latestPresentation?.let { render(it, latestChargeEstimate) }
+        }
         app.rides.withDatabase({ it.rideDisplayPreferences(deviceIdentity, vehicleKind) }) { result ->
             if (loadingPreferencesKey != key || loadingPreferencesGeneration != generation) return@withDatabase
             result.onSuccess { loaded ->
@@ -132,12 +184,14 @@ class RideDashboardView(
 
     fun render(value: BlePresentation, chargeEstimate: MobileChargeEstimateStateDto? = null) {
         latestPresentation = value
+        latestChargeEstimate = chargeEstimate
         val identity = value.session?.identity
         val connection = value.session?.connection
         val token = connection?.token
         active = connection?.transport?.let { it != MobileConnectionTransportStateDto.DISCONNECTED } == true
 
         if (!active || token == null) {
+            cancelStalenessRefresh()
             if (trackedAttemptToken != null) {
                 cockpitTracker.reset()
                 trackedAttemptToken = null
@@ -149,6 +203,7 @@ class RideDashboardView(
             }
         } else if (trackedAttemptToken != token) {
             val previousPlatform = trackedAttemptToken?.platformIdentifier
+            cancelStalenessRefresh()
             cockpitTracker.reset()
             trackedAttemptToken = token
             lastObservedSnapshot = null
@@ -191,12 +246,10 @@ class RideDashboardView(
             }
             MobileProtocolFamilyDto.BACKFIRE, null -> DisplayKind.UNKNOWN
         }
-        val activeVescWarning = if (displayKind == DisplayKind.VESC && snapshot != null) vescWarningTitle(snapshot) else null
-        warningStatus = activeVescWarning != null
 
         val nowMs = SystemClock.elapsedRealtime().toULong()
         val telemetryFresh = telemetrySampleIsFresh(
-            value.telemetry?.atMs?.milliseconds,
+            snapshot?.atMs?.milliseconds,
             nowMs,
         )
         if (readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null && telemetryFresh) {
@@ -214,6 +267,19 @@ class RideDashboardView(
         )
         val sessionPeaks = cockpitTracker.sessionPeaks()
         val isStaleTelemetry = snapshot != null && (!telemetryFresh || traceProjection.isStale)
+        val liveTelemetryFresh = !isStaleTelemetry && telemetryFresh
+        val liveSnapshot = snapshot.takeIf { liveTelemetryFresh }
+        val liveBms = value.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveTelemetryFresh }
+
+        if (active && readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null) {
+            val observedAt = liveSnapshot.atMs?.milliseconds ?: lastObservedAtMs ?: nowMs
+            scheduleStalenessRefresh(observedAt, nowMs)
+        } else {
+            cancelStalenessRefresh()
+        }
+
+        val activeVescWarning = if (displayKind == DisplayKind.VESC && liveSnapshot != null) vescWarningTitle(liveSnapshot) else null
+        warningStatus = activeVescWarning != null || isStaleTelemetry
 
         statusText = when {
             value.problem || readiness == MobileConnectionReadinessDto.FAILED -> context.getString(R.string.connection_failed)
@@ -221,9 +287,11 @@ class RideDashboardView(
                 ui.label(if (applicationDiscoveryFailed) "device.type.discovery_failed" else "device.type.discovery_pending")
             classificationRequirement == MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED ->
                 ui.label("device.type.choose")
-            readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null -> when (displayKind) {
-                DisplayKind.EUC, DisplayKind.STANDARD_VESC -> eucStatus(snapshot.operatingState)
-                DisplayKind.VESC -> vescStatus(snapshot)
+            readiness == MobileConnectionReadinessDto.VERIFIED && isStaleTelemetry ->
+                context.getString(R.string.ride_cockpit_telemetry_lost)
+            readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null -> when (displayKind) {
+                DisplayKind.EUC, DisplayKind.STANDARD_VESC -> eucStatus(liveSnapshot.operatingState)
+                DisplayKind.VESC -> vescStatus(liveSnapshot)
                 DisplayKind.UNKNOWN -> context.getString(R.string.connected)
             }
             readiness == MobileConnectionReadinessDto.VERIFIED -> ui.label("euc.status.connected")
@@ -235,7 +303,7 @@ class RideDashboardView(
             else -> context.getString(R.string.disconnected)
         }
         if ((classificationRequirement == null || classificationRequirement == MobileVehicleClassificationRequirementDto.RESOLVED) &&
-            snapshot?.operatingState == RideOperatingState.CHARGING
+            liveSnapshot?.operatingState == RideOperatingState.CHARGING
         ) {
             when (chargeEstimate?.kind) {
                 MobileChargeEstimateStateKindDto.FULL -> statusText = ui.label("charge.estimate.value.full")
@@ -246,22 +314,28 @@ class RideDashboardView(
 
         val projection = snapshot?.let(::mobileRiderDashboardProjection)
         val metrics = projection?.dashboardMetrics.orEmpty()
-        val battery = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
-            .firstOrNull()?.reading
-        val voltage = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.PackVoltage>().firstOrNull()?.voltage
-        val power = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()?.power
-        val thermal = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>().firstOrNull()?.readback
+        val battery = if (liveTelemetryFresh) {
+            metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
+                .firstOrNull()?.reading
+        } else null
+        val voltage = if (liveTelemetryFresh) {
+            metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.PackVoltage>().firstOrNull()?.voltage
+        } else null
+        val power = if (liveTelemetryFresh) {
+            metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()?.power
+        } else null
+        val thermal = if (liveTelemetryFresh) {
+            metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>().firstOrNull()?.readback
+        } else null
 
-        val headroom = if (!isStaleTelemetry && telemetryFresh) {
+        val headroom = if (liveTelemetryFresh) {
             projection?.takeIf { displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC }
                 ?.safetyMetrics.orEmpty()
                 .filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>()
                 .firstOrNull()?.value
         } else null
 
-        val speedQuantity = if (!isStaleTelemetry) {
-            snapshot?.speed?.let { rideSpeedDisplay(it.value.value.toLong()) }
-        } else null
+        val speedQuantity = liveSnapshot?.speed?.let { rideSpeedDisplay(it.value.value.toLong()) }
         val speed = speedQuantity?.text ?: ui.label("ride.hero.value.unavailable")
         val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
             ?: context.getString(R.string.unavailable)
@@ -272,23 +346,24 @@ class RideDashboardView(
         val headroomText = (headroom as? MobileRiderHeadroomValueDto.Available)?.let {
             "${ridePermillePercentLabel(it.permille.toLong()).text}%"
         } ?: unavailable
-        val vescVoltageText = snapshot?.voltage?.value?.value?.let { format(it.toDouble() / 1000, 1) + " V" } ?: unavailable
-        val motorCurrentText = snapshot?.motorCurrent?.value?.value?.let { format(it.toDouble() / 1000, 1) + " A" } ?: unavailable
-        val boardAngleText = snapshot?.pitch?.value?.value?.let { format(it.toDouble() / 1000, 1) + "°" } ?: unavailable
-        val vescTemperatureText = snapshot?.controllerTemperature?.value?.value?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable
-        val footpadText = snapshot?.footpad?.let(::footpadText).orEmpty()
+        val vescVoltageText = liveSnapshot?.voltage?.value?.value?.let { format(it.toDouble() / 1000, 1) + " V" } ?: unavailable
+        val motorCurrentText = liveSnapshot?.motorCurrent?.value?.value?.let { format(it.toDouble() / 1000, 1) + " A" } ?: unavailable
+        val boardAngleText = liveSnapshot?.pitch?.value?.value?.let { format(it.toDouble() / 1000, 1) + "°" } ?: unavailable
+        val vescTemperatureText = liveSnapshot?.controllerTemperature?.value?.value?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable
+        val footpadText = liveSnapshot?.footpad?.let(::footpadText).orEmpty()
 
-        val guidanceWarning = if (!isStaleTelemetry &&
+        val guidanceWarning = if (liveTelemetryFresh &&
             (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC) &&
             projection?.accelerationGuidance == MobileRiderAccelerationGuidanceDto.REDUCE_ACCELERATION
         ) {
             ui.label("euc.warning.reduce_acceleration")
         } else null
-        val bannerWarning = activeVescWarning ?: guidanceWarning
+        val staleWarning = if (isStaleTelemetry) context.getString(R.string.ride_cockpit_telemetry_lost) else null
+        val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning
 
         details = buildList {
             add(context.getString(R.string.speed) to "$speed ${RideMetricFormatting.speedUnit(context)}")
-            if (!isStaleTelemetry && (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC)) {
+            if (liveTelemetryFresh && (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC)) {
                 add(context.getString(R.string.pwm_headroom) to headroomText)
             }
             if (displayKind == DisplayKind.VESC) {
@@ -300,29 +375,34 @@ class RideDashboardView(
             }
             if (displayKind == DisplayKind.STANDARD_VESC) {
                 add(ui.label("vesc.metric.pack_voltage") to vescVoltageText)
-                add(ui.label("vesc.metric.battery_current") to (snapshot?.batteryCurrent?.value
+                add(ui.label("vesc.metric.battery_current") to (liveSnapshot?.batteryCurrent?.value
                     ?.let { TelemetryValueFormatting.current(context, it) } ?: unavailable))
                 add(ui.label("vesc.metric.motor_current") to motorCurrentText)
                 add(ui.label("vesc.metric.controller_temperature") to vescTemperatureText)
-                add(ui.label("vesc.metric.motor_temperature") to (snapshot?.motorTemperature?.value?.value
+                add(ui.label("vesc.metric.motor_temperature") to (liveSnapshot?.motorTemperature?.value?.value
                     ?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable))
                 add(ui.label("vesc.metric.trip") to recordingTripText())
                 add(ui.label("vesc.metric.ride_time") to recordingDurationText())
             }
             if (identity?.protocol == MobileProtocolFamilyDto.BACKFIRE) {
-                add(ui.label("vesc.metric.trip") to boardDistanceText(snapshot?.tripDistance))
-                add(ui.label("ride.metric.odometer") to boardDistanceText(snapshot?.distance))
+                add(ui.label("vesc.metric.trip") to boardDistanceText(liveSnapshot?.tripDistance))
+                add(ui.label("ride.metric.odometer") to boardDistanceText(liveSnapshot?.distance))
             }
             metrics.forEach { metric ->
                 when (metric) {
-                    is MobileRiderDashboardMetricDescriptorDto.BatteryLevel -> add(context.getString(R.string.battery) to "$batteryText%")
+                    is MobileRiderDashboardMetricDescriptorDto.BatteryLevel ->
+                        add(context.getString(R.string.battery) to if (battery != null) "$batteryText%" else unavailable)
                     is MobileRiderDashboardMetricDescriptorDto.ChargeEstimate -> {
-                        val estimate = chargeEstimate
+                        val estimate = chargeEstimate.takeIf { liveTelemetryFresh }
                         val hasDuration = estimate?.kind == MobileChargeEstimateStateKindDto.AVAILABLE ||
                             estimate?.kind == MobileChargeEstimateStateKindDto.COLLECTING_SAMPLES
                         val label = ui.label(if (hasDuration) "ride.metric.charge" else "euc.status.charging")
-                        val estimateVal = estimate?.let(::chargeEstimateDisplayValue) ?: ui.label("euc.status.charging")
-                        val detail = estimate?.let(::chargeEstimateDisplayDetail).orEmpty()
+                        val estimateVal = if (!liveTelemetryFresh) {
+                            unavailable
+                        } else {
+                            estimate?.let(::chargeEstimateDisplayValue) ?: ui.label("euc.status.charging")
+                        }
+                        val detail = if (!liveTelemetryFresh) "" else estimate?.let(::chargeEstimateDisplayDetail).orEmpty()
                         add(label to if (detail.isEmpty()) estimateVal else "$estimateVal · $detail")
                     }
                     is MobileRiderDashboardMetricDescriptorDto.PackVoltage ->
@@ -350,10 +430,10 @@ class RideDashboardView(
 
         updateSurface(
             palette = palette,
-            snapshot = snapshot,
-            bms = value.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED },
+            snapshot = liveSnapshot,
+            bms = liveBms,
             speed = speed,
-            telemetryFresh = !isStaleTelemetry && telemetryFresh,
+            telemetryFresh = liveTelemetryFresh,
             traceProjection = traceProjection,
             sessionPeaks = sessionPeaks,
             headroom = headroom,
@@ -375,12 +455,12 @@ class RideDashboardView(
         if (displayKind == DisplayKind.STANDARD_VESC) {
             energyLabelView?.text = if (battery == null) ui.label("vesc.metric.pack_voltage") else context.getString(R.string.battery)
             setQuantity("energy", if (battery == null) vescVoltageText else "$batteryText %", palette)
-            tuneView?.text = if (snapshot?.speed == null) ui.label("vesc.drivetrain.set") else context.getString(R.string.tune)
+            tuneView?.text = if (liveSnapshot?.speed == null) ui.label("vesc.drivetrain.set") else context.getString(R.string.tune)
             updateRecordingReadings()
         }
         if (showsBoardDistances()) {
-            setBoardDistance("board_trip", snapshot?.tripDistance)
-            setBoardDistance("odometer", snapshot?.distance)
+            setBoardDistance("board_trip", liveSnapshot?.tripDistance)
+            setBoardDistance("odometer", liveSnapshot?.distance)
         }
     }
 
@@ -433,19 +513,61 @@ class RideDashboardView(
     fun renderPhoneSpeed(value: MobilePhoneLocationReadbackDto) {
         phoneSpeedReadback = value
         updatePhoneSpeed()
-        latestPresentation?.let { current ->
-            val readiness = current.session?.connection?.readiness
-            val snapshot = current.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
-            val thermal = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
-                ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>()?.firstOrNull()?.readback
-            val bms = current.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
-            tileDeckView?.update(
-                palette = activePalette(),
-                tiles = displayPreferences.tiles,
-                standardVesc = displayKind == DisplayKind.STANDARD_VESC,
-                boardDistances = showsBoardDistances(),
-            ) { tile -> formatTileValue(tile, snapshot, bms, thermal) }
+        val current = latestPresentation ?: return
+        val readiness = current.session?.connection?.readiness
+        val rawSnapshot = current.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
+        val nowMs = SystemClock.elapsedRealtime().toULong()
+        val telemetryFresh = telemetrySampleIsFresh(rawSnapshot?.atMs?.milliseconds, nowMs)
+        val traceProjection = cockpitTracker.projectHeadroomTrace(
+            nowMs,
+            TELEMETRY_STALE_AFTER_MS,
+            displayPreferences.alarmHeadroomPermille,
+        )
+        val liveFresh = rawSnapshot != null && telemetryFresh && !traceProjection.isStale
+        if (rawSnapshot != null && !liveFresh) {
+            render(current, latestChargeEstimate)
+            return
         }
+        val snapshot = rawSnapshot.takeIf { liveFresh }
+        val thermal = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
+            ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>()?.firstOrNull()?.readback
+        val bms = current.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveFresh }
+        tileDeckView?.update(
+            palette = activePalette(),
+            tiles = displayPreferences.tiles,
+            standardVesc = displayKind == DisplayKind.STANDARD_VESC,
+            boardDistances = showsBoardDistances(),
+        ) { tile -> formatTileValue(tile, snapshot, bms, thermal) }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val current = latestPresentation ?: return
+        if (active && lastObservedAtMs != null) {
+            val nowMs = SystemClock.elapsedRealtime().toULong()
+            val observedAt = current.telemetry?.atMs?.milliseconds ?: lastObservedAtMs
+            if (observedAt != null && !telemetrySampleIsFresh(observedAt, nowMs)) {
+                render(current, latestChargeEstimate)
+            } else if (observedAt != null) {
+                scheduleStalenessRefresh(observedAt, nowMs)
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelStalenessRefresh()
+        super.onDetachedFromWindow()
+    }
+
+    private fun cancelStalenessRefresh() {
+        stalenessHandler.removeCallbacks(stalenessRefreshRunnable)
+    }
+
+    private fun scheduleStalenessRefresh(observedAtMs: ULong, nowMs: ULong) {
+        cancelStalenessRefresh()
+        val staleAtMs = observedAtMs + TELEMETRY_STALE_AFTER_MS + 1UL
+        val delayMs = if (staleAtMs > nowMs) (staleAtMs - nowMs).toLong() else 1L
+        stalenessHandler.postDelayed(stalenessRefreshRunnable, delayMs)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -455,14 +577,14 @@ class RideDashboardView(
         val showInstruments = currentKey?.split(':')?.getOrNull(1) == "true"
         val landscape = geometryWidth > geometryHeight && geometryWidth > 0
         if (latestPresentation != null && surfaceKey(showInstruments, landscape) != currentKey) {
-            render(checkNotNull(latestPresentation))
+            render(checkNotNull(latestPresentation), latestChargeEstimate)
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        latestPresentation?.let(::render)
+        latestPresentation?.let { render(it, latestChargeEstimate) }
     }
 
     private fun surfaceKey(showInstruments: Boolean, landscape: Boolean): String {
@@ -672,6 +794,9 @@ class RideDashboardView(
                 tag = "ride.accessible.readings.scroll"
             }
             val readings = ui.column().apply { setPadding(0, ui.dp(12), 0, ui.dp(24)) }
+            warningBanner = CockpitWarningBanner(context).also {
+                readings.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(10) })
+            }
             scroll.addView(readings, FrameLayout.LayoutParams(-1, -2))
             root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             createAccessibleReadings(readings)
@@ -1259,6 +1384,8 @@ class RideDashboardView(
             setSpan(ForegroundColorSpan(palette.muted), boundary + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
+
+    internal fun currentDetailsSnapshot(): List<Pair<String, String>> = details
 
     private fun showDetails() {
         if (details.isEmpty()) return

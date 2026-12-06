@@ -3,6 +3,7 @@ package lol.cutout.local
 import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference
 import lol.cutout.BlePresentation
 import lol.cutout.CutoutUi
 import lol.cutout.DevicePickerPanel
+import lol.cutout.GarageSnapshotState
 import lol.cutout.NativePhase
 import lol.cutout.R
 import lol.cutout.RideDetailTimelineView
@@ -31,6 +33,8 @@ import lol.cutout.RideMapRuntime
 import lol.cutout.RideMapSurface
 import lol.cutout.buildTimelineRenderGeometry
 import lol.cutout.ffitest.productionReplayPresentation
+import lol.cutout.formatGarageReadingAge
+import lol.cutout.nextGarageSnapshotState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -52,6 +56,7 @@ import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileMusicCapabilitiesDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
 import uniffi.cutout_mobile_ffi.MobileMusicItemDto
@@ -63,12 +68,19 @@ import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailSampleInputDto
 import uniffi.cutout_mobile_ffi.MobileRideEventDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
+import uniffi.cutout_mobile_ffi.MobileValueQualityDto
+import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
+import uniffi.cutout_mobile_ffi.Voltage
+import uniffi.cutout_mobile_ffi.VoltageReading
 import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
+import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
@@ -301,7 +313,7 @@ class LocalGarageAndRideAnalyticsTest {
             assertTrue("Expected at least 1 ride in 30D rollup, got $thirtyDayCount", thirtyDayCount >= 1)
             assertTrue(distView.text.toString() != unavailable)
             assertTrue(longestView.text.toString() != unavailable)
-            assertEquals(unavailable, peakView.text.toString())
+            assertTrue(peakView.text.toString() != unavailable)
             assertTrue(avgView.text.toString() != unavailable)
 
             // Switch to 7D -> rides from 15d ago fall outside 7D window.
@@ -313,6 +325,13 @@ class LocalGarageAndRideAnalyticsTest {
 
             // Advance clock to 40 days after recorded rides -> 30D has 0 rides, All has >= 1 ride.
             currentNowMs = baseWallMs + 40L * dayMs
+            val fortyDayLoad = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading) fortyDayLoad.countDown()
+            }
+            controller.refresh()
+            assertTrue(awaitWithMainLooper(fortyDayLoad, 10, TimeUnit.SECONDS))
             tagged<Button>(panel, "ride_history_period_30d").performClick()
             assertEquals("0", countView.text.toString())
             assertEquals(unavailable, distView.text.toString())
@@ -547,6 +566,452 @@ class LocalGarageAndRideAnalyticsTest {
             runtime.close()
             host.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun fullRideTimelineHandlesOverTwoThousandPointsAndDelayedFirstFixLegacyOrigin() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = host.get()
+        val runtime = RideMapRuntime(activity)
+        try {
+            assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+            cleanupRide(runtime)
+
+            // Part A: Ride with 2,200 route points (>2,000 legacy cap) projects bounded full-ride timeline.
+            val startWallMs = System.currentTimeMillis()
+            await<MobileRideMapCoreSnapshotDto> { done ->
+                runtime.startGpsRide(MobileMusicHistoryPolicyDto.HUMAN_READABLE, done)
+            }
+            val pointCount = 2_200
+            val samples = (0 until pointCount).map { idx ->
+                val sampleWall = (startWallMs + idx * 1_000L).toULong()
+                locationSample(40.0 + idx * 0.0001, -105.0, sampleWall)
+            }
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(pointCount.toLong()))
+            val receiptMono = SystemClock.elapsedRealtime().toULong()
+            val receiptWall = (startWallMs + pointCount * 1_000L).toULong()
+            await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                runtime.submitLocationCallback(
+                    samples = samples,
+                    receiptMonotonicMs = receiptMono,
+                    receiptWallClockUnixMs = receiptWall,
+                    completed = done,
+                )
+            }
+            await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
+            val savedLong = await<MobileRideMapCoreSnapshotDto> { done -> runtime.save(done) }
+            val longRideIdBytes = uuidBytes(savedLong.rideId)
+
+            // Part B: Delayed-first-fix legacy ride (monotonic_created_at_ms = NULL, first GPS fix 60s after start).
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+            val legacyStartWallMs = startWallMs + 3_000_000L
+            await<MobileRideMapCoreSnapshotDto> { done ->
+                runtime.startGpsRide(MobileMusicHistoryPolicyDto.HUMAN_READABLE, done)
+            }
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(60))
+            val firstFixWallMs = (legacyStartWallMs + 60_000L).toULong()
+            await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                runtime.submitLocationCallback(
+                    samples = listOf(locationSample(40.1000, -105.1000, firstFixWallMs)),
+                    receiptMonotonicMs = SystemClock.elapsedRealtime().toULong(),
+                    receiptWallClockUnixMs = firstFixWallMs,
+                    completed = done,
+                )
+            }
+            await<Unit> { done ->
+                runtime.withCore({ core ->
+                    core.recordMusicEvent(
+                        snapshot = MobileMusicSnapshotDto(
+                            provider = MobileMusicProviderDto.APPLE_MUSIC,
+                            sessionId = "legacy-session",
+                            state = MobileMusicPlaybackStateDto.PLAYING,
+                            item = MobileMusicItemDto("legacy-1", "First Fix Track", "Artist One"),
+                            positionMilliseconds = 0uL,
+                            durationMilliseconds = 180_000uL,
+                            observedAtMs = SystemClock.elapsedRealtime().toULong(),
+                            capabilities = MobileMusicCapabilitiesDto(false, true, true, true, false),
+                        ),
+                        kind = MobileMusicRideEventKindDto.PLAY,
+                        monotonicAtMs = SystemClock.elapsedRealtime().toULong(),
+                        wallClockAtMs = firstFixWallMs,
+                        clockUncertaintyMs = 0uL,
+                    )
+                }, done)
+            }
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+            val secondFixWallMs = (legacyStartWallMs + 70_000L).toULong()
+            await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                runtime.submitLocationCallback(
+                    samples = listOf(locationSample(40.1005, -105.1000, secondFixWallMs)),
+                    receiptMonotonicMs = SystemClock.elapsedRealtime().toULong(),
+                    receiptWallClockUnixMs = secondFixWallMs,
+                    completed = done,
+                )
+            }
+            await<Unit> { done ->
+                runtime.withCore({ core ->
+                    core.recordMusicEvent(
+                        snapshot = MobileMusicSnapshotDto(
+                            provider = MobileMusicProviderDto.APPLE_MUSIC,
+                            sessionId = "legacy-session",
+                            state = MobileMusicPlaybackStateDto.PLAYING,
+                            item = MobileMusicItemDto("legacy-2", "Ten Seconds Track", "Artist Two"),
+                            positionMilliseconds = 0uL,
+                            durationMilliseconds = 180_000uL,
+                            observedAtMs = SystemClock.elapsedRealtime().toULong(),
+                            capabilities = MobileMusicCapabilitiesDto(false, true, true, true, false),
+                        ),
+                        kind = MobileMusicRideEventKindDto.ITEM_CHANGED,
+                        monotonicAtMs = SystemClock.elapsedRealtime().toULong(),
+                        wallClockAtMs = secondFixWallMs,
+                        clockUncertaintyMs = 0uL,
+                    )
+                }, done)
+            }
+            await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
+            val savedLegacy = await<MobileRideMapCoreSnapshotDto> { done -> runtime.save(done) }
+            val legacyRideIdBytes = uuidBytes(savedLegacy.rideId)
+
+            // Convert the saved delayed-first-fix ride into a legacy row by clearing monotonic_created_at_ms
+            // and setting created_at_ms 60 seconds earlier than the first fix.
+            val dbFile = activity.applicationContext.getDatabasePath("ride.sqlite")
+            SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
+            ).use { sqlDb ->
+                sqlDb.execSQL(
+                    "UPDATE rides SET monotonic_created_at_ms = NULL, created_at_ms = ? WHERE id = ?",
+                    arrayOf<Any>(legacyStartWallMs, savedLegacy.rideId),
+                )
+            }
+
+            val controller = RideHistoryController(runtime) { legacyStartWallMs + 100_000L }
+            val mapSurface = RecordingRideMapSurface(activity)
+            val panel = RideHistoryPanel(activity, controller, mapSurface) {}
+            activity.setContentView(panel)
+            try {
+                val listLoaded = CountDownLatch(1)
+                controller.onChanged = {
+                    panel.render()
+                    if (!controller.state.loading) listLoaded.countDown()
+                }
+                controller.setIncludeShortRides(true)
+                assertTrue(awaitWithMainLooper(listLoaded, 10, TimeUnit.SECONDS))
+
+                val longRide = controller.state.rides.first { it.id.bytes.contentEquals(longRideIdBytes) }
+                assertTrue(
+                    "Expected >= $pointCount recorded points, got ${longRide.summary.pointCount}",
+                    longRide.summary.pointCount >= pointCount.toULong(),
+                )
+                val longDetailLoaded = CountDownLatch(1)
+                controller.onChanged = {
+                    panel.render()
+                    if (controller.state.selected?.id?.bytes?.contentEquals(longRideIdBytes) == true &&
+                        !controller.state.loading
+                    ) {
+                        longDetailLoaded.countDown()
+                    }
+                }
+                controller.select(longRide)
+                assertTrue(awaitWithMainLooper(longDetailLoaded, 10, TimeUnit.SECONDS))
+                val longTimeline = checkNotNull(controller.state.detailTimeline)
+                assertTrue("Expected bounded timeline <= 600 points, got ${longTimeline.points.size}", longTimeline.points.size <= 600)
+                assertTrue(
+                    "Expected full-ride duration >= 2_199_000 ms (no 2,000-point truncation), got ${longTimeline.totalDurationMs}",
+                    longTimeline.totalDurationMs >= 2_199_000uL,
+                )
+
+                val legacyRide = controller.state.rides.first { it.id.bytes.contentEquals(legacyRideIdBytes) }
+                val legacyDetailLoaded = CountDownLatch(1)
+                controller.onChanged = {
+                    panel.render()
+                    if (controller.state.selected?.id?.bytes?.contentEquals(legacyRideIdBytes) == true &&
+                        !controller.state.loading
+                    ) {
+                        legacyDetailLoaded.countDown()
+                    }
+                }
+                controller.select(legacyRide)
+                assertTrue(awaitWithMainLooper(legacyDetailLoaded, 10, TimeUnit.SECONDS))
+                assertEquals(
+                    "Legacy delayed-first-fix ride should align originWallClockMs to first fix",
+                    firstFixWallMs,
+                    controller.state.detailAnchorWallClockMs,
+                )
+                layoutAtPhoneSize(activity, panel)
+
+                val timelineView = tagged<RideDetailTimelineView>(panel, "ride_detail_timeline")
+                val seekBar = tagged<SeekBar>(timelineView, "ride_detail_timeline_seekbar")
+                val event0 = tagged<View>(panel, "ride_map_music_event_0")
+                val event1 = tagged<View>(panel, "ride_map_music_event_1")
+                seekBar.progress = 0
+                assertTrue("First Fix Track should highlight at elapsed 0", event0.isSelected)
+                assertFalse(event1.isSelected)
+
+                seekBar.progress = seekBar.max
+                assertTrue("Ten Seconds Track should highlight at end of 10s timeline", event1.isSelected)
+                assertFalse(event0.isSelected)
+            } finally {
+                panel.dispose()
+            }
+        } finally {
+            cleanupRide(runtime)
+            runtime.close()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun fullDatabaseRollupAggregatesAcrossMultiplePagesAndRespectsFilters() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = host.get()
+        val runtime = RideMapRuntime(activity)
+        try {
+            assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+            cleanupRide(runtime)
+
+            val pageLimit = mobileRideMapLimits().historyPageLimit.toInt()
+            val addedRides = pageLimit + 5
+            val baseWallMs = System.currentTimeMillis()
+            var currentNowMs = baseWallMs + addedRides * 20_000L + 10_000L
+            val controller = RideHistoryController(runtime) { currentNowMs }
+            val mapSurface = RecordingRideMapSurface(activity)
+            val panel = RideHistoryPanel(activity, controller, mapSurface) {}
+            activity.setContentView(panel)
+            try {
+                val baselineLatch = CountDownLatch(1)
+                controller.onChanged = {
+                    if (!controller.state.loading) baselineLatch.countDown()
+                }
+                controller.setIncludeShortRides(true)
+                assertTrue(awaitWithMainLooper(baselineLatch, 10, TimeUnit.SECONDS))
+                val initialAllCount = controller.state.rollups[MobileRideHistoryPeriodDto.ALL_TIME]?.rideCount ?: 0u
+
+                for (i in 0 until addedRides) {
+                    val rideStartWall = (baseWallMs + i * 20_000L).toULong()
+                    await<MobileRideMapCoreSnapshotDto> { done -> runtime.startGpsRide(completed = done) }
+                    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+                    await<List<MobileRideMapCoreOutcomeDto>> { done ->
+                        runtime.submitLocationCallback(
+                            samples = listOf(
+                                locationSample(40.0, -105.0, rideStartWall),
+                                locationSample(40.0005, -105.0, rideStartWall + 5_000uL),
+                            ),
+                            receiptMonotonicMs = SystemClock.elapsedRealtime().toULong(),
+                            receiptWallClockUnixMs = rideStartWall + 5_000uL,
+                            completed = done,
+                        )
+                    }
+                    await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
+                    await<MobileRideMapCoreSnapshotDto> { done -> runtime.save(done) }
+                }
+
+                val loaded = CountDownLatch(1)
+                controller.onChanged = {
+                    panel.render()
+                    if (!controller.state.loading) loaded.countDown()
+                }
+                controller.refresh()
+                assertTrue(awaitWithMainLooper(loaded, 15, TimeUnit.SECONDS))
+                layoutAtPhoneSize(activity, panel)
+
+                val expectedTotal = initialAllCount + addedRides.toUInt()
+                assertEquals(pageLimit, controller.state.rides.size)
+                assertNotNull("Expected pagination cursor when total rides ($expectedTotal) > page limit ($pageLimit)", controller.state.nextCursor)
+                assertEquals(
+                    expectedTotal,
+                    controller.state.rollups[MobileRideHistoryPeriodDto.ALL_TIME]?.rideCount,
+                )
+                tagged<Button>(panel, "ride_history_period_all").performClick()
+                assertEquals(expectedTotal.toString(), tagged<TextView>(panel, "ride_history_rollup_count").text.toString())
+
+                // Verify active search filter narrows the DB rollup cleanly.
+                val filtered = CountDownLatch(1)
+                controller.onChanged = {
+                    panel.render()
+                    if (!controller.state.loading) filtered.countDown()
+                }
+                controller.setSearch("nonexistent-wheel-query")
+                assertTrue(awaitWithMainLooper(filtered, 10, TimeUnit.SECONDS))
+                assertEquals("0", tagged<TextView>(panel, "ride_history_rollup_count").text.toString())
+            } finally {
+                panel.dispose()
+            }
+        } finally {
+            cleanupRide(runtime)
+            runtime.close()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun garageReadingAgeHandlesZeroAndNullWithoutFallbackOrRenderTimeRestamping() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = host.get()
+        val runtime = RideMapRuntime(activity)
+        val vescId = "VV:EE:SS:CC:00:01"
+        try {
+            assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+            val nowMs = 1_800_000_000_000L
+            val savedEarlier = activity.getString(R.string.garage_saved_earlier)
+            assertEquals(savedEarlier, formatGarageReadingAge(activity, null, nowMs))
+            assertEquals(savedEarlier, formatGarageReadingAge(activity, 0uL, nowMs))
+
+            val nullAgeId = "AA:BB:CC:DD:EE:90"
+            val zeroAgeId = "AA:BB:CC:DD:EE:91"
+            val panel = DevicePickerPanel(
+                context = activity,
+                onScan = {},
+                onOpenSettings = {},
+                onOpenConfiguration = {},
+                onConnect = {},
+                nowWallClockMs = { nowMs },
+            )
+            activity.setContentView(panel)
+            panel.setGarageVehicles(
+                listOf(
+                    MobileGarageVehicleDto(
+                        platformIdentifier = nullAgeId,
+                        displayName = "Null Observed Wheel",
+                        nickname = null,
+                        vehicleKind = MobileVehicleKindDto.ELECTRIC_UNICYCLE,
+                        lastConnectedAtMs = nowMs.toULong(),
+                        lastBatteryPercent = 65u,
+                        lastVoltageMv = null,
+                        lastOdometerMm = null,
+                        batteryObservedAtMs = null,
+                    ),
+                    MobileGarageVehicleDto(
+                        platformIdentifier = zeroAgeId,
+                        displayName = "Zero Observed Wheel",
+                        nickname = null,
+                        vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                        lastConnectedAtMs = nowMs.toULong(),
+                        lastBatteryPercent = null,
+                        lastVoltageMv = 62_400u,
+                        lastOdometerMm = null,
+                        batteryObservedAtMs = 0uL,
+                    ),
+                ),
+            )
+            panel.render(BlePresentation(), permitted = true, enabled = true, hasScanned = false)
+            layoutAtPhoneSize(activity, panel)
+
+            val nullAgeText = tagged<TextView>(panel, "picker_garage_battery:$nullAgeId").text.toString()
+            val zeroAgeText = tagged<TextView>(panel, "picker_garage_battery:$zeroAgeId").text.toString()
+            assertTrue("Expected 'Saved earlier' without lastConnectedAtMs fallback, got '$nullAgeText'", nullAgeText.contains(savedEarlier))
+            assertFalse("Must not fall back to lastConnectedAtMs", nullAgeText.contains(activity.getString(R.string.garage_saved_just_now)))
+            assertTrue("Expected 'Saved earlier' for 0uL timestamp, got '$zeroAgeText'", zeroAgeText.contains(savedEarlier))
+
+            // Verify MainActivity garage snapshot tracking does not restamp on re-render or disconnect,
+            // and stamps batteryObservedAtMs for voltage-only vehicles when fresh voltage arrives.
+            val replay = productionReplayPresentation()
+            val replaySession = checkNotNull(replay.session)
+            val baseToken = checkNotNull(replaySession.connection.token)
+            val voltageOnlySample = replay.copy(
+                session = replaySession.copy(
+                    connection = replaySession.connection.copy(
+                        token = baseToken.copy(platformIdentifier = vescId),
+                        readiness = MobileConnectionReadinessDto.VERIFIED,
+                    ),
+                    identity = checkNotNull(replaySession.identity).copy(
+                        vehicleKind = MobileVehicleKindDto.ESKATE,
+                    ),
+                ),
+                telemetry = checkNotNull(replay.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(1_000uL),
+                    batteryLevelReported = null,
+                    batteryLevelEstimated = null,
+                    voltage = VoltageReading(
+                        Voltage(50_400),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                ),
+            )
+
+            val (active1, persist1) = nextGarageSnapshotState(
+                value = voltageOnlySample,
+                previousActive = null,
+                lastPersisted = null,
+                knownDisplayName = null,
+                nowWallMs = 10_000uL,
+                nowMonotonicMs = 1_500uL,
+            )
+            assertNotNull(persist1)
+            assertEquals(10_000uL, persist1?.batteryObservedAtMs)
+            assertEquals(50_400u, persist1?.voltageMv)
+            assertEquals(null, persist1?.batteryPercent)
+
+            // Re-rendering retained snapshot later (same telemetry atMs = 1_000uL) must NOT restamp batteryObservedAtMs.
+            val (active2, persist2) = nextGarageSnapshotState(
+                value = voltageOnlySample,
+                previousActive = active1,
+                lastPersisted = persist1,
+                knownDisplayName = null,
+                nowWallMs = 45_000uL,
+                nowMonotonicMs = 2_000uL,
+            )
+            assertEquals(10_000uL, active2?.batteryObservedAtMs)
+            assertEquals(null, persist2)
+
+            // Disconnect later must update persistedAtMs (lastConnectedAtMs) without restamping batteryObservedAtMs.
+            val disconnected = voltageOnlySample.copy(session = null)
+            val (active3, persist3) = nextGarageSnapshotState(
+                value = disconnected,
+                previousActive = active2,
+                lastPersisted = persist1,
+                knownDisplayName = null,
+                nowWallMs = 90_000uL,
+                nowMonotonicMs = 5_000uL,
+            )
+            assertEquals(null, active3)
+            assertNotNull(persist3)
+            assertEquals(10_000uL, persist3?.batteryObservedAtMs)
+            assertEquals(90_000uL, persist3?.persistedAtMs)
+
+            // Persist through real SQLite and verify voltage-only observation timestamp survives round-trip.
+            val savedVehicles = await<List<MobileGarageVehicleDto>> { done ->
+                runtime.withDatabase({ db ->
+                    db.removeGarageVehicle(vescId)
+                    val snap = checkNotNull(persist3)
+                    db.upsertGarageVehicle(
+                        MobileGarageVehicleUpsertDto(
+                            platformIdentifier = snap.platformIdentifier,
+                            displayName = snap.displayName,
+                            nickname = null,
+                            vehicleKind = snap.vehicleKind,
+                            lastConnectedAtMs = snap.persistedAtMs,
+                            lastBatteryPercent = snap.batteryPercent,
+                            lastVoltageMv = snap.voltageMv,
+                            lastOdometerMm = snap.odometerMm,
+                            batteryObservedAtMs = snap.batteryObservedAtMs,
+                        ),
+                    )
+                    db.listGarageVehicles()
+                }, done)
+            }
+            val savedVesc = savedVehicles.first { it.platformIdentifier == vescId }
+            assertEquals(null, savedVesc.lastBatteryPercent)
+            assertEquals(50_400u, savedVesc.lastVoltageMv)
+            assertEquals(10_000uL, savedVesc.batteryObservedAtMs)
+        } finally {
+            runCatching {
+                await<Unit> { done -> runtime.withDatabase({ it.removeGarageVehicle(vescId) }, done) }
+            }
+            runtime.close()
+            host.pause().stop().destroy()
+        }
+    }
+
+    private fun uuidBytes(id: String): ByteArray {
+        val uuid = UUID.fromString(id)
+        return ByteBuffer.allocate(16)
+            .putLong(uuid.mostSignificantBits)
+            .putLong(uuid.leastSignificantBits)
+            .array()
     }
 
     private fun cleanupRide(runtime: RideMapRuntime) {

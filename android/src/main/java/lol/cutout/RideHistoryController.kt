@@ -1,32 +1,23 @@
 package lol.cutout
 
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileRideCursorDto
-import uniffi.cutout_mobile_ffi.MobileRideDetailSampleInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
-import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
-import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupInputDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideIdDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePrivacyPolicyDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionOptionsDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
-import uniffi.cutout_mobile_ffi.MobileRoutePointCursorDto
-import uniffi.cutout_mobile_ffi.MobileRoutePointDto
-import uniffi.cutout_mobile_ffi.MobileMusicHistoryDto
-import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
-import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
 import uniffi.cutout_mobile_ffi.mobileRideMapLimits
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 data class RideHistoryState(
     val rides: List<MobileRideRecordDto> = emptyList(),
-    val rollupItems: List<MobileRideHistoryRollupInputDto> = emptyList(),
+    val rollups: Map<MobileRideHistoryPeriodDto, MobileRideHistoryRollupDto> = emptyMap(),
     val vehicles: List<MobileRideHistoryVehicleOptionDto> = emptyList(),
     val nextCursor: MobileRideCursorDto? = null,
     val selected: MobileRideRecordDto? = null,
@@ -43,82 +34,6 @@ data class RideHistoryState(
     val loadingMore: Boolean = false,
     val error: String? = null,
 )
-
-internal fun toRollupInput(ride: MobileRideRecordDto): MobileRideHistoryRollupInputDto {
-    val durationMs = ride.durationMilliseconds.takeIf { it > 0uL } ?: when (val elapsed = ride.summary.elapsedTime) {
-        is MobileRideElapsedTimeDto.Complete -> elapsed.durationMilliseconds
-        is MobileRideElapsedTimeDto.Partial -> elapsed.durationMilliseconds
-        MobileRideElapsedTimeDto.Unavailable -> 0uL
-    }
-    return MobileRideHistoryRollupInputDto(
-        startedAtMs = ride.createdAtMilliseconds,
-        distanceMm = ride.summary.distanceMillimetres,
-        durationMs = durationMs,
-        maxSpeedMmPerS = null,
-    )
-}
-
-internal fun buildRideDetailSamplesFromRoutePoints(
-    ride: MobileRideRecordDto,
-    points: List<MobileRoutePointDto>,
-): List<MobileRideDetailSampleInputDto> {
-    if (points.isEmpty()) return emptyList()
-    val useMonotonic = points.zipWithNext().all { (a, b) ->
-        b.location.monotonicMilliseconds >= a.location.monotonicMilliseconds
-    }
-    val elapsedList = if (useMonotonic) {
-        val anchor = ride.monotonicCreatedAtMilliseconds
-            ?.takeIf { it <= points.first().location.monotonicMilliseconds }
-            ?: points.first().location.monotonicMilliseconds
-        points.map { it.location.monotonicMilliseconds - anchor }
-    } else {
-        val anchor = ride.createdAtMilliseconds
-            .takeIf { it > 0uL && it <= points.first().location.wallClockUnixMilliseconds }
-            ?: points.first().location.wallClockUnixMilliseconds
-        points.map { point ->
-            val wall = point.location.wallClockUnixMilliseconds
-            if (wall >= anchor) wall - anchor else 0uL
-        }
-    }
-
-    fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6_371_000.0
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2) * sin(dLat / 2) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2) * sin(dLon / 2)
-        return r * 2.0 * atan2(sqrt(a), sqrt(1.0 - a))
-    }
-
-    fun segmentSpeedMmPerS(i: Int, j: Int): Int? {
-        val a = points[i]
-        val b = points[j]
-        if (a.segmentId != b.segmentId) return null
-        val dtMs = if (elapsedList[j] > elapsedList[i]) elapsedList[j] - elapsedList[i] else return null
-        if (dtMs == 0uL || dtMs > 5_000uL) return null
-        val distM = haversineMeters(
-            a.location.latitudeDegrees,
-            a.location.longitudeDegrees,
-            b.location.latitudeDegrees,
-            b.location.longitudeDegrees,
-        )
-        return ((distM * 1_000.0) / (dtMs.toDouble() / 1_000.0)).roundToInt()
-    }
-
-    return points.mapIndexed { index, point ->
-        val speed = (if (index > 0) segmentSpeedMmPerS(index - 1, index) else null)
-            ?: (if (index + 1 < points.size) segmentSpeedMmPerS(index, index + 1) else null)
-        MobileRideDetailSampleInputDto(
-            elapsedMs = elapsedList[index],
-            latitudeE7 = (point.location.latitudeDegrees * 1e7).roundToInt(),
-            longitudeE7 = (point.location.longitudeDegrees * 1e7).roundToInt(),
-            speedMmPerS = speed,
-            headroomPermille = null,
-            batteryPercent = null,
-            segmentId = point.segmentId.coerceAtMost(UInt.MAX_VALUE.toULong()).toUInt(),
-        )
-    }
-}
 
 internal fun <T> restoreRideSelection(
     previousIdentity: ByteArray?,
@@ -159,7 +74,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         val rides: List<MobileRideRecordDto>,
         val nextCursor: MobileRideCursorDto?,
         val vehicles: List<MobileRideHistoryVehicleOptionDto>,
-        val rollupItems: List<MobileRideHistoryRollupInputDto>,
+        val rollups: Map<MobileRideHistoryPeriodDto, MobileRideHistoryRollupDto>,
     )
 
     private data class DetailPayload(
@@ -204,19 +119,15 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 rides.addAll(page.rides)
             }
             val vehicles = db.listRideHistoryVehicleOptions()
-            val rollupFilter = currentFilter.copy(createdAfterMilliseconds = null)
-            val rollupRides = mutableListOf<MobileRideRecordDto>()
-            var rollupCursor: MobileRideCursorDto? = null
-            do {
-                val rollupPage = db.listRidesFiltered(rollupCursor, rollupFilter, pageLimit)
-                rollupRides.addAll(rollupPage.rides)
-                rollupCursor = rollupPage.nextCursor
-            } while (rollupCursor != null && rollupRides.size < 1_000)
+            val nowMs = currentWallClockMs()
+            val rollups = MobileRideHistoryPeriodDto.entries.associateWith { period ->
+                db.rideHistoryRollup(period, nowMs, currentFilter)
+            }
             RefreshPayload(
                 rides = rides,
                 nextCursor = page.nextCursor,
                 vehicles = vehicles,
-                rollupItems = rollupRides.map(::toRollupInput),
+                rollups = rollups,
             )
         }) { result ->
             if (generation != queryGeneration) return@withDatabase
@@ -224,7 +135,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 onSuccess = { payload ->
                     state = state.copy(
                         rides = payload.rides,
-                        rollupItems = payload.rollupItems,
+                        rollups = payload.rollups,
                         nextCursor = payload.nextCursor,
                         vehicles = payload.vehicles,
                         loading = false,
@@ -285,20 +196,10 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             val route = db.projectRoutePoints(ride.id, MobileRideMapRouteProjectionOptionsDto(
                 null, budget, MobileRideMapRoutePrivacyPolicyDto.Precise,
             ))
-            val rawPoints = mutableListOf<MobileRoutePointDto>()
-            var pointCursor: MobileRoutePointCursorDto? = null
-            do {
-                val page = db.routePoints(ride.id, pointCursor, 500u)
-                rawPoints.addAll(page.points)
-                pointCursor = page.nextCursor
-            } while (pointCursor != null && rawPoints.size < 2_000)
-            val timeline = mobileBuildRideDetailTimeline(buildRideDetailSamplesFromRoutePoints(ride, rawPoints))
-            val anchorWallClock = ride.createdAtMilliseconds.takeIf { it > 0uL }
-                ?: rawPoints.firstOrNull()?.location?.wallClockUnixMilliseconds
-                ?: 0uL
+            val projected = db.projectRideDetailTimeline(ride.id, 600u)
             val music = runCatching { db.musicHistory(ride.id) }
             val musicState = runCatching { db.musicHistoryState(ride.id) }
-            DetailPayload(route, timeline, anchorWallClock, music, musicState)
+            DetailPayload(route, projected.timeline, projected.originWallClockMs, music, musicState)
         }) { result ->
             if (generation != detailGeneration) return@withDatabase
             result.fold(

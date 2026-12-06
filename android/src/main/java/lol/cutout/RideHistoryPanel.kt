@@ -27,6 +27,7 @@ import java.util.UUID
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePresenceDto
 import uniffi.cutout_mobile_ffi.MobileRideMovingTimeDto
@@ -36,7 +37,6 @@ import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
-import uniffi.cutout_mobile_ffi.mobileComputeRideHistoryRollup
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
 
@@ -202,8 +202,7 @@ class RideHistoryPanel(
     }
 
     private fun renderRollup(state: RideHistoryState) {
-        val items = state.rollupItems.ifEmpty { state.rides.map(::toRollupInput) }
-        val rollup = mobileComputeRideHistoryRollup(selectedPeriod, controller.currentWallClockMs(), items)
+        val rollup = state.rollups[selectedPeriod] ?: MobileRideHistoryRollupDto(0u, 0uL, 0uL, null, null, null)
         val unavailable = context.getString(R.string.unavailable)
         rollupCountView.text = rollup.rideCount.toString()
         rollupDistanceView.text = if (rollup.rideCount == 0u) unavailable
@@ -463,7 +462,8 @@ class RideHistoryPanel(
             it.kind == MobileMusicRideEventKindDto.PROVIDER_DISCONNECTED ||
                 (it.kind == MobileMusicRideEventKindDto.STOPPED && it.itemIdentifier == null && it.title == null)
         }
-        val anchorWallMs = state.detailAnchorWallClockMs ?: ride.createdAtMilliseconds
+        val routeMatchesRide = historyRouteMatchesRide(state.routeRideId?.bytes, ride.id.bytes)
+        val anchorWallMs = state.detailAnchorWallClockMs.takeIf { routeMatchesRide } ?: ride.createdAtMilliseconds
         val detailEvents = events.map { event ->
             val elapsedMs = if (anchorWallMs > 0uL && event.wallClockAtMs >= anchorWallMs) {
                 event.wallClockAtMs - anchorWallMs

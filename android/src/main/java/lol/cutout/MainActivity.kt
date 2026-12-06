@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -68,17 +69,6 @@ class MainActivity : Activity() {
     private var activeGarageSnapshot: GarageSnapshotState? = null
     private var lastPersistedGarageSnapshot: GarageSnapshotState? = null
     private val backCallback = OnBackInvokedCallback { navigateBack() }
-
-    private data class GarageSnapshotState(
-        val platformIdentifier: String,
-        val displayName: String,
-        val vehicleKind: MobileVehicleKindDto,
-        val batteryPercent: UByte?,
-        val voltageMv: UInt?,
-        val odometerMm: ULong?,
-        val batteryObservedAtMs: ULong?,
-        val persistedAtMs: ULong,
-    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -277,13 +267,15 @@ class MainActivity : Activity() {
         navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
         navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
         navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
-        val displayIdentity = value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier
-        val displayVehicleKind = value.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
-        val nextDisplayKey = displayIdentity?.let { "$it:${displayVehicleKind.name}" }
+        val (displayIdentity, displayVehicleKind) = activeDisplayVehicle(value)
+        val hasTargetVehicle = (value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier) != null
+        val nextDisplayKey = if (hasTargetVehicle) "$displayIdentity:${displayVehicleKind.name}" else null
         if (nextDisplayKey != loadedDisplayKey) {
             loadedDisplayKey = nextDisplayKey
-            if (displayIdentity != null) {
+            if (hasTargetVehicle) {
                 ride.loadDisplayPreferences(app, displayIdentity, displayVehicleKind)
+            } else {
+                ride.resetDisplayPreferences(displayVehicleKind)
             }
         }
         ride.render(value, value.chargeEstimate)
@@ -329,68 +321,25 @@ class MainActivity : Activity() {
     }
 
     private fun persistGarageSnapshotIfNeeded(value: BlePresentation) {
-        val session = value.session
-        val connection = session?.connection
-        val token = connection?.token
-        val isVerified = connection?.readiness == MobileConnectionReadinessDto.VERIFIED
-        val nowMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
-
-        if (!isVerified || token == null) {
-            val active = activeGarageSnapshot ?: return
-            activeGarageSnapshot = null
-            val prevPersisted = lastPersistedGarageSnapshot
-            lastPersistedGarageSnapshot = null
-            if (prevPersisted != active || nowMs != active.persistedAtMs) {
-                upsertGarageSnapshot(active.copy(persistedAtMs = nowMs))
-            }
-            return
-        }
-
-        val id = token.platformIdentifier
-        val previousActive = activeGarageSnapshot?.takeIf { it.platformIdentifier == id }
-        val displayName = session.identity?.model?.takeIf(String::isNotBlank)
-            ?: value.devices.firstOrNull { it.id == id }?.name?.takeIf(String::isNotBlank)
-            ?: garageVehiclesById[id]?.displayName
-            ?: previousActive?.displayName
-            ?: id
-        val vehicleKind = session.identity?.vehicleKind
-            ?: previousActive?.vehicleKind
-            ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
-        val incomingBattery = (value.telemetry?.batteryLevelReported?.value?.value
-            ?: value.telemetry?.batteryLevelEstimated?.value?.value)
-            ?.toInt()
-            ?.coerceIn(0, 100)
-            ?.toUByte()
-        val incomingVoltage = value.telemetry?.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
-        val incomingOdometer = value.telemetry?.distance?.value?.value
-
-        val current = GarageSnapshotState(
-            platformIdentifier = id,
-            displayName = displayName,
-            vehicleKind = vehicleKind,
-            batteryPercent = incomingBattery ?: previousActive?.batteryPercent,
-            voltageMv = incomingVoltage ?: previousActive?.voltageMv,
-            odometerMm = incomingOdometer ?: previousActive?.odometerMm,
-            batteryObservedAtMs = if (incomingBattery != null) nowMs else previousActive?.batteryObservedAtMs,
-            persistedAtMs = lastPersistedGarageSnapshot?.takeIf { it.platformIdentifier == id }?.persistedAtMs ?: nowMs,
+        val nowWallMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
+        val nowMonotonicMs = SystemClock.elapsedRealtime().toULong()
+        val id = value.session?.connection?.token?.platformIdentifier
+        val knownDisplayName = id?.let { garageVehiclesById[it]?.displayName }
+        val (nextActive, toPersist) = nextGarageSnapshotState(
+            value = value,
+            previousActive = activeGarageSnapshot,
+            lastPersisted = lastPersistedGarageSnapshot,
+            knownDisplayName = knownDisplayName,
+            nowWallMs = nowWallMs,
+            nowMonotonicMs = nowMonotonicMs,
         )
-        activeGarageSnapshot = current
-
-        val prev = lastPersistedGarageSnapshot
-        val shouldPersist = prev == null ||
-            prev.platformIdentifier != id ||
-            prev.displayName != current.displayName ||
-            prev.vehicleKind != current.vehicleKind ||
-            (current.batteryPercent != null && current.batteryPercent != prev.batteryPercent) ||
-            ((current.voltageMv != prev.voltageMv || current.odometerMm != prev.odometerMm) &&
-                nowMs - prev.persistedAtMs >= 30_000uL)
-
-        if (shouldPersist) {
-            val persisted = current.copy(persistedAtMs = nowMs)
-            lastPersistedGarageSnapshot = persisted
-            activeGarageSnapshot = persisted
-            upsertGarageSnapshot(persisted)
+        activeGarageSnapshot = nextActive
+        if (nextActive == null) {
+            lastPersistedGarageSnapshot = null
+        } else if (toPersist != null) {
+            lastPersistedGarageSnapshot = toPersist
         }
+        toPersist?.let(::upsertGarageSnapshot)
     }
 
     private fun upsertGarageSnapshot(snapshot: GarageSnapshotState) {
@@ -413,17 +362,26 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openRideDisplaySettings() {
-        val deviceIdentity = latest.session?.connection?.token?.platformIdentifier
-            ?: latest.selectedVehicleIdentifier
+    private fun activeDisplayVehicle(presentation: BlePresentation = latest): Pair<String, MobileVehicleKindDto> {
+        val deviceIdentity = presentation.session?.connection?.token?.platformIdentifier
+            ?: presentation.selectedVehicleIdentifier
             ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
-        val vehicleKind = latest.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+        val vehicleKind = presentation.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+        return deviceIdentity to vehicleKind
+    }
+
+    private fun openRideDisplaySettings() {
+        val (deviceIdentity, vehicleKind) = activeDisplayVehicle()
         RideDisplaySettingsDialog.show(
             context = this,
             app = app,
             deviceIdentity = deviceIdentity,
             vehicleKind = vehicleKind,
-            onPreferencesSaved = { saved -> ride.applyDisplayPreferences(saved) },
+            onPreferencesSaved = { saved ->
+                if (activeDisplayVehicle() == (deviceIdentity to vehicleKind)) {
+                    ride.applyDisplayPreferences(saved, deviceIdentity, vehicleKind)
+                }
+            },
         )
     }
 
@@ -672,5 +630,108 @@ class MainActivity : Activity() {
         private const val NOTIFICATION_PERMISSION = 3
         private val nestedPages = setOf(R.string.phone_alarm_title, R.string.setup, R.string.camera, R.string.lighting, R.string.pack, R.string.music, R.string.music_settings, R.string.music_soundcloud_brand,
             R.string.vesc_debug, R.string.captures)
+    }
+}
+
+internal data class GarageSnapshotState(
+    val platformIdentifier: String,
+    val displayName: String,
+    val vehicleKind: MobileVehicleKindDto,
+    val batteryPercent: UByte?,
+    val voltageMv: UInt?,
+    val odometerMm: ULong?,
+    val batteryObservedAtMs: ULong?,
+    val persistedAtMs: ULong,
+    val telemetryObservedAtMonotonicMs: ULong? = null,
+)
+
+/**
+ * Advances garage persistence state from a [BlePresentation], stamping `batteryObservedAtMs`
+ * only when a fresh telemetry sample with a strictly newer monotonic timestamp carries a battery
+ * or voltage reading.
+ */
+internal fun nextGarageSnapshotState(
+    value: BlePresentation,
+    previousActive: GarageSnapshotState?,
+    lastPersisted: GarageSnapshotState?,
+    knownDisplayName: String?,
+    nowWallMs: ULong,
+    nowMonotonicMs: ULong,
+): Pair<GarageSnapshotState?, GarageSnapshotState?> {
+    val session = value.session
+    val connection = session?.connection
+    val token = connection?.token
+    val isVerified = connection?.readiness == MobileConnectionReadinessDto.VERIFIED
+
+    if (!isVerified || token == null) {
+        val active = previousActive ?: return null to null
+        val toPersist = if (lastPersisted != active || nowWallMs != active.persistedAtMs) {
+            active.copy(persistedAtMs = nowWallMs)
+        } else null
+        return null to toPersist
+    }
+
+    val id = token.platformIdentifier
+    val sameVehicleActive = previousActive?.takeIf { it.platformIdentifier == id }
+    val sameVehiclePersisted = lastPersisted?.takeIf { it.platformIdentifier == id }
+    val displayName = session.identity?.model?.takeIf(String::isNotBlank)
+        ?: value.devices.firstOrNull { it.id == id }?.name?.takeIf(String::isNotBlank)
+        ?: knownDisplayName
+        ?: sameVehicleActive?.displayName
+        ?: id
+    val vehicleKind = session.identity?.vehicleKind
+        ?: sameVehicleActive?.vehicleKind
+        ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+
+    val telemetry = value.telemetry
+    val telemetryAtMs = telemetry?.atMs?.milliseconds
+    val telemetryIsFresh = telemetry != null && telemetrySampleIsFresh(telemetryAtMs, nowMonotonicMs)
+    val isNewerSample = telemetryIsFresh && telemetryAtMs != null &&
+        (sameVehicleActive?.telemetryObservedAtMonotonicMs == null ||
+            telemetryAtMs > sameVehicleActive.telemetryObservedAtMonotonicMs)
+
+    val incomingBattery = if (isNewerSample) {
+        (telemetry.batteryLevelReported?.value?.value
+            ?: telemetry.batteryLevelEstimated?.value?.value)
+            ?.toInt()
+            ?.coerceIn(0, 100)
+            ?.toUByte()
+    } else null
+    val incomingVoltage = if (isNewerSample) {
+        telemetry.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
+    } else null
+    val incomingOdometer = if (isNewerSample) {
+        telemetry.distance?.value?.value
+    } else null
+
+    val hasFreshBatteryOrVoltage = incomingBattery != null || incomingVoltage != null
+    val batteryObservedAtMs = if (hasFreshBatteryOrVoltage) nowWallMs else sameVehicleActive?.batteryObservedAtMs
+    val telemetryObservedAtMonotonicMs = if (isNewerSample) telemetryAtMs else sameVehicleActive?.telemetryObservedAtMonotonicMs
+
+    val current = GarageSnapshotState(
+        platformIdentifier = id,
+        displayName = displayName,
+        vehicleKind = vehicleKind,
+        batteryPercent = incomingBattery ?: sameVehicleActive?.batteryPercent,
+        voltageMv = incomingVoltage ?: sameVehicleActive?.voltageMv,
+        odometerMm = incomingOdometer ?: sameVehicleActive?.odometerMm,
+        batteryObservedAtMs = batteryObservedAtMs,
+        persistedAtMs = sameVehiclePersisted?.persistedAtMs ?: nowWallMs,
+        telemetryObservedAtMonotonicMs = telemetryObservedAtMonotonicMs,
+    )
+
+    val shouldPersist = sameVehiclePersisted == null ||
+        sameVehiclePersisted.displayName != current.displayName ||
+        sameVehiclePersisted.vehicleKind != current.vehicleKind ||
+        (sameVehiclePersisted.batteryObservedAtMs == null && current.batteryObservedAtMs != null) ||
+        (current.batteryPercent != null && current.batteryPercent != sameVehiclePersisted.batteryPercent) ||
+        ((current.voltageMv != sameVehiclePersisted.voltageMv || current.odometerMm != sameVehiclePersisted.odometerMm) &&
+            nowWallMs - sameVehiclePersisted.persistedAtMs >= 30_000uL)
+
+    return if (shouldPersist) {
+        val persisted = current.copy(persistedAtMs = nowWallMs)
+        persisted to persisted
+    } else {
+        current to null
     }
 }
