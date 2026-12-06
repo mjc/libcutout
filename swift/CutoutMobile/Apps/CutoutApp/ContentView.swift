@@ -529,7 +529,8 @@ struct ContentView: View {
         case .vescRide:
             VescRideRouteView(
                 model: model,
-                disconnect: vescRideUsesOwnHeader ? disconnectAction(for: destination) : nil
+                disconnect: disconnectAction(for: destination),
+                showsOwnHeaderDisconnect: vescRideUsesOwnHeader
             )
         case .vescDebug:
             VescDebugRouteView(device: model.device, capture: model.capture)

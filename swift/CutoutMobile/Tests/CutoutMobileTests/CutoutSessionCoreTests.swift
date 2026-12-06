@@ -1965,6 +1965,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let timeoutFailed = expectation(description: "saved vehicle connect times out when undiscovered")
         let timeoutCore = CutoutSessionCore(
             clock: MonotonicClock(now: { clock.now }),
+            testScript: CutoutSessionTestScript(candidate: scriptedProbeCandidate, telemetry: nil),
             savedVehicleConnectTimeoutMilliseconds: 50
         )
         timeoutCore.onPhaseChange = { presentation in
@@ -1986,6 +1987,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         cancelCheckTimeout.isInverted = true
         let cancelledCore = CutoutSessionCore(
             clock: MonotonicClock(now: { clock.now }),
+            testScript: CutoutSessionTestScript(candidate: scriptedProbeCandidate, telemetry: nil),
             savedVehicleConnectTimeoutMilliseconds: 50
         )
         cancelledCore.onPhaseChange = { presentation in

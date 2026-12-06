@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private var restoreMusicDivider: View? = null
     private var garageVehiclesById: Map<String, MobileGarageVehicleDto> = emptyMap()
     private var activeGarageSnapshot: GarageSnapshotState? = null
+    private var pendingGarageSnapshot: GarageSnapshotState? = null
     private var lastPersistedGarageSnapshot: GarageSnapshotState? = null
     private val backCallback = OnBackInvokedCallback { navigateBack() }
 
@@ -328,16 +329,17 @@ class MainActivity : Activity() {
         val (nextActive, toPersist) = nextGarageSnapshotState(
             value = value,
             previousActive = activeGarageSnapshot,
-            lastPersisted = lastPersistedGarageSnapshot,
+            lastPersisted = pendingGarageSnapshot ?: lastPersistedGarageSnapshot,
             knownDisplayName = knownDisplayName,
             nowWallMs = nowWallMs,
             nowMonotonicMs = nowMonotonicMs,
         )
         activeGarageSnapshot = nextActive
         if (nextActive == null) {
+            pendingGarageSnapshot = null
             lastPersistedGarageSnapshot = null
         } else if (toPersist != null) {
-            lastPersistedGarageSnapshot = toPersist
+            pendingGarageSnapshot = toPersist
         }
         toPersist?.let(::upsertGarageSnapshot)
     }
@@ -356,9 +358,17 @@ class MainActivity : Activity() {
         )
         app.rides.withDatabase({ db ->
             db.upsertGarageVehicle(record)
-            db.listGarageVehicles()
+            runCatching { db.listGarageVehicles() }.getOrNull()
         }) { result ->
-            result.onSuccess(::applyGarageVehicles)
+            if (pendingGarageSnapshot == snapshot) {
+                pendingGarageSnapshot = null
+            }
+            result.onSuccess { vehicles ->
+                if (activeGarageSnapshot?.platformIdentifier == snapshot.platformIdentifier) {
+                    lastPersistedGarageSnapshot = snapshot
+                }
+                vehicles?.let(::applyGarageVehicles)
+            }
         }
     }
 
@@ -698,9 +708,13 @@ internal fun nextGarageSnapshotState(
         ?.toUByte()
     val rawVoltage = telemetry?.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
     val voltageObservedAtMs = telemetry?.voltageObservedAtMs?.milliseconds
+    val voltageStillFresh = rawVoltage != null && (if (voltageObservedAtMs != null) {
+        telemetrySampleIsFresh(voltageObservedAtMs, nowMonotonicMs)
+    } else {
+        telemetryIsFresh
+    })
     val voltageObservedFreshly = if (voltageObservedAtMs != null) {
-        rawVoltage != null &&
-            telemetrySampleIsFresh(voltageObservedAtMs, nowMonotonicMs) &&
+        voltageStillFresh &&
             (sameVehicleActive?.voltageObservedAtMonotonicMs == null ||
                 voltageObservedAtMs > sameVehicleActive.voltageObservedAtMonotonicMs)
     } else {
@@ -718,14 +732,29 @@ internal fun nextGarageSnapshotState(
         false
     }
 
-    val incomingBattery = if (batteryObservedFreshly) rawBattery else null
-    val incomingVoltage = if (voltageObservedFreshly) rawVoltage else null
+    val hasFreshBatteryOrVoltage = batteryObservedFreshly || voltageObservedFreshly
+    // When either battery % or voltage updated freshly, retain any still-fresh sibling so
+    // SQLite's atomic battery snapshot update never wipes the unchanged sibling to NULL.
+    val resolvedBatteryPercent: UByte? = when {
+        !hasFreshBatteryOrVoltage -> sameVehicleActive?.batteryPercent
+        batteryObservedFreshly -> rawBattery
+        voltageObservedFreshly && rawBattery != null && telemetryIsFresh -> rawBattery
+        else -> sameVehicleActive?.batteryPercent
+    }
+    val resolvedVoltageMv: UInt? = when {
+        !hasFreshBatteryOrVoltage -> sameVehicleActive?.voltageMv
+        voltageObservedFreshly -> rawVoltage
+        voltageStillFresh -> rawVoltage
+        voltageObservedAtMs == null -> sameVehicleActive?.voltageMv
+        else -> null
+    }
     val incomingOdometer = if (isNewerSample) {
-        telemetry?.distance?.value?.value
+        telemetry.distance?.value?.value
     } else null
 
-    val hasFreshBatteryOrVoltage = incomingBattery != null || incomingVoltage != null
-    val batteryObservedAtMs = if (hasFreshBatteryOrVoltage) nowWallMs else sameVehicleActive?.batteryObservedAtMs
+    val hasFreshBatteryPair =
+        hasFreshBatteryOrVoltage && (resolvedBatteryPercent != null || resolvedVoltageMv != null)
+    val batteryObservedAtMs = if (hasFreshBatteryPair) nowWallMs else sameVehicleActive?.batteryObservedAtMs
     val telemetryObservedAtMonotonicMs = if (isNewerSample) telemetryAtMs else sameVehicleActive?.telemetryObservedAtMonotonicMs
     val nextVoltageObservedAtMonotonicMs =
         if (voltageObservedFreshly) voltageObservedAtMs else sameVehicleActive?.voltageObservedAtMonotonicMs
@@ -734,8 +763,8 @@ internal fun nextGarageSnapshotState(
         platformIdentifier = id,
         displayName = displayName,
         vehicleKind = vehicleKind,
-        batteryPercent = if (hasFreshBatteryOrVoltage) incomingBattery else sameVehicleActive?.batteryPercent,
-        voltageMv = if (hasFreshBatteryOrVoltage) incomingVoltage else sameVehicleActive?.voltageMv,
+        batteryPercent = resolvedBatteryPercent,
+        voltageMv = resolvedVoltageMv,
         odometerMm = incomingOdometer ?: sameVehicleActive?.odometerMm,
         batteryObservedAtMs = batteryObservedAtMs,
         persistedAtMs = sameVehiclePersisted?.persistedAtMs ?: nowWallMs,

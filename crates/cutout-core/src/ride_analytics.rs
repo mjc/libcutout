@@ -264,8 +264,8 @@ pub fn build_bounded_ride_detail_timeline(
     // Identify connected runs [start..=end] delimited by `!connected_to_previous`.
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut run_start = 0_usize;
-    for idx in 1..total {
-        if !full.points[idx].connected_to_previous {
+    for (idx, point) in full.points.iter().enumerate().skip(1) {
+        if !point.connected_to_previous {
             runs.push((run_start, idx - 1));
             run_start = idx;
         }
@@ -345,8 +345,14 @@ pub fn build_bounded_ride_detail_timeline(
     }
 
     let mut points = Vec::with_capacity(budget);
-    for (idx, point) in full.points.into_iter().enumerate() {
+    let mut saw_gap_since_last_kept = false;
+    for (idx, mut point) in full.points.into_iter().enumerate() {
+        if !point.connected_to_previous {
+            saw_gap_since_last_kept = true;
+        }
         if keep[idx] {
+            point.connected_to_previous = !points.is_empty() && !saw_gap_since_last_kept;
+            saw_gap_since_last_kept = false;
             points.push(point);
         }
     }
@@ -791,5 +797,88 @@ mod tests {
             bounded.points.last().map(|p| p.elapsed_ms),
             Some(399 * 20_000 + 1_000)
         );
+
+        // Adjacent retained points from different original runs must never appear connected,
+        // and scrubbing between them must report `in_gap == true`.
+        let gap_pair = bounded
+            .points
+            .windows(2)
+            .find(|pair| pair[0].segment_id != pair[1].segment_id)
+            .expect("expected cross-segment gap pair in retained points");
+        assert!(
+            !gap_pair[1].connected_to_previous,
+            "retained point after skipped runs must break continuity"
+        );
+        let mid_gap = u64::midpoint(gap_pair[0].elapsed_ms, gap_pair[1].elapsed_ms);
+        assert!(project_ride_detail_cursor(&bounded, &[], mid_gap).in_gap);
+    }
+
+    #[test]
+    fn bounded_timeline_tiny_budget_preserves_gap_break_between_endpoints() {
+        // Three 2-point runs with budget 2 retains only first and last points across skipped runs.
+        let samples = [
+            RideDetailSampleInput {
+                elapsed_ms: 0,
+                latitude_e7: 400_000_000,
+                longitude_e7: -1_050_000_000,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(90),
+                segment_id: 0,
+            },
+            RideDetailSampleInput {
+                elapsed_ms: 1_000,
+                latitude_e7: 400_000_100,
+                longitude_e7: -1_050_000_100,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(90),
+                segment_id: 0,
+            },
+            RideDetailSampleInput {
+                elapsed_ms: 20_000,
+                latitude_e7: 400_001_000,
+                longitude_e7: -1_050_001_000,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(89),
+                segment_id: 1,
+            },
+            RideDetailSampleInput {
+                elapsed_ms: 21_000,
+                latitude_e7: 400_001_100,
+                longitude_e7: -1_050_001_100,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(89),
+                segment_id: 1,
+            },
+            RideDetailSampleInput {
+                elapsed_ms: 40_000,
+                latitude_e7: 400_002_000,
+                longitude_e7: -1_050_002_000,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(88),
+                segment_id: 2,
+            },
+            RideDetailSampleInput {
+                elapsed_ms: 41_000,
+                latitude_e7: 400_002_100,
+                longitude_e7: -1_050_002_100,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: Some(700),
+                battery_percent: Some(88),
+                segment_id: 2,
+            },
+        ];
+
+        let bounded = build_bounded_ride_detail_timeline(&samples, 2);
+        assert_eq!(bounded.points.len(), 2);
+        assert_eq!(bounded.points[0].elapsed_ms, 0);
+        assert_eq!(bounded.points[1].elapsed_ms, 41_000);
+        assert!(!bounded.points[0].connected_to_previous);
+        assert!(!bounded.points[1].connected_to_previous);
+        assert!(project_ride_detail_cursor(&bounded, &[], 20_500).in_gap);
     }
 }

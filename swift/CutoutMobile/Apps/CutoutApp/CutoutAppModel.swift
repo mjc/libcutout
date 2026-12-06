@@ -75,6 +75,7 @@ final class CutoutAppModel {
     private struct GarageUpsertThrottleState: Equatable {
         let platformIdentifier: String
         let lastUpsertMonotonicMs: UInt64
+        let lastTelemetryObservedAtMs: UInt64?
         let lastBatteryPercent: UInt8?
         let lastVoltageMv: UInt32?
         let lastVoltageObservedAtMs: UInt64?
@@ -615,26 +616,35 @@ final class CutoutAppModel {
             observedAt: snapshotObservedAt,
             now: MonotonicMilliseconds(nowMonotonicMs)
         )
+        let isNewerSample =
+            snapshotFresh
+            && snapshotObservedAt != nil
+            && (previousForVehicle == nil
+                || previousForVehicle?.lastTelemetryObservedAtMs != snapshotObservedAt?.rawValue)
         let rawBatteryPercent = (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated)?.value
         let rawVoltageMv = telemetry.voltage.flatMap { $0.value >= 0 ? UInt32($0.value) : nil }
         let voltageObservedAt = telemetry.voltageObservedAt
+        let voltageStillFresh =
+            rawVoltageMv != nil
+            && (voltageObservedAt.map {
+                RideDisplayPolicy.telemetryIsFresh(
+                    observedAt: $0,
+                    now: MonotonicMilliseconds(nowMonotonicMs)
+                )
+            } ?? snapshotFresh)
         let voltageObservedFreshly: Bool
         if let voltageObservedAt {
             voltageObservedFreshly =
-                rawVoltageMv != nil
-                && RideDisplayPolicy.telemetryIsFresh(
-                    observedAt: voltageObservedAt,
-                    now: MonotonicMilliseconds(nowMonotonicMs)
-                )
+                voltageStillFresh
                 && (previousForVehicle == nil
                     || previousForVehicle?.lastVoltageObservedAtMs != voltageObservedAt.rawValue)
         } else {
-            voltageObservedFreshly = snapshotFresh && rawVoltageMv != nil
+            voltageObservedFreshly = isNewerSample && rawVoltageMv != nil
         }
         let isSpeedOrOtherOnlyDelta =
             voltageObservedAt != nil && telemetry.at != nil && voltageObservedAt != telemetry.at
         let batteryObservedFreshly: Bool
-        if let rawBatteryPercent, snapshotFresh {
+        if let rawBatteryPercent, isNewerSample {
             if isSpeedOrOtherOnlyDelta {
                 batteryObservedFreshly = previousForVehicle?.lastBatteryPercent != rawBatteryPercent
             } else {
@@ -644,9 +654,27 @@ final class CutoutAppModel {
             batteryObservedFreshly = false
         }
         let hasFreshBatteryOrVoltage = batteryObservedFreshly || voltageObservedFreshly
-        let batteryPercent = batteryObservedFreshly ? rawBatteryPercent : nil
-        let voltageMv = voltageObservedFreshly ? rawVoltageMv : nil
-        let hasBatteryReading = hasFreshBatteryOrVoltage
+        // When either battery % or voltage updated freshly, retain any still-fresh sibling so
+        // SQLite's atomic battery snapshot update never wipes the unchanged sibling to NULL.
+        let batteryPercent: UInt8? =
+            if !hasFreshBatteryOrVoltage {
+                nil
+            } else if batteryObservedFreshly || (voltageObservedFreshly && rawBatteryPercent != nil && snapshotFresh) {
+                rawBatteryPercent
+            } else {
+                previousForVehicle?.lastBatteryPercent
+            }
+        let voltageMv: UInt32? =
+            if !hasFreshBatteryOrVoltage {
+                nil
+            } else if voltageObservedFreshly || voltageStillFresh {
+                rawVoltageMv
+            } else if voltageObservedAt == nil {
+                previousForVehicle?.lastVoltageMv
+            } else {
+                nil
+            }
+        let hasBatteryReading = hasFreshBatteryOrVoltage && (batteryPercent != nil || voltageMv != nil)
         let odometerMm = telemetry.distance?.value
         let vehicleKind = currentCockpitVehicleKind
         let candidateName = (device.rideMapVehicleName ?? device.selectedRideTitle ?? platformIdentifier)
@@ -678,6 +706,10 @@ final class CutoutAppModel {
             hasBatteryReading
             ? voltageMv
             : previousForVehicle?.lastVoltageMv
+        let storedTelemetryObservedAtMs =
+            isNewerSample
+            ? snapshotObservedAt?.rawValue
+            : previousForVehicle?.lastTelemetryObservedAtMs
         let storedVoltageObservedAtMs =
             voltageObservedFreshly
             ? voltageObservedAt?.rawValue
@@ -685,6 +717,7 @@ final class CutoutAppModel {
         lastGarageUpsert = GarageUpsertThrottleState(
             platformIdentifier: platformIdentifier,
             lastUpsertMonotonicMs: nowMonotonicMs,
+            lastTelemetryObservedAtMs: storedTelemetryObservedAtMs,
             lastBatteryPercent: storedBatteryPercent,
             lastVoltageMv: storedVoltageMv,
             lastVoltageObservedAtMs: storedVoltageObservedAtMs,
@@ -699,8 +732,8 @@ final class CutoutAppModel {
             nickname: nil,
             vehicleKind: vehicleKind,
             lastConnectedAtMs: nowWallClockMs,
-            lastBatteryPercent: batteryPercent,
-            lastVoltageMv: voltageMv,
+            lastBatteryPercent: hasBatteryReading ? batteryPercent : nil,
+            lastVoltageMv: hasBatteryReading ? voltageMv : nil,
             lastOdometerMm: odometerMm,
             batteryObservedAtMs: hasBatteryReading ? nowWallClockMs : nil
         )

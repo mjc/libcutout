@@ -466,7 +466,7 @@ impl HeadroomTraceBuffer {
             let offset = sample.at_ms.saturating_sub(window_start);
             let offset_ms = u32::try_from(offset).unwrap_or(window_ms);
             let connected = previous_at_ms.is_some_and(|prev| {
-                sample.at_ms.saturating_sub(prev) <= HEADROOM_TRACE_GAP_THRESHOLD_MS
+                sample.bucket_start_ms.saturating_sub(prev) <= HEADROOM_TRACE_GAP_THRESHOLD_MS
             });
             points.push(HeadroomTracePoint {
                 offset_ms,
@@ -902,5 +902,30 @@ mod tests {
 
         tracker.reset();
         assert_eq!(tracker.snapshot(), RideSessionPeaks::default());
+    }
+
+    #[test]
+    fn headroom_trace_bucket_coalescing_preserves_exact_gap_threshold() {
+        let mut trace = HeadroomTraceBuffer::new();
+        trace.record(MonotonicTimestamp::from_milliseconds(1_000), 800);
+        trace.record(MonotonicTimestamp::from_milliseconds(2_500), 750);
+        trace.record(MonotonicTimestamp::from_milliseconds(2_590), 700);
+        trace.record(MonotonicTimestamp::from_milliseconds(4_091), 650);
+
+        let projection = trace.project(
+            MonotonicTimestamp::from_milliseconds(4_100),
+            HEADROOM_TRACE_GAP_THRESHOLD_MS,
+            200,
+        );
+        assert_eq!(projection.points.len(), 3);
+        assert!(!projection.points[0].connected_to_previous);
+        assert!(
+            projection.points[1].connected_to_previous,
+            "coalesced second bucket whose start was within 1500 ms must stay connected"
+        );
+        assert!(
+            !projection.points[2].connected_to_previous,
+            "gap exceeding 1500 ms from previous bucket end must break continuity"
+        );
     }
 }

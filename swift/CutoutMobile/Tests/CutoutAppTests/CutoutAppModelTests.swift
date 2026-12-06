@@ -4909,20 +4909,79 @@ extension CutoutAppModelTests {
         XCTAssertEqual(persistedInitial.lastBatteryPercent, 82)
         XCTAssertEqual(persistedInitial.lastVoltageMv, 126_000)
 
+        // A battery-only update while voltage is still fresh must retain voltage rather than wiping it to nil.
+        driver.nowValue = 2_500
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                speed: SpeedReadout(millimetersPerSecond: 6_500),
+                telemetry: TelemetrySnapshot(
+                    at: MonotonicMilliseconds(2_500),
+                    speed: Speed(value: 6_500),
+                    operatingState: .riding,
+                    voltage: Voltage(value: 126_000),
+                    voltageObservedAt: MonotonicMilliseconds(2_000),
+                    batteryLevelReported: BatteryLevel(value: 81)
+                ),
+                lastUpdate: MonotonicMilliseconds(2_500)
+            )
+        )
+        await Self.waitUntil("battery-only delta updates percent without wiping voltage") {
+            ((try? database.listGarageVehicles().first { $0.platformIdentifier == platformID }?.lastBatteryPercent)
+                ?? 0) == 81
+        }
+        let afterBatteryOnly = try XCTUnwrap(
+            try database.listGarageVehicles().first { $0.platformIdentifier == platformID }
+        )
+        let afterBatteryOnlyObservedAt = try XCTUnwrap(afterBatteryOnly.batteryObservedAtMs)
+        XCTAssertEqual(afterBatteryOnly.lastVoltageMv, 126_000)
+
+        // Forced disconnect while snapshot is still fresh (repeated at = 2_500) must not erase voltage or restamp battery.
+        driver.nowValue = 2_600
+        let disconnectedFresh = await model.disconnectTransport()
+        XCTAssertTrue(disconnectedFresh)
+        await Self.waitUntil("fresh disconnect garage upsert commits") {
+            ((try? database.listGarageVehicles().first { $0.platformIdentifier == platformID }?.lastConnectedAtMs) ?? 0)
+                >= afterBatteryOnly.lastConnectedAtMs
+        }
+        let afterFreshDisconnect = try XCTUnwrap(
+            try database.listGarageVehicles().first { $0.platformIdentifier == platformID }
+        )
+        XCTAssertEqual(afterFreshDisconnect.lastBatteryPercent, 81)
+        XCTAssertEqual(afterFreshDisconnect.lastVoltageMv, 126_000)
+        XCTAssertEqual(afterFreshDisconnect.batteryObservedAtMs, afterBatteryOnlyObservedAt)
+
+        // Reconnect and send a stale disconnect snapshot later.
+        XCTAssertTrue(model.pair(platformIdentifier: platformID))
+        driver.nowValue = 2_700
+        driver.emitPhase(.subscribing)
+        driver.emitPhase(.live)
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                speed: SpeedReadout(millimetersPerSecond: 6_600),
+                telemetry: TelemetrySnapshot(
+                    at: MonotonicMilliseconds(2_700),
+                    speed: Speed(value: 6_600),
+                    operatingState: .riding,
+                    voltage: Voltage(value: 126_000),
+                    batteryLevelReported: BatteryLevel(value: 81)
+                ),
+                lastUpdate: MonotonicMilliseconds(2_700)
+            )
+        )
         // Advance well beyond telemetry freshness limit so latestPlatformDisplayState is stale on disconnect.
         driver.nowValue = 30_000
         let disconnected = await model.disconnectTransport()
         XCTAssertTrue(disconnected)
         await Self.waitUntil("disconnect garage upsert commits") {
             ((try? database.listGarageVehicles().first { $0.platformIdentifier == platformID }?.lastConnectedAtMs) ?? 0)
-                >= persistedInitial.lastConnectedAtMs
+                >= afterFreshDisconnect.lastConnectedAtMs
         }
         let afterDisconnect = try XCTUnwrap(
             try database.listGarageVehicles().first { $0.platformIdentifier == platformID }
         )
-        XCTAssertEqual(afterDisconnect.lastBatteryPercent, 82)
+        let preSpeedOnlyObservedAt = try XCTUnwrap(afterDisconnect.batteryObservedAtMs)
+        XCTAssertEqual(afterDisconnect.lastBatteryPercent, 81)
         XCTAssertEqual(afterDisconnect.lastVoltageMv, 126_000)
-        XCTAssertEqual(afterDisconnect.batteryObservedAtMs, initialObservedAtMs)
 
         // Reconnect and send fresh speed-only telemetry (no battery % or voltage).
         XCTAssertTrue(model.pair(platformIdentifier: platformID))
@@ -4947,8 +5006,10 @@ extension CutoutAppModelTests {
         let afterSpeedOnly = try XCTUnwrap(
             try database.listGarageVehicles().first { $0.platformIdentifier == platformID }
         )
-        XCTAssertEqual(afterSpeedOnly.lastBatteryPercent, 82)
-        XCTAssertEqual(afterSpeedOnly.batteryObservedAtMs, initialObservedAtMs)
+        XCTAssertEqual(afterSpeedOnly.lastBatteryPercent, 81)
+        XCTAssertEqual(afterSpeedOnly.lastVoltageMv, 126_000)
+        XCTAssertEqual(afterSpeedOnly.batteryObservedAtMs, preSpeedOnlyObservedAt)
+        XCTAssertGreaterThanOrEqual(preSpeedOnlyObservedAt, initialObservedAtMs)
     }
 
     @MainActor

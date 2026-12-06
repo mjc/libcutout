@@ -1496,6 +1496,8 @@ final class PevScreenThemeTests: XCTestCase {
             XCTAssertTrue(rawAccessibleStaleRefloat.refloatCockpitState.isStale)
             XCTAssertTrue(rawAccessibleStaleRefloat.refloatCockpitState.clearsVisualValue)
             XCTAssertTrue(rawAccessibleStaleRefloat.refloatCockpitState.exposesCustomize)
+            XCTAssertNil(rawAccessibleStaleRefloat.resolvedRefloatReadingsFootpadText)
+            XCTAssertTrue(rawAccessibleStaleRefloat.dashboardTiles.allSatisfy { $0.metricValue == .unavailable })
 
             let accessibleStaleRefloat =
                 rawAccessibleStaleRefloat

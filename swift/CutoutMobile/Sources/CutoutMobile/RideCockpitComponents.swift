@@ -660,16 +660,21 @@ public struct RideCockpitHeadroomInstrument: View {
     }
 
     private var computedAccessibilityValue: String {
-        if let accessibilityValueOverride {
-            return accessibilityValueOverride
-        }
         if effectivelyStale {
             return pevLocalizedText("metric.availability.unavailable")
         }
-        guard let permille = activeHeadroomPermille else {
-            return pevLocalizedText("metric.availability.unavailable")
+        let baseValue: String
+        if let accessibilityValueOverride {
+            baseValue = accessibilityValueOverride
+        } else if let permille = activeHeadroomPermille {
+            baseValue = RideUnits.permillePercentText(permille) + "%"
+        } else {
+            baseValue = pevLocalizedText("metric.availability.unavailable")
         }
-        return RideUnits.permillePercentText(permille) + "%"
+        if let warningTitle {
+            return "\(warningTitle), \(baseValue)"
+        }
+        return baseValue
     }
 
     public var body: some View {

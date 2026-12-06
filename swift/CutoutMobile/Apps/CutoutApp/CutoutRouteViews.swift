@@ -515,6 +515,7 @@ struct DeviceTuneRouteView: View {
 struct VescRideRouteView: View {
     let model: CutoutAppModel
     var disconnect: (() -> Void)? = nil
+    var showsOwnHeaderDisconnect: Bool = true
 
     private func rideSnapshot(at now: MonotonicMilliseconds) -> VescRideSnapshot? {
         #if DEBUG && targetEnvironment(simulator)
@@ -566,7 +567,7 @@ struct VescRideRouteView: View {
                         now: now,
                         captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
                         connectionStatusText: model.device.connectionStatusText,
-                        disconnect: disconnect,
+                        disconnect: showsOwnHeaderDisconnect ? disconnect : nil,
                         makeDrivetrainEditor: model.makeVescDrivetrainEditor,
                         phoneDrive: model.phoneDrive,
                         telemetry: model.displayState.telemetry,

@@ -193,6 +193,11 @@ struct VescRideScreenView: View {
         }
     }
 
+    var resolvedRefloatReadingsFootpadText: String? {
+        let effectiveIsStale = isTelemetryStale || effectiveRefloatProjection.isStale
+        return effectiveIsStale ? nil : liveSnapshot?.footpad?.stateDisplayText
+    }
+
     var refloatCockpitState:
         (
             isStale: Bool,
@@ -237,7 +242,7 @@ struct VescRideScreenView: View {
                     headroom: effectiveIsStale ? .unavailable : (liveSnapshot?.dutyHeadroomMetricValue ?? .unavailable),
                     headroomProgress: effectiveIsStale ? nil : liveSnapshot?.dutyHeadroomProgress,
                     tiles: dashboardTiles,
-                    footpadText: effectiveIsStale ? nil : liveSnapshot?.footpad?.stateDisplayText
+                    footpadText: resolvedRefloatReadingsFootpadText
                 )
             }
         } else {
@@ -436,7 +441,7 @@ struct VescRideScreenView: View {
             .sheet(isPresented: $showsRefloatReadings) {
                 PevRideReadingsDetail(
                     tiles: dashboardTiles,
-                    footpadText: liveSnapshot?.footpad?.stateDisplayText
+                    footpadText: resolvedRefloatReadingsFootpadText
                 )
             }
         }

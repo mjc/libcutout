@@ -51,6 +51,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowPopupMenu
 import org.robolectric.shadows.ShadowSystemClock
+import uniffi.cutout_mobile_ffi.BatteryLevel
+import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
@@ -998,6 +1000,86 @@ class LocalGarageAndRideAnalyticsTest {
             assertEquals(null, savedVesc.lastBatteryPercent)
             assertEquals(50_400u, savedVesc.lastVoltageMv)
             assertEquals(10_000uL, savedVesc.batteryObservedAtMs)
+
+            // Coalesced voltage + speed delta must keep unchanged battery %, and subsequent speed-only delta
+            // must not advance batteryObservedAtMs or wipe voltage.
+            val bothInitial = replay.copy(
+                session = replaySession.copy(
+                    connection = replaySession.connection.copy(
+                        token = baseToken.copy(platformIdentifier = "coalesce-wheel"),
+                        readiness = MobileConnectionReadinessDto.VERIFIED,
+                    ),
+                ),
+                telemetry = checkNotNull(replay.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(2_000uL),
+                    voltageObservedAtMs = MobileMonotonicMillisDto(2_000uL),
+                    batteryLevelReported = BatteryLevelReading(
+                        BatteryLevel(80u),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                    voltage = VoltageReading(
+                        Voltage(84_000),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                ),
+            )
+            val (cActive1, cPersist1) = nextGarageSnapshotState(
+                value = bothInitial,
+                previousActive = null,
+                lastPersisted = null,
+                knownDisplayName = null,
+                nowWallMs = 100_000uL,
+                nowMonotonicMs = 2_200uL,
+            )
+            assertNotNull(cPersist1)
+            assertEquals(80.toUByte(), cActive1?.batteryPercent)
+            assertEquals(84_000u, cActive1?.voltageMv)
+
+            val coalescedVoltageAndSpeed = bothInitial.copy(
+                telemetry = checkNotNull(bothInitial.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(2_800uL),
+                    voltageObservedAtMs = MobileMonotonicMillisDto(2_600uL),
+                    voltage = VoltageReading(
+                        Voltage(83_500),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                ),
+            )
+            val (cActive2, _) = nextGarageSnapshotState(
+                value = coalescedVoltageAndSpeed,
+                previousActive = cActive1,
+                lastPersisted = cPersist1,
+                knownDisplayName = null,
+                nowWallMs = 110_000uL,
+                nowMonotonicMs = 2_900uL,
+            )
+            assertEquals(80.toUByte(), cActive2?.batteryPercent)
+            assertEquals(83_500u, cActive2?.voltageMv)
+            assertEquals(110_000uL, cActive2?.batteryObservedAtMs)
+
+            val speedOnlyAfterVoltage = coalescedVoltageAndSpeed.copy(
+                telemetry = checkNotNull(coalescedVoltageAndSpeed.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(3_000uL),
+                ),
+            )
+            val (cActive3, cPersist3) = nextGarageSnapshotState(
+                value = speedOnlyAfterVoltage,
+                previousActive = cActive2,
+                lastPersisted = cPersist1,
+                knownDisplayName = null,
+                nowWallMs = 120_000uL,
+                nowMonotonicMs = 3_100uL,
+            )
+            assertEquals(80.toUByte(), cActive3?.batteryPercent)
+            assertEquals(83_500u, cActive3?.voltageMv)
+            assertEquals(110_000uL, cActive3?.batteryObservedAtMs)
+            assertEquals(null, cPersist3)
         } finally {
             runCatching {
                 await<Unit> { done -> runtime.withDatabase({ it.removeGarageVehicle(vescId) }, done) }
