@@ -423,21 +423,25 @@ public enum RideCockpitTelemetryFormatter {
         current: BatteryCurrent
     ) -> RideCockpitTileReading {
         let magnitude = RideUnits.currentText(milliamps: current.magnitudeMilliamps, fractionDigits: 1)
-        let prefix: String
+        let value: String
         switch current {
         case .currentIn:
-            prefix = "-"
-        case .currentOut, .zero, .unknown:
-            prefix = ""
+            value = "-\(magnitude)"
+        case .currentOut, .zero:
+            value = magnitude
+        case .unknown:
+            if magnitude == RideUnits.currentText(milliamps: 0, fractionDigits: 1) {
+                value = magnitude
+            } else {
+                value = "?\(magnitude)"
+            }
         }
-        let value = prefix + magnitude
-        let accessibility = current.displayText
         return RideCockpitTileReading(
             kind: kind,
             label: shortTitle(for: kind),
             value: value,
             unit: RideUnits.currentUnit,
-            accessibilityValue: accessibility,
+            accessibilityValue: current.displayText,
             isAvailable: true
         )
     }
@@ -506,6 +510,8 @@ public enum RideCockpitTelemetryFormatter {
 
 /// Solid, high-contrast status plate for stale telemetry or active controller warnings.
 public struct RideCockpitStatusBanner: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     public enum Kind: Equatable, Sendable {
         case stale
         case warning(title: String)
@@ -565,8 +571,9 @@ public struct RideCockpitStatusBanner: View {
             Text(text)
                 .font((compact ? Font.caption : Font.subheadline).weight(.bold))
                 .foregroundStyle(inkColor)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .minimumScaleFactor(0.75)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)

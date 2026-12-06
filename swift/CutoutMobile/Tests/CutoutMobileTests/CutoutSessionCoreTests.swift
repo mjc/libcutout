@@ -1960,6 +1960,51 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     @MainActor
+    func testConnectSavedVehicleQueuesUntilTimeoutOrAdvertisementDiscovery() {
+        let clock = TestMonotonicClock(MonotonicMilliseconds(1_000))
+        let timeoutFailed = expectation(description: "saved vehicle connect times out when undiscovered")
+        let timeoutCore = CutoutSessionCore(
+            clock: MonotonicClock(now: { clock.now }),
+            savedVehicleConnectTimeoutMilliseconds: 50
+        )
+        timeoutCore.onPhaseChange = { presentation in
+            if presentation.phase == .failed(.connectFailed("Device is no longer available")) {
+                timeoutFailed.fulfill()
+            }
+        }
+        timeoutCore.start()
+        XCTAssertTrue(
+            timeoutCore.connectSavedVehicle(
+                platformIdentifier: "ios-local-cold-missing",
+                displayName: "Missing Wheel"
+            )
+        )
+        wait(for: [timeoutFailed], timeout: 1.0)
+        XCTAssertEqual(timeoutCore.phase, .failed(.connectFailed("Device is no longer available")))
+
+        let cancelCheckTimeout = expectation(description: "disconnect cancels pending saved connect")
+        cancelCheckTimeout.isInverted = true
+        let cancelledCore = CutoutSessionCore(
+            clock: MonotonicClock(now: { clock.now }),
+            savedVehicleConnectTimeoutMilliseconds: 50
+        )
+        cancelledCore.onPhaseChange = { presentation in
+            if presentation.phase == .failed(.connectFailed("Device is no longer available")) {
+                cancelCheckTimeout.fulfill()
+            }
+        }
+        cancelledCore.start()
+        XCTAssertTrue(
+            cancelledCore.connectSavedVehicle(
+                platformIdentifier: "ios-local-cold-cancelled",
+                displayName: "Cancelled Wheel"
+            )
+        )
+        cancelledCore.disconnectAndScan()
+        wait(for: [cancelCheckTimeout], timeout: 0.2)
+    }
+
+    @MainActor
     func testScriptedSessionUsesTheCorePublicationPath() {
         let live = expectation(description: "scripted session reaches live")
         let core = CutoutSessionCore(

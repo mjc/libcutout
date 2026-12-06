@@ -315,6 +315,66 @@ final class DevicePresentationModel {
         return .accepted(selectedRow)
     }
 
+    func beginSavedVehicleConnection(
+        selection: ConnectionSelection,
+        mayRetryCurrentSelection: Bool,
+        persistAcceptedSelection: Bool = true,
+        performConnect: () -> Bool
+    ) -> Bool {
+        switch connectionState {
+        case .connecting, .retrying, .connected:
+            let isSameSelection = connectionState.selection?.platformIdentifier == selection.platformIdentifier
+            guard !isSameSelection || mayRetryCurrentSelection else { return false }
+        case .picker, .identified, .failed:
+            break
+        }
+
+        settings = nil
+        protocolIdentityCandidate = nil
+        deviceSessionSnapshot = nil
+        if case .failed = scanState?.status {
+            scanState = DevicePickerScanState(status: .scanning, rows: scanState?.rows ?? [])
+        }
+        connectionState = .connecting(selection, phase: .discoveringServices)
+        phase = .discoveringServices
+
+        guard performConnect() else {
+            let failure = SessionConnectionFailure.connectFailed(
+                localizedAppText("picker.error.device_no_longer_available")
+            )
+            connectionState = .failed(selection, failure)
+            phase = .failed(failure)
+            scanState = .failed(
+                localizedAppText("picker.error.device_no_longer_available"),
+                rows: scanState?.rows ?? []
+            )
+            return false
+        }
+
+        guard persistAcceptedSelection else {
+            hasSavedDevice = savedPlatformIdentifier != nil
+            return true
+        }
+        retireSelectionRestoration()
+        let displayName = Self.meaningfulDeviceName(
+            selection.title,
+            identity: selection.platformIdentifier
+        )
+        let selectionChanged = savedPlatformIdentifier != selection.platformIdentifier
+        if selectionChanged {
+            if let displayName {
+                rememberVehicleName(displayName, for: selection.platformIdentifier)
+            } else {
+                selectedDeviceStore.save(platformIdentifier: selection.platformIdentifier)
+                savedPlatformIdentifier = selection.platformIdentifier
+            }
+        } else if let displayName, displayName != persistedVehicleName(for: selection.platformIdentifier) {
+            rememberVehicleName(displayName, for: selection.platformIdentifier)
+        }
+        hasSavedDevice = true
+        return true
+    }
+
     func forgetSavedDevice() {
         retireSelectionRestoration()
         try? selectedDeviceStore.clear()

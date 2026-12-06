@@ -180,8 +180,30 @@ struct VescRideScreenView: View {
         }
     }
 
+    var refloatCockpitState:
+        (
+            isStale: Bool,
+            clearsVisualValue: Bool,
+            warningTitle: String?,
+            exposesCustomize: Bool,
+            exposesDisconnectInHeader: Bool
+        )
+    {
+        let effectiveIsStale = isTelemetryStale || effectiveRefloatProjection.isStale
+        return (
+            isStale: effectiveIsStale,
+            clearsVisualValue: effectiveIsStale,
+            warningTitle: presentation.warningCard?.title,
+            exposesCustomize: onSaveDisplayPreferences != nil,
+            exposesDisconnectInHeader: disconnect != nil
+        )
+    }
+
     @ViewBuilder
     private var refloatInstruments: some View {
+        let palette = cockpitPalette
+        let projection = effectiveRefloatProjection
+        let effectiveIsStale = isTelemetryStale || projection.isStale
         if dynamicTypeSize.isAccessibilitySize {
             PevRideDashboardShell(
                 heroStyle: .vesc,
@@ -190,21 +212,23 @@ struct VescRideScreenView: View {
                 statusTone: presentation.statusTone,
                 captureStatusText: captureStatusText,
                 speedReadout: presentation.speedReadout,
-                speedCaption: localizedAppText("vesc.speed.caption")
+                speedCaption: localizedAppText("vesc.speed.caption"),
+                palette: palette,
+                isStale: effectiveIsStale,
+                clearsVisualValue: effectiveIsStale,
+                warningTitle: presentation.warningCard?.title,
+                onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil
             ) {
                 PevRideAccessibleReadings(
                     headroomLabel: localizedAppText("vesc.duty_headroom.label"),
-                    headroom: liveSnapshot?.dutyHeadroomMetricValue ?? .unavailable,
-                    headroomProgress: liveSnapshot?.dutyHeadroomProgress,
+                    headroom: effectiveIsStale ? .unavailable : (liveSnapshot?.dutyHeadroomMetricValue ?? .unavailable),
+                    headroomProgress: effectiveIsStale ? nil : liveSnapshot?.dutyHeadroomProgress,
                     tiles: dashboardTiles,
-                    footpadText: liveSnapshot?.footpad?.stateDisplayText
+                    footpadText: effectiveIsStale ? nil : liveSnapshot?.footpad?.stateDisplayText
                 )
             }
         } else {
             let prefs = effectivePreferences
-            let palette = cockpitPalette
-            let projection = effectiveRefloatProjection
-            let effectiveIsStale = isTelemetryStale || projection.isStale
             let refloatTiles = RideCockpitTelemetryFormatter.tileReadings(
                 for: prefs.tiles,
                 vescSnapshot: liveSnapshot,
@@ -260,7 +284,21 @@ struct VescRideScreenView: View {
                             .accessibilityLabel(pevLocalizedText("ride.display.customize"))
                             .accessibilityIdentifier("ride.display.customize")
                         }
+                        if let disconnect {
+                            Button(action: disconnect) {
+                                Image(systemName: "xmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(palette.ink)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(localizedAppText("ride.action.disconnect"))
+                            .accessibilityIdentifier("dashboard.disconnect")
+                        }
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("dashboard.top.navigation")
 
                     if landscape {
                         HStack(alignment: .top, spacing: 18) {
@@ -401,41 +439,60 @@ struct VescRideScreenView: View {
             landscapeOverride: usesCompactPhoneInstruments && horizontalSizeClass == .compact
                 ? verticalSizeClass == .compact : nil
         ) {
-            HStack(spacing: 4) {
-                PevRideStatusHeader(
-                    title: presentation.title, subtitle: presentation.subtitle,
-                    statusTone: presentation.statusTone, captureStatusText: captureStatusText,
-                    quietStatus: true
-                )
-                .lineLimit(isEskate ? 1 : nil)
-                .minimumScaleFactor(isEskate ? 0.6 : 1)
-                if onSaveDisplayPreferences != nil {
-                    Button {
-                        showsDisplaySettings = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(isEskate ? .system(size: 18, weight: .semibold) : .body.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+            VStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    PevRideStatusHeader(
+                        title: presentation.title, subtitle: presentation.subtitle,
+                        statusTone: presentation.statusTone, captureStatusText: captureStatusText,
+                        quietStatus: true
+                    )
+                    .lineLimit(isEskate ? 1 : nil)
+                    .minimumScaleFactor(isEskate ? 0.6 : 1)
+                    if onSaveDisplayPreferences != nil {
+                        Button {
+                            showsDisplaySettings = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(isEskate ? .system(size: 18, weight: .semibold) : .body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(pevLocalizedText("ride.display.customize"))
+                        .accessibilityIdentifier("ride.display.customize")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(pevLocalizedText("ride.display.customize"))
-                    .accessibilityIdentifier("ride.display.customize")
+                    if let disconnect {
+                        Button(action: disconnect) {
+                            Image(systemName: "xmark")
+                                .font(isEskate ? .system(size: 20, weight: .semibold) : .body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(localizedAppText("ride.action.disconnect"))
+                        .accessibilityIdentifier("dashboard.disconnect")
+                    }
                 }
-                if let disconnect {
-                    Button(action: disconnect) {
-                        Image(systemName: "xmark")
-                            .font(isEskate ? .system(size: 20, weight: .semibold) : .body.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("dashboard.top.navigation")
+                if dynamicTypeSize.isAccessibilitySize {
+                    if isTelemetryStale {
+                        RideCockpitStatusBanner(
+                            kind: .stale,
+                            palette: palette,
+                            compact: true
+                        )
+                        .accessibilityIdentifier("ride.cockpit.stale")
+                    } else if let warningTitle = presentation.warningCard?.title, !warningTitle.isEmpty {
+                        RideCockpitStatusBanner(
+                            kind: .warning(title: warningTitle),
+                            palette: palette,
+                            compact: true
+                        )
+                        .accessibilityIdentifier("ride.cockpit.warning")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(localizedAppText("ride.action.disconnect"))
-                    .accessibilityIdentifier("dashboard.disconnect")
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("dashboard.top.navigation")
         } primary: { landscape in
             if isEskate {
                 eskatePrimaryInstruments(landscape: landscape, palette: palette)
@@ -444,6 +501,7 @@ struct VescRideScreenView: View {
                     speed: presentation.speedReadout,
                     caption: localizedAppText("vesc.speed.caption"), landscape: landscape,
                     muted: PevColors.muted,
+                    clearsVisualValue: isTelemetryStale,
                     speedAccessory: { drivetrainRecoveryAccessory }
                 ) { size in
                     standardEnergyReading(pointSize: min(76, size.width * 0.23, size.height * 0.45))
@@ -490,7 +548,8 @@ struct VescRideScreenView: View {
                         speed: presentation.speedReadout,
                         caption: localizedAppText("vesc.speed.caption"),
                         pointSize: pointSize,
-                        muted: palette.mutedInk
+                        muted: palette.mutedInk,
+                        clearsVisualValue: isTelemetryStale
                     )
                     drivetrainRecoveryAccessory
                 }

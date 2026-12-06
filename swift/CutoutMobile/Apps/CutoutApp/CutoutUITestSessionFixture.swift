@@ -973,6 +973,21 @@ import Foundation
             try base.storedPointsAfter(rideId: rideId, afterCursor: afterCursor, limit: limit)
         }
 
+        func projectRideDetailTimeline(
+            rideID: String,
+            maxPoints: UInt32
+        ) throws -> MobileProjectedRideDetailTimelineDto {
+            try base.projectRideDetailTimeline(rideID: rideID, maxPoints: maxPoints)
+        }
+
+        func rideHistoryRollup(
+            period: MobileRideHistoryPeriodDto,
+            nowWallClockMs: UInt64,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideHistoryRollupDto {
+            try base.rideHistoryRollup(period: period, nowWallClockMs: nowWallClockMs, filter: filter)
+        }
+
         private func shouldFailRefresh(
             cursor: MobileRideCursorDto?,
             filter: MobileRideHistoryFilterDto?

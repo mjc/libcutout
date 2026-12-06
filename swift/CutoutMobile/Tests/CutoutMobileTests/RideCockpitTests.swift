@@ -231,6 +231,113 @@ final class RideCockpitTests: XCTestCase {
         )
     }
 
+    func testBatteryCurrentUnknownFormatsHonestlyInsteadOfNormalDischarge() {
+        let now = MonotonicMilliseconds(10_000)
+        let phoneLocation = PhoneLocationReadback(
+            snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
+        )
+
+        let unknownTelemetry = TelemetrySnapshot(
+            at: now,
+            speed: Speed(value: 8_000),
+            operatingState: .riding,
+            batteryCurrent: .unknown(milliamps: 12_400)
+        )
+        let unknownReadings = RideCockpitTelemetryFormatter.tileReadings(
+            for: [.batteryCurrent],
+            telemetry: unknownTelemetry,
+            bmsSnapshot: nil,
+            phoneLocation: phoneLocation,
+            now: now,
+            isStale: false,
+            speedUnit: "km/h"
+        )
+        XCTAssertEqual(unknownReadings.count, 1)
+        XCTAssertEqual(unknownReadings[0].value, "?12.4")
+        XCTAssertEqual(unknownReadings[0].unit, "A")
+        XCTAssertEqual(unknownReadings[0].accessibilityValue, "12.4 A · direction unknown")
+
+        let zeroUnknownTelemetry = TelemetrySnapshot(
+            at: now,
+            speed: Speed(value: 0),
+            operatingState: .unknown,
+            batteryCurrent: .unknown(milliamps: 0)
+        )
+        let zeroUnknownReadings = RideCockpitTelemetryFormatter.tileReadings(
+            for: [.batteryCurrent],
+            telemetry: zeroUnknownTelemetry,
+            bmsSnapshot: nil,
+            phoneLocation: phoneLocation,
+            now: now,
+            isStale: false,
+            speedUnit: "km/h"
+        )
+        XCTAssertEqual(zeroUnknownReadings[0].value, "0.0")
+        XCTAssertEqual(zeroUnknownReadings[0].accessibilityValue, "0.0 A")
+
+        let dischargingTelemetry = TelemetrySnapshot(
+            at: now,
+            speed: Speed(value: 8_000),
+            operatingState: .riding,
+            batteryCurrent: .currentOut(milliamps: 12_400)
+        )
+        let dischargingReadings = RideCockpitTelemetryFormatter.tileReadings(
+            for: [.batteryCurrent],
+            telemetry: dischargingTelemetry,
+            bmsSnapshot: nil,
+            phoneLocation: phoneLocation,
+            now: now,
+            isStale: false,
+            speedUnit: "km/h"
+        )
+        XCTAssertEqual(dischargingReadings[0].value, "12.4")
+        XCTAssertEqual(dischargingReadings[0].accessibilityValue, "12.4 A out")
+    }
+
+    func testRideHistoryPeriodRollupCardUsesPrecomputedFullDatabaseRollups() throws {
+        let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [
+            .last7Days: MobileRideHistoryRollupDto(
+                rideCount: 3,
+                totalDistanceMm: 42_000_000,
+                totalDurationMs: 5_400_000,
+                longestRideMm: 20_000_000,
+                peakSpeedMmPerS: 12_000,
+                averageSpeedMmPerS: 7_800
+            ),
+            .last30Days: MobileRideHistoryRollupDto(
+                rideCount: 12,
+                totalDistanceMm: 180_000_000,
+                totalDurationMs: 21_600_000,
+                longestRideMm: 28_000_000,
+                peakSpeedMmPerS: 13_500,
+                averageSpeedMmPerS: 8_300
+            ),
+            .allTime: MobileRideHistoryRollupDto(
+                rideCount: 84,
+                totalDistanceMm: 1_240_000_000,
+                totalDurationMs: 144_000_000,
+                longestRideMm: 40_000_000,
+                peakSpeedMmPerS: 15_000,
+                averageSpeedMmPerS: 8_600
+            ),
+        ]
+        for period in [MobileRideHistoryPeriodDto.last7Days, .last30Days, .allTime] {
+            let view = RideHistoryPeriodRollupCard(
+                rollups: rollups,
+                period: .constant(period),
+                speedUnit: "km/h"
+            )
+            .frame(width: 340)
+            .padding(8)
+
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let cgImage = try XCTUnwrap(renderer.cgImage)
+            XCTAssertGreaterThan(cgImage.width, 0)
+            XCTAssertGreaterThan(cgImage.height, 0)
+        }
+    }
+
     private func makeSampleProjection(isStale: Bool) -> MobileHeadroomTraceProjectionDto {
         MobileHeadroomTraceProjectionDto(
             windowMs: 10_000,

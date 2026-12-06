@@ -167,6 +167,7 @@ struct AppSetupView: View {
             }
             .task { await model.loadRideAutostartSetting() }
             .task { await model.loadDiagnosticRecordingSetting() }
+            .task { model.loadRideDisplayPreferencesForSetup() }
             .task { await accountDeletion.refresh() }
             .formStyle(.grouped)
             .navigationTitle(localizedAppText("picker.section.setup"))

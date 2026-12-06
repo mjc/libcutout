@@ -185,7 +185,7 @@ struct DevicePickerGarageSection: View {
         }
     }
 
-    private func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
+    func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
         if connectionState.selection?.platformIdentifier == vehicle.platformIdentifier {
             switch connectionState {
             case .identified, .connecting, .retrying:

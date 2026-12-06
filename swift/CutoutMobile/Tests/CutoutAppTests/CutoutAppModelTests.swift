@@ -4418,10 +4418,12 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     }
     private let scanState: DevicePickerScanState
     private let pairingSucceeds: Bool
+    private let connectSavedVehicleSucceeds: Bool
     private let flushSucceeds: Bool
     private let restoredPlatformIdentifier: String?
     private let notifyBluetoothRestorationOnStart: Bool
     private(set) var pairedPlatformIdentifiers = [String]()
+    private(set) var savedVehicleConnectRequests = [(platformIdentifier: String, displayName: String?)]()
     private(set) var startCount = 0
     private(set) var presentationActiveChanges: [Bool] = []
     func setPresentationActive(_ active: Bool) { presentationActiveChanges.append(active) }
@@ -4451,6 +4453,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         rideSessionStateHandle: CutoutSessionStateHandle = CutoutSessionStateHandle(),
         rideMapState: MobileRideMapState? = nil,
         pairingSucceeds: Bool = true,
+        connectSavedVehicleSucceeds: Bool? = nil,
         flushSucceeds: Bool = true,
         restoredPlatformIdentifier: String? = nil,
         notifyBluetoothRestorationOnStart: Bool = true,
@@ -4459,6 +4462,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         self.rideSessionStateHandle = rideSessionStateHandle
         scanState = DevicePickerScanState(status: .scanning, rows: rows)
         self.pairingSucceeds = pairingSucceeds
+        self.connectSavedVehicleSucceeds = connectSavedVehicleSucceeds ?? pairingSucceeds
         self.flushSucceeds = flushSucceeds
         self.restoredPlatformIdentifier = restoredPlatformIdentifier
         self.notifyBluetoothRestorationOnStart = notifyBluetoothRestorationOnStart
@@ -4503,6 +4507,11 @@ private final class SessionDriverSpy: CutoutSessionDriving {
 
     func pair(platformIdentifier: String, model _: ElectricUnicycleModel) -> Bool {
         pair(platformIdentifier: platformIdentifier)
+    }
+
+    func connectSavedVehicle(platformIdentifier: String, displayName: String?) -> Bool {
+        savedVehicleConnectRequests.append((platformIdentifier, displayName))
+        return connectSavedVehicleSucceeds
     }
 
     func probe(platformIdentifier: String) -> Bool {
@@ -4791,5 +4800,245 @@ extension CutoutAppModelTests {
         try store.clear()
         await store.waitForPersistence()
         try await fixture.finish()
+    }
+
+    @MainActor
+    func testConnectGarageVehicleKeepsConnectingStateWhenMissingFromScanUntilFailure() {
+        let vehicle = MobileGarageVehicleDto(
+            platformIdentifier: "garage-cold-launch",
+            displayName: "Lynx",
+            nickname: nil,
+            vehicleKind: .electricUnicycle,
+            lastConnectedAtMs: 1_700_000_000_000,
+            lastBatteryPercent: 90,
+            lastVoltageMv: 148_000,
+            lastOdometerMm: nil,
+            batteryObservedAtMs: 1_700_000_000_000
+        )
+        let driver = SessionDriverSpy(rows: [], pairingSucceeds: true)
+        let model = CutoutAppModel(core: driver)
+        model.start()
+
+        let sectionBefore = DevicePickerGarageSection(
+            vehicles: [vehicle],
+            connectionState: model.connectionState,
+            scanStatus: model.devicePickerScanState?.status ?? .scanning,
+            lastAttemptedPlatformID: nil,
+            onConnect: { _ in },
+            onRename: { _, _ in },
+            onRemove: { _ in }
+        )
+        XCTAssertEqual(sectionBefore.actionState(for: vehicle), GarageVehicleConnectionActionState.connect)
+
+        XCTAssertTrue(model.connectGarageVehicle(vehicle))
+        XCTAssertEqual(driver.savedVehicleConnectRequests.count, 1)
+        XCTAssertEqual(driver.savedVehicleConnectRequests.first?.platformIdentifier, vehicle.platformIdentifier)
+        XCTAssertEqual(driver.pairedPlatformIdentifiers, [])
+
+        guard case .connecting(let selection, phase: .discoveringServices) = model.connectionState else {
+            return XCTFail("Expected .connecting state when cold-launch Garage Connect queues discovery")
+        }
+        XCTAssertEqual(selection.platformIdentifier, vehicle.platformIdentifier)
+
+        let sectionConnecting = DevicePickerGarageSection(
+            vehicles: [vehicle],
+            connectionState: model.connectionState,
+            scanStatus: model.devicePickerScanState?.status ?? .scanning,
+            lastAttemptedPlatformID: vehicle.platformIdentifier,
+            onConnect: { _ in },
+            onRename: { _, _ in },
+            onRemove: { _ in }
+        )
+        XCTAssertEqual(sectionConnecting.actionState(for: vehicle), GarageVehicleConnectionActionState.connecting)
+
+        driver.emitPhase(.failed(.connectFailed("Device is no longer available")))
+        let sectionAfterTimeout = DevicePickerGarageSection(
+            vehicles: [vehicle],
+            connectionState: model.connectionState,
+            scanStatus: model.devicePickerScanState?.status ?? .scanning,
+            lastAttemptedPlatformID: vehicle.platformIdentifier,
+            onConnect: { _ in },
+            onRename: { _, _ in },
+            onRemove: { _ in }
+        )
+        XCTAssertEqual(sectionAfterTimeout.actionState(for: vehicle), GarageVehicleConnectionActionState.retry)
+    }
+
+    @MainActor
+    func testGarageSnapshotDoesNotRestampBatteryOnStaleDisconnectOrBatteryFreeTelemetry() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let platformID = "garage-battery-\(UUID().uuidString)"
+        defer { try? database.removeGarageVehicle(platformIdentifier: platformID) }
+        let row = DevicePickerRow(
+            id: platformID,
+            title: "Lynx",
+            subtitle: "Electric unicycle",
+            detail: "Garage test wheel",
+            state: DevicePickerRowState(action: .use),
+            symbolName: "circle.hexagongrid.circle",
+            connectionRoute: .electricUnicycle
+        )
+        let driver = SessionDriverSpy(rows: [row], rideMapState: MobileRideMapState())
+        let model = CutoutAppModel(core: driver, garageDatabase: database)
+        model.start()
+
+        XCTAssertTrue(model.pair(platformIdentifier: platformID))
+        driver.nowValue = 2_000
+        driver.emitPhase(.subscribing)
+        driver.emitPhase(.live)
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                speed: SpeedReadout(millimetersPerSecond: 6_000),
+                telemetry: TelemetrySnapshot(
+                    at: MonotonicMilliseconds(2_000),
+                    speed: Speed(value: 6_000),
+                    operatingState: .riding,
+                    voltage: Voltage(value: 126_000),
+                    batteryLevelReported: BatteryLevel(value: 82)
+                ),
+                lastUpdate: MonotonicMilliseconds(2_000)
+            )
+        )
+        await Self.waitUntil("initial garage battery snapshot persisted") {
+            model.garageVehicles.contains { $0.platformIdentifier == platformID && $0.batteryObservedAtMs != nil }
+        }
+        let persistedInitial = try XCTUnwrap(
+            try database.listGarageVehicles().first { $0.platformIdentifier == platformID }
+        )
+        let initialObservedAtMs = try XCTUnwrap(persistedInitial.batteryObservedAtMs)
+        XCTAssertEqual(persistedInitial.lastBatteryPercent, 82)
+        XCTAssertEqual(persistedInitial.lastVoltageMv, 126_000)
+
+        // Advance well beyond telemetry freshness limit so latestPlatformDisplayState is stale on disconnect.
+        driver.nowValue = 30_000
+        let disconnected = await model.disconnectTransport()
+        XCTAssertTrue(disconnected)
+        await Self.waitUntil("disconnect garage upsert commits") {
+            ((try? database.listGarageVehicles().first { $0.platformIdentifier == platformID }?.lastConnectedAtMs) ?? 0)
+                >= persistedInitial.lastConnectedAtMs
+        }
+        let afterDisconnect = try XCTUnwrap(
+            try database.listGarageVehicles().first { $0.platformIdentifier == platformID }
+        )
+        XCTAssertEqual(afterDisconnect.lastBatteryPercent, 82)
+        XCTAssertEqual(afterDisconnect.lastVoltageMv, 126_000)
+        XCTAssertEqual(afterDisconnect.batteryObservedAtMs, initialObservedAtMs)
+
+        // Reconnect and send fresh speed-only telemetry (no battery % or voltage).
+        XCTAssertTrue(model.pair(platformIdentifier: platformID))
+        driver.nowValue = 40_000
+        driver.emitPhase(.subscribing)
+        driver.emitPhase(.live)
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                speed: SpeedReadout(millimetersPerSecond: 7_500),
+                telemetry: TelemetrySnapshot(
+                    at: MonotonicMilliseconds(40_000),
+                    speed: Speed(value: 7_500),
+                    operatingState: .riding
+                ),
+                lastUpdate: MonotonicMilliseconds(40_000)
+            )
+        )
+        await Self.waitUntil("garage connected timestamp updates without re-stamping battery") {
+            ((try? database.listGarageVehicles().first { $0.platformIdentifier == platformID }?.lastConnectedAtMs) ?? 0)
+                >= afterDisconnect.lastConnectedAtMs
+        }
+        let afterSpeedOnly = try XCTUnwrap(
+            try database.listGarageVehicles().first { $0.platformIdentifier == platformID }
+        )
+        XCTAssertEqual(afterSpeedOnly.lastBatteryPercent, 82)
+        XCTAssertEqual(afterSpeedOnly.batteryObservedAtMs, initialObservedAtMs)
+    }
+
+    @MainActor
+    func testSetupDisplayPreferencesPersistUnderDefaultAndSurviveVehicleKindSettlement() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        defer {
+            _ = try? database.saveRideDisplayPreferences(
+                deviceIdentity: "default",
+                preferences: mobileDefaultRideDisplayPreferences(vehicleKind: .unknown)
+            )
+        }
+
+        let driver1 = SessionDriverSpy(rows: [], rideMapState: MobileRideMapState())
+        let model1 = CutoutAppModel(core: driver1, garageDatabase: database)
+        model1.start()
+
+        let customized = MobileRideDisplayPreferencesDto(
+            faceStyle: .roadSign,
+            palette: .trailPine,
+            tiles: [.power, .packVoltage, .batteryCurrent, .controllerTemperature],
+            showSessionStrip: false,
+            showEnvelopeRibbon: true,
+            alarmHeadroomPermille: 200
+        )
+        model1.saveRideDisplayPreferences(customized)
+        await model1.waitForRideDisplayPreferences()
+        XCTAssertEqual(model1.rideDisplayPreferences, customized)
+        let storedDefault = try database.rideDisplayPreferences(
+            deviceIdentity: "default",
+            vehicleKind: .unknown
+        )
+        XCTAssertEqual(storedDefault, customized)
+
+        // A newly created model (e.g. cold launch opening Setup) loads the saved "default" prefs.
+        let model2 = CutoutAppModel(core: driver1, garageDatabase: database)
+        await model2.waitForRideDisplayPreferences()
+        XCTAssertEqual(model2.rideDisplayPreferences, customized)
+        model2.loadRideDisplayPreferencesForSetup()
+        await model2.waitForRideDisplayPreferences()
+        XCTAssertEqual(model2.rideDisplayPreferences, customized)
+
+        // Connecting a brand-new unknown device inherits "default" and keeps in-flight edits when vehicleKind settles.
+        let platformID = "setup-vesc-\(UUID().uuidString)"
+        let row = DevicePickerRow(
+            id: platformID,
+            title: "VESC",
+            subtitle: "VESC Controller",
+            detail: "Discovered VESC",
+            state: DevicePickerRowState(action: .use),
+            symbolName: "circle.hexagongrid.circle",
+            connectionRoute: nil,
+            protocolFamily: .vesc
+        )
+        let driver3 = SessionDriverSpy(rows: [row], rideMapState: MobileRideMapState())
+        let model3 = CutoutAppModel(core: driver3, garageDatabase: database)
+        model3.start()
+        await model3.waitForRideDisplayPreferences()
+        XCTAssertEqual(model3.rideDisplayPreferences, customized)
+
+        XCTAssertTrue(model3.pair(platformIdentifier: platformID))
+        await model3.waitForRideDisplayPreferences()
+        XCTAssertEqual(model3.rideDisplayPreferences, customized)
+
+        let updatedForDevice = MobileRideDisplayPreferencesDto(
+            faceStyle: .fused,
+            palette: .graphiteSignal,
+            tiles: [.packVoltage, .batteryCurrent, .motorCurrent, .controllerTemperature],
+            showSessionStrip: true,
+            showEnvelopeRibbon: false,
+            alarmHeadroomPermille: 250
+        )
+        model3.saveRideDisplayPreferences(updatedForDevice)
+        // Simulate vehicleKind settling while the save is in-flight.
+        driver3.onDeviceSessionSnapshotChange?(
+            MobileDeviceSessionSnapshotDto(
+                connection: driver3.rideSessionStateHandle.connectionAttemptSnapshot(),
+                identity: MobileDeviceIdentityDto(
+                    protocol: .vesc,
+                    vehicleKind: .onewheel,
+                    classificationProvenance: .userProvided,
+                    classificationRequirement: .resolved,
+                    vescApplication: .absent,
+                    vescApplicationQuery: .resolved,
+                    model: nil
+                )
+            )
+        )
+        driver3.emitPhase(.subscribing)
+        driver3.emitPhase(.live)
+        await model3.waitForRideDisplayPreferences()
+        XCTAssertEqual(model3.rideDisplayPreferences, updatedForDevice)
     }
 }

@@ -310,6 +310,7 @@ struct RideMapRouteView: View {
             isRecording: liveRide.snapshot?.state == .active,
             isPaused: liveRide.snapshot?.state == .paused,
             rides: history.rides,
+            periodRollups: history.periodRollups,
             searchText: $history.searchText,
             canLoadMore: history.canLoadMore,
             displayPoints: history.displayPoints,

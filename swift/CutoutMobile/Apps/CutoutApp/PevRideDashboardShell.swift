@@ -14,6 +14,11 @@ struct PevRideDashboardShell<Content: View>: View {
     let speedCaption: String
     let content: Content
     var gpsSpeed: PevDashboardTile?
+    var palette: RideCockpitPaletteTokens?
+    var isStale: Bool
+    var clearsVisualValue: Bool
+    var warningTitle: String?
+    var onOpenDisplaySettings: (() -> Void)?
 
     init(
         heroStyle: PevRideHeroStyle,
@@ -24,6 +29,11 @@ struct PevRideDashboardShell<Content: View>: View {
         speedReadout: RideHeroReadout,
         speedCaption: String,
         gpsSpeed: PevDashboardTile? = nil,
+        palette: RideCockpitPaletteTokens? = nil,
+        isStale: Bool = false,
+        clearsVisualValue: Bool = false,
+        warningTitle: String? = nil,
+        onOpenDisplaySettings: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.heroStyle = heroStyle
@@ -35,6 +45,11 @@ struct PevRideDashboardShell<Content: View>: View {
         self.speedCaption = speedCaption
         self.content = content()
         self.gpsSpeed = gpsSpeed
+        self.palette = palette
+        self.isStale = isStale
+        self.clearsVisualValue = clearsVisualValue
+        self.warningTitle = warningTitle
+        self.onOpenDisplaySettings = onOpenDisplaySettings
     }
 
     var body: some View {
@@ -56,7 +71,12 @@ struct PevRideDashboardShell<Content: View>: View {
                     speedCaption: speedCaption,
                     speedPointSize: min(124, max(48, availableHeight * (landscape ? 0.35 : 0.20))),
                     gpsSpeed: gpsSpeed,
-                    compactLayout: landscape
+                    compactLayout: landscape,
+                    palette: palette,
+                    isStale: isStale,
+                    clearsVisualValue: clearsVisualValue,
+                    warningTitle: warningTitle,
+                    onOpenDisplaySettings: onOpenDisplaySettings
                 )
                 .frame(maxWidth: .infinity)
                 .frame(

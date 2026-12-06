@@ -29,7 +29,8 @@ public struct RideHistoryRollupMetrics: Equatable, Sendable {
     }
 }
 
-/// Period rollup summary card (`7D` / `30D` / `All`) backed by Rust's `mobileComputeRideHistoryRollup`.
+/// Period rollup summary card (`7D` / `30D` / `All`) backed by Rust's `rideHistoryRollup` or
+/// `mobileComputeRideHistoryRollup`.
 public struct RideHistoryPeriodRollupCard: View {
     @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
     @Environment(\.colorScheme) private var colorScheme
@@ -37,6 +38,7 @@ public struct RideHistoryPeriodRollupCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let items: [MobileRideHistoryRollupInputDto]
+    private let precomputedRollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto]?
     @Binding public var period: MobileRideHistoryPeriodDto
     public let nowWallClockMs: UInt64
     public let speedUnit: String
@@ -48,8 +50,21 @@ public struct RideHistoryPeriodRollupCard: View {
         speedUnit: String = RideUnits.speedUnit
     ) {
         self.items = items
+        self.precomputedRollups = nil
         self._period = period
         self.nowWallClockMs = nowWallClockMs
+        self.speedUnit = speedUnit
+    }
+
+    public init(
+        rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto],
+        period: Binding<MobileRideHistoryPeriodDto>,
+        speedUnit: String = RideUnits.speedUnit
+    ) {
+        self.items = []
+        self.precomputedRollups = rollups
+        self._period = period
+        self.nowWallClockMs = 0
         self.speedUnit = speedUnit
     }
 
@@ -108,11 +123,25 @@ public struct RideHistoryPeriodRollupCard: View {
     }
 
     private var metrics: RideHistoryRollupMetrics {
-        let rollup = Self.computeRollup(
-            period: period,
-            nowWallClockMs: nowWallClockMs,
-            items: items
-        )
+        let rollup: MobileRideHistoryRollupDto
+        if let precomputedRollups {
+            rollup =
+                precomputedRollups[period]
+                ?? MobileRideHistoryRollupDto(
+                    rideCount: 0,
+                    totalDistanceMm: 0,
+                    totalDurationMs: 0,
+                    longestRideMm: nil,
+                    peakSpeedMmPerS: nil,
+                    averageSpeedMmPerS: nil
+                )
+        } else {
+            rollup = Self.computeRollup(
+                period: period,
+                nowWallClockMs: nowWallClockMs,
+                items: items
+            )
+        }
         return Self.formattedMetrics(for: rollup, speedUnit: speedUnit)
     }
 

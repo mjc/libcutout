@@ -289,14 +289,8 @@ struct ContentView: View {
     }
 
     private func connectGarageVehicle(_ vehicle: MobileGarageVehicleDto) {
-        if let row = model.devicePickerScanState?.rows.first(where: { $0.id == vehicle.platformIdentifier }),
-            row.canConnect
-        {
-            pair(row)
-            return
-        }
         connectionAnnouncements.beginUserInitiatedAttempt()
-        _ = model.pair(platformIdentifier: vehicle.platformIdentifier)
+        _ = model.connectGarageVehicle(vehicle)
     }
 
     private func selectTarget(_ target: PevNavigationTarget) {

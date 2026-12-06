@@ -80,11 +80,13 @@ struct PevRidePrimaryInstruments<Accessory: View, Instrument: View>: View {
     let instrument: (CGSize) -> Instrument
     let speedFraction: CGFloat
     let muted: Color
+    let clearsVisualValue: Bool
 
     init(
         speed: RideHeroReadout, caption: String, landscape: Bool,
         speedFraction: CGFloat = 0.42,
         muted: Color = PevColors.muted,
+        clearsVisualValue: Bool = false,
         @ViewBuilder speedAccessory: () -> Accessory,
         @ViewBuilder instrument: @escaping (CGSize) -> Instrument
     ) {
@@ -95,6 +97,7 @@ struct PevRidePrimaryInstruments<Accessory: View, Instrument: View>: View {
         self.instrument = instrument
         self.speedFraction = speedFraction
         self.muted = muted
+        self.clearsVisualValue = clearsVisualValue
     }
 
     var body: some View {
@@ -110,7 +113,9 @@ struct PevRidePrimaryInstruments<Accessory: View, Instrument: View>: View {
                 VStack(spacing: 0) {
                     PevRideSpeedReading(
                         speed: speed, caption: caption,
-                        pointSize: min(170, speedWidth, speedHeight * 0.88), muted: muted
+                        pointSize: min(170, speedWidth, speedHeight * 0.88),
+                        muted: muted,
+                        clearsVisualValue: clearsVisualValue
                     )
                     speedAccessory
                 }
@@ -478,12 +483,20 @@ struct PevRideSpeedReading: View {
     var muted: Color = PevColors.muted
     var clearsVisualValue: Bool = false
 
-    var body: some View {
-        let displayText =
-            clearsVisualValue
-            ? localizedAppText("ride.hero.value.unavailable")
+    var resolvedDisplayText: String {
+        clearsVisualValue
+            ? RideCockpitTelemetryFormatter.unavailablePlaceholder
             : (speed.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
-        let value = Text(displayText)
+    }
+
+    var resolvedAccessibilityValue: String {
+        clearsVisualValue
+            ? RideHeroReadout.unavailable(freshness: .stale, severity: .caution).accessibilityValue
+            : speed.accessibilityValue
+    }
+
+    var body: some View {
+        let value = Text(resolvedDisplayText)
             .font(.system(size: pointSize, weight: .bold))
             .monospacedDigit()
             .tracking(-pointSize * 0.055)
@@ -494,7 +507,7 @@ struct PevRideSpeedReading: View {
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .accessibilityLabel(caption)
-            .accessibilityValue(speed.accessibilityValue)
+            .accessibilityValue(resolvedAccessibilityValue)
             .accessibilityIdentifier("ride.hero.speed")
     }
 }

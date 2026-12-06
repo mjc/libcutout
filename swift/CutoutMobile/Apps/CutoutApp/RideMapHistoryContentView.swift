@@ -11,6 +11,7 @@ struct RideMapHistoryContentView: View {
     let isRecording: Bool
     let isPaused: Bool
     let rides: [MobileRideMapHistorySummaryDto]
+    var periodRollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [:]
     @Binding var searchText: String
     let canLoadMore: Bool
     let displayPoints: [MobileRideMapRouteDisplayPoint]
@@ -130,6 +131,11 @@ struct RideMapHistoryContentView: View {
         isLoading && rideCount > 0
     }
 
+    @MainActor
+    static func shouldShowRollupCard(historyError: MobileRideMapError?, isLoading: Bool) -> Bool {
+        historyError == nil && !isLoading
+    }
+
     enum RetainedRefreshStatus: Equatable {
         case hidden
         case loading
@@ -183,6 +189,14 @@ struct RideMapHistoryContentView: View {
                             if dynamicTypeSize.isAccessibilitySize {
                                 filterControls
                             }
+                            if Self.shouldShowRollupCard(historyError: historyError, isLoading: isLoading) {
+                                RideHistoryPeriodRollupCard(
+                                    rollups: periodRollups,
+                                    period: $rollupPeriod
+                                )
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 10)
+                            }
                             if isLoading && rides.isEmpty {
                                 ProgressView(localizedAppText("ride_map.history_loading"))
                                     .tint(PevColors.yellow)
@@ -197,13 +211,6 @@ struct RideMapHistoryContentView: View {
                                     loadMore: loadMore
                                 )
                             } else {
-                                RideHistoryPeriodRollupCard(
-                                    items: rollupItems,
-                                    period: $rollupPeriod
-                                )
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 10)
-
                                 RideMapHistoryRouteSection(
                                     displayPoints: displayPoints,
                                     routeID: selectedRideID ?? "history",
@@ -268,18 +275,6 @@ struct RideMapHistoryContentView: View {
                     rollupPeriod = .allTime
                 }
             }
-        }
-    }
-
-    private var rollupItems: [MobileRideHistoryRollupInputDto] {
-        rides.map { ride in
-            let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
-            return MobileRideHistoryRollupInputDto(
-                startedAtMs: ride.createdAtMilliseconds,
-                distanceMm: distanceMm,
-                durationMs: ride.summary.durationMilliseconds,
-                maxSpeedMmPerS: nil
-            )
         }
     }
 
