@@ -891,7 +891,6 @@ public struct RideCockpitHeadroomInstrument: View {
                     )
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: activeHeadroomPermille)
         } else {
             let root = VStack(alignment: .leading, spacing: compact ? 6 : 8) {
                 if let heroSpeed {
@@ -909,6 +908,7 @@ public struct RideCockpitHeadroomInstrument: View {
                         .accessibilityIdentifier("ride.cockpit.warning")
                     }
                     faceContent
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: activeHeadroomPermille)
                 }
                 if showsFootpads {
                     RideCockpitFootpadBar(
@@ -934,7 +934,6 @@ public struct RideCockpitHeadroomInstrument: View {
                             )
                     )
             )
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: activeHeadroomPermille)
 
             if heroSpeed != nil {
                 root.accessibilityElement(children: .contain)
@@ -947,29 +946,35 @@ public struct RideCockpitHeadroomInstrument: View {
         }
     }
 
+    private func speedValueReadout(speed: RideCockpitHeroSpeed) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(speed.valueText)
+                .font(
+                    dynamicTypeSize.isAccessibilitySize
+                        ? .title2.weight(.black)
+                        : .system(size: compact ? 44 : 56, weight: .black)
+                )
+                .monospacedDigit()
+                .tracking(compact ? -1.8 : -2.6)
+                .foregroundStyle(speed.isUnavailableOrStale || effectivelyStale ? palette.mutedInk : palette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .contentTransition(.identity)
+            Text(speed.unitText)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(palette.mutedInk)
+                .lineLimit(1)
+        }
+        .transaction { $0.animation = nil }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(speed.captionText)
+        .accessibilityValue(speed.accessibilityValue)
+        .accessibilityIdentifier("ride.hero.speed")
+    }
+
     private func integratedSpeedRow(speed: RideCockpitHeroSpeed) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(speed.valueText)
-                    .font(
-                        dynamicTypeSize.isAccessibilitySize
-                            ? .title2.weight(.black)
-                            : .system(size: compact ? 44 : 56, weight: .black)
-                    )
-                    .monospacedDigit()
-                    .tracking(compact ? -1.8 : -2.6)
-                    .foregroundStyle(speed.isUnavailableOrStale || effectivelyStale ? palette.mutedInk : palette.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.45)
-                Text(speed.unitText)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(speed.captionText)
-            .accessibilityValue(speed.accessibilityValue)
-            .accessibilityIdentifier("ride.hero.speed")
+            speedValueReadout(speed: speed)
 
             Spacer(minLength: 4)
 
@@ -988,7 +993,9 @@ public struct RideCockpitHeadroomInstrument: View {
                         .monospacedDigit()
                         .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
                         .lineLimit(1)
+                        .contentTransition(.identity)
                 }
+                .transaction { $0.animation = nil }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabelText)
                 .accessibilityValue(computedAccessibilityValue)
@@ -998,27 +1005,7 @@ public struct RideCockpitHeadroomInstrument: View {
 
     private func mechanicalSpeedPlate(speed: RideCockpitHeroSpeed) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(speed.valueText)
-                    .font(
-                        dynamicTypeSize.isAccessibilitySize
-                            ? .title2.weight(.black)
-                            : .system(size: compact ? 44 : 56, weight: .black)
-                    )
-                    .monospacedDigit()
-                    .tracking(compact ? -1.8 : -2.6)
-                    .foregroundStyle(speed.isUnavailableOrStale || effectivelyStale ? palette.mutedInk : palette.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.45)
-                Text(speed.unitText)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(speed.captionText)
-            .accessibilityValue(speed.accessibilityValue)
-            .accessibilityIdentifier("ride.hero.speed")
+            speedValueReadout(speed: speed)
 
             Spacer(minLength: 4)
 
