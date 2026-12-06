@@ -344,8 +344,11 @@ struct RideMapHistoryDetailView: View {
                                             for: event,
                                             originWallClockMs: timelineOriginWallClockMs
                                         )
-                                        let maxMs = detailTimeline?.totalDurationMs ?? targetMs
-                                        cursorElapsedMs = min(targetMs, maxMs)
+                                        let maxMs = max(
+                                            detailTimeline?.totalDurationMs ?? 0,
+                                            timelineListeningEvents.map(\.elapsedMs).max() ?? 0
+                                        )
+                                        cursorElapsedMs = maxMs > 0 ? min(targetMs, maxMs) : targetMs
                                     }
                                 )
                             } else if !isWaitingForInitialProjection && activeHistoryID != nil && routeState != .loading

@@ -1266,7 +1266,7 @@ public struct RideHistoryWeeklyChartView: View {
                     .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Self.accessibilityLabel(for: bucket, speedUnit: speedUnit))
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                     .accessibilityIdentifier("ride-history.weekly-bar-\(bucket.weekIndex)")
                 }
             }
@@ -1446,6 +1446,7 @@ public struct RideHistoryPersonalRecordsBar: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(chip.title)
                         .accessibilityValue(chip.valueText)
+                        .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("ride-history.pr.\(chip.kind.rawValue)")
                     }
                 }

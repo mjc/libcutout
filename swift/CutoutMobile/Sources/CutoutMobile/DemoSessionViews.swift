@@ -316,6 +316,7 @@ public struct DevicePickerDemoSection: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(title)
                 .accessibilityValue(subtitle)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("demo.picker.profile.\(key)")
             }
         }

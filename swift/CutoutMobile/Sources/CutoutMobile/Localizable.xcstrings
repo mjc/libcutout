@@ -2128,8 +2128,8 @@
     },
     "demo.profile.vesc.title" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Demo VESC Board" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tabla VESC (demo)" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Demo Float Board" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Tabla float (demo)" } }
       }
     },
     "demo.profile.eskate.title" : {

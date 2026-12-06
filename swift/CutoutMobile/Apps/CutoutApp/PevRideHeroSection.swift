@@ -8,13 +8,14 @@ extension RideCockpitHeroSpeed {
         gpsText: String? = nil,
         clearsVisualValue: Bool = false
     ) -> RideCockpitHeroSpeed {
-        let isUnavailable = clearsVisualValue || readout.displayValue == nil
+        let clearsSpeed = clearsVisualValue || readout.isStale
+        let isUnavailable = clearsSpeed || readout.displayValue == nil
         let valueText =
-            clearsVisualValue
+            clearsSpeed
             ? RideCockpitTelemetryFormatter.unavailablePlaceholder
             : (readout.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
         let accessibilityValue =
-            clearsVisualValue
+            clearsSpeed
             ? RideHeroReadout.unavailable(freshness: .stale, severity: .caution).accessibilityValue
             : readout.accessibilityValue
         return RideCockpitHeroSpeed(

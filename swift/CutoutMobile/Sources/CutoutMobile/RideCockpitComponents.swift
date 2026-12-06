@@ -992,31 +992,33 @@ public struct RideCockpitHeadroomInstrument: View {
 
     private func trailMapHeroHeader(speed: RideCockpitHeroSpeed) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Headroom (last 10 s)")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.mutedInk)
+            if !effectivelyStale {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Headroom (last 10 s)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                    Text(
+                        activeHeadroomPermille == nil
+                            ? RideCockpitTelemetryFormatter.unavailablePlaceholder
+                            : "\(headroomPercentText) remaining"
+                    )
+                    .font(
+                        dynamicTypeSize.isAccessibilitySize
+                            ? .title3.weight(.black)
+                            : .system(size: compact ? 18 : 21, weight: .black)
+                    )
+                    .monospacedDigit()
+                    .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
                     .lineLimit(1)
-                Text(
-                    activeHeadroomPermille == nil
-                        ? RideCockpitTelemetryFormatter.unavailablePlaceholder
-                        : "\(headroomPercentText) remaining"
-                )
-                .font(
-                    dynamicTypeSize.isAccessibilitySize
-                        ? .title3.weight(.black)
-                        : .system(size: compact ? 18 : 21, weight: .black)
-                )
-                .monospacedDigit()
-                .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .contentTransition(.identity)
+                    .minimumScaleFactor(0.75)
+                    .contentTransition(.identity)
+                }
+                .transaction { $0.animation = nil }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabelText)
+                .accessibilityValue(computedAccessibilityValue)
             }
-            .transaction { $0.animation = nil }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityLabelText)
-            .accessibilityValue(computedAccessibilityValue)
 
             Spacer(minLength: 4)
 
@@ -1309,9 +1311,11 @@ public struct RideCockpitHeadroomInstrument: View {
             }
         let darkInk = Color(red: 0.067, green: 0.075, blue: 0.071)
         let lightInk = Color(red: 0.969, green: 0.961, blue: 0.933)
-        // Use light ink on deep alert red and daylight amber to preserve >= 4.5:1 contrast.
+        // Use light ink on deep daylight alert red / unavailable fill, and dark ink on brighter fills.
         let rightFieldInk: Color =
-            if activeHeadroomPermille == nil || isNearLimit || (isCaution && palette.colorScheme == .light) {
+            if activeHeadroomPermille == nil
+                || (isNearLimit && palette.colorScheme == .light && palette.palette != .systemAdaptive)
+            {
                 lightInk
             } else {
                 darkInk
@@ -1348,7 +1352,7 @@ public struct RideCockpitHeadroomInstrument: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("HEADROOM REMAINING")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(ink.opacity(0.82))
+                    .foregroundStyle(ink)
                 Text(headroomPercentText)
                     .font(.system(size: compact ? 28 : 34, weight: .black))
                     .monospacedDigit()
@@ -1360,10 +1364,10 @@ public struct RideCockpitHeadroomInstrument: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(activeHeadroomPermille == nil ? "NO SIGNAL" : "ROOM")
                     .font(.caption2.weight(.black))
-                    .foregroundStyle(ink.opacity(0.85))
+                    .foregroundStyle(ink)
                 Text("PWM")
                     .font(.caption2.weight(.black))
-                    .foregroundStyle(ink.opacity(0.85))
+                    .foregroundStyle(ink)
             }
         }
         .padding(.horizontal, 12)
@@ -1453,9 +1457,13 @@ public struct RideCockpitHeadroomInstrument: View {
     }
 
     private var mechanicalCounterFace: some View {
+        let alarmThreshold = Int(projection.alarmThresholdPermille)
         let isNearLimit =
-            activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) } ?? false
-        let isDipping = projection.trend == .dipping
+            activeHeadroomPermille.map { hasAlarmWarning || $0 <= alarmThreshold } ?? false
+        let isDipping =
+            !isNearLimit
+            && (projection.trend == .dipping
+                || (activeHeadroomPermille.map { $0 <= alarmThreshold + 120 } ?? false))
         let isDark = palette.colorScheme == .dark
         let plateBackground: Color =
             if activeHeadroomPermille == nil {

@@ -189,7 +189,7 @@
     <string name="demo_section_title">Try Demo Vehicle</string>
     <string name="demo_section_subtitle">Simulated live cockpit without hardware</string>
     <string name="demo_profile_euc">Demo EUC — Trail 134V</string>
-    <string name="demo_profile_vesc">Demo VESC Board</string>
+    <string name="demo_profile_vesc">Demo Float Board</string>
     <string name="demo_profile_eskate">Demo E-Skate</string>
     <string name="demo_banner_badge">DEMO</string>
     <string name="demo_banner_message">Simulated telemetry — not saved</string>

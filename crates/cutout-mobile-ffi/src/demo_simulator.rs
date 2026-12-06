@@ -208,7 +208,7 @@ mod tests {
 
         let vesc =
             mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::VescBalanceBoard, 24_000);
-        assert_eq!(vesc.display_name, "Demo VESC Board");
+        assert_eq!(vesc.display_name, "Demo Float Board");
         assert_eq!(vesc.vehicle_kind, MobileVehicleKindDto::Onewheel);
         assert!(vesc.pwm_permille.is_some());
 

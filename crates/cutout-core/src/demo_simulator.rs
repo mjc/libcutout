@@ -31,7 +31,7 @@ impl DemoVehicleProfile {
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::ElectricUnicycle => "Demo EUC — Trail 134V",
-            Self::VescBalanceBoard => "Demo VESC Board",
+            Self::VescBalanceBoard => "Demo Float Board",
             Self::ElectricSkateboard => "Demo E-Skate",
         }
     }
@@ -495,7 +495,7 @@ mod tests {
         assert!(euc_a.roll_millidegrees.is_some());
 
         let vesc = sample_demo_telemetry(DemoVehicleProfile::VescBalanceBoard, 24_000);
-        assert_eq!(vesc.display_name, "Demo VESC Board");
+        assert_eq!(vesc.display_name, "Demo Float Board");
         assert_eq!(vesc.vehicle_kind, VehicleKind::Onewheel);
         assert!(vesc.pwm_permille.is_some_and(|pwm| pwm >= 820));
         assert!(vesc.warning_active);
