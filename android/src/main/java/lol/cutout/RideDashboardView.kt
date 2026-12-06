@@ -6,6 +6,8 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
@@ -28,9 +30,53 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.BatteryLevelReading
+import uniffi.cutout_mobile_ffi.DistanceReading
+import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateDto
+import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateKindDto
+import uniffi.cutout_mobile_ffi.MobileChargeEstimateUnavailableReasonDto
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileDurationDto
+import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
+import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
+import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
+import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
+import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileRideCockpitTracker
+import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
+import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
+import uniffi.cutout_mobile_ffi.MobileRiderAccelerationGuidanceDto
+import uniffi.cutout_mobile_ffi.MobileRiderDashboardMetricDescriptorDto
+import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
+import uniffi.cutout_mobile_ffi.MobileRiderSafetyMetricDescriptorDto
+import uniffi.cutout_mobile_ffi.MobileRiderThermalReadbackDto
+import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
+import uniffi.cutout_mobile_ffi.MobileValueSourceDto
+import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
+import uniffi.cutout_mobile_ffi.MobileVescApplicationQueryStateDto
+import uniffi.cutout_mobile_ffi.MobileVescRideOperatingModeDto
+import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
+import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
+import uniffi.cutout_mobile_ffi.RideOperatingState
+import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
+import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
+import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
+import uniffi.cutout_mobile_ffi.rideSpeedDisplay
+import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import java.util.Locale
-import kotlin.math.roundToInt
+
+internal data class RideDetailReading(val label: String, val value: String)
 
 /** A fixed Ride instrument surface backed by Rust-selected dashboard, cockpit, and safety projections. */
 class RideDashboardView(
@@ -41,8 +87,25 @@ class RideDashboardView(
     private val onChooseVehicleKind: () -> Unit = {},
     private val onOpenDisplaySettings: (() -> Unit)? = null,
 ) : FrameLayout(context) {
+    private data class DisplayPreferenceTarget(
+        val deviceIdentity: String,
+        val vehicleKind: MobileVehicleKindDto,
+    )
+
+    private data class SurfaceKey(
+        val displayKind: DisplayKind,
+        val showInstruments: Boolean,
+        val landscape: Boolean,
+        val fontScaleClass: FontScaleClass,
+        val classificationRequirement: MobileVehicleClassificationRequirementDto?,
+        val applicationDiscoveryFailed: Boolean,
+        val boardDistances: Boolean,
+    )
+
+    private enum class FontScaleClass { STANDARD, SCALED, LARGE }
+
     private val ui = CutoutUi(context)
-    private val cockpitTracker = MobileRideCockpitTracker()
+    private var cockpitTracker: MobileRideCockpitTracker? = null
     private var trackedAttemptToken: MobileConnectionAttemptTokenDto? = null
     private var lastObservedSnapshot: MobileTelemetrySnapshotDto? = null
     private var lastObservedAtMs: ULong? = null
@@ -51,10 +114,10 @@ class RideDashboardView(
         mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE)
     private var customPreferencesLoaded = false
     private var lastDefaultVehicleKind: MobileVehicleKindDto? = null
-    private var loadingPreferencesKey: String? = null
+    private var loadingPreferencesTarget: DisplayPreferenceTarget? = null
     private var loadingPreferencesGeneration: Long = 0L
 
-    private var surfaceKey: String? = null
+    private var surfaceKey: SurfaceKey? = null
     private var latestPresentation: BlePresentation? = null
     private var latestChargeEstimate: MobileChargeEstimateStateDto? = null
     private var latestVehicleNickname: String? = null
@@ -72,7 +135,7 @@ class RideDashboardView(
     private var active = false
     private var warningStatus = false
     private var displayKind = DisplayKind.UNKNOWN
-    private var details: List<Pair<String, String>> = emptyList()
+    private var details: List<RideDetailReading> = emptyList()
     private var detailsDialog: AlertDialog? = null
 
     private var headingView: TextView? = null
@@ -110,6 +173,17 @@ class RideDashboardView(
         setBackgroundColor(activePalette().canvas)
     }
 
+    private fun requireTracker(): MobileRideCockpitTracker =
+        cockpitTracker ?: MobileRideCockpitTracker().also { cockpitTracker = it }
+
+    private fun closeTracker() {
+        cockpitTracker?.close()
+        cockpitTracker = null
+        trackedAttemptToken = null
+        lastObservedSnapshot = null
+        lastObservedAtMs = null
+    }
+
     private fun activePalette(): RideCockpitPalette =
         RideCockpitPalette.resolve(displayPreferences.palette, ui)
 
@@ -131,7 +205,7 @@ class RideDashboardView(
         expectedDeviceIdentity: String,
         expectedVehicleKind: MobileVehicleKindDto,
     ): Boolean {
-        val loadingIdentity = loadingPreferencesKey?.substringBeforeLast(':')
+        val loadingIdentity = loadingPreferencesTarget?.deviceIdentity
         if (loadingIdentity != null && loadingIdentity != expectedDeviceIdentity) return false
         val activeIdentity = latestPresentation?.let { current ->
             current.session?.connection?.token?.platformIdentifier
@@ -139,7 +213,7 @@ class RideDashboardView(
                 ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
         }
         if (activeIdentity != null && activeIdentity != expectedDeviceIdentity) return false
-        loadingPreferencesKey = "$expectedDeviceIdentity:${expectedVehicleKind.name}"
+        loadingPreferencesTarget = DisplayPreferenceTarget(expectedDeviceIdentity, expectedVehicleKind)
         applyDisplayPreferences(preferences)
         return true
     }
@@ -148,7 +222,7 @@ class RideDashboardView(
 
     /** Resets dashboard display preferences to defaults for [vehicleKind] without clearing saved DB state. */
     fun resetDisplayPreferences(vehicleKind: MobileVehicleKindDto = MobileVehicleKindDto.ELECTRIC_UNICYCLE) {
-        loadingPreferencesKey = null
+        loadingPreferencesTarget = null
         loadingPreferencesGeneration += 1
         displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
         customPreferencesLoaded = false
@@ -164,12 +238,12 @@ class RideDashboardView(
         vehicleKind: MobileVehicleKindDto,
         onLoadFailed: (() -> Unit)? = null,
     ) {
-        val key = "$deviceIdentity:${vehicleKind.name}"
-        val keyChanged = loadingPreferencesKey != key
-        loadingPreferencesKey = key
+        val target = DisplayPreferenceTarget(deviceIdentity, vehicleKind)
+        val targetChanged = loadingPreferencesTarget != target
+        loadingPreferencesTarget = target
         loadingPreferencesGeneration += 1
         val generation = loadingPreferencesGeneration
-        if (keyChanged) {
+        if (targetChanged) {
             displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
             customPreferencesLoaded = false
             lastDefaultVehicleKind = vehicleKind
@@ -177,11 +251,11 @@ class RideDashboardView(
             latestPresentation?.let { render(it, latestChargeEstimate) }
         }
         app.rides.withDatabase({ it.rideDisplayPreferences(deviceIdentity, vehicleKind) }) { result ->
-            if (loadingPreferencesKey != key || loadingPreferencesGeneration != generation) return@withDatabase
+            if (loadingPreferencesTarget != target || loadingPreferencesGeneration != generation) return@withDatabase
             result.onSuccess { loaded ->
                 applyDisplayPreferences(loaded)
             }.onFailure {
-                loadingPreferencesKey = null
+                loadingPreferencesTarget = null
                 onLoadFailed?.invoke()
             }
         }
@@ -200,10 +274,11 @@ class RideDashboardView(
         val token = connection?.token
         active = connection?.transport?.let { it != MobileConnectionTransportStateDto.DISCONNECTED } == true
 
+        val tracker = requireTracker()
         if (!active || token == null) {
             cancelStalenessRefresh()
             if (trackedAttemptToken != null) {
-                cockpitTracker.reset()
+                tracker.reset()
                 trackedAttemptToken = null
                 lastObservedSnapshot = null
                 lastObservedAtMs = null
@@ -211,7 +286,7 @@ class RideDashboardView(
         } else if (trackedAttemptToken != token) {
             val previousPlatform = trackedAttemptToken?.platformIdentifier
             cancelStalenessRefresh()
-            cockpitTracker.reset()
+            tracker.reset()
             trackedAttemptToken = token
             lastObservedSnapshot = null
             lastObservedAtMs = null
@@ -241,8 +316,15 @@ class RideDashboardView(
             ?.classificationRequirement
         applicationDiscoveryFailed = when (identity?.vescApplicationQuery) {
             is MobileVescApplicationQueryStateDto.KnownUnsent,
-            is MobileVescApplicationQueryStateDto.PartialUncertain -> true
-            else -> false
+            is MobileVescApplicationQueryStateDto.PartialUncertain,
+            -> true
+            is MobileVescApplicationQueryStateDto.AwaitingResponse,
+            MobileVescApplicationQueryStateDto.NotRequested,
+            is MobileVescApplicationQueryStateDto.Queued,
+            MobileVescApplicationQueryStateDto.Resolved,
+            is MobileVescApplicationQueryStateDto.ResponseExpired,
+            null,
+            -> false
         }
         displayKind = when (identity?.protocol) {
             MobileProtocolFamilyDto.VETERAN_LEAPERKIM_NOSFET,
@@ -255,7 +337,7 @@ class RideDashboardView(
             MobileProtocolFamilyDto.BACKFIRE, null -> DisplayKind.UNKNOWN
         }
 
-        val nowMs = SystemClock.elapsedRealtime().toULong()
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val telemetryFresh = telemetrySampleIsFresh(
             snapshot?.atMs?.milliseconds,
             nowMs,
@@ -263,17 +345,17 @@ class RideDashboardView(
         if (readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null && telemetryFresh) {
             val observedAt = snapshot.atMs?.milliseconds ?: nowMs
             if (snapshot != lastObservedSnapshot || observedAt != lastObservedAtMs) {
-                cockpitTracker.observeSnapshot(snapshot, observedAt)
+                tracker.observeSnapshot(snapshot, observedAt)
                 lastObservedSnapshot = snapshot
                 lastObservedAtMs = observedAt
             }
         }
-        val traceProjection = cockpitTracker.projectHeadroomTrace(
+        val traceProjection = tracker.projectHeadroomTrace(
             nowMs,
             TELEMETRY_STALE_AFTER_MS,
             displayPreferences.alarmHeadroomPermille,
         )
-        val sessionPeaks = cockpitTracker.sessionPeaks()
+        val sessionPeaks = tracker.sessionPeaks()
         val isStaleTelemetry = snapshot != null && !telemetryFresh
         val headroomStale = snapshot != null && (!telemetryFresh || traceProjection.isStale)
         val liveTelemetryFresh = !isStaleTelemetry && telemetryFresh
@@ -335,7 +417,13 @@ class RideDashboardView(
             when (chargeEstimate?.kind) {
                 MobileChargeEstimateStateKindDto.FULL -> statusText = ui.label("charge.estimate.value.full")
                 MobileChargeEstimateStateKindDto.BALANCING -> statusText = ui.label("charge.estimate.value.balancing")
-                else -> Unit
+                MobileChargeEstimateStateKindDto.AVAILABLE,
+                MobileChargeEstimateStateKindDto.COLLECTING_SAMPLES,
+                MobileChargeEstimateStateKindDto.STALE,
+                MobileChargeEstimateStateKindDto.UNAVAILABLE,
+                MobileChargeEstimateStateKindDto.FAILED,
+                null,
+                -> Unit
             }
         }
 
@@ -389,36 +477,44 @@ class RideDashboardView(
         val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning
 
         details = buildList {
-            add(context.getString(R.string.speed) to "$speed ${RideMetricFormatting.speedUnit(context)}")
+            add(RideDetailReading(context.getString(R.string.speed), "$speed ${RideMetricFormatting.speedUnit(context)}"))
             if (liveTelemetryFresh && (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC)) {
-                add(context.getString(R.string.pwm_headroom) to headroomText)
+                add(RideDetailReading(context.getString(R.string.pwm_headroom), headroomText))
             }
             if (displayKind == DisplayKind.VESC) {
-                add(ui.label("vesc.metric.battery_voltage") to vescVoltageText)
-                add(ui.label("vesc.metric.motor_current") to motorCurrentText)
-                add(ui.label("vesc.metric.board_angle") to boardAngleText)
-                add(ui.label("vesc.metric.controller") to vescTemperatureText)
-                if (footpadText.isNotEmpty()) add(ui.label("footpad.title") to footpadText)
+                add(RideDetailReading(ui.label("vesc.metric.battery_voltage"), vescVoltageText))
+                add(RideDetailReading(ui.label("vesc.metric.motor_current"), motorCurrentText))
+                add(RideDetailReading(ui.label("vesc.metric.board_angle"), boardAngleText))
+                add(RideDetailReading(ui.label("vesc.metric.controller"), vescTemperatureText))
+                if (footpadText.isNotEmpty()) add(RideDetailReading(ui.label("footpad.title"), footpadText))
             }
             if (displayKind == DisplayKind.STANDARD_VESC) {
-                add(ui.label("vesc.metric.pack_voltage") to vescVoltageText)
-                add(ui.label("vesc.metric.battery_current") to (liveSnapshot?.batteryCurrent?.value
-                    ?.let { TelemetryValueFormatting.current(context, it) } ?: unavailable))
-                add(ui.label("vesc.metric.motor_current") to motorCurrentText)
-                add(ui.label("vesc.metric.controller_temperature") to vescTemperatureText)
-                add(ui.label("vesc.metric.motor_temperature") to (liveSnapshot?.motorTemperature?.value?.value
-                    ?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable))
-                add(ui.label("vesc.metric.trip") to recordingTripText())
-                add(ui.label("vesc.metric.ride_time") to recordingDurationText())
+                add(RideDetailReading(ui.label("vesc.metric.pack_voltage"), vescVoltageText))
+                add(
+                    RideDetailReading(
+                        ui.label("vesc.metric.battery_current"),
+                        liveSnapshot?.batteryCurrent?.value?.let { TelemetryValueFormatting.current(context, it) } ?: unavailable,
+                    ),
+                )
+                add(RideDetailReading(ui.label("vesc.metric.motor_current"), motorCurrentText))
+                add(RideDetailReading(ui.label("vesc.metric.controller_temperature"), vescTemperatureText))
+                add(
+                    RideDetailReading(
+                        ui.label("vesc.metric.motor_temperature"),
+                        liveSnapshot?.motorTemperature?.value?.value?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable,
+                    ),
+                )
+                add(RideDetailReading(ui.label("vesc.metric.trip"), recordingTripText()))
+                add(RideDetailReading(ui.label("vesc.metric.ride_time"), recordingDurationText()))
             }
             if (identity?.protocol == MobileProtocolFamilyDto.BACKFIRE) {
-                add(ui.label("vesc.metric.trip") to boardDistanceText(liveSnapshot?.tripDistance))
-                add(ui.label("ride.metric.odometer") to boardDistanceText(liveSnapshot?.distance))
+                add(RideDetailReading(ui.label("vesc.metric.trip"), boardDistanceText(liveSnapshot?.tripDistance)))
+                add(RideDetailReading(ui.label("ride.metric.odometer"), boardDistanceText(liveSnapshot?.distance)))
             }
             metrics.forEach { metric ->
                 when (metric) {
                     is MobileRiderDashboardMetricDescriptorDto.BatteryLevel ->
-                        add(context.getString(R.string.battery) to if (battery != null) "$batteryText%" else unavailable)
+                        add(RideDetailReading(context.getString(R.string.battery), if (battery != null) "$batteryText%" else unavailable))
                     is MobileRiderDashboardMetricDescriptorDto.ChargeEstimate -> {
                         val estimate = chargeEstimate.takeIf { liveTelemetryFresh }
                         val hasDuration = estimate?.kind == MobileChargeEstimateStateKindDto.AVAILABLE ||
@@ -430,14 +526,14 @@ class RideDashboardView(
                             estimate?.let(::chargeEstimateDisplayValue) ?: ui.label("euc.status.charging")
                         }
                         val detail = if (!liveTelemetryFresh) "" else estimate?.let(::chargeEstimateDisplayDetail).orEmpty()
-                        add(label to if (detail.isEmpty()) estimateVal else "$estimateVal · $detail")
+                        add(RideDetailReading(label, if (detail.isEmpty()) estimateVal else "$estimateVal · $detail"))
                     }
                     is MobileRiderDashboardMetricDescriptorDto.PackVoltage ->
-                        if (displayKind != DisplayKind.STANDARD_VESC) add(context.getString(R.string.voltage) to voltageText)
+                        if (displayKind != DisplayKind.STANDARD_VESC) add(RideDetailReading(context.getString(R.string.voltage), voltageText))
                     is MobileRiderDashboardMetricDescriptorDto.Power ->
-                        if (displayKind != DisplayKind.STANDARD_VESC) add(context.getString(R.string.power) to powerText)
+                        if (displayKind != DisplayKind.STANDARD_VESC) add(RideDetailReading(context.getString(R.string.power), powerText))
                     is MobileRiderDashboardMetricDescriptorDto.Thermal ->
-                        if (displayKind != DisplayKind.STANDARD_VESC) add(context.getString(R.string.temperature) to thermalText)
+                        if (displayKind != DisplayKind.STANDARD_VESC) add(RideDetailReading(context.getString(R.string.temperature), thermalText))
                     is MobileRiderDashboardMetricDescriptorDto.LimpHomeRange -> Unit
                 }
             }
@@ -498,10 +594,10 @@ class RideDashboardView(
         recordingSnapshot = value
         updateRecordingReadings()
         if (displayKind == DisplayKind.STANDARD_VESC) {
-            details = details.map { (label, reading) ->
-                label to when (label) {
-                    ui.label("vesc.metric.trip") -> recordingTripText()
-                    ui.label("vesc.metric.ride_time") -> recordingDurationText()
+            details = details.map { reading ->
+                when (reading.label) {
+                    ui.label("vesc.metric.trip") -> reading.copy(value = recordingTripText())
+                    ui.label("vesc.metric.ride_time") -> reading.copy(value = recordingDurationText())
                     else -> reading
                 }
             }
@@ -509,7 +605,7 @@ class RideDashboardView(
         }
         sessionStripView?.let { strip ->
             if (strip.visibility == VISIBLE) {
-                val peaks = cockpitTracker.sessionPeaks()
+                val peaks = requireTracker().sessionPeaks()
                 strip.update(activePalette(), recordingTripText(), peaks, RideMetricFormatting.speedUnit(context))
             }
         }
@@ -546,7 +642,7 @@ class RideDashboardView(
         val current = latestPresentation ?: return
         val readiness = current.session?.connection?.readiness
         val rawSnapshot = current.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
-        val nowMs = SystemClock.elapsedRealtime().toULong()
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val telemetryFresh = telemetrySampleIsFresh(rawSnapshot?.atMs?.milliseconds, nowMs)
         val liveFresh = rawSnapshot != null && telemetryFresh
         if (rawSnapshot != null && !liveFresh) {
@@ -568,8 +664,12 @@ class RideDashboardView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         val current = latestPresentation ?: return
+        if (cockpitTracker == null) {
+            render(current, latestChargeEstimate)
+            return
+        }
         if (active && lastObservedAtMs != null) {
-            val nowMs = SystemClock.elapsedRealtime().toULong()
+            val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
             val snapshot = current.telemetry.takeIf {
                 current.session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED
             }
@@ -596,6 +696,7 @@ class RideDashboardView(
         cancelStalenessRefresh()
         detailsDialog?.dismiss()
         detailsDialog = null
+        closeTracker()
         super.onDetachedFromWindow()
     }
 
@@ -610,16 +711,26 @@ class RideDashboardView(
         stalenessHandler.postDelayed(stalenessRefreshRunnable, delayMs)
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        geometryWidth = MeasureSpec.getSize(widthMeasureSpec)
-        geometryHeight = MeasureSpec.getSize(heightMeasureSpec)
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        geometryWidth = w
+        geometryHeight = h
+        if (w <= 0 || h <= 0) return
         val currentKey = surfaceKey
-        val showInstruments = currentKey?.split(':')?.getOrNull(1) == "true"
-        val landscape = geometryWidth > geometryHeight && geometryWidth > 0
-        if (latestPresentation != null && surfaceKey(showInstruments, landscape) != currentKey) {
-            render(checkNotNull(latestPresentation), latestChargeEstimate)
+        val presentation = latestPresentation ?: return
+        val showInstruments = currentKey?.showInstruments ?: false
+        val landscape = w > h
+        if (surfaceKey(showInstruments, landscape) == currentKey) return
+        render(presentation, latestChargeEstimate)
+        val childWidth = (w - paddingLeft - paddingRight).coerceAtLeast(0)
+        val childHeight = (h - paddingTop - paddingBottom).coerceAtLeast(0)
+        val widthSpec = MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY)
+        val heightSpec = MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY)
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            child.measure(widthSpec, heightSpec)
+            child.layout(paddingLeft, paddingTop, paddingLeft + childWidth, paddingTop + childHeight)
         }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -627,21 +738,26 @@ class RideDashboardView(
         latestPresentation?.let { render(it, latestChargeEstimate) }
     }
 
-    private fun surfaceKey(showInstruments: Boolean, landscape: Boolean): String {
-        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        val widthDp = geometryWidth / density
-        val heightDp = geometryHeight / density
-        val sizeClass = when {
-            widthDp < 320f || heightDp < 440f -> "compact"
-            widthDp >= 600f -> "wide"
-            else -> "regular"
-        }
+    private fun surfaceKey(showInstruments: Boolean, landscape: Boolean): SurfaceKey {
         val fontScaleClass = when {
-            resources.configuration.fontScale >= 1.5f -> "large-text"
-            resources.configuration.fontScale >= 1.2f -> "scaled-text"
-            else -> "standard-text"
+            resources.configuration.fontScale >= 1.5f -> FontScaleClass.LARGE
+            resources.configuration.fontScale >= 1.2f -> FontScaleClass.SCALED
+            else -> FontScaleClass.STANDARD
         }
-        return "${displayKind.name}:$showInstruments:$landscape:$sizeClass:$fontScaleClass:$geometryWidth:$geometryHeight:$classificationRequirement:$applicationDiscoveryFailed:${showsBoardDistances()}"
+        return SurfaceKey(
+            displayKind = displayKind,
+            showInstruments = showInstruments,
+            landscape = landscape,
+            fontScaleClass = fontScaleClass,
+            classificationRequirement = classificationRequirement,
+            applicationDiscoveryFailed = applicationDiscoveryFailed,
+            boardDistances = showsBoardDistances(),
+        )
+    }
+
+    private fun resolvedContentWidthPx(): Int {
+        val effectiveWidth = if (geometryWidth > 0) geometryWidth else resources.displayMetrics.widthPixels
+        return (effectiveWidth - ui.dp(36)).coerceAtLeast(ui.dp(160))
     }
 
     private fun eucStatus(state: RideOperatingState): String = when (state) {
@@ -658,7 +774,10 @@ class RideDashboardView(
             MobileVescRideOperatingModeDto.DARKRIDE -> return ui.label("vesc.mode.darkride")
             MobileVescRideOperatingModeDto.HANDTEST -> return ui.label("vesc.mode.handtest")
             MobileVescRideOperatingModeDto.FLYWHEEL -> return ui.label("vesc.mode.flywheel")
-            else -> Unit
+            MobileVescRideOperatingModeDto.NORMAL,
+            MobileVescRideOperatingModeDto.UNKNOWN,
+            null,
+            -> Unit
         }
         return when (snapshot.operatingState) {
             RideOperatingState.PARKED -> ui.label("vesc.debug.state.parked")
@@ -689,9 +808,13 @@ class RideDashboardView(
             MobileVescRideStopReasonDto.SWITCH_FULL -> ui.label("vesc.stop.switch_full")
             MobileVescRideStopReasonDto.REVERSE -> ui.label("vesc.stop.reverse")
             MobileVescRideStopReasonDto.QUICK_STOP -> ui.label("vesc.stop.quick_stop")
-            else -> null
+            MobileVescRideStopReasonDto.NONE,
+            null,
+            -> null
         }
-        else -> null
+        MobileVescRideWarningDto.UNKNOWN,
+        null,
+        -> null
     }
 
     private fun footpadText(footpad: MobileFootpadTelemetryDto): String = TelemetryValueFormatting.footpad(ui, footpad)
@@ -935,7 +1058,7 @@ class RideDashboardView(
     }
 
     private fun createEuc(root: LinearLayout, landscape: Boolean) {
-        val contentWidth = (geometryWidth - ui.dp(36)).coerceAtLeast(ui.dp(160))
+        val contentWidth = resolvedContentWidthPx()
         val cockpit = HeadroomCockpitView(context).apply {
             tag = "euc.ride.headroom"
             contentDescription = context.getString(R.string.pwm_headroom)
@@ -987,7 +1110,7 @@ class RideDashboardView(
     }
 
     private fun createVesc(root: LinearLayout, landscape: Boolean) {
-        val contentWidth = (geometryWidth - ui.dp(36)).coerceAtLeast(ui.dp(160))
+        val contentWidth = resolvedContentWidthPx()
         val cockpit = HeadroomCockpitView(context).apply {
             tag = "euc.ride.headroom"
             contentDescription = ui.label("vesc.duty_headroom.label")
@@ -1035,7 +1158,7 @@ class RideDashboardView(
 
     /** Preserves the standard-VESC speed/energy/trip/time structure with cockpit palettes and tile deck. */
     private fun createStandardVesc(root: LinearLayout, landscape: Boolean) {
-        val contentWidth = (geometryWidth - ui.dp(36)).coerceAtLeast(ui.dp(160))
+        val contentWidth = resolvedContentWidthPx()
         val primary = if (landscape) ui.row() else ui.column()
         primary.gravity = Gravity.CENTER
         val speed = ui.column().apply { gravity = Gravity.CENTER }
@@ -1066,7 +1189,7 @@ class RideDashboardView(
     }
 
     private fun createUnknown(root: LinearLayout, landscape: Boolean) {
-        val contentWidth = (geometryWidth - ui.dp(36)).coerceAtLeast(ui.dp(160))
+        val contentWidth = resolvedContentWidthPx()
         val batteryBar = CockpitBatteryBarView(context, ::showDetails).also { batteryBarView = it }
         val sessionStrip = CockpitSessionStripView(context).also { sessionStripView = it }
         val tileDeck = CockpitTileDeckView(context).also { tileDeckView = it }
@@ -1411,7 +1534,7 @@ class RideDashboardView(
         val detailKey = when (readback?.freshness) {
             MobilePhoneLocationFreshnessDto.FRESH -> "gps.detail.fresh"
             MobilePhoneLocationFreshnessDto.STALE -> "gps.detail.stale"
-            else -> "gps.detail.unavailable"
+            MobilePhoneLocationFreshnessDto.UNAVAILABLE, null -> "gps.detail.unavailable"
         }
         val label = ui.label("euc.metric.gps_speed")
         val unit = if (reading == null) "" else RideMetricFormatting.speedUnit(context)
@@ -1430,10 +1553,10 @@ class RideDashboardView(
         }
     }
 
-    internal fun currentDetailsSnapshot(): List<Pair<String, String>> = details
+    internal fun currentDetailsSnapshot(): List<RideDetailReading> = details
 
     private fun formattedDetailsMessage(): String =
-        details.joinToString("\n") { "${it.first}    ${it.second}" }
+        details.joinToString("\n") { "${it.label}    ${it.value}" }
 
     private fun refreshOpenDetailsDialog() {
         val openDialog = detailsDialog ?: return
@@ -1542,15 +1665,17 @@ class RideDashboardView(
 
 private class AccessibleHeadroomBar(private val ui: CutoutUi) : View(ui.context) {
     private var percentage: Int? = null
-    private val track = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeCap = android.graphics.Paint.Cap.ROUND
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
         color = ui.stroke
+        strokeWidth = ui.dp(8).toFloat()
     }
-    private val accent = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeCap = android.graphics.Paint.Cap.ROUND
+    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
         color = if (ui.dark) ui.yellow else ui.foreground
+        strokeWidth = ui.dp(8).toFloat()
     }
 
     fun update(palette: RideCockpitPalette, percentage: Int?) {
@@ -1560,11 +1685,9 @@ private class AccessibleHeadroomBar(private val ui: CutoutUi) : View(ui.context)
         invalidate()
     }
 
-    override fun onDraw(canvas: android.graphics.Canvas) {
+    override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val y = height / 2f
-        track.strokeWidth = ui.dp(8).toFloat()
-        accent.strokeWidth = track.strokeWidth
         canvas.drawLine(0f, y, width.toFloat(), y, track)
         percentage?.let { canvas.drawLine(0f, y, width * (it / 1000f).coerceIn(0f, 1f), y, accent) }
     }

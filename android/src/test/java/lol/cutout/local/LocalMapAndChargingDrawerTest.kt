@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.SystemClock
@@ -14,8 +15,18 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
-import lol.cutout.*
-import org.junit.Assert.*
+import lol.cutout.AndroidChargingClient
+import lol.cutout.ChargingMapPanel
+import lol.cutout.CutoutUi
+import lol.cutout.R
+import lol.cutout.RideMapPanel
+import lol.cutout.RideMapRuntime
+import lol.cutout.RideMapSurface
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.maplibre.android.camera.CameraPosition
@@ -27,7 +38,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowSystemClock
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
+import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
+import uniffi.cutout_mobile_ffi.MobileRideEventDto
+import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -330,17 +348,29 @@ class LocalMapAndChargingDrawerTest {
     }
 
     private fun cleanupRide(runtime: RideMapRuntime) {
-        val current = runCatching {
+        val current = try {
             await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
-        }.getOrNull() ?: return
+        } catch (_: Exception) {
+            null
+        } ?: return
         if (current.state == MobileRideLifecycleStateDto.ACTIVE || current.state == MobileRideLifecycleStateDto.PAUSED) {
-            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) } }
+            try {
+                await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
+            } catch (_: Exception) {
+                // Best-effort cleanup.
+            }
         }
-        val afterStop = runCatching {
+        val afterStop = try {
             await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) }
-        }.getOrNull()
+        } catch (_: Exception) {
+            null
+        }
         if (afterStop != null && MobileRideEventDto.DISCARD in afterStop.allowedActions) {
-            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) } }
+            try {
+                await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) }
+            } catch (_: Exception) {
+                // Best-effort cleanup.
+            }
         }
     }
 
@@ -349,14 +379,13 @@ class LocalMapAndChargingDrawerTest {
             ?: error("Drawer background must be an opaque GradientDrawable, got ${drawer.background}")
         val fillColor = drawable.color?.defaultColor ?: error("Drawer background must have an explicit solid color")
         assertEquals("Drawer fill must be fully opaque (alpha 255)", 255, Color.alpha(fillColor))
-        val radii = drawable.cornerRadii
-        assertNotNull("Drawer must specify top corner radii", radii)
-        assertTrue("Top corners must be rounded", radii!![0] > 0f && radii[2] > 0f)
+        val radii = requireNotNull(drawable.cornerRadii) { "Drawer must specify top corner radii" }
+        assertTrue("Top corners must be rounded", radii[0] > 0f && radii[2] > 0f)
         assertEquals("Bottom corners must sit flush at 0", 0f, radii[4], 0.01f)
         assertEquals("Bottom corners must sit flush at 0", 0f, radii[6], 0.01f)
     }
 
-    private fun assertOpaqueSurface(drawable: android.graphics.drawable.Drawable?) {
+    private fun assertOpaqueSurface(drawable: Drawable?) {
         val base = when (drawable) {
             is LayerDrawable -> drawable.getDrawable(0)
             else -> drawable
@@ -409,13 +438,13 @@ class LocalMapAndChargingDrawerTest {
         courseAccuracyDegrees = 2.0,
     )
 
-    private fun now(): ULong = SystemClock.elapsedRealtime().toULong()
+    private fun now(): ULong = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
 
     private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): T {
         val latch = CountDownLatch(1)
         val result = AtomicReference<Result<T>?>()
         start { result.set(it); latch.countDown() }
-        check(awaitWithMainLooper(latch, 15, TimeUnit.SECONDS)) { "Live map callback did not settle" }
+        assertTrue("Live map callback did not settle", awaitWithMainLooper(latch, 15, TimeUnit.SECONDS))
         return checkNotNull(result.get()).getOrThrow()
     }
 

@@ -13,6 +13,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.Space
@@ -25,9 +26,9 @@ import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
-import uniffi.cutout_mobile_ffi.MobileRiderAccelerationGuidanceDto
 import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
-import kotlin.math.abs
+import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Sculpted card background shared across Ride cockpit panels. */
@@ -51,10 +52,12 @@ internal fun cockpitColorWithAlpha(color: Int, alphaFraction: Float): Int {
     return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 }
 
-internal fun cockpitContrastInk(background: Int, lightInk: Int = Color.WHITE, darkInk: Int = Color.parseColor("#0F1F17")): Int {
+private const val COCKPIT_DARK_INK = 0xFF0F1F17.toInt()
+
+internal fun cockpitContrastInk(background: Int, lightInk: Int = Color.WHITE, darkInk: Int = COCKPIT_DARK_INK): Int {
     fun channel(c: Int): Double {
         val s = c / 255.0
-        return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
     }
     val luminance = 0.2126 * channel(Color.red(background)) +
         0.7152 * channel(Color.green(background)) +
@@ -100,7 +103,7 @@ internal fun cockpitTileLabel(
  */
 class HeadroomCockpitView(context: Context) : View(context) {
     private var faceStyle: MobileRideFaceStyleDto = MobileRideFaceStyleDto.FUSED
-    private var palette: RideCockpitPalette = RideCockpitPalette.resolve(MobileRidePaletteDto.TRAIL_PINE, CutoutUi(context))
+    private var palette: RideCockpitPalette = RideCockpitPalette.resolve(MobileRidePaletteDto.TRAIL_PINE, context)
     private var traceProjection: MobileHeadroomTraceProjectionDto? = null
     private var headroomValue: MobileRiderHeadroomValueDto? = null
     private var telemetryFresh: Boolean = false
@@ -108,18 +111,26 @@ class HeadroomCockpitView(context: Context) : View(context) {
     private var alarmHeadroomPermille: UShort = 200u
     private var warningActive: Boolean = false
 
+    private val mediumBoldTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    private val sansBoldTypeface: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    private val mediumNormalTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val alarmDashEffect: DashPathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(4f)), 0f)
+
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        pathEffect = alarmDashEffect
+    }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = mediumBoldTypeface
     }
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = sansBoldTypeface
         fontFeatureSettings = "tnum"
     }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = mediumNormalTypeface
     }
     private val tracePath = Path()
     private val areaPath = Path()
@@ -338,7 +349,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
         }
         val pillColor = if (stale) palette.caution else activeColor
         bodyPaint.textSize = sp(11f)
-        bodyPaint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        bodyPaint.typeface = mediumBoldTypeface
         val textWidth = bodyPaint.measureText(pillText)
         val glyphSpace = dp(13f)
         val padH = dp(8f)
@@ -396,9 +407,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
         // Dashed alarm threshold line
         dashPaint.color = cockpitColorWithAlpha(palette.alert, 0.72f)
         dashPaint.strokeWidth = dp(1.2f)
-        dashPaint.pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(4f)), 0f)
         canvas.drawLine(left, alarmY, right, alarmY, dashPaint)
-        dashPaint.pathEffect = null
 
         bodyPaint.color = cockpitColorWithAlpha(palette.alert, 0.85f)
         bodyPaint.textSize = sp(9.5f)
@@ -495,7 +504,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
         val cx = (left + right) / 2f
         val cy = (top + bottom) / 2f
         bodyPaint.textSize = sp(14f)
-        bodyPaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        bodyPaint.typeface = sansBoldTypeface
         val message = context.getString(R.string.ride_cockpit_telemetry_lost)
         val tw = bodyPaint.measureText(message)
         val boxW = tw + dp(34f)
@@ -575,7 +584,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
 
         val footerY = bounds.bottom - dp(12f)
         bodyPaint.textSize = sp(11f)
-        bodyPaint.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        bodyPaint.typeface = mediumBoldTypeface
         if (stale) {
             bodyPaint.color = palette.caution
             bodyPaint.textAlign = Paint.Align.LEFT
@@ -745,7 +754,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
 
         bodyPaint.color = stateColor
         bodyPaint.textSize = sp(16f)
-        bodyPaint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        bodyPaint.typeface = sansBoldTypeface
         bodyPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(stateText, leftX + dp(32f), cy + dp(10f), bodyPaint)
 
@@ -869,7 +878,7 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
         tag = "ride.cockpit.warning"
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         addView(glyphView, LayoutParams(ui.dp(20), ui.dp(20)).apply { marginEnd = ui.dp(8) })
-        addView(textView, LayoutParams(0, -2, 1f))
+        addView(textView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         visibility = GONE
     }
 
@@ -989,15 +998,15 @@ class CockpitBatteryBarView(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        left.addView(labelView, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
-        left.addView(percentView, LayoutParams(-2, -2))
-        left.addView(percentUnitView, LayoutParams(-2, -2).apply { marginStart = ui.dp(2) })
-        topRow.addView(left, LayoutParams(0, -2, 1f))
-        topRow.addView(spreadView, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
-        topRow.addView(voltageView, LayoutParams(-2, -2))
+        left.addView(labelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
+        left.addView(percentView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        left.addView(percentUnitView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(2) })
+        topRow.addView(left, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(spreadView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
+        topRow.addView(voltageView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        addView(topRow, LayoutParams(-1, -2))
-        addView(barView, LayoutParams(-1, ui.dp(8)).apply { topMargin = ui.dp(7) })
+        addView(topRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(barView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(8)).apply { topMargin = ui.dp(7) })
     }
 
     fun update(
@@ -1024,6 +1033,7 @@ class CockpitBatteryBarView(
             spreadView.setTextColor(if (cellSpreadMv >= 60) palette.caution else palette.muted)
             spreadView.visibility = VISIBLE
         } else {
+            spreadView.text = ""
             spreadView.visibility = GONE
         }
 
@@ -1097,10 +1107,10 @@ class CockpitFootpadView(context: Context) : LinearLayout(context) {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6))
-        addView(titleView, LayoutParams(0, -2, 1f))
+        addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(leftPad, LayoutParams(ui.dp(28), ui.dp(22)).apply { marginEnd = ui.dp(6) })
         addView(rightPad, LayoutParams(ui.dp(28), ui.dp(22)).apply { marginEnd = ui.dp(10) })
-        addView(labelView, LayoutParams(-2, -2))
+        addView(labelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun padBlock(letter: String): TextView = TextView(context).apply {
@@ -1189,9 +1199,9 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
             }
             labels += label
             values += value
-            col.addView(label, LayoutParams(-1, -2))
-            col.addView(value, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
-            addView(col, LayoutParams(0, -2, 1f))
+            col.addView(label, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            col.addView(value, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
+            addView(col, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
 
@@ -1208,7 +1218,7 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
             "${RideMetricFormatting.speed(it.toLong())} $speedUnit"
         } ?: unavailable
         val peakPwmText = peaks.peakPwmPermille?.let {
-            "${uniffi.cutout_mobile_ffi.ridePermillePercentLabel(it.toLong()).text}%"
+            "${ridePermillePercentLabel(it.toLong()).text}%"
         } ?: unavailable
         val usedText = peaks.batteryUsedPercent?.let { "$it%" } ?: unavailable
 
@@ -1224,8 +1234,14 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
 /** 3-column sculpted secondary telemetry tile deck driven by RideDisplayPreferences.tiles. */
 class CockpitTileDeckView(context: Context) : LinearLayout(context) {
     private val ui = CutoutUi(context)
-    private var activeTileSignature: List<Pair<MobileRideTelemetryTileKindDto, String>>? = null
+    private var activeTileSignature: List<TileSignature>? = null
     private val tileViews = linkedMapOf<MobileRideTelemetryTileKindDto, TileSlot>()
+
+    private data class TileSignature(
+        val tile: MobileRideTelemetryTileKindDto,
+        val standardVesc: Boolean,
+        val tagName: String,
+    )
 
     private data class TileSlot(
         val card: LinearLayout,
@@ -1246,7 +1262,7 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
         valueProvider: (MobileRideTelemetryTileKindDto) -> String,
     ) {
         if (tiles.isEmpty()) {
-            if (activeTileSignature != emptyList<Pair<MobileRideTelemetryTileKindDto, String>>()) {
+            if (activeTileSignature != emptyList<TileSignature>()) {
                 removeAllViews()
                 tileViews.clear()
                 activeTileSignature = emptyList()
@@ -1256,12 +1272,11 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
         }
         visibility = VISIBLE
         val signature = tiles.map { tile ->
-            val tagName = when {
-                boardDistances && tile == MobileRideTelemetryTileKindDto.TRIP_DISTANCE -> "ride.metric.board_trip"
-                boardDistances && tile == MobileRideTelemetryTileKindDto.ODOMETER -> "ride.metric.odometer"
-                else -> "ride.metric.tile.${tile.name.lowercase()}"
-            }
-            tile to "$standardVesc:$tagName"
+            TileSignature(
+                tile = tile,
+                standardVesc = standardVesc,
+                tagName = tileTagName(tile, boardDistances),
+            )
         }
         if (signature != activeTileSignature) {
             activeTileSignature = signature
@@ -1274,6 +1289,12 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
             slot.value.setTextColor(palette.ink)
             slot.value.text = valueProvider(tile)
         }
+    }
+
+    private fun tileTagName(tile: MobileRideTelemetryTileKindDto, boardDistances: Boolean): String = when {
+        boardDistances && tile == MobileRideTelemetryTileKindDto.TRIP_DISTANCE -> "ride.metric.board_trip"
+        boardDistances && tile == MobileRideTelemetryTileKindDto.ODOMETER -> "ride.metric.odometer"
+        else -> "ride.metric.tile.${tile.name.lowercase()}"
     }
 
     private fun rebuild(
@@ -1290,7 +1311,7 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
             }
             for (colIndex in 0 until 3) {
                 val tile = rowTiles.getOrNull(colIndex)
-                val params = LayoutParams(0, -2, 1f).apply {
+                val params = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (colIndex > 0) marginStart = gap
                 }
                 if (tile == null) {
@@ -1307,11 +1328,6 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
                         ellipsize = TextUtils.TruncateAt.END
                         includeFontPadding = false
                     }
-                    val valueTag = when {
-                        boardDistances && tile == MobileRideTelemetryTileKindDto.TRIP_DISTANCE -> "ride.metric.board_trip"
-                        boardDistances && tile == MobileRideTelemetryTileKindDto.ODOMETER -> "ride.metric.odometer"
-                        else -> "ride.metric.tile.${tile.name.lowercase()}"
-                    }
                     val valueView = TextView(context).apply {
                         text = context.getString(R.string.unavailable)
                         textSize = 16f
@@ -1322,21 +1338,29 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
                         setHorizontallyScrolling(false)
                         setAutoSizeTextTypeUniformWithConfiguration(11, 16, 1, TypedValue.COMPLEX_UNIT_SP)
                         includeFontPadding = false
-                        tag = valueTag
+                        tag = tileTagName(tile, boardDistances)
                     }
                     val card = LinearLayout(context).apply {
                         orientation = VERTICAL
                         setPadding(ui.dp(10), ui.dp(7), ui.dp(10), ui.dp(7))
-                        addView(labelView, LayoutParams(-1, -2))
-                        addView(valueView, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+                        addView(labelView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                        addView(
+                            valueView,
+                            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = ui.dp(2)
+                            },
+                        )
                     }
                     tileViews[tile] = TileSlot(card, labelView, valueView)
                     row.addView(card, params)
                 }
             }
-            addView(row, LayoutParams(-1, -2).apply {
-                if (rowIndex > 0) topMargin = gap
-            })
+            addView(
+                row,
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (rowIndex > 0) topMargin = gap
+                },
+            )
         }
     }
 }

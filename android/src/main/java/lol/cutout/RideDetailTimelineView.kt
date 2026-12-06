@@ -1,16 +1,20 @@
 package lol.cutout
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.os.Bundle
 import android.text.TextUtils
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -28,6 +32,7 @@ internal data class TimelineRenderGeometry(
     val headroomSegments: List<List<PointF>>,
     val batterySegments: List<List<PointF>>,
     val gapRects: List<RectF>,
+    val maxSpeedMmPerS: Float = 1_000f,
 )
 
 internal fun buildTimelineRenderGeometry(
@@ -39,7 +44,7 @@ internal fun buildTimelineRenderGeometry(
 ): TimelineRenderGeometry {
     val points = timeline.points
     if (points.isEmpty() || right <= left || bottom <= top) {
-        return TimelineRenderGeometry(emptyList(), emptyList(), emptyList(), emptyList())
+        return TimelineRenderGeometry(emptyList(), emptyList(), emptyList(), emptyList(), 1_000f)
     }
     val spanMs = timeline.totalDurationMs.coerceAtLeast(1uL).toDouble()
     val width = right - left
@@ -93,7 +98,7 @@ internal fun buildTimelineRenderGeometry(
     val batterySegments = collectSegments { p ->
         p.batteryPercent?.let { it.toFloat() / 100f }
     }
-    return TimelineRenderGeometry(speedSegments, headroomSegments, batterySegments, gapRects)
+    return TimelineRenderGeometry(speedSegments, headroomSegments, batterySegments, gapRects, maxSpeed)
 }
 
 /**
@@ -101,6 +106,8 @@ internal fun buildTimelineRenderGeometry(
  * Continuity breaks and gap shading follow the Rust-projected timeline without interpolation.
  */
 class RideDetailTimelineView(context: Context) : LinearLayout(context) {
+    private data class LegendItem(val label: String, val color: Int)
+
     private val ui = CutoutUi(context)
     private var timeline: MobileRideDetailTimelineDto = MobileRideDetailTimelineDto(emptyList(), 0uL, 0u, 5_000uL)
     private var listeningEvents: List<MobileRideDetailListeningEventInputDto> = emptyList()
@@ -116,6 +123,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         }
         visibility = View.GONE
     }
+    private val readoutCard: LinearLayout
     private val elapsedValueView: TextView
     private val speedValueView: TextView
     private val headroomValueView: TextView
@@ -123,6 +131,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     private val legendRow = ui.row()
     private val chartView = TimelineChartCanvasView(context).apply {
         tag = "ride_detail_timeline_canvas"
+        contentDescription = context.getString(R.string.ride_detail_timeline_scrubber)
+        isFocusable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
     private val seekBar = SeekBar(context).apply {
         tag = "ride_detail_timeline_seekbar"
@@ -140,11 +151,11 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         background = ui.rounded(18, ui.card, outlined = true)
 
         val headerRow = ui.row()
-        headerRow.addView(titleView, LayoutParams(0, -2, 1f))
-        headerRow.addView(gapBadgeView, LayoutParams(-2, -2))
-        addView(headerRow, LayoutParams(-1, -2))
+        headerRow.addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        headerRow.addView(gapBadgeView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(headerRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val readoutCard = ui.column().apply {
+        readoutCard = ui.column().apply {
             tag = "ride_detail_cursor_readout"
             setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10))
             background = ui.rounded(12, ui.background, outlined = true)
@@ -155,15 +166,65 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         speedValueView = addMetricCell(metricRow1, R.string.ride_detail_cursor_speed, "ride_detail_cursor_speed")
         headroomValueView = addMetricCell(metricRow2, R.string.ride_detail_cursor_headroom, "ride_detail_cursor_headroom")
         batteryValueView = addMetricCell(metricRow2, R.string.ride_detail_cursor_battery, "ride_detail_cursor_battery")
-        readoutCard.addView(metricRow1, LayoutParams(-1, -2))
-        readoutCard.addView(metricRow2, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        addView(readoutCard, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        readoutCard.addView(metricRow1, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        readoutCard.addView(
+            metricRow2,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
+        )
+        addView(
+            readoutCard,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
+        )
 
-        addView(chartView, LayoutParams(-1, ui.dp(152)).apply { topMargin = ui.dp(10) })
-        addView(legendRow, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-        addView(seekBar, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        addView(
+            chartView,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(152)).apply { topMargin = ui.dp(10) },
+        )
+        addView(
+            legendRow,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) },
+        )
+        addView(
+            seekBar,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
+        )
 
         chartView.onScrub = { elapsedMs -> seekToElapsedMs(elapsedMs) }
+        chartView.accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                if (timeline.points.isNotEmpty() && timeline.totalDurationMs > 0uL) {
+                    val elapsed = currentCursor?.cursorElapsedMs ?: 0uL
+                    if (elapsed < timeline.totalDurationMs) {
+                        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+                    }
+                    if (elapsed > 0uL) {
+                        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+                    }
+                }
+            }
+
+            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                val total = timeline.totalDurationMs
+                if (timeline.points.isEmpty() || total == 0uL) {
+                    return super.performAccessibilityAction(host, action, args)
+                }
+                val step = (total / 20uL).coerceAtLeast(1_000uL)
+                val current = currentCursor?.cursorElapsedMs ?: 0uL
+                return when (action) {
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
+                        seekToElapsedMs(if (current + step > total) total else current + step)
+                        true
+                    }
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
+                        seekToElapsedMs(if (current > step) current - step else 0uL)
+                        true
+                    }
+                    else -> super.performAccessibilityAction(host, action, args)
+                }
+            }
+        }
+
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (updatingSeekBar) return
@@ -181,6 +242,20 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         })
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        background = ui.rounded(18, ui.card, outlined = true)
+        readoutCard.background = ui.rounded(12, ui.background, outlined = true)
+        titleView.setTextColor(ui.foreground)
+        gapBadgeView.setTextColor(ui.highContrastCaution)
+        gapBadgeView.background = ui.rounded(8, ui.background, outlined = true).apply {
+            setStroke(ui.dp(1).coerceAtLeast(1), ui.highContrastCaution)
+        }
+        updateLegend(timeline)
+        chartView.refreshPalette()
+        currentCursor?.let(::renderReadout)
+    }
+
     private fun addMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
         val cell = ui.column()
         cell.addView(ui.text(context.getString(labelRes), 11.5f, false, ui.muted).apply {
@@ -195,8 +270,11 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
         }
-        cell.addView(value, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
-        row.addView(cell, LayoutParams(0, -2, 1f))
+        cell.addView(
+            value,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) },
+        )
+        row.addView(cell, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return value
     }
 
@@ -207,7 +285,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     ) {
         timeline = nextTimeline
         listeningEvents = events
-        chartView.timeline = nextTimeline
+        chartView.updateTimeline(nextTimeline)
         updateLegend(nextTimeline)
 
         updatingSeekBar = true
@@ -264,7 +342,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     private fun renderReadout(cursor: MobileRideDetailCursorDto) {
         val unavailable = context.getString(R.string.unavailable)
         val gapLabel = context.getString(R.string.ride_detail_cursor_gap)
-        elapsedValueView.text = RideMetricFormatting.duration(cursor.cursorElapsedMs)
+        val elapsedText = RideMetricFormatting.duration(cursor.cursorElapsedMs)
+        elapsedValueView.text = elapsedText
+        elapsedValueView.setTextColor(ui.foreground)
         gapBadgeView.visibility = if (cursor.inGap) View.VISIBLE else View.GONE
 
         if (cursor.inGap) {
@@ -274,6 +354,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             headroomValueView.setTextColor(ui.muted)
             batteryValueView.text = unavailable
             batteryValueView.setTextColor(ui.muted)
+            chartView.stateDescription = "$elapsedText, $gapLabel"
             return
         }
 
@@ -292,6 +373,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         val batteryText = cursor.batteryPercent?.let { "${it.toInt()}%" } ?: unavailable
         batteryValueView.text = batteryText
         batteryValueView.setTextColor(if (cursor.batteryPercent != null) ui.foreground else ui.muted)
+
+        chartView.stateDescription = "$elapsedText, $speedText, $headroomText, $batteryText"
     }
 
     private fun updateLegend(timeline: MobileRideDetailTimelineDto) {
@@ -299,107 +382,135 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         val hasHeadroom = timeline.points.any { it.headroomPermille != null }
         val hasBattery = timeline.points.any { it.batteryPercent != null }
         val items = buildList {
-            add(context.getString(R.string.ride_detail_cursor_speed) to ui.brand)
-            if (hasHeadroom) add(context.getString(R.string.ride_detail_cursor_headroom) to ui.highContrastGreen)
-            if (hasBattery) add(context.getString(R.string.ride_detail_cursor_battery) to ui.cyan)
+            add(LegendItem(context.getString(R.string.ride_detail_cursor_speed), ui.brand))
+            if (hasHeadroom) add(LegendItem(context.getString(R.string.ride_detail_cursor_headroom), ui.highContrastGreen))
+            if (hasBattery) add(LegendItem(context.getString(R.string.ride_detail_cursor_battery), ui.cyan))
         }
-        items.forEachIndexed { index, (label, color) ->
+        items.forEachIndexed { index, item ->
             val chip = ui.row()
             val dot = View(context).apply {
-                background = ui.rounded(4, color, outlined = false)
+                background = ui.rounded(4, item.color, outlined = false)
             }
             chip.addView(dot, LayoutParams(ui.dp(8), ui.dp(8)))
-            chip.addView(ui.text(label, 12f, false, ui.muted).apply {
+            chip.addView(ui.text(item.label, 12f, false, ui.muted).apply {
                 setPadding(ui.dp(5), 0, 0, 0)
             })
-            legendRow.addView(chip, LayoutParams(-2, -2).apply {
-                if (index > 0) marginStart = ui.dp(14)
-            })
+            legendRow.addView(
+                chip,
+                LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (index > 0) marginStart = ui.dp(14)
+                },
+            )
         }
         legendRow.visibility = if (timeline.points.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private inner class TimelineChartCanvasView(context: Context) : View(context) {
-        var timeline: MobileRideDetailTimelineDto = MobileRideDetailTimelineDto(emptyList(), 0uL, 0u, 5_000uL)
+        private var timeline: MobileRideDetailTimelineDto = MobileRideDetailTimelineDto(emptyList(), 0uL, 0u, 5_000uL)
+        private var cachedGeometry: TimelineRenderGeometry = TimelineRenderGeometry(emptyList(), emptyList(), emptyList(), emptyList())
+        private var cachedWidth = 0
+        private var cachedHeight = 0
         var cursor: MobileRideDetailCursorDto? = null
         var onScrub: ((ULong) -> Unit)? = null
+
+        private val padX = ui.dp(8).toFloat()
+        private val padY = ui.dp(10).toFloat()
+        private val cornerRadius = ui.dp(12).toFloat()
+        private val singlePointDotRadius = ui.dp(3).toFloat()
+        private val cursorDotRadius = ui.dp(4).toFloat()
+        private val seriesPath = Path()
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = ui.dp(1).coerceAtLeast(1).toFloat()
-            color = ui.stroke
         }
-        private val gapFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.argb(
-                44,
-                android.graphics.Color.red(ui.highContrastCaution),
-                android.graphics.Color.green(ui.highContrastCaution),
-                android.graphics.Color.blue(ui.highContrastCaution),
-            )
-        }
+        private val gapFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val gapBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = ui.dp(1).coerceAtLeast(1).toFloat()
             pathEffect = DashPathEffect(floatArrayOf(ui.dp(4).toFloat(), ui.dp(4).toFloat()), 0f)
-            color = android.graphics.Color.argb(
-                140,
-                android.graphics.Color.red(ui.highContrastCaution),
-                android.graphics.Color.green(ui.highContrastCaution),
-                android.graphics.Color.blue(ui.highContrastCaution),
-            )
         }
         private val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             strokeWidth = ui.dp(2).coerceAtLeast(2).toFloat()
-            color = ui.brand
         }
         private val headroomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             strokeWidth = ui.dp(2).coerceAtLeast(2).toFloat()
-            color = ui.highContrastGreen
         }
         private val batteryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             strokeWidth = ui.dp(2).coerceAtLeast(2).toFloat()
-            color = ui.cyan
         }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val cursorLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = ui.dp(2).coerceAtLeast(2).toFloat()
-            color = ui.foreground
         }
 
-        fun computeGeometry(w: Int, h: Int): TimelineRenderGeometry {
-            val padX = ui.dp(8).toFloat()
-            val padY = ui.dp(10).toFloat()
-            return buildTimelineRenderGeometry(
-                timeline = timeline,
-                left = padX,
-                top = padY,
-                right = (w - padX).coerceAtLeast(padX + 1f),
-                bottom = (h - padY).coerceAtLeast(padY + 1f),
-            )
+        init {
+            refreshPalette()
         }
+
+        fun refreshPalette() {
+            bgPaint.color = ui.background
+            gridPaint.color = ui.stroke
+            val caution = ui.highContrastCaution
+            gapFillPaint.color = Color.argb(44, Color.red(caution), Color.green(caution), Color.blue(caution))
+            gapBorderPaint.color = Color.argb(140, Color.red(caution), Color.green(caution), Color.blue(caution))
+            speedPaint.color = ui.brand
+            headroomPaint.color = ui.highContrastGreen
+            batteryPaint.color = ui.cyan
+            cursorLinePaint.color = ui.foreground
+            invalidate()
+        }
+
+        fun updateTimeline(nextTimeline: MobileRideDetailTimelineDto) {
+            timeline = nextTimeline
+            rebuildGeometryCache(width, height)
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            rebuildGeometryCache(w, h)
+        }
+
+        private fun rebuildGeometryCache(w: Int, h: Int) {
+            cachedWidth = w
+            cachedHeight = h
+            cachedGeometry = if (w > 0 && h > 0) {
+                computeGeometry(w, h)
+            } else {
+                TimelineRenderGeometry(emptyList(), emptyList(), emptyList(), emptyList())
+            }
+        }
+
+        fun computeGeometry(w: Int, h: Int): TimelineRenderGeometry = buildTimelineRenderGeometry(
+            timeline = timeline,
+            left = padX,
+            top = padY,
+            right = (w - padX).coerceAtLeast(padX + 1f),
+            bottom = (h - padY).coerceAtLeast(padY + 1f),
+        )
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             if (width <= 0 || height <= 0) return
 
-            bgPaint.color = ui.background
-            val radius = ui.dp(12).toFloat()
-            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, bgPaint)
+            if (cachedWidth != width || cachedHeight != height) {
+                rebuildGeometryCache(width, height)
+            }
 
-            val padX = ui.dp(8).toFloat()
-            val padY = ui.dp(10).toFloat()
+            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), cornerRadius, cornerRadius, bgPaint)
+
             val plotLeft = padX
             val plotRight = (width - padX).coerceAtLeast(plotLeft + 1f)
             val plotTop = padY
@@ -409,8 +520,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             canvas.drawLine(plotLeft, plotBottom, plotRight, plotBottom, gridPaint)
             canvas.drawLine(plotLeft, midY, plotRight, midY, gridPaint)
 
-            val geometry = computeGeometry(width, height)
-            geometry.gapRects.forEach { rect ->
+            val geometry = cachedGeometry
+            for (rect in geometry.gapRects) {
                 canvas.drawRect(rect, gapFillPaint)
                 canvas.drawLine(rect.left, rect.top, rect.left, rect.bottom, gapBorderPaint)
                 canvas.drawLine(rect.right, rect.top, rect.right, rect.bottom, gapBorderPaint)
@@ -432,37 +543,33 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 val point = sampleIdx?.let { timeline.points.getOrNull(it) }
                 val speedMmPerS = point?.speedMmPerS
                 if (point != null && speedMmPerS != null) {
-                    val maxSpeed = timeline.points.mapNotNull { it.speedMmPerS?.let { s -> abs(s.toLong()).toFloat() } }
-                        .maxOrNull()?.coerceAtLeast(1_000f) ?: 1_000f
-                    val norm = (abs(speedMmPerS.toLong()).toFloat() / maxSpeed).coerceIn(0f, 1f)
+                    val norm = (abs(speedMmPerS.toLong()).toFloat() / geometry.maxSpeedMmPerS).coerceIn(0f, 1f)
                     val dotY = plotBottom - norm * (plotBottom - plotTop)
                     dotPaint.color = ui.brand
-                    canvas.drawCircle(cursorX, dotY, ui.dp(4).toFloat(), dotPaint)
+                    canvas.drawCircle(cursorX, dotY, cursorDotRadius, dotPaint)
                 }
             }
         }
 
         private fun drawSeries(canvas: Canvas, segments: List<List<PointF>>, paint: Paint) {
-            segments.forEach { segment ->
-                if (segment.isEmpty()) return@forEach
+            for (segment in segments) {
+                if (segment.isEmpty()) continue
                 if (segment.size == 1) {
                     dotPaint.color = paint.color
-                    canvas.drawCircle(segment[0].x, segment[0].y, ui.dp(3).toFloat(), dotPaint)
-                    return@forEach
+                    canvas.drawCircle(segment[0].x, segment[0].y, singlePointDotRadius, dotPaint)
+                    continue
                 }
-                val path = Path().apply {
-                    moveTo(segment[0].x, segment[0].y)
-                    for (i in 1 until segment.size) {
-                        lineTo(segment[i].x, segment[i].y)
-                    }
+                seriesPath.reset()
+                seriesPath.moveTo(segment[0].x, segment[0].y)
+                for (i in 1 until segment.size) {
+                    seriesPath.lineTo(segment[i].x, segment[i].y)
                 }
-                canvas.drawPath(path, paint)
+                canvas.drawPath(seriesPath, paint)
             }
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             if (timeline.points.isEmpty() || width <= 0) return super.onTouchEvent(event)
-            val padX = ui.dp(8).toFloat()
             val plotWidth = (width - 2f * padX).coerceAtLeast(1f)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
@@ -472,12 +579,22 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                     onScrub?.invoke(targetMs)
                     return true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    performClick()
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true
                 }
             }
             return super.onTouchEvent(event)
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
         }
     }
 }

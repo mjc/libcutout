@@ -13,15 +13,32 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.*
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.content.FileProvider
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
+import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
+import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
+import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileRideDatabaseException
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
+import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
 import java.io.File
 
 /** Native navigation and OS effects. All pages share the application's Rust owners. */
@@ -62,8 +79,8 @@ class MainActivity : Activity() {
     private val preferences by lazy { getSharedPreferences("cutout.presentation", MODE_PRIVATE) }
     private var musicHidden = false
     private var moreIdentity: String? = null
-    private var loadedDisplayKey: String? = null
-    private var failedDisplayKey: String? = null
+    private var loadedDisplayVehicle: ActiveDisplayVehicle? = null
+    private var failedDisplayVehicle: ActiveDisplayVehicle? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
     private var garageVehiclesById: Map<String, MobileGarageVehicleDto> = emptyMap()
@@ -269,21 +286,21 @@ class MainActivity : Activity() {
         navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
         navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
         navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
-        val (displayIdentity, displayVehicleKind) = activeDisplayVehicle(value)
+        val displayVehicle = activeDisplayVehicle(value)
         val hasTargetVehicle = (value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier) != null
-        val nextDisplayKey = if (hasTargetVehicle) "$displayIdentity:${displayVehicleKind.name}" else null
-        if (nextDisplayKey != loadedDisplayKey && nextDisplayKey != failedDisplayKey) {
-            loadedDisplayKey = nextDisplayKey
-            failedDisplayKey = null
+        val nextDisplayVehicle = if (hasTargetVehicle) displayVehicle else null
+        if (nextDisplayVehicle != loadedDisplayVehicle && nextDisplayVehicle != failedDisplayVehicle) {
+            loadedDisplayVehicle = nextDisplayVehicle
+            failedDisplayVehicle = null
             if (hasTargetVehicle) {
-                ride.loadDisplayPreferences(app, displayIdentity, displayVehicleKind) {
-                    if (loadedDisplayKey == nextDisplayKey) {
-                        loadedDisplayKey = null
-                        failedDisplayKey = nextDisplayKey
+                ride.loadDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.vehicleKind) {
+                    if (loadedDisplayVehicle == nextDisplayVehicle) {
+                        loadedDisplayVehicle = null
+                        failedDisplayVehicle = nextDisplayVehicle
                     }
                 }
             } else {
-                ride.resetDisplayPreferences(displayVehicleKind)
+                ride.resetDisplayPreferences(displayVehicle.vehicleKind)
             }
         }
         ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
@@ -338,7 +355,7 @@ class MainActivity : Activity() {
 
     private fun persistGarageSnapshotIfNeeded(value: BlePresentation) {
         val nowWallMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
-        val nowMonotonicMs = SystemClock.elapsedRealtime().toULong()
+        val nowMonotonicMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val id = value.session?.connection?.token?.platformIdentifier
         val knownDisplayName = id?.let { garageVehiclesById[it]?.displayName }
         val (nextActive, toPersist) = nextGarageSnapshotState(
@@ -373,7 +390,12 @@ class MainActivity : Activity() {
         )
         app.rides.withDatabase({ db ->
             db.upsertGarageVehicle(record)
-            runCatching { db.listGarageVehicles() }.getOrNull()
+            try {
+                db.listGarageVehicles()
+            } catch (error: MobileRideDatabaseException) {
+                Log.w(TAG, "Failed to reload garage vehicles after upsert", error)
+                null
+            }
         }) { result ->
             if (pendingGarageSnapshot == snapshot) {
                 pendingGarageSnapshot = null
@@ -387,28 +409,28 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun activeDisplayVehicle(presentation: BlePresentation = latest): Pair<String, MobileVehicleKindDto> {
+    private fun activeDisplayVehicle(presentation: BlePresentation = latest): ActiveDisplayVehicle {
         val deviceIdentity = presentation.session?.connection?.token?.platformIdentifier
             ?: presentation.selectedVehicleIdentifier
             ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
         val vehicleKind = presentation.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
-        return deviceIdentity to vehicleKind
+        return ActiveDisplayVehicle(deviceIdentity, vehicleKind)
     }
 
     private fun openRideDisplaySettings() {
-        val (deviceIdentity, vehicleKind) = activeDisplayVehicle()
-        failedDisplayKey = null
+        val target = activeDisplayVehicle()
+        failedDisplayVehicle = null
         RideDisplaySettingsDialog.show(
             context = this,
             app = app,
-            deviceIdentity = deviceIdentity,
-            vehicleKind = vehicleKind,
+            deviceIdentity = target.deviceIdentity,
+            vehicleKind = target.vehicleKind,
             onPreferencesSaved = { saved ->
-                val (activeIdentity, activeKind) = activeDisplayVehicle()
-                if (activeIdentity == deviceIdentity) {
-                    failedDisplayKey = null
-                    loadedDisplayKey = "$activeIdentity:${activeKind.name}"
-                    ride.applyDisplayPreferences(saved, deviceIdentity, activeKind)
+                val activeTarget = activeDisplayVehicle()
+                if (activeTarget.deviceIdentity == target.deviceIdentity) {
+                    failedDisplayVehicle = null
+                    loadedDisplayVehicle = activeTarget
+                    ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.vehicleKind)
                 }
             },
         )
@@ -416,7 +438,7 @@ class MainActivity : Activity() {
 
     private fun chooseVehicleKind() {
         val token = latest.session?.connection?.token ?: return
-        val kinds = uniffi.cutout_mobile_ffi.userSelectableVehicleKinds()
+        val kinds = userSelectableVehicleKinds()
         val labels = kinds.map { kind -> ui.label(when (kind) {
             MobileVehicleKindDto.ONEWHEEL -> "vesc.vehicle.float"
             MobileVehicleKindDto.EBIKE -> "vesc.vehicle.bike"
@@ -676,6 +698,16 @@ internal data class GarageSnapshotState(
     val voltageObservedAtMonotonicMs: ULong? = null,
 )
 
+internal data class ActiveDisplayVehicle(
+    val deviceIdentity: String,
+    val vehicleKind: MobileVehicleKindDto,
+)
+
+internal data class GarageSnapshotTransition(
+    val active: GarageSnapshotState?,
+    val toPersist: GarageSnapshotState?,
+)
+
 /**
  * Advances garage persistence state from a [BlePresentation], stamping `batteryObservedAtMs`
  * only when a fresh telemetry sample with a strictly newer monotonic timestamp carries a battery
@@ -688,18 +720,18 @@ internal fun nextGarageSnapshotState(
     knownDisplayName: String?,
     nowWallMs: ULong,
     nowMonotonicMs: ULong,
-): Pair<GarageSnapshotState?, GarageSnapshotState?> {
+): GarageSnapshotTransition {
     val session = value.session
     val connection = session?.connection
     val token = connection?.token
     val isVerified = connection?.readiness == MobileConnectionReadinessDto.VERIFIED
 
     if (!isVerified || token == null) {
-        val active = previousActive ?: return null to null
+        val active = previousActive ?: return GarageSnapshotTransition(null, null)
         val toPersist = if (lastPersisted != active || nowWallMs != active.persistedAtMs) {
             active.copy(persistedAtMs = nowWallMs, persistedAtMonotonicMs = nowMonotonicMs)
         } else null
-        return null to toPersist
+        return GarageSnapshotTransition(null, toPersist)
     }
 
     val id = token.platformIdentifier
@@ -807,8 +839,10 @@ internal fun nextGarageSnapshotState(
 
     return if (shouldPersist) {
         val persisted = current.copy(persistedAtMs = nowWallMs, persistedAtMonotonicMs = nowMonotonicMs)
-        persisted to persisted
+        GarageSnapshotTransition(persisted, persisted)
     } else {
-        current to null
+        GarageSnapshotTransition(current, null)
     }
 }
+
+private const val TAG = "CutoutMainActivity"

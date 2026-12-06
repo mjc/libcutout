@@ -118,8 +118,8 @@ class LocalGarageAndRideAnalyticsTest {
                 }, done)
             }
 
-            lateinit var panel: DevicePickerPanel
-            panel = DevicePickerPanel(
+            var panelRef: DevicePickerPanel? = null
+            val panel = DevicePickerPanel(
                 context = activity,
                 onScan = {},
                 onOpenSettings = {},
@@ -132,7 +132,7 @@ class LocalGarageAndRideAnalyticsTest {
                             db.listGarageVehicles()
                         }, done)
                     }
-                    panel.setGarageVehicles(updated)
+                    panelRef?.setGarageVehicles(updated)
                 },
                 onRemoveGarageVehicle = { id ->
                     val updated = await<List<MobileGarageVehicleDto>> { done ->
@@ -141,10 +141,11 @@ class LocalGarageAndRideAnalyticsTest {
                             db.listGarageVehicles()
                         }, done)
                     }
-                    panel.setGarageVehicles(updated)
+                    panelRef?.setGarageVehicles(updated)
                 },
                 nowWallClockMs = { nowMs },
             )
+            panelRef = panel
             activity.setContentView(panel)
             val initialGarage = await<List<MobileGarageVehicleDto>> { done ->
                 runtime.withDatabase({ it.listGarageVehicles() }, done)
@@ -1081,8 +1082,10 @@ class LocalGarageAndRideAnalyticsTest {
             assertEquals(110_000uL, cActive3?.batteryObservedAtMs)
             assertEquals(null, cPersist3)
         } finally {
-            runCatching {
+            try {
                 await<Unit> { done -> runtime.withDatabase({ it.removeGarageVehicle(vescId) }, done) }
+            } catch (_: Exception) {
+                // Best-effort shared test database cleanup.
             }
             runtime.close()
             host.pause().stop().destroy()
@@ -1098,21 +1101,33 @@ class LocalGarageAndRideAnalyticsTest {
     }
 
     private fun cleanupRide(runtime: RideMapRuntime) {
-        val current = runCatching {
+        val current = try {
             await<MobileRideMapCoreSnapshotDto?> { done ->
-                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().toULong()) }, done)
+                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()) }, done)
             }
-        }.getOrNull() ?: return
+        } catch (_: Exception) {
+            null
+        } ?: return
         if (current.state == MobileRideLifecycleStateDto.ACTIVE || current.state == MobileRideLifecycleStateDto.PAUSED) {
-            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) } }
-        }
-        val afterStop = runCatching {
-            await<MobileRideMapCoreSnapshotDto?> { done ->
-                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().toULong()) }, done)
+            try {
+                await<MobileRideMapCoreSnapshotDto> { done -> runtime.stop(done) }
+            } catch (_: Exception) {
+                // Best-effort cleanup.
             }
-        }.getOrNull()
+        }
+        val afterStop = try {
+            await<MobileRideMapCoreSnapshotDto?> { done ->
+                runtime.withCore({ it.currentSnapshot(SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()) }, done)
+            }
+        } catch (_: Exception) {
+            null
+        }
         if (afterStop != null && MobileRideEventDto.DISCARD in afterStop.allowedActions) {
-            runCatching { await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) } }
+            try {
+                await<MobileRideMapCoreSnapshotDto> { done -> runtime.discard(done) }
+            } catch (_: Exception) {
+                // Best-effort cleanup.
+            }
         }
     }
 

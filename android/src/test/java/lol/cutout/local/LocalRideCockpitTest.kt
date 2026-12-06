@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +23,9 @@ import lol.cutout.RideDashboardView
 import lol.cutout.RideDisplaySettingsDialog
 import lol.cutout.SetupPanel
 import lol.cutout.ffitest.productionReplayPresentation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -108,7 +112,9 @@ class LocalRideCockpitTest {
 
                 for (palette in MobileRidePaletteDto.entries) {
                     val resolved = RideCockpitPalette.resolve(palette, dark)
-                    check(resolved.canvas != resolved.ink) { "Palette $palette/$dark lacked canvas/ink contrast" }
+                    val fromUi = RideCockpitPalette.resolve(palette, CutoutUi(context))
+                    assertEquals("RideCockpitPalette.resolve($palette, ui) must match resolve($palette, dark=$dark)", resolved, fromUi)
+                    assertTrue("Palette $palette/$dark lacked canvas/ink contrast", resolved.canvas != resolved.ink)
 
                     for (face in MobileRideFaceStyleDto.entries) {
                         val prefs = mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(
@@ -391,7 +397,10 @@ class LocalRideCockpitTest {
             loaded = result.getOrThrow()
             dbLatch.countDown()
         }
-        check(awaitWithMainLooper(dbLatch)) { "Timed out waiting for RideDisplayPreferences database round-trip" }
+        assertTrue(
+            "Timed out waiting for RideDisplayPreferences database round-trip",
+            awaitWithMainLooper(dbLatch, 10, TimeUnit.SECONDS),
+        )
         check(loaded == custom) { "Persisted preferences mismatch: expected $custom, got $loaded" }
 
         // Exercise RideDisplaySettingsDialog + SetupPanel entry point
@@ -437,7 +446,10 @@ class LocalRideCockpitTest {
             motorTempCheck.isChecked = true
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
 
-            check(awaitWithMainLooper(saveLatch)) { "Timed out waiting for dialog save" }
+            assertTrue(
+                "Timed out waiting for dialog save",
+                awaitWithMainLooper(saveLatch, 10, TimeUnit.SECONDS),
+            )
             val expectedAfterSave = custom.copy(
                 faceStyle = MobileRideFaceStyleDto.MECHANICAL_COUNTER,
                 palette = MobileRidePaletteDto.TRAIL_PINE,
@@ -458,7 +470,7 @@ class LocalRideCockpitTest {
                 reloaded = result.getOrThrow()
                 verifyLatch.countDown()
             }
-            check(awaitWithMainLooper(verifyLatch))
+            assertTrue(awaitWithMainLooper(verifyLatch, 10, TimeUnit.SECONDS))
             check(reloaded == expectedAfterSave) { "SQLite did not persist dialog updates: $reloaded" }
         } finally {
             controller.pause().stop().destroy()
@@ -721,7 +733,7 @@ class LocalRideCockpitTest {
             check(currentGpsTile.text.toString().startsWith("20.0")) {
                 "Fresh GPS speed tile should be preserved, got ${currentGpsTile.text}"
             }
-            val detailsValues = ride.currentDetailsSnapshot().toMap()
+            val detailsValues = ride.currentDetailsSnapshot().associate { it.label to it.value }
             check(detailsValues[CutoutUi(context).label("vesc.metric.battery_voltage")] == unavailable) {
                 "Details dialog retained stale voltage: $detailsValues"
             }
@@ -863,7 +875,7 @@ class LocalRideCockpitTest {
             result.getOrThrow()
             setupLatch.countDown()
         }
-        check(awaitWithMainLooper(setupLatch))
+        assertTrue(awaitWithMainLooper(setupLatch, 10, TimeUnit.SECONDS))
 
         val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = activityController.get()
@@ -940,17 +952,55 @@ class LocalRideCockpitTest {
                     mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE),
                 )
             }) { cleanupLatch.countDown() }
-            awaitWithMainLooper(cleanupLatch)
+            awaitWithMainLooper(cleanupLatch, 10, TimeUnit.SECONDS)
             activityController.pause().stop().destroy()
         }
     }
 
-    private fun awaitCondition(predicate: () -> Boolean): Boolean {
-        val deadline = System.currentTimeMillis() + 10_000L
-        while (!predicate() && System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS)
-            Thread.sleep(10)
+    @Test
+    fun rideDashboardSurvivesDetachAndReattachWithoutLeakingOrCrashingTracker() {
+        val app = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val context = configuredContext(app, dark = true)
+            val ride = RideDashboardView(context, {}, {})
+            val host = android.widget.FrameLayout(context)
+            activity.setContentView(host)
+            controller.visible()
+
+            val replay = freshReplay()
+            host.addView(ride)
+            ride.render(replay)
+            layoutView(ride, 1080, 2200)
+            val before = tagged<TextView>(ride, "ride.hero.speed").text.toString()
+            assertFalse("Expected live speed before detach", before == context.getString(R.string.unavailable))
+
+            // Detaching closes MobileRideCockpitTracker; re-attaching and rendering must recreate it cleanly.
+            host.removeView(ride)
+            host.addView(ride)
+            ride.render(freshReplay())
+            layoutView(ride, 1080, 2200)
+            val after = tagged<TextView>(ride, "ride.hero.speed").text.toString()
+            assertEquals("Re-attached RideDashboardView must preserve live speed", before, after)
+        } finally {
+            controller.pause().stop().destroy()
         }
+    }
+
+    private fun awaitCondition(predicate: () -> Boolean): Boolean {
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+        val pause = CountDownLatch(1)
+        while (!predicate() && System.nanoTime() < deadlineNanos) {
+            mainLooper.idle()
+            if (predicate()) return true
+            val remaining = deadlineNanos - System.nanoTime()
+            if (remaining > 0L) {
+                pause.await(minOf(TimeUnit.MILLISECONDS.toNanos(5), remaining), TimeUnit.NANOSECONDS)
+            }
+        }
+        mainLooper.idle()
         return predicate()
     }
 
@@ -958,7 +1008,7 @@ class LocalRideCockpitTest {
         children(root).filterIsInstance<RideDashboardView>().first()
 
     private fun freshReplay() = productionReplayPresentation().let { replay ->
-        val now = SystemClock.elapsedRealtime().toULong()
+        val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val session = checkNotNull(replay.session)
         replay.copy(
             session = session.copy(
@@ -1014,15 +1064,6 @@ class LocalRideCockpitTest {
             }
         }
         return hash
-    }
-
-    private fun awaitWithMainLooper(latch: CountDownLatch): Boolean {
-        val deadline = System.currentTimeMillis() + 10_000L
-        while (latch.count > 0 && System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS)
-            Thread.sleep(10)
-        }
-        return latch.count == 0L
     }
 
     private fun hasText(root: View, expected: String): Boolean =
