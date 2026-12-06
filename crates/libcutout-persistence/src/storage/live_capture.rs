@@ -907,7 +907,8 @@ pub(super) fn append(
     connection: &mut Connection,
     event: &LiveCaptureEventAppend<'_>,
 ) -> Result<u64, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let sequence = append_in_transaction(&transaction, event)?;
     transaction.commit()?;
     Ok(sequence)
@@ -924,7 +925,8 @@ pub(super) fn append_events(
     if events.is_empty() {
         return Ok(());
     }
-    let mut transaction = connection.transaction()?;
+    let mut transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for (committed, event) in events.iter().enumerate() {
         let savepoint = transaction.savepoint()?;
         let appended = append_in_transaction(
@@ -1390,7 +1392,8 @@ pub(super) fn update_header(
     id: LiveCaptureId,
     header_json: &[u8],
 ) -> Result<(), StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let next_size = updated_header_size(&transaction, id, header_json)?;
     transaction.execute("UPDATE live_capture_sessions SET header_json = ?1, stored_bytes = ?2 WHERE capture_id = ?3 AND state = 'active'",
         params![header_json, next_size, id.as_string()])?;
@@ -1405,7 +1408,8 @@ pub(super) fn finalize(
     finished_at_ms: u64,
     integrity: LiveCaptureIntegrity,
 ) -> Result<(), StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let next_size = updated_header_size(&transaction, id, header_json)?;
     let changed = transaction.execute(
         "UPDATE live_capture_sessions SET header_json = ?1, stored_bytes = ?2,

@@ -147,6 +147,12 @@ pub trait ReadOnlyProtocolCodec: fmt::Debug + Send {
     /// Gives the codec a chance to emit bounded periodic read work on host ticks.
     fn on_tick(&mut self, _monotonic_ms: MonotonicTimestamp, _output: &mut Vec<SessionOutput>) {}
 
+    /// Returns the post-connection automatic read polling cadence in milliseconds, if this
+    /// verified protocol requires active host queries for telemetry or firmware discovery.
+    fn poll_interval_ms(&self) -> Option<u64> {
+        None
+    }
+
     /// Ingests one BLE notification chunk and appends any resulting typed outputs.
     fn ingest_notification(
         &mut self,
@@ -177,7 +183,10 @@ pub struct GenericReadOnlySession<C> {
     codec: C,
     connected: bool,
     last_host_time: MonotonicTimestamp,
+    next_poll_at: Option<MonotonicTimestamp>,
 }
+
+const READ_ONLY_INITIAL_POLL_DELAY_MS: u64 = 100;
 
 impl<C: Default> Default for GenericReadOnlySession<C> {
     fn default() -> Self {
@@ -193,6 +202,7 @@ impl<C> GenericReadOnlySession<C> {
             codec,
             connected: false,
             last_host_time: MonotonicTimestamp::new(0),
+            next_poll_at: None,
         }
     }
 
@@ -234,6 +244,13 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
                 self.connected = true;
                 self.last_host_time = info.monotonic_ms;
                 self.codec.reset();
+                self.next_poll_at = self.codec.poll_interval_ms().map(|_| {
+                    MonotonicTimestamp::new(
+                        info.monotonic_ms
+                            .as_milliseconds()
+                            .saturating_add(READ_ONLY_INITIAL_POLL_DELAY_MS),
+                    )
+                });
                 output.push(SessionOutput::Event(DeviceEvent::LinkUp(info)));
                 for &channel in self.codec.subscribe_channels() {
                     output.push(SessionOutput::Transport(TransportAction::Subscribe {
@@ -243,13 +260,19 @@ impl<C: ReadOnlyProtocolCodec> ProtocolSession for GenericReadOnlySession<C> {
             }
             SessionInput::LinkDown => {
                 self.connected = false;
+                self.next_poll_at = None;
                 self.codec.reset();
                 output.push(SessionOutput::Event(DeviceEvent::LinkDown));
             }
             SessionInput::Tick { monotonic_ms } => {
                 self.last_host_time = monotonic_ms;
-                if self.connected {
+                if self.connected && self.next_poll_at.is_some_and(|due| monotonic_ms >= due) {
                     self.codec.on_tick(monotonic_ms, output);
+                    self.next_poll_at = self.codec.poll_interval_ms().map(|interval_ms| {
+                        MonotonicTimestamp::new(
+                            monotonic_ms.as_milliseconds().saturating_add(interval_ms),
+                        )
+                    });
                 }
                 output.push(SessionOutput::Event(DeviceEvent::Tick { monotonic_ms }));
             }
@@ -318,6 +341,7 @@ pub(crate) trait CatalogSessionBackend: ProtocolSession + fmt::Debug + Send {
     fn notification_buffer_state(&self) -> NotificationBufferState;
     fn is_corroborated(&self) -> bool;
     fn silent_detection_evidence_count(&self) -> u64;
+    fn next_tick_at(&self) -> Option<MonotonicTimestamp>;
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend>;
 }
 
@@ -334,6 +358,10 @@ impl<C: ReadOnlyProtocolCodec + Clone + 'static> CatalogSessionBackend
 
     fn silent_detection_evidence_count(&self) -> u64 {
         self.codec.silent_detection_evidence_count()
+    }
+
+    fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
+        self.connected.then_some(self.next_poll_at).flatten()
     }
 
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend> {
@@ -536,6 +564,12 @@ impl CatalogProtocolSession {
         self.metadata.protocol_id
     }
 
+    /// Returns whether this protocol reassembles an arbitrary byte stream across 1-byte chunks.
+    #[must_use]
+    pub const fn supports_byte_stream_chunking(&self) -> bool {
+        catalog::catalog_supports_byte_stream_chunking(self.metadata.protocol_id)
+    }
+
     /// Returns this session's human-readable display name.
     #[must_use]
     pub const fn display_name(&self) -> &'static str {
@@ -573,6 +607,12 @@ impl CatalogProtocolSession {
     #[must_use]
     pub fn notification_buffer_state(&self) -> NotificationBufferState {
         self.host.session().0.notification_buffer_state()
+    }
+
+    /// Returns the next host polling tick timestamp requested by the active codec, if any.
+    #[must_use]
+    pub fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
+        self.host.session().0.next_tick_at()
     }
 
     /// Drives one typed input through `HostSession`, returning outputs, refusal, and BMS summaries.

@@ -254,13 +254,19 @@ impl VescCustomFrameDecoder {
                     ]))
                     .unwrap_or(usize::MAX);
                     let total_len = 4_usize.saturating_add(payload_len).saturating_add(3);
-                    if total_len > MAX_FRAME_LEN {
+                    if payload_len == 0 || total_len > MAX_FRAME_LEN {
                         return FrameScan::Invalid;
                     }
                     if buf.len() < total_len {
                         return FrameScan::NeedMore;
                     }
-                    if buf.get(total_len.saturating_sub(1)) != Some(&0x03) {
+                    let crc_pos = 4_usize.saturating_add(payload_len);
+                    let valid = buf.get(total_len.saturating_sub(1)) == Some(&0x03)
+                        && buf
+                            .get(4..crc_pos)
+                            .zip(wire::be_u16(buf, crc_pos))
+                            .is_some_and(|(body, expected)| crc16_xmodem(body) == expected);
+                    if !valid {
                         return FrameScan::Invalid;
                     }
                     // Skip valid bounded 0x04 extended VESC frames without re-scanning inner bytes.
@@ -308,7 +314,11 @@ impl VescCustomFrameDecoder {
                     consumed: total_len,
                 }
             },
-            |payload| on_payload(payload.as_slice()),
+            |payload| {
+                if !payload.is_empty() {
+                    on_payload(payload.as_slice());
+                }
+            },
         );
     }
 }
@@ -469,11 +479,17 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
             match message {
                 FloatMessage::Info(info) => {
                     *identity = Some(info);
-                    if let FloatPackageIdentity::Float { major, minor, .. } = info {
+                    if let FloatPackageIdentity::Float {
+                        major,
+                        minor,
+                        patch,
+                    } = info
+                    {
                         output.push(SessionOutput::Event(DeviceEvent::read_only_response(
                             ReadOnlyResponse::Firmware(FirmwareInfo {
                                 firmware_major: Some(Measured::reported(u16::from(major))),
                                 firmware_minor: Some(Measured::reported(u16::from(minor))),
+                                firmware_patch: Some(Measured::reported(u16::from(patch))),
                                 ..FirmwareInfo::default()
                             }),
                         )));
@@ -605,5 +621,51 @@ mod tests {
             &mut out,
         );
         assert_eq!(codec.confirmed_vehicle_kind(), Some(VehicleKind::Onewheel));
+        assert!(matches!(
+            out.first(),
+            Some(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+                ReadOnlyResponse::Firmware(fw)
+            ))) if fw.firmware_major.map(|v| v.value) == Some(2)
+                && fw.firmware_minor.map(|v| v.value) == Some(1)
+                && fw.firmware_patch.map(|v| v.value) == Some(0)
+        ));
+    }
+
+    #[test]
+    fn vesc_custom_decoder_rejects_malformed_0x04_and_preserves_following_0x03_frame() {
+        let mut long_payload = vec![
+            VESC_COMM_CUSTOM_APP_DATA,
+            FLOAT_PACKAGE_INTERFACE_ID,
+            FLOAT_CMD_GET_INFO,
+            2,
+            1,
+            0,
+        ];
+        long_payload.extend_from_slice(b"Float");
+        long_payload.resize(260, 0);
+        let len = u16::try_from(long_payload.len()).expect("260 fits u16");
+        let mut valid_long = vec![0x03];
+        valid_long.extend_from_slice(&len.to_be_bytes());
+        valid_long.extend_from_slice(&long_payload);
+        valid_long.extend_from_slice(&crc16_xmodem(&long_payload).to_be_bytes());
+        valid_long.push(0x03);
+        assert_eq!(valid_long.first(), Some(&0x03));
+
+        // Corrupt/spoofed 0x04 header whose byte 8 happens to land on valid_long's leading 0x03.
+        let mut wire = vec![0x04, 0x00, 0x00, 0x02, 0xaa, 0xbb, 0xcc, 0xdd];
+        wire.extend_from_slice(&valid_long);
+
+        let mut decoder = VescCustomFrameDecoder::default();
+        let mut decoded_count = 0_usize;
+        decoder.feed_bytes(&wire, |payload| {
+            assert_ne!(payload.len(), 0);
+            if matches!(
+                decode_float_payload(payload),
+                Some(FloatMessage::Info(FloatPackageIdentity::Float { .. }))
+            ) {
+                decoded_count += 1;
+            }
+        });
+        assert_eq!(decoded_count, 1);
     }
 }

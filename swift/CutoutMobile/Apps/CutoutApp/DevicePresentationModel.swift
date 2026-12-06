@@ -218,7 +218,7 @@ final class DevicePresentationModel {
         guard let candidate, candidate.support.isSupported else { return nil }
         let route = candidate.support.connectionRoute
         let protocolFamily = candidate.protocolFamily
-        guard route != nil || protocolFamily == .vesc || protocolFamily == .backfire || protocolFamily == .catalog
+        guard route != nil || (protocolFamily?.allowsRoutelessAdmission == true)
         else {
             return nil
         }

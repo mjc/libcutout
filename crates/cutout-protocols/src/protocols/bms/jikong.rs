@@ -38,6 +38,8 @@ pub const JIKONG_CMD_CELL_INFO: u8 = 0x96;
 /// Command to request device info (`0x97`).
 pub const JIKONG_CMD_DEVICE_INFO: u8 = 0x97;
 
+/// Frame type for settings/configuration frames (`0x01`).
+pub const JIKONG_FRAME_SETTINGS: u8 = 0x01;
 /// Frame type for cell/pack status (`0x02`).
 pub const JIKONG_FRAME_CELL_STATUS: u8 = 0x02;
 /// Frame type for device info (`0x03`).
@@ -209,7 +211,10 @@ pub fn decode_jikong_cell_status(
     let raw = &frame.raw;
     let voltage_mv = i32::try_from(wire::le_u32(raw, layout.field_offset(150))?).ok()?;
     let current_ma = wire::le_i32(raw, layout.field_offset(158))?;
-    let fault_flags = u64::from(wire::le_u32(raw, layout.field_offset(166))?);
+    let fault_flags = match layout {
+        Jk02Layout::Cells32S => u64::from(wire::le_u32(raw, 166)?),
+        Jk02Layout::Cells24S => u64::from(wire::le_u16(raw, 136)?),
+    };
     let balancer = *raw.get(layout.field_offset(172))? != 0;
     let soc_pct = *raw.get(layout.field_offset(173))?;
     let remaining_mah = wire::le_u32(raw, layout.field_offset(174))?;
@@ -377,7 +382,9 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
                         snap.emit_events(monotonic_ms, output);
                     }
                 } else {
-                    if frame.frame_type == JIKONG_FRAME_CELL_STATUS || frame.frame_type == 0x01 {
+                    if frame.frame_type == JIKONG_FRAME_CELL_STATUS
+                        || frame.frame_type == JIKONG_FRAME_SETTINGS
+                    {
                         self.validated_frame_count = self.validated_frame_count.saturating_add(1);
                     }
                     if !self.requested_device_info {
@@ -394,6 +401,14 @@ impl ReadOnlyProtocolCodec for JikongBmsCodec {
                 }
             }
         }
+    }
+
+    fn poll_interval_ms(&self) -> Option<u64> {
+        Some(2_000)
+    }
+
+    fn on_tick(&mut self, monotonic_ms: MonotonicTimestamp, output: &mut Vec<SessionOutput>) {
+        self.encode_read_command(CommandKind::RequestBatteryInfo, monotonic_ms, output);
     }
 
     fn encode_read_command(
@@ -620,5 +635,33 @@ mod tests {
             &mut out,
         );
         assert_ne!(out.len(), 0);
+    }
+
+    #[test]
+    fn jikong_24s_layout_keeps_mos_temp_134_disjoint_from_alarms_136() {
+        let mut raw = [0_u8; JIKONG_RX_FRAME_LEN];
+        raw[0..4].copy_from_slice(&JIKONG_RX_HEADER);
+        raw[4] = JIKONG_FRAME_CELL_STATUS;
+        raw[118..122].copy_from_slice(&50_400_u32.to_le_bytes()); // 150 - 32
+        raw[126..130].copy_from_slice(&(-4_000_i32).to_le_bytes()); // 158 - 32
+        raw[130..132].copy_from_slice(&240_i16.to_le_bytes()); // 24.0 C T1
+        raw[132..134].copy_from_slice(&250_i16.to_le_bytes()); // 25.0 C T2
+        raw[134..136].copy_from_slice(&310_i16.to_le_bytes()); // 31.0 C MOS (must not set faults)
+        raw[136..138].copy_from_slice(&0x0402_u16.to_le_bytes()); // u16 alarms at 136..138
+        raw[299] = sum8(&raw[..299]);
+        let frame = JikongFrame {
+            frame_type: JIKONG_FRAME_CELL_STATUS,
+            raw,
+        };
+        let snap = decode_jikong_cell_status(&frame, Jk02Layout::Cells24S)
+            .expect("decode 24S cell status");
+        assert_eq!(snap.fault_flags, Some(0x0402));
+        assert_eq!(
+            snap.temperatures
+                .iter()
+                .map(|t| t.as_millicelsius())
+                .collect::<Vec<_>>(),
+            vec![24_000, 25_000, 31_000]
+        );
     }
 }

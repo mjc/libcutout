@@ -306,7 +306,8 @@ impl DeviceSession {
             DeviceSessionEngine::Veteran(session) => session.next_tick_at(),
             DeviceSessionEngine::Begode(session) => session.next_tick_at(),
             DeviceSessionEngine::Vesc(session) => session.next_tick_at(),
-            DeviceSessionEngine::Backfire(_) | DeviceSessionEngine::ReadOnly(_) => None,
+            DeviceSessionEngine::Backfire(_) => None,
+            DeviceSessionEngine::ReadOnly(session) => session.next_tick_at(),
         }
     }
 
@@ -324,7 +325,8 @@ impl DeviceSession {
             DeviceSessionEngine::Vesc(session) => {
                 session.setting_authorization_expires_at(authorization)
             }
-            DeviceSessionEngine::Backfire(_) | DeviceSessionEngine::ReadOnly(_) => None,
+            DeviceSessionEngine::Backfire(_) => None,
+            DeviceSessionEngine::ReadOnly(session) => session.next_tick_at(),
         }
     }
 

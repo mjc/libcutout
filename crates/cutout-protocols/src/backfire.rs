@@ -218,7 +218,12 @@ pub fn discovery_subscription_channels(fingerprints: &[GattFingerprint]) -> Vec<
         let blanket = BluetoothServiceUuid::DISCOVERY_NOTIFICATION_SERVICES
             .iter()
             .any(|known| known.as_bytes() == &service);
-        let pinned_catalog = fingerprint.roles.supports_notify()
+        let is_standard_battery_level = fingerprint.service
+            == crate::protocols::ble_cycling::BLE_BATTERY_SERVICE_CHANNEL
+            && fingerprint.characteristic
+                == crate::protocols::ble_cycling::BLE_BATTERY_LEVEL_CHANNEL;
+        let pinned_catalog = !is_standard_battery_level
+            && fingerprint.roles.supports_notify()
             && crate::PROTOCOL_DESCRIPTORS.iter().any(|descriptor| {
                 descriptor.allows_notify_pair(fingerprint.service, fingerprint.characteristic)
             });
@@ -863,6 +868,21 @@ mod tests {
         assert_eq!(
             discovery_subscription_channels(&[telemetry, telemetry, other_notify, ffe1_notify]),
             vec![BACKFIRE_TELEMETRY_CHANNEL, ffe1]
+        );
+
+        let vesc_notify = fingerprint(
+            crate::NORDIC_UART_SERVICE_CHANNEL,
+            crate::VESC_NOTIFY_CHANNEL,
+            GattRoles::empty().with_notify(),
+        );
+        let battery_level = fingerprint(
+            crate::protocols::ble_cycling::BLE_BATTERY_SERVICE_CHANNEL,
+            crate::protocols::ble_cycling::BLE_BATTERY_LEVEL_CHANNEL,
+            GattRoles::empty().with_notify(),
+        );
+        assert_eq!(
+            discovery_subscription_channels(&[vesc_notify, battery_level]),
+            vec![crate::VESC_NOTIFY_CHANNEL]
         );
     }
 

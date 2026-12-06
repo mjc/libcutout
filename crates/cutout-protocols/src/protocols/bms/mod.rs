@@ -95,6 +95,10 @@ impl StandaloneBmsSnapshot {
         self.pack_voltage.is_some()
             || self.pack_current.is_some()
             || self.soc.is_some()
+            || self.soh_percent.is_some()
+            || self.remaining_capacity_mah.is_some()
+            || self.design_capacity_mah.is_some()
+            || self.cycle_count.is_some()
             || self.cell_voltages.iter().any(Option::is_some)
             || !self.temperatures.is_empty()
     }

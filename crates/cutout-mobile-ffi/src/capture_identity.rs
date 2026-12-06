@@ -123,11 +123,14 @@ impl MobilePevcapCaptureBuilder {
         evidence: Option<String>,
         detail: Option<String>,
     ) -> MobileCaptureWriteOutcomeDto {
-        map_identity_write(
-            &self
-                .writer
-                .update_resolved_identity(identity.into(), evidence, detail),
-        )
+        let Ok(resolved_identity) = cutout_core::PevcapResolvedIdentity::try_from(identity) else {
+            return MobileCaptureWriteOutcomeDto::Rejected;
+        };
+        map_identity_write(&self.writer.update_resolved_identity(
+            resolved_identity,
+            evidence,
+            detail,
+        ))
     }
 }
 
@@ -621,7 +624,8 @@ mod tests {
         let identity: cutout_core::PevcapResolvedIdentity =
             capture_resolved_identity(Some(DiscoveryElectricUnicycleModel::Falcon))
                 .unwrap()
-                .into();
+                .try_into()
+                .unwrap();
         assert_eq!(
             builder.update_capture_identity_metadata(identity.clone(), None, None),
             Some(MobileCaptureWriteOutcomeDto::Accepted)
@@ -747,7 +751,10 @@ mod tests {
             MobileCaptureWriteOutcomeDto::Accepted
         );
         let metadata = builder.metadata();
-        assert_eq!(metadata.resolved_identity, Some(identity.into()));
+        assert_eq!(
+            metadata.resolved_identity,
+            Some(identity.try_into().unwrap())
+        );
         assert_eq!(
             metadata.annotations,
             [

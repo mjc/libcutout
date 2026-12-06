@@ -4922,7 +4922,7 @@ impl RideDatabase {
     ) -> Result<PendingRideLifecycleTransition, StorageError> {
         let occurred_at_ms = wall_clock_now_milliseconds()?;
         let (reply, response) = response_channel();
-        self.enqueue_blocking(Command::Transition {
+        self.enqueue(Command::Transition {
             ride_id,
             event,
             occurred_at_ms,

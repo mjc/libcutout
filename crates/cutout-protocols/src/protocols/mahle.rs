@@ -11,9 +11,9 @@
 
 use arrayvec::ArrayString;
 use cutout_core::{
-    BatteryLevel, Capabilities, CommandKind, DeviceEvent, Distance, GattChannel,
-    MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, TransportAction, VehicleKind,
-    Voltage, WriteMode, WritePayload,
+    BatteryLevel, Capabilities, CommandKind, DeviceEvent, Distance, FirmwareInfo, GattChannel,
+    Measured, MonotonicTimestamp, ReadOnlyResponse, SessionOutput, Speed, TelemetryDelta,
+    TransportAction, VehicleKind, Voltage, WriteMode, WritePayload,
 };
 
 use crate::gatt::bluetooth_base_uuid;
@@ -144,7 +144,11 @@ pub struct MahleCodec {
     version: Option<MahleProtocolVersion>,
     vin: Option<ArrayString<32>>,
     last_assist_level: Option<u8>,
+    version_poll_attempts: u8,
 }
+
+const MAHLE_PROTOCOL_POLL_INTERVAL_MS: u64 = 2_000;
+const MAHLE_MAX_PROTOCOL_POLL_ATTEMPTS: u8 = 3;
 
 impl MahleCodec {
     /// Returns the established protocol version, if a `$P` response has been observed.
@@ -206,6 +210,19 @@ impl ReadOnlyProtocolCodec for MahleCodec {
         self.version = None;
         self.vin = None;
         self.last_assist_level = None;
+        self.version_poll_attempts = 0;
+    }
+
+    fn poll_interval_ms(&self) -> Option<u64> {
+        (self.version.is_none() && self.version_poll_attempts < MAHLE_MAX_PROTOCOL_POLL_ATTEMPTS)
+            .then_some(MAHLE_PROTOCOL_POLL_INTERVAL_MS)
+    }
+
+    fn on_tick(&mut self, monotonic_ms: MonotonicTimestamp, output: &mut Vec<SessionOutput>) {
+        if self.version.is_none() && self.version_poll_attempts < MAHLE_MAX_PROTOCOL_POLL_ATTEMPTS {
+            self.version_poll_attempts = self.version_poll_attempts.saturating_add(1);
+            self.encode_read_command(CommandKind::RequestFirmwareInfo, monotonic_ms, output);
+        }
     }
 
     fn ingest_notification(
@@ -224,7 +241,23 @@ impl ReadOnlyProtocolCodec for MahleCodec {
             && let Some(rest) = bytes.get(2..)
             && let Some(text) = wire::ascii_trimmed(rest)
         {
-            self.version = Some(MahleProtocolVersion::parse(text));
+            let version = MahleProtocolVersion::parse(text);
+            self.version = Some(version);
+            let protocol_version = match version {
+                MahleProtocolVersion::V100 => Some(100_u16),
+                MahleProtocolVersion::V102 => Some(102_u16),
+                MahleProtocolVersion::V200 => Some(200_u16),
+                MahleProtocolVersion::V300 => Some(300_u16),
+                MahleProtocolVersion::Ebm | MahleProtocolVersion::Unknown(_) => None,
+            };
+            if let Some(proto_ver) = protocol_version {
+                output.push(SessionOutput::Event(DeviceEvent::read_only_response(
+                    ReadOnlyResponse::Firmware(FirmwareInfo {
+                        protocol_version: Some(Measured::reported(proto_ver)),
+                        ..FirmwareInfo::default()
+                    }),
+                )));
+            }
             return;
         }
         // VIN reply: "$V<vin>"
@@ -304,7 +337,13 @@ mod tests {
             MonotonicTimestamp::new(30),
             &mut out,
         );
-        assert_eq!(out.len(), 1);
+        assert_eq!(out.len(), 2);
+        assert!(matches!(
+            out.first(),
+            Some(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
+                ReadOnlyResponse::Firmware(fw)
+            ))) if fw.protocol_version.map(|v| v.value) == Some(200)
+        ));
         assert!(decode_telemetry(&MahleProtocolVersion::V200, &[0_u8; 19]).is_none());
 
         // Legacy 19-byte EBM layout decodes under Ebm only.

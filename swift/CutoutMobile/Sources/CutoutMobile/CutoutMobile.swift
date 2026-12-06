@@ -118,6 +118,10 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
         }
     }
 
+    public var allowsRoutelessAdmission: Bool {
+        self == .vesc || self == .backfire || self == .catalog
+    }
+
     var detectionAnnotation: String {
         switch self {
         case .veteranLeaperkimNosfet: "veteran_leaperkim_nosfet"
@@ -540,6 +544,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
     public let kind: SessionActionKind
     public let channel: Data
     public let bytes: Data
+    public let writeMode: MobileWriteModeDto?
     /// Rust-owned transport operation identity for native receipt correlation.
     public let operationID: UInt64?
     /// Typed admission for application discovery, independent from the settings lane.
@@ -556,6 +561,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
         kind: SessionActionKind,
         channel: Data,
         bytes: Data,
+        writeMode: MobileWriteModeDto? = nil,
         operationID: UInt64? = nil,
         applicationQuery: MobileApplicationQueryWriteDto? = nil,
         phoneDrive: MobilePhoneDriveWriteDto? = nil,
@@ -568,6 +574,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
         self.kind = kind
         self.channel = channel
         self.bytes = bytes
+        self.writeMode = writeMode
         self.operationID = operationID
         self.applicationQuery = applicationQuery
         self.phoneDrive = phoneDrive
@@ -629,6 +636,7 @@ public struct SessionAction: Equatable, Hashable, Sendable {
         self.kind = SessionActionKind(dto.kind)
         self.channel = dto.channel
         self.bytes = dto.bytes
+        self.writeMode = dto.writeMode
         self.operationID = dto.operationId
         self.applicationQuery = dto.applicationQuery
         self.phoneDrive = dto.phoneDrive
@@ -4890,6 +4898,13 @@ public enum CoreBluetoothPlannedOperation: Equatable, Hashable, Sendable {
         bytes: Data,
         operationID: UInt64
     )
+    case writeWithResponse(channel: BluetoothUuid, bytes: Data)
+    /// A native write-with-response carrying the Rust operation identity that owns it.
+    case writeWithResponseWithOperationID(
+        channel: BluetoothUuid,
+        bytes: Data,
+        operationID: UInt64
+    )
     case disconnect
 }
 
@@ -4911,15 +4926,24 @@ public struct CoreBluetoothTransportPlanner: Equatable, Hashable, Sendable {
             guard let channel = BluetoothUuid(action.channel) else {
                 return []
             }
+            let withResponse = action.writeMode == .withResponse
             return chunked(action.bytes, by: Int(writeLimit.rawValue)).map { bytes in
                 if let operationID = action.operationID {
-                    return .writeWithoutResponseWithOperationID(
-                        channel: channel,
-                        bytes: bytes,
-                        operationID: operationID
-                    )
+                    return withResponse
+                        ? .writeWithResponseWithOperationID(
+                            channel: channel,
+                            bytes: bytes,
+                            operationID: operationID
+                        )
+                        : .writeWithoutResponseWithOperationID(
+                            channel: channel,
+                            bytes: bytes,
+                            operationID: operationID
+                        )
                 }
-                return .writeWithoutResponse(channel: channel, bytes: bytes)
+                return withResponse
+                    ? .writeWithResponse(channel: channel, bytes: bytes)
+                    : .writeWithoutResponse(channel: channel, bytes: bytes)
             }
         case .disconnect:
             return [.disconnect]
@@ -4993,6 +5017,10 @@ public protocol CoreBluetoothOperationSink: AnyObject {
         channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
         onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
     ) -> CoreBluetoothWriteDisposition
+    func writeWithResponse(
+        channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+    ) -> CoreBluetoothWriteDisposition
     func canSubmitWithoutResponse() -> Bool
     func disconnect()
     func peripheralIsReadyToSendWithoutResponse()
@@ -5033,6 +5061,14 @@ extension CoreBluetoothOperationSink {
     public func canSubmitWithoutResponse() -> Bool { true }
     public func peripheralIsReadyToSendWithoutResponse() {}
     public func clearPendingWithoutResponseWrites() {}
+
+    public func writeWithResponse(
+        channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+        onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+    ) -> CoreBluetoothWriteDisposition {
+        onReceipt(.rejected)
+        return .rejected
+    }
 }
 
 /// Queue-confined pending native writes, including their eventual transport receipts.
@@ -5163,6 +5199,20 @@ public struct CoreBluetoothOperationExecutor {
                 return .rejected
             }
             return sink.writeWithoutResponse(
+                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
+        case .writeWithResponse(let channel, let bytes):
+            guard let sink else {
+                onWriteReceipt(.rejected)
+                return .rejected
+            }
+            return sink.writeWithResponse(
+                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
+        case .writeWithResponseWithOperationID(let channel, let bytes, _):
+            guard let sink else {
+                onWriteReceipt(.rejected)
+                return .rejected
+            }
+            return sink.writeWithResponse(
                 channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
         case .disconnect:
             sink?.disconnect()
@@ -5557,20 +5607,43 @@ extension CoreBluetoothScanPolicy {
             channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
             onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
         ) -> CoreBluetoothWriteDisposition {
+            submitWrite(
+                channel: channel, bytes: bytes, writeType: .withoutResponse,
+                priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
+            )
+        }
+
+        public func writeWithResponse(
+            channel: BluetoothUuid, bytes: Data, priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+            onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+        ) -> CoreBluetoothWriteDisposition {
+            submitWrite(
+                channel: channel, bytes: bytes, writeType: .withResponse,
+                priority: priority, isCurrent: isCurrent, onReceipt: onReceipt
+            )
+        }
+
+        private func submitWrite(
+            channel: BluetoothUuid, bytes: Data, writeType: CBCharacteristicWriteType,
+            priority: CoreBluetoothWritePriority, isCurrent: @escaping () -> Bool,
+            onReceipt: @escaping (CoreBluetoothWriteDisposition) -> Void
+        ) -> CoreBluetoothWriteDisposition {
             guard let characteristic = peripheral.characteristic(for: channel) else {
                 onReceipt(.rejected)
                 return .rejected
             }
-            guard characteristic.properties.contains(.writeWithoutResponse) else {
+            let requiredProperty: CBCharacteristicProperties =
+                writeType == .withResponse ? .write : .writeWithoutResponse
+            guard characteristic.properties.contains(requiredProperty) else {
                 onReceipt(.rejected)
                 return .rejected
             }
             return pendingWithoutResponseWrites.submit(
-                canSend: { peripheral.canSendWriteWithoutResponse },
+                canSend: { writeType == .withResponse || peripheral.canSendWriteWithoutResponse },
                 priority: priority,
                 isCurrent: isCurrent,
                 write: { [peripheral] in
-                    peripheral.writeValue(bytes, for: characteristic, type: .withoutResponse)
+                    peripheral.writeValue(bytes, for: characteristic, type: writeType)
                 },
                 onReceipt: onReceipt
             )

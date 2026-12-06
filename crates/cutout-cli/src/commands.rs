@@ -324,15 +324,20 @@ fn replay_pevcap_stream(
     header: &PevcapHeader,
     profile: SessionProfile,
 ) -> Result<PevcapReplayReport> {
-    if profile == SessionProfile::Auto
-        && let Some(ProtocolFamily::Catalog(id)) = header
+    if profile == SessionProfile::Auto {
+        if let Some(ProtocolFamily::Catalog(id)) = header
             .resolved_identity
             .as_ref()
             .and_then(|identity| identity.protocol_family)
-    {
-        let reactor = cutout_protocols::CatalogProtocolSession::open_protocol_session(id)
-            .ok_or_else(|| anyhow::anyhow!("unknown catalog protocol {}", id.as_str()))?;
-        return replay_pevcap_stream_with_session(path, format, reactor);
+        {
+            return replay_catalog_pevcap_stream(path, format, id);
+        }
+        if header.resolved_identity.is_none()
+            && !auto_pevcap_has_legacy_annotations(header)
+            && let Some(id) = detect_catalog_protocol_from_pevcap(path, format)?
+        {
+            return replay_catalog_pevcap_stream(path, format, id);
+        }
     }
     let selected = selected_pevcap_replay_profile_from_header(header, profile)?;
     if selected.is_falcon() {
@@ -356,6 +361,82 @@ fn replay_pevcap_stream(
             selected.session_registration()?.construct(),
         )
     }
+}
+
+fn auto_pevcap_has_legacy_annotations(header: &PevcapHeader) -> bool {
+    header
+        .annotations
+        .iter()
+        .any(|annotation| match annotation.as_str() {
+            "route=vesc"
+            | "route=vesc_onewheel"
+            | "protocol_detection_resolved=vesc"
+            | "route=electric_unicycle"
+            | "protocol_detection_resolved=electric_unicycle" => true,
+            _ => false,
+        })
+}
+
+fn detect_catalog_protocol_from_pevcap(
+    path: &std::path::Path,
+    format: PevcapFormat,
+) -> Result<Option<cutout_core::ProtocolId>> {
+    let mut reader = pevcap_reader(path, format)?;
+    let header = reader.header().clone();
+    let mut state = cutout_core::CutoutSessionState::default();
+    let mut detector = cutout_protocols::DeviceDetectionSession::new();
+    let gatt = header.gatt_fingerprints;
+    if !gatt.is_empty() {
+        let _ = detector.observe(
+            &mut state,
+            cutout_protocols::DeviceDetectionEvent::Gatt { gatt: &gatt },
+        );
+    }
+    while let Some(record) = reader.next_record()? {
+        if record.direction != PevcapDirection::Inbound {
+            continue;
+        }
+        let channel = record.characteristic;
+        let service = record.service.or_else(|| {
+            gatt.iter()
+                .find(|fp| fp.characteristic == channel)
+                .map(|fp| fp.service)
+        });
+        let resolution = detector.observe(
+            &mut state,
+            cutout_protocols::DeviceDetectionEvent::NotificationOnChannel {
+                channel,
+                service,
+                bytes: record.bytes.as_ref(),
+            },
+        );
+        if let cutout_protocols::ProtocolFamilyState::Catalog(id) = resolution.protocol {
+            return Ok(Some(id));
+        }
+        if resolution.protocol != cutout_protocols::ProtocolFamilyState::Unknown {
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+fn replay_catalog_pevcap_stream(
+    path: &std::path::Path,
+    format: PevcapFormat,
+    id: cutout_core::ProtocolId,
+) -> Result<PevcapReplayReport> {
+    let reactor = cutout_protocols::CatalogProtocolSession::open_protocol_session(id)
+        .ok_or_else(|| anyhow::anyhow!("unknown catalog protocol {}", id.as_str()))?;
+    let byte_stream_chunking =
+        cutout_protocols::protocols::catalog::catalog_supports_byte_stream_chunking(id);
+    Ok(replay_pevcap_stream_with_record_context_mode(
+        path,
+        format,
+        reactor,
+        byte_stream_chunking,
+        |_, _| {},
+    )?
+    .0)
 }
 
 fn replay_vesc_pevcap_stream(
@@ -401,6 +482,20 @@ where
     S: Clone + ProtocolSession,
     F: Copy + FnMut(cutout_core::PevcapReplayRecord<'_>, &mut HostSession<S>),
 {
+    replay_pevcap_stream_with_record_context_mode(path, format, session, true, record_context)
+}
+
+fn replay_pevcap_stream_with_record_context_mode<S, F>(
+    path: &std::path::Path,
+    format: PevcapFormat,
+    session: S,
+    supports_byte_stream_chunking: bool,
+    record_context: F,
+) -> Result<(PevcapReplayReport, HostSession<S>)>
+where
+    S: Clone + ProtocolSession,
+    F: Copy + FnMut(cutout_core::PevcapReplayRecord<'_>, &mut HostSession<S>),
+{
     let mut reader = pevcap_reader(path, format)?;
     let contains_link_up = pevcap_contains_link_up(path, format)?;
     let mut host = HostSession::new(session.clone());
@@ -412,7 +507,11 @@ where
         contains_link_up,
         record_context,
     )?;
-    let arbitrary_lengths = whole_stats.arbitrary_notification_chunk_lengths();
+    let arbitrary_lengths = if supports_byte_stream_chunking {
+        whole_stats.arbitrary_notification_chunk_lengths()
+    } else {
+        Vec::new()
+    };
     let whole = pevcap_stream_semantic_events(
         path,
         format,
@@ -421,22 +520,30 @@ where
         contains_link_up,
         record_context,
     )?;
-    let one_byte = pevcap_stream_semantic_events(
-        path,
-        format,
-        session.clone(),
-        PevcapReplayMode::OneByte,
-        contains_link_up,
-        record_context,
-    )?;
-    let arbitrary = pevcap_stream_semantic_events(
-        path,
-        format,
-        session,
-        PevcapReplayMode::Lengths(&arbitrary_lengths),
-        contains_link_up,
-        record_context,
-    )?;
+    let one_byte = if supports_byte_stream_chunking {
+        pevcap_stream_semantic_events(
+            path,
+            format,
+            session.clone(),
+            PevcapReplayMode::OneByte,
+            contains_link_up,
+            record_context,
+        )?
+    } else {
+        whole.clone()
+    };
+    let arbitrary = if supports_byte_stream_chunking {
+        pevcap_stream_semantic_events(
+            path,
+            format,
+            session,
+            PevcapReplayMode::Lengths(&arbitrary_lengths),
+            contains_link_up,
+            record_context,
+        )?
+    } else {
+        whole.clone()
+    };
     let comparison = ReplayChunkComparison {
         whole_semantic_events: cutout_core::SemanticEventCount::from_events(whole.0.len()),
         one_byte_semantic_events: cutout_core::SemanticEventCount::from_events(one_byte.0.len()),
@@ -7925,5 +8032,51 @@ mod tests {
         ] {
             assert_eq!(command_kind_name(kind), expected);
         }
+    }
+
+    #[test]
+    fn pevcap_replay_auto_detects_unresolved_catalog_and_handles_packet_protocols() {
+        use cutout_protocols::protocols::onewheel_fm::{
+            ONEWHEEL_FM_BATTERY_VOLTAGE_CHANNEL, ONEWHEEL_FM_SERVICE_CHANNEL,
+        };
+
+        let (mut capture, path, _) = public_vesc_auto_replay_fixture();
+        capture.header.resolved_identity = None;
+        capture.header.annotations.clear();
+        capture.header.gatt_fingerprints.clear();
+        capture.header.gatt_fingerprints.push(GattFingerprint {
+            service: ONEWHEEL_FM_SERVICE_CHANNEL,
+            characteristic: ONEWHEEL_FM_BATTERY_VOLTAGE_CHANNEL,
+            roles: cutout_core::GattRoles::empty().with_notify(),
+            verification: VerificationStatus::HardwareVerified,
+        });
+        capture.records = vec![PevcapRecord::inbound_notification(
+            ms(10),
+            ONEWHEEL_FM_BATTERY_VOLTAGE_CHANNEL,
+            ONEWHEEL_FM_SERVICE_CHANNEL,
+            600_u16.to_be_bytes().to_vec(),
+        )];
+        let bytes = capture
+            .encode(PevcapEncoding::Jsonl)
+            .expect("encode pevcap");
+        fs::write(&path, bytes).expect("write pevcap");
+
+        let report = replay_pevcap_stream(
+            &path,
+            PevcapFormat::Jsonl,
+            &capture.header,
+            SessionProfile::Auto,
+        )
+        .expect("unresolved catalog Onewheel FM capture auto-detects cleanly");
+        let _ = fs::remove_file(&path);
+        assert!(report.chunk_one_byte_matches);
+        assert!(report.chunk_arbitrary_matches);
+        assert_eq!(
+            report
+                .telemetry_snapshot
+                .voltage
+                .map(|v| v.value.as_millivolts()),
+            Some(60_000)
+        );
     }
 }

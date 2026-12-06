@@ -4047,6 +4047,18 @@ pub fn mobile_subscription_requires_notify(channel: Vec<u8>) -> bool {
     cutout_protocols::subscription_requires_notify(&GattChannel::from_bytes(channel))
 }
 
+/// Human-readable display name for a known lowercase catalog protocol slug.
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports owned strings"
+)]
+#[uniffi::export]
+pub fn mobile_catalog_protocol_display_name(catalog_protocol_id: String) -> Option<String> {
+    cutout_core::ProtocolId::from_known_slug(&catalog_protocol_id)
+        .map(|id| id.display_name().to_owned())
+}
+
 /// Service to bind when a channel UUID occurs under more than one service.
 ///
 /// Backfire telemetry returns F1F0. Other channels return nothing.
@@ -5134,6 +5146,15 @@ pub enum MobileSessionOutputKindDto {
     BmsSnapshot,
 }
 
+/// Transport write acknowledgement mode exported to mobile BLE hosts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileWriteModeDto {
+    /// ATT write with response (`WRITE_TYPE_DEFAULT` / `.withResponse`).
+    WithResponse,
+    /// ATT write without response (`WRITE_TYPE_NO_RESPONSE` / `.withoutResponse`).
+    WithoutResponse,
+}
+
 /// Mobile output DTO.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileSessionOutputDto {
@@ -5145,6 +5166,10 @@ pub struct MobileSessionOutputDto {
 
     /// Transport payload bytes.
     pub bytes: Vec<u8>,
+
+    /// Authoritative ATT write mode when `kind == Write`.
+    #[uniffi(default = None)]
+    pub write_mode: Option<MobileWriteModeDto>,
 
     /// Rust-owned transport operation identity, when this is a write.
     pub operation_id: Option<u64>,
@@ -16111,27 +16136,34 @@ impl From<MobileVerifiedStringDto> for VerifiedValue<String> {
     }
 }
 
-impl From<MobileResolvedIdentityDto> for PevcapResolvedIdentity {
-    fn from(identity: MobileResolvedIdentityDto) -> Self {
-        let protocol_family = match identity.protocol_family {
-            Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet) => {
+impl TryFrom<MobileResolvedIdentityDto> for PevcapResolvedIdentity {
+    type Error = ();
+
+    fn try_from(identity: MobileResolvedIdentityDto) -> Result<Self, Self::Error> {
+        let protocol_family = match (
+            identity.protocol_family,
+            identity.catalog_protocol_id.as_deref(),
+        ) {
+            (Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet), None) => {
                 Some(ProtocolFamily::VeteranLeaperkimNosfet)
             }
-            Some(MobileProtocolFamilyDto::BegodeGotway) => Some(ProtocolFamily::BegodeGotway),
-            Some(MobileProtocolFamilyDto::Vesc) => Some(ProtocolFamily::Vesc),
-            Some(MobileProtocolFamilyDto::Backfire) => Some(ProtocolFamily::Backfire),
-            Some(MobileProtocolFamilyDto::Catalog) => identity
-                .catalog_protocol_id
-                .as_deref()
-                .and_then(cutout_core::ProtocolId::from_known_slug)
-                .map(ProtocolFamily::Catalog),
-            None => None,
+            (Some(MobileProtocolFamilyDto::BegodeGotway), None) => {
+                Some(ProtocolFamily::BegodeGotway)
+            }
+            (Some(MobileProtocolFamilyDto::Vesc), None) => Some(ProtocolFamily::Vesc),
+            (Some(MobileProtocolFamilyDto::Backfire), None) => Some(ProtocolFamily::Backfire),
+            (Some(MobileProtocolFamilyDto::Catalog), Some(slug)) => {
+                let id = cutout_core::ProtocolId::from_known_slug(slug).ok_or(())?;
+                Some(ProtocolFamily::Catalog(id))
+            }
+            (None, None) => None,
+            _ => return Err(()),
         };
-        Self {
+        Ok(Self {
             protocol_family,
             model: identity.model.map(Into::into),
             firmware: identity.firmware.map(Into::into),
-        }
+        })
     }
 }
 
@@ -16175,6 +16207,7 @@ impl MobileSessionOutputDto {
             kind,
             channel: Vec::new(),
             bytes: Vec::new(),
+            write_mode: None,
             operation_id: None,
             application_query: None,
             phone_drive: None,
@@ -16229,13 +16262,19 @@ impl From<SessionOutputDto> for MobileSessionOutputDto {
             SessionOutputDto::Transport(TransportActionDto::Write {
                 channel,
                 bytes,
+                mode,
                 operation_id,
                 application_query,
                 phone_drive,
-                ..
             }) => {
                 let mut output =
                     Self::transport(MobileSessionOutputKindDto::Write, channel.to_vec(), bytes);
+                output.write_mode = Some(match mode {
+                    cutout_core::WriteModeDto::WithResponse => MobileWriteModeDto::WithResponse,
+                    cutout_core::WriteModeDto::WithoutResponse => {
+                        MobileWriteModeDto::WithoutResponse
+                    }
+                });
                 output.operation_id = operation_id;
                 output.application_query = application_query.map(Into::into);
                 output.phone_drive = phone_drive.map(Into::into);
@@ -20695,16 +20734,29 @@ mod tests {
         assert_eq!(jbd.connection_route, None);
         assert_eq!(jbd.protocol_family, Some(MobileProtocolFamilyDto::Catalog));
 
-        let resolved: PevcapResolvedIdentity = MobileResolvedIdentityDto {
+        let resolved = PevcapResolvedIdentity::try_from(MobileResolvedIdentityDto {
             protocol_family: Some(MobileProtocolFamilyDto::Catalog),
             catalog_protocol_id: Some("kingsong".to_owned()),
             model: None,
             firmware: None,
-        }
-        .into();
+        })
+        .expect("valid catalog resolved identity");
         assert_eq!(
             resolved.protocol_family,
             Some(ProtocolFamily::Catalog(cutout_core::ProtocolId::KINGSONG))
+        );
+        assert!(
+            PevcapResolvedIdentity::try_from(MobileResolvedIdentityDto {
+                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+                catalog_protocol_id: None,
+                model: None,
+                firmware: None,
+            })
+            .is_err()
+        );
+        assert_eq!(
+            mobile_catalog_protocol_display_name("kingsong".to_owned()).as_deref(),
+            Some("KingSong EUC")
         );
     }
 

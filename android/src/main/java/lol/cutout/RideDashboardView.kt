@@ -76,8 +76,7 @@ class RideDashboardView(
         active = value.session?.connection?.transport?.let { it != MobileConnectionTransportStateDto.DISCONNECTED } == true
         val readiness = value.session?.connection?.readiness
         val snapshot = value.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
-        classificationRequirement = identity?.takeIf { it.protocol == MobileProtocolFamilyDto.VESC }
-            ?.classificationRequirement
+        classificationRequirement = identity?.classificationRequirement
         applicationDiscoveryFailed = when (identity?.vescApplicationQuery) {
             is MobileVescApplicationQueryStateDto.KnownUnsent,
             is MobileVescApplicationQueryStateDto.PartialUncertain -> true
@@ -181,7 +180,7 @@ class RideDashboardView(
                 add(ui.label("vesc.metric.trip") to recordingTripText())
                 add(ui.label("vesc.metric.ride_time") to recordingDurationText())
             }
-            if (identity?.protocol == MobileProtocolFamilyDto.BACKFIRE) {
+            if (showsBoardDistances()) {
                 add(ui.label("vesc.metric.trip") to boardDistanceText(snapshot?.tripDistance))
                 add(ui.label("ride.metric.odometer") to boardDistanceText(snapshot?.distance))
             }
@@ -755,8 +754,10 @@ class RideDashboardView(
         }
     }
 
-    private fun showsBoardDistances(): Boolean =
-        latestPresentation?.session?.identity?.protocol == MobileProtocolFamilyDto.BACKFIRE
+    private fun showsBoardDistances(): Boolean = when (latestPresentation?.session?.identity?.protocol) {
+        MobileProtocolFamilyDto.BACKFIRE, MobileProtocolFamilyDto.CATALOG -> true
+        else -> false
+    }
 
     private fun boardDistanceText(reading: DistanceReading?): String =
         reading?.value?.value?.let { RideMetricFormatting.distance(context, it.toDouble() / 1_000.0) }

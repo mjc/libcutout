@@ -29,6 +29,7 @@ final class CutoutSessionBluetoothWriteAdapter {
     func submit(
         channel: BluetoothUuid,
         bytes: Data,
+        writeType: CBCharacteristicWriteType = .withoutResponse,
         priority: CoreBluetoothWritePriority = .ordinary,
         peripheral: CBPeripheral,
         characteristic: CBCharacteristic,
@@ -39,9 +40,9 @@ final class CutoutSessionBluetoothWriteAdapter {
             channel: channel,
             bytes: bytes,
             priority: priority,
-            canSend: { peripheral.canSendWriteWithoutResponse },
+            canSend: { writeType == .withResponse || peripheral.canSendWriteWithoutResponse },
             isCurrent: isCurrent,
-            write: { peripheral.writeValue(bytes, for: characteristic, type: .withoutResponse) },
+            write: { peripheral.writeValue(bytes, for: characteristic, type: writeType) },
             onReceipt: onReceipt
         )
     }

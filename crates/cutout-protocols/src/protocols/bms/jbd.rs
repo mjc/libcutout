@@ -304,6 +304,14 @@ impl ReadOnlyProtocolCodec for JbdBmsCodec {
         }
     }
 
+    fn poll_interval_ms(&self) -> Option<u64> {
+        Some(2_000)
+    }
+
+    fn on_tick(&mut self, monotonic_ms: MonotonicTimestamp, output: &mut Vec<SessionOutput>) {
+        self.encode_read_command(CommandKind::RequestBatteryInfo, monotonic_ms, output);
+    }
+
     fn encode_read_command(
         &mut self,
         kind: CommandKind,

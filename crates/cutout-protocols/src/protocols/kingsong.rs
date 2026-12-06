@@ -309,6 +309,7 @@ pub struct KingSongCodec {
     last_serial: Option<KingSongSerialEvidence>,
     last_alarms: Option<KingSongSpeedAlarms>,
     last_integrity: Option<KingSongIntegrity>,
+    startup_firmware_queried: bool,
 }
 
 impl KingSongCodec {
@@ -372,6 +373,18 @@ impl ReadOnlyProtocolCodec for KingSongCodec {
         self.last_serial = None;
         self.last_alarms = None;
         self.last_integrity = None;
+        self.startup_firmware_queried = false;
+    }
+
+    fn poll_interval_ms(&self) -> Option<u64> {
+        (!self.startup_firmware_queried).then_some(2_000)
+    }
+
+    fn on_tick(&mut self, monotonic_ms: MonotonicTimestamp, output: &mut Vec<SessionOutput>) {
+        if !self.startup_firmware_queried {
+            self.startup_firmware_queried = true;
+            self.encode_read_command(CommandKind::RequestFirmwareInfo, monotonic_ms, output);
+        }
     }
 
     fn ingest_notification(

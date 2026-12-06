@@ -4618,6 +4618,14 @@ final class CutoutSessionCoreTests: XCTestCase {
             XCTAssertEqual(pevLocalizedText(key), expected)
             XCTAssertEqual(protocolIdentityFallbackDisplayName(protocolFamily: protocolFamily), pevLocalizedText(key))
         }
+        XCTAssertEqual(
+            protocolIdentityFallbackDisplayName(protocolFamily: .catalog, catalogProtocolID: "kingsong"),
+            "KingSong EUC"
+        )
+        XCTAssertEqual(
+            protocolIdentityFallbackDisplayName(protocolFamily: .catalog, catalogProtocolID: nil),
+            pevLocalizedText("protocol_identity.fallback.unknown")
+        )
     }
 
     @MainActor

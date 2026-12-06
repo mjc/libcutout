@@ -489,6 +489,27 @@ pub fn find_protocol_descriptor(id: &str) -> Option<&'static ProtocolDescriptor>
     PROTOCOL_DESCRIPTORS.iter().find(|desc| desc.id == id)
 }
 
+/// Returns whether `id` parses an arbitrary BLE byte stream across arbitrary ATT chunk
+/// boundaries (vs. discrete characteristic-packet protocols whose notifications never split mid-field).
+#[must_use]
+pub const fn catalog_supports_byte_stream_chunking(id: ProtocolId) -> bool {
+    !matches_packet_framed_catalog_id(id)
+}
+
+const fn matches_packet_framed_catalog_id(id: ProtocolId) -> bool {
+    match id {
+        ProtocolId::ONEWHEEL_FM_LEGACY
+        | ProtocolId::TUYA_BLE_TRANSPORT
+        | ProtocolId::BLE_CYCLING_SENSORS
+        | ProtocolId::SHIMANO_STEPS
+        | ProtocolId::MAHLE_EBIKEMOTION
+        | ProtocolId::BOSCH_LDI
+        | ProtocolId::COWBOY_EBIKE
+        | ProtocolId::STARK_VARG => true,
+        _ => false,
+    }
+}
+
 /// Iterates over all candidate protocol descriptors bound to `service` without allocating.
 pub fn protocols_for_service(
     service: GattChannel,

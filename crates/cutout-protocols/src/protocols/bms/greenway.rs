@@ -270,6 +270,14 @@ impl ReadOnlyProtocolCodec for GreenwayBmsCodec {
         }
     }
 
+    fn poll_interval_ms(&self) -> Option<u64> {
+        Some(2_000)
+    }
+
+    fn on_tick(&mut self, monotonic_ms: MonotonicTimestamp, output: &mut Vec<SessionOutput>) {
+        self.encode_read_command(CommandKind::RequestBatteryInfo, monotonic_ms, output);
+    }
+
     fn encode_read_command(
         &mut self,
         kind: CommandKind,
@@ -439,6 +447,28 @@ mod tests {
                 obs.voltage.as_millivolts(),
                 3_900 + i32::try_from(i).unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn greenway_optional_health_and_capacity_registers_emit_snapshot() {
+        for (reg, value) in [
+            (GREENWAY_REG_SOH, 97_u32),
+            (GREENWAY_REG_CYCLE_CHARGE, 12_500_u32),
+            (GREENWAY_REG_CYCLES, 48_u32),
+            (GREENWAY_REG_DESIGN_CAP, 15_000_u32),
+        ] {
+            let raw = build_greenway_response(reg, &value.to_le_bytes());
+            let mut reassembler = GreenwayFrameReassembler::default();
+            let mut frame = None;
+            for &b in &raw {
+                if let Ok(Some(parsed)) = reassembler.feed_byte(b) {
+                    frame = Some(parsed);
+                }
+            }
+            let snap = decode_greenway_frame(&frame.expect("valid greenway frame"))
+                .expect("optional register should emit snapshot");
+            assert_eq!(snap.raw_page_selector, reg);
         }
     }
 }

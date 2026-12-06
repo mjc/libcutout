@@ -267,13 +267,18 @@ impl ReadOnlyProtocolCodec for OnewheelFmCodec {
         // Zero battery percentage or temperature can legitimately appear provisionally on
         // pre-handshake firmware (e.g. HW 4208 / FW 4134), so suppress without permanently locking
         // unless pack voltage itself is still locked at 0.0 V.
-        if raw_be == 0 && self.access_state != OnewheelAccessState::Unlocked {
+        if self.access_state != OnewheelAccessState::Unlocked && bytes.iter().all(|&b| b == 0) {
             if channel == ONEWHEEL_FM_BATTERY_VOLTAGE_CHANNEL {
                 self.access_state = OnewheelAccessState::AuthRequired;
                 return;
             }
             if channel == ONEWHEEL_FM_BATTERY_REMAINING_CHANNEL
                 || channel == ONEWHEEL_FM_TEMPERATURES_CHANNEL
+                || channel == ONEWHEEL_FM_BATTERY_TEMP_CHANNEL
+                || channel == ONEWHEEL_FM_CURRENT_CHANNEL
+                || channel == ONEWHEEL_FM_PITCH_CHANNEL
+                || channel == ONEWHEEL_FM_ROLL_CHANNEL
+                || channel == ONEWHEEL_FM_STATUS_ERROR_CHANNEL
             {
                 return;
             }
@@ -552,5 +557,28 @@ mod tests {
         );
         assert_eq!(codec.access_state(), OnewheelAccessState::Unlocked);
         assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn all_zero_secondary_channels_are_suppressed_before_unlock() {
+        let mut codec = OnewheelFmCodec::default();
+        let mut out = Vec::new();
+        for channel in [
+            ONEWHEEL_FM_BATTERY_TEMP_CHANNEL,
+            ONEWHEEL_FM_CURRENT_CHANNEL,
+            ONEWHEEL_FM_PITCH_CHANNEL,
+            ONEWHEEL_FM_ROLL_CHANNEL,
+            ONEWHEEL_FM_STATUS_ERROR_CHANNEL,
+        ] {
+            codec.ingest_notification(
+                channel,
+                Some(ONEWHEEL_FM_SERVICE_CHANNEL),
+                &[0x00, 0x00],
+                MonotonicTimestamp::new(10),
+                &mut out,
+            );
+        }
+        assert_eq!(out.len(), 0);
+        assert_eq!(codec.access_state(), OnewheelAccessState::Unknown);
     }
 }

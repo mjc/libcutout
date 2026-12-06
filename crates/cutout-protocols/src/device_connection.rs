@@ -134,6 +134,73 @@ pub enum CaptureIdentityUpdate {
     Invalidated,
 }
 
+const MAX_CATALOG_BUFFERED_PREFIX_CHUNKS: usize = 128;
+const MAX_CATALOG_BUFFERED_PREFIX_BYTES: usize = 2_048;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PendingCatalogNotification {
+    channel: GattChannel,
+    service: Option<GattChannel>,
+    bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct PendingCatalogBufferedPrefix {
+    chunks: Vec<PendingCatalogNotification>,
+    total_bytes: usize,
+    overflowed: bool,
+}
+
+impl PendingCatalogBufferedPrefix {
+    fn clear(&mut self) {
+        self.chunks.clear();
+        self.total_bytes = 0;
+        self.overflowed = false;
+    }
+
+    fn record_chunk(&mut self, channel: GattChannel, service: Option<GattChannel>, bytes: &[u8]) {
+        if self.overflowed {
+            return;
+        }
+        let next_total = self.total_bytes.saturating_add(bytes.len());
+        if self.chunks.len() < MAX_CATALOG_BUFFERED_PREFIX_CHUNKS
+            && next_total <= MAX_CATALOG_BUFFERED_PREFIX_BYTES
+        {
+            self.chunks.push(PendingCatalogNotification {
+                channel,
+                service,
+                bytes: bytes.to_vec(),
+            });
+            self.total_bytes = next_total;
+        } else {
+            self.chunks.clear();
+            self.total_bytes = 0;
+            self.overflowed = true;
+        }
+    }
+
+    fn take_matching_descriptor(
+        &mut self,
+        protocol_id: crate::ProtocolId,
+    ) -> Vec<PendingCatalogNotification> {
+        let taken = core::mem::take(&mut self.chunks);
+        self.total_bytes = 0;
+        self.overflowed = false;
+        let Some(descriptor) = crate::find_protocol_descriptor(protocol_id.as_str()) else {
+            return Vec::new();
+        };
+        taken
+            .into_iter()
+            .filter(|chunk| {
+                chunk.service.map_or_else(
+                    || descriptor.notify_channels.contains(&chunk.channel),
+                    |service| descriptor.allows_notify_pair(service, chunk.channel),
+                )
+            })
+            .collect()
+    }
+}
+
 /// Authoritative device connection, backed by the existing state and protocol owners.
 #[derive(Debug, Default)]
 pub struct DeviceConnectionSession {
@@ -146,7 +213,7 @@ pub struct DeviceConnectionSession {
     /// Protocol-selected decoder, never selected by native model dispatch.
     device: Option<DeviceSession>,
     /// Bounded buffered catalog detection prefix chunks replayed once after `LinkUp`.
-    pending_catalog_buffered_prefix: Vec<(GattChannel, Option<GattChannel>, Vec<u8>)>,
+    pending_catalog_buffered_prefix: PendingCatalogBufferedPrefix,
     last_input_at: MonotonicTimestamp,
     vesc_board_profile: Option<crate::VescBoardProfile>,
     user_vesc_drivetrains: std::collections::BTreeMap<
@@ -889,35 +956,25 @@ impl DeviceConnectionSession {
         if let DeviceDetectionEvent::Gatt { .. } = event {
             self.pending_catalog_buffered_prefix.clear();
         }
-        let notification_record = match event {
-            DeviceDetectionEvent::NotificationOnChannel {
-                channel,
-                service,
-                bytes,
-            } => Some((channel, service, bytes.to_vec())),
-            _ => None,
-        };
         let resolution = self.detector.observe(&mut self.state, event);
-        if let Some((channel, service, bytes)) = notification_record {
+        if let DeviceDetectionEvent::NotificationOnChannel {
+            channel,
+            service,
+            bytes,
+        } = event
+        {
             let now_catalog_buffered = self.detector.catalog_probes_have_buffered_input();
-            if resolution.protocol == crate::ProtocolFamilyState::Unknown && now_catalog_buffered {
-                let total_bytes: usize = self
-                    .pending_catalog_buffered_prefix
-                    .iter()
-                    .map(|(_, _, chunk)| chunk.len())
-                    .sum();
-                if self.pending_catalog_buffered_prefix.len() < 8
-                    && total_bytes.saturating_add(bytes.len()) <= 2_048
-                {
+            match resolution.protocol {
+                crate::ProtocolFamilyState::Unknown if now_catalog_buffered => {
                     self.pending_catalog_buffered_prefix
-                        .push((channel, service, bytes));
-                } else {
-                    self.pending_catalog_buffered_prefix.clear();
+                        .record_chunk(channel, service, bytes);
                 }
-            } else if resolution.protocol == crate::ProtocolFamilyState::Unknown
-                && !now_catalog_buffered
-            {
-                self.pending_catalog_buffered_prefix.clear();
+                crate::ProtocolFamilyState::Unknown | crate::ProtocolFamilyState::Catalog(_) => {
+                    if resolution.protocol == crate::ProtocolFamilyState::Unknown {
+                        self.pending_catalog_buffered_prefix.clear();
+                    }
+                }
+                _ => self.pending_catalog_buffered_prefix.clear(),
             }
         }
         // Retain accepted evidence before a terminal transition retires its token.
@@ -1008,28 +1065,43 @@ impl DeviceConnectionSession {
     }
 
     fn replay_pending_catalog_prefix(
-        pending_prefix: &mut Vec<(GattChannel, Option<GattChannel>, Vec<u8>)>,
-        is_catalog: bool,
+        pending_prefix: &mut PendingCatalogBufferedPrefix,
+        catalog_protocol_id: Option<crate::ProtocolId>,
         device: &mut DeviceSession,
         input: &SessionInputDto,
         result: &mut DeviceSessionStep,
     ) {
-        if is_catalog
-            && !pending_prefix.is_empty()
+        if let Some(protocol_id) = catalog_protocol_id
+            && !pending_prefix.chunks.is_empty()
             && let SessionInputDto::LinkUp { monotonic_ms, .. } = input
         {
-            for (channel, service, prefix_bytes) in core::mem::take(pending_prefix) {
+            for chunk in pending_prefix.take_matching_descriptor(protocol_id) {
                 let replay_step = device.ingest_typed(&SessionInputDto::Notification {
-                    channel: channel.as_bytes(),
-                    service: service.map(GattChannel::as_bytes),
-                    bytes: prefix_bytes,
+                    channel: chunk.channel.as_bytes(),
+                    service: chunk.service.map(GattChannel::as_bytes),
+                    bytes: chunk.bytes,
                     monotonic_ms: *monotonic_ms,
                 });
                 result.outputs.extend(replay_step.outputs);
                 result.error = result.error.or(replay_step.error);
-                result.bms_observation_summary = replay_step.bms_observation_summary;
-                result.bms_temperature_summary = replay_step.bms_temperature_summary;
-                result.bms_current_summary = replay_step.bms_current_summary;
+                if replay_step.bms_observation_summary.observed_count > 0
+                    || !replay_step.bms_observation_summary.observations.is_empty()
+                {
+                    result.bms_observation_summary = replay_step.bms_observation_summary;
+                }
+                if replay_step
+                    .bms_temperature_summary
+                    .highest_temperature
+                    .is_some()
+                    || !replay_step.bms_temperature_summary.readings.is_empty()
+                {
+                    result.bms_temperature_summary = replay_step.bms_temperature_summary;
+                }
+                if replay_step.bms_current_summary.current.is_some()
+                    || replay_step.bms_current_summary.pack_currents.is_some()
+                {
+                    result.bms_current_summary = replay_step.bms_current_summary;
+                }
             }
         }
     }
@@ -1081,9 +1153,10 @@ impl DeviceConnectionSession {
         let is_catalog = device.catalog_protocol_id().is_some();
         let mut result = device.ingest_typed(input);
         Self::filter_catalog_subscribe_outputs(is_catalog, &self.state.identity.gatt, &mut result);
+        let catalog_protocol_id = device.catalog_protocol_id();
         Self::replay_pending_catalog_prefix(
             &mut self.pending_catalog_buffered_prefix,
-            is_catalog,
+            catalog_protocol_id,
             device,
             input,
             &mut result,
@@ -2544,5 +2617,224 @@ mod tests {
             pwm.requested,
             Some(cutout_core::DeviceSettingValue::Number(85))
         );
+    }
+
+    #[test]
+    fn fifteen_chunk_jikong_prefix_replays_cleanly_after_link_up() {
+        use crate::protocols::bms::jikong::{
+            JIKONG_DATA_CHANNEL, JIKONG_FRAME_DEVICE_INFO, JIKONG_RX_FRAME_LEN,
+            JIKONG_SERVICE_CHANNEL,
+        };
+        let mut info = [0_u8; JIKONG_RX_FRAME_LEN];
+        info[0..4].copy_from_slice(&[0x55, 0xaa, 0xeb, 0x90]);
+        info[4] = JIKONG_FRAME_DEVICE_INFO;
+        info[30..36].copy_from_slice(b"V11.24");
+        info[299] = crate::wire_crc::sum8(&info[..299]);
+
+        let mut owner = DeviceConnectionSession::default();
+        let token = begin(&mut owner, "JK-BMS");
+        let gatt = [cutout_core::GattFingerprint {
+            service: JIKONG_SERVICE_CHANNEL,
+            characteristic: JIKONG_DATA_CHANNEL,
+            roles: cutout_core::GattRoles::empty()
+                .with_notify()
+                .with_write_without_response(),
+            verification: cutout_core::VerificationStatus::SourceVerified,
+        }];
+        let _ = owner.observe_for_attempt(&token, DeviceDetectionEvent::Gatt { gatt: &gatt });
+
+        // Stray chunk on another channel before resolution must not pollute Jikong replay.
+        let _ = owner.observe_for_attempt(
+            &token,
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel: crate::NORDIC_UART_NOTIFY_CHANNEL,
+                service: Some(crate::NORDIC_UART_SERVICE_CHANNEL),
+                bytes: &[0x02, 0x01, 0x04],
+            },
+        );
+
+        let chunks: Vec<&[u8]> = info.chunks(20).collect();
+        assert_eq!(chunks.len(), 15);
+        for &chunk in chunks.iter().take(14) {
+            let res = owner.observe_for_attempt(
+                &token,
+                DeviceDetectionEvent::NotificationOnChannel {
+                    channel: JIKONG_DATA_CHANNEL,
+                    service: Some(JIKONG_SERVICE_CHANNEL),
+                    bytes: chunk,
+                },
+            );
+            assert_eq!(
+                res.map(|r| r.protocol),
+                Some(crate::ProtocolFamilyState::Unknown)
+            );
+        }
+        let resolved = owner.observe_for_attempt(
+            &token,
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel: JIKONG_DATA_CHANNEL,
+                service: Some(JIKONG_SERVICE_CHANNEL),
+                bytes: chunks[14],
+            },
+        );
+        assert_eq!(
+            resolved.map(|r| r.protocol),
+            Some(crate::ProtocolFamilyState::Catalog(
+                crate::ProtocolId::JIKONG_BMS
+            ))
+        );
+
+        owner.resolve(&token, false, MonotonicTimestamp::new(10));
+        let _ = owner
+            .ingest(
+                &token,
+                &SessionInputDto::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                    max_write_len: None,
+                },
+            )
+            .expect("verified Jikong LinkUp replays first 14 chunks");
+        let step = owner
+            .ingest(
+                &token,
+                &SessionInputDto::Notification {
+                    channel: JIKONG_DATA_CHANNEL.as_bytes(),
+                    service: Some(JIKONG_SERVICE_CHANNEL.as_bytes()),
+                    bytes: chunks[14].to_vec(),
+                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 20 },
+                },
+            )
+            .expect("chunk 15 completes device-info frame");
+        assert!(step.result.outputs.iter().any(|output| matches!(
+            output,
+            SessionOutput::Event(cutout_core::DeviceEvent::ReadOnlyResponse(
+                cutout_core::ReadOnlyResponse::Firmware(fw)
+            )) if fw.firmware_major.map(|v| v.value) == Some(11)
+        )));
+    }
+
+    #[test]
+    fn verified_jbd_session_schedules_periodic_battery_polling() {
+        use crate::protocols::bms::jbd::{
+            JBD_NOTIFY_CHANNEL, JBD_SERVICE_CHANNEL, JBD_WRITE_CHANNEL,
+        };
+
+        let mut jbd_owner = DeviceConnectionSession::default();
+        let token = begin(&mut jbd_owner, "JBD");
+        let gatt = [cutout_core::GattFingerprint {
+            service: JBD_SERVICE_CHANNEL,
+            characteristic: JBD_NOTIFY_CHANNEL,
+            roles: cutout_core::GattRoles::empty().with_notify(),
+            verification: cutout_core::VerificationStatus::SourceVerified,
+        }];
+        let _ = jbd_owner.observe_for_attempt(&token, DeviceDetectionEvent::Gatt { gatt: &gatt });
+        let mut jbd_frame = vec![0xdd, 0x03, 0x00, 27];
+        jbd_frame.extend_from_slice(&[0_u8; 27]);
+        jbd_frame[4..6].copy_from_slice(&5040_u16.to_be_bytes());
+        jbd_frame[23] = 85;
+        let sum = crate::wire_crc::twos_complement_sum16(&jbd_frame[2..]);
+        jbd_frame.extend_from_slice(&sum.to_be_bytes());
+        jbd_frame.push(0x77);
+        let observed = jbd_owner.observe_for_attempt(
+            &token,
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel: JBD_NOTIFY_CHANNEL,
+                service: Some(JBD_SERVICE_CHANNEL),
+                bytes: &jbd_frame,
+            },
+        );
+        assert_eq!(
+            observed.map(|r| r.protocol),
+            Some(crate::ProtocolFamilyState::Catalog(
+                crate::ProtocolId::JBD_BMS
+            ))
+        );
+        jbd_owner.resolve(&token, false, MonotonicTimestamp::new(10));
+        let _ = jbd_owner
+            .ingest(
+                &token,
+                &SessionInputDto::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                    max_write_len: None,
+                },
+            )
+            .expect("verified JBD LinkUp succeeds");
+        assert_eq!(
+            jbd_owner.next_wakeup_at(&token, true),
+            Some(MonotonicTimestamp::new(110))
+        );
+        let tick = jbd_owner
+            .ingest(
+                &token,
+                &SessionInputDto::Tick {
+                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 110 },
+                },
+            )
+            .expect("JBD polling tick emits reads");
+        assert!(tick.result.outputs.iter().any(|output| matches!(
+            output,
+            SessionOutput::Transport(cutout_core::TransportAction::Write { channel, .. })
+                if *channel == JBD_WRITE_CHANNEL
+        )));
+        assert_eq!(
+            jbd_owner.next_wakeup_at(&token, true),
+            Some(MonotonicTimestamp::new(2_110))
+        );
+    }
+
+    #[test]
+    fn mahle_session_polls_protocol_version_until_received() {
+        use crate::protocols::mahle::{
+            MAHLE_NOTIFY_CHANNEL, MAHLE_QUERY_PROTOCOL, MAHLE_WRITE_CHANNEL,
+        };
+
+        let mut mahle = crate::protocols::GenericReadOnlySession::new(
+            crate::protocols::mahle::MahleCodec::default(),
+        );
+        let mut out = Vec::new();
+        cutout_core::ProtocolSession::handle(
+            &mut mahle,
+            cutout_core::SessionInput::LinkUp(cutout_core::LinkInfo {
+                monotonic_ms: MonotonicTimestamp::new(10),
+                max_write_len: None,
+            }),
+            &mut out,
+        );
+        out.clear();
+        cutout_core::ProtocolSession::handle(
+            &mut mahle,
+            cutout_core::SessionInput::Tick {
+                monotonic_ms: MonotonicTimestamp::new(110),
+            },
+            &mut out,
+        );
+        assert!(out.iter().any(|item| matches!(
+            item,
+            SessionOutput::Transport(cutout_core::TransportAction::Write { channel, bytes, .. })
+                if *channel == MAHLE_WRITE_CHANNEL && bytes.as_slice() == MAHLE_QUERY_PROTOCOL
+        )));
+        out.clear();
+        cutout_core::ProtocolSession::handle(
+            &mut mahle,
+            cutout_core::SessionInput::Notification {
+                channel: MAHLE_NOTIFY_CHANNEL,
+                service: None,
+                bytes: b"$P200",
+                monotonic_ms: MonotonicTimestamp::new(120),
+            },
+            &mut out,
+        );
+        out.clear();
+        cutout_core::ProtocolSession::handle(
+            &mut mahle,
+            cutout_core::SessionInput::Tick {
+                monotonic_ms: MonotonicTimestamp::new(2_110),
+            },
+            &mut out,
+        );
+        assert!(!out.iter().any(|item| matches!(
+            item,
+            SessionOutput::Transport(cutout_core::TransportAction::Write { .. })
+        )));
     }
 }
