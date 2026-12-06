@@ -22,6 +22,7 @@ import lol.cutout.R
 import lol.cutout.RideCockpitPalette
 import lol.cutout.RideDashboardView
 import lol.cutout.RideDetailAggregatesView
+import lol.cutout.RideDetailTimelineView
 import lol.cutout.RideHistoryController
 import lol.cutout.RideHistoryPanel
 import lol.cutout.RideMapLayerMode
@@ -62,6 +63,7 @@ import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupInputDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
@@ -203,12 +205,32 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertTrue(week8Node.contentDescription.toString().isNotBlank())
             assertTrue(week8Node.isClickable)
             assertFalse(week8Node.isSelected)
+            val week0Bounds = android.graphics.Rect()
+            checkNotNull(provider.createAccessibilityNodeInfo(0)).getBoundsInScreen(week0Bounds)
+            assertTrue(
+                "Empty weekly bar virtual target should span full column",
+                week0Bounds.height() >= CutoutUi(activity).dp(48),
+            )
+            assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+            assertTrue(checkNotNull(provider.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)).isAccessibilityFocused)
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
             assertEquals(7.toUByte(), controller.state.selectedWeek?.weekIndex)
             val week8SelectedNode = checkNotNull(provider.createAccessibilityNodeInfo(7))
             assertTrue(week8SelectedNode.isSelected)
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
             assertNull(controller.state.selectedWeek)
+
+            val singularDesc = weeklyChart.accessibilityDescriptionForBar(
+                0,
+                MobileRideHistoryWeeklyBucketDto(0u, 0uL, 0uL, 1u, 1_609_344uL, 1_000uL),
+            )
+            val pluralDesc = weeklyChart.accessibilityDescriptionForBar(
+                0,
+                MobileRideHistoryWeeklyBucketDto(0u, 0uL, 0uL, 3u, 4_828_032uL, 3_000uL),
+            )
+            assertTrue("Expected singular '1 ride' in '$singularDesc'", singularDesc.contains("1 ride"))
+            assertFalse("Unexpected plural '1 rides' in '$singularDesc'", singularDesc.contains("1 rides"))
+            assertTrue("Expected plural '3 rides' in '$pluralDesc'", pluralDesc.contains("3 rides"))
 
             // Tap week 7 -> filters to current week, then Clear button clears it.
             val bar7 = checkNotNull(weeklyChart.barBounds(7))
@@ -350,21 +372,40 @@ class LocalPhase2AnalyticsAndDemoTest {
                 mapSurface.lastSpeedSegments.isNotEmpty(),
             )
 
+            // Switching map layers preserves the scrubbed timeline cursor instead of resetting to 0:00.
+            val initialTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
+            initialTimeline.seekToElapsedMs(2_000uL)
+            assertEquals(2_000uL, initialTimeline.currentCursor()?.cursorElapsedMs)
+
             val switcher = tagged<RideMapLayerSwitcherView>(panel, "ride_detail_map_layer_switcher")
             assertEquals(RideMapLayerMode.STANDARD, switcher.currentMode())
             assertTrue(tagged<Button>(switcher, "ride_detail_layer_satellite").performClick())
             assertEquals(RideMapLayerMode.SATELLITE, mapSurface.currentLayerMode())
             assertEquals(RideMapLayerMode.SATELLITE, controller.state.mapLayerMode)
             assertTrue(tagged<Button>(switcher, "ride_detail_layer_satellite").isSelected)
+            val afterSatelliteTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
+            assertEquals(2_000uL, afterSatelliteTimeline.currentCursor()?.cursorElapsedMs)
 
             assertTrue(tagged<Button>(switcher, "ride_detail_layer_hybrid").performClick())
             assertEquals(RideMapLayerMode.HYBRID, mapSurface.currentLayerMode())
             assertTrue(tagged<Button>(switcher, "ride_detail_layer_hybrid").isSelected)
+            val afterHybridTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
+            assertEquals(2_000uL, afterHybridTimeline.currentCursor()?.cursorElapsedMs)
 
             // Navigating back restores Standard layer mode on both the map surface and controller state.
             assertTrue(panel.handleBack())
             assertEquals(RideMapLayerMode.STANDARD, mapSurface.currentLayerMode())
             assertEquals(RideMapLayerMode.STANDARD, controller.state.mapLayerMode)
+
+            // Changing search/date/vehicle filters clears any active week selection.
+            controller.toggleWeekFilter(controller.state.rollupItems.let { items ->
+                mobileComputeWeeklyRideSeries(controller.currentWallClockMs(), items).lastOrNull()
+            })
+            assertNotNull(controller.state.selectedWeek)
+            controller.setSearch("week-clear")
+            assertNull(controller.state.selectedWeek)
+            controller.setSearch("")
+            shadowOf(activity.mainLooper).idle()
 
             // Partial aggregate coverage (second ride never opened in detail) suppresses Fastest & Most climb PRs.
             recordShortRide(runtime, System.currentTimeMillis() - 30_000L, latDelta = 0.0009)
@@ -563,6 +604,11 @@ class LocalPhase2AnalyticsAndDemoTest {
             val sessionTextsAfter = children(sessionStrip).filterIsInstance<TextView>().map { it.text.toString() }.toList()
             assertEquals(gpsTextBefore, gpsTextAfter)
             assertEquals(sessionTextsBefore, sessionTextsAfter)
+
+            // Subsequent Demo simulator tick must also keep real phone GPS speed isolated.
+            demoCtrl.stepBy(250uL)
+            layoutAtPhoneSize(activity, root)
+            assertEquals(gpsTextBefore, findTag(root, "ride.gps.speed")?.let { (it as TextView).text.toString() })
 
             assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()

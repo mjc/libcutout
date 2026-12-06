@@ -75,6 +75,7 @@ class DemoModeController(
     private var connectionGeneration: ULong = 1uL
     private var revision: ULong = 0uL
     private var tickRunnable: Runnable? = null
+    private var tickerPaused: Boolean = false
 
     val isActive: Boolean
         get() = simulator != null
@@ -85,6 +86,7 @@ class DemoModeController(
 
     fun start(profile: MobileDemoVehicleProfileDto) {
         stopInternal(notify = false)
+        tickerPaused = false
         connectionGeneration += 1uL
         revision = 0uL
         elapsedMs = 0uL
@@ -136,11 +138,24 @@ class DemoModeController(
         stopInternal(notify = true)
     }
 
+    fun pauseTicker() {
+        tickerPaused = true
+        tickRunnable?.let(handler::removeCallbacks)
+        tickRunnable = null
+    }
+
+    fun resumeTicker() {
+        if (!tickerPaused) return
+        tickerPaused = false
+        scheduleNextTick()
+    }
+
     override fun close() {
         stopInternal(notify = false)
     }
 
     private fun stopInternal(notify: Boolean) {
+        tickerPaused = false
         tickRunnable?.let(handler::removeCallbacks)
         tickRunnable = null
         simulator?.close()
@@ -151,7 +166,7 @@ class DemoModeController(
 
     private fun scheduleNextTick() {
         tickRunnable?.let(handler::removeCallbacks)
-        if (tickIntervalMs <= 0L || simulator == null) return
+        if (tickerPaused || tickIntervalMs <= 0L || simulator == null) return
         val runnable = object : Runnable {
             override fun run() {
                 val sim = simulator ?: return

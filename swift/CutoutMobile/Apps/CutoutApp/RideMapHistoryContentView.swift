@@ -73,6 +73,7 @@ struct RideMapHistoryContentView: View {
     private var selectedRide: MobileRideMapHistorySummaryDto? {
         guard let selectedRideID else { return nil }
         return rides.first { $0.rideID == selectedRideID }
+            ?? weeklyWindowRides.first { $0.rideID == selectedRideID }
     }
 
     private var isSelectedRouteLoading: Bool {
@@ -206,14 +207,14 @@ struct RideMapHistoryContentView: View {
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 10)
                             }
-                            if isLoading && rides.isEmpty {
+                            if isLoading && rides.isEmpty && weeklyWindowRides.isEmpty {
                                 ProgressView(localizedAppText("ride_map.history_loading"))
                                     .tint(PevColors.yellow)
                                     .frame(maxWidth: .infinity, alignment: .top)
                                     .padding(24)
-                            } else if rides.isEmpty, historyError != nil {
+                            } else if rides.isEmpty && weeklyWindowRides.isEmpty, historyError != nil {
                                 RideMapHistoryErrorState(load: load)
-                            } else if rides.isEmpty {
+                            } else if rides.isEmpty && weeklyWindowRides.isEmpty {
                                 RideMapHistoryEmptyState(
                                     canLoadMore: canLoadMore,
                                     includeShortRides: includeShortRides,
@@ -228,43 +229,51 @@ struct RideMapHistoryContentView: View {
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 10)
 
-                                RideHistoryPersonalRecordsBar(
-                                    candidates: prCandidates,
-                                    onSelectRide: select
-                                )
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 10)
+                                if rides.isEmpty && selectedWeekBucket == nil {
+                                    RideMapHistoryEmptyState(
+                                        canLoadMore: canLoadMore,
+                                        includeShortRides: includeShortRides,
+                                        loadMore: loadMore
+                                    )
+                                } else {
+                                    RideHistoryPersonalRecordsBar(
+                                        candidates: prCandidates,
+                                        onSelectRide: select
+                                    )
+                                    .padding(.horizontal, 16)
+                                    .padding(.bottom, 10)
 
-                                RideMapHistoryRouteSection(
-                                    displayPoints: displayPoints,
-                                    routeID: selectedRideID ?? "history",
-                                    projectionVersion: projectionVersion,
-                                    endpointMetadata: endpointMetadata,
-                                    cameraRegion: cameraRegion,
-                                    segments: segments,
-                                    mapHeight: RideViewportLayout.mapHeight(for: visibleHeight),
-                                    state: selectedRouteState,
-                                    pointsTruncated: pointsTruncated,
-                                    segmentsOmittedByBudget: segmentsOmittedByBudget,
-                                    mapPosition: $mapPosition,
-                                    isApplyingCamera: $isApplyingCamera,
-                                    cameraDidChange: cameraDidChange,
-                                    cameraSpanDidChange: cameraSpanDidChange,
-                                    defaultCameraSpan: defaultCameraSpan,
-                                    previouslyFittedCameraID: previouslyFittedCameraID,
-                                    cameraFitDidApply: cameraFitDidApply
-                                )
-                                RideMapHistoryListSection(
-                                    rides: visibleRides,
-                                    canLoadMore: selectedWeekBucket == nil && canLoadMore,
-                                    selectedRideID: selectedRideID,
-                                    thumbnailsByRideID: thumbnailsByRideID,
-                                    emptyMessage: selectedWeekBucket != nil
-                                        ? pevLocalizedText("ride_analytics.weekly.empty_week")
-                                        : nil,
-                                    select: select,
-                                    loadMore: loadMore
-                                )
+                                    RideMapHistoryRouteSection(
+                                        displayPoints: displayPoints,
+                                        routeID: selectedRideID ?? "history",
+                                        projectionVersion: projectionVersion,
+                                        endpointMetadata: endpointMetadata,
+                                        cameraRegion: cameraRegion,
+                                        segments: segments,
+                                        mapHeight: RideViewportLayout.mapHeight(for: visibleHeight),
+                                        state: selectedRouteState,
+                                        pointsTruncated: pointsTruncated,
+                                        segmentsOmittedByBudget: segmentsOmittedByBudget,
+                                        mapPosition: $mapPosition,
+                                        isApplyingCamera: $isApplyingCamera,
+                                        cameraDidChange: cameraDidChange,
+                                        cameraSpanDidChange: cameraSpanDidChange,
+                                        defaultCameraSpan: defaultCameraSpan,
+                                        previouslyFittedCameraID: previouslyFittedCameraID,
+                                        cameraFitDidApply: cameraFitDidApply
+                                    )
+                                    RideMapHistoryListSection(
+                                        rides: visibleRides,
+                                        canLoadMore: selectedWeekBucket == nil && canLoadMore,
+                                        selectedRideID: selectedRideID,
+                                        thumbnailsByRideID: thumbnailsByRideID,
+                                        emptyMessage: selectedWeekBucket != nil
+                                            ? pevLocalizedText("ride_analytics.weekly.empty_week")
+                                            : nil,
+                                        select: select,
+                                        loadMore: loadMore
+                                    )
+                                }
                             }
                         }
                     }

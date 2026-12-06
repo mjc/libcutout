@@ -446,24 +446,28 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
     fun setSearch(value: String) {
         if (searchText == value) return
         searchText = value
+        state = state.copy(selectedWeek = null)
         refresh()
     }
 
     fun setVehicle(identity: String?) {
         if (vehicleIdentity == identity) return
         vehicleIdentity = identity
+        state = state.copy(selectedWeek = null)
         refresh()
     }
 
     fun setIncludeShortRides(value: Boolean) {
         if (includeShortRides == value) return
         includeShortRides = value
+        state = state.copy(selectedWeek = null)
         refresh()
     }
 
     fun setLast30Days(value: Boolean) {
         if (last30Days == value) return
         last30Days = value
+        state = state.copy(selectedWeek = null)
         refresh()
     }
 

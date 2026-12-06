@@ -101,6 +101,7 @@ class RideHistoryPanel(
     private var exportError: String? = null
     private var musicForgetError: String? = null
     private var fittedRouteRideIdentity: ByteArray? = null
+    private var activeDetailRideId: ByteArray? = null
     private var explicitRouteFitRequested = false
     private var activeTimelineView: RideDetailTimelineView? = null
     private val listeningEventRows = mutableListOf<View>()
@@ -284,6 +285,7 @@ class RideHistoryPanel(
     /** Consume system Back only while a ride detail is open. */
     fun handleBack(): Boolean {
         if (controller.state.selected == null) return false
+        activeDetailRideId = null
         mapView.clearDetailCursorMarker()
         mapView.setLayerMode(RideMapLayerMode.STANDARD)
         controller.closeDetail()
@@ -296,6 +298,7 @@ class RideHistoryPanel(
     }
 
     private fun renderList(state: RideHistoryState) {
+        activeDetailRideId = null
         activeTimelineView = null
         listeningEventRows.clear()
         highlightedListeningIndex = null
@@ -457,6 +460,12 @@ class RideHistoryPanel(
     }
 
     private fun renderDetail(ride: MobileRideRecordDto, state: RideHistoryState) {
+        val preservedCursorElapsedMs = if (activeDetailRideId?.contentEquals(ride.id.bytes) == true) {
+            activeTimelineView?.currentCursor()?.cursorElapsedMs
+        } else {
+            null
+        }
+        activeDetailRideId = ride.id.bytes.copyOf()
         rows.removeAllViews()
         activeTimelineView = null
         listeningEventRows.clear()
@@ -467,6 +476,7 @@ class RideHistoryPanel(
         val detailAggregates = state.detailAggregates.takeIf { routeMatchesRide }
             ?: detailTimeline?.let { mobileComputeRideDetailAggregates(buildAggregateSamplesFromTimeline(it)) }
         val back = ui.action(context.getString(R.string.ride_map_back_to_history)) {
+            activeDetailRideId = null
             mapView.clearDetailCursorMarker()
             mapView.setLayerMode(RideMapLayerMode.STANDARD)
             controller.closeDetail()
@@ -568,7 +578,7 @@ class RideHistoryPanel(
         } ?: mapView.clearRoute()
         val detailListeningEvents = renderMusic(ride, state)
         if (timelineView != null && detailTimeline != null) {
-            timelineView.setTimeline(detailTimeline, detailListeningEvents)
+            timelineView.setTimeline(detailTimeline, detailListeningEvents, initialElapsedMs = preservedCursorElapsedMs)
         }
         state.error?.let { error ->
             rows.addView(ui.text(error, 14f, false, ui.red),

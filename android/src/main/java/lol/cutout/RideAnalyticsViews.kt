@@ -155,6 +155,18 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
 
     internal fun currentBuckets(): List<MobileRideHistoryWeeklyBucketDto> = buckets
 
+    internal fun accessibilityDescriptionForBar(index: Int, bucket: MobileRideHistoryWeeklyBucketDto): String {
+        val count = bucket.rideCount.toInt()
+        val countText = resources.getQuantityString(R.plurals.ride_history_weekly_rides_count, count, count)
+        val dist = RideMetricFormatting.distance(context, bucket.totalDistanceMm.toDouble() / 1_000.0)
+        return context.getString(
+            R.string.ride_history_weekly_bar_accessibility,
+            index + 1,
+            countText,
+            dist,
+        )
+    }
+
     internal fun barBounds(index: Int): RectF? = canvasView.barBounds(index)
 
     internal fun accessibilityNodeProviderForTest(): AccessibilityNodeProvider = canvasView.accessibilityNodeProvider
@@ -178,16 +190,8 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
         contentDescription = buildString {
             append(context.getString(R.string.ride_history_weekly_accessibility))
             if (selected != null) {
-                val dist = RideMetricFormatting.distance(context, selected.totalDistanceMm.toDouble() / 1_000.0)
                 append(". ")
-                append(
-                    context.getString(
-                        R.string.ride_history_weekly_bar_accessibility,
-                        selected.weekIndex.toInt() + 1,
-                        selected.rideCount.toInt(),
-                        dist,
-                    ),
-                )
+                append(accessibilityDescriptionForBar(selected.weekIndex.toInt(), selected))
             }
         }
         canvasView.update(buckets, selectedWeekIndex)
@@ -197,11 +201,13 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
         private var items: List<MobileRideHistoryWeeklyBucketDto> = emptyList()
         private var activeWeekIndex: UByte? = null
         private val barRects = ArrayList<RectF>(8)
+        private val columnRects = ArrayList<RectF>(8)
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         private var downX = 0f
         private var downY = 0f
         private var downIndex: Int? = null
         private var focusedVirtualViewId: Int = AccessibilityNodeProvider.HOST_VIEW_ID
+        private var hoveredVirtualViewId: Int = AccessibilityNodeProvider.HOST_VIEW_ID
 
         private val virtualNodeProvider = object : AccessibilityNodeProvider() {
             override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
@@ -216,7 +222,10 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     return info
                 }
                 val bucket = items.getOrNull(virtualViewId) ?: return null
-                val boundsF = barBounds(virtualViewId) ?: return null
+                if (columnRects.isEmpty() && width > 0 && height > 0) {
+                    recomputeRects(width, height)
+                }
+                val boundsF = columnRects.getOrNull(virtualViewId) ?: barBounds(virtualViewId) ?: return null
                 val parentRect = Rect(
                     boundsF.left.roundToInt(),
                     boundsF.top.roundToInt(),
@@ -231,19 +240,13 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     parentRect.right + location[0],
                     parentRect.bottom + location[1],
                 )
-                val dist = RideMetricFormatting.distance(context, bucket.totalDistanceMm.toDouble() / 1_000.0)
                 val selected = activeWeekIndex == bucket.weekIndex
                 return AccessibilityNodeInfo.obtain().apply {
                     setSource(this@WeeklyBarsCanvasView, virtualViewId)
                     setParent(this@WeeklyBarsCanvasView)
                     packageName = context.packageName
                     className = Button::class.java.name
-                    contentDescription = context.getString(
-                        R.string.ride_history_weekly_bar_accessibility,
-                        virtualViewId + 1,
-                        bucket.rideCount.toInt(),
-                        dist,
-                    )
+                    contentDescription = accessibilityDescriptionForBar(virtualViewId, bucket)
                     isClickable = true
                     isEnabled = true
                     isSelected = selected
@@ -290,6 +293,13 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     else -> false
                 }
             }
+
+            override fun findFocus(focus: Int): AccessibilityNodeInfo? =
+                if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY && focusedVirtualViewId != HOST_VIEW_ID) {
+                    createAccessibilityNodeInfo(focusedVirtualViewId)
+                } else {
+                    null
+                }
         }
 
         init {
@@ -305,13 +315,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                 className = Button::class.java.name
                 setSource(this@WeeklyBarsCanvasView, virtualViewId)
                 items.getOrNull(virtualViewId)?.let { bucket ->
-                    val dist = RideMetricFormatting.distance(context, bucket.totalDistanceMm.toDouble() / 1_000.0)
-                    contentDescription = context.getString(
-                        R.string.ride_history_weekly_bar_accessibility,
-                        virtualViewId + 1,
-                        bucket.rideCount.toInt(),
-                        dist,
-                    )
+                    contentDescription = accessibilityDescriptionForBar(virtualViewId, bucket)
                 }
             }
             parent.requestSendAccessibilityEvent(this, event)
@@ -366,6 +370,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
 
         private fun recomputeRects(w: Int, h: Int) {
             barRects.clear()
+            columnRects.clear()
             if (w <= 0 || h <= 0) return
             val count = 8
             val padX = ui.dp(8).toFloat()
@@ -384,8 +389,10 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
 
             for (i in 0 until count) {
                 val bucket = items.getOrNull(i)
-                val x1 = plotLeft + i * slotW + barInset
-                val x2 = (plotLeft + (i + 1) * slotW - barInset).coerceAtLeast(x1 + ui.dp(4))
+                val colLeft = plotLeft + i * slotW
+                val colRight = colLeft + slotW
+                val x1 = colLeft + barInset
+                val x2 = (colRight - barInset).coerceAtLeast(x1 + ui.dp(4))
                 val barH = when {
                     bucket == null || bucket.rideCount == 0u -> zeroHeight
                     bucket.totalDistanceMm == 0uL -> minNub
@@ -393,6 +400,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                         .toFloat()
                         .coerceAtLeast(minNub)
                 }
+                columnRects += RectF(colLeft, topPad, colRight, plotBottom)
                 barRects += RectF(x1, (plotBottom - barH).coerceAtLeast(topPad), x2, plotBottom)
             }
         }
@@ -458,11 +466,45 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
             }
         }
 
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (items.isEmpty() || width <= 0) return super.onTouchEvent(event)
+        private fun columnAt(x: Float): Int {
             val padX = ui.dp(8).toFloat()
             val plotW = (width - 2f * padX).coerceAtLeast(1f)
-            fun columnAt(x: Float): Int = (((x - padX) / plotW) * 8f).toInt().coerceIn(0, 7)
+            return (((x - padX) / plotW) * 8f).toInt().coerceIn(0, 7)
+        }
+
+        private fun updateHoveredVirtualView(nextId: Int) {
+            if (hoveredVirtualViewId == nextId) return
+            val oldId = hoveredVirtualViewId
+            hoveredVirtualViewId = nextId
+            if (nextId != AccessibilityNodeProvider.HOST_VIEW_ID) {
+                sendVirtualEvent(nextId, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER)
+            }
+            if (oldId != AccessibilityNodeProvider.HOST_VIEW_ID) {
+                sendVirtualEvent(oldId, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT)
+            }
+        }
+
+        override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+            val manager = context.getSystemService(AccessibilityManager::class.java)
+            if (manager == null || !manager.isTouchExplorationEnabled || items.isEmpty() || width <= 0) {
+                return super.dispatchHoverEvent(event)
+            }
+            return when (event.actionMasked) {
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                    val col = columnAt(event.x)
+                    updateHoveredVirtualView(if (col in items.indices) col else AccessibilityNodeProvider.HOST_VIEW_ID)
+                    true
+                }
+                MotionEvent.ACTION_HOVER_EXIT -> {
+                    updateHoveredVirtualView(AccessibilityNodeProvider.HOST_VIEW_ID)
+                    true
+                }
+                else -> super.dispatchHoverEvent(event)
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (items.isEmpty() || width <= 0) return super.onTouchEvent(event)
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {

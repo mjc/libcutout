@@ -145,7 +145,11 @@
     <string name="ride_history_weekly_filter_active">%1$d rides · %2$s</string>
     <string name="ride_history_weekly_now">Now</string>
     <string name="ride_history_weekly_accessibility">8-week ride distance chart</string>
-    <string name="ride_history_weekly_bar_accessibility">Week %1$d: %2$d rides, %3$s</string>
+    <string name="ride_history_weekly_bar_accessibility">Week %1$d: %2$s, %3$s</string>
+    <plurals name="ride_history_weekly_rides_count">
+        <item quantity="one">%d ride</item>
+        <item quantity="other">%d rides</item>
+    </plurals>
     <string name="ride_history_pr_longest">Longest</string>
     <string name="ride_history_pr_fastest">Fastest</string>
     <string name="ride_history_pr_most_climb">Most climb</string>

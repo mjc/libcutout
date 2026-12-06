@@ -274,7 +274,10 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = false))
         style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = true))
         updateRouteAccessibilityDescription(projection)
-        if (fitCamera) fit(projection.cameraRegion)
+        if (fitCamera) {
+            pendingFit = false
+            fit(projection.cameraRegion)
+        }
     }
 
     override fun showSpeedColoredRoute(
@@ -314,7 +317,10 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = false))
         style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = true))
         updateRouteAccessibilityDescription(projection)
-        if (fitCamera) fit(projection.cameraRegion)
+        if (fitCamera) {
+            pendingFit = false
+            fit(projection.cameraRegion)
+        }
     }
 
     override fun setLayerMode(mode: RideMapLayerMode) {
@@ -342,20 +348,21 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         failure.visibility = View.GONE
         retry.visibility = View.GONE
         installRouteLayer()
-        val fit = pendingFit
+        val restoredCamera = pendingCameraPosition
+        pendingCameraPosition = null
+        val fit = restoredCamera == null && pendingFit
         renderActiveProjection(fitCamera = fit)
         if (fit) {
             pendingFit = false
+        } else if (restoredCamera != null) {
+            pendingFollow = false
+            activeMap.cameraPosition = restoredCamera
         } else if (pendingFollow) {
             followLatestPoint()
         } else if (isInitialLoad) {
             if (latestProjection == null) focusActualLocationIfAvailable()
         } else {
             fallbackCamera?.let { activeMap.cameraPosition = it }
-        }
-        if (isInitialLoad) {
-            pendingCameraPosition?.let { activeMap.cameraPosition = it }
-            pendingCameraPosition = null
         }
     }
 
@@ -1107,7 +1114,7 @@ class RideMapPanel(
 
     private fun shouldShowMap(): Boolean = when (mode) {
         Mode.LIVE -> latestLiveProjection?.points?.isNotEmpty() == true
-        Mode.HISTORY -> history.state.rides.isNotEmpty()
+        Mode.HISTORY -> history.state.rides.isNotEmpty() || history.state.selectedWeek != null
         Mode.CHARGING -> chargingPage.isMapMode
     }
 
