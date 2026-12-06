@@ -944,7 +944,7 @@ impl DiscoveryCandidateSnapshot {
         } else if backfire {
             ("Bluetooth device", "F1F0 transport hint")
         } else if has(BluetoothServiceUuid::ONEWHEEL_FM_F300) {
-            ("Onewheel", "Onewheel GATT transport hint")
+            ("Float board", "Float board GATT transport hint")
         } else if has(BluetoothServiceUuid::JBD_BMS_FF00) {
             ("Smart BMS", "FF00 BMS transport hint")
         } else if has(BluetoothServiceUuid::STARK_STATUS_1000)

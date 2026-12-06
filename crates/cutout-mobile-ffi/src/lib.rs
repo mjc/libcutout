@@ -4469,7 +4469,7 @@ pub fn mobile_discovery_candidate_from_detection_resolution(
                     Some(DiscoveryConnectionRoute::ElectricUnicycle),
                 ),
                 (_, Some(cutout_protocols::VehicleKind::Onewheel)) => {
-                    ("Onewheel", Some(DiscoveryConnectionRoute::Onewheel))
+                    ("Float board", Some(DiscoveryConnectionRoute::Onewheel))
                 }
                 (_, Some(cutout_protocols::VehicleKind::Eskate)) => (
                     "Electric skateboard",
