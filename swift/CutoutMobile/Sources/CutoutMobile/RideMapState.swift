@@ -324,6 +324,7 @@ public struct MobileRideMapRouteDisplayPoint: Equatable, Hashable, Sendable {
     public let longitudeDegrees: Double
     public let privacyClass: MobileRideMapRoutePrivacyClass
     public let speedIntensity: MobileRideSpeedIntensityTierDto
+    public let connectedToPrevious: Bool
 
     init(
         sequence: UInt64,
@@ -331,7 +332,8 @@ public struct MobileRideMapRouteDisplayPoint: Equatable, Hashable, Sendable {
         latitudeDegrees: Double,
         longitudeDegrees: Double,
         privacyClass: MobileRideMapRoutePrivacyClass,
-        speedIntensity: MobileRideSpeedIntensityTierDto = .unknown
+        speedIntensity: MobileRideSpeedIntensityTierDto = .unknown,
+        connectedToPrevious: Bool = false
     ) {
         self.sequence = sequence
         self.segmentId = segmentId
@@ -339,6 +341,7 @@ public struct MobileRideMapRouteDisplayPoint: Equatable, Hashable, Sendable {
         self.longitudeDegrees = longitudeDegrees
         self.privacyClass = privacyClass
         self.speedIntensity = speedIntensity
+        self.connectedToPrevious = connectedToPrevious
     }
 }
 
@@ -460,6 +463,8 @@ public struct MobileRideMapRouteProjection: Equatable, Hashable, Sendable {
     public let canonicalCameraRegion: MobileRideMapCameraRegion?
     /// Rust-owned distinction between an empty ride and an empty viewport.
     public let presence: MobileRideMapRoutePresence
+    /// Rust-owned gap-preserving speed-colored route segments for map rendering.
+    public let speedColoredSegments: [MobileSpeedColoredRouteSegmentDto]
 
     public init(
         points: [MobileRideMapRouteDisplayPoint],
@@ -477,7 +482,8 @@ public struct MobileRideMapRouteProjection: Equatable, Hashable, Sendable {
         canonicalEndVisible: Bool = false,
         cameraRegion: MobileRideMapCameraRegion? = nil,
         canonicalCameraRegion: MobileRideMapCameraRegion? = nil,
-        presence: MobileRideMapRoutePresence
+        presence: MobileRideMapRoutePresence,
+        speedColoredSegments: [MobileSpeedColoredRouteSegmentDto] = []
     ) {
         self.points = points
         self.segments = segments
@@ -495,6 +501,7 @@ public struct MobileRideMapRouteProjection: Equatable, Hashable, Sendable {
         self.cameraRegion = cameraRegion
         self.canonicalCameraRegion = canonicalCameraRegion
         self.presence = presence
+        self.speedColoredSegments = speedColoredSegments
     }
 
     public var endpointMetadata: MobileRideMapRouteEndpointMetadata {
@@ -1771,31 +1778,6 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
-    public func storedHistoryWindow(
-        nowWallClockMs: UInt64,
-        filter: MobileRideHistoryFilterDto
-    ) throws -> [MobileRideMapHistorySummaryDto] {
-        try withDatabase { database in
-            let fiftySixDaysMs: UInt64 = 56 * 24 * 60 * 60 * 1_000
-            let weeklyCutoff = nowWallClockMs > fiftySixDaysMs ? nowWallClockMs - fiftySixDaysMs : 0
-            let weeklyFilter = MobileRideHistoryFilterDto(
-                createdAfterMilliseconds: weeklyCutoff,
-                vehicleIdentity: filter.vehicleIdentity,
-                searchText: filter.searchText,
-                includeShortRides: filter.includeShortRides
-            )
-            let pageLimit = MobileRideMapLimits.rustOwned.historyPageLimit
-            var weeklyRides = [MobileRideMapHistorySummaryDto]()
-            var cursor: MobileRideCursorDto? = nil
-            repeat {
-                let page = try database.listRidesFiltered(cursor: cursor, filter: weeklyFilter, limit: pageLimit)
-                weeklyRides.append(contentsOf: page.rides.map(mapHistorySummary))
-                cursor = page.nextCursor
-            } while cursor != nil && weeklyRides.count < 1_000
-            return weeklyRides
-        }
-    }
-
     /// Projects bounded surrounding history routes through Rust-owned filtering, LOD, and
     /// privacy policy. No raw historical points are accumulated by Swift.
     public func projectStoredHistoryContext(
@@ -1990,7 +1972,8 @@ public final class MobileRideMapState: @unchecked Sendable {
                     latitudeDegrees: point.latitudeDegrees,
                     longitudeDegrees: point.longitudeDegrees,
                     privacyClass: map(point.privacyClass),
-                    speedIntensity: point.speedIntensity
+                    speedIntensity: point.speedIntensity,
+                    connectedToPrevious: point.connectedToPrevious
                 )
             },
             segments: projection.segments.map { segment in
@@ -2030,7 +2013,8 @@ public final class MobileRideMapState: @unchecked Sendable {
                     longitudeSpanDegrees: $0.longitudeSpanDegrees
                 )
             },
-            presence: map(projection.routePresence)
+            presence: map(projection.routePresence),
+            speedColoredSegments: projection.speedColoredSegments
         )
     }
 

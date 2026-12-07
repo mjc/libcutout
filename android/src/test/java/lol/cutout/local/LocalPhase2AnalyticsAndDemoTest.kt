@@ -55,6 +55,9 @@ import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoordinateDto
+import uniffi.cutout_mobile_ffi.MobileSpeedColoredRouteSegmentDto
+import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
@@ -189,19 +192,35 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertTrue(tagged<Button>(fullPrView, "ride_history_pr_fastest").performClick())
             assertEquals("r-fast", selectedFromPr)
 
-            // Tap week 0 (empty older week) via MotionEvent -> filters visible history list to 0 rides.
+            // Tap week 0 (empty older week) via MotionEvent -> filters visible history list via SQLite to 0 rides.
             val totalBeforeFilter = controller.state.rides.size
             assertTrue(totalBeforeFilter >= 2)
             val canvasView = tagged<View>(weeklyChart, "ride_history_weekly_canvas")
             val bar0 = checkNotNull(weeklyChart.barBounds(0))
+            val week0Filtered = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek?.weekIndex == 0.toUByte()) {
+                    week0Filtered.countDown()
+                }
+            }
             dispatchTap(canvasView, bar0.centerX(), bar0.centerY())
+            assertTrue(awaitWithMainLooper(week0Filtered, 10, TimeUnit.SECONDS))
             assertEquals(0, controller.state.rides.size)
             assertEquals(0.toUByte(), controller.state.selectedWeek?.weekIndex)
             val clearWeekBtn = tagged<Button>(weeklyChart, "ride_history_weekly_clear")
             assertEquals(View.VISIBLE, clearWeekBtn.visibility)
 
-            // Tap week 0 again -> clears week filter and restores rides.
+            // Tap week 0 again -> clears week filter and restores rides from SQLite.
+            val week0Cleared = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek == null) {
+                    week0Cleared.countDown()
+                }
+            }
             dispatchTap(canvasView, bar0.centerX(), bar0.centerY())
+            assertTrue(awaitWithMainLooper(week0Cleared, 10, TimeUnit.SECONDS))
             assertNull(controller.state.selectedWeek)
             assertEquals(totalBeforeFilter, controller.state.rides.size)
             assertEquals(View.GONE, clearWeekBtn.visibility)
@@ -222,11 +241,27 @@ class LocalPhase2AnalyticsAndDemoTest {
             )
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
             assertTrue(checkNotNull(provider.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)).isAccessibilityFocused)
+            val week7Selected = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek?.weekIndex == 7.toUByte()) {
+                    week7Selected.countDown()
+                }
+            }
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertTrue(awaitWithMainLooper(week7Selected, 10, TimeUnit.SECONDS))
             assertEquals(7.toUByte(), controller.state.selectedWeek?.weekIndex)
             val week8SelectedNode = checkNotNull(provider.createAccessibilityNodeInfo(7))
             assertTrue(week8SelectedNode.isSelected)
+            val week7Cleared = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek == null) {
+                    week7Cleared.countDown()
+                }
+            }
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertTrue(awaitWithMainLooper(week7Cleared, 10, TimeUnit.SECONDS))
             assertNull(controller.state.selectedWeek)
 
             val singularDesc = weeklyChart.accessibilityDescriptionForBar(
@@ -241,12 +276,31 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertFalse("Unexpected plural '1 rides' in '$singularDesc'", singularDesc.contains("1 rides"))
             assertTrue("Expected plural '3 rides' in '$pluralDesc'", pluralDesc.contains("3 rides"))
 
-            // Tap week 7 -> filters to current week, then Clear button clears it.
+            // Tap week 7 -> filters to current week via SQLite, then Clear button clears it.
             val bar7 = checkNotNull(weeklyChart.barBounds(7))
+            val week7Tapped = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek?.weekIndex == 7.toUByte()) {
+                    week7Tapped.countDown()
+                }
+            }
             dispatchTap(canvasView, bar7.centerX(), bar7.centerY())
+            assertTrue(awaitWithMainLooper(week7Tapped, 10, TimeUnit.SECONDS))
             assertEquals(7.toUByte(), controller.state.selectedWeek?.weekIndex)
-            assertEquals(currentWeekBucket.rideCount.toInt(), controller.state.rides.size)
+            val pageLimit = mobileRideMapLimits().historyPageLimit.toInt()
+            val expectedVisible = minOf(currentWeekBucket.rideCount.toInt(), pageLimit)
+            assertEquals(expectedVisible, controller.state.rides.size)
+            assertEquals(currentWeekBucket.rideCount.toInt() > pageLimit, controller.state.nextCursor != null)
+            val week7ButtonCleared = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek == null) {
+                    week7ButtonCleared.countDown()
+                }
+            }
             assertTrue(clearWeekBtn.performClick())
+            assertTrue(awaitWithMainLooper(week7ButtonCleared, 10, TimeUnit.SECONDS))
             assertNull(controller.state.selectedWeek)
             assertEquals(totalBeforeFilter, controller.state.rides.size)
 
@@ -778,6 +832,7 @@ class LocalPhase2AnalyticsAndDemoTest {
                 longitudeDegrees = -105.0,
                 privacyClass = MobileRideMapRoutePrivacyClassDto.PRECISE,
                 speedIntensity = tier,
+                connectedToPrevious = idx > 0 && idx != 400,
             )
         }
         val projection = MobileRideMapRouteProjectionDto(
@@ -809,6 +864,35 @@ class LocalPhase2AnalyticsAndDemoTest {
         assertTrue(colored.any { it.intensity == MobileRideSpeedIntensityTierDto.CRUISE })
         assertTrue(colored.any { it.intensity == MobileRideSpeedIntensityTierDto.FAST })
         assertTrue(colored.any { it.intensity == MobileRideSpeedIntensityTierDto.SEND })
+
+        // Verify Rust-pregrouped speedColoredSegments are consumed directly and preserve isBackgroundGap.
+        val rustGroupedProjection = projection.copy(
+            speedColoredSegments = listOf(
+                MobileSpeedColoredRouteSegmentDto(
+                    tier = MobileRideSpeedIntensityTierDto.FAST,
+                    isBackgroundGap = false,
+                    points = listOf(
+                        MobileRideMapCoordinateDto(40.0, -105.0),
+                        MobileRideMapCoordinateDto(40.001, -105.0),
+                    ),
+                ),
+                MobileSpeedColoredRouteSegmentDto(
+                    tier = MobileRideSpeedIntensityTierDto.SEND,
+                    isBackgroundGap = true,
+                    points = listOf(
+                        MobileRideMapCoordinateDto(40.002, -105.0),
+                        MobileRideMapCoordinateDto(40.003, -105.0),
+                    ),
+                ),
+            ),
+        )
+        val rustColored = buildSpeedColoredRouteSegments(rustGroupedProjection, timeline = null)
+        assertEquals(2, rustColored.size)
+        assertEquals(MobileRideSpeedIntensityTierDto.FAST, rustColored[0].intensity)
+        assertFalse(rustColored[0].isBackgroundGap)
+        assertEquals(2, rustColored[0].points.size)
+        assertEquals(MobileRideSpeedIntensityTierDto.SEND, rustColored[1].intensity)
+        assertTrue(rustColored[1].isBackgroundGap)
     }
 
     private fun dispatchTap(view: View, x: Float, y: Float) {

@@ -1781,29 +1781,41 @@ final class RideHistoryModelTests: XCTestCase {
         model.setVehicleFilter(vehicleID)
         model.setIncludeShortRides(true)
         model.setDateFilter(.last30Days)
-        await Self.waitUntil("weekly window loads older 40-day ride") {
-            !model.isLoading && model.weeklyWindowRides.contains(where: { $0.rideID == olderRideID })
+        await Self.waitUntil("weekly buckets reflect older 40-day ride") {
+            !model.isLoading && model.weeklyBuckets.contains(where: { $0.rideCount == 1 })
         }
 
         XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
+        let olderBucket = try XCTUnwrap(model.weeklyBuckets.first(where: { $0.rideCount == 1 }))
+        model.setSelectedWeek(olderBucket)
+        await Self.waitUntil("selecting older week queries SQLite for 40-day ride") {
+            !model.isLoading && model.rides.contains(where: { $0.rideID == olderRideID })
+        }
         model.loadRouteThumbnailsIfNeeded()
         model.selectFromHistoryList(olderRideID)
         model.ensureSelection(requestedRideID: olderRideID)
-        await Self.waitUntil("older week ride detail and thumbnails load without mutating 30-day list") {
+        await Self.waitUntil("older week ride detail, speed segments, and thumbnails load") {
             !model.routeLoading
                 && !model.detailDisplayPoints.isEmpty
+                && !model.detailSpeedColoredSegments.isEmpty
                 && model.routeThumbnailsByRideID[olderRideID] != nil
         }
 
         XCTAssertEqual(model.selectedRideID, olderRideID)
-        XCTAssertTrue(model.knownRides.contains(where: { $0.rideID == olderRideID }))
-        XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
+        XCTAssertTrue(model.rides.contains(where: { $0.rideID == olderRideID }))
+        XCTAssertEqual(model.dateFilter, .last30Days)
 
         model.reloadPreservingSelection()
-        await Self.waitUntil("reloadPreservingSelection retains 40-day ride") {
+        await Self.waitUntil("reloadPreservingSelection retains 40-day ride in selected week") {
             !model.isLoading && !model.routeLoading && model.selectedRideID == olderRideID
         }
         XCTAssertEqual(model.selectedRideID, olderRideID)
+        XCTAssertTrue(model.rides.contains(where: { $0.rideID == olderRideID }))
+
+        model.setSelectedWeek(nil)
+        await Self.waitUntil("clearing week filter restores 30-day list") {
+            !model.isLoading && !model.rides.contains(where: { $0.rideID == olderRideID })
+        }
         XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
     }
 

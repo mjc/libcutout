@@ -78,7 +78,8 @@ pub use projection::{
     MAX_ROUTE_DISPLAY_POINTS, RouteCameraBounds, RouteCameraRegion, RouteDisplayBudget,
     RouteDisplayPoint, RouteEndpointMetadata, RoutePrivacyClass, RoutePrivacyGridE7,
     RoutePrivacyPolicy, RouteProjectionAccumulator, RouteProjectionError,
-    RouteSegmentDisplayMetadata, RouteViewport, count_segment_runs, project_route_points,
+    RouteSegmentDisplayMetadata, RouteSpeedColoredSegment, RouteViewport,
+    build_speed_colored_route_segments, count_segment_runs, project_route_points,
     project_route_points_cancellable, project_route_points_from_iter, route_camera_region,
     route_camera_region_with_privacy, route_endpoint_metadata, route_segment_display_metadata,
 };
@@ -464,6 +465,41 @@ mod tests {
                 |point| point.speed_intensity() == cutout_core::RideSpeedIntensityTier::Unknown
             )
         );
+        assert_eq!(
+            crate::build_speed_colored_route_segments(&redacted),
+            Vec::new()
+        );
+
+        // Verify temporal gap (>5s inside segment 0) breaks continuity and splits colored slices.
+        assert!(!precise[3].connected_to_previous());
+        let colored = crate::build_speed_colored_route_segments(&precise);
+        assert_eq!(colored.len(), 3);
+        assert_eq!(colored[0].tier, cutout_core::RideSpeedIntensityTier::Cruise);
+        assert_eq!(colored[1].tier, cutout_core::RideSpeedIntensityTier::Send);
+        assert_eq!(colored[2].tier, cutout_core::RideSpeedIntensityTier::Fast);
+    }
+
+    #[test]
+    fn project_route_points_preserves_speed_tiers_across_viewport_and_backward_ntp() {
+        let make_point = |lat_e7: i32, mono_ms: u64, wall_ms: u64, segment_id: u64| {
+            RideMapPoint::new(
+                LocationSample::new(
+                    Coordinate::from_fixed_parts(lat_e7, -1_050_000_000).unwrap(),
+                    MonotonicMilliseconds::new(mono_ms),
+                    WallClockUnixMilliseconds::new(wall_ms),
+                    None,
+                    LocationSource::Live,
+                ),
+                RideMapSegmentId::new(segment_id),
+                RouteTelemetryState::GpsOnly,
+            )
+        };
+        let wall0 = 1_700_000_000_000_u64;
+        let points = [
+            make_point(400_000_000, 1_000, wall0, 0),
+            make_point(400_000_300, 2_000, wall0 + 1_000, 0),
+            make_point(400_001_700, 3_000, wall0 + 2_000, 0),
+        ];
 
         // Zooming into only the slow Cruise point (sequence 1) must preserve its canonical Cruise
         // tier rather than promoting it to Send or dropping to Unknown across viewport entry.
@@ -486,6 +522,24 @@ mod tests {
         assert_eq!(
             zoomed[0].speed_intensity(),
             cutout_core::RideSpeedIntensityTier::Cruise
+        );
+
+        // Backward wall-clock NTP step with forward monotonic clock must not underflow/panic.
+        let backward_ntp = [
+            make_point(400_000_000, 1_000, 10_000, 0),
+            make_point(400_001_400, 2_000, 9_000, 0),
+        ];
+        let ntp_projected = project_route_points(
+            &backward_ntp,
+            RidePointSequence::new(0),
+            None,
+            RouteDisplayBudget::new(8).unwrap(),
+            RoutePrivacyPolicy::Precise,
+        );
+        assert_eq!(ntp_projected.len(), 2);
+        assert_eq!(
+            ntp_projected[1].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Send
         );
     }
 

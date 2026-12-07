@@ -431,6 +431,7 @@ pub enum RideHistoryDistanceFilter {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RideHistoryQuery {
     created_after_ms: Option<WallClockUnixMilliseconds>,
+    created_before_exclusive_ms: Option<WallClockUnixMilliseconds>,
     vehicle_identity: Option<VehicleIdentity>,
     search_text: Option<String>,
     distance: RideHistoryDistanceFilter,
@@ -468,12 +469,33 @@ impl RideHistoryQuery {
     ) -> Self {
         Self {
             created_after_ms: created_after_milliseconds.map(WallClockUnixMilliseconds::new),
+            created_before_exclusive_ms: None,
             vehicle_identity: vehicle_identity.and_then(VehicleIdentity::new),
             search_text: search_text
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
             distance,
+        }
+    }
+
+    /// Sets an optional exclusive upper creation-time bound (`created_at_ms < bound`).
+    #[must_use]
+    pub fn with_created_before_exclusive_milliseconds(
+        mut self,
+        created_before_exclusive_milliseconds: Option<u64>,
+    ) -> Self {
+        self.created_before_exclusive_ms =
+            created_before_exclusive_milliseconds.map(WallClockUnixMilliseconds::new);
+        self
+    }
+
+    /// Returns the exclusive upper creation-time bound, when set.
+    #[must_use]
+    pub const fn created_before_exclusive_milliseconds(&self) -> Option<u64> {
+        match self.created_before_exclusive_ms {
+            Some(value) => Some(value.as_u64()),
+            None => None,
         }
     }
 
@@ -11367,6 +11389,13 @@ fn history_filter_predicates(
         predicates.push(format!(" AND rides.created_at_ms >= ?{parameter_index}"));
         parameters.push(Value::Integer(
             i64::try_from(created_after.as_u64()).unwrap_or(i64::MAX),
+        ));
+    }
+    if let Some(created_before_exclusive) = query.created_before_exclusive_ms {
+        let parameter_index = first_parameter_index + parameters.len();
+        predicates.push(format!(" AND rides.created_at_ms < ?{parameter_index}"));
+        parameters.push(Value::Integer(
+            i64::try_from(created_before_exclusive.as_u64()).unwrap_or(i64::MAX),
         ));
     }
     if let Some(vehicle_identity) = query.vehicle_identity.as_ref() {

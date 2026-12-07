@@ -566,6 +566,15 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertGreaterThan(projection.points.count, 600)
         XCTAssertTrue(projection.points.contains { $0.speedIntensity == .cruise })
         XCTAssertTrue(projection.points.contains { $0.speedIntensity == .send })
+        XCTAssertFalse(projection.speedColoredSegments.isEmpty)
+
+        let rustColored = RideDetailRouteTraceBuilder.segments(
+            from: projection.speedColoredSegments
+        )
+        let rustVertexCount = rustColored.reduce(0) { $0 + $1.coordinates.count }
+        XCTAssertGreaterThan(rustVertexCount, 600)
+        XCTAssertTrue(rustColored.contains { $0.tier == .cruise })
+        XCTAssertTrue(rustColored.contains { $0.tier == .send })
 
         let colored = RideDetailRouteTraceBuilder.segments(
             from: projection.points,

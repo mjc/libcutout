@@ -48,6 +48,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
 
     @Volatile private var database: RideDatabaseHandle? = null
     @Volatile private var core: MobileRideMapCore? = null
+    @Volatile private var historySelection: MobileRideHistorySelection? = null
     @Volatile private var presentation = RideMapPresentation()
     @Volatile private var closed = false
     @Volatile private var stopAdmissionFence: RideMapStopAdmissionFence? = null
@@ -74,6 +75,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
                     )
                     database = db
                     core = rideCore
+                    historySelection = db.createHistorySelection()
                     databaseReady.complete(db)
                     restored
                 } catch (error: Exception) {
@@ -440,8 +442,11 @@ class RideMapRuntime internal constructor(context: Context, private val database
         }
         try {
             worker.execute {
+                historySelection?.clearSelection()
+                historySelection?.close()
                 core?.close()
                 database?.close()
+                historySelection = null
                 core = null
                 database = null
                 databaseReady.cancel(false)
@@ -450,6 +455,11 @@ class RideMapRuntime internal constructor(context: Context, private val database
         worker.shutdown()
         synchronized(lock) { observers.clear() }
     }
+
+    internal fun currentHistorySelection(): MobileRideHistorySelection? = historySelection
+
+    internal fun requireHistorySelection(db: RideDatabaseHandle): MobileRideHistorySelection =
+        historySelection ?: db.createHistorySelection().also { historySelection = it }
 
     private fun elapsedRealtimeMillis(): ULong = (SystemClock.elapsedRealtimeNanos() / 1_000_000L).toULong()
 

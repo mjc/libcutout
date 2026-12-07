@@ -147,13 +147,6 @@ final class GatedRideHistoryQuery: RideHistoryQuerying, @unchecked Sendable {
         try base.projectRouteThumbnails(rideIDs: rideIDs, maxPointsPerRide: maxPointsPerRide)
     }
 
-    func storedHistoryWindow(
-        nowWallClockMs: UInt64,
-        filter: MobileRideHistoryFilterDto
-    ) throws -> [MobileRideMapHistorySummaryDto] {
-        try base.storedHistoryWindow(nowWallClockMs: nowWallClockMs, filter: filter)
-    }
-
     func projectStoredHistoryContext(
         filter: MobileRideHistoryFilterDto,
         selectedRideID: String?,

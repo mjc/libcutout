@@ -7533,6 +7533,9 @@ pub struct MobileRideHistoryFilterDto {
     pub search_text: Option<String>,
     /// Reveals saved short rides without changing their canonical measurements.
     pub include_short_rides: bool,
+    /// Optional exclusive upper creation-time bound (`created_at_ms < bound`), used for week windows.
+    #[uniffi(default = None)]
+    pub created_before_exclusive_milliseconds: Option<u64>,
 }
 
 /// Rust-owned bounds for the history overview's contextual route projection.
@@ -7731,6 +7734,29 @@ pub struct MobileRideMapRouteDisplayPointDto {
     pub privacy_class: MobileRideMapRoutePrivacyClassDto,
     /// Classified speed intensity tier derived from the un-thinned route peak.
     pub speed_intensity: MobileRideSpeedIntensityTierDto,
+    /// `true` when this point connects continuously to the previous projected point.
+    #[uniffi(default = false)]
+    pub connected_to_previous: bool,
+}
+
+/// One privacy-projected WGS84 coordinate inside a Rust-grouped speed-colored route slice.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct MobileRideMapCoordinateDto {
+    /// Privacy-projected latitude in WGS84 decimal degrees.
+    pub latitude_degrees: f64,
+    /// Privacy-projected longitude in WGS84 decimal degrees.
+    pub longitude_degrees: f64,
+}
+
+/// Contiguous, gap-preserving speed-colored polyline slice computed in Rust.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct MobileSpeedColoredRouteSegmentDto {
+    /// Speed intensity tier shared by all edges in this slice.
+    pub tier: MobileRideSpeedIntensityTierDto,
+    /// `true` when this slice belongs to a `BackgroundGap` segment (drawn dashed).
+    pub is_background_gap: bool,
+    /// Ordered privacy-projected vertices forming this contiguous polyline (`len >= 2`).
+    pub points: Vec<MobileRideMapCoordinateDto>,
 }
 
 /// Bounded metadata for one visible projected route segment.
@@ -7809,6 +7835,9 @@ pub struct MobileRideMapRouteProjectionDto {
     pub canonical_camera_region: Option<MobileRideMapCameraRegionDto>,
     /// Rust-owned distinction between an empty ride and an empty viewport.
     pub route_presence: MobileRideMapRoutePresenceDto,
+    /// Rust-grouped, gap-preserving speed-colored polyline slices for Ride Detail maps.
+    #[uniffi(default)]
+    pub speed_colored_segments: Vec<MobileSpeedColoredRouteSegmentDto>,
 }
 
 /// Bounded startup state produced by Rust after recovering interrupted rides.
@@ -8215,7 +8244,7 @@ fn map_ride_database_error(error: persistence::StorageError) -> MobileRideDataba
     }
 }
 
-fn mobile_ride_record_dto(ride: &persistence::RideRecord) -> MobileRideRecordDto {
+pub(crate) fn mobile_ride_record_dto(ride: &persistence::RideRecord) -> MobileRideRecordDto {
     let summary = ride.summary();
     MobileRideRecordDto {
         id: mobile_ride_id(ride.id()),
@@ -8390,7 +8419,28 @@ fn mobile_route_display_point_dto(
             }
         },
         speed_intensity: point.speed_intensity().into(),
+        connected_to_previous: point.connected_to_previous(),
     }
+}
+
+fn mobile_speed_colored_segments_dto(
+    points: &[ride_maps::RouteDisplayPoint],
+) -> Vec<MobileSpeedColoredRouteSegmentDto> {
+    ride_maps::build_speed_colored_route_segments(points)
+        .into_iter()
+        .map(|segment| MobileSpeedColoredRouteSegmentDto {
+            tier: segment.tier.into(),
+            is_background_gap: segment.is_background_gap,
+            points: segment
+                .points
+                .into_iter()
+                .map(|coord| MobileRideMapCoordinateDto {
+                    latitude_degrees: coord.latitude_degrees(),
+                    longitude_degrees: coord.longitude_degrees(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 fn mobile_segment_start_reason_dto(
@@ -8448,9 +8498,10 @@ fn mobile_segment_display_metadata_dto(
     }
 }
 
-fn mobile_route_projection_dto(
+pub(crate) fn mobile_route_projection_dto(
     projection: &persistence::RoutePointProjection,
 ) -> MobileRideMapRouteProjectionDto {
+    let speed_colored_segments = mobile_speed_colored_segments_dto(projection.points());
     MobileRideMapRouteProjectionDto {
         points: projection
             .points()
@@ -8489,6 +8540,7 @@ fn mobile_route_projection_dto(
             projection.source_point_count(),
             projection.candidate_point_count(),
         ),
+        speed_colored_segments,
     }
 }
 
@@ -8617,6 +8669,7 @@ fn mobile_history_query(filter: &MobileRideHistoryFilterDto) -> persistence::Rid
             persistence::RideHistoryDistanceFilter::OverFiveHundredFeet
         },
     )
+    .with_created_before_exclusive_milliseconds(filter.created_before_exclusive_milliseconds)
 }
 
 fn mobile_pevcap_preview(
@@ -9000,6 +9053,7 @@ impl RideDatabaseHandle {
             cursor,
             MobileRideHistoryFilterDto {
                 created_after_milliseconds: None,
+                created_before_exclusive_milliseconds: None,
                 vehicle_identity: None,
                 search_text: None,
                 include_short_rides: true,
@@ -13339,6 +13393,7 @@ fn project_live_route_points(
         .into_iter()
         .map(mobile_segment_display_metadata_dto)
         .collect();
+    let speed_colored_segments = mobile_speed_colored_segments_dto(&projected_points);
     let points = mobile_route_display_points(projected_points, &mut is_cancelled)?;
     let displayed_segment_count = mobile_displayed_segment_count(&points);
     Ok(MobileRideMapRouteProjectionDto {
@@ -13362,6 +13417,7 @@ fn project_live_route_points(
         camera_region,
         canonical_camera_region,
         route_presence: mobile_route_presence(source_point_count, candidate_point_count),
+        speed_colored_segments,
     })
 }
 

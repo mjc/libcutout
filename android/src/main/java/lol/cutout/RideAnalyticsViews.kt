@@ -388,6 +388,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_SPACE,
                 KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if ((event?.repeatCount ?: 0) > 0) return true
                     val target = if (focusedBarIndex in items.indices) focusedBarIndex else defaultKeyboardBarIndex()
                     if (target in items.indices) {
                         focusedBarIndex = target

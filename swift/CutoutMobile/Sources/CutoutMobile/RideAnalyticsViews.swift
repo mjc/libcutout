@@ -1819,6 +1819,30 @@ public enum RideDetailRouteTraceBuilder {
         return result
     }
 
+    /// Converts Rust-grouped, gap-preserving speed-colored route segments directly into MapKit
+    /// polyline inputs without re-grouping or re-classifying in Swift.
+    public static func segments(
+        from rustSegments: [MobileSpeedColoredRouteSegmentDto]
+    ) -> [RideDetailColoredSegment] {
+        var result = [RideDetailColoredSegment]()
+        result.reserveCapacity(rustSegments.count)
+        for (index, segment) in rustSegments.enumerated() where !segment.isBackgroundGap && segment.points.count >= 2 {
+            result.append(
+                RideDetailColoredSegment(
+                    id: "rust-seg-\(index)-\(segment.tier)",
+                    tier: segment.tier,
+                    coordinates: segment.points.map {
+                        CLLocationCoordinate2D(
+                            latitude: $0.latitudeDegrees,
+                            longitude: $0.longitudeDegrees
+                        )
+                    }
+                )
+            )
+        }
+        return result
+    }
+
     /// Builds full-resolution speed-colored route segments directly from Rust-projected
     /// `MobileRideMapRouteDisplayPoint`s, preserving all segments and skipping background-gap
     /// segments so the map renders them with dashed gap styling.
@@ -1854,7 +1878,10 @@ public enum RideDetailRouteTraceBuilder {
         for index in 1..<points.count {
             let prev = points[index - 1]
             let curr = points[index]
-            if prev.segmentId != curr.segmentId || backgroundGapSegmentIDs.contains(curr.segmentId) {
+            if !curr.connectedToPrevious
+                || prev.segmentId != curr.segmentId
+                || backgroundGapSegmentIDs.contains(curr.segmentId)
+            {
                 flush()
                 continue
             }

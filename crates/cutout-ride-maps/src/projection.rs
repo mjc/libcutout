@@ -413,6 +413,18 @@ pub struct RouteDisplayPoint {
     coordinate: Coordinate,
     privacy_class: RoutePrivacyClass,
     speed_intensity: RideSpeedIntensityTier,
+    connected_to_previous: bool,
+}
+
+/// Contiguous, gap-preserving speed-colored polyline slice projected in Rust for map renderers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RouteSpeedColoredSegment {
+    /// Speed intensity tier shared across all edges in this slice.
+    pub tier: RideSpeedIntensityTier,
+    /// `true` when this slice belongs to a `BackgroundGap` segment (drawn dashed).
+    pub is_background_gap: bool,
+    /// Ordered privacy-projected coordinates forming this contiguous polyline slice (`len >= 2`).
+    pub points: Vec<Coordinate>,
 }
 
 /// Bounded metadata needed to render one visible route segment.
@@ -637,6 +649,7 @@ pub struct RouteProjectionAccumulator {
     projected_speeds: Vec<Option<i32>>,
     previous_sample: Option<(u64, RideMapSegmentId, LocationSample)>,
     reference_peak_speed_mm_per_s: Option<i32>,
+    saw_discontinuity_since_last_kept: bool,
     output_ordinal: usize,
     next_target: usize,
 }
@@ -658,6 +671,7 @@ impl RouteProjectionAccumulator {
             projected_speeds: Vec::with_capacity(output_count),
             previous_sample: None,
             reference_peak_speed_mm_per_s: None,
+            saw_discontinuity_since_last_kept: false,
             output_ordinal: 0,
             next_target: 0,
         }
@@ -672,6 +686,7 @@ impl RouteProjectionAccumulator {
     /// consuming a display candidate ordinal or retaining the point.
     pub fn observe_non_visible(&mut self, sequence: u64, point: RideMapPoint) {
         let _ = self.observe_speed(sequence, point);
+        self.saw_discontinuity_since_last_kept = true;
     }
 
     fn observe_speed(&mut self, sequence: u64, point: RideMapPoint) -> Option<i32> {
@@ -679,28 +694,35 @@ impl RouteProjectionAccumulator {
             RoutePrivacyPolicy::Precise => true,
             RoutePrivacyPolicy::Grid(_) => false,
         };
-        let speed_mm_per_s = if is_precise {
-            let computed =
-                self.previous_sample
-                    .and_then(|(prev_seq, prev_segment, prev_sample)| {
-                        if prev_segment != point.segment_id()
-                            || sequence != prev_seq.saturating_add(1)
-                        {
-                            return None;
-                        }
-                        instantaneous_speed_mm_per_s(prev_sample, point.sample())
-                    });
-            if let Some(speed) = computed {
-                let abs_speed = speed.saturating_abs();
-                self.reference_peak_speed_mm_per_s = Some(
-                    self.reference_peak_speed_mm_per_s
-                        .map_or(abs_speed, |best| best.max(abs_speed)),
-                );
+        let (connected, speed_mm_per_s) = match self.previous_sample {
+            None => (false, None),
+            Some((prev_seq, prev_segment, prev_sample)) => {
+                if prev_segment != point.segment_id() || sequence != prev_seq.saturating_add(1) {
+                    (false, None)
+                } else {
+                    let dt = sample_delta_ms(prev_sample, point.sample());
+                    let connected = dt.is_some_and(|delta| delta <= RIDE_DETAIL_GAP_THRESHOLD_MS);
+                    let speed = if is_precise {
+                        dt.and_then(|delta| {
+                            speed_mm_per_s_for_delta(prev_sample, point.sample(), delta)
+                        })
+                    } else {
+                        None
+                    };
+                    (connected, speed)
+                }
             }
-            computed
-        } else {
-            None
         };
+        if !connected {
+            self.saw_discontinuity_since_last_kept = true;
+        }
+        if let Some(speed) = speed_mm_per_s {
+            let abs_speed = speed.saturating_abs();
+            self.reference_peak_speed_mm_per_s = Some(
+                self.reference_peak_speed_mm_per_s
+                    .map_or(abs_speed, |best| best.max(abs_speed)),
+            );
+        }
         self.previous_sample = Some((sequence, point.segment_id(), point.sample()));
         speed_mm_per_s
     }
@@ -718,6 +740,9 @@ impl RouteProjectionAccumulator {
         if self.output_ordinal == self.output_count || candidate_ordinal != self.next_target {
             return;
         }
+        let connected_to_previous =
+            !self.projected.is_empty() && !self.saw_discontinuity_since_last_kept;
+        self.saw_discontinuity_since_last_kept = false;
         let (coordinate, privacy_class) = self.privacy.project(point.sample().coordinate());
         self.projected.push(RouteDisplayPoint {
             sequence: RidePointSequence::new(sequence),
@@ -727,6 +752,7 @@ impl RouteProjectionAccumulator {
             coordinate,
             privacy_class,
             speed_intensity: RideSpeedIntensityTier::Unknown,
+            connected_to_previous,
         });
         self.projected_speeds.push(speed_mm_per_s);
         self.output_ordinal += 1;
@@ -759,19 +785,26 @@ impl RouteProjectionAccumulator {
     }
 }
 
-fn instantaneous_speed_mm_per_s(prev: LocationSample, curr: LocationSample) -> Option<i32> {
+fn sample_delta_ms(prev: LocationSample, curr: LocationSample) -> Option<u64> {
     let prev_mono = prev.monotonic_milliseconds().as_u64();
     let curr_mono = curr.monotonic_milliseconds().as_u64();
     let prev_wall = prev.wall_clock_unix_milliseconds().as_u64();
     let curr_wall = curr.wall_clock_unix_milliseconds().as_u64();
-    let mono_dt = (prev_mono > 0 && curr_mono > prev_mono).then_some(curr_mono - prev_mono);
-    let wall_dt = (prev_wall > 0 && curr_wall > prev_wall).then_some(curr_wall - prev_wall);
-    let dt_ms = match (mono_dt, wall_dt) {
-        (Some(m), Some(w)) if m.abs_diff(w) <= MAX_SPEED_CLOCK_DRIFT_MS => m,
-        (_, Some(w)) => w,
-        (Some(m), None) => m,
-        (None, None) => return None,
-    };
+    let mono_dt = (prev_mono > 0)
+        .then(|| curr_mono.checked_sub(prev_mono))
+        .flatten();
+    let wall_dt = (prev_wall > 0)
+        .then(|| curr_wall.checked_sub(prev_wall))
+        .flatten();
+    match (mono_dt, wall_dt) {
+        (Some(m), Some(w)) if m.abs_diff(w) <= MAX_SPEED_CLOCK_DRIFT_MS => Some(m),
+        (_, Some(w)) => Some(w),
+        (Some(m), None) => Some(m),
+        (None, None) => None,
+    }
+}
+
+fn speed_mm_per_s_for_delta(prev: LocationSample, curr: LocationSample, dt_ms: u64) -> Option<i32> {
     if dt_ms == 0 || dt_ms > RIDE_DETAIL_GAP_THRESHOLD_MS {
         return None;
     }
@@ -781,6 +814,78 @@ fn instantaneous_speed_mm_per_s(prev: LocationSample, curr: LocationSample) -> O
         .saturating_add(u128::from(dt_ms) / 2))
         / u128::from(dt_ms);
     i32::try_from(rounded_mm_per_s).ok()
+}
+
+/// Groups projected [`RouteDisplayPoint`]s into contiguous, gap-preserving speed-colored polyline
+/// slices. Returns an empty `Vec` when fewer than two points exist or no point carries a known
+/// speed intensity tier (for example on grid-redacted or clock-less projections).
+#[must_use]
+pub fn build_speed_colored_route_segments(
+    points: &[RouteDisplayPoint],
+) -> Vec<RouteSpeedColoredSegment> {
+    if points.len() < 2
+        || points
+            .iter()
+            .all(|point| point.speed_intensity() == RideSpeedIntensityTier::Unknown)
+    {
+        return Vec::new();
+    }
+
+    let mut segments = Vec::new();
+    let mut active_points: Option<Vec<Coordinate>> = None;
+    let mut active_tier: Option<RideSpeedIntensityTier> = None;
+    let mut active_gap = false;
+
+    let flush = |segments: &mut Vec<RouteSpeedColoredSegment>,
+                 active_points: &mut Option<Vec<Coordinate>>,
+                 active_tier: &mut Option<RideSpeedIntensityTier>,
+                 active_gap: bool| {
+        if let (Some(pts), Some(tier)) = (active_points.take(), active_tier.take())
+            && pts.len() >= 2
+        {
+            segments.push(RouteSpeedColoredSegment {
+                tier,
+                is_background_gap: active_gap,
+                points: pts,
+            });
+        }
+    };
+
+    for pair in points.windows(2) {
+        let prev = pair[0];
+        let curr = pair[1];
+        if !curr.connected_to_previous() || curr.segment_id() != prev.segment_id() {
+            flush(
+                &mut segments,
+                &mut active_points,
+                &mut active_tier,
+                active_gap,
+            );
+            continue;
+        }
+        let tier = curr.speed_intensity();
+        let is_gap = curr.segment_start_reason() == RideSegmentStartReason::BackgroundGap;
+        if active_points.is_none() || active_tier != Some(tier) || active_gap != is_gap {
+            flush(
+                &mut segments,
+                &mut active_points,
+                &mut active_tier,
+                active_gap,
+            );
+            active_points = Some(vec![prev.coordinate(), curr.coordinate()]);
+            active_tier = Some(tier);
+            active_gap = is_gap;
+        } else if let Some(pts) = active_points.as_mut() {
+            pts.push(curr.coordinate());
+        }
+    }
+    flush(
+        &mut segments,
+        &mut active_points,
+        &mut active_tier,
+        active_gap,
+    );
+    segments
 }
 
 impl RouteDisplayPoint {
@@ -824,6 +929,13 @@ impl RouteDisplayPoint {
     #[must_use]
     pub const fn speed_intensity(self) -> RideSpeedIntensityTier {
         self.speed_intensity
+    }
+
+    /// Returns `true` when this point connects continuously to the previous projected point
+    /// without crossing a segment boundary, >5s temporal gap, or out-of-viewport break.
+    #[must_use]
+    pub const fn connected_to_previous(self) -> bool {
+        self.connected_to_previous
     }
 }
 

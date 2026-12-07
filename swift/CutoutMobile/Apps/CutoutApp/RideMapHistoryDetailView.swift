@@ -43,6 +43,7 @@ struct RideMapHistoryDetailView: View {
     let initialHistoryID: String?
     let rides: [MobileRideMapHistorySummaryDto]
     let displayPoints: [MobileRideMapRouteDisplayPoint]
+    var detailSpeedColoredSegments: [MobileSpeedColoredRouteSegmentDto] = []
     var routePresence: MobileRideMapRoutePresence = .emptyRide
     let music: RideMapHistoryMusicDetail
     let projectionRideID: String?
@@ -76,6 +77,14 @@ struct RideMapHistoryDetailView: View {
     @State private var mapLayerStyle: RideMapLayerStyle = .standard
 
     private var coloredRouteSegments: [RideDetailColoredSegment] {
+        if !detailSpeedColoredSegments.isEmpty {
+            let rustSegments = RideDetailRouteTraceBuilder.segments(
+                from: detailSpeedColoredSegments
+            )
+            if !rustSegments.isEmpty {
+                return rustSegments
+            }
+        }
         if displayPoints.contains(where: { $0.speedIntensity != .unknown }) {
             let fullResSegments = RideDetailRouteTraceBuilder.segments(
                 from: displayPoints,

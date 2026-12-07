@@ -228,6 +228,7 @@ fn ride_history_rollup(
     query.created_after_ms = period
         .cutoff_ms(now_wall_clock_ms)
         .map(WallClockUnixMilliseconds::new);
+    query.created_before_exclusive_ms = None;
 
     let tx = connection.transaction()?;
     let (filters_sql, parameters) = history_filter_predicates(&query, 1);
@@ -275,12 +276,14 @@ fn ride_history_analytics(
 ) -> Result<RideHistoryAnalyticsSnapshot, StorageError> {
     let tx = connection.transaction()?;
 
-    // 1. Exact 8-week series spanning [now - 56d, now] (ignoring `query.created_after_ms` so
-    // the 8-week chart stays intact regardless of the 30-day list filter, matching the rollup).
+    // 1. Exact 8-week series spanning [now - 56d, now] (ignoring `query.created_after_ms` and
+    // `query.created_before_exclusive_ms` so the 8-week chart stays intact while filtering by
+    // 30D or a selected week bucket).
     let mut weekly_query = query.clone();
     weekly_query.created_after_ms = Some(WallClockUnixMilliseconds::new(
         now_wall_clock_ms.saturating_sub(FIFTY_SIX_DAYS_MS),
     ));
+    weekly_query.created_before_exclusive_ms = None;
     let (weekly_filters_sql, mut weekly_parameters) = history_filter_predicates(&weekly_query, 1);
     let now_param_idx = 1 + weekly_parameters.len();
     weekly_parameters.push(Value::Integer(

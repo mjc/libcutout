@@ -69,6 +69,16 @@ internal fun buildSpeedColoredRouteSegments(
     projection: MobileRideMapRouteProjectionDto,
     timeline: MobileRideDetailTimelineDto?,
 ): List<SpeedColoredRouteSegment> {
+    if (projection.speedColoredSegments.isNotEmpty()) {
+        return projection.speedColoredSegments.map { segment ->
+            SpeedColoredRouteSegment(
+                points = segment.points.map { LatLng(it.latitudeDegrees, it.longitudeDegrees) },
+                intensity = segment.tier,
+                isBackgroundGap = segment.isBackgroundGap,
+            )
+        }
+    }
+
     val reasons = projection.segments.associate { it.segmentId to it.startReason }
     val projectedPoints = projection.points
     if (projectedPoints.size >= 2 && projectedPoints.any { it.speedIntensity != MobileRideSpeedIntensityTierDto.UNKNOWN }) {
@@ -90,7 +100,7 @@ internal fun buildSpeedColoredRouteSegments(
         for (i in 1 until projectedPoints.size) {
             val prev = projectedPoints[i - 1]
             val curr = projectedPoints[i]
-            if (curr.segmentId != prev.segmentId) {
+            if (!curr.connectedToPrevious || curr.segmentId != prev.segmentId) {
                 flush()
                 continue
             }
