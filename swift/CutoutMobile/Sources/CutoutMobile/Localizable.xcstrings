@@ -1250,10 +1250,76 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen PWM" } }
       }
     },
+    "ride.cockpit.headroom_last_10s" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Headroom (last 10 s)" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen (últimos 10 s)" } }
+      }
+    },
+    "ride.cockpit.headroom_remaining_format" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ remaining" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "%@ restante" } }
+      }
+    },
+    "ride.cockpit.headroom_remaining_title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "HEADROOM REMAINING" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "MARGEN RESTANTE" } }
+      }
+    },
     "ride.cockpit.load_readout" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Load %@" } },
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Carga %@" } }
+      }
+    },
+    "ride.cockpit.ribbon.alarm" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "ALARM" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "ALARMA" } }
+      }
+    },
+    "ride.cockpit.ribbon.alarm_load_detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% headroom alarm (%lld%% load)" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Alarma al %lld%% de margen (%lld%% carga)" } }
+      }
+    },
+    "ride.cockpit.ribbon.cutout" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cutout" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Corte" } }
+      }
+    },
+    "ride.cockpit.ribbon.idle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Idle" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Reposo" } }
+      }
+    },
+    "ride.cockpit.road_sign.no_signal" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "NO SIGNAL" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "SIN SEÑAL" } }
+      }
+    },
+    "ride.cockpit.road_sign.room" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "ROOM" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "MARGEN" } }
+      }
+    },
+    "ride.cockpit.swept_dial" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Swept reserve dial" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Dial de margen" } }
+      }
+    },
+    "ride.cockpit.trace_caption" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% ALARM · 10S TRACE" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% ALARMA · TRAZA 10S" } }
       }
     },
     "ride.cockpit.session.max_speed" : {

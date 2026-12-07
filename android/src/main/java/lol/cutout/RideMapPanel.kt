@@ -69,9 +69,50 @@ internal fun buildSpeedColoredRouteSegments(
     projection: MobileRideMapRouteProjectionDto,
     timeline: MobileRideDetailTimelineDto?,
 ): List<SpeedColoredRouteSegment> {
+    val reasons = projection.segments.associate { it.segmentId to it.startReason }
+    val projectedPoints = projection.points
+    if (projectedPoints.size >= 2 && projectedPoints.any { it.speedIntensity != MobileRideSpeedIntensityTierDto.UNKNOWN }) {
+        val segments = mutableListOf<SpeedColoredRouteSegment>()
+        var activePoints: MutableList<LatLng>? = null
+        var activeTier: MobileRideSpeedIntensityTierDto? = null
+        var activeGap = false
+
+        fun flush() {
+            val pts = activePoints
+            val tier = activeTier
+            if (pts != null && tier != null && pts.size >= 2) {
+                segments += SpeedColoredRouteSegment(pts, tier, activeGap)
+            }
+            activePoints = null
+            activeTier = null
+        }
+
+        for (i in 1 until projectedPoints.size) {
+            val prev = projectedPoints[i - 1]
+            val curr = projectedPoints[i]
+            if (curr.segmentId != prev.segmentId) {
+                flush()
+                continue
+            }
+            val tier = curr.speedIntensity
+            val isGap = isBackgroundGap(reasons[curr.segmentId])
+            val prevLatLng = LatLng(prev.latitudeDegrees, prev.longitudeDegrees)
+            val currLatLng = LatLng(curr.latitudeDegrees, curr.longitudeDegrees)
+            if (activePoints == null || activeTier != tier || activeGap != isGap) {
+                flush()
+                activePoints = mutableListOf(prevLatLng, currLatLng)
+                activeTier = tier
+                activeGap = isGap
+            } else {
+                activePoints?.add(currLatLng)
+            }
+        }
+        flush()
+        if (segments.isNotEmpty()) return segments
+    }
+
     val points = timeline?.points.orEmpty()
     if (points.size < 2) return emptyList()
-    val reasons = projection.segments.associate { it.segmentId to it.startReason }
     val tiers = mobileClassifyRouteIntensityTiers(points.map { it.speedMmPerS })
     val segments = mutableListOf<SpeedColoredRouteSegment>()
 

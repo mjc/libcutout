@@ -76,6 +76,15 @@ struct RideMapHistoryDetailView: View {
     @State private var mapLayerStyle: RideMapLayerStyle = .standard
 
     private var coloredRouteSegments: [RideDetailColoredSegment] {
+        if displayPoints.contains(where: { $0.speedIntensity != .unknown }) {
+            let fullResSegments = RideDetailRouteTraceBuilder.segments(
+                from: displayPoints,
+                segments: segments
+            )
+            if !fullResSegments.isEmpty {
+                return fullResSegments
+            }
+        }
         guard let detailTimeline, !detailTimeline.points.isEmpty else { return [] }
         let gapSegmentIDs = Set(
             segments.compactMap { segment in

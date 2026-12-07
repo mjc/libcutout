@@ -988,6 +988,20 @@ import Foundation
             try base.rideHistoryRollup(period: period, nowWallClockMs: nowWallClockMs, filter: filter)
         }
 
+        func rideHistoryAnalytics(
+            nowWallClockMs: UInt64,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideHistoryAnalyticsDto {
+            try base.rideHistoryAnalytics(nowWallClockMs: nowWallClockMs, filter: filter)
+        }
+
+        func projectRouteThumbnails(
+            rideIDs: [String],
+            maxPointsPerRide: UInt32
+        ) throws -> [String: [MobileRouteThumbnailPointDto]] {
+            try base.projectRouteThumbnails(rideIDs: rideIDs, maxPointsPerRide: maxPointsPerRide)
+        }
+
         private func shouldFailRefresh(
             cursor: MobileRideCursorDto?,
             filter: MobileRideHistoryFilterDto?

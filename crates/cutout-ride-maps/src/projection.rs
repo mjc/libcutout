@@ -1,7 +1,12 @@
 use crate::{
-    Coordinate, LatitudeE7, LongitudeE7, RideMapPoint, RideMapSegmentId, RidePointCount,
-    RidePointSequence, RideSegmentStartReason,
+    Coordinate, LatitudeE7, LocationSample, LongitudeE7, RideMapPoint, RideMapSegmentId,
+    RidePointCount, RidePointSequence, RideSegmentStartReason, distance_between_millimetres,
 };
+use cutout_core::{
+    RIDE_DETAIL_GAP_THRESHOLD_MS, RideSpeedIntensityTier, classify_speed_intensity_tier,
+};
+
+const MAX_SPEED_CLOCK_DRIFT_MS: u64 = 60_000;
 
 /// Failure returned when a route projection is cancelled before completion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -407,6 +412,7 @@ pub struct RouteDisplayPoint {
     canonical_point_count: Option<RidePointCount>,
     coordinate: Coordinate,
     privacy_class: RoutePrivacyClass,
+    speed_intensity: RideSpeedIntensityTier,
 }
 
 /// Bounded metadata needed to render one visible route segment.
@@ -628,6 +634,9 @@ pub struct RouteProjectionAccumulator {
     candidate_count: usize,
     privacy: RoutePrivacyPolicy,
     projected: Vec<RouteDisplayPoint>,
+    projected_speeds: Vec<Option<i32>>,
+    previous_sample: Option<(u64, RideMapSegmentId, LocationSample)>,
+    reference_peak_speed_mm_per_s: Option<i32>,
     output_ordinal: usize,
     next_target: usize,
 }
@@ -646,6 +655,9 @@ impl RouteProjectionAccumulator {
             candidate_count,
             privacy,
             projected: Vec::with_capacity(output_count),
+            projected_speeds: Vec::with_capacity(output_count),
+            previous_sample: None,
+            reference_peak_speed_mm_per_s: None,
             output_ordinal: 0,
             next_target: 0,
         }
@@ -664,6 +676,34 @@ impl RouteProjectionAccumulator {
         point: RideMapPoint,
         canonical_point_count: Option<RidePointCount>,
     ) {
+        let is_precise = match self.privacy {
+            RoutePrivacyPolicy::Precise => true,
+            RoutePrivacyPolicy::Grid(_) => false,
+        };
+        let speed_mm_per_s = if is_precise {
+            let computed =
+                self.previous_sample
+                    .and_then(|(prev_seq, prev_segment, prev_sample)| {
+                        if prev_segment != point.segment_id()
+                            || sequence != prev_seq.saturating_add(1)
+                        {
+                            return None;
+                        }
+                        instantaneous_speed_mm_per_s(prev_sample, point.sample())
+                    });
+            if let Some(speed) = computed {
+                let abs_speed = speed.saturating_abs();
+                self.reference_peak_speed_mm_per_s = Some(
+                    self.reference_peak_speed_mm_per_s
+                        .map_or(abs_speed, |best| best.max(abs_speed)),
+                );
+            }
+            computed
+        } else {
+            None
+        };
+        self.previous_sample = Some((sequence, point.segment_id(), point.sample()));
+
         if self.output_ordinal == self.output_count || candidate_ordinal != self.next_target {
             return;
         }
@@ -675,7 +715,9 @@ impl RouteProjectionAccumulator {
             canonical_point_count,
             coordinate,
             privacy_class,
+            speed_intensity: RideSpeedIntensityTier::Unknown,
         });
+        self.projected_speeds.push(speed_mm_per_s);
         self.output_ordinal += 1;
         if self.output_ordinal < self.output_count {
             self.next_target =
@@ -691,9 +733,43 @@ impl RouteProjectionAccumulator {
 
     /// Finishes the projection and returns only the bounded display points.
     #[must_use]
-    pub fn finish(self) -> Vec<RouteDisplayPoint> {
+    pub fn finish(mut self) -> Vec<RouteDisplayPoint> {
+        if let RoutePrivacyPolicy::Precise = self.privacy {
+            let peak = self.reference_peak_speed_mm_per_s;
+            for (point, speed) in self
+                .projected
+                .iter_mut()
+                .zip(self.projected_speeds.iter().copied())
+            {
+                point.speed_intensity = classify_speed_intensity_tier(speed, peak);
+            }
+        }
         self.projected
     }
+}
+
+fn instantaneous_speed_mm_per_s(prev: LocationSample, curr: LocationSample) -> Option<i32> {
+    let prev_mono = prev.monotonic_milliseconds().as_u64();
+    let curr_mono = curr.monotonic_milliseconds().as_u64();
+    let prev_wall = prev.wall_clock_unix_milliseconds().as_u64();
+    let curr_wall = curr.wall_clock_unix_milliseconds().as_u64();
+    let mono_dt = (prev_mono > 0 && curr_mono > prev_mono).then_some(curr_mono - prev_mono);
+    let wall_dt = (prev_wall > 0 && curr_wall > prev_wall).then_some(curr_wall - prev_wall);
+    let dt_ms = match (mono_dt, wall_dt) {
+        (Some(m), Some(w)) if m.abs_diff(w) <= MAX_SPEED_CLOCK_DRIFT_MS => m,
+        (_, Some(w)) => w,
+        (Some(m), None) => m,
+        (None, None) => return None,
+    };
+    if dt_ms == 0 || dt_ms > RIDE_DETAIL_GAP_THRESHOLD_MS {
+        return None;
+    }
+    let dist_mm = distance_between_millimetres(prev, curr);
+    let rounded_mm_per_s = (u128::from(dist_mm)
+        .saturating_mul(1_000)
+        .saturating_add(u128::from(dt_ms) / 2))
+        / u128::from(dt_ms);
+    i32::try_from(rounded_mm_per_s).ok()
 }
 
 impl RouteDisplayPoint {
@@ -731,6 +807,12 @@ impl RouteDisplayPoint {
     #[must_use]
     pub const fn privacy_class(self) -> RoutePrivacyClass {
         self.privacy_class
+    }
+
+    /// Returns the classified speed intensity tier for this route point.
+    #[must_use]
+    pub const fn speed_intensity(self) -> RideSpeedIntensityTier {
+        self.speed_intensity
     }
 }
 

@@ -34,7 +34,9 @@ import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePresenceDto
 import uniffi.cutout_mobile_ffi.MobileRideMovingTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
+import uniffi.cutout_mobile_ffi.MobileRideSpeedIntensityTierDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailInputPointDto
+import uniffi.cutout_mobile_ffi.MobileRouteThumbnailPointDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStatusDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
@@ -232,11 +234,17 @@ class RideHistoryPanel(
             "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
 
-        val weeklySeries = mobileComputeWeeklyRideSeries(controller.currentWallClockMs(), state.rollupItems)
+        val weeklySeries = state.weeklyBuckets.ifEmpty {
+            mobileComputeWeeklyRideSeries(controller.currentWallClockMs(), state.rollupItems)
+        }
         weeklyChartView.setSeries(weeklySeries, state.selectedWeek?.weekIndex)
     }
 
     private fun renderPersonalRecords(state: RideHistoryState) {
+        if (state.selectedWeek == null && state.personalRecords != null) {
+            prChipsView.update(state.personalRecords)
+            return
+        }
         val sourceRides = state.rides
         if (sourceRides.isEmpty()) {
             prChipsView.visibility = View.GONE
@@ -376,8 +384,10 @@ class RideHistoryPanel(
                 groupIndex += 1
 
                 groupRides.forEachIndexed { index, ride ->
-                    val thumbPoints = state.contextThumbnailPoints[rideIdKey(ride.id)].orEmpty()
-                    val row = rideRow(ride, thumbPoints)
+                    val key = rideIdKey(ride.id)
+                    val projectedThumb = state.projectedThumbnails[key].orEmpty()
+                    val thumbPoints = state.contextThumbnailPoints[key].orEmpty()
+                    val row = rideRow(ride, thumbPoints, projectedThumb)
                     row.setOnClickListener { controller.select(ride) }
                     rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
                         if (index > 0) topMargin = ui.dp(8)
@@ -401,6 +411,7 @@ class RideHistoryPanel(
     private fun rideRow(
         ride: MobileRideRecordDto,
         thumbnailPoints: List<MobileRouteThumbnailInputPointDto> = emptyList(),
+        projectedThumbnailPoints: List<MobileRouteThumbnailPointDto> = emptyList(),
     ): LinearLayout {
         val card = ui.column().apply {
             tag = "ride_history_${ride.id.bytes.contentHashCode()}"
@@ -424,13 +435,19 @@ class RideHistoryPanel(
             addView(ui.text(context.getString(R.string.ride_map_moving_time, moving(ride)), 12f, color = ui.muted),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         }
-        val thumbnailView = if (thumbnailPoints.isNotEmpty()) {
-            RouteThumbnailView(context).apply {
+        val thumbnailView = when {
+            projectedThumbnailPoints.isNotEmpty() -> RouteThumbnailView(context).apply {
+                tag = "ride_history_thumbnail_${ride.id.bytes.contentHashCode()}"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setProjectedPoints(projectedThumbnailPoints)
+            }
+            thumbnailPoints.isNotEmpty() -> RouteThumbnailView(context).apply {
                 tag = "ride_history_thumbnail_${ride.id.bytes.contentHashCode()}"
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 setPoints(thumbnailPoints, 28u)
             }
-        } else null
+            else -> null
+        }
 
         if (resources.configuration.fontScale >= 1.3f || resources.configuration.screenWidthDp < 340) {
             if (thumbnailView != null) {
@@ -504,7 +521,10 @@ class RideHistoryPanel(
         mapView.setLayerMode(state.mapLayerMode)
         rows.addView(layerSwitcher, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
 
-        if (route?.routePresence == MobileRideMapRoutePresenceDto.VISIBLE && detailTimeline?.points?.isNotEmpty() == true) {
+        val hasSpeedColoredRoute = route?.routePresence == MobileRideMapRoutePresenceDto.VISIBLE &&
+            (route.points.any { it.speedIntensity != MobileRideSpeedIntensityTierDto.UNKNOWN } ||
+                detailTimeline?.points?.isNotEmpty() == true)
+        if (hasSpeedColoredRoute) {
             rows.addView(RideIntensityLegendView(context), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         }
 

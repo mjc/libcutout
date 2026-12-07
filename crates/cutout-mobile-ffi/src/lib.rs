@@ -7729,6 +7729,8 @@ pub struct MobileRideMapRouteDisplayPointDto {
     pub longitude_degrees: f64,
     /// Classification applied before this point crossed the boundary.
     pub privacy_class: MobileRideMapRoutePrivacyClassDto,
+    /// Classified speed intensity tier derived from the un-thinned route peak.
+    pub speed_intensity: MobileRideSpeedIntensityTierDto,
 }
 
 /// Bounded metadata for one visible projected route segment.
@@ -8387,6 +8389,7 @@ fn mobile_route_display_point_dto(
                 MobileRideMapRoutePrivacyClassDto::GridRedacted
             }
         },
+        speed_intensity: point.speed_intensity().into(),
     }
 }
 

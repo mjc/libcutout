@@ -313,6 +313,8 @@ struct RideMapRouteView: View {
             isPaused: liveRide.snapshot?.state == .paused,
             rides: history.rides,
             weeklyWindowRides: history.weeklyWindowRides,
+            weeklyBuckets: history.weeklyBuckets,
+            personalRecords: history.personalRecords,
             weeklyNowWallClockMs: history.weeklyNowWallClockMs,
             periodRollups: history.periodRollups,
             searchText: $history.searchText,

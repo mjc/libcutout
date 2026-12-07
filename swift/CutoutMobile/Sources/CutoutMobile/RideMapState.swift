@@ -323,19 +323,22 @@ public struct MobileRideMapRouteDisplayPoint: Equatable, Hashable, Sendable {
     public let latitudeDegrees: Double
     public let longitudeDegrees: Double
     public let privacyClass: MobileRideMapRoutePrivacyClass
+    public let speedIntensity: MobileRideSpeedIntensityTierDto
 
     init(
         sequence: UInt64,
         segmentId: UInt64,
         latitudeDegrees: Double,
         longitudeDegrees: Double,
-        privacyClass: MobileRideMapRoutePrivacyClass
+        privacyClass: MobileRideMapRoutePrivacyClass,
+        speedIntensity: MobileRideSpeedIntensityTierDto = .unknown
     ) {
         self.sequence = sequence
         self.segmentId = segmentId
         self.latitudeDegrees = latitudeDegrees
         self.longitudeDegrees = longitudeDegrees
         self.privacyClass = privacyClass
+        self.speedIntensity = speedIntensity
     }
 }
 
@@ -1894,6 +1897,37 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
+    public func rideHistoryAnalytics(
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> MobileRideHistoryAnalyticsDto {
+        try withDatabase { database in
+            try database.rideHistoryAnalytics(
+                nowWallClockMs: nowWallClockMs,
+                filter: filter
+            )
+        }
+    }
+
+    public func projectRouteThumbnails(
+        rideIDs: [String],
+        maxPointsPerRide: UInt32 = 32
+    ) throws -> [String: [MobileRouteThumbnailPointDto]] {
+        try withDatabase { database in
+            let ffiIDs = try rideIDs.map(ffiRideID)
+            let projected = try database.projectRouteThumbnails(
+                rideIds: ffiIDs,
+                maxPointsPerRide: maxPointsPerRide
+            )
+            var result = [String: [MobileRouteThumbnailPointDto]]()
+            result.reserveCapacity(projected.count)
+            for item in projected where !item.points.isEmpty {
+                result[rideIDString(item.rideId)] = item.points
+            }
+            return result
+        }
+    }
+
     private func transition(_ operation: (MobileRideMapCore) throws -> MobileRideMapCoreSnapshotDto) throws
         -> MobileRideMapSnapshotDto
     {
@@ -1955,7 +1989,8 @@ public final class MobileRideMapState: @unchecked Sendable {
                     segmentId: point.segmentId,
                     latitudeDegrees: point.latitudeDegrees,
                     longitudeDegrees: point.longitudeDegrees,
-                    privacyClass: map(point.privacyClass)
+                    privacyClass: map(point.privacyClass),
+                    speedIntensity: point.speedIntensity
                 )
             },
             segments: projection.segments.map { segment in

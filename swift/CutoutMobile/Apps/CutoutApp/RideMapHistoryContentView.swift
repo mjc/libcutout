@@ -12,6 +12,8 @@ struct RideMapHistoryContentView: View {
     let isPaused: Bool
     let rides: [MobileRideMapHistorySummaryDto]
     var weeklyWindowRides: [MobileRideMapHistorySummaryDto] = []
+    var weeklyBuckets: [MobileRideHistoryWeeklyBucketDto] = []
+    var personalRecords: MobileRideHistoryPersonalRecordsDto? = nil
     var weeklyNowWallClockMs: UInt64? = nil
     var periodRollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [:]
     @Binding var searchText: String
@@ -207,27 +209,38 @@ struct RideMapHistoryContentView: View {
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 10)
                             }
-                            if isLoading && rides.isEmpty && weeklyWindowRides.isEmpty {
+                            if isLoading && rides.isEmpty && weeklyWindowRides.isEmpty && !hasWeeklyActivity {
                                 ProgressView(localizedAppText("ride_map.history_loading"))
                                     .tint(PevColors.yellow)
                                     .frame(maxWidth: .infinity, alignment: .top)
                                     .padding(24)
-                            } else if rides.isEmpty && weeklyWindowRides.isEmpty, historyError != nil {
+                            } else if rides.isEmpty && weeklyWindowRides.isEmpty && !hasWeeklyActivity,
+                                historyError != nil
+                            {
                                 RideMapHistoryErrorState(load: load)
-                            } else if rides.isEmpty && weeklyWindowRides.isEmpty {
+                            } else if rides.isEmpty && weeklyWindowRides.isEmpty && !hasWeeklyActivity {
                                 RideMapHistoryEmptyState(
                                     canLoadMore: canLoadMore,
                                     includeShortRides: includeShortRides,
                                     loadMore: loadMore
                                 )
                             } else {
-                                RideHistoryWeeklyChartView(
-                                    items: rollupItems,
-                                    selectedWeek: $selectedWeekBucket,
-                                    nowWallClockMs: effectiveNowWallClockMs
-                                )
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 10)
+                                if !weeklyBuckets.isEmpty {
+                                    RideHistoryWeeklyChartView(
+                                        buckets: weeklyBuckets,
+                                        selectedWeek: $selectedWeekBucket
+                                    )
+                                    .padding(.horizontal, 16)
+                                    .padding(.bottom, 10)
+                                } else {
+                                    RideHistoryWeeklyChartView(
+                                        items: rollupItems,
+                                        selectedWeek: $selectedWeekBucket,
+                                        nowWallClockMs: effectiveNowWallClockMs
+                                    )
+                                    .padding(.horizontal, 16)
+                                    .padding(.bottom, 10)
+                                }
 
                                 if rides.isEmpty && selectedWeekBucket == nil {
                                     RideMapHistoryEmptyState(
@@ -236,12 +249,21 @@ struct RideMapHistoryContentView: View {
                                         loadMore: loadMore
                                     )
                                 } else {
-                                    RideHistoryPersonalRecordsBar(
-                                        candidates: prCandidates,
-                                        onSelectRide: select
-                                    )
-                                    .padding(.horizontal, 16)
-                                    .padding(.bottom, 10)
+                                    if selectedWeekBucket == nil, let personalRecords {
+                                        RideHistoryPersonalRecordsBar(
+                                            records: personalRecords,
+                                            onSelectRide: select
+                                        )
+                                        .padding(.horizontal, 16)
+                                        .padding(.bottom, 10)
+                                    } else {
+                                        RideHistoryPersonalRecordsBar(
+                                            candidates: prCandidates,
+                                            onSelectRide: select
+                                        )
+                                        .padding(.horizontal, 16)
+                                        .padding(.bottom, 10)
+                                    }
 
                                     RideMapHistoryRouteSection(
                                         displayPoints: displayPoints,
@@ -329,8 +351,12 @@ struct RideMapHistoryContentView: View {
         }
     }
 
+    private var hasWeeklyActivity: Bool {
+        weeklyBuckets.contains { $0.rideCount > 0 }
+    }
+
     private var effectiveWeeklyRides: [MobileRideMapHistorySummaryDto] {
-        weeklyWindowRides.isEmpty ? rides : weeklyWindowRides
+        weeklyWindowRides
     }
 
     private var effectiveNowWallClockMs: UInt64 {

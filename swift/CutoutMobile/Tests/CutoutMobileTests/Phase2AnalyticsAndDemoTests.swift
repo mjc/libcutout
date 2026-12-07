@@ -502,12 +502,113 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
             "demo.profile.euc.title",
             "demo.profile.vesc.title",
             "demo.profile.eskate.title",
+            "ride.cockpit.headroom_last_10s",
+            "ride.cockpit.headroom_remaining_title",
+            "ride.cockpit.ribbon.idle",
+            "ride.cockpit.ribbon.cutout",
+            "ride.cockpit.ribbon.alarm",
+            "ride.cockpit.road_sign.no_signal",
+            "ride.cockpit.road_sign.room",
+            "ride.cockpit.swept_dial",
         ]
         for key in keys {
             let resolved = pevLocalizedText(key)
             XCTAssertNotEqual(resolved, key, "Missing localization for \(key)")
             XCTAssertFalse(resolved.isEmpty)
         }
+        XCTAssertTrue(pevLocalizedText("ride.cockpit.headroom_remaining_format", "42%").contains("42%"))
+        XCTAssertTrue(pevLocalizedText("ride.cockpit.trace_caption", Int64(20)).contains("20"))
+    }
+
+    @MainActor
+    func testFullResolutionRouteTraceBuilderPreservesPointsAndSkipsBackgroundGaps() async throws {
+        let state = MobileRideMapState()
+        let started = try state.startGpsOnly(atMs: 1_000)
+        let rideID = try XCTUnwrap(started.rideID)
+        let baseWall = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+        var lat = 40.0
+        var pending = 0
+        for idx in 0..<720 {
+            let stepDeg = idx < 360 ? 0.00003 : 0.00014
+            lat += stepDeg
+            _ = try state.ingestLocation(
+                monotonicMs: UInt64(1_000 + idx * 1_000),
+                wallClockUnixMs: baseWall + UInt64(idx * 1_000),
+                latitudeDegrees: lat,
+                longitudeDegrees: -105.0,
+                horizontalAccuracyMeters: 5.0
+            )
+            pending += 1
+            if pending >= 32 || idx == 719 {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                while pending > 0 && ContinuousClock.now < deadline {
+                    let completed = state.pollLocationWrites().count
+                    if completed > 0 {
+                        pending = max(0, pending - completed)
+                    } else {
+                        try await Task.sleep(for: .milliseconds(1))
+                    }
+                }
+                XCTAssertEqual(pending, 0, "Expected all queued location writes to flush")
+            }
+        }
+        _ = try state.stop(atMs: 730_000)
+        _ = try state.save()
+
+        let projection = try state.projectStoredPoints(
+            rideID: rideID,
+            budget: 4_097,
+            viewport: nil,
+            privacy: .precise,
+            cancellation: nil
+        )
+        XCTAssertGreaterThan(projection.points.count, 600)
+        XCTAssertTrue(projection.points.contains { $0.speedIntensity == .cruise })
+        XCTAssertTrue(projection.points.contains { $0.speedIntensity == .send })
+
+        let colored = RideDetailRouteTraceBuilder.segments(
+            from: projection.points,
+            segments: projection.segments
+        )
+        let vertexCount = colored.reduce(0) { $0 + $1.coordinates.count }
+        XCTAssertGreaterThan(vertexCount, 600)
+        XCTAssertTrue(colored.contains { $0.tier == .cruise })
+        XCTAssertTrue(colored.contains { $0.tier == .send })
+
+        let timeline = try state.projectRideDetailTimeline(rideID: rideID, maxPoints: 100)
+        XCTAssertLessThanOrEqual(timeline.timeline.points.count, 100)
+        XCTAssertNotNil(timeline.aggregates.maxSpeedMmPerS)
+
+        let analytics = try state.rideHistoryAnalytics(
+            nowWallClockMs: baseWall + 800_000,
+            filter: MobileRideHistoryFilterDto(
+                createdAfterMilliseconds: nil,
+                vehicleIdentity: nil,
+                searchText: rideID,
+                includeShortRides: true
+            )
+        )
+        XCTAssertEqual(analytics.weeklyBuckets.count, 8)
+        XCTAssertEqual(analytics.weeklyBuckets[7].rideCount, 1)
+        XCTAssertEqual(analytics.personalRecords.longestRideId, rideID)
+
+        let thumbnails = try state.projectRouteThumbnails(rideIDs: [rideID], maxPointsPerRide: 24)
+        XCTAssertFalse(thumbnails[rideID]?.isEmpty ?? true)
+
+        try assertRendersNonEmptyImage(
+            RideHistoryWeeklyChartView(
+                buckets: analytics.weeklyBuckets,
+                selectedWeek: .constant(nil)
+            )
+            .frame(width: 360)
+        )
+        try assertRendersNonEmptyImage(
+            RideHistoryPersonalRecordsBar(
+                records: analytics.personalRecords,
+                onSelectRide: { _ in }
+            )
+            .frame(width: 360)
+        )
     }
 
     private func assertRendersNonEmptyImage<V: View>(

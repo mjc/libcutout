@@ -308,13 +308,34 @@ pub fn mobile_build_ride_detail_timeline(
     build_ride_detail_timeline(&core_samples).into()
 }
 
-/// Projected gap-preserving ride detail timeline paired with its canonical wall-clock origin.
+/// Projected gap-preserving ride detail timeline paired with its canonical wall-clock origin
+/// and pre-thinning telemetry aggregates computed across all stored points.
 #[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
 pub struct MobileProjectedRideDetailTimelineDto {
     /// Bounded, gap-preserving timeline spanning the full stored ride.
     pub timeline: MobileRideDetailTimelineDto,
     /// Canonical Unix epoch millisecond origin matching `elapsed_ms == 0` on `timeline`.
     pub origin_wall_clock_ms: u64,
+    /// Exact telemetry aggregates computed on all stored points before timeline thinning.
+    pub aggregates: MobileRideDetailTelemetryAggregatesDto,
+}
+
+/// Exact `SQLite`-computed 8-week ride buckets and full-scope personal records.
+#[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideHistoryAnalyticsDto {
+    /// Trailing 8-week buckets spanning `[now - 56d, now]` across all matching rides.
+    pub weekly_buckets: Vec<MobileRideHistoryWeeklyBucketDto>,
+    /// Full-scope personal records across all rides matching the active filter.
+    pub personal_records: MobileRideHistoryPersonalRecordsDto,
+}
+
+/// Bounded, speed-colored route thumbnail projected for one stored ride.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideRouteThumbnailDto {
+    /// Identifier of the projected ride.
+    pub ride_id: MobileRideIdDto,
+    /// Normalized `0..=1_000` permille vertices with speed intensity tiers.
+    pub points: Vec<MobileRouteThumbnailPointDto>,
 }
 
 #[uniffi::export]
@@ -345,9 +366,40 @@ impl RideDatabaseHandle {
             .map_err(map_ride_database_error)
     }
 
+    /// Computes exact 8-week ride buckets (ignoring `filter.created_after_milliseconds`) and
+    /// full-scope personal records (honoring `filter`) across all matching stored rides in one
+    /// atomic `SQLite` read transaction, independent of UI list pagination caps.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the query or `SQLite` read fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary filter DTOs"
+    )]
+    pub fn ride_history_analytics(
+        &self,
+        now_wall_clock_ms: u64,
+        filter: MobileRideHistoryFilterDto,
+    ) -> Result<MobileRideHistoryAnalyticsDto, MobileRideDatabaseError> {
+        let query = mobile_history_query(&filter);
+        let snapshot = self
+            .inner
+            .ride_history_analytics(now_wall_clock_ms, query)
+            .map_err(map_ride_database_error)?;
+        Ok(MobileRideHistoryAnalyticsDto {
+            weekly_buckets: snapshot
+                .weekly_buckets
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            personal_records: snapshot.personal_records.into(),
+        })
+    }
+
     /// Reads the ride header and stored route points for `ride_id` inside one atomic `SQLite`
-    /// read transaction and builds a bounded, gap-preserving ride detail timeline with its
-    /// canonical wall-clock origin.
+    /// read transaction, computes pre-thinning telemetry aggregates, and builds a bounded,
+    /// gap-preserving ride detail timeline with its canonical wall-clock origin.
     ///
     /// # Errors
     ///
@@ -369,7 +421,42 @@ impl RideDatabaseHandle {
         Ok(MobileProjectedRideDetailTimelineDto {
             timeline: projected.timeline.into(),
             origin_wall_clock_ms: projected.origin_wall_clock_ms,
+            aggregates: projected.aggregates.into(),
         })
+    }
+
+    /// Projects speed-colored, bounded route thumbnails for up to 64 stored rides in one atomic
+    /// `SQLite` read transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when any ride identifier or the `SQLite` read fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary identifier lists"
+    )]
+    pub fn project_route_thumbnails(
+        &self,
+        ride_ids: Vec<MobileRideIdDto>,
+        max_points_per_ride: u32,
+    ) -> Result<Vec<MobileRideRouteThumbnailDto>, MobileRideDatabaseError> {
+        let mut parsed_ids = Vec::with_capacity(ride_ids.len());
+        for ride_id in &ride_ids {
+            parsed_ids.push(parse_mobile_ride_id(ride_id)?);
+        }
+        let projected = self
+            .inner
+            .project_route_thumbnails(parsed_ids, max_points_per_ride)
+            .map_err(map_ride_database_error)?;
+        Ok(projected
+            .into_iter()
+            .map(|item| MobileRideRouteThumbnailDto {
+                ride_id: MobileRideIdDto {
+                    bytes: item.ride_id.uuid().as_bytes().to_vec(),
+                },
+                points: item.points.into_iter().map(Into::into).collect(),
+            })
+            .collect())
     }
 }
 

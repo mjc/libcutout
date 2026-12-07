@@ -1079,6 +1079,7 @@ public struct RideHistoryWeeklyChartView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let items: [MobileRideHistoryRollupInputDto]
+    private let precomputedBuckets: [MobileRideHistoryWeeklyBucketDto]?
     @Binding public var selectedWeek: MobileRideHistoryWeeklyBucketDto?
     public let nowWallClockMs: UInt64
     public let speedUnit: String
@@ -1090,8 +1091,21 @@ public struct RideHistoryWeeklyChartView: View {
         speedUnit: String = RideUnits.speedUnit
     ) {
         self.items = items
+        self.precomputedBuckets = nil
         self._selectedWeek = selectedWeek
         self.nowWallClockMs = nowWallClockMs
+        self.speedUnit = speedUnit
+    }
+
+    public init(
+        buckets: [MobileRideHistoryWeeklyBucketDto],
+        selectedWeek: Binding<MobileRideHistoryWeeklyBucketDto?>,
+        speedUnit: String = RideUnits.speedUnit
+    ) {
+        self.items = []
+        self.precomputedBuckets = buckets
+        self._selectedWeek = selectedWeek
+        self.nowWallClockMs = 0
         self.speedUnit = speedUnit
     }
 
@@ -1163,7 +1177,7 @@ public struct RideHistoryWeeklyChartView: View {
     }
 
     public var body: some View {
-        let buckets = Self.computeSeries(nowWallClockMs: nowWallClockMs, items: items)
+        let buckets = precomputedBuckets ?? Self.computeSeries(nowWallClockMs: nowWallClockMs, items: items)
         let maxDistanceMm = max(1, buckets.map(\.totalDistanceMm).max() ?? 1)
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
         let maxBarHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 88 : 72
@@ -1327,6 +1341,7 @@ public struct RideHistoryPersonalRecordsBar: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     public let candidates: [MobileRideHistoryRecordCandidateDto]
+    private let precomputedRecords: MobileRideHistoryPersonalRecordsDto?
     public let vehicleKindFilter: MobileVehicleKindDto?
     public let speedUnit: String
     public let onSelectRide: (String) -> Void
@@ -1338,7 +1353,20 @@ public struct RideHistoryPersonalRecordsBar: View {
         onSelectRide: @escaping (String) -> Void
     ) {
         self.candidates = candidates
+        self.precomputedRecords = nil
         self.vehicleKindFilter = vehicleKindFilter
+        self.speedUnit = speedUnit
+        self.onSelectRide = onSelectRide
+    }
+
+    public init(
+        records: MobileRideHistoryPersonalRecordsDto,
+        speedUnit: String = RideUnits.speedUnit,
+        onSelectRide: @escaping (String) -> Void
+    ) {
+        self.candidates = []
+        self.precomputedRecords = records
+        self.vehicleKindFilter = nil
         self.speedUnit = speedUnit
         self.onSelectRide = onSelectRide
     }
@@ -1402,10 +1430,12 @@ public struct RideHistoryPersonalRecordsBar: View {
     }
 
     public var body: some View {
-        let records = mobileComputeRidePersonalRecords(
-            candidates: candidates,
-            vehicleKindFilter: vehicleKindFilter
-        )
+        let records =
+            precomputedRecords
+            ?? mobileComputeRidePersonalRecords(
+                candidates: candidates,
+                vehicleKindFilter: vehicleKindFilter
+            )
         let activeChips = Self.chips(for: records, speedUnit: speedUnit)
 
         if !activeChips.isEmpty {
@@ -1776,6 +1806,61 @@ public enum RideDetailRouteTraceBuilder {
             let tier = tiers[index]
             let prevCoord = coordinate(for: prev)
             let currCoord = coordinate(for: curr)
+            if activeTier != tier || activeCoordinates.isEmpty {
+                flush()
+                activeTier = tier
+                activeCoordinates = [prevCoord, currCoord]
+            } else {
+                activeCoordinates.append(currCoord)
+            }
+        }
+
+        flush()
+        return result
+    }
+
+    /// Builds full-resolution speed-colored route segments directly from Rust-projected
+    /// `MobileRideMapRouteDisplayPoint`s, preserving all segments and skipping background-gap
+    /// segments so the map renders them with dashed gap styling.
+    public static func segments(
+        from points: [MobileRideMapRouteDisplayPoint],
+        segments segmentMetadata: [MobileRideMapSegmentDisplayMetadata]
+    ) -> [RideDetailColoredSegment] {
+        guard points.count >= 2 else { return [] }
+        let backgroundGapSegmentIDs = Set(
+            segmentMetadata.compactMap { $0.startReason.isBackgroundGap ? $0.segmentId : nil }
+        )
+
+        var result = [RideDetailColoredSegment]()
+        var activeTier: MobileRideSpeedIntensityTierDto?
+        var activeCoordinates = [CLLocationCoordinate2D]()
+        var segmentIndex = 0
+
+        func flush() {
+            if let tier = activeTier, activeCoordinates.count >= 2 {
+                result.append(
+                    RideDetailColoredSegment(
+                        id: "proj-seg-\(segmentIndex)-\(tier)",
+                        tier: tier,
+                        coordinates: activeCoordinates
+                    )
+                )
+                segmentIndex += 1
+            }
+            activeTier = nil
+            activeCoordinates.removeAll(keepingCapacity: true)
+        }
+
+        for index in 1..<points.count {
+            let prev = points[index - 1]
+            let curr = points[index]
+            if prev.segmentId != curr.segmentId || backgroundGapSegmentIDs.contains(curr.segmentId) {
+                flush()
+                continue
+            }
+            let tier = curr.speedIntensity
+            let prevCoord = CLLocationCoordinate2D(latitude: prev.latitudeDegrees, longitude: prev.longitudeDegrees)
+            let currCoord = CLLocationCoordinate2D(latitude: curr.latitudeDegrees, longitude: curr.longitudeDegrees)
             if activeTier != tier || activeCoordinates.isEmpty {
                 flush()
                 activeTier = tier

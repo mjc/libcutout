@@ -390,6 +390,83 @@ mod tests {
     }
 
     #[test]
+    fn project_route_points_attaches_speed_intensity_tiers_and_hides_them_when_grid_redacted() {
+        let make_point = |lat_e7: i32, mono_ms: u64, wall_ms: u64, segment_id: u64| {
+            RideMapPoint::new(
+                LocationSample::new(
+                    Coordinate::from_fixed_parts(lat_e7, -1_050_000_000).unwrap(),
+                    MonotonicMilliseconds::new(mono_ms),
+                    WallClockUnixMilliseconds::new(wall_ms),
+                    None,
+                    LocationSource::Live,
+                ),
+                RideMapSegmentId::new(segment_id),
+                RouteTelemetryState::GpsOnly,
+            )
+        };
+        let wall0 = 1_700_000_000_000_u64;
+        // 1e-4 deg lat ~= 11.12 m. Over 1 s:
+        // - slow step: 300 e7 (~3.3 m/s -> Cruise)
+        // - fast step: 1_400 e7 (~15.6 m/s -> Send, reference peak)
+        // - gap > 5s: reset to Unknown
+        // - segment boundary: reset to Unknown
+        let points = [
+            make_point(400_000_000, 1_000, wall0, 0),
+            make_point(400_000_300, 2_000, wall0 + 1_000, 0),
+            make_point(400_001_700, 3_000, wall0 + 2_000, 0),
+            make_point(400_002_000, 10_000, wall0 + 9_000, 0),
+            make_point(400_002_300, 11_000, wall0 + 10_000, 1),
+            make_point(400_003_200, 12_000, wall0 + 11_000, 1),
+        ];
+
+        let precise = project_route_points(
+            &points,
+            RidePointSequence::new(0),
+            None,
+            RouteDisplayBudget::new(16).unwrap(),
+            RoutePrivacyPolicy::Precise,
+        );
+        assert_eq!(precise.len(), 6);
+        assert_eq!(
+            precise[0].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Unknown
+        );
+        assert_eq!(
+            precise[1].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Cruise
+        );
+        assert_eq!(
+            precise[2].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Send
+        );
+        assert_eq!(
+            precise[3].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Unknown
+        );
+        assert_eq!(
+            precise[4].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Unknown
+        );
+        assert_eq!(
+            precise[5].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Fast
+        );
+
+        let redacted = project_route_points(
+            &points,
+            RidePointSequence::new(0),
+            None,
+            RouteDisplayBudget::new(16).unwrap(),
+            RoutePrivacyPolicy::Grid(RoutePrivacyGridE7::new(10_000).unwrap()),
+        );
+        assert!(
+            redacted.iter().all(
+                |point| point.speed_intensity() == cutout_core::RideSpeedIntensityTier::Unknown
+            )
+        );
+    }
+
+    #[test]
     fn route_endpoint_metadata_uses_supplied_sequences_for_noncontiguous_points() {
         let sample = |latitude| {
             LocationSample::new(

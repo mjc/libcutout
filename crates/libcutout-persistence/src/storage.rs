@@ -79,7 +79,9 @@ pub(crate) use normalization::pause_legacy_archive_for_test;
 pub(crate) use normalization::test_compaction_completed_for;
 mod phone_control;
 mod ride_analytics;
-pub use ride_analytics::ProjectedRideDetailTimeline;
+pub use ride_analytics::{
+    ProjectedRideDetailTimeline, RideHistoryAnalyticsSnapshot, RideRouteThumbnail,
+};
 mod ride_display;
 mod ride_inactivity;
 mod ride_write;

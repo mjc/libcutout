@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -188,6 +189,10 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
 
     internal fun accessibilityNodeProviderForTest(): AccessibilityNodeProvider = canvasView.accessibilityNodeProvider
 
+    internal fun focusedBarIndexForTest(): Int = canvasView.focusedBarIndex
+
+    internal fun canvasViewForTest(): View = canvasView
+
     private fun syncHeaderAndCanvas() {
         val selected = selectedBucket()
         if (selected != null) {
@@ -225,6 +230,8 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
         private var downIndex: Int? = null
         private var focusedVirtualViewId: Int = AccessibilityNodeProvider.HOST_VIEW_ID
         private var hoveredVirtualViewId: Int = AccessibilityNodeProvider.HOST_VIEW_ID
+        internal var focusedBarIndex: Int = -1
+            private set
 
         private val virtualNodeProvider = object : AccessibilityNodeProvider() {
             override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
@@ -321,6 +328,74 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
 
         init {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            isFocusable = true
+            isFocusableInTouchMode = false
+        }
+
+        private fun defaultKeyboardBarIndex(): Int {
+            if (items.isEmpty()) return -1
+            activeWeekIndex?.let { sel ->
+                val activeIdx = items.indexOfFirst { it.weekIndex == sel }
+                if (activeIdx >= 0) return activeIdx
+            }
+            val latestPopulated = items.indexOfLast { it.rideCount > 0u }
+            return if (latestPopulated >= 0) latestPopulated else items.lastIndex
+        }
+
+        override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+            super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+            if (gainFocus) {
+                focusedBarIndex = defaultKeyboardBarIndex()
+                if (focusedBarIndex in items.indices) {
+                    sendVirtualEvent(focusedBarIndex, AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                }
+            } else {
+                focusedBarIndex = -1
+            }
+            invalidate()
+        }
+
+        override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+            if (items.isEmpty()) return super.onKeyDown(keyCode, event)
+            return when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val current = if (focusedBarIndex in items.indices) focusedBarIndex else defaultKeyboardBarIndex()
+                    if (current <= 0) {
+                        false
+                    } else {
+                        focusedBarIndex = current - 1
+                        invalidate()
+                        sendVirtualEvent(focusedBarIndex, AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                        true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val current = if (focusedBarIndex in items.indices) focusedBarIndex else defaultKeyboardBarIndex()
+                    if (current >= items.lastIndex) {
+                        false
+                    } else {
+                        focusedBarIndex = current + 1
+                        invalidate()
+                        sendVirtualEvent(focusedBarIndex, AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                        true
+                    }
+                }
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_SPACE,
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    val target = if (focusedBarIndex in items.indices) focusedBarIndex else defaultKeyboardBarIndex()
+                    if (target in items.indices) {
+                        focusedBarIndex = target
+                        tapBar(target)
+                        performClick()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> super.onKeyDown(keyCode, event)
+            }
         }
 
         private fun sendVirtualEvent(virtualViewId: Int, eventType: Int) {
@@ -378,6 +453,9 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     }
                     else -> ""
                 }
+            }
+            if (focusedBarIndex >= items.size) {
+                focusedBarIndex = if (isFocused) defaultKeyboardBarIndex() else -1
             }
             recomputeRects(width, height)
             invalidate()
@@ -482,6 +560,22 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                 if (selected) {
                     borderPaint.color = palette.ink
                     canvas.drawRoundRect(rect, radius, radius, borderPaint)
+                }
+
+                val keyboardFocused = isFocused && focusedBarIndex == i
+                if (keyboardFocused) {
+                    borderPaint.color = palette.accent
+                    val colLeft = plotLeft + i * slotW
+                    val focusInset = ui.dp(1).coerceAtLeast(1).toFloat()
+                    canvas.drawRoundRect(
+                        colLeft + focusInset,
+                        ui.dp(2).toFloat(),
+                        colLeft + slotW - focusInset,
+                        plotBottom,
+                        ui.dp(6).toFloat(),
+                        ui.dp(6).toFloat(),
+                        borderPaint,
+                    )
                 }
 
                 val label = weekLabels[i]
@@ -716,6 +810,11 @@ class RouteThumbnailView(context: Context) : View(context) {
 
     fun setPoints(points: List<MobileRouteThumbnailInputPointDto>, maxPoints: UInt = 32u) {
         projected = if (points.isEmpty()) emptyList() else mobileBuildRouteThumbnailPolyline(points, maxPoints)
+        invalidate()
+    }
+
+    fun setProjectedPoints(points: List<MobileRouteThumbnailPointDto>) {
+        projected = points
         invalidate()
     }
 
