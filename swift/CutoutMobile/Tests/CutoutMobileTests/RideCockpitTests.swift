@@ -228,6 +228,14 @@ final class RideCockpitTests: XCTestCase {
             "Fused cockpit"
         )
         XCTAssertEqual(
+            RideDisplayPreferencesCatalog.title(for: MobileRideFaceStyleDto.sweptArc),
+            "Swept arc"
+        )
+        XCTAssertEqual(
+            pevLocalizedText("ride.display.envelope_ribbon"),
+            "Show load ribbon"
+        )
+        XCTAssertEqual(
             RideDisplayPreferencesCatalog.title(for: MobileRidePaletteDto.trailPine),
             "Trail pine"
         )

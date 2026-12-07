@@ -2231,7 +2231,171 @@ fn qualified_refloat_polling_recovers_missing_descriptors_and_paces_overlap() {
         },
         &mut output,
     );
-    assert_eq!(vesc_request_count(&output), 3);
+    assert_eq!(
+        vesc_request_count(&output),
+        2,
+        "motor config retries are throttled instead of flooding every 100ms"
+    );
+}
+
+#[test]
+fn refloat_v1_3_polls_masked_realtime_falls_back_to_alldata_and_throttles_motor_config() {
+    let mut masked_expected = ArrayVec::new();
+    VescReadOnlyCodec::encode_request(
+        VescReadOnlyRequest::Refloat(RefloatReadOnlyRequest::RealtimeDataMasked),
+        &mut masked_expected,
+    )
+    .unwrap();
+    let mut alldata_expected = ArrayVec::new();
+    VescReadOnlyCodec::encode_request(
+        VescReadOnlyRequest::Refloat(RefloatReadOnlyRequest::AllData),
+        &mut alldata_expected,
+    )
+    .unwrap();
+    let mut mcconf_expected = ArrayVec::new();
+    VescReadOnlyCodec::encode_request(VescReadOnlyRequest::MotorConfig, &mut mcconf_expected)
+        .unwrap();
+    let mut mcconf_temp_expected = ArrayVec::new();
+    VescReadOnlyCodec::encode_request(
+        VescReadOnlyRequest::MotorSetupConfig,
+        &mut mcconf_temp_expected,
+    )
+    .unwrap();
+
+    let has_write = |items: &[SessionOutput], expected: &[u8]| {
+        items.iter().any(|item| {
+            matches!(
+                item,
+                SessionOutput::Transport(TransportAction::Write { bytes, .. })
+                    if bytes.as_slice() == expected
+            )
+        })
+    };
+
+    // Refloat 1.3.0 starts with RealtimeDataMasked (cmd 33) and falls back to AllData (cmd 10)
+    // if masked replies do not arrive, while throttling MotorConfig retries to 2 seconds and
+    // switching to MotorSetupConfig after two attempts.
+    let mut session = ReadOnlySession::<VescGenericModel>::default();
+    let mut output = Vec::new();
+    session.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(0),
+            max_write_len: None,
+        }),
+        &mut output,
+    );
+    session.handle(
+        SessionInput::Command(DeviceCommand::RequestTelemetry),
+        &mut output,
+    );
+    output.clear();
+    session.handle(
+        SessionInput::Notification {
+            service: None,
+            channel: VESC_NOTIFY_CHANNEL,
+            bytes: refloat_info_frame().as_slice(),
+            monotonic_ms: ms(10),
+        },
+        &mut output,
+    );
+    output.clear();
+
+    // First 5 polls use RealtimeDataMasked; only the first poll sends MotorConfig.
+    for (index, at) in [100_u64, 200, 300, 400, 500].into_iter().enumerate() {
+        output.clear();
+        session.handle(
+            SessionInput::Tick {
+                monotonic_ms: ms(at),
+            },
+            &mut output,
+        );
+        assert!(has_write(&output, masked_expected.as_slice()));
+        assert_eq!(has_write(&output, mcconf_expected.as_slice()), index == 0);
+    }
+
+    // 6th poll falls back to AllData (cmd 10, mode 3).
+    output.clear();
+    session.handle(
+        SessionInput::Tick {
+            monotonic_ms: ms(600),
+        },
+        &mut output,
+    );
+    assert!(has_write(&output, alldata_expected.as_slice()));
+    assert!(!has_write(&output, mcconf_expected.as_slice()));
+
+    // At 2_100ms, second MotorConfig retry fires; at 4_100ms, it falls back to MotorSetupConfig.
+    output.clear();
+    session.handle(
+        SessionInput::Tick {
+            monotonic_ms: ms(2_100),
+        },
+        &mut output,
+    );
+    assert!(has_write(&output, mcconf_expected.as_slice()));
+
+    output.clear();
+    session.handle(
+        SessionInput::Tick {
+            monotonic_ms: ms(4_100),
+        },
+        &mut output,
+    );
+    assert!(has_write(&output, mcconf_temp_expected.as_slice()));
+}
+
+#[test]
+fn refloat_v1_2_polls_alldata_immediately() {
+    let mut alldata_expected = ArrayVec::new();
+    VescReadOnlyCodec::encode_request(
+        VescReadOnlyRequest::Refloat(RefloatReadOnlyRequest::AllData),
+        &mut alldata_expected,
+    )
+    .unwrap();
+    let mut info_1_2 = [0_u8; 60];
+    info_1_2[..4].copy_from_slice(&[101, 0, 2, 0]);
+    info_1_2[4..11].copy_from_slice(b"Refloat");
+    info_1_2[24..27].copy_from_slice(&[1, 2, 1]);
+    info_1_2[51..55].copy_from_slice(&1_000_u32.to_be_bytes());
+    let mut info_1_2_frame = ArrayVec::new();
+    crate::refloat_codec::encode_custom_app_frame(&info_1_2, &mut info_1_2_frame).unwrap();
+
+    let mut legacy_session = ReadOnlySession::<VescGenericModel>::default();
+    let mut legacy_output = Vec::new();
+    legacy_session.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(0),
+            max_write_len: None,
+        }),
+        &mut legacy_output,
+    );
+    legacy_session.handle(
+        SessionInput::Command(DeviceCommand::RequestTelemetry),
+        &mut legacy_output,
+    );
+    legacy_session.handle(
+        SessionInput::Notification {
+            service: None,
+            channel: VESC_NOTIFY_CHANNEL,
+            bytes: info_1_2_frame.as_slice(),
+            monotonic_ms: ms(10),
+        },
+        &mut legacy_output,
+    );
+    legacy_output.clear();
+    legacy_session.handle(
+        SessionInput::Tick {
+            monotonic_ms: ms(100),
+        },
+        &mut legacy_output,
+    );
+    assert!(legacy_output.iter().any(|item| {
+        matches!(
+            item,
+            SessionOutput::Transport(TransportAction::Write { bytes, .. })
+                if bytes.as_slice() == alldata_expected.as_slice()
+        )
+    }));
 }
 
 #[test]

@@ -1,6 +1,34 @@
 import CutoutMobile
 import SwiftUI
 
+extension RideCockpitHeroSpeed {
+    static func from(
+        readout: RideHeroReadout,
+        captionText: String,
+        gpsText: String? = nil,
+        clearsVisualValue: Bool = false
+    ) -> RideCockpitHeroSpeed {
+        let clearsSpeed = clearsVisualValue || readout.isStale
+        let isUnavailable = clearsSpeed || readout.displayValue == nil
+        let valueText =
+            clearsSpeed
+            ? RideCockpitTelemetryFormatter.unavailablePlaceholder
+            : (readout.displayValue ?? localizedAppText("ride.hero.value.unavailable"))
+        let accessibilityValue =
+            clearsSpeed
+            ? RideHeroReadout.unavailable(freshness: .stale, severity: .caution).accessibilityValue
+            : readout.accessibilityValue
+        return RideCockpitHeroSpeed(
+            valueText: valueText,
+            unitText: readout.displayUnit ?? RideUnits.speedUnit,
+            gpsText: clearsVisualValue ? nil : gpsText,
+            captionText: captionText,
+            accessibilityValue: accessibilityValue,
+            isUnavailableOrStale: isUnavailable
+        )
+    }
+}
+
 enum PevRideHeroStyle {
     case electricUnicycle
     case vesc

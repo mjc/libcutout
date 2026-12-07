@@ -1,8 +1,9 @@
 use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
-    Angle, BatteryCurrentPolarity, DutyCycle, FootpadContactState, FootpadTelemetry, Measured,
-    MonotonicTimestamp, PhaseCurrent, ReportedBatteryCurrent, RideOperatingMode,
-    RideOperatingState, RideStopReason, RideWarning, Speed, TelemetryDelta, Temperature, Voltage,
+    Angle, BatteryCurrentPolarity, BatteryLevel, Distance, DutyCycle, FootpadContactState,
+    FootpadTelemetry, Measured, MonotonicTimestamp, PhaseCurrent, ReportedBatteryCurrent,
+    RideOperatingMode, RideOperatingState, RideStopReason, RideWarning, Speed, TelemetryDelta,
+    Temperature, Voltage,
 };
 use thiserror::Error;
 
@@ -17,11 +18,83 @@ pub const REFLOAT_PACKAGE_INTERFACE_ID: u8 = 101;
 /// Refloat INFO command id.
 pub const REFLOAT_COMMAND_INFO: u8 = 0;
 
-/// Refloat realtime data command id.
+/// Refloat compact all-data command id (`COMMAND_GET_ALLDATA`).
+pub const REFLOAT_COMMAND_GET_ALLDATA: u8 = 10;
+
+/// Refloat internal dynamic realtime data command id (`COMMAND_REALTIME_DATA_INTERNAL`).
 pub const REFLOAT_COMMAND_REALTIME_DATA: u8 = 31;
 
-/// Refloat realtime data id discovery command id.
+/// Refloat internal dynamic realtime data id discovery command id.
 pub const REFLOAT_COMMAND_REALTIME_DATA_IDS: u8 = 32;
+
+/// Refloat public bitmask realtime data command id (`COMMAND_REALTIME_DATA`, Refloat v1.3+).
+pub const REFLOAT_COMMAND_REALTIME_DATA_MASKED: u8 = 33;
+
+/// Refloat `COMMAND_REALTIME_DATA` control flag requesting `float32_auto` values.
+pub const REFLOAT_RT_CONTROL_FLOAT32: u8 = 0x01;
+
+/// Bitmask 1 flags for Refloat `COMMAND_REALTIME_DATA` (`cmd 33`).
+pub const REFLOAT_RT_MASK1_EXTRA_FLAGS: u32 = 1 << 0;
+/// Bitmask 1 state-flags bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_STATE_FLAGS: u32 = 1 << 1;
+/// Bitmask 1 speed (km/h) bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_SPEED: u32 = 1 << 6;
+/// Bitmask 1 ERPM bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_ERPM: u32 = 1 << 7;
+/// Bitmask 1 motor current bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_CURRENT: u32 = 1 << 8;
+/// Bitmask 1 directional motor current bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_DIR_CURRENT: u32 = 1 << 9;
+/// Bitmask 1 filtered motor current bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_FILT_CURRENT: u32 = 1 << 10;
+/// Bitmask 1 duty cycle bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_DUTY_CYCLE: u32 = 1 << 11;
+/// Bitmask 1 battery voltage bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_BATTERY_VOLTAGE: u32 = 1 << 12;
+/// Bitmask 1 battery current bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_BATTERY_CURRENT: u32 = 1 << 13;
+/// Bitmask 1 battery state of charge bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_BATTERY_SOC: u32 = 1 << 14;
+/// Bitmask 1 MOSFET temperature bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_MOSFET_TEMP: u32 = 1 << 15;
+/// Bitmask 1 motor temperature bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_MOTOR_TEMP: u32 = 1 << 16;
+/// Bitmask 1 board pitch angle bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_PITCH: u32 = 1 << 17;
+/// Bitmask 1 balance pitch angle bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_BALANCE_PITCH: u32 = 1 << 18;
+/// Bitmask 1 board roll angle bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_ROLL: u32 = 1 << 19;
+/// Bitmask 1 left footpad ADC bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_ADC_LEFT: u32 = 1 << 20;
+/// Bitmask 1 right footpad ADC bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK1_ADC_RIGHT: u32 = 1 << 21;
+
+/// Bitmask 2 cumulative odometer (metres) bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK2_ODOMETER: u32 = 1 << 0;
+/// Bitmask 2 absolute trip distance since boot (metres) bit for Refloat `COMMAND_REALTIME_DATA`.
+pub const REFLOAT_RT_MASK2_DISTANCE_ABS: u32 = 1 << 1;
+
+/// Default mask 1 requested by the read-only cockpit adapter.
+pub const REFLOAT_RT_DEFAULT_MASK1: u32 = REFLOAT_RT_MASK1_EXTRA_FLAGS
+    | REFLOAT_RT_MASK1_STATE_FLAGS
+    | REFLOAT_RT_MASK1_SPEED
+    | REFLOAT_RT_MASK1_CURRENT
+    | REFLOAT_RT_MASK1_FILT_CURRENT
+    | REFLOAT_RT_MASK1_DUTY_CYCLE
+    | REFLOAT_RT_MASK1_BATTERY_VOLTAGE
+    | REFLOAT_RT_MASK1_BATTERY_CURRENT
+    | REFLOAT_RT_MASK1_BATTERY_SOC
+    | REFLOAT_RT_MASK1_MOSFET_TEMP
+    | REFLOAT_RT_MASK1_MOTOR_TEMP
+    | REFLOAT_RT_MASK1_PITCH
+    | REFLOAT_RT_MASK1_BALANCE_PITCH
+    | REFLOAT_RT_MASK1_ROLL
+    | REFLOAT_RT_MASK1_ADC_LEFT
+    | REFLOAT_RT_MASK1_ADC_RIGHT;
+
+/// Default mask 2 requested by the read-only cockpit adapter.
+pub const REFLOAT_RT_DEFAULT_MASK2: u32 = REFLOAT_RT_MASK2_ODOMETER | REFLOAT_RT_MASK2_DISTANCE_ABS;
 
 /// Maximum Refloat field ids kept by the read-only adapter.
 pub const REFLOAT_MAX_REALTIME_FIELDS: usize = 32;
@@ -32,7 +105,9 @@ pub const REFLOAT_MAX_FIELD_ID_LEN: usize = 48;
 const FRAME_END: u8 = 3;
 const FRAME_START_SHORT: u8 = 2;
 const FRAME_START_LONG: u8 = 3;
-const REFLOAT_MAX_FRAME_LEN: usize = 512;
+const REFLOAT_MAX_FRAME_LEN: usize = VESC_MAX_FRAME_LEN;
+const REFLOAT_ALLDATA_MODE_FULL: u8 = 3;
+const REFLOAT_ALLDATA_FAULT_MARKER: u8 = 69;
 const INFO_STRING_LEN: usize = 20;
 const INFO_V2_BODY_LEN: usize = 58;
 const REFLOAT_BEEP_DUTY: u8 = 6;
@@ -52,8 +127,14 @@ pub enum RefloatReadOnlyRequest {
     /// Request dynamic realtime field ids.
     RealtimeDataIds,
 
-    /// Request one realtime data sample.
+    /// Request one internal dynamic realtime data sample (`cmd 31`).
     RealtimeData,
+
+    /// Request one bitmask-selected realtime data sample (`cmd 33`, Refloat v1.3+).
+    RealtimeDataMasked,
+
+    /// Request one compact mode-3 all-data sample (`cmd 10`, all Refloat versions).
+    AllData,
 }
 
 /// Result of feeding bytes into a Refloat stream decoder.
@@ -80,8 +161,14 @@ pub enum RefloatReply<'a> {
     /// Dynamic realtime field ids.
     RealtimeFieldIds(&'a RefloatRealtimeFieldIds),
 
-    /// Dynamic realtime data.
+    /// Dynamic realtime data (`cmd 31`).
     RealtimeData(&'a RefloatRealtimeData),
+
+    /// Bitmask-selected realtime data (`cmd 33`, Refloat v1.3+).
+    RealtimeDataMasked(&'a RefloatMaskedRealtimeData),
+
+    /// Compact mode-3 all-data telemetry (`cmd 10`).
+    AllData(&'a RefloatAllData),
 }
 
 /// Refloat INFO v2 package information.
@@ -210,6 +297,367 @@ pub struct RefloatRealtimeData {
 pub enum RefloatFatalError {
     /// Refloat currently uses the fatal bit for firmware faults.
     FirmwareFault,
+}
+
+/// Bitmask-selected Refloat realtime data sample (`COMMAND_REALTIME_DATA`, cmd 33).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefloatMaskedRealtimeData {
+    /// Echoed control flags (bit 0 indicates `float32_auto`).
+    pub control_flags: u8,
+    /// Echoed mask 1 bitfield.
+    pub mask1: u32,
+    /// Echoed mask 2 bitfield.
+    pub mask2: u32,
+    /// Refloat system time in ticks.
+    pub time_ticks: u32,
+    /// Optional extra flags byte.
+    pub extra_flags: Option<u8>,
+    /// Package state nibble when state flags were requested.
+    pub package_state: Option<u8>,
+    /// Package mode nibble when state flags were requested.
+    pub package_mode: Option<u8>,
+    /// Footpad state bits when state flags were requested.
+    pub footpad_state: Option<u8>,
+    /// Charging flag when state flags were requested.
+    pub charging: bool,
+    /// Active Refloat fatal error when state flags were requested.
+    pub fatal_error: Option<RefloatFatalError>,
+    /// Darkride flag when state flags were requested.
+    pub darkride: bool,
+    /// Wheelslip flag when state flags were requested.
+    pub wheelslip: bool,
+    /// Stop condition nibble when state flags were requested.
+    pub stop_condition: u8,
+    /// Setpoint adjustment type nibble when state flags were requested.
+    pub sat: u8,
+    /// Active Refloat beep reason when state flags were requested.
+    pub beep_reason: u8,
+    /// Speed in km/h.
+    pub speed_kmh: Option<f32>,
+    /// Motor phase current in amps.
+    pub current: Option<f32>,
+    /// Filtered motor current in amps.
+    pub filt_current: Option<f32>,
+    /// Duty cycle ratio (`0.0..=1.0`).
+    pub duty_cycle: Option<f32>,
+    /// Battery pack voltage in volts.
+    pub batt_voltage: Option<f32>,
+    /// Battery current in amps.
+    pub batt_current: Option<f32>,
+    /// Battery state of charge ratio (`0.0..=1.0`).
+    pub battery_soc: Option<f32>,
+    /// Controller MOSFET temperature in Celsius.
+    pub mosfet_temp: Option<f32>,
+    /// Motor temperature in Celsius.
+    pub motor_temp: Option<f32>,
+    /// Board pitch angle in degrees.
+    pub pitch: Option<f32>,
+    /// Balance-loop pitch angle in degrees.
+    pub balance_pitch: Option<f32>,
+    /// Board roll angle in degrees.
+    pub roll: Option<f32>,
+    /// Left footpad ADC reading in volts.
+    pub adc_left: Option<f32>,
+    /// Right footpad ADC reading in volts.
+    pub adc_right: Option<f32>,
+    /// Cumulative odometer in metres.
+    pub odometer_metres: Option<u32>,
+    /// Absolute trip distance since boot in metres.
+    pub distance_abs_metres: Option<f32>,
+}
+
+impl RefloatMaskedRealtimeData {
+    /// Converts decoded masked Refloat realtime values to shared telemetry.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Maps every decoded Refloat masked telemetry field to TelemetryDelta in one place."
+    )]
+    #[must_use]
+    pub fn to_delta(
+        &self,
+        at_ms: MonotonicTimestamp,
+        reports_battery_current: bool,
+    ) -> TelemetryDelta {
+        let has_state = self.package_state.is_some();
+        let stop_reason = refloat_stop_reason(self.stop_condition);
+        TelemetryDelta {
+            speed: self
+                .speed_kmh
+                .filter(|value| value.is_finite())
+                .map(|kilometres_per_hour| {
+                    Measured::reported(Speed::from_metres_per_second(kilometres_per_hour / 3.6))
+                }),
+            battery_current: reports_battery_current
+                .then_some(self.batt_current)
+                .flatten()
+                .and_then(battery_current_milliamps)
+                .map(|milliamps| {
+                    Measured::reported(
+                        ReportedBatteryCurrent::from_milliamps(milliamps)
+                            .normalize(BatteryCurrentPolarity::PositiveIsOut),
+                    )
+                }),
+            voltage: self
+                .batt_voltage
+                .filter(|value| value.is_finite())
+                .map(|volts| Measured::reported(Voltage::from_millivolts(milliscale(volts)))),
+            motor_current: self
+                .current
+                .or(self.filt_current)
+                .filter(|value| value.is_finite())
+                .map(|amps| Measured::reported(PhaseCurrent::from_milliamps(milliscale(amps)))),
+            controller_temperature: self.mosfet_temp.filter(|value| value.is_finite()).map(
+                |celsius| Measured::reported(Temperature::from_millicelsius(milliscale(celsius))),
+            ),
+            motor_temperature: self
+                .motor_temp
+                .filter(|value| value.is_finite())
+                .map(|celsius| {
+                    Measured::reported(Temperature::from_millicelsius(milliscale(celsius)))
+                }),
+            pwm: self
+                .duty_cycle
+                .filter(|value| value.is_finite())
+                .map(|duty| Measured::reported(DutyCycle::from_permille(permille(duty))))
+                .into(),
+            distance: self.odometer_metres.map(|metres| {
+                Measured::reported(Distance::from_millimetres(
+                    u64::from(metres).saturating_mul(1_000),
+                ))
+            }),
+            trip_distance: self
+                .distance_abs_metres
+                .and_then(distance_metres_to_millimetres)
+                .map(|millimetres| Measured::reported(Distance::from_millimetres(millimetres))),
+            pitch: self
+                .pitch
+                .filter(|value| value.is_finite())
+                .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
+            balance_angle: self
+                .balance_pitch
+                .filter(|value| value.is_finite())
+                .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
+            roll: self
+                .roll
+                .filter(|value| value.is_finite())
+                .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
+            operating_state: self
+                .package_state
+                .map(|state| refloat_operating_state(state, self.charging)),
+            operating_mode: self
+                .package_mode
+                .map(|mode| refloat_operating_mode(mode, self.darkride)),
+            ride_warning: has_state.then(|| {
+                if self.fatal_error.is_some() {
+                    RideWarning::Error
+                } else if self.wheelslip {
+                    RideWarning::Wheelslip
+                } else if stop_reason != RideStopReason::None {
+                    RideWarning::None
+                } else {
+                    refloat_ride_warning(self.sat, self.beep_reason)
+                }
+            }),
+            ride_stop_reason: has_state.then_some(stop_reason),
+            footpad: self.footpad_state.map(|state| FootpadTelemetry {
+                state,
+                contact_state: refloat_footpad_contact_state(state),
+                adc1_milliunits: self
+                    .adc_left
+                    .filter(|value| value.is_finite())
+                    .map(milliscale),
+                adc2_milliunits: self
+                    .adc_right
+                    .filter(|value| value.is_finite())
+                    .map(milliscale),
+            }),
+            battery_level_reported: self
+                .battery_soc
+                .and_then(battery_soc_ratio_to_percent)
+                .map(|percent| Measured::reported(BatteryLevel::from_percent(percent))),
+            ..TelemetryDelta::empty(at_ms)
+        }
+    }
+}
+
+/// Compact mode-3 Refloat all-data telemetry sample (`COMMAND_GET_ALLDATA`, cmd 10).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefloatAllData {
+    /// Requested response mode (`1..=4`), or `69` when a firmware fault is active.
+    pub mode: u8,
+    /// Active VESC fault code when `mode == 69`.
+    pub fault_code: Option<u8>,
+    /// Legacy compatibility state nibble (`state_compat`).
+    pub state_compat: u8,
+    /// Legacy compatibility setpoint adjustment nibble (`sat_compat`).
+    pub sat_compat: u8,
+    /// Legacy footpad switch state (`0 = none`, `1 = half`, `2 = both`).
+    pub switch_compat: u8,
+    /// Handtest mode bit from switch flags.
+    pub handtest: bool,
+    /// Active beep reason nibble.
+    pub beep_reason: u8,
+    /// Left footpad ADC reading in volts.
+    pub adc_left: Option<f32>,
+    /// Right footpad ADC reading in volts.
+    pub adc_right: Option<f32>,
+    /// Board pitch angle in degrees.
+    pub pitch: Option<f32>,
+    /// Balance-loop pitch angle in degrees.
+    pub balance_pitch: Option<f32>,
+    /// Board roll angle in degrees.
+    pub roll: Option<f32>,
+    /// Battery pack voltage in volts.
+    pub batt_voltage: Option<f32>,
+    /// Wheel speed in metres per second.
+    pub speed_mps: Option<f32>,
+    /// Motor phase current in amps.
+    pub current: Option<f32>,
+    /// Battery current in amps.
+    pub batt_current: Option<f32>,
+    /// Duty cycle ratio (`-1.28..=1.27`).
+    pub duty_raw: Option<f32>,
+    /// Absolute trip distance since boot in metres (mode >= 2).
+    pub distance_abs_metres: Option<f32>,
+    /// Controller MOSFET temperature in Celsius (mode >= 2).
+    pub mosfet_temp: Option<f32>,
+    /// Motor temperature in Celsius (mode >= 2).
+    pub motor_temp: Option<f32>,
+    /// Cumulative odometer in metres (mode >= 3).
+    pub odometer_metres: Option<u32>,
+    /// Battery level percentage (`0.0..=125.0`, mode >= 3).
+    pub battery_percent: Option<f32>,
+}
+
+impl RefloatAllData {
+    /// Converts decoded compact Refloat all-data values to shared telemetry.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Maps every decoded Refloat all-data telemetry field to TelemetryDelta in one place."
+    )]
+    #[must_use]
+    pub fn to_delta(
+        &self,
+        at_ms: MonotonicTimestamp,
+        reports_battery_current: bool,
+    ) -> TelemetryDelta {
+        if self.fault_code.is_some() {
+            return TelemetryDelta {
+                ride_warning: Some(RideWarning::Error),
+                ..TelemetryDelta::empty(at_ms)
+            };
+        }
+        let stop_reason = refloat_compat_stop_reason(self.state_compat);
+        let operating_state = refloat_compat_operating_state(self.state_compat);
+        let operating_mode = refloat_compat_operating_mode(self.state_compat, self.handtest);
+        let ride_warning = if self.state_compat == 3 {
+            RideWarning::Wheelslip
+        } else if stop_reason != RideStopReason::None {
+            RideWarning::None
+        } else {
+            refloat_compat_ride_warning(self.sat_compat, self.beep_reason)
+        };
+        let footpad_contact = match self.switch_compat {
+            0 => Some(FootpadContactState::None),
+            1 => Some(
+                if self.adc_left.unwrap_or(0.0) >= self.adc_right.unwrap_or(0.0) {
+                    FootpadContactState::Left
+                } else {
+                    FootpadContactState::Right
+                },
+            ),
+            2 => Some(FootpadContactState::Both),
+            _ => None,
+        };
+        let footpad_state = match footpad_contact {
+            Some(FootpadContactState::None) => 0,
+            Some(FootpadContactState::Left) => 1,
+            Some(FootpadContactState::Right) => 2,
+            Some(FootpadContactState::Both) => 3,
+            None => self.switch_compat,
+        };
+
+        TelemetryDelta {
+            speed: self
+                .speed_mps
+                .filter(|value| value.is_finite())
+                .map(|mps| Measured::reported(Speed::from_metres_per_second(mps))),
+            battery_current: reports_battery_current
+                .then_some(self.batt_current)
+                .flatten()
+                .and_then(battery_current_milliamps)
+                .map(|milliamps| {
+                    Measured::reported(
+                        ReportedBatteryCurrent::from_milliamps(milliamps)
+                            .normalize(BatteryCurrentPolarity::PositiveIsOut),
+                    )
+                }),
+            voltage: self
+                .batt_voltage
+                .filter(|value| value.is_finite())
+                .map(|volts| Measured::reported(Voltage::from_millivolts(milliscale(volts)))),
+            motor_current: self
+                .current
+                .filter(|value| value.is_finite())
+                .map(|amps| Measured::reported(PhaseCurrent::from_milliamps(milliscale(amps)))),
+            controller_temperature: self.mosfet_temp.filter(|value| value.is_finite()).map(
+                |celsius| Measured::reported(Temperature::from_millicelsius(milliscale(celsius))),
+            ),
+            motor_temperature: self
+                .motor_temp
+                .filter(|value| value.is_finite())
+                .map(|celsius| {
+                    Measured::reported(Temperature::from_millicelsius(milliscale(celsius)))
+                }),
+            pwm: self
+                .duty_raw
+                .filter(|value| value.is_finite())
+                .map(|duty| Measured::reported(DutyCycle::from_permille(permille(duty.abs()))))
+                .into(),
+            distance: self.odometer_metres.map(|metres| {
+                Measured::reported(Distance::from_millimetres(
+                    u64::from(metres).saturating_mul(1_000),
+                ))
+            }),
+            trip_distance: self
+                .distance_abs_metres
+                .and_then(distance_metres_to_millimetres)
+                .map(|millimetres| Measured::reported(Distance::from_millimetres(millimetres))),
+            pitch: self
+                .pitch
+                .filter(|value| value.is_finite())
+                .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
+            balance_angle: self
+                .balance_pitch
+                .filter(|value| value.is_finite())
+                .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
+            roll: self
+                .roll
+                .filter(|value| value.is_finite())
+                .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
+            operating_state: Some(operating_state),
+            operating_mode: Some(operating_mode),
+            ride_warning: Some(ride_warning),
+            ride_stop_reason: Some(stop_reason),
+            footpad: Some(FootpadTelemetry {
+                state: footpad_state,
+                contact_state: footpad_contact,
+                adc1_milliunits: self
+                    .adc_left
+                    .filter(|value| value.is_finite())
+                    .map(milliscale),
+                adc2_milliunits: self
+                    .adc_right
+                    .filter(|value| value.is_finite())
+                    .map(milliscale),
+            }),
+            battery_level_reported: self
+                .battery_percent
+                .and_then(battery_percent_to_u8)
+                .map(|percent| Measured::reported(BatteryLevel::from_percent(percent))),
+            ..TelemetryDelta::empty(at_ms)
+        }
+    }
 }
 
 impl RefloatRealtimeData {
@@ -381,6 +829,87 @@ const fn refloat_operating_state(package_state: u8, charging: bool) -> RideOpera
         REFLOAT_PACKAGE_STATE_RUNNING => RideOperatingState::Riding,
         _ => RideOperatingState::Unknown,
     }
+}
+
+const fn refloat_compat_operating_state(state_compat: u8) -> RideOperatingState {
+    match state_compat {
+        14 => RideOperatingState::Charging,
+        1..=5 => RideOperatingState::Riding,
+        6..=13 | 15 => RideOperatingState::Parked,
+        _ => RideOperatingState::Unknown,
+    }
+}
+
+const fn refloat_compat_operating_mode(state_compat: u8, handtest: bool) -> RideOperatingMode {
+    if state_compat == 4 {
+        RideOperatingMode::Darkride
+    } else if handtest {
+        RideOperatingMode::Handtest
+    } else if state_compat == 5 {
+        RideOperatingMode::Flywheel
+    } else {
+        RideOperatingMode::Normal
+    }
+}
+
+const fn refloat_compat_stop_reason(state_compat: u8) -> RideStopReason {
+    match state_compat {
+        6 => RideStopReason::Pitch,
+        7 => RideStopReason::Roll,
+        8 => RideStopReason::SwitchHalf,
+        9 => RideStopReason::SwitchFull,
+        10 => RideStopReason::QuickStop,
+        12 => RideStopReason::Reverse,
+        _ => RideStopReason::None,
+    }
+}
+
+const fn refloat_compat_ride_warning(sat_compat: u8, beep_reason: u8) -> RideWarning {
+    match sat_compat {
+        3 => return RideWarning::DutyPushback,
+        4 => return RideWarning::HighVoltage,
+        5 => return RideWarning::LowVoltage,
+        6 => return RideWarning::TemperaturePushback,
+        7 => return RideWarning::SpeedPushback,
+        8 => return RideWarning::Error,
+        _ => {}
+    }
+    refloat_ride_warning(0, beep_reason)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "finite non-negative metres are clamped to u64 bounds before conversion"
+)]
+fn distance_metres_to_millimetres(metres: f32) -> Option<u64> {
+    if !metres.is_finite() || metres < 0.0 {
+        return None;
+    }
+    let millimetres = (f64::from(metres) * 1_000.0).round();
+    if !(0.0..=1e15).contains(&millimetres) {
+        return None;
+    }
+    Some(millimetres as u64)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "finite battery percentage is clamped into 0..=100 before u8 cast"
+)]
+fn battery_percent_to_u8(percent: f32) -> Option<u8> {
+    if !percent.is_finite() || !(0.0..=125.0).contains(&percent) {
+        return None;
+    }
+    Some(percent.round().clamp(0.0, 100.0) as u8)
+}
+
+fn battery_soc_ratio_to_percent(ratio: f32) -> Option<u8> {
+    if !ratio.is_finite() || !(0.0..=1.25).contains(&ratio) {
+        return None;
+    }
+    battery_percent_to_u8(ratio * 100.0)
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -675,6 +1204,10 @@ impl RefloatStreamDecoder {
                 let info = parse_info(cursor.remaining())?;
                 on_reply(RefloatReply::Info(&info));
             }
+            REFLOAT_COMMAND_GET_ALLDATA => {
+                let data = parse_all_data(cursor.remaining())?;
+                on_reply(RefloatReply::AllData(&data));
+            }
             REFLOAT_COMMAND_REALTIME_DATA_IDS => {
                 let ids = parse_realtime_ids(cursor.remaining())?;
                 on_reply(RefloatReply::RealtimeFieldIds(&ids));
@@ -687,6 +1220,10 @@ impl RefloatStreamDecoder {
                     .ok_or(RefloatCodecError::MissingRealtimeFieldIds)?;
                 let data = parse_realtime_data(cursor.remaining(), ids)?;
                 on_reply(RefloatReply::RealtimeData(&data));
+            }
+            REFLOAT_COMMAND_REALTIME_DATA_MASKED => {
+                let data = parse_realtime_data_masked(cursor.remaining())?;
+                on_reply(RefloatReply::RealtimeDataMasked(&data));
             }
             _ => return Err(RefloatCodecError::UnsupportedCommand),
         }
@@ -713,7 +1250,7 @@ pub fn encode_refloat_request(
     request: RefloatReadOnlyRequest,
     output: &mut ArrayVec<u8, VESC_MAX_FRAME_LEN>,
 ) -> Result<(), RefloatCodecError> {
-    let mut app_data = ArrayVec::<u8, 8>::new();
+    let mut app_data = ArrayVec::<u8, 16>::new();
     app_data
         .try_push(REFLOAT_PACKAGE_INTERFACE_ID)
         .map_err(|_byte| RefloatCodecError::FrameTooLong)?;
@@ -737,6 +1274,28 @@ pub fn encode_refloat_request(
         RefloatReadOnlyRequest::RealtimeData => {
             app_data
                 .try_push(REFLOAT_COMMAND_REALTIME_DATA)
+                .map_err(|_byte| RefloatCodecError::FrameTooLong)?;
+        }
+        RefloatReadOnlyRequest::RealtimeDataMasked => {
+            app_data
+                .try_push(REFLOAT_COMMAND_REALTIME_DATA_MASKED)
+                .map_err(|_byte| RefloatCodecError::FrameTooLong)?;
+            app_data
+                .try_push(REFLOAT_RT_CONTROL_FLOAT32)
+                .map_err(|_byte| RefloatCodecError::FrameTooLong)?;
+            app_data
+                .try_extend_from_slice(&REFLOAT_RT_DEFAULT_MASK1.to_be_bytes())
+                .map_err(|_err| RefloatCodecError::FrameTooLong)?;
+            app_data
+                .try_extend_from_slice(&REFLOAT_RT_DEFAULT_MASK2.to_be_bytes())
+                .map_err(|_err| RefloatCodecError::FrameTooLong)?;
+        }
+        RefloatReadOnlyRequest::AllData => {
+            app_data
+                .try_push(REFLOAT_COMMAND_GET_ALLDATA)
+                .map_err(|_byte| RefloatCodecError::FrameTooLong)?;
+            app_data
+                .try_push(REFLOAT_ALLDATA_MODE_FULL)
                 .map_err(|_byte| RefloatCodecError::FrameTooLong)?;
         }
     }
@@ -872,7 +1431,8 @@ fn parse_realtime_data(
         package_mode: ((state_flags >> 28) & 0x0f) as u8,
         footpad_state: ((state_flags >> 22) & 0x03) as u8,
         charging: state_flags & (1 << 21) != 0,
-        fatal_error: (state_flags & (1 << 20) != 0).then_some(RefloatFatalError::FirmwareFault),
+        fatal_error: ((state_flags & (1 << 20)) != 0 || (extra_flags & (1 << 3)) != 0)
+            .then_some(RefloatFatalError::FirmwareFault),
         darkride: state_flags & (1 << 17) != 0,
         wheelslip: state_flags & (1 << 16) != 0,
         stop_condition: ((state_flags >> 8) & 0x0f) as u8,
@@ -922,6 +1482,285 @@ fn read_values(
 
 fn read_float16(cursor: &mut Cursor<'_>) -> Result<f32, RefloatCodecError> {
     Ok(float16_to_f32(cursor.read_u16()?))
+}
+
+fn read_float_auto(cursor: &mut Cursor<'_>, use_f32: bool) -> Result<f32, RefloatCodecError> {
+    if use_f32 {
+        Ok(vesc_float32_auto_to_f32(cursor.read_u32()?))
+    } else {
+        read_float16(cursor)
+    }
+}
+
+fn read_masked_float(
+    cursor: &mut Cursor<'_>,
+    mask: u32,
+    bit: u32,
+    use_f32: bool,
+) -> Result<Option<f32>, RefloatCodecError> {
+    if mask & bit == 0 {
+        return Ok(None);
+    }
+    read_float_auto(cursor, use_f32).map(Some)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "Wire bitmask decoding mirrors Refloat cmd_realtime_data field order directly."
+)]
+fn parse_realtime_data_masked(
+    bytes: &[u8],
+) -> Result<RefloatMaskedRealtimeData, RefloatCodecError> {
+    let mut cursor = Cursor::new(bytes);
+    let control_flags = cursor.read_u8()?;
+    let use_f32 = control_flags & REFLOAT_RT_CONTROL_FLOAT32 != 0;
+    let mask1 = cursor.read_u32()?;
+    // Bits 2..=5 and 31 are undefined/unsupported in this mask1 layout; reject rather than misalign.
+    if mask1 & 0x8000_003c != 0 {
+        return Err(RefloatCodecError::UnsupportedCommand);
+    }
+    let mask2 = cursor.read_u32()?;
+    let time_ticks = cursor.read_u32()?;
+
+    let extra_flags = if mask1 & REFLOAT_RT_MASK1_EXTRA_FLAGS != 0 {
+        Some(cursor.read_u8()?)
+    } else {
+        None
+    };
+
+    let (
+        package_state,
+        package_mode,
+        footpad_state,
+        charging,
+        fatal_error,
+        darkride,
+        wheelslip,
+        stop_condition,
+        sat,
+        beep_reason,
+    ) = if mask1 & REFLOAT_RT_MASK1_STATE_FLAGS != 0 {
+        let state_flags = cursor.read_u32()?;
+        (
+            Some(((state_flags >> 24) & 0x0f) as u8),
+            Some(((state_flags >> 28) & 0x0f) as u8),
+            Some(((state_flags >> 22) & 0x03) as u8),
+            state_flags & (1 << 21) != 0,
+            (state_flags & (1 << 20) != 0).then_some(RefloatFatalError::FirmwareFault),
+            state_flags & (1 << 17) != 0,
+            state_flags & (1 << 16) != 0,
+            ((state_flags >> 8) & 0x0f) as u8,
+            ((state_flags >> 12) & 0x0f) as u8,
+            (state_flags & 0xff) as u8,
+        )
+    } else {
+        (None, None, None, false, None, false, false, 0, 0, 0)
+    };
+
+    let speed_kmh = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_SPEED, use_f32)?;
+    let _erpm = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_ERPM, use_f32)?;
+    let current = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_CURRENT, use_f32)?;
+    let _dir_current =
+        read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_DIR_CURRENT, use_f32)?;
+    let filt_current =
+        read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_FILT_CURRENT, use_f32)?;
+    let duty_cycle = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_DUTY_CYCLE, use_f32)?;
+    let batt_voltage = read_masked_float(
+        &mut cursor,
+        mask1,
+        REFLOAT_RT_MASK1_BATTERY_VOLTAGE,
+        use_f32,
+    )?;
+    let batt_current = read_masked_float(
+        &mut cursor,
+        mask1,
+        REFLOAT_RT_MASK1_BATTERY_CURRENT,
+        use_f32,
+    )?;
+    let battery_soc = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_BATTERY_SOC, use_f32)?;
+    let mosfet_temp = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_MOSFET_TEMP, use_f32)?;
+    let motor_temp = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_MOTOR_TEMP, use_f32)?;
+    let pitch = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_PITCH, use_f32)?;
+    let balance_pitch =
+        read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_BALANCE_PITCH, use_f32)?;
+    let roll = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_ROLL, use_f32)?;
+    let adc_left = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_ADC_LEFT, use_f32)?;
+    let adc_right = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_ADC_RIGHT, use_f32)?;
+
+    // Consume remaining mask1 optional float bits (22..=30) if requested by another client.
+    for bit_index in 22_u32..=30_u32 {
+        let _ignored = read_masked_float(&mut cursor, mask1, 1 << bit_index, use_f32)?;
+    }
+
+    let odometer_metres = if mask2 & REFLOAT_RT_MASK2_ODOMETER != 0 {
+        Some(cursor.read_u32()?)
+    } else {
+        None
+    };
+    let distance_abs_metres =
+        read_masked_float(&mut cursor, mask2, REFLOAT_RT_MASK2_DISTANCE_ABS, use_f32)?;
+
+    Ok(RefloatMaskedRealtimeData {
+        control_flags,
+        mask1,
+        mask2,
+        time_ticks,
+        extra_flags,
+        package_state,
+        package_mode,
+        footpad_state,
+        charging,
+        fatal_error,
+        darkride,
+        wheelslip,
+        stop_condition,
+        sat,
+        beep_reason,
+        speed_kmh,
+        current,
+        filt_current,
+        duty_cycle,
+        batt_voltage,
+        batt_current,
+        battery_soc,
+        mosfet_temp,
+        motor_temp,
+        pitch,
+        balance_pitch,
+        roll,
+        adc_left,
+        adc_right,
+        odometer_metres,
+        distance_abs_metres,
+    })
+}
+
+fn parse_all_data(bytes: &[u8]) -> Result<RefloatAllData, RefloatCodecError> {
+    let mut cursor = Cursor::new(bytes);
+    let mode = cursor.read_u8()?;
+    if mode == REFLOAT_ALLDATA_FAULT_MARKER {
+        let fault_code = cursor.read_u8()?;
+        return Ok(RefloatAllData {
+            mode,
+            fault_code: Some(fault_code),
+            state_compat: 0,
+            sat_compat: 0,
+            switch_compat: 0,
+            handtest: false,
+            beep_reason: 0,
+            adc_left: None,
+            adc_right: None,
+            pitch: None,
+            balance_pitch: None,
+            roll: None,
+            batt_voltage: None,
+            speed_mps: None,
+            current: None,
+            batt_current: None,
+            duty_raw: None,
+            distance_abs_metres: None,
+            mosfet_temp: None,
+            motor_temp: None,
+            odometer_metres: None,
+            battery_percent: None,
+        });
+    }
+
+    let _balance_current = f32::from(cursor.read_i16()?) / 10.0;
+    let balance_pitch = f32::from(cursor.read_i16()?) / 10.0;
+    let roll = f32::from(cursor.read_i16()?) / 10.0;
+
+    let state_sat = cursor.read_u8()?;
+    let state_compat = state_sat & 0x0f;
+    let sat_compat = (state_sat >> 4) & 0x0f;
+
+    let switch_beep = cursor.read_u8()?;
+    let switch_compat = switch_beep & 0x07;
+    let handtest = (switch_beep & 0x08) != 0;
+    let beep_reason = (switch_beep >> 4) & 0x0f;
+
+    let adc_left = f32::from(cursor.read_u8()?) / 50.0;
+    let adc_right = f32::from(cursor.read_u8()?) / 50.0;
+
+    // Skip 6 packed setpoint bytes (setpoint, atr, brake_tilt, torque_tilt, turn_tilt, remote).
+    let _setpoints = cursor.read_bytes(6)?;
+
+    let pitch = f32::from(cursor.read_i16()?) / 10.0;
+    let _booster = cursor.read_u8()?;
+
+    let batt_voltage = f32::from(cursor.read_i16()?) / 10.0;
+    let _erpm = cursor.read_i16()?;
+    let speed_mps = f32::from(cursor.read_i16()?) / 10.0;
+    let current = f32::from(cursor.read_i16()?) / 10.0;
+    let batt_current = f32::from(cursor.read_i16()?) / 10.0;
+    let duty_raw = f32::from(i16::from(cursor.read_u8()?) - 128) / 100.0;
+    let _foc_id = cursor.read_u8()?;
+
+    let (distance_abs_metres, mosfet_temp, motor_temp) = if mode >= 2 {
+        let distance_abs = vesc_float32_auto_to_f32(cursor.read_u32()?);
+        let mosfet = f32::from(cursor.read_u8()?) / 2.0;
+        let motor = f32::from(cursor.read_u8()?) / 2.0;
+        let _batt_temp = cursor.read_u8()?;
+        (Some(distance_abs), Some(mosfet), Some(motor))
+    } else {
+        (None, None, None)
+    };
+
+    let (odometer_metres, battery_percent) = if mode >= 3 {
+        let odometer = cursor.read_u32()?;
+        let _ah = cursor.read_i16()?;
+        let _ah_charged = cursor.read_i16()?;
+        let _wh = cursor.read_i16()?;
+        let _wh_charged = cursor.read_i16()?;
+        let battery_pct = f32::from(cursor.read_u8()?) / 2.0;
+        (Some(odometer), Some(battery_pct))
+    } else {
+        (None, None)
+    };
+
+    Ok(RefloatAllData {
+        mode,
+        fault_code: None,
+        state_compat,
+        sat_compat,
+        switch_compat,
+        handtest,
+        beep_reason,
+        adc_left: Some(adc_left),
+        adc_right: Some(adc_right),
+        pitch: Some(pitch),
+        balance_pitch: Some(balance_pitch),
+        roll: Some(roll),
+        batt_voltage: Some(batt_voltage),
+        speed_mps: Some(speed_mps),
+        current: Some(current),
+        batt_current: Some(batt_current),
+        duty_raw: Some(duty_raw),
+        distance_abs_metres,
+        mosfet_temp,
+        motor_temp,
+        odometer_metres,
+        battery_percent,
+    })
+}
+
+fn vesc_float32_auto_to_f32(word: u32) -> f32 {
+    let exponent = ((word >> 23) & 0xff).cast_signed();
+    let sig_bits = word & 0x007f_ffff;
+    let negative = (word & (1_u32 << 31)) != 0;
+    if exponent == 0 && sig_bits == 0 {
+        return 0.0;
+    }
+    let mut significand = (f64::from(sig_bits) / (8_388_608.0 * 2.0)) + 0.5;
+    if negative {
+        significand = -significand;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "Refloat float32_auto decodes into IEEE f32 range"
+    )]
+    let value = (significand * 2.0_f64.powi(exponent - 126)) as f32;
+    value
 }
 
 fn read_fixed_string(bytes: &[u8]) -> Result<ArrayString<INFO_STRING_LEN>, RefloatCodecError> {
@@ -1010,6 +1849,12 @@ impl<'a> Cursor<'a> {
         Ok(u16::from_be_bytes(array))
     }
 
+    fn read_i16(&mut self) -> Result<i16, RefloatCodecError> {
+        let bytes = self.read_bytes(2)?;
+        let array = <[u8; 2]>::try_from(bytes).map_err(|_err| RefloatCodecError::ShortPayload)?;
+        Ok(i16::from_be_bytes(array))
+    }
+
     fn read_u32(&mut self) -> Result<u32, RefloatCodecError> {
         let bytes = self.read_bytes(4)?;
         let array = <[u8; 4]>::try_from(bytes).map_err(|_err| RefloatCodecError::ShortPayload)?;
@@ -1071,6 +1916,8 @@ mod tests {
         Info(RefloatInfo),
         RealtimeFieldIds(Box<RefloatRealtimeFieldIds>),
         RealtimeData(Box<RefloatRealtimeData>),
+        RealtimeDataMasked(Box<RefloatMaskedRealtimeData>),
+        AllData(Box<RefloatAllData>),
     }
 
     #[test]
@@ -2000,9 +2847,231 @@ mod tests {
                 RefloatReply::RealtimeData(data) => {
                     CapturedReply::RealtimeData(Box::new(data.clone()))
                 }
+                RefloatReply::RealtimeDataMasked(data) => {
+                    CapturedReply::RealtimeDataMasked(Box::new(data.clone()))
+                }
+                RefloatReply::AllData(data) => CapturedReply::AllData(Box::new(data.clone())),
             });
         })?;
         Ok((result, replies))
+    }
+
+    #[test]
+    fn encodes_and_decodes_masked_realtime_data_with_pitch_roll_odometer_trip_and_soc() {
+        let mut request = ArrayVec::new();
+        encode_refloat_request(RefloatReadOnlyRequest::RealtimeDataMasked, &mut request)
+            .expect("masked request encodes");
+        assert_eq!(request[0], FRAME_START_SHORT);
+        assert_eq!(request[2], VESC_COMM_CUSTOM_APP_DATA);
+        assert_eq!(request[3], REFLOAT_PACKAGE_INTERFACE_ID);
+        assert_eq!(request[4], REFLOAT_COMMAND_REALTIME_DATA_MASKED);
+        assert_eq!(request[5], REFLOAT_RT_CONTROL_FLOAT32);
+
+        let mut app_data = ArrayVec::<u8, 256>::new();
+        app_data.push(REFLOAT_PACKAGE_INTERFACE_ID);
+        app_data.push(REFLOAT_COMMAND_REALTIME_DATA_MASKED);
+        app_data.push(REFLOAT_RT_CONTROL_FLOAT32);
+        app_data
+            .try_extend_from_slice(&REFLOAT_RT_DEFAULT_MASK1.to_be_bytes())
+            .expect("mask1 fits");
+        app_data
+            .try_extend_from_slice(&REFLOAT_RT_DEFAULT_MASK2.to_be_bytes())
+            .expect("mask2 fits");
+        app_data
+            .try_extend_from_slice(&12_345_u32.to_be_bytes())
+            .expect("time fits");
+        app_data.push(0x01); // extra_flags
+        // mode=0 (Normal), state=3 (Running), footpad=3 (Both), charging=0, fatal=0, darkride=0, wheelslip=0, sat=0, stop=0, beep=0
+        let state_flags: u32 = (3 << 24) | (3 << 22);
+        app_data
+            .try_extend_from_slice(&state_flags.to_be_bytes())
+            .expect("state_flags fits");
+        let float_fields: [f32; 14] = [
+            25.2, // speed km/h -> 7.0 m/s
+            34.5, // current A
+            33.0, // filt_current A
+            0.42, // duty_cycle
+            63.4, // batt_voltage V
+            18.2, // batt_current A
+            0.78, // battery_soc -> 78%
+            36.5, // mosfet_temp C
+            41.2, // motor_temp C
+            -2.4, // pitch deg
+            -1.9, // balance_pitch deg
+            3.7,  // roll deg
+            3.12, // adc_left V
+            3.08, // adc_right V
+        ];
+        for value in float_fields {
+            app_data
+                .try_extend_from_slice(&value.to_bits().to_be_bytes())
+                .expect("float fits");
+        }
+        // mask2: odometer (metres u32) + distance_abs (metres f32)
+        app_data
+            .try_extend_from_slice(&145_230_u32.to_be_bytes())
+            .expect("odometer fits");
+        app_data
+            .try_extend_from_slice(&4_250.5_f32.to_bits().to_be_bytes())
+            .expect("distance_abs fits");
+
+        let mut frame = ArrayVec::new();
+        encode_custom_app_frame(&app_data, &mut frame).expect("reply frame encodes");
+
+        let mut decoder = RefloatStreamDecoder::new();
+        let (_, replies) = feed_captured(&mut decoder, &frame).expect("masked reply decodes");
+        assert_eq!(replies.len(), 1);
+        let CapturedReply::RealtimeDataMasked(masked) = &replies[0] else {
+            panic!("expected masked realtime reply");
+        };
+        let delta = masked.to_delta(MonotonicTimestamp::new(1_000), true);
+        assert_eq!(
+            delta.speed.unwrap().value.as_millimetres_per_second(),
+            7_000
+        );
+        assert_eq!(delta.pitch.unwrap().value.as_millidegrees(), -2_400);
+        assert_eq!(delta.balance_angle.unwrap().value.as_millidegrees(), -1_900);
+        assert_eq!(delta.roll.unwrap().value.as_millidegrees(), 3_700);
+        assert_eq!(delta.distance.unwrap().value.as_millimetres(), 145_230_000);
+        assert_eq!(
+            delta.trip_distance.unwrap().value.as_millimetres(),
+            4_250_500
+        );
+        assert_eq!(delta.battery_level_reported.unwrap().value.as_percent(), 78);
+        assert_eq!(delta.voltage.unwrap().value.as_millivolts(), 63_400);
+        assert_eq!(
+            delta
+                .controller_temperature
+                .unwrap()
+                .value
+                .as_millicelsius(),
+            36_500
+        );
+        assert_eq!(
+            delta.motor_temperature.unwrap().value.as_millicelsius(),
+            41_200
+        );
+        assert_eq!(
+            delta.footpad.unwrap().contact_state,
+            Some(FootpadContactState::Both)
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn encodes_and_decodes_all_data_mode3_with_pitch_roll_odometer_trip_and_battery() {
+        let mut request = ArrayVec::new();
+        encode_refloat_request(RefloatReadOnlyRequest::AllData, &mut request)
+            .expect("all-data request encodes");
+        assert_eq!(request[3], REFLOAT_PACKAGE_INTERFACE_ID);
+        assert_eq!(request[4], REFLOAT_COMMAND_GET_ALLDATA);
+        assert_eq!(request[5], REFLOAT_ALLDATA_MODE_FULL);
+
+        let mut app_data = ArrayVec::<u8, 128>::new();
+        app_data.push(REFLOAT_PACKAGE_INTERFACE_ID);
+        app_data.push(REFLOAT_COMMAND_GET_ALLDATA);
+        app_data.push(3); // mode 3
+        app_data
+            .try_extend_from_slice(&120_i16.to_be_bytes())
+            .unwrap(); // balance_current 12.0A
+        app_data
+            .try_extend_from_slice(&(-15_i16).to_be_bytes())
+            .unwrap(); // balance_pitch -1.5 deg
+        app_data
+            .try_extend_from_slice(&42_i16.to_be_bytes())
+            .unwrap(); // roll 4.2 deg
+        app_data.push((2 << 4) | 1); // sat_compat=2 (none), state_compat=1 (RUNNING)
+        app_data.push(2); // switch_compat=2 (both), beep=0
+        app_data.push(150); // adc_left = 3.0V
+        app_data.push(155); // adc_right = 3.1V
+        app_data.try_extend_from_slice(&[128; 6]).unwrap(); // 6 setpoints
+        app_data
+            .try_extend_from_slice(&(-28_i16).to_be_bytes())
+            .unwrap(); // pitch -2.8 deg
+        app_data.push(128); // booster
+        app_data
+            .try_extend_from_slice(&603_i16.to_be_bytes())
+            .unwrap(); // voltage 60.3V
+        app_data
+            .try_extend_from_slice(&500_i16.to_be_bytes())
+            .unwrap(); // erpm
+        app_data
+            .try_extend_from_slice(&55_i16.to_be_bytes())
+            .unwrap(); // speed 5.5 m/s
+        app_data
+            .try_extend_from_slice(&210_i16.to_be_bytes())
+            .unwrap(); // current 21.0A
+        app_data
+            .try_extend_from_slice(&95_i16.to_be_bytes())
+            .unwrap(); // batt_current 9.5A
+        app_data.push(128 + 35); // duty_raw 0.35
+        app_data.push(222); // foc_id
+        // mode >= 2
+        app_data
+            .try_extend_from_slice(&1_850.0_f32.to_bits().to_be_bytes())
+            .unwrap(); // distance_abs 1850m
+        app_data.push(64); // mosfet_temp 32.0 C
+        app_data.push(78); // motor_temp 39.0 C
+        app_data.push(0); // batt_temp
+        // mode >= 3
+        app_data
+            .try_extend_from_slice(&92_100_u32.to_be_bytes())
+            .unwrap(); // odometer 92100m
+        app_data
+            .try_extend_from_slice(&12_i16.to_be_bytes())
+            .unwrap(); // ah
+        app_data
+            .try_extend_from_slice(&2_i16.to_be_bytes())
+            .unwrap(); // ah_chg
+        app_data
+            .try_extend_from_slice(&60_i16.to_be_bytes())
+            .unwrap(); // wh
+        app_data
+            .try_extend_from_slice(&10_i16.to_be_bytes())
+            .unwrap(); // wh_chg
+        app_data.push(164); // battery 82.0%
+        assert_eq!(app_data.len(), 54);
+
+        let mut frame = ArrayVec::new();
+        encode_custom_app_frame(&app_data, &mut frame).expect("all-data reply encodes");
+
+        let mut decoder = RefloatStreamDecoder::new();
+        let (_, replies) = feed_captured(&mut decoder, &frame).expect("all-data reply decodes");
+        assert_eq!(replies.len(), 1);
+        let CapturedReply::AllData(all_data) = &replies[0] else {
+            panic!("expected all-data reply");
+        };
+        let delta = all_data.to_delta(MonotonicTimestamp::new(2_000), true);
+        assert_eq!(
+            delta.speed.unwrap().value.as_millimetres_per_second(),
+            5_500
+        );
+        assert_eq!(delta.pitch.unwrap().value.as_millidegrees(), -2_800);
+        assert_eq!(delta.balance_angle.unwrap().value.as_millidegrees(), -1_500);
+        assert_eq!(delta.roll.unwrap().value.as_millidegrees(), 4_200);
+        assert_eq!(delta.distance.unwrap().value.as_millimetres(), 92_100_000);
+        assert_eq!(
+            delta.trip_distance.unwrap().value.as_millimetres(),
+            1_850_000
+        );
+        assert_eq!(delta.battery_level_reported.unwrap().value.as_percent(), 82);
+        assert_eq!(
+            delta
+                .controller_temperature
+                .unwrap()
+                .value
+                .as_millicelsius(),
+            32_000
+        );
+        assert_eq!(
+            delta.motor_temperature.unwrap().value.as_millicelsius(),
+            39_000
+        );
+        assert_eq!(delta.operating_state, Some(RideOperatingState::Riding));
+        assert_eq!(
+            delta.footpad.unwrap().contact_state,
+            Some(FootpadContactState::Both)
+        );
     }
 
     fn concat_chunks<const N: usize>(chunks: &[&[u8]; N]) -> ArrayVec<u8, REFLOAT_MAX_FRAME_LEN> {

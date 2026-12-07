@@ -263,3 +263,37 @@ fn project_ride_detail_timeline_falls_back_to_wall_clock_on_mid_ride_monotonic_d
     assert!(!projected.timeline.points[1].connected_to_previous);
     reopened.shutdown().unwrap();
 }
+
+#[test]
+fn project_ride_detail_timeline_excludes_discarded_rides() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("discarded-timeline.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+
+    let origin_wall = 1_700_000_000_000_u64;
+    let ride_id = db
+        .create_started_ride_with_monotonic_start(RideSource::Live, origin_wall, Some(1_000), None)
+        .unwrap();
+    db.append_location(
+        ride_id,
+        sample_at(400_000_000, -105_000_000, 1_000, origin_wall),
+    )
+    .unwrap();
+    db.shutdown().unwrap();
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute(
+            "UPDATE rides SET state = 'discarded' WHERE id = ?1",
+            [ride_id.uuid().to_string()],
+        )
+        .unwrap();
+    }
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let projected = reopened.project_ride_detail_timeline(ride_id, 100).unwrap();
+    assert_eq!(projected.timeline.points, Vec::new());
+    assert_eq!(projected.origin_wall_clock_ms, 0);
+    reopened.shutdown().unwrap();
+}

@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 import MapKit
 import SwiftUI
 
@@ -278,6 +279,8 @@ struct RideMapHistoryListSection: View {
     let rides: [MobileRideMapHistorySummaryDto]
     let canLoadMore: Bool
     let selectedRideID: String?
+    var thumbnailsByRideID: [String: [MobileRouteThumbnailPointDto]] = [:]
+    var emptyMessage: String? = nil
     let select: (String) -> Void
     let loadMore: () -> Void
 
@@ -286,6 +289,8 @@ struct RideMapHistoryListSection: View {
             rides: rides,
             canLoadMore: canLoadMore,
             selectedRideID: selectedRideID,
+            thumbnailsByRideID: thumbnailsByRideID,
+            emptyMessage: emptyMessage,
             select: select,
             loadMore: loadMore
         )

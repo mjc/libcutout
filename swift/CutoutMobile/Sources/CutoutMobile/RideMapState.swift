@@ -1768,6 +1768,31 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
+    public func storedHistoryWindow(
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> [MobileRideMapHistorySummaryDto] {
+        try withDatabase { database in
+            let fiftySixDaysMs: UInt64 = 56 * 24 * 60 * 60 * 1_000
+            let weeklyCutoff = nowWallClockMs > fiftySixDaysMs ? nowWallClockMs - fiftySixDaysMs : 0
+            let weeklyFilter = MobileRideHistoryFilterDto(
+                createdAfterMilliseconds: weeklyCutoff,
+                vehicleIdentity: filter.vehicleIdentity,
+                searchText: filter.searchText,
+                includeShortRides: filter.includeShortRides
+            )
+            let pageLimit = MobileRideMapLimits.rustOwned.historyPageLimit
+            var weeklyRides = [MobileRideMapHistorySummaryDto]()
+            var cursor: MobileRideCursorDto? = nil
+            repeat {
+                let page = try database.listRidesFiltered(cursor: cursor, filter: weeklyFilter, limit: pageLimit)
+                weeklyRides.append(contentsOf: page.rides.map(mapHistorySummary))
+                cursor = page.nextCursor
+            } while cursor != nil && weeklyRides.count < 1_000
+            return weeklyRides
+        }
+    }
+
     /// Projects bounded surrounding history routes through Rust-owned filtering, LOD, and
     /// privacy policy. No raw historical points are accumulated by Swift.
     public func projectStoredHistoryContext(

@@ -19,6 +19,8 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     private enum Sheet: Identifiable {
         case setup, music, musicSettings
@@ -73,6 +75,15 @@ struct ContentView: View {
                     }
                 }
             }
+            #if os(iOS)
+                .fullScreenCover(item: demoSessionBinding) { demoModel in
+                    DemoSessionView(model: demoModel, onExit: { model.exitDemoSession() })
+                }
+            #else
+                .sheet(item: demoSessionBinding) { demoModel in
+                    DemoSessionView(model: demoModel, onExit: { model.exitDemoSession() })
+                }
+            #endif
             .safeAreaInset(edge: .top) {
                 if let presentation = model.liveActivityError?.failurePresentation {
                     liveActivityFailureBanner(presentation)
@@ -159,6 +170,17 @@ struct ContentView: View {
                     AccessibilityNotification.Announcement(error.accessibilityAnnouncement).post()
                 }
             }
+    }
+
+    private var demoSessionBinding: Binding<DemoSessionModel?> {
+        Binding(
+            get: { model.activeDemoSession },
+            set: { updated in
+                if updated == nil {
+                    model.exitDemoSession()
+                }
+            }
+        )
     }
 
     private var chargingPromptBaseEligible: Bool {
@@ -362,19 +384,27 @@ struct ContentView: View {
                 }
             }
         }
-        .tint(tabAccent)
-        .appMusicCompactPlayer(
-            model: model,
-            showsRidePhoneSettings: availableTabs.first(where: \.isSelected)?.id == .ride,
-            onOpenDetails: openMusicPlayer,
-            onOpenSettings: { presentedSheet = .musicSettings }
+        let activePaletteTokens = RideCockpitPaletteTokens.resolve(
+            palette: model.rideDisplayPreferences.palette,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
         )
-        #if os(iOS)
+        let styledTabs =
             tabs
-                .toolbarBackground(PevColors.pageBackground, for: .tabBar)
+            .tint(tabAccent)
+            .environment(\.rideCockpitPaletteTokens, activePaletteTokens)
+            .appMusicCompactPlayer(
+                model: model,
+                showsRidePhoneSettings: availableTabs.first(where: \.isSelected)?.id == .ride,
+                onOpenDetails: openMusicPlayer,
+                onOpenSettings: { presentedSheet = .musicSettings }
+            )
+        #if os(iOS)
+            styledTabs
+                .toolbarBackground(activePaletteTokens.canvas, for: .tabBar)
                 .toolbarBackgroundVisibility(.visible, for: .tabBar)
         #else
-            tabs
+            styledTabs
         #endif
     }
 
@@ -578,6 +608,9 @@ struct ContentView: View {
                 },
                 removeGarageVehicle: { id in
                     model.removeGarageVehicle(platformIdentifier: id)
+                },
+                startDemo: { profile in
+                    model.startDemoSession(profile: profile)
                 }
             )
             .accessibilityLabel(localizedAppText("picker.title"))
@@ -633,16 +666,32 @@ struct ContentView: View {
 
     private var tabAccent: Color {
         #if os(iOS)
+            switch model.rideDisplayPreferences.palette {
+            case .trailPine:
+                return RideCockpitPaletteTokens.resolve(
+                    palette: .trailPine,
+                    colorScheme: colorScheme,
+                    contrast: colorSchemeContrast
+                ).accent
+            case .graphiteSignal:
+                return RideCockpitPaletteTokens.resolve(
+                    palette: .graphiteSignal,
+                    colorScheme: colorScheme,
+                    contrast: colorSchemeContrast
+                ).accent
+            case .systemAdaptive:
+                break
+            }
             switch Self.accentKind(
                 selectedConnectionRoute: model.device.selectedConnectionRoute, route: route,
                 vehicleKind: model.device.deviceSessionSnapshot?.identity?.vehicleKind
             ) {
             case .purple?:
-                Color(uiColor: TabAccentColors.purple)
+                return Color(uiColor: TabAccentColors.purple)
             case .yellow?:
-                Color(uiColor: TabAccentColors.yellow)
+                return Color(uiColor: TabAccentColors.yellow)
             default:
-                .primary
+                return .primary
             }
         #else
             .primary

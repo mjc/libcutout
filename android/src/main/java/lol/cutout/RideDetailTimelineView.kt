@@ -9,22 +9,29 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import uniffi.cutout_mobile_ffi.MobileRideDetailAggregateSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailCursorDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
+import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
 import uniffi.cutout_mobile_ffi.mobileProjectRideDetailCursor
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 internal data class TimelineRenderGeometry(
@@ -41,12 +48,13 @@ internal fun buildTimelineRenderGeometry(
     top: Float,
     right: Float,
     bottom: Float,
+    totalDurationMsOverride: ULong? = null,
 ): TimelineRenderGeometry {
     val points = timeline.points
     if (points.isEmpty() || right <= left || bottom <= top) {
         return TimelineRenderGeometry(emptyList(), emptyList(), emptyList(), emptyList(), 1_000f)
     }
-    val spanMs = timeline.totalDurationMs.coerceAtLeast(1uL).toDouble()
+    val spanMs = (totalDurationMsOverride ?: timeline.totalDurationMs).coerceAtLeast(1uL).toDouble()
     val width = right - left
     val height = bottom - top
 
@@ -124,6 +132,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         visibility = View.GONE
     }
     private val readoutCard: LinearLayout
+    private val metricLabelViews = mutableListOf<TextView>()
     private val elapsedValueView: TextView
     private val speedValueView: TextView
     private val headroomValueView: TextView
@@ -193,9 +202,10 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         chartView.accessibilityDelegate = object : AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
-                if (timeline.points.isNotEmpty() && timeline.totalDurationMs > 0uL) {
+                val total = effectiveDurationMs()
+                if ((timeline.points.isNotEmpty() || listeningEvents.isNotEmpty()) && total > 0uL) {
                     val elapsed = currentCursor?.cursorElapsedMs ?: 0uL
-                    if (elapsed < timeline.totalDurationMs) {
+                    if (elapsed < total) {
                         info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
                     }
                     if (elapsed > 0uL) {
@@ -205,8 +215,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             }
 
             override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
-                val total = timeline.totalDurationMs
-                if (timeline.points.isEmpty() || total == 0uL) {
+                val total = effectiveDurationMs()
+                if ((timeline.points.isEmpty() && listeningEvents.isEmpty()) || total == 0uL) {
                     return super.performAccessibilityAction(host, action, args)
                 }
                 val step = (total / 20uL).coerceAtLeast(1_000uL)
@@ -228,11 +238,12 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (updatingSeekBar) return
+                val totalDuration = effectiveDurationMs()
                 val clamped = progress.coerceAtLeast(0).toULong()
-                val mapped = if (timeline.totalDurationMs > Int.MAX_VALUE.toULong()) {
-                    ((clamped.toDouble() / seekBarMax()) * timeline.totalDurationMs.toDouble()).roundToLong().coerceAtLeast(0L).toULong()
+                val mapped = if (totalDuration > Int.MAX_VALUE.toULong()) {
+                    ((clamped.toDouble() / seekBarMax()) * totalDuration.toDouble()).roundToLong().coerceAtLeast(0L).toULong()
                 } else {
-                    clamped.coerceAtMost(timeline.totalDurationMs)
+                    clamped.coerceAtMost(totalDuration)
                 }
                 projectCursorAt(mapped, syncSeekBar = false)
             }
@@ -247,6 +258,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         background = ui.rounded(18, ui.card, outlined = true)
         readoutCard.background = ui.rounded(12, ui.background, outlined = true)
         titleView.setTextColor(ui.foreground)
+        for (i in 0 until metricLabelViews.size) metricLabelViews[i].setTextColor(ui.muted)
         gapBadgeView.setTextColor(ui.highContrastCaution)
         gapBadgeView.background = ui.rounded(8, ui.background, outlined = true).apply {
             setStroke(ui.dp(1).coerceAtLeast(1), ui.highContrastCaution)
@@ -258,11 +270,13 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
 
     private fun addMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
         val cell = ui.column()
-        cell.addView(ui.text(context.getString(labelRes), 11.5f, false, ui.muted).apply {
+        val labelView = ui.text(context.getString(labelRes), 11.5f, false, ui.muted).apply {
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
-        })
+        }
+        metricLabelViews += labelView
+        cell.addView(labelView)
         val value = ui.text(context.getString(R.string.unavailable), 15f, true, ui.foreground).apply {
             tag = valueTag
             fontFeatureSettings = "tnum"
@@ -285,12 +299,12 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     ) {
         timeline = nextTimeline
         listeningEvents = events
-        chartView.updateTimeline(nextTimeline)
+        chartView.updateTimeline(nextTimeline, effectiveDurationMs())
         updateLegend(nextTimeline)
 
         updatingSeekBar = true
         seekBar.max = seekBarMax()
-        seekBar.isEnabled = nextTimeline.points.isNotEmpty()
+        seekBar.isEnabled = nextTimeline.points.isNotEmpty() || events.isNotEmpty()
         updatingSeekBar = false
 
         val startMs = initialElapsedMs ?: nextTimeline.points.firstOrNull()?.elapsedMs ?: 0uL
@@ -298,7 +312,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     }
 
     fun seekToElapsedMs(elapsedMs: ULong) {
-        val maxDuration = timeline.totalDurationMs
+        val maxDuration = effectiveDurationMs()
         val clamped = if (maxDuration == 0uL) 0uL else elapsedMs.coerceAtMost(maxDuration)
         projectCursorAt(clamped, syncSeekBar = true)
     }
@@ -313,8 +327,13 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     internal fun renderedSpeedSegments(widthPx: Int = chartView.width, heightPx: Int = chartView.height): List<List<PointF>> =
         chartView.computeGeometry(widthPx, heightPx).speedSegments
 
+    private fun effectiveDurationMs(): ULong {
+        val lastListeningMs = listeningEvents.maxOfOrNull { it.elapsedMs } ?: 0uL
+        return maxOf(timeline.totalDurationMs, lastListeningMs)
+    }
+
     private fun seekBarMax(): Int {
-        val duration = timeline.totalDurationMs
+        val duration = effectiveDurationMs()
         if (duration == 0uL) return 1
         return if (duration > Int.MAX_VALUE.toULong()) 10_000 else duration.toInt().coerceAtLeast(1)
     }
@@ -326,9 +345,10 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         chartView.invalidate()
 
         if (syncSeekBar) {
+            val totalDuration = effectiveDurationMs()
             updatingSeekBar = true
-            seekBar.progress = if (timeline.totalDurationMs > Int.MAX_VALUE.toULong() && timeline.totalDurationMs > 0uL) {
-                ((elapsedMs.toDouble() / timeline.totalDurationMs.toDouble()) * seekBar.max).roundToLong().toInt()
+            seekBar.progress = if (totalDuration > Int.MAX_VALUE.toULong() && totalDuration > 0uL) {
+                ((elapsedMs.toDouble() / totalDuration.toDouble()) * seekBar.max).roundToLong().toInt()
             } else {
                 elapsedMs.coerceAtMost(seekBar.max.toULong()).toInt()
             }
@@ -407,9 +427,14 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
 
     private inner class TimelineChartCanvasView(context: Context) : View(context) {
         private var timeline: MobileRideDetailTimelineDto = MobileRideDetailTimelineDto(emptyList(), 0uL, 0u, 5_000uL)
+        private var effectiveDuration: ULong = 0uL
         private var cachedGeometry: TimelineRenderGeometry = TimelineRenderGeometry(emptyList(), emptyList(), emptyList(), emptyList())
         private var cachedWidth = 0
         private var cachedHeight = 0
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var isHorizontalScrub = false
         var cursor: MobileRideDetailCursorDto? = null
         var onScrub: ((ULong) -> Unit)? = null
 
@@ -472,8 +497,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             invalidate()
         }
 
-        fun updateTimeline(nextTimeline: MobileRideDetailTimelineDto) {
+        fun updateTimeline(nextTimeline: MobileRideDetailTimelineDto, totalDurationMs: ULong) {
             timeline = nextTimeline
+            effectiveDuration = totalDurationMs
             rebuildGeometryCache(width, height)
             invalidate()
         }
@@ -499,6 +525,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             top = padY,
             right = (w - padX).coerceAtLeast(padX + 1f),
             bottom = (h - padY).coerceAtLeast(padY + 1f),
+            totalDurationMsOverride = effectiveDuration,
         )
 
         override fun onDraw(canvas: Canvas) {
@@ -521,7 +548,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             canvas.drawLine(plotLeft, midY, plotRight, midY, gridPaint)
 
             val geometry = cachedGeometry
-            for (rect in geometry.gapRects) {
+            val gapRects = geometry.gapRects
+            for (i in 0 until gapRects.size) {
+                val rect = gapRects[i]
                 canvas.drawRect(rect, gapFillPaint)
                 canvas.drawLine(rect.left, rect.top, rect.left, rect.bottom, gapBorderPaint)
                 canvas.drawLine(rect.right, rect.top, rect.right, rect.bottom, gapBorderPaint)
@@ -532,8 +561,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             drawSeries(canvas, geometry.speedSegments, speedPaint)
 
             val activeCursor = cursor ?: return
-            if (timeline.points.isEmpty()) return
-            val span = timeline.totalDurationMs.coerceAtLeast(1uL).toDouble()
+            if (timeline.points.isEmpty() && effectiveDuration == 0uL) return
+            val span = effectiveDuration.coerceAtLeast(1uL).toDouble()
             val cursorX = plotLeft + ((activeCursor.cursorElapsedMs.toDouble() / span).coerceIn(0.0, 1.0) * (plotRight - plotLeft)).toFloat()
             cursorLinePaint.color = if (activeCursor.inGap) ui.highContrastCaution else ui.foreground
             canvas.drawLine(cursorX, plotTop, cursorX, plotBottom, cursorLinePaint)
@@ -552,7 +581,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         }
 
         private fun drawSeries(canvas: Canvas, segments: List<List<PointF>>, paint: Paint) {
-            for (segment in segments) {
+            for (s in 0 until segments.size) {
+                val segment = segments[s]
                 if (segment.isEmpty()) continue
                 if (segment.size == 1) {
                     dotPaint.color = paint.color
@@ -568,24 +598,52 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             }
         }
 
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (timeline.points.isEmpty() || width <= 0) return super.onTouchEvent(event)
+        private fun scrubToX(x: Float) {
             val plotWidth = (width - 2f * padX).coerceAtLeast(1f)
+            val fraction = ((x - padX) / plotWidth).coerceIn(0f, 1f)
+            val targetMs = (fraction * effectiveDuration.toDouble()).roundToLong().coerceAtLeast(0L).toULong()
+            onScrub?.invoke(targetMs)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if ((timeline.points.isEmpty() && effectiveDuration == 0uL) || width <= 0) return super.onTouchEvent(event)
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    val fraction = ((event.x - padX) / plotWidth).coerceIn(0f, 1f)
-                    val targetMs = (fraction * timeline.totalDurationMs.toDouble()).roundToLong().coerceAtLeast(0L).toULong()
-                    onScrub?.invoke(targetMs)
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    isHorizontalScrub = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = abs(event.x - downX)
+                    val dy = abs(event.y - downY)
+                    if (!isHorizontalScrub) {
+                        if (dy > touchSlop && dy > dx) {
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            return false
+                        }
+                        if (dx > touchSlop && dx >= dy) {
+                            isHorizontalScrub = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        } else {
+                            return true
+                        }
+                    }
+                    scrubToX(event.x)
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    if (!isHorizontalScrub) {
+                        scrubToX(event.x)
+                    }
+                    isHorizontalScrub = false
                     performClick()
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
+                    isHorizontalScrub = false
                     return true
                 }
             }
@@ -595,6 +653,316 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         override fun performClick(): Boolean {
             super.performClick()
             return true
+        }
+    }
+}
+
+internal fun buildAggregateSamplesFromTimeline(
+    timeline: MobileRideDetailTimelineDto,
+): List<MobileRideDetailAggregateSampleDto> = timeline.points.map { point ->
+    MobileRideDetailAggregateSampleDto(
+        elapsedMs = point.elapsedMs,
+        speedMmPerS = point.speedMmPerS,
+        pwmPermille = point.headroomPermille?.let { headroom ->
+            (1_000 - headroom.toInt().coerceIn(0, 1_000)).toUShort()
+        },
+        altitudeMm = null,
+        temperatureMc = null,
+        batteryPercent = point.batteryPercent,
+        pitchMillidegrees = null,
+        accelMilliG = null,
+        segmentId = point.segmentId,
+    )
+}
+
+/**
+ * Proportional Cruise / Fast / Send speed intensity bar and hairline peak-telemetry grid
+ * backed by `mobileComputeRideDetailAggregates`. Missing fields stay truthfully unavailable (`—`).
+ */
+class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
+    private data class CellSpec(val labelRes: Int, val valueTag: String)
+
+    private val ui = CutoutUi(context)
+    private val palette get() = analyticsPalette(ui)
+    private var current: MobileRideDetailTelemetryAggregatesDto? = null
+    private val labelViews = mutableListOf<TextView>()
+    private val hairlineViews = mutableListOf<View>()
+
+    private val titleView = ui.text(context.getString(R.string.ride_detail_aggregates_title), 17f, true, palette.ink).apply {
+        isAccessibilityHeading = true
+    }
+    private val intensityBar = IntensityShareBarView(context).apply {
+        tag = "ride_detail_intensity_bar"
+    }
+    private val intensitySharesView = ui.text("", 12f, true, palette.muted).apply {
+        tag = "ride_detail_intensity_shares"
+    }
+    private val gridContainer = ui.column().apply {
+        tag = "ride_detail_peak_grid"
+        background = cockpitCardDrawable(context, palette.canvas, palette.stroke, radiusDp = 12f)
+    }
+    private val maxSpeedValueView: TextView
+    private val avgSpeedValueView: TextView
+    private val peakPwmValueView: TextView
+    private val climbDescentValueView: TextView
+    private val maxTempValueView: TextView
+    private val batteryValueView: TextView
+    private val maxPitchValueView: TextView
+    private val maxGValueView: TextView
+
+    init {
+        tag = "ride_detail_aggregates"
+        orientation = VERTICAL
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 18f)
+
+        addView(titleView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(intensityBar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(12)).apply { topMargin = ui.dp(10) })
+        addView(intensitySharesView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+        addView(gridContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+
+        val singleColumn = resources.configuration.fontScale >= 1.4f
+        val cells = listOf(
+            CellSpec(R.string.ride_detail_agg_max_speed, "ride_detail_agg_max_speed"),
+            CellSpec(R.string.ride_detail_agg_avg_speed, "ride_detail_agg_avg_speed"),
+            CellSpec(R.string.ride_detail_agg_peak_pwm, "ride_detail_agg_peak_pwm"),
+            CellSpec(R.string.ride_detail_agg_climb_descent, "ride_detail_agg_climb_descent"),
+            CellSpec(R.string.ride_detail_agg_max_temp, "ride_detail_agg_max_temp"),
+            CellSpec(R.string.ride_detail_agg_battery, "ride_detail_agg_battery"),
+            CellSpec(R.string.ride_detail_agg_max_pitch, "ride_detail_agg_max_pitch"),
+            CellSpec(R.string.ride_detail_agg_max_g, "ride_detail_agg_max_g"),
+        )
+
+        val valueViews = linkedMapOf<String, TextView>()
+        val chunkSize = if (singleColumn) 1 else 2
+        val rows = cells.chunked(chunkSize)
+        rows.forEachIndexed { rowIndex, rowItems ->
+            if (rowIndex > 0) {
+                gridContainer.addView(hairlineHorizontal())
+            }
+            val rowLayout = ui.row()
+            rowItems.forEachIndexed { colIndex, cellSpec ->
+                if (colIndex > 0) {
+                    rowLayout.addView(hairlineVertical())
+                }
+                val cell = ui.column().apply {
+                    setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                }
+                val labelView = ui.text(context.getString(cellSpec.labelRes), 11.5f, true, palette.muted)
+                labelViews += labelView
+                cell.addView(labelView)
+                val value = ui.text(context.getString(R.string.unavailable), 15f, true, palette.ink).apply {
+                    tag = cellSpec.valueTag
+                    fontFeatureSettings = "tnum"
+                }
+                valueViews[cellSpec.valueTag] = value
+                cell.addView(value, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(3) })
+                rowLayout.addView(cell, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            gridContainer.addView(rowLayout, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+        maxSpeedValueView = valueViews.getValue("ride_detail_agg_max_speed")
+        avgSpeedValueView = valueViews.getValue("ride_detail_agg_avg_speed")
+        peakPwmValueView = valueViews.getValue("ride_detail_agg_peak_pwm")
+        climbDescentValueView = valueViews.getValue("ride_detail_agg_climb_descent")
+        maxTempValueView = valueViews.getValue("ride_detail_agg_max_temp")
+        batteryValueView = valueViews.getValue("ride_detail_agg_battery")
+        maxPitchValueView = valueViews.getValue("ride_detail_agg_max_pitch")
+        maxGValueView = valueViews.getValue("ride_detail_agg_max_g")
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val activePalette = palette
+        background = cockpitCardDrawable(context, activePalette.card, activePalette.stroke, radiusDp = 18f)
+        gridContainer.background = cockpitCardDrawable(context, activePalette.canvas, activePalette.stroke, radiusDp = 12f)
+        titleView.setTextColor(activePalette.ink)
+        intensitySharesView.setTextColor(activePalette.muted)
+        for (i in 0 until labelViews.size) labelViews[i].setTextColor(activePalette.muted)
+        for (i in 0 until hairlineViews.size) hairlineViews[i].setBackgroundColor(activePalette.stroke)
+        intensityBar.invalidate()
+        current?.let(::setAggregates)
+    }
+
+    private fun hairlineHorizontal(): View = View(context).apply {
+        setBackgroundColor(palette.stroke)
+        layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1).coerceAtLeast(1))
+        hairlineViews += this
+    }
+
+    private fun hairlineVertical(): View = View(context).apply {
+        setBackgroundColor(palette.stroke)
+        layoutParams = LayoutParams(ui.dp(1).coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT)
+        hairlineViews += this
+    }
+
+    fun setSamples(samples: List<MobileRideDetailAggregateSampleDto>) {
+        setAggregates(mobileComputeRideDetailAggregates(samples))
+    }
+
+    fun setAggregates(aggregates: MobileRideDetailTelemetryAggregatesDto) {
+        current = aggregates
+        val unavailable = context.getString(R.string.unavailable)
+        val speedUnit = RideMetricFormatting.speedUnit(context)
+
+        intensityBar.update(aggregates)
+        val totalShares = aggregates.cruiseSharePermille.toInt() +
+            aggregates.fastSharePermille.toInt() +
+            aggregates.sendSharePermille.toInt() +
+            aggregates.unknownSharePermille.toInt()
+        if (totalShares == 0) {
+            intensitySharesView.text = unavailable
+            intensitySharesView.setTextColor(palette.muted)
+        } else {
+            val parts = buildList {
+                if (aggregates.cruiseSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_speed_cruise)} ${(aggregates.cruiseSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+                if (aggregates.fastSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_speed_fast)} ${(aggregates.fastSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+                if (aggregates.sendSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_speed_send)} ${(aggregates.sendSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+                if (aggregates.unknownSharePermille > 0u) {
+                    add("${context.getString(R.string.ride_detail_intensity_unknown)} ${(aggregates.unknownSharePermille.toInt() / 10f).roundToInt()}%")
+                }
+            }
+            intensitySharesView.text = parts.joinToString(" · ")
+            intensitySharesView.setTextColor(palette.muted)
+        }
+
+        fun bind(view: TextView, text: String?) {
+            view.text = text ?: unavailable
+            view.setTextColor(if (text != null) palette.ink else palette.muted)
+        }
+
+        bind(
+            maxSpeedValueView,
+            aggregates.maxSpeedMmPerS?.let { "${RideMetricFormatting.speed(abs(it).toLong())} $speedUnit" },
+        )
+        bind(
+            avgSpeedValueView,
+            aggregates.averageSpeedMmPerS?.let { "${RideMetricFormatting.speed(abs(it).toLong())} $speedUnit" },
+        )
+        bind(
+            peakPwmValueView,
+            aggregates.maxPwmPermille?.let { pwm ->
+                val pct = "${ridePermillePercentLabel(pwm.toLong()).text}%"
+                val held = aggregates.peakPwmHeldMs
+                if (held != null && held > 0uL) {
+                    context.getString(R.string.ride_detail_agg_pwm_held, pct, RideMetricFormatting.duration(held))
+                } else {
+                    pct
+                }
+            },
+        )
+        val gainMm = aggregates.elevationGainMm
+        val lossMm = aggregates.elevationLossMm
+        bind(
+            climbDescentValueView,
+            if (gainMm != null && lossMm != null) {
+                "+${formatElevationFeet(gainMm)} / -${formatElevationFeet(lossMm)}"
+            } else null,
+        )
+        bind(
+            maxTempValueView,
+            aggregates.maxTemperatureMc?.let { String.format(Locale.getDefault(), "%.0f °C", it.toDouble() / 1_000.0) },
+        )
+        val startBattery = aggregates.batteryStartPercent
+        val endBattery = aggregates.batteryEndPercent
+        bind(
+            batteryValueView,
+            if (startBattery != null && endBattery != null) {
+                val base = "${startBattery.toInt()}% → ${endBattery.toInt()}%"
+                val used = aggregates.batteryUsedPercent
+                if (used != null && used > 0u) "$base (-${used.toInt()}%)" else base
+            } else null,
+        )
+        bind(
+            maxPitchValueView,
+            aggregates.maxPitchMillidegrees?.let { String.format(Locale.getDefault(), "%.1f°", abs(it).toDouble() / 1_000.0) },
+        )
+        bind(
+            maxGValueView,
+            aggregates.maxAccelMilliG?.let { String.format(Locale.getDefault(), "%.2f g", it.toDouble() / 1_000.0) },
+        )
+    }
+
+    internal fun currentAggregates(): MobileRideDetailTelemetryAggregatesDto? = current
+
+    private inner class IntensityShareBarView(context: Context) : View(context) {
+        private var agg: MobileRideDetailTelemetryAggregatesDto? = null
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val clipPath = Path()
+        private val bounds = RectF()
+        private val segRect = RectF()
+
+        fun update(aggregates: MobileRideDetailTelemetryAggregatesDto) {
+            agg = aggregates
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val radius = h / 2f
+            bounds.set(0f, 0f, w, h)
+
+            clipPath.reset()
+            clipPath.addRoundRect(bounds, radius, radius, Path.Direction.CW)
+            val save = canvas.save()
+            canvas.clipPath(clipPath)
+
+            paint.color = cockpitColorWithAlpha(palette.stroke, 0.5f)
+            canvas.drawRect(bounds, paint)
+
+            val data = agg
+            if (data != null) {
+                val activePalette = palette
+                val cruise = data.cruiseSharePermille.toInt()
+                val fast = data.fastSharePermille.toInt()
+                val send = data.sendSharePermille.toInt()
+                val unknown = data.unknownSharePermille.toInt()
+                val total = (cruise + fast + send + unknown).toFloat()
+                if (total > 0f) {
+                    val lastActive = when {
+                        unknown > 0 -> 3
+                        send > 0 -> 2
+                        fast > 0 -> 1
+                        cruise > 0 -> 0
+                        else -> -1
+                    }
+                    var x = 0f
+                    x = drawSlice(canvas, x, w, h, total, 0, lastActive, cruise, activePalette.safe)
+                    x = drawSlice(canvas, x, w, h, total, 1, lastActive, fast, activePalette.caution)
+                    x = drawSlice(canvas, x, w, h, total, 2, lastActive, send, activePalette.alert)
+                    drawSlice(canvas, x, w, h, total, 3, lastActive, unknown, cockpitColorWithAlpha(activePalette.muted, 0.4f))
+                }
+            }
+            canvas.restoreToCount(save)
+        }
+
+        private fun drawSlice(
+            canvas: Canvas,
+            startX: Float,
+            totalWidth: Float,
+            height: Float,
+            total: Float,
+            index: Int,
+            lastActive: Int,
+            share: Int,
+            color: Int,
+        ): Float {
+            if (share <= 0) return startX
+            val segW = if (index == lastActive) (totalWidth - startX) else (share / total) * totalWidth
+            segRect.set(startX, 0f, (startX + segW).coerceAtMost(totalWidth), height)
+            paint.color = color
+            canvas.drawRect(segRect, paint)
+            return startX + segW
         }
     }
 }

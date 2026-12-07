@@ -58,6 +58,7 @@
     <string name="ride_face_envelope_ribbon">Envelope ribbon</string>
     <string name="ride_face_road_sign">Road sign</string>
     <string name="ride_face_mechanical_counter">Mechanical counter</string>
+    <string name="ride_face_swept_arc">Swept arc</string>
     <string name="ride_display_palette">Palette</string>
     <string name="ride_palette_trail_pine">Trail Pine</string>
     <string name="ride_palette_graphite_signal">Graphite Signal</string>
@@ -74,6 +75,14 @@
     <string name="ride_display_load_failed">Could not load display preferences.</string>
     <string name="ride_display_save_failed">Could not save display preferences.</string>
     <string name="ride_cockpit_headroom">Headroom</string>
+    <string name="ride_cockpit_headroom_last_10s">Headroom (last 10 s)</string>
+    <string name="ride_cockpit_headroom_remaining_format">%1$d%% remaining</string>
+    <string name="ride_cockpit_headroom_remaining_title">HEADROOM REMAINING</string>
+    <string name="ride_cockpit_ribbon_idle">Idle</string>
+    <string name="ride_cockpit_ribbon_mid">50% load</string>
+    <string name="ride_cockpit_ribbon_alarm">ALARM</string>
+    <string name="ride_cockpit_ribbon_cutout">Cutout</string>
+    <string name="ride_cockpit_swept_dial">Swept reserve dial</string>
     <string name="ride_cockpit_load">Load</string>
     <string name="ride_cockpit_alarm_at">Alarm %1$d%%</string>
     <string name="ride_cockpit_telemetry_lost">Telemetry lost</string>
@@ -139,4 +148,52 @@
     <string name="ride_detail_cursor_battery">Battery</string>
     <string name="ride_detail_cursor_gap">Gap</string>
     <string name="ride_detail_listening_active">Playing at cursor</string>
+
+    <string name="ride_history_weekly_title">Last 8 weeks</string>
+    <string name="ride_history_weekly_clear">Clear week</string>
+    <string name="ride_history_weekly_filter_active">%1$d rides · %2$s</string>
+    <string name="ride_history_weekly_now">Now</string>
+    <string name="ride_history_weekly_accessibility">8-week ride distance chart</string>
+    <string name="ride_history_weekly_bar_accessibility">Week %1$d: %2$s, %3$s</string>
+    <plurals name="ride_history_weekly_rides_count">
+        <item quantity="one">%d ride</item>
+        <item quantity="other">%d rides</item>
+    </plurals>
+    <string name="ride_history_pr_longest">Longest</string>
+    <string name="ride_history_pr_fastest">Fastest</string>
+    <string name="ride_history_pr_most_climb">Most climb</string>
+    <string name="ride_history_pr_chip_accessibility">%1$s personal record: %2$s</string>
+    <string name="ride_history_route_thumbnail">Route preview</string>
+    <string name="ride_history_month_summary_one">%1$d ride · %2$s</string>
+    <string name="ride_history_month_summary_many">%1$d rides · %2$s</string>
+
+    <string name="ride_detail_speed_cruise">Cruise</string>
+    <string name="ride_detail_speed_fast">Fast</string>
+    <string name="ride_detail_speed_send">Send</string>
+    <string name="ride_detail_intensity_unknown">Unknown</string>
+    <string name="ride_detail_map_layer_label">Map layer</string>
+    <string name="ride_detail_layer_standard">Standard</string>
+    <string name="ride_detail_layer_satellite">Satellite</string>
+    <string name="ride_detail_layer_hybrid">Hybrid</string>
+    <string name="ride_detail_aggregates_title">Peak telemetry</string>
+    <string name="ride_detail_agg_max_speed">Max speed</string>
+    <string name="ride_detail_agg_avg_speed">Avg speed</string>
+    <string name="ride_detail_agg_peak_pwm">Peak PWM</string>
+    <string name="ride_detail_agg_pwm_held">%1$s · %2$s held</string>
+    <string name="ride_detail_agg_climb_descent">Climb / Descent</string>
+    <string name="ride_detail_agg_max_temp">Max temp</string>
+    <string name="ride_detail_agg_battery">Battery</string>
+    <string name="ride_detail_agg_max_pitch">Max pitch</string>
+    <string name="ride_detail_agg_max_g">Max G</string>
+
+    <string name="demo_section_title">Try Demo Vehicle</string>
+    <string name="demo_section_subtitle">Simulated live cockpit without hardware</string>
+    <string name="demo_profile_euc">Demo EUC — Trail 134V</string>
+    <string name="demo_profile_vesc">Demo Float Board</string>
+    <string name="demo_profile_eskate">Demo E-Skate</string>
+    <string name="demo_banner_badge">DEMO</string>
+    <string name="demo_banner_message">Simulated telemetry — not saved</string>
+    <string name="demo_trigger_dropout">Test dropout</string>
+    <string name="demo_exit_button">Exit demo</string>
+    <string name="demo_status_active">Demo live</string>
 </resources>

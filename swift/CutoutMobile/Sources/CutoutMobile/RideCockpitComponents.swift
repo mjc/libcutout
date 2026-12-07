@@ -106,7 +106,8 @@ public enum RideCockpitTelemetryFormatter {
         phoneLocation: PhoneLocationReadback,
         now: MonotonicMilliseconds,
         isStale: Bool,
-        speedUnit: String = RideUnits.speedUnit
+        speedUnit: String = RideUnits.speedUnit,
+        rideDistanceMillimetres: UInt64? = nil
     ) -> [RideCockpitTileReading] {
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
         return kinds.map { kind in
@@ -116,7 +117,8 @@ public enum RideCockpitTelemetryFormatter {
                 bmsSnapshot: isStale ? nil : bmsSnapshot,
                 phoneLocation: phoneLocation,
                 now: now,
-                distanceUnit: distanceUnit
+                distanceUnit: distanceUnit,
+                rideDistanceMillimetres: isStale ? nil : rideDistanceMillimetres
             )
         }
     }
@@ -170,7 +172,8 @@ public enum RideCockpitTelemetryFormatter {
         bmsSnapshot: BmsSnapshot?,
         phoneLocation: PhoneLocationReadback,
         now: MonotonicMilliseconds,
-        isStale: Bool
+        isStale: Bool,
+        rideDistanceMillimetres: UInt64? = nil
     ) -> [RideCockpitTileReading] {
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
         let activeVesc = isStale ? nil : vescSnapshot
@@ -250,7 +253,7 @@ public enum RideCockpitTelemetryFormatter {
                         )
                     }
                 case .roll:
-                    if let angle = telemetry?.roll {
+                    if let angle = vescSnapshot.roll ?? telemetry?.roll {
                         return availableReading(
                             kind: kind,
                             value: RideUnits.angleText(millidegrees: angle.value, fractionDigits: 1),
@@ -270,11 +273,14 @@ public enum RideCockpitTelemetryFormatter {
                         )
                     }
                 case .tripDistance:
-                    if let trip = vescSnapshot.tripDistance ?? telemetry?.tripDistance {
+                    if let tripMm = vescSnapshot.tripDistance?.value
+                        ?? telemetry?.tripDistance?.value
+                        ?? rideDistanceMillimetres
+                    {
                         return availableReading(
                             kind: kind,
                             value: RideUnits.distanceText(
-                                millimetres: trip.value,
+                                millimetres: tripMm,
                                 unit: distanceUnit,
                                 fractionDigits: 1
                             ),
@@ -291,7 +297,8 @@ public enum RideCockpitTelemetryFormatter {
                 bmsSnapshot: activeBms,
                 phoneLocation: phoneLocation,
                 now: now,
-                distanceUnit: distanceUnit
+                distanceUnit: distanceUnit,
+                rideDistanceMillimetres: isStale ? nil : rideDistanceMillimetres
             )
         }
     }
@@ -302,7 +309,8 @@ public enum RideCockpitTelemetryFormatter {
         bmsSnapshot: BmsSnapshot?,
         phoneLocation: PhoneLocationReadback,
         now: MonotonicMilliseconds,
-        distanceUnit: String
+        distanceUnit: String,
+        rideDistanceMillimetres: UInt64? = nil
     ) -> RideCockpitTileReading {
         switch kind {
         case .packVoltage:
@@ -388,11 +396,13 @@ public enum RideCockpitTelemetryFormatter {
                 unit: distanceUnit
             )
         case .tripDistance:
-            guard let trip = telemetry?.tripDistance else { return unavailableReading(kind: kind) }
+            guard let tripMm = telemetry?.tripDistance?.value ?? rideDistanceMillimetres else {
+                return unavailableReading(kind: kind)
+            }
             return availableReading(
                 kind: kind,
                 value: RideUnits.distanceText(
-                    millimetres: trip.value,
+                    millimetres: tripMm,
                     unit: distanceUnit,
                     fractionDigits: 1
                 ),
@@ -593,9 +603,166 @@ public struct RideCockpitStatusBanner: View {
     }
 }
 
+/// Integrated speed readout rendered inside the Ride cockpit hero well.
+public struct RideCockpitHeroSpeed: Equatable, Sendable {
+    public let valueText: String
+    public let unitText: String
+    public let gpsText: String?
+    public let captionText: String
+    public let accessibilityValue: String
+    public let isUnavailableOrStale: Bool
+
+    public init(
+        valueText: String,
+        unitText: String,
+        gpsText: String? = nil,
+        captionText: String,
+        accessibilityValue: String,
+        isUnavailableOrStale: Bool = false
+    ) {
+        self.valueText = valueText
+        self.unitText = unitText
+        self.gpsText = gpsText
+        self.captionText = captionText
+        self.accessibilityValue = accessibilityValue
+        self.isUnavailableOrStale = isUnavailableOrStale
+    }
+}
+
+/// Pill-framed top cockpit bar matching the WheelLife-overhaul mockups.
+public struct RideCockpitHeaderBar: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let title: String
+    let statusText: String
+    let isWarning: Bool
+    let isRecordingOrLive: Bool
+    let palette: RideCockpitPaletteTokens
+    var onOpenDisplaySettings: (() -> Void)? = nil
+    var onDisconnect: (() -> Void)? = nil
+
+    public init(
+        title: String,
+        statusText: String,
+        isWarning: Bool = false,
+        isRecordingOrLive: Bool = true,
+        palette: RideCockpitPaletteTokens,
+        onOpenDisplaySettings: (() -> Void)? = nil,
+        onDisconnect: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.statusText = statusText
+        self.isWarning = isWarning
+        self.isRecordingOrLive = isRecordingOrLive
+        self.palette = palette
+        self.onOpenDisplaySettings = onOpenDisplaySettings
+        self.onDisconnect = onDisconnect
+    }
+
+    private var statusColor: Color {
+        if isWarning { return palette.alert }
+        return isRecordingOrLive ? palette.safe : palette.caution
+    }
+
+    public var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                Capsule()
+                    .fill(palette.card)
+                    .overlay(Capsule().stroke(palette.border, lineWidth: palette.borderWidth))
+            )
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("dashboard.status.header")
+
+            Spacer(minLength: 4)
+
+            if !statusText.isEmpty {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(statusText)
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(statusColor)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(statusColor.opacity(palette.colorScheme == .dark ? 0.14 : 0.12))
+                        .overlay(
+                            Capsule().stroke(
+                                statusColor.opacity(palette.colorScheme == .dark ? 0.34 : 0.30),
+                                lineWidth: 0.75
+                            )
+                        )
+                )
+            }
+
+            if let onOpenDisplaySettings {
+                Button(action: onOpenDisplaySettings) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.ink)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            Circle()
+                                .fill(palette.card)
+                                .overlay(Circle().stroke(palette.border, lineWidth: palette.borderWidth))
+                        )
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pevLocalizedText("ride.display.customize"))
+                .accessibilityIdentifier("ride.display.customize")
+            }
+
+            if let onDisconnect {
+                Button(action: onDisconnect) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.ink)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            Circle()
+                                .fill(palette.card)
+                                .overlay(Circle().stroke(palette.border, lineWidth: palette.borderWidth))
+                        )
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pevLocalizedText("ride.action.disconnect"))
+                .accessibilityIdentifier("dashboard.disconnect")
+            }
+        }
+        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 48 : 36)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dashboard.top.navigation")
+    }
+}
+
 /// Renders all five configurable headroom instrument faces with truthful stale handling.
 public struct RideCockpitHeadroomInstrument: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let faceStyle: MobileRideFaceStyleDto
     let palette: RideCockpitPaletteTokens
@@ -606,6 +773,9 @@ public struct RideCockpitHeadroomInstrument: View {
     let compact: Bool
     let accessibilityLabelText: String
     let accessibilityValueOverride: String?
+    let heroSpeed: RideCockpitHeroSpeed?
+    let footpad: FootpadTelemetry?
+    let showsFootpads: Bool
 
     public init(
         faceStyle: MobileRideFaceStyleDto,
@@ -616,7 +786,10 @@ public struct RideCockpitHeadroomInstrument: View {
         warningTitle: String? = nil,
         compact: Bool = false,
         accessibilityLabelText: String = pevLocalizedText("ride.cockpit.headroom.label"),
-        accessibilityValueOverride: String? = nil
+        accessibilityValueOverride: String? = nil,
+        heroSpeed: RideCockpitHeroSpeed? = nil,
+        footpad: FootpadTelemetry? = nil,
+        showsFootpads: Bool = false
     ) {
         self.faceStyle = faceStyle
         self.palette = palette
@@ -627,6 +800,9 @@ public struct RideCockpitHeadroomInstrument: View {
         self.compact = compact
         self.accessibilityLabelText = accessibilityLabelText
         self.accessibilityValueOverride = accessibilityValueOverride
+        self.heroSpeed = heroSpeed
+        self.footpad = footpad
+        self.showsFootpads = showsFootpads
     }
 
     private var effectivelyStale: Bool {
@@ -679,38 +855,245 @@ public struct RideCockpitHeadroomInstrument: View {
         return baseValue
     }
 
+    private var hasAlarmWarning: Bool {
+        guard !effectivelyStale else { return false }
+        if warningTitle != nil { return true }
+        return activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) } ?? false
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 5 : 7) {
-            if effectivelyStale {
-                stalePlate
-            } else {
-                if let warningTitle {
-                    RideCockpitStatusBanner(
-                        kind: .warning(title: warningTitle),
+        if faceStyle == .mechanicalCounter {
+            VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+                if let heroSpeed {
+                    mechanicalSpeedPlate(speed: heroSpeed)
+                }
+                if effectivelyStale {
+                    stalePlate
+                        .padding(.horizontal, compact ? 10 : 12)
+                        .padding(.vertical, compact ? 7 : 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(palette.staleFill)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(palette.staleBorder, lineWidth: max(1.5, palette.borderWidth))
+                                )
+                        )
+                } else {
+                    if let warningTitle {
+                        RideCockpitStatusBanner(
+                            kind: .warning(title: warningTitle),
+                            palette: palette,
+                            compact: compact
+                        )
+                        .accessibilityIdentifier("ride.cockpit.warning")
+                    }
+                    mechanicalCounterFace
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(accessibilityLabelText)
+                        .accessibilityValue(computedAccessibilityValue)
+                }
+                if showsFootpads {
+                    RideCockpitFootpadBar(
+                        footpad: footpad,
                         palette: palette,
                         compact: compact
                     )
-                    .accessibilityIdentifier("ride.cockpit.warning")
                 }
+            }
+        } else {
+            let root = VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+                if let heroSpeed {
+                    if faceStyle == .trailMap {
+                        trailMapHeroHeader(speed: heroSpeed)
+                    } else {
+                        integratedSpeedRow(speed: heroSpeed)
+                    }
+                }
+                if effectivelyStale {
+                    stalePlate
+                } else {
+                    if let warningTitle {
+                        RideCockpitStatusBanner(
+                            kind: .warning(title: warningTitle),
+                            palette: palette,
+                            compact: compact
+                        )
+                        .accessibilityIdentifier("ride.cockpit.warning")
+                    }
+                    faceContent
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: activeHeadroomPermille)
+                }
+                if showsFootpads {
+                    RideCockpitFootpadBar(
+                        footpad: footpad,
+                        palette: palette,
+                        compact: compact
+                    )
+                }
+            }
+            .padding(.horizontal, compact ? 11 : 13)
+            .padding(.vertical, compact ? 9 : 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(effectivelyStale ? palette.staleFill : palette.card)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(
+                                effectivelyStale
+                                    ? palette.staleBorder
+                                    : (hasAlarmWarning ? palette.alert : palette.border),
+                                lineWidth: max(hasAlarmWarning ? 1.5 : 1, palette.borderWidth)
+                            )
+                    )
+            )
 
-                faceContent
+            if heroSpeed != nil {
+                root.accessibilityElement(children: .contain)
+            } else {
+                root
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(accessibilityLabelText)
+                    .accessibilityValue(computedAccessibilityValue)
             }
         }
-        .padding(.horizontal, compact ? 10 : 12)
-        .padding(.vertical, compact ? 7 : 9)
+    }
+
+    private func speedValueReadout(speed: RideCockpitHeroSpeed) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(speed.valueText)
+                .font(
+                    dynamicTypeSize.isAccessibilitySize
+                        ? .title2.weight(.black)
+                        : .system(size: compact ? 44 : 56, weight: .black)
+                )
+                .monospacedDigit()
+                .tracking(compact ? -1.8 : -2.6)
+                .foregroundStyle(speed.isUnavailableOrStale ? palette.mutedInk : palette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .contentTransition(.identity)
+            Text(speed.unitText)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(palette.mutedInk)
+                .lineLimit(1)
+        }
+        .transaction { $0.animation = nil }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(speed.captionText)
+        .accessibilityValue(speed.accessibilityValue)
+        .accessibilityIdentifier("ride.hero.speed")
+    }
+
+    private var singlePercentHeroBody: Bool {
+        faceStyle == .roadSign || faceStyle == .sweptArc
+    }
+
+    private func trailMapHeroHeader(speed: RideCockpitHeroSpeed) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if !effectivelyStale {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Headroom (last 10 s)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                    Text(
+                        activeHeadroomPermille == nil
+                            ? RideCockpitTelemetryFormatter.unavailablePlaceholder
+                            : "\(headroomPercentText) remaining"
+                    )
+                    .font(
+                        dynamicTypeSize.isAccessibilitySize
+                            ? .title3.weight(.black)
+                            : .system(size: compact ? 18 : 21, weight: .black)
+                    )
+                    .monospacedDigit()
+                    .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .contentTransition(.identity)
+                }
+                .transaction { $0.animation = nil }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabelText)
+                .accessibilityValue(computedAccessibilityValue)
+            }
+
+            Spacer(minLength: 4)
+
+            speedValueReadout(speed: speed)
+        }
+    }
+
+    private func integratedSpeedRow(speed: RideCockpitHeroSpeed) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
+            speedValueReadout(speed: speed)
+
+            Spacer(minLength: 4)
+
+            if !effectivelyStale {
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(accessibilityLabelText)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                    if singlePercentHeroBody {
+                        Text(trendInfo(for: projection.trend).title)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                            .lineLimit(1)
+                    } else {
+                        Text(headroomPercentText)
+                            .font(
+                                dynamicTypeSize.isAccessibilitySize
+                                    ? .title3.weight(.black)
+                                    : .system(size: compact ? 22 : 27, weight: .black)
+                            )
+                            .monospacedDigit()
+                            .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                            .lineLimit(1)
+                            .contentTransition(.identity)
+                    }
+                }
+                .transaction { $0.animation = nil }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabelText)
+                .accessibilityValue(computedAccessibilityValue)
+            }
+        }
+    }
+
+    private func mechanicalSpeedPlate(speed: RideCockpitHeroSpeed) -> some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            speedValueReadout(speed: speed)
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(speed.captionText.uppercased())
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+                if let gpsText = speed.gpsText {
+                    Text("GPS \(gpsText)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, compact ? 11 : 13)
+        .padding(.vertical, compact ? 9 : 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(effectivelyStale ? palette.staleFill : palette.card)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(palette.elevatedCard)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(effectivelyStale ? palette.staleBorder : palette.border, lineWidth: palette.borderWidth)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(palette.border, lineWidth: max(1.5, palette.borderWidth))
                 )
         )
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: activeHeadroomPermille)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabelText)
-        .accessibilityValue(computedAccessibilityValue)
     }
 
     private var stalePlate: some View {
@@ -733,6 +1116,9 @@ public struct RideCockpitHeadroomInstrument: View {
                 .foregroundStyle(palette.mutedInk)
         }
         .frame(minHeight: compact ? 48 : 66)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityValue(computedAccessibilityValue)
         .accessibilityIdentifier("ride.cockpit.stale")
     }
 
@@ -749,6 +1135,8 @@ public struct RideCockpitHeadroomInstrument: View {
             roadSignFace
         case .mechanicalCounter:
             mechanicalCounterFace
+        case .sweptArc:
+            sweptArcFace
         }
     }
 
@@ -788,13 +1176,16 @@ public struct RideCockpitHeadroomInstrument: View {
 
     private var fusedFace: some View {
         VStack(alignment: .leading, spacing: compact ? 5 : 7) {
-            headerRow
+            if heroSpeed == nil {
+                headerRow
+            }
             RideCockpitTraceCanvas(
                 projection: projection,
                 palette: palette,
-                lineColor: activeColor
+                lineColor: activeColor,
+                showsCaption: !compact
             )
-            .frame(height: compact ? 38 : 52)
+            .frame(height: compact ? 40 : 54)
             if showEnvelopeRibbon {
                 RideCockpitEnvelopeRibbon(
                     headroomPermille: activeHeadroomPermille,
@@ -803,122 +1194,312 @@ public struct RideCockpitHeadroomInstrument: View {
                 )
                 .frame(height: compact ? 12 : 15)
             }
+            faceFooterRow(leading: trendInfo(for: projection.trend).title)
         }
     }
 
     private var trailMapFace: some View {
         VStack(alignment: .leading, spacing: compact ? 5 : 8) {
-            headerRow
+            if heroSpeed == nil {
+                headerRow
+            }
             RideCockpitTraceCanvas(
                 projection: projection,
                 palette: palette,
                 lineColor: activeColor,
-                showsGridLines: true
+                showsGridLines: true,
+                showsCaption: !compact
             )
             .frame(height: compact ? 54 : 74)
+            faceFooterRow(leading: trendInfo(for: projection.trend).title)
         }
     }
 
     private var envelopeRibbonFace: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(accessibilityLabelText)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.mutedInk)
-                    Text(pevLocalizedText("ride.cockpit.load_readout", loadPercentText))
-                        .font(.caption2.weight(.semibold))
+            if heroSpeed == nil {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(accessibilityLabelText)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.mutedInk)
+                        Text(pevLocalizedText("ride.cockpit.load_readout", loadPercentText))
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                    Spacer(minLength: 4)
+                    trendBadge
+                    Text(headroomPercentText)
+                        .font((compact ? Font.title3 : Font.title2).weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(palette.mutedInk)
+                        .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
                 }
-                Spacer(minLength: 4)
-                trendBadge
-                Text(headroomPercentText)
-                    .font((compact ? Font.title3 : Font.title2).weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
             }
             RideCockpitEnvelopeRibbon(
                 headroomPermille: activeHeadroomPermille,
                 alarmThresholdPermille: projection.alarmThresholdPermille,
                 palette: palette
             )
-            .frame(height: compact ? 22 : 28)
+            .frame(height: compact ? 20 : 24)
+            let alarmHeadroomPercent = max(0, min(100, Int(projection.alarmThresholdPermille / 10)))
+            let alarmLoadPercent = max(0, min(100, 100 - alarmHeadroomPercent))
+            let alarmFraction = max(0.18, min(0.84, Double(alarmLoadPercent) / 100.0))
+            GeometryReader { axisGeometry in
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 4) {
+                        Text("Idle")
+                            .foregroundStyle(palette.mutedInk)
+                        Spacer(minLength: 4)
+                        Text("Cutout")
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                    Text("ALARM")
+                        .fontWeight(.bold)
+                        .foregroundStyle(palette.alert)
+                        .position(x: axisGeometry.size.width * alarmFraction, y: axisGeometry.size.height / 2)
+                }
+            }
+            .frame(height: 12)
+            .font(.system(size: 9, weight: .bold))
+            HStack(spacing: 4) {
+                Text(pevLocalizedText("ride.cockpit.load_readout", loadPercentText))
+                    .foregroundStyle(palette.mutedInk)
+                Spacer(minLength: 4)
+                Text("\(alarmHeadroomPercent)% headroom alarm (\(alarmLoadPercent)% load)")
+                    .foregroundStyle(palette.mutedInk)
+            }
+            .font(.caption2.weight(.semibold).monospacedDigit())
         }
+    }
+
+    private func faceFooterRow(leading: String) -> some View {
+        let alarmHeadroomPercent = max(0, min(100, Int(projection.alarmThresholdPermille / 10)))
+        return HStack(spacing: 6) {
+            Text(leading)
+                .foregroundStyle(palette.mutedInk)
+            Spacer(minLength: 4)
+            Text("\(alarmHeadroomPercent)% headroom alarm")
+                .foregroundStyle(palette.mutedInk)
+        }
+        .font(.caption2.weight(.semibold).monospacedDigit())
     }
 
     private var roadSignFace: some View {
-        let fraction = activeHeadroomPermille.map { max(0.0, min(1.0, Double($0) / 1_000.0)) } ?? 0
-        let alarmFraction = max(0.05, min(0.5, Double(projection.alarmThresholdPermille) / 1_000.0))
+        let roomPercent = activeHeadroomPermille.map { max(0.0, min(100.0, Double($0) / 10.0)) } ?? 0.0
+        let splitFraction = max(0.12, min(0.88, (100.0 - roomPercent) / 100.0))
+        let usedFieldColor =
+            palette.colorScheme == .dark
+            ? Color(red: 0.137, green: 0.169, blue: 0.149)
+            : Color(red: 0.094, green: 0.110, blue: 0.102)
+        let signalYellow = Color(red: 1.0, green: 0.875, blue: 0.345)
+        let isNearLimit =
+            hasAlarmWarning
+            || (activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) } ?? false)
+        let isCaution =
+            projection.trend == .dipping
+            || (activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) + 120 } ?? false)
+        let rightFieldColor: Color =
+            if activeHeadroomPermille == nil {
+                usedFieldColor
+            } else if isNearLimit {
+                palette.alert
+            } else if isCaution {
+                palette.caution
+            } else {
+                signalYellow
+            }
+        let darkInk = Color(red: 0.067, green: 0.075, blue: 0.071)
+        let lightInk = Color(red: 0.969, green: 0.961, blue: 0.933)
+        // Use light ink on deep daylight alert red / unavailable fill, and dark ink on brighter fills.
+        let rightFieldInk: Color =
+            if activeHeadroomPermille == nil
+                || (isNearLimit && palette.colorScheme == .light && palette.palette != .systemAdaptive)
+            {
+                lightInk
+            } else {
+                darkInk
+            }
+
+        let roadShape = DiagonalSplitFieldShape(splitFraction: splitFraction)
 
         return ZStack {
-            Canvas { context, size in
-                let rect = CGRect(origin: .zero, size: size)
-                context.fill(Path(rect), with: .color(palette.elevatedCard))
+            usedFieldColor
 
-                if activeHeadroomPermille != nil {
-                    let topX = max(12, size.width * fraction)
-                    let bottomX = max(4, size.width * max(0, fraction - 0.14))
-                    var openField = Path()
-                    openField.move(to: .zero)
-                    openField.addLine(to: CGPoint(x: topX, y: 0))
-                    openField.addLine(to: CGPoint(x: bottomX, y: size.height))
-                    openField.addLine(to: CGPoint(x: 0, y: size.height))
-                    openField.closeSubpath()
-                    context.fill(openField, with: .color(activeColor.opacity(0.28)))
-
-                    var edge = Path()
-                    edge.move(to: CGPoint(x: topX, y: 0))
-                    edge.addLine(to: CGPoint(x: bottomX, y: size.height))
-                    context.stroke(edge, with: .color(activeColor), lineWidth: 3)
-                }
-
-                let gateX = size.width * alarmFraction
-                var gate = Path()
-                gate.move(to: CGPoint(x: gateX, y: size.height - 10))
-                gate.addLine(to: CGPoint(x: gateX, y: size.height))
-                context.stroke(gate, with: .color(palette.alert), lineWidth: 2)
+            if activeHeadroomPermille != nil {
+                roadShape
+                    .fill(rightFieldColor)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(palette.border, lineWidth: 1)
-            )
 
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(accessibilityLabelText)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(palette.ink)
-                    trendBadge
-                }
-                Spacer(minLength: 4)
-                Text(headroomPercentText)
-                    .font((compact ? Font.title2 : Font.title).weight(.black))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.card.opacity(0.92))
-                    )
+            roadSignOverlayContent(ink: lightInk)
+
+            if activeHeadroomPermille != nil {
+                roadSignOverlayContent(ink: rightFieldInk)
+                    .clipShape(roadShape)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 10)
         }
-        .frame(height: compact ? 54 : 74)
+        .frame(height: compact ? 72 : 86)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(palette.border, lineWidth: max(1.5, palette.borderWidth))
+        )
+    }
+
+    private func roadSignOverlayContent(ink: Color) -> some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("HEADROOM REMAINING")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(ink)
+                Text(headroomPercentText)
+                    .font(.system(size: compact ? 28 : 34, weight: .black))
+                    .monospacedDigit()
+                    .foregroundStyle(ink)
+                    .contentTransition(.identity)
+            }
+            .transaction { $0.animation = nil }
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(activeHeadroomPermille == nil ? "NO SIGNAL" : "ROOM")
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(ink)
+                Text("PWM")
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(ink)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private var sweptArcFace: some View {
+        let fraction = activeHeadroomPermille.map { max(0.0, min(1.0, Double($0) / 1_000.0)) } ?? 0.0
+        let alarmFraction = max(0.05, min(0.5, Double(projection.alarmThresholdPermille) / 1_000.0))
+        let wellColor =
+            palette.colorScheme == .dark
+            ? Color(red: 0.031, green: 0.051, blue: 0.039)
+            : Color(red: 0.894, green: 0.906, blue: 0.863)
+        let strokeWidth: CGFloat = compact ? 11 : 13
+        let arcHeight: CGFloat = compact ? 106 : 126
+
+        return VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            if heroSpeed == nil {
+                headerRow
+            }
+            GeometryReader { geometry in
+                let radius = min(geometry.size.width * 0.38, geometry.size.height * 0.64)
+                let center = CGPoint(x: geometry.size.width / 2, y: radius + strokeWidth * 0.65)
+                let alarmAngle = (170.0 + 200.0 * alarmFraction) * .pi / 180.0
+                let tickInner = CGPoint(
+                    x: center.x + (radius - strokeWidth * 0.65) * cos(alarmAngle),
+                    y: center.y + (radius - strokeWidth * 0.65) * sin(alarmAngle)
+                )
+                let tickOuter = CGPoint(
+                    x: center.x + (radius + strokeWidth * 0.65) * cos(alarmAngle),
+                    y: center.y + (radius + strokeWidth * 0.65) * sin(alarmAngle)
+                )
+                let zeroPoint = CGPoint(
+                    x: center.x + radius * cos(170.0 * .pi / 180.0),
+                    y: center.y + radius * sin(170.0 * .pi / 180.0) + strokeWidth + 2
+                )
+                let fullPoint = CGPoint(
+                    x: center.x + radius * cos(370.0 * .pi / 180.0),
+                    y: center.y + radius * sin(370.0 * .pi / 180.0) + strokeWidth + 2
+                )
+
+                ZStack {
+                    RideCockpitSweptArcPath(center: center, radius: radius)
+                        .stroke(wellColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
+
+                    if fraction > 0.005 {
+                        RideCockpitSweptArcPath(center: center, radius: radius)
+                            .trim(from: 0, to: fraction)
+                            .stroke(activeColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
+                    }
+
+                    Path { path in
+                        path.move(to: tickInner)
+                        path.addLine(to: tickOuter)
+                    }
+                    .stroke(palette.alert, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+
+                    VStack(spacing: 1) {
+                        Text(headroomPercentText)
+                            .font(.system(size: compact ? 30 : 38, weight: .black))
+                            .monospacedDigit()
+                            .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
+                            .contentTransition(.identity)
+                        Text(trendInfo(for: projection.trend).title.uppercased())
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(0.6)
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                    .transaction { $0.animation = nil }
+                    .position(x: center.x, y: center.y - radius * 0.10)
+
+                    Text("0")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                        .position(zeroPoint)
+
+                    Text("100")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                        .position(fullPoint)
+                }
+            }
+            .frame(height: arcHeight)
+            faceFooterRow(leading: "Swept reserve dial")
+        }
     }
 
     private var mechanicalCounterFace: some View {
+        let alarmThreshold = Int(projection.alarmThresholdPermille)
         let isNearLimit =
-            activeHeadroomPermille.map { $0 <= Int(projection.alarmThresholdPermille) } ?? false
+            activeHeadroomPermille.map { hasAlarmWarning || $0 <= alarmThreshold } ?? false
+        let isDipping =
+            !isNearLimit
+            && (projection.trend == .dipping
+                || (activeHeadroomPermille.map { $0 <= alarmThreshold + 120 } ?? false))
+        let isDark = palette.colorScheme == .dark
+        let plateBackground: Color =
+            if activeHeadroomPermille == nil {
+                palette.staleFill
+            } else if isNearLimit {
+                palette.warningFill
+            } else if isDipping {
+                isDark
+                    ? Color(red: 0.271, green: 0.102, blue: 0.012)
+                    : Color(red: 1.0, green: 0.929, blue: 0.835)
+            } else {
+                isDark
+                    ? Color(red: 0.125, green: 0.192, blue: 0.153)
+                    : Color(red: 0.863, green: 0.988, blue: 0.906)
+            }
+        let plateInk: Color =
+            if activeHeadroomPermille == nil {
+                palette.staleInk
+            } else if isNearLimit {
+                palette.warningInk
+            } else if isDipping {
+                isDark
+                    ? Color(red: 0.992, green: 0.729, blue: 0.455)
+                    : Color(red: 0.604, green: 0.204, blue: 0.071)
+            } else {
+                isDark
+                    ? Color(red: 0.525, green: 0.937, blue: 0.675)
+                    : Color(red: 0.078, green: 0.325, blue: 0.176)
+            }
         let glyph: String =
             if activeHeadroomPermille == nil {
-                "circle.slash"
+                "square.fill"
             } else if isNearLimit {
                 "exclamationmark.triangle.fill"
             } else {
-                "checkmark.square.fill"
+                "circle.fill"
             }
         let stateLabel: String =
             if activeHeadroomPermille == nil {
@@ -930,40 +1511,40 @@ public struct RideCockpitHeadroomInstrument: View {
             }
 
         return HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: glyph)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : activeColor)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(accessibilityLabelText)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.mutedInk)
-                    Text(stateLabel)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(palette.ink)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: glyph)
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(plateInk)
+                        .accessibilityHidden(true)
+                    Text(stateLabel.uppercased())
+                        .font(.caption2.weight(.black))
+                        .tracking(0.6)
+                        .foregroundStyle(plateInk)
+                        .lineLimit(1)
                 }
+                Text("\(accessibilityLabelText) · \(trendInfo(for: projection.trend).title)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(plateInk.opacity(0.86))
+                    .lineLimit(1)
             }
             Spacer(minLength: 8)
             Text(headroomPercentText)
-                .font(.system(size: compact ? 26 : 32, weight: .black))
+                .font(.system(size: compact ? 28 : 34, weight: .black))
                 .monospacedDigit()
-                .foregroundStyle(activeHeadroomPermille == nil ? palette.mutedInk : palette.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(palette.elevatedCard)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(
-                                    isNearLimit ? palette.alert : palette.border,
-                                    lineWidth: max(1.5, palette.borderWidth)
-                                )
-                        )
-                )
+                .foregroundStyle(plateInk)
         }
-        .frame(minHeight: compact ? 48 : 64)
+        .padding(.horizontal, compact ? 11 : 13)
+        .padding(.vertical, compact ? 10 : 12)
+        .frame(maxWidth: .infinity, minHeight: compact ? 54 : 68, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(plateBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                )
+        )
     }
 
     private func trendInfo(for trend: MobileHeadroomTrendDto) -> (title: String, symbol: String, color: Color) {
@@ -982,11 +1563,46 @@ public struct RideCockpitHeadroomInstrument: View {
     }
 }
 
+private struct RideCockpitSweptArcPath: Shape {
+    let center: CGPoint
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(170),
+            endAngle: .degrees(370),
+            clockwise: false
+        )
+        return path
+    }
+}
+
+private struct DiagonalSplitFieldShape: Shape {
+    let splitFraction: Double
+
+    func path(in rect: CGRect) -> Path {
+        let clamped = max(0.08, min(0.92, splitFraction))
+        let topX = rect.width * clamped
+        let bottomX = rect.width * max(0.02, clamped - 0.09)
+        var path = Path()
+        path.move(to: CGPoint(x: topX, y: 0))
+        path.addLine(to: CGPoint(x: rect.width, y: 0))
+        path.addLine(to: CGPoint(x: rect.width, y: rect.height))
+        path.addLine(to: CGPoint(x: bottomX, y: rect.height))
+        path.closeSubpath()
+        return path
+    }
+}
+
 private struct RideCockpitTraceCanvas: View {
     let projection: MobileHeadroomTraceProjectionDto
     let palette: RideCockpitPaletteTokens
     let lineColor: Color
     var showsGridLines: Bool = false
+    var showsCaption: Bool = true
 
     var body: some View {
         Canvas { context, size in
@@ -994,8 +1610,11 @@ private struct RideCockpitTraceCanvas: View {
             let height = size.height
             guard width > 0, height > 0 else { return }
 
-            let insetY: CGFloat = 4
+            let insetX: CGFloat = 5
+            let insetY: CGFloat = 7
+            let plotWidth = max(1, width - insetX * 2)
             let plotHeight = max(1, height - insetY * 2)
+            let baselineY = height - insetY
             let windowMs = max(1, Double(projection.windowMs))
 
             func yPosition(forPermille permille: Double) -> CGFloat {
@@ -1005,15 +1624,15 @@ private struct RideCockpitTraceCanvas: View {
 
             func xPosition(forOffsetMs offsetMs: UInt32) -> CGFloat {
                 let normalized = max(0, min(1, Double(offsetMs) / windowMs))
-                return width * normalized
+                return insetX + plotWidth * normalized
             }
 
             if showsGridLines {
                 for permille in [250.0, 500.0, 750.0] {
                     let y = yPosition(forPermille: permille)
                     var guide = Path()
-                    guide.move(to: CGPoint(x: 0, y: y))
-                    guide.addLine(to: CGPoint(x: width, y: y))
+                    guide.move(to: CGPoint(x: insetX, y: y))
+                    guide.addLine(to: CGPoint(x: insetX + plotWidth, y: y))
                     context.stroke(guide, with: .color(palette.border.opacity(0.65)), lineWidth: 0.75)
                 }
             }
@@ -1021,73 +1640,126 @@ private struct RideCockpitTraceCanvas: View {
             // Alarm threshold gate line.
             let alarmY = yPosition(forPermille: Double(projection.alarmThresholdPermille))
             var alarmLine = Path()
-            alarmLine.move(to: CGPoint(x: 0, y: alarmY))
-            alarmLine.addLine(to: CGPoint(x: width, y: alarmY))
+            alarmLine.move(to: CGPoint(x: insetX, y: alarmY))
+            alarmLine.addLine(to: CGPoint(x: insetX + plotWidth, y: alarmY))
             context.stroke(
                 alarmLine,
-                with: .color(palette.alert.opacity(0.85)),
-                style: StrokeStyle(lineWidth: 1.25, dash: [4, 4])
+                with: .color(palette.alert.opacity(0.75)),
+                style: StrokeStyle(lineWidth: 1.2, dash: [4, 4])
             )
 
-            let points = projection.points
-            if !points.isEmpty {
-                var tracePath = Path()
-                var previousCGPoint: CGPoint?
-
-                for point in points {
+            let rawPoints = projection.points
+            if !rawPoints.isEmpty {
+                var runs: [[CGPoint]] = []
+                for point in rawPoints {
                     let cgPoint = CGPoint(
                         x: xPosition(forOffsetMs: point.offsetMs),
                         y: yPosition(forPermille: Double(point.headroomPermille))
                     )
-                    if point.connectedToPrevious, previousCGPoint != nil {
-                        tracePath.addLine(to: cgPoint)
+                    if point.connectedToPrevious, !runs.isEmpty {
+                        runs[runs.count - 1].append(cgPoint)
                     } else {
-                        tracePath.move(to: cgPoint)
+                        runs.append([cgPoint])
                     }
-                    previousCGPoint = cgPoint
                 }
 
-                context.stroke(
-                    tracePath,
-                    with: .color(lineColor),
-                    style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
+                let liveRightEdgeFresh =
+                    !projection.isStale
+                    && projection.trailingGapMs == nil
+                    && projection.latestHeadroomPermille != nil
+                if liveRightEdgeFresh, let lastPoint = rawPoints.last, !runs.isEmpty {
+                    let livePermille = projection.latestHeadroomPermille ?? lastPoint.headroomPermille
+                    let rightEdgePoint = CGPoint(
+                        x: insetX + plotWidth,
+                        y: yPosition(forPermille: Double(livePermille))
+                    )
+                    if lastPoint.offsetMs < projection.windowMs {
+                        runs[runs.count - 1].append(rightEdgePoint)
+                    }
+                }
+
+                // Keep a compact baseline stub for an isolated single live point without jumping from x=0.
+                if runs.count == 1, runs[0].count == 1 {
+                    let p = runs[0][0]
+                    let stubStartX = max(insetX, p.x - 6)
+                    if p.x - stubStartX > 0.5 {
+                        runs[0] = [CGPoint(x: stubStartX, y: p.y), p]
+                    }
+                }
+
+                let areaShading = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors: [lineColor.opacity(0.28), lineColor.opacity(0.04)]),
+                    startPoint: CGPoint(x: 0, y: insetY),
+                    endPoint: CGPoint(x: 0, y: baselineY)
                 )
 
+                for run in runs where run.count >= 2 {
+                    var areaPath = Path()
+                    areaPath.move(to: CGPoint(x: run[0].x, y: baselineY))
+                    for pt in run {
+                        areaPath.addLine(to: pt)
+                    }
+                    areaPath.addLine(to: CGPoint(x: run[run.count - 1].x, y: baselineY))
+                    areaPath.closeSubpath()
+                    context.fill(areaPath, with: areaShading)
+
+                    var strokePath = Path()
+                    strokePath.move(to: run[0])
+                    for pt in run.dropFirst() {
+                        strokePath.addLine(to: pt)
+                    }
+                    context.stroke(
+                        strokePath,
+                        with: .color(lineColor),
+                        style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
+                    )
+                }
+
                 // Trailing dropout gap indicator when telemetry has been silent beyond the gap threshold.
-                if let trailingGapMs = projection.trailingGapMs, let lastPoint = points.last {
+                if let trailingGapMs = projection.trailingGapMs, let lastPoint = rawPoints.last {
                     let lastX = xPosition(forOffsetMs: lastPoint.offsetMs)
                     let lastY = yPosition(forPermille: Double(lastPoint.headroomPermille))
-                    let gapWidth = max(0, width - lastX)
+                    let gapWidth = max(0, (insetX + plotWidth) - lastX)
                     if gapWidth > 1 {
                         let gapRect = CGRect(x: lastX, y: 0, width: gapWidth, height: height)
-                        context.fill(Path(gapRect), with: .color(palette.mutedInk.opacity(0.10)))
+                        context.fill(Path(gapRect), with: .color(palette.alert.opacity(0.08)))
                         var gapPath = Path()
                         gapPath.move(to: CGPoint(x: lastX, y: lastY))
-                        gapPath.addLine(to: CGPoint(x: width, y: lastY))
+                        gapPath.addLine(to: CGPoint(x: insetX + plotWidth, y: lastY))
                         context.stroke(
                             gapPath,
-                            with: .color(palette.mutedInk.opacity(0.75)),
+                            with: .color(palette.alert.opacity(0.8)),
                             style: StrokeStyle(lineWidth: 1.5, dash: [3, 4])
                         )
                     }
                     _ = trailingGapMs
                 }
 
-                if let lastPoint = points.last {
+                if let lastPoint = rawPoints.last {
+                    let livePermille = projection.latestHeadroomPermille ?? lastPoint.headroomPermille
+                    let dotX =
+                        liveRightEdgeFresh
+                        ? (insetX + plotWidth)
+                        : xPosition(forOffsetMs: lastPoint.offsetMs)
                     let dotPoint = CGPoint(
-                        x: xPosition(forOffsetMs: lastPoint.offsetMs),
-                        y: yPosition(forPermille: Double(lastPoint.headroomPermille))
+                        x: dotX,
+                        y: yPosition(forPermille: Double(livePermille))
                     )
                     let dotRect = CGRect(x: dotPoint.x - 4, y: dotPoint.y - 4, width: 8, height: 8)
                     context.fill(Path(ellipseIn: dotRect), with: .color(lineColor))
                     context.stroke(Path(ellipseIn: dotRect), with: .color(palette.card), lineWidth: 1.5)
                 }
             }
+
+            if showsCaption {
+                let alarmPercent = max(0, min(100, Int(projection.alarmThresholdPermille / 10)))
+                let caption = Text("\(alarmPercent)% ALARM · 10S TRACE")
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundColor(palette.mutedInk.opacity(0.85))
+                context.draw(caption, at: CGPoint(x: insetX, y: height - 5), anchor: .bottomLeading)
+            }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.elevatedCard)
-        )
+        .transaction { $0.animation = nil }
     }
 }
 
@@ -1098,10 +1770,31 @@ private struct RideCockpitEnvelopeRibbon: View {
 
     private let segmentCount = 20
 
+    private func segmentColor(forIndex index: Int, alarmLoadPermille: Int, loadPermille: Int?) -> Color {
+        let segMidLoad = (Double(index) + 0.5) / Double(segmentCount) * 1_000.0
+        let segUpperLoad = Double(index + 1) / Double(segmentCount) * 1_000.0
+        if segMidLoad >= Double(alarmLoadPermille)
+            || (loadPermille.map { $0 >= alarmLoadPermille } == true && segUpperLoad >= Double(alarmLoadPermille))
+        {
+            return palette.alert
+        } else if segMidLoad >= Double(alarmLoadPermille - 150) {
+            return palette.caution
+        } else if segMidLoad >= Double(alarmLoadPermille - 300) {
+            return Color(red: 1.0, green: 0.875, blue: 0.345)
+        } else {
+            return palette.safe
+        }
+    }
+
     var body: some View {
         let loadPermille = headroomPermille.map { max(0, min(1_000, 1_000 - $0)) }
         let alarmLoadPermille = max(0, min(1_000, 1_000 - Int(alarmThresholdPermille)))
         let filledCount = loadPermille.map { Int((Double($0) / 1_000.0 * Double(segmentCount)).rounded(.up)) } ?? 0
+
+        let unlitWellColor =
+            palette.colorScheme == .dark
+            ? Color(red: 0.031, green: 0.051, blue: 0.039)
+            : Color(red: 0.894, green: 0.906, blue: 0.863)
 
         GeometryReader { geometry in
             let spacing: CGFloat = 2.5
@@ -1113,25 +1806,22 @@ private struct RideCockpitEnvelopeRibbon: View {
                 HStack(spacing: spacing) {
                     ForEach(0..<segmentCount, id: \.self) { index in
                         let isLit = index < filledCount
-                        let segHeadroom = 1_000 - ((index + 1) * (1_000 / segmentCount))
                         let fillColor =
                             isLit
-                            ? palette.headroomColor(
-                                permille: segHeadroom,
-                                alarmThresholdPermille: alarmThresholdPermille
-                            )
-                            : palette.barTrack
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            ? segmentColor(
+                                forIndex: index, alarmLoadPermille: alarmLoadPermille, loadPermille: loadPermille)
+                            : unlitWellColor
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(fillColor)
                             .frame(width: segWidth, height: geometry.size.height)
                     }
                 }
 
-                // Clear alarm gate notch along the load strip.
-                Rectangle()
-                    .fill(palette.ink)
-                    .frame(width: 2, height: geometry.size.height + 2)
-                    .offset(x: max(0, min(geometry.size.width - 2, gateX - 1)))
+                // Clear red alarm gate along the load strip.
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(palette.alert)
+                    .frame(width: 2.5, height: geometry.size.height + 4)
+                    .offset(x: max(0, min(geometry.size.width - 2.5, gateX - 1.25)))
             }
         }
     }
@@ -1231,16 +1921,22 @@ public struct RideCockpitBatteryBar: View {
     }
 
     private func content(showsChevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 5 : 6) {
+        VStack(alignment: .leading, spacing: compact ? 5 : 7) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(percentDisplay)
+                    .font((compact ? Font.headline : Font.title3).weight(.black))
+                    .monospacedDigit()
+                    .foregroundStyle(activeBatteryPercent == nil ? palette.mutedInk : palette.ink)
                 Text(pevLocalizedText("ride.cockpit.battery.label"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.mutedInk)
-                Text(percentDisplay)
-                    .font((compact ? Font.subheadline : Font.headline).weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(activeBatteryPercent == nil ? palette.mutedInk : palette.ink)
                 Spacer(minLength: 4)
+                if !isStale, let packVoltageText {
+                    Text("\(packVoltageText) \(RideUnits.voltageUnit)")
+                        .font((compact ? Font.caption : Font.subheadline).weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.ink)
+                }
                 if !isStale, let cellSpreadMillivolts {
                     Text("\(cellSpreadMillivolts) mV")
                         .font(.caption2.weight(.semibold))
@@ -1249,12 +1945,6 @@ public struct RideCockpitBatteryBar: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(palette.elevatedCard))
-                }
-                if !isStale, let packVoltageText {
-                    Text("\(packVoltageText) \(RideUnits.voltageUnit)")
-                        .font((compact ? Font.caption : Font.subheadline).weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.ink)
                 }
                 if showsChevron {
                     Image(systemName: "chevron.forward")
@@ -1275,16 +1965,16 @@ public struct RideCockpitBatteryBar: View {
                     }
                 }
             }
-            .frame(height: compact ? 6 : 8)
+            .frame(height: compact ? 6 : 7)
         }
         .padding(.horizontal, compact ? 10 : 12)
-        .padding(.vertical, compact ? 7 : 9)
+        .padding(.vertical, compact ? 8 : 10)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .fill(palette.card)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
                         .stroke(palette.border, lineWidth: palette.borderWidth)
                 )
         )
@@ -1333,12 +2023,21 @@ public struct RideCockpitSessionStrip: View {
                 "\(RideUnits.percentText($0))%"
             } ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
 
+        let peakAccentColor =
+            palette.colorScheme == .dark
+            ? Color(red: 1.0, green: 0.875, blue: 0.345)
+            : palette.caution
+
         HStack(spacing: 6) {
             statCell(label: pevLocalizedText("ride.cockpit.session.ride"), value: distanceText)
             divider
             statCell(label: pevLocalizedText("ride.cockpit.session.max_speed"), value: maxSpeedText)
             divider
-            statCell(label: pevLocalizedText("ride.cockpit.session.peak_pwm"), value: peakPwmText)
+            statCell(
+                label: pevLocalizedText("ride.cockpit.session.peak_pwm"),
+                value: peakPwmText,
+                accentColor: sessionPeaks.peakPwmPermille == nil ? nil : peakAccentColor
+            )
             divider
             statCell(label: pevLocalizedText("ride.cockpit.session.used"), value: batteryUsedText)
         }
@@ -1362,22 +2061,25 @@ public struct RideCockpitSessionStrip: View {
             .accessibilityHidden(true)
     }
 
-    private func statCell(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.caption2.weight(.medium))
+    private func statCell(label: String, value: String, accentColor: Color? = nil) -> some View {
+        VStack(alignment: .center, spacing: 1) {
+            Text(label.uppercased())
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.4)
                 .foregroundStyle(palette.mutedInk)
                 .lineLimit(1)
             Text(value)
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(
-                    value == RideCockpitTelemetryFormatter.unavailablePlaceholder ? palette.mutedInk : palette.ink
+                    value == RideCockpitTelemetryFormatter.unavailablePlaceholder
+                        ? palette.mutedInk
+                        : (accentColor ?? palette.ink)
                 )
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(

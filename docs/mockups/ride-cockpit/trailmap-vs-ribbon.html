@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CutOut — Trail Map vs Envelope Ribbon + Full Trail Map App</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+
+  /* Controls */
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .grp { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .pill {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--foreground, #e5e7eb);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .pill.active { background: #34d399; color: #09140f; border-color: #34d399; }
+  .pill.warn.active { background: #f59e0b; color: #111312; border-color: #f59e0b; }
+  .pill.danger.active { background: #dc2626; color: #fff; border-color: #dc2626; }
+  .pill.theme.active { background: var(--card, #181c22); color: var(--foreground, #fff); border-color: var(--primary, #34d399); }
+
+  .sec-hdr {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 2px;
+  }
+  .sec-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--foreground, #fff);
+  }
+  .sec-sub {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+  }
+
+  /* 2-up Side-by-Side Hero Comparison */
+  .duo {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+  @media (max-width: 620px) {
+    .duo { grid-template-columns: 1fr; }
+  }
+
+  .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .bezel {
+    border-radius: 32px;
+    padding: 7px;
+    background: #141916;
+    box-shadow: 0 14px 32px rgba(0,0,0,0.4), inset 0 0 0 1px rgba(255,255,255,0.11);
+  }
+
+  /* Shared Phone Surface */
+  .phone {
+    border-radius: 25px;
+    height: 528px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+    position: relative;
+  }
+  .phone.compact { height: 422px; }
+
+  /* Trail Map Palette (Pine-Black + Bone / Off-white + Deep Forest) */
+  .tm {
+    --bg: #0b120f;
+    --surf: #131e19;
+    --surf2: #1a2922;
+    --well: #090f0c;
+    --line: rgba(238, 242, 234, 0.12);
+    --ink: #eef2ea;
+    --muted: #8ea398;
+    --accent: #34d399;
+    --accent-ink: #08140f;
+    --accent-soft: rgba(52, 211, 153, 0.18);
+    --yellow: #ffdf58;
+    --warn: #fb923c;
+    --danger: #f87171;
+    --danger-bg: #dc2626;
+    --info: #60a5fa;
+    --map-bg: #0f1b16;
+    --map-road: #253b31;
+    --map-park: #142b20;
+    --map-water: #0b222e;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .tm.light {
+    --bg: #f6f7f2;
+    --surf: #ffffff;
+    --surf2: #e9ede6;
+    --well: #ecefe8;
+    --line: rgba(18, 38, 28, 0.14);
+    --ink: #12261c;
+    --muted: #4b6357;
+    --accent: #0f766e;
+    --accent-ink: #ffffff;
+    --accent-soft: rgba(15, 118, 110, 0.14);
+    --yellow: #d97706;
+    --warn: #c2410c;
+    --danger: #dc2626;
+    --danger-bg: #c2410c;
+    --info: #1d4ed8;
+    --map-bg: #e7ece4;
+    --map-road: #ffffff;
+    --map-park: #cfe2cd;
+    --map-water: #bcd4e6;
+  }
+
+  /* Envelope Ribbon Palette (Warm Graphite + Signal Yellow / Chalk) */
+  .er {
+    --bg: #0b0d0c;
+    --surf: #151816;
+    --surf2: #1f2421;
+    --well: #0f1210;
+    --line: rgba(248, 247, 239, 0.10);
+    --ink: #f8f7ef;
+    --muted: #98a19b;
+    --accent: #ffdf58;
+    --accent-ink: #111312;
+    --safe: #34d399;
+    --warn: #fb923c;
+    --danger: #f87171;
+    --danger-bg: #dc2626;
+    --info: #60a5fa;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .er.light {
+    --bg: #f4f3ec;
+    --surf: #ffffff;
+    --surf2: #e9e8df;
+    --well: #ecebe2;
+    --line: rgba(17, 19, 18, 0.12);
+    --ink: #111312;
+    --muted: #58605b;
+    --accent: #ffdf58;
+    --accent-ink: #111312;
+    --safe: #0d824b;
+    --warn: #c2410c;
+    --danger: #dc2626;
+    --danger-bg: #c2410c;
+    --info: #1d4ed8;
+  }
+
+  .ios {
+    height: 26px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .pbody {
+    flex: 1;
+    padding: 4px 13px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+  .ptop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .lbl { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+  .pnav {
+    height: 40px;
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    text-align: center;
+    font-size: 9.5px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 10px 12px;
+  }
+  .bento2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .warn-plate {
+    border-radius: 12px;
+    padding: 8px 11px;
+    background: var(--danger-bg);
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Envelope Ribbon segments */
+  .tape-segs {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 2.5px;
+    height: 20px;
+  }
+  .tseg { border-radius: 3.5px; background: var(--well); }
+  .tseg.s { background: var(--safe); }
+  .tseg.a { background: var(--accent); }
+  .tseg.w { background: var(--warn); }
+  .tseg.d { background: var(--danger); }
+
+  /* 4-State Mini Strip directly under each hero phone */
+  .mini-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+  }
+  .mini-cell {
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: 9px;
+    padding: 6px 7px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .mini-cell.active {
+    border-color: #34d399;
+    box-shadow: inset 0 0 0 1px #34d399;
+  }
+  .mini-lbl {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 8.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+    margin-bottom: 3px;
+    display: block;
+  }
+
+  /* 2x2 Full Trail Map Screen Grid */
+  .grid4 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 620px) {
+    .grid4 { grid-template-columns: 1fr; }
+  }
+  .fp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .fp-z {
+    height: 28px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    border: 1.5px solid var(--accent);
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .g-row {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    padding: 9px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .g-cta {
+    min-width: 78px;
+    height: 40px;
+    border-radius: 10px;
+    border: none;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .g-cta.primary { background: var(--accent); color: var(--accent-ink); }
+  .g-cta.busy { background: var(--surf2); color: var(--ink); border: 1px solid var(--line); }
+  .g-cta.retry { background: rgba(248,113,113,0.16); color: var(--danger); border: 1px solid var(--danger); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div class="grp" id="stateBtns">
+      <button class="pill active" data-mode="cruise">Cruising · 58%</button>
+      <button class="pill warn" data-mode="push">Pushing · 24%</button>
+      <button class="pill danger" data-mode="alarm">Warning · 11%</button>
+      <button class="pill" data-mode="lost">Telemetry lost</button>
+    </div>
+    <div class="grp">
+      <button class="pill theme active" id="tDark">Dark</button>
+      <button class="pill theme" id="tLight">Daylight</button>
+    </div>
+  </div>
+
+  <div class="sec-hdr">
+    <span class="sec-title">Head-to-Head Ride Face: Trail Map vs Envelope Ribbon</span>
+    <span class="sec-sub">Click any state pill or mini-tile below</span>
+  </div>
+  <div class="duo" id="heroCompare"></div>
+
+  <div class="sec-hdr" style="margin-top:4px">
+    <span class="sec-title">Full Trail Map System — Rest of the App</span>
+    <span class="sec-sub">VESC · Garage · Opaque Map + Charging · Synced Detail</span>
+  </div>
+  <div class="grid4" id="fullApp"></div>
+</div>
+
+<script>
+let mode = 'cruise';
+let light = false;
+
+const STATES = {
+  cruise: { lbl:'Cruising', speed:'24.6', gps:'24.4', room:58, usedSegs:8, kw:'+0.94 kW', batt:'78%', volt:'114.2 V', trip:'11.4 mi', temp:'39°C', warn:false, lost:false, trend:'Steady' },
+  push:   { lbl:'Pushing',  speed:'34.2', gps:'33.9', room:24, usedSegs:15, kw:'+2.86 kW', batt:'74%', volt:'111.8 V', trip:'12.9 mi', temp:'48°C', warn:false, lost:false, trend:'Dipping' },
+  alarm:  { lbl:'Warning',  speed:'39.8', gps:'39.4', room:11, usedSegs:18, kw:'+4.12 kW', batt:'71%', volt:'109.4 V', trip:'13.6 mi', temp:'56°C', warn:true,  lost:false, trend:'Near limit' },
+  lost:   { lbl:'Lost',     speed:'—',    gps:'24.1', room:0,  usedSegs:0,  kw:'—',        batt:'—',   volt:'—',       trip:'13.6 mi', temp:'—',    warn:false, lost:true,  trend:'4s gap' }
+};
+
+function tracePath(m, w, h) {
+  if (m === 'cruise') return `M 0 ${h*0.38} L ${w*0.2} ${h*0.42} L ${w*0.42} ${h*0.34} L ${w*0.64} ${h*0.44} L ${w*0.82} ${h*0.41} L ${w*0.95} ${h*0.42}`;
+  if (m === 'push')   return `M 0 ${h*0.36} L ${w*0.22} ${h*0.40} L ${w*0.45} ${h*0.52} L ${w*0.68} ${h*0.64} L ${w*0.84} ${h*0.72} L ${w*0.95} ${h*0.75}`;
+  if (m === 'alarm')  return `M 0 ${h*0.40} L ${w*0.22} ${h*0.48} L ${w*0.45} ${h*0.62} L ${w*0.68} ${h*0.76} L ${w*0.84} ${h*0.86} L ${w*0.95} ${h*0.89}`;
+  return `M 0 ${h*0.40} L ${w*0.25} ${h*0.38} L ${w*0.50} ${h*0.48} L ${w*0.60} ${h*0.52}`;
+}
+
+function trailMiniSVG(m) {
+  const col = m === 'alarm' ? '#f87171' : (m === 'push' ? '#fb923c' : (m === 'lost' ? '#9ca3af' : '#34d399'));
+  const p = tracePath(m, 64, 24);
+  return `<svg viewBox="0 0 64 24" style="width:100%;height:24px;display:block">
+    <path d="${p}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round"/>
+    ${m==='lost' ? '<line x1="42" y1="12" x2="62" y2="12" stroke="#f87171" stroke-dasharray="2 3" stroke-width="1.6"/>' : ''}
+  </svg>`;
+}
+
+function ribbonMiniSVG(m) {
+  const n = STATES[m].usedSegs;
+  let s = '';
+  for (let i = 0; i < 10; i++) {
+    let c = 'rgba(255,255,255,0.12)';
+    if (i < n/2) c = i < 5 ? '#34d399' : (i < 7 ? '#ffdf58' : (i < 8 ? '#fb923c' : '#f87171'));
+    s += `<rect x="${i*6.4}" y="6" width="4.8" height="12" rx="1.5" fill="${c}"/>`;
+  }
+  return `<svg viewBox="0 0 64 24" style="width:100%;height:24px;display:block">
+    ${s}<line x1="51" y1="3" x2="51" y2="21" stroke="#f87171" stroke-width="1.5"/>
+  </svg>`;
+}
+
+function renderHeroCompare() {
+  const d = STATES[mode];
+  const tmStroke = d.warn ? '#f87171' : (mode === 'push' ? '#fb923c' : 'var(--accent)');
+  const tmFill = d.warn ? 'rgba(248,113,113,0.22)' : (mode === 'push' ? 'rgba(251,146,60,0.22)' : 'var(--accent-soft)');
+  const yEnd = mode === 'cruise' ? 42 : (mode === 'push' ? 75 : (mode === 'alarm' ? 89 : 52));
+  const p200 = tracePath(mode, 280, 100);
+
+  let segs = '';
+  for (let i = 0; i < 20; i++) {
+    let c = '';
+    if (!d.lost && i < d.usedSegs) {
+      c = i < 10 ? 's' : (i < 14 ? 'a' : (i < 16 ? 'w' : 'd'));
+    }
+    segs += `<span class="tseg ${c}"></span>`;
+  }
+
+  const miniHTML = (kind) => ['cruise','push','alarm','lost'].map(k => `
+    <button class="mini-cell ${mode===k?'active':''}" onclick="setMode('${k}')">
+      <span class="mini-lbl">${STATES[k].lbl}</span>
+      ${kind==='tm' ? trailMiniSVG(k) : ribbonMiniSVG(k)}
+    </button>
+  `).join('');
+
+  return `
+    <div class="col">
+      <div class="sec-hdr"><span class="sec-title">A. Trail Map</span><span class="sec-sub">Live headroom trace</span></div>
+      <div class="bezel">
+        <div class="phone tm ${light?'light':''}">
+          <div class="ios"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="pbody">
+            <div class="ptop">
+              <span>NOSFET Aero</span>
+              <span class="lbl" style="color:${d.lost?'var(--danger)':'var(--accent)'}">${d.lost ? 'Reconnecting' : '● Rec 42:18'}</span>
+            </div>
+
+            <div class="card" style="padding:11px 12px 9px">
+              <div style="display:flex;align-items:baseline;justify-content:space-between">
+                <div>
+                  <div class="lbl">Headroom (last 10 s)</div>
+                  <div style="font-size:15px;font-weight:800;color:${d.lost||d.warn?'var(--danger)':'var(--ink)'};margin-top:2px">
+                    ${d.lost ? 'Telemetry lost' : d.room + '% remaining'}
+                  </div>
+                </div>
+                <div style="text-align:right">
+                  <span style="font-size:56px;font-weight:800;letter-spacing:-0.045em;line-height:0.86">${d.speed}</span>
+                  <span style="font-size:12px;font-weight:700;color:var(--muted);margin-left:3px">${d.lost?'':'mph'}</span>
+                </div>
+              </div>
+
+              <svg viewBox="0 0 280 104" style="width:100%;height:112px;display:block;margin-top:6px">
+                <line x1="0" y1="80" x2="280" y2="80" stroke="${d.warn?'#f87171':'var(--line)'}" stroke-dasharray="5 4" stroke-width="1.4"/>
+                <text x="2" y="76" fill="var(--muted)" font-size="8.5" font-weight="700">20% ALARM</text>
+                ${!d.lost ? `<path d="${p200} L 266 104 L 0 104 Z" fill="${tmFill}"/>` : ''}
+                <path d="${p200}" fill="none" stroke="${tmStroke}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+                ${d.lost
+                  ? `<line x1="176" y1="52" x2="270" y2="52" stroke="#f87171" stroke-dasharray="4 5" stroke-width="2.2"/><text x="180" y="42" fill="#f87171" font-size="9.5" font-weight="800">SIGNAL GAP (4s)</text>`
+                  : `<circle cx="266" cy="${yEnd}" r="5.5" fill="${tmStroke}" stroke="var(--bg)" stroke-width="2.2"/>`
+                }
+              </svg>
+
+              <div style="display:flex;justify-content:space-between;margin-top:4px">
+                <span class="lbl">GPS ${d.gps} mph</span>
+                <span class="lbl">${d.trend} · ${d.kw}</span>
+              </div>
+            </div>
+
+            ${d.warn ? `<div class="warn-plate"><span>▲ Reduce acceleration</span><span>11% ROOM</span></div>` : ''}
+
+            <div class="bento2" style="margin-top:auto">
+              <div class="card"><div class="lbl">Battery</div><div style="font-size:21px;font-weight:800">${d.batt}</div><div class="lbl">${d.volt}</div></div>
+              <div class="card"><div class="lbl">Trip</div><div style="font-size:21px;font-weight:800">${d.trip}</div><div class="lbl">Board ${d.temp}</div></div>
+            </div>
+          </div>
+          <div class="pnav">
+            <span style="color:var(--accent)">Ride</span>
+            <span style="color:var(--muted)">Map</span>
+            <span style="color:var(--muted)">Tune</span>
+            <span style="color:var(--muted)">More</span>
+          </div>
+        </div>
+      </div>
+      <div class="mini-strip">${miniHTML('tm')}</div>
+    </div>
+
+    <div class="col">
+      <div class="sec-hdr"><span class="sec-title">B. Envelope Ribbon</span><span class="sec-sub">Segmented tape</span></div>
+      <div class="bezel">
+        <div class="phone er ${light?'light':''}">
+          <div class="ios"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="pbody">
+            <div class="ptop">
+              <span>NOSFET Aero</span>
+              <span class="lbl" style="color:${d.lost?'var(--danger)':'var(--safe)'}">${d.lost ? 'Reconnecting' : '● Rec 42:18'}</span>
+            </div>
+
+            <div style="display:flex;align-items:flex-end;justify-content:space-between;padding:4px 2px 0">
+              <span style="font-size:74px;font-weight:800;letter-spacing:-0.055em;line-height:0.84">${d.speed}</span>
+              <div style="text-align:right;padding-bottom:3px">
+                <div style="font-size:14px;font-weight:700;color:var(--muted)">${d.lost?'':'mph'}</div>
+                <div class="lbl" style="color:var(--info);margin-top:2px">GPS ${d.gps}</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:7px">
+                <div><span class="lbl">PWM headroom </span><strong style="font-size:19px">${d.lost ? 'Telemetry lost' : d.room + '%'}</strong></div>
+                <span class="lbl">${d.kw}</span>
+              </div>
+              <div style="position:relative;padding-bottom:13px">
+                <div class="tape-segs">${segs}</div>
+                <div style="position:absolute;left:80%;top:-3px;bottom:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center">
+                  <div style="width:2px;height:25px;background:var(--danger)"></div>
+                  <span style="font-size:8.5px;font-weight:800;color:var(--danger)">ALARM</span>
+                </div>
+                <div style="position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;font-size:8.5px;font-weight:600;color:var(--muted)">
+                  <span>Idle</span><span>50% load</span><span>Cutout</span>
+                </div>
+              </div>
+            </div>
+
+            ${d.warn ? `<div class="warn-plate"><span>▲ Reduce acceleration</span><span>11% ROOM</span></div>` : ''}
+
+            <div class="card" style="margin-top:auto">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px">
+                <div><strong style="font-size:19px">${d.batt}</strong> <span class="lbl">Battery</span></div>
+                <span style="font-size:12px;font-weight:700">${d.volt}</span>
+              </div>
+              <div style="height:8px;border-radius:999px;background:var(--well);overflow:hidden">
+                <div style="width:${d.lost?0:parseInt(d.batt)}%;height:100%;background:var(--safe);border-radius:999px"></div>
+              </div>
+            </div>
+
+            <div class="bento2">
+              <div class="card"><div class="lbl">Trip</div><div style="font-size:18px;font-weight:800">${d.trip}</div></div>
+              <div class="card"><div class="lbl">Thermals</div><div style="font-size:18px;font-weight:800">${d.temp}</div></div>
+            </div>
+          </div>
+          <div class="pnav">
+            <span style="color:${light?'#111312':'#ffdf58'}">Ride</span>
+            <span style="color:var(--muted)">Map</span>
+            <span style="color:var(--muted)">Tune</span>
+            <span style="color:var(--muted)">More</span>
+          </div>
+        </div>
+      </div>
+      <div class="mini-strip">${miniHTML('er')}</div>
+    </div>
+  `;
+}
+
+function renderFullApp() {
+  const c = light ? 'light' : '';
+  return `
+    <!-- 1. VESC / Refloat in Trail Map -->
+    <div class="col">
+      <div class="sec-hdr"><span class="sec-title">1. Ride · VESC / Refloat</span><span class="sec-sub">Footpads + Duty trace</span></div>
+      <div class="bezel">
+        <div class="phone compact tm ${c}">
+          <div class="ios"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="pbody">
+            <div class="ptop"><span>Floatwheel ADV</span><span class="lbl" style="color:var(--accent)">Refloat · Engaged</span></div>
+            <div class="card" style="padding:9px 11px 7px">
+              <div style="display:flex;align-items:baseline;justify-content:space-between">
+                <div><div class="lbl">Duty headroom</div><div style="font-size:14px;font-weight:800">41% remaining</div></div>
+                <div><span style="font-size:46px;font-weight:800;letter-spacing:-0.04em;line-height:0.88">19.2</span><span class="lbl" style="margin-left:3px">mph</span></div>
+              </div>
+              <svg viewBox="0 0 260 64" style="width:100%;height:68px;display:block;margin-top:4px">
+                <line x1="0" y1="52" x2="260" y2="52" stroke="var(--line)" stroke-dasharray="4 3"/>
+                <path d="M0 28 L45 24 L95 30 L145 26 L195 34 L248 32 L248 64 L0 64 Z" fill="var(--accent-soft)"/>
+                <path d="M0 28 L45 24 L95 30 L145 26 L195 34 L248 32" fill="none" stroke="var(--accent)" stroke-width="2.8" stroke-linecap="round"/>
+                <circle cx="248" cy="32" r="4.5" fill="var(--accent)" stroke="var(--bg)" stroke-width="2"/>
+              </svg>
+            </div>
+            <div class="fp-row">
+              <div class="fp-z">● Left Footpad</div>
+              <div class="fp-z">● Right Footpad</div>
+            </div>
+            <div class="bento2" style="margin-top:auto">
+              <div class="card"><div class="lbl">Battery</div><div style="font-size:18px;font-weight:800">64%</div><div class="lbl">76.4 V</div></div>
+              <div class="card"><div class="lbl">Trip · Motor</div><div style="font-size:18px;font-weight:800">6.2 mi</div><div class="lbl">44°C · +1.4°</div></div>
+            </div>
+          </div>
+          <div class="pnav"><span style="color:var(--accent)">Ride</span><span style="color:var(--muted)">Map</span><span style="color:var(--muted)">Tune</span><span style="color:var(--muted)">More</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. Garage / Connect in Trail Map -->
+    <div class="col">
+      <div class="sec-hdr"><span class="sec-title">2. Garage · Stable Slots</span><span class="sec-sub">56pt + batt age</span></div>
+      <div class="bezel">
+        <div class="phone compact tm ${c}">
+          <div class="ios"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="pbody">
+            <div class="ptop"><span style="font-size:15px">CutOut Garage</span><span class="lbl">Setup ⚙</span></div>
+            <span class="lbl">Last used</span>
+            <div class="g-row" style="border-color:var(--accent)">
+              <div style="min-width:0">
+                <div style="font-size:13.5px;font-weight:800">◎ NOSFET Aero</div>
+                <div class="lbl">EUC · 78% (2h ago) · 1,461 mi</div>
+              </div>
+              <button class="g-cta primary">Connect</button>
+            </div>
+            <span class="lbl">Saved fleet</span>
+            <div class="g-row">
+              <div style="min-width:0">
+                <div style="font-size:13px;font-weight:700">⬭ Floatwheel ADV</div>
+                <div class="lbl">VESC · 64% (1d ago) · 612 mi</div>
+              </div>
+              <button class="g-cta busy">Connecting…</button>
+            </div>
+            <div class="g-row">
+              <div style="min-width:0">
+                <div style="font-size:13px;font-weight:700">▭ Tynee Mini 3</div>
+                <div class="lbl">E-Skate · 82% (4d ago) · 284 mi</div>
+              </div>
+              <button class="g-cta retry">Retry</button>
+            </div>
+            <div class="g-row" style="margin-top:auto;border-style:dashed">
+              <div><div style="font-size:12px;font-weight:700">▶ Try Demo Vehicle</div><div class="lbl">EUC, VESC, or E-Skate simulation</div></div>
+              <span class="lbl">›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. Opaque Map + Charging in Trail Map -->
+    <div class="col">
+      <div class="sec-hdr"><span class="sec-title">3. Map · Sunlight Drawer</span><span class="sec-sub">56pt Recenter + Plugs</span></div>
+      <div class="bezel">
+        <div class="phone compact tm ${c}">
+          <div class="ios"><span>9:41</span><span>5G · 88%</span></div>
+          <div style="flex:1;position:relative;background:var(--map-bg);overflow:hidden">
+            <svg viewBox="0 0 320 260" style="width:100%;height:100%;display:block">
+              <rect width="320" height="260" fill="var(--map-bg)"/>
+              <polygon points="10,20 135,12 155,115 24,132" fill="var(--map-park)"/>
+              <g stroke="var(--map-road)" stroke-width="5" fill="none"><path d="M0 95 L320 65"/><path d="M105 0 L122 260"/><path d="M230 0 L205 260"/></g>
+              <path d="M44 196 C90 155, 130 120, 174 96 C210 76, 240 82, 260 62" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+              <circle cx="260" cy="62" r="6" fill="var(--accent)" stroke="var(--bg)" stroke-width="2.5"/>
+            </svg>
+            <div style="position:absolute;top:8px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center">
+              <span style="background:var(--surf);border:1.5px solid var(--line);border-radius:999px;padding:4px 9px;font-size:10px;font-weight:800">Live · History · Charging</span>
+              <span style="background:var(--danger-bg);color:#fff;border-radius:999px;padding:4px 8px;font-size:9.5px;font-weight:800">● REC 42:18</span>
+            </div>
+            <div style="position:absolute;top:64px;left:22px;background:var(--surf);border:1.5px solid var(--accent);border-radius:999px;padding:3px 8px;font-size:9.5px;font-weight:800">⚡ J1772 · Free</div>
+            <button style="position:absolute;right:10px;bottom:8px;width:44px;height:44px;border-radius:12px;background:var(--surf);border:1.5px solid var(--line);color:var(--ink);font-size:16px;font-weight:800">◎</button>
+          </div>
+          <div style="background:var(--surf);border-top:1.5px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:baseline">
+              <div><strong style="font-size:20px">14.8 mi</strong> <span class="lbl">· 42:18 moving</span></div>
+              <strong style="font-size:16px;color:var(--accent)">24.6 mph</strong>
+            </div>
+            <div class="bento2">
+              <button class="g-cta primary" style="width:100%">Pause</button>
+              <button class="g-cta retry" style="width:100%">Stop ride</button>
+            </div>
+          </div>
+          <div class="pnav"><span style="color:var(--muted)">Ride</span><span style="color:var(--accent)">Map</span><span style="color:var(--muted)">Tune</span><span style="color:var(--muted)">More</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. Ride Detail with Synced Cursor, Gaps & Listening History -->
+    <div class="col">
+      <div class="sec-hdr"><span class="sec-title">4. Ride Detail · Synced Cursor</span><span class="sec-sub">Charts + Soundtrack</span></div>
+      <div class="bezel">
+        <div class="phone compact tm ${c}">
+          <div class="ios"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="pbody">
+            <div class="ptop"><span>‹ Sun, Dec 3 · 32.0 mi</span><span class="lbl" style="color:var(--accent)">Share · Trimmed</span></div>
+            <div style="height:82px;border-radius:12px;background:var(--map-bg);border:1px solid var(--line);overflow:hidden;position:relative">
+              <svg viewBox="0 0 280 82" style="width:100%;height:100%;display:block">
+                <path d="M24 64 C72 52, 118 28, 168 34 C205 38, 232 18, 258 24" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/>
+                <circle cx="168" cy="34" r="5.5" fill="#ffdf58" stroke="var(--bg)" stroke-width="2"/>
+              </svg>
+              <span style="position:absolute;right:7px;bottom:6px;background:var(--surf);border:1px solid var(--line);border-radius:6px;padding:2px 6px;font-size:9px;font-weight:700">2:24 PM · 31.2 mph · 29% room</span>
+            </div>
+
+            <div class="card" style="padding:8px 10px">
+              <div style="display:flex;justify-content:space-between;margin-bottom:3px"><span class="lbl">Speed &amp; Headroom (gaps shown)</span><span class="lbl" style="color:#ffdf58">Cursor 2:24 PM</span></div>
+              <svg viewBox="0 0 260 54" style="width:100%;height:56px;display:block">
+                <path d="M0 44 L45 30 L85 22 L110 26" fill="none" stroke="#ffdf58" stroke-width="2.3" stroke-linecap="round"/>
+                <path d="M135 28 L168 14 L210 26 L258 40" fill="none" stroke="#ffdf58" stroke-width="2.3" stroke-linecap="round"/>
+                <path d="M0 16 L45 24 L85 32 L110 30" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
+                <path d="M135 32 L168 42 L210 24 L258 18" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/>
+                <text x="114" y="32" fill="var(--muted)" font-size="8" font-weight="700">GAP</text>
+                <line x1="168" y1="0" x2="168" y2="54" stroke="#ffdf58" stroke-width="1.5" stroke-dasharray="3 2"/>
+                <circle cx="168" cy="14" r="3.5" fill="#ffdf58"/>
+              </svg>
+            </div>
+
+            <div class="card" style="padding:8px 10px;margin-top:auto">
+              <div style="display:flex;justify-content:space-between;margin-bottom:4px"><span style="font-size:11px;font-weight:800">♫ Ride listening history</span><span class="lbl">Same clock</span></div>
+              <div style="font-size:10.5px;display:flex;flex-direction:column;gap:4px">
+                <div style="display:flex;justify-content:space-between"><span>Midnight City · M83</span><span class="lbl">2:18 PM</span></div>
+                <div style="display:flex;justify-content:space-between;color:var(--accent);font-weight:700"><span>▸ Nightcall · Kavinsky</span><span>2:24 PM</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="pnav"><span style="color:var(--muted)">Ride</span><span style="color:var(--accent)">Map</span><span style="color:var(--muted)">Tune</span><span style="color:var(--muted)">More</span></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  document.getElementById('heroCompare').innerHTML = renderHeroCompare();
+  document.getElementById('fullApp').innerHTML = renderFullApp();
+  document.querySelectorAll('#stateBtns .pill').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  document.getElementById('tDark').classList.toggle('active', !light);
+  document.getElementById('tLight').classList.toggle('active', light);
+}
+
+window.setMode = (m) => { mode = m; render(); };
+document.querySelectorAll('#stateBtns .pill').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; render(); }));
+document.getElementById('tDark').addEventListener('click', () => { light = false; render(); });
+document.getElementById('tLight').addEventListener('click', () => { light = true; render(); });
+
+render();
+</script>
+</body>
+</html>

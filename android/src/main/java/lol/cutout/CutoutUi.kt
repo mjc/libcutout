@@ -341,7 +341,7 @@ class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Draw
     }
     private val drawPath = Path()
 
-    private fun drawPolyline(canvas: Canvas, vararg points: Float) {
+    private fun drawPolyline(canvas: Canvas, points: FloatArray) {
         drawPath.reset()
         drawPath.moveTo(points[0], points[1])
         var i = 2
@@ -359,76 +359,76 @@ class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Draw
         when (symbol) {
             CutoutSymbol.BELL -> {
                 canvas.drawArc(6f, 3f, 18f, 15f, 180f, 180f, false, paint)
-                drawPolyline(canvas, 6f, 9f, 6f, 15f, 4f, 18f, 20f, 18f, 18f, 15f, 18f, 9f)
+                drawPolyline(canvas, BELL_BODY)
                 canvas.drawArc(9f, 18f, 15f, 22f, 0f, 180f, false, paint)
             }
             CutoutSymbol.CHECK -> {
                 canvas.drawCircle(12f, 12f, 9f, paint)
-                drawPolyline(canvas, 7f, 12f, 10f, 15f, 17f, 8f)
+                drawPolyline(canvas, CHECK_MARK)
             }
-            CutoutSymbol.POSITION -> drawPolyline(canvas, 3f, 11f, 21f, 3f, 13f, 21f, 11f, 13f, 3f, 11f)
+            CutoutSymbol.POSITION -> drawPolyline(canvas, POSITION_ARROW)
             CutoutSymbol.FIT_ROUTE -> {
-                drawPolyline(canvas, 3f, 9f, 3f, 3f, 9f, 3f)
-                drawPolyline(canvas, 15f, 3f, 21f, 3f, 21f, 9f)
-                drawPolyline(canvas, 21f, 15f, 21f, 21f, 15f, 21f)
-                drawPolyline(canvas, 9f, 21f, 3f, 21f, 3f, 15f)
+                drawPolyline(canvas, FIT_TOP_LEFT)
+                drawPolyline(canvas, FIT_TOP_RIGHT)
+                drawPolyline(canvas, FIT_BOTTOM_RIGHT)
+                drawPolyline(canvas, FIT_BOTTOM_LEFT)
             }
             CutoutSymbol.MAP -> {
-                drawPolyline(canvas, 3f, 5f, 9f, 3f, 15f, 5f, 21f, 3f, 21f, 19f, 15f, 21f, 9f, 19f, 3f, 21f, 3f, 5f)
-                drawPolyline(canvas, 9f, 3f, 9f, 19f)
-                drawPolyline(canvas, 15f, 5f, 15f, 21f)
+                drawPolyline(canvas, MAP_OUTLINE)
+                canvas.drawLine(9f, 3f, 9f, 19f, paint)
+                canvas.drawLine(15f, 5f, 15f, 21f, paint)
             }
             CutoutSymbol.MORE -> {
-                for (x in MORE_DOT_XS) canvas.drawCircle(x, 12f, 1.3f, paint)
+                for (i in MORE_DOT_XS.indices) canvas.drawCircle(MORE_DOT_XS[i], 12f, 1.3f, paint)
             }
             CutoutSymbol.CAMERA -> {
                 canvas.drawRoundRect(2f, 6f, 16f, 19f, 3f, 3f, paint)
-                drawPolyline(canvas, 16f, 10f, 22f, 6f, 22f, 19f, 16f, 15f)
+                drawPolyline(canvas, CAMERA_LENS)
             }
             CutoutSymbol.LIGHTING -> {
                 canvas.drawOval(6f, 2f, 18f, 16f, paint)
-                drawPolyline(canvas, 8f, 15f, 10f, 21f, 14f, 21f, 16f, 15f)
-                drawPolyline(canvas, 7f, 11f, 17f, 11f)
+                drawPolyline(canvas, LIGHTING_BASE)
+                canvas.drawLine(7f, 11f, 17f, 11f, paint)
             }
             CutoutSymbol.PACK -> {
                 canvas.drawRoundRect(2f, 6f, 20f, 18f, 3f, 3f, paint)
-                drawPolyline(canvas, 23f, 10f, 23f, 14f)
-                drawPolyline(canvas, 6f, 9f, 6f, 15f)
-                drawPolyline(canvas, 10f, 9f, 10f, 15f)
-                drawPolyline(canvas, 14f, 9f, 14f, 15f)
+                canvas.drawLine(23f, 10f, 23f, 14f, paint)
+                canvas.drawLine(6f, 9f, 6f, 15f, paint)
+                canvas.drawLine(10f, 9f, 10f, 15f, paint)
+                canvas.drawLine(14f, 9f, 14f, 15f, paint)
             }
             CutoutSymbol.MUSIC -> {
-                drawPolyline(canvas, 9f, 17f, 9f, 5f, 20f, 2f, 20f, 14f)
+                drawPolyline(canvas, MUSIC_STEM)
                 canvas.drawOval(3f, 15f, 9f, 20f, paint)
                 canvas.drawOval(14f, 12f, 20f, 17f, paint)
             }
-            CutoutSymbol.CHEVRON -> drawPolyline(canvas, 9f, 5f, 16f, 12f, 9f, 19f)
+            CutoutSymbol.CHEVRON -> drawPolyline(canvas, CHEVRON_ARROW)
             CutoutSymbol.CLOSE -> {
-                drawPolyline(canvas, 6f, 6f, 18f, 18f)
-                drawPolyline(canvas, 18f, 6f, 6f, 18f)
+                canvas.drawLine(6f, 6f, 18f, 18f, paint)
+                canvas.drawLine(18f, 6f, 6f, 18f, paint)
             }
             CutoutSymbol.BLUETOOTH -> {
-                drawPolyline(canvas, 12f, 2f, 12f, 22f, 19f, 16f, 5f, 6f)
-                drawPolyline(canvas, 12f, 2f, 19f, 8f, 5f, 18f)
+                drawPolyline(canvas, BLUETOOTH_MAIN)
+                drawPolyline(canvas, BLUETOOTH_CROSS)
             }
             CutoutSymbol.DEVICES -> {
                 canvas.drawRoundRect(5f, 3f, 19f, 21f, 4f, 4f, paint)
-                drawPolyline(canvas, 9f, 17f, 15f, 17f)
-                drawPolyline(canvas, 10f, 6f, 14f, 6f)
+                canvas.drawLine(9f, 17f, 15f, 17f, paint)
+                canvas.drawLine(10f, 6f, 14f, 6f, paint)
             }
             CutoutSymbol.RIDE -> {
                 canvas.drawCircle(12f, 12f, 9f, paint)
-                drawPolyline(canvas, 12f, 12f, 17f, 7f)
-                drawPolyline(canvas, 5f, 13f, 7f, 13f)
-                drawPolyline(canvas, 17f, 13f, 19f, 13f)
-                drawPolyline(canvas, 12f, 5f, 12f, 7f)
+                canvas.drawLine(12f, 12f, 17f, 7f, paint)
+                canvas.drawLine(5f, 13f, 7f, 13f, paint)
+                canvas.drawLine(17f, 13f, 19f, 13f, paint)
+                canvas.drawLine(12f, 5f, 12f, 7f, paint)
             }
             CutoutSymbol.SETTINGS -> {
                 for (i in SETTINGS_SLIDER_YS.indices) {
                     val y = SETTINGS_SLIDER_YS[i]
                     val x = SETTINGS_SLIDER_XS[i]
-                    drawPolyline(canvas, 3f, y, x - 2f, y)
-                    drawPolyline(canvas, x + 2f, y, 21f, y)
+                    canvas.drawLine(3f, y, x - 2f, y, paint)
+                    canvas.drawLine(x + 2f, y, 21f, y, paint)
                     canvas.drawCircle(x, y, 2f, paint)
                 }
             }
@@ -436,26 +436,26 @@ class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Draw
                 canvas.drawCircle(12f, 12f, 4f, paint)
                 for (i in 0..7) {
                     val a = i * Math.PI / 4
-                    drawPolyline(
-                        canvas,
+                    canvas.drawLine(
                         (12 + 7 * cos(a)).toFloat(),
                         (12 + 7 * sin(a)).toFloat(),
                         (12 + 10 * cos(a)).toFloat(),
                         (12 + 10 * sin(a)).toFloat(),
+                        paint,
                     )
                 }
                 canvas.drawCircle(12f, 12f, 7f, paint)
             }
             CutoutSymbol.INFO -> {
                 canvas.drawCircle(12f, 12f, 9f, paint)
-                drawPolyline(canvas, 12f, 11f, 12f, 17f)
+                canvas.drawLine(12f, 11f, 12f, 17f, paint)
                 canvas.drawPoint(12f, 7f, paint)
             }
             CutoutSymbol.SIGNAL -> {
-                drawPolyline(canvas, 5f, 20f, 5f, 16f)
-                drawPolyline(canvas, 10f, 20f, 10f, 12f)
-                drawPolyline(canvas, 15f, 20f, 15f, 8f)
-                drawPolyline(canvas, 20f, 20f, 20f, 4f)
+                canvas.drawLine(5f, 20f, 5f, 16f, paint)
+                canvas.drawLine(10f, 20f, 10f, 12f, paint)
+                canvas.drawLine(15f, 20f, 15f, 8f, paint)
+                canvas.drawLine(20f, 20f, 20f, 4f, paint)
             }
         }
         canvas.restoreToCount(save)
@@ -469,6 +469,20 @@ class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Draw
         val MORE_DOT_XS = floatArrayOf(5f, 12f, 19f)
         val SETTINGS_SLIDER_YS = floatArrayOf(6f, 12f, 18f)
         val SETTINGS_SLIDER_XS = floatArrayOf(8f, 16f, 10f)
+        val BELL_BODY = floatArrayOf(6f, 9f, 6f, 15f, 4f, 18f, 20f, 18f, 18f, 15f, 18f, 9f)
+        val CHECK_MARK = floatArrayOf(7f, 12f, 10f, 15f, 17f, 8f)
+        val POSITION_ARROW = floatArrayOf(3f, 11f, 21f, 3f, 13f, 21f, 11f, 13f, 3f, 11f)
+        val FIT_TOP_LEFT = floatArrayOf(3f, 9f, 3f, 3f, 9f, 3f)
+        val FIT_TOP_RIGHT = floatArrayOf(15f, 3f, 21f, 3f, 21f, 9f)
+        val FIT_BOTTOM_RIGHT = floatArrayOf(21f, 15f, 21f, 21f, 15f, 21f)
+        val FIT_BOTTOM_LEFT = floatArrayOf(9f, 21f, 3f, 21f, 3f, 15f)
+        val MAP_OUTLINE = floatArrayOf(3f, 5f, 9f, 3f, 15f, 5f, 21f, 3f, 21f, 19f, 15f, 21f, 9f, 19f, 3f, 21f, 3f, 5f)
+        val CAMERA_LENS = floatArrayOf(16f, 10f, 22f, 6f, 22f, 19f, 16f, 15f)
+        val LIGHTING_BASE = floatArrayOf(8f, 15f, 10f, 21f, 14f, 21f, 16f, 15f)
+        val MUSIC_STEM = floatArrayOf(9f, 17f, 9f, 5f, 20f, 2f, 20f, 14f)
+        val CHEVRON_ARROW = floatArrayOf(9f, 5f, 16f, 12f, 9f, 19f)
+        val BLUETOOTH_MAIN = floatArrayOf(12f, 2f, 12f, 22f, 19f, 16f, 5f, 6f)
+        val BLUETOOTH_CROSS = floatArrayOf(12f, 2f, 19f, 8f, 5f, 18f)
     }
 }
 

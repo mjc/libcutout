@@ -1,7 +1,7 @@
 use super::{MapPointId, SpatialRowId, StorageError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 65;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 66;
 const ARCHIVE_REPAIR_SCHEMA_VERSION: i64 = 61;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
@@ -85,17 +85,11 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         62 => migrate_v62_to_current(connection)?,
         63 => migrate_v63_to_current(connection)?,
         64 => {
-            if application_id != APPLICATION_ID {
-                return Err(StorageError::InvalidDatabaseIdentity);
-            }
             raise_capture_byte_ceiling(connection)?;
-            connection.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+            migrate_v65_to_current(connection)?;
         }
-        CURRENT_SCHEMA_VERSION => {
-            if application_id != APPLICATION_ID {
-                return Err(StorageError::InvalidDatabaseIdentity);
-            }
-        }
+        65 => migrate_v65_to_current(connection)?,
+        CURRENT_SCHEMA_VERSION => {}
         _ => return Err(StorageError::InvalidDatabaseIdentity),
     }
     migrate_remaining_versions(connection)?;
@@ -292,7 +286,7 @@ fn migrate_v2_to_current(connection: &mut Connection) -> Result<(), StorageError
 )]
 pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), StorageError> {
     super::phone_control::create_schema(connection)?;
-    super::ride_display::ensure_schema(connection)?;
+    super::ride_display::upgrade_schema_in_transaction(connection)?;
     super::garage::ensure_schema(connection)?;
     connection.execute_batch(super::device_vehicle::SCHEMA)?;
     connection.execute_batch(super::device_drivetrain::SCHEMA)?;
@@ -2508,6 +2502,15 @@ fn migrate_v63_to_current(connection: &mut Connection) -> Result<(), StorageErro
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(super::capture_submission::SCHEMA)?;
     backfill_capture_submission_source_aliases(&transaction)?;
+    super::ride_display::upgrade_schema_in_transaction(&transaction)?;
+    transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_v65_to_current(connection: &mut Connection) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::ride_display::upgrade_schema_in_transaction(&transaction)?;
     transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
     transaction.commit()?;
     Ok(())
@@ -2714,6 +2717,53 @@ mod tests {
             .execute(
                 "UPDATE live_capture_sessions SET stored_bytes = ?1",
                 [cutout_core::MAX_CAPTURE_SUBMISSION_BYTES],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn schema_v65_migrates_ride_display_preferences_to_accept_swept_arc() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&connection).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE ride_display_preferences;
+                 CREATE TABLE ride_display_preferences (
+                     device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+                     face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter')),
+                     palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
+                     tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
+                     show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
+                     show_envelope_ribbon INTEGER NOT NULL CHECK (show_envelope_ribbon IN (0, 1)),
+                     alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
+                 );
+                 INSERT INTO ride_display_preferences VALUES (
+                     'wheel-1', 'fused', 'trail_pine', 'pack_voltage', 1, 1, 200
+                 );
+                 PRAGMA user_version = 65;",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+        assert_eq!(
+            connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        let kept: String = connection
+            .query_row(
+                "SELECT face_style FROM ride_display_preferences WHERE device_identity = 'wheel-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "fused");
+
+        connection
+            .execute(
+                "UPDATE ride_display_preferences SET face_style = 'swept_arc' WHERE device_identity = 'wheel-1'",
+                [],
             )
             .unwrap();
     }

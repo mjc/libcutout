@@ -417,6 +417,7 @@ object RideDisplaySettingsDialog {
             MobileRideFaceStyleDto.ENVELOPE_RIBBON -> context.getString(R.string.ride_face_envelope_ribbon)
             MobileRideFaceStyleDto.ROAD_SIGN -> context.getString(R.string.ride_face_road_sign)
             MobileRideFaceStyleDto.MECHANICAL_COUNTER -> context.getString(R.string.ride_face_mechanical_counter)
+            MobileRideFaceStyleDto.SWEPT_ARC -> context.getString(R.string.ride_face_swept_arc)
         }
 
         private fun paletteLabel(palette: MobileRidePaletteDto): String = when (palette) {

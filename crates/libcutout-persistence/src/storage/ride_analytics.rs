@@ -218,7 +218,10 @@ fn project_ride_detail_timeline(
     let ride_key = ride_id.uuid().to_string();
     let header = tx
         .query_row(
-            "SELECT created_at_ms, monotonic_created_at_ms FROM rides WHERE id = ?1",
+            "SELECT created_at_ms, monotonic_created_at_ms
+               FROM rides
+              WHERE id = ?1
+                AND state NOT IN ('draft', 'discarded')",
             [&ride_key],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
         )

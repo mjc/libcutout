@@ -258,7 +258,8 @@ struct VescRideScreenView: View {
                 bmsSnapshot: bmsSnapshot,
                 phoneLocation: phoneLocationReadback,
                 now: now,
-                isStale: isTelemetryStale
+                isStale: isTelemetryStale,
+                rideDistanceMillimetres: rideDistanceMillimetres
             )
             let batteryPercent = (liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated).map {
                 Int($0.value)
@@ -280,86 +281,47 @@ struct VescRideScreenView: View {
                     verticalSizeClass == .compact
                     || (verticalSizeClass == nil && geometry.size.width > geometry.size.height)
                 let compact = !landscape && visibleHeight < 560
-                let scale = max(0.55, min(1, (min(visibleHeight, 580) - 220) / 360))
-                let speedPointSize: CGFloat = landscape ? min(110, geometry.size.width * 0.17) : 68 * scale
+                let showsFootpads =
+                    liveSnapshot?.application == .refloat
+                    || liveSnapshot?.vehicleKind == .onewheel
+                    || liveSnapshot?.footpad != nil
+                let gpsTile = refloatTiles.first { $0.kind == .gpsSpeed }
+                let heroSpeed = RideCockpitHeroSpeed.from(
+                    readout: presentation.speedReadout,
+                    captionText: localizedAppText("vesc.speed.caption"),
+                    gpsText: (gpsTile?.isAvailable == true) ? gpsTile?.value : nil,
+                    clearsVisualValue: isTelemetryStale
+                )
 
                 VStack(spacing: compact ? 5 : 7) {
-                    HStack(spacing: 4) {
-                        PevRideStatusHeader(
-                            title: presentation.title,
-                            subtitle: presentation.subtitle,
-                            statusTone: presentation.statusTone,
-                            captureStatusText: captureStatusText,
-                            quietStatus: true
-                        )
-                        if onSaveDisplayPreferences != nil {
-                            Button {
-                                showsDisplaySettings = true
-                            } label: {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(palette.ink)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(pevLocalizedText("ride.display.customize"))
-                            .accessibilityIdentifier("ride.display.customize")
-                        }
-                        if let disconnect {
-                            Button(action: disconnect) {
-                                Image(systemName: "xmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(palette.ink)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(localizedAppText("ride.action.disconnect"))
-                            .accessibilityIdentifier("dashboard.disconnect")
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("dashboard.top.navigation")
+                    RideCockpitHeaderBar(
+                        title: presentation.title,
+                        statusText: captureStatusText ?? presentation.subtitle,
+                        isWarning: presentation.statusTone == .warning,
+                        isRecordingOrLive: presentation.statusTone != .warning,
+                        palette: palette,
+                        onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
+                        onDisconnect: disconnect
+                    )
 
                     if landscape {
                         HStack(alignment: .top, spacing: 18) {
-                            VStack(spacing: 6) {
-                                PevRideSpeedReading(
-                                    speed: presentation.speedReadout,
-                                    caption: localizedAppText("vesc.speed.caption"),
-                                    pointSize: speedPointSize,
-                                    muted: palette.mutedInk,
-                                    clearsVisualValue: isTelemetryStale
-                                )
-                                RideCockpitHeadroomInstrument(
-                                    faceStyle: prefs.faceStyle,
-                                    palette: palette,
-                                    projection: projection,
-                                    showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                                    isStale: headroomIsStale,
-                                    warningTitle: presentation.warningCard?.title,
-                                    compact: true,
-                                    accessibilityLabelText: localizedAppText("vesc.duty_headroom.label")
-                                )
-                                RideCockpitFootpadBar(
-                                    footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
-                                    palette: palette,
-                                    compact: true
-                                )
-                            }
+                            RideCockpitHeadroomInstrument(
+                                faceStyle: prefs.faceStyle,
+                                palette: palette,
+                                projection: projection,
+                                showEnvelopeRibbon: prefs.showEnvelopeRibbon,
+                                isStale: headroomIsStale,
+                                warningTitle: presentation.warningCard?.title,
+                                compact: true,
+                                accessibilityLabelText: localizedAppText("vesc.duty_headroom.label"),
+                                heroSpeed: heroSpeed,
+                                footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
+                                showsFootpads: showsFootpads
+                            )
                             .frame(maxWidth: .infinity)
 
                             VStack(spacing: 6) {
-                                if prefs.showSessionStrip {
-                                    RideCockpitSessionStrip(
-                                        rideDistanceMillimetres: rideDistanceMillimetres
-                                            ?? liveSnapshot?.tripDistance?.value,
-                                        sessionPeaks: sessionPeaks,
-                                        palette: palette,
-                                        compact: true
-                                    )
-                                }
                                 RideCockpitBatteryBar(
                                     batteryPercent: batteryPercent,
                                     isEstimated: batteryEstimated,
@@ -376,20 +338,19 @@ struct VescRideScreenView: View {
                                     compact: true,
                                     tileMinHeight: 34
                                 )
+                                if prefs.showSessionStrip {
+                                    RideCockpitSessionStrip(
+                                        rideDistanceMillimetres: rideDistanceMillimetres
+                                            ?? liveSnapshot?.tripDistance?.value,
+                                        sessionPeaks: sessionPeaks,
+                                        palette: palette,
+                                        compact: true
+                                    )
+                                }
                             }
                             .frame(width: min(360, geometry.size.width * 0.48))
                         }
                     } else {
-                        PevRideSpeedReading(
-                            speed: presentation.speedReadout,
-                            caption: localizedAppText("vesc.speed.caption"),
-                            pointSize: speedPointSize,
-                            muted: palette.mutedInk,
-                            clearsVisualValue: isTelemetryStale
-                        )
-                        .frame(maxWidth: .infinity)
-                        .frame(height: speedPointSize * 1.05)
-
                         RideCockpitHeadroomInstrument(
                             faceStyle: prefs.faceStyle,
                             palette: palette,
@@ -398,18 +359,11 @@ struct VescRideScreenView: View {
                             isStale: headroomIsStale,
                             warningTitle: presentation.warningCard?.title,
                             compact: compact,
-                            accessibilityLabelText: localizedAppText("vesc.duty_headroom.label")
+                            accessibilityLabelText: localizedAppText("vesc.duty_headroom.label"),
+                            heroSpeed: heroSpeed,
+                            footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
+                            showsFootpads: showsFootpads
                         )
-
-                        if prefs.showSessionStrip {
-                            RideCockpitSessionStrip(
-                                rideDistanceMillimetres: rideDistanceMillimetres
-                                    ?? liveSnapshot?.tripDistance?.value,
-                                sessionPeaks: sessionPeaks,
-                                palette: palette,
-                                compact: compact
-                            )
-                        }
 
                         RideCockpitBatteryBar(
                             batteryPercent: batteryPercent,
@@ -422,18 +376,22 @@ struct VescRideScreenView: View {
                             onTap: { showsRefloatReadings = true }
                         )
 
-                        RideCockpitFootpadBar(
-                            footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
-                            palette: palette,
-                            compact: compact
-                        )
-
                         RideCockpitTileDeck(
                             readings: refloatTiles,
                             palette: palette,
                             compact: compact,
                             tileMinHeight: compact ? 30 : 38
                         )
+
+                        if prefs.showSessionStrip {
+                            RideCockpitSessionStrip(
+                                rideDistanceMillimetres: rideDistanceMillimetres
+                                    ?? liveSnapshot?.tripDistance?.value,
+                                sessionPeaks: sessionPeaks,
+                                palette: palette,
+                                compact: compact
+                            )
+                        }
                     }
                 }
                 .padding(.horizontal, 16)

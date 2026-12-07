@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CutOut Design Directions — Interactive Ride Face Comparison</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+  }
+
+  /* Toolbar */
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .btn-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+  }
+  .pill {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--secondary, rgba(255,255,255,0.06));
+    color: var(--foreground, #e5e7eb);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .pill.active {
+    background: #ffdf58;
+    color: #111312;
+    border-color: #ffdf58;
+  }
+  .pill.warn.active {
+    background: #f97316;
+    color: #fff;
+    border-color: #f97316;
+  }
+  .pill.danger.active {
+    background: #dc2626;
+    color: #fff;
+    border-color: #dc2626;
+  }
+
+  /* 3-up phone grid on 728px desktop */
+  .trio {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    align-items: start;
+  }
+  @media (max-width: 640px) {
+    .trio { grid-template-columns: 1fr; }
+  }
+
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+  }
+  .col-hdr {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 2px;
+  }
+  .col-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--foreground, #fff);
+  }
+  .col-tag {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .col-tag.pick {
+    color: var(--warning-foreground, #b45309);
+  }
+
+  /* Compact Phone Frame */
+  .bezel {
+    border-radius: 28px;
+    padding: 6px;
+    background: #171918;
+    box-shadow: 0 12px 28px rgba(0,0,0,0.38), inset 0 0 0 1px rgba(255,255,255,0.11);
+  }
+  .screen {
+    border-radius: 22px;
+    height: 454px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+    position: relative;
+  }
+  .s-status {
+    height: 24px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 9.5px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .s-body {
+    flex: 1;
+    padding: 4px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-height: 0;
+  }
+  .s-nav {
+    height: 36px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    text-align: center;
+    font-size: 9px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  /* =============================================
+     1. ROAD SIGN (Primary Reference)
+     Matte charcoal / chalk, heavy tabular digits,
+     diagonal closing headroom field
+     ============================================= */
+  .rs {
+    --bg: #141615;
+    --surf: #202321;
+    --ink: #f7f5ee;
+    --muted: #a1a8a3;
+    --line: rgba(247,245,238,0.12);
+    --yellow: #ffdf58;
+    --yellow-ink: #111312;
+    --field-used: #2b2f2c;
+    --field-room: #ffdf58;
+    --warn-bg: #ea580c;
+    --warn-ink: #ffffff;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .rs.light {
+    --bg: #f5f4ed;
+    --surf: #ffffff;
+    --ink: #111312;
+    --muted: #525954;
+    --line: rgba(17,19,18,0.14);
+    --yellow: #ffdf58;
+    --yellow-ink: #111312;
+    --field-used: #181a19;
+    --field-room: #ffdf58;
+    --warn-bg: #c2410c;
+    --warn-ink: #ffffff;
+  }
+  .rs-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .rs-speed-row {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    padding-top: 2px;
+  }
+  .rs-speed {
+    font-size: 62px;
+    font-weight: 900;
+    letter-spacing: -0.045em;
+    line-height: 0.86;
+  }
+  .rs-unit {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .rs-split-box {
+    position: relative;
+    height: 112px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1.5px solid var(--line);
+    background: var(--field-used);
+  }
+  .rs-split-content {
+    position: absolute;
+    inset: 0;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    z-index: 2;
+  }
+  .rs-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .rs-tile {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 8px 10px;
+  }
+  .rs-warn-banner {
+    border-radius: 11px;
+    padding: 8px 10px;
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    font-size: 11px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* =============================================
+     2. TRAIL MAP
+     Pine-black & bone / Off-white & deep forest,
+     filled headroom history trace with dropout gaps
+     ============================================= */
+  .tm {
+    --bg: #0c1310;
+    --surf: #15211c;
+    --ink: #eef2ea;
+    --muted: #8ea398;
+    --line: rgba(238,242,234,0.12);
+    --stroke: #34d399;
+    --fill: rgba(52,211,153,0.22);
+    --accent: #facc15;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .tm.light {
+    --bg: #f6f7f2;
+    --surf: #ffffff;
+    --ink: #12261c;
+    --muted: #4b6357;
+    --line: rgba(18,38,28,0.14);
+    --stroke: #0f766e;
+    --fill: rgba(15,118,110,0.16);
+    --accent: #b45309;
+  }
+  .tm-trace-card {
+    background: var(--surf);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 10px 11px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .tm-speed-block {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .tm-speed {
+    font-size: 56px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 0.88;
+  }
+
+  /* =============================================
+     3. MECHANICAL COUNTER
+     Warm graphite & cream / White & coal,
+     inset speed window + visually still status plate
+     ============================================= */
+  .mc {
+    --bg: #161614;
+    --surf: #22221f;
+    --inset: #0e0e0d;
+    --ink: #f6f3e8;
+    --muted: #9e9b8f;
+    --line: rgba(246,243,232,0.13);
+    --plate-ok: #263329;
+    --plate-ok-ink: #86efac;
+    --plate-warn: #451a03;
+    --plate-warn-ink: #fdba74;
+    --plate-lost: #2b2926;
+    --plate-lost-ink: #e5e0d0;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .mc.light {
+    --bg: #efeee8;
+    --surf: #ffffff;
+    --inset: #e3e1d7;
+    --ink: #161614;
+    --muted: #5b5951;
+    --line: rgba(22,22,20,0.15);
+    --plate-ok: #dcfce7;
+    --plate-ok-ink: #14532d;
+    --plate-warn: #ffedd5;
+    --plate-warn-ink: #9a3412;
+    --plate-lost: #e5e5e0;
+    --plate-lost-ink: #292524;
+  }
+  .mc-window {
+    background: var(--inset);
+    border: 1.5px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mc-digits {
+    font-size: 58px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 0.9;
+  }
+  .mc-plate {
+    border-radius: 12px;
+    padding: 12px;
+    border: 1.5px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  /* Bottom ergonomic summary */
+  .foot-card {
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: var(--radius, 12px);
+    padding: 11px 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+  @media (max-width: 640px) {
+    .foot-card { grid-template-columns: 1fr; }
+  }
+  .foot-card strong {
+    display: block;
+    font-size: 11.5px;
+    margin-bottom: 2px;
+    color: var(--foreground, #fff);
+  }
+  .muted-sm {
+    font-size: 10px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .desc-sm {
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--muted-foreground, #9ca3af);
+    padding: 0 2px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div class="btn-group" id="stateBtns">
+      <button class="pill active" data-mode="cruise">Cruising · 58% room</button>
+      <button class="pill warn" data-mode="push">Pushing · 24% room</button>
+      <button class="pill danger" data-mode="alarm">Warning · 11% room</button>
+      <button class="pill" data-mode="lost">Telemetry lost</button>
+    </div>
+    <div class="btn-group">
+      <button class="pill active" id="tDark">Dark</button>
+      <button class="pill" id="tLight">Daylight</button>
+    </div>
+  </div>
+
+  <div class="trio" id="trio"></div>
+
+  <div class="foot-card">
+    <div>
+      <strong>Glove &amp; one-handed ergonomics</strong>
+      56 pt/dp targets for Connect, recording actions, and Recenter anchored in the lower third; secondary map tools tucked in a one-tap sheet.
+    </div>
+    <div>
+      <strong>Truthful missing-data &amp; chart gaps</strong>
+      Stale feeds clear live numbers and show <em>Telemetry lost</em>. Charts leave real breaks where samples dropped and sync to a shared map cursor.
+    </div>
+    <div>
+      <strong>High-glare sunlight parity</strong>
+      Opaque chalk surfaces, thick geometric marks, and non-color state shapes keep warnings legible when noon glare washes out hue.
+    </div>
+  </div>
+</div>
+
+<script>
+let mode = 'cruise';
+let light = false;
+
+const DATA = {
+  cruise: { speed: '24.6', room: 58, batt: '78%', trip: '11.4 mi', volt: '114.2 V', state: 'Normal', isWarn: false, lost: false },
+  push:   { speed: '34.2', room: 24, batt: '74%', trip: '12.9 mi', volt: '111.8 V', state: 'Low margin', isWarn: false, lost: false },
+  alarm:  { speed: '39.8', room: 11, batt: '71%', trip: '13.6 mi', volt: '109.4 V', state: 'Reduce acceleration', isWarn: true, lost: false },
+  lost:   { speed: '—',    room: 0,  batt: '—',   trip: '13.6 mi', volt: '—',       state: 'Telemetry lost', isWarn: false, lost: true }
+};
+
+function renderRoadSign(d) {
+  // Diagonal edge closes rightward as headroom falls:
+  // room=100% => clear field fills right 100%; room=11% => narrow wedge on right
+  const splitX = 100 - d.room; // % from left where diagonal cuts
+  const xTop = Math.min(96, Math.max(8, splitX + 7));
+  const xBot = Math.min(96, Math.max(4, splitX - 7));
+  const roomColor = d.lost ? 'transparent' : (d.isWarn ? '#ea580c' : (d.room <= 25 ? '#f59e0b' : '#ffdf58'));
+  const textOnRight = d.room > 48 && !d.isWarn ? '#111312' : 'var(--ink)';
+
+  return `
+    <div class="col">
+      <div class="col-hdr">
+        <span class="col-title">1. Road Sign</span>
+        <span class="col-tag pick">HIGH CONTRAST</span>
+      </div>
+      <div class="bezel">
+        <div class="screen rs ${light?'light':''}">
+          <div class="s-status"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="s-body">
+            <div class="rs-top">
+              <span>NOSFET Aero</span>
+              <span style="color:${d.lost?'#f87171':'var(--muted)'}">${d.lost ? 'Reconnecting' : '● Rec 42:18'}</span>
+            </div>
+
+            <div class="rs-speed-row">
+              <span class="rs-speed">${d.speed}</span>
+              <span class="rs-unit">${d.lost ? '' : 'mph'}</span>
+            </div>
+
+            <div class="rs-split-box">
+              ${!d.lost ? `
+                <svg viewBox="0 0 200 112" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%">
+                  <polygon points="${xTop*2},0 200,0 200,112 ${xBot*2},112" fill="${roomColor}"/>
+                  <line x1="${xTop*2}" y1="0" x2="${xBot*2}" y2="112" stroke="${light?'#111312':'#0b0d0c'}" stroke-width="3"/>
+                </svg>
+                <div class="rs-split-content" style="color:#f7f5ee;clip-path:polygon(0 0, ${xTop}% 0, ${xBot}% 100%, 0 100%)">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:10px;font-weight:700">Headroom remaining</span>
+                    <span style="font-size:10px;font-weight:800">${d.isWarn ? '▲ LIMIT' : 'ROOM'}</span>
+                  </div>
+                  <div style="display:flex;align-items:baseline;justify-content:space-between">
+                    <span style="font-size:34px;font-weight:900;letter-spacing:-0.03em">${d.room}%</span>
+                    <span style="font-size:10px;font-weight:700">PWM</span>
+                  </div>
+                </div>
+                <div class="rs-split-content" style="color:${d.isWarn?'#ffffff':'#111312'};clip-path:polygon(${xTop}% 0, 100% 0, 100% 100%, ${xBot}% 100%)">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:10px;font-weight:700">Headroom remaining</span>
+                    <span style="font-size:10px;font-weight:800">${d.isWarn ? '▲ LIMIT' : 'ROOM'}</span>
+                  </div>
+                  <div style="display:flex;align-items:baseline;justify-content:space-between">
+                    <span style="font-size:34px;font-weight:900;letter-spacing:-0.03em">${d.room}%</span>
+                    <span style="font-size:10px;font-weight:700">PWM</span>
+                  </div>
+                </div>
+              ` : `
+                <div class="rs-split-content" style="color:#f7f5ee">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:10px;font-weight:700">Headroom remaining</span>
+                    <span style="font-size:10px;font-weight:800;color:#f87171">STALE</span>
+                  </div>
+                  <div style="font-size:24px;font-weight:900;letter-spacing:-0.02em">Telemetry lost</div>
+                </div>
+              `}
+            </div>
+
+            ${d.isWarn ? `<div class="rs-warn-banner">▲ Reduce acceleration</div>` : ''}
+
+            <div class="rs-row" style="margin-top:auto">
+              <div class="rs-tile">
+                <div class="muted-sm">Battery</div>
+                <div style="font-size:18px;font-weight:800;margin-top:1px">${d.batt}</div>
+                <div class="muted-sm">${d.volt}</div>
+              </div>
+              <div class="rs-tile">
+                <div class="muted-sm">Trip</div>
+                <div style="font-size:18px;font-weight:800;margin-top:1px">${d.trip}</div>
+                <div class="muted-sm">GPS 24.4</div>
+              </div>
+            </div>
+          </div>
+          <div class="s-nav" style="border-top:1px solid var(--line)">
+            <span style="color:${light?'#111312':'#ffdf58'}">Ride</span>
+            <span style="color:var(--muted)">Map</span>
+            <span style="color:var(--muted)">Tune</span>
+            <span style="color:var(--muted)">More</span>
+          </div>
+        </div>
+      </div>
+      <div class="desc-sm">Broad diagonal field visibly narrows on the right as headroom drops; anchored digits never jitter.</div>
+    </div>
+  `;
+}
+
+function renderTrailMap(d) {
+  // History trace path showing last ~12s of headroom; breaks cleanly when lost
+  const yNow = d.lost ? 78 : Math.round(92 - d.room * 0.82);
+  const strokeCol = d.isWarn ? '#f97316' : 'var(--stroke)';
+  const fillCol = d.isWarn ? 'rgba(249,115,22,0.22)' : 'var(--fill)';
+  const path = d.lost
+    ? 'M 0 36 L 45 34 L 90 42 L 118 48'
+    : (d.room > 45
+        ? `M 0 30 L 35 34 L 72 28 L 112 38 L 152 36 L 186 ${yNow}`
+        : `M 0 34 L 36 42 L 74 52 L 114 62 L 152 72 L 186 ${yNow}`);
+
+  return `
+    <div class="col">
+      <div class="col-hdr">
+        <span class="col-title">2. Trail Map</span>
+        <span class="col-tag">Trend-first</span>
+      </div>
+      <div class="bezel">
+        <div class="screen tm ${light?'light':''}">
+          <div class="s-status"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="s-body">
+            <div class="rs-top">
+              <span>NOSFET Aero</span>
+              <span style="color:var(--muted)">${d.lost ? 'Signal gap' : 'Live 10s'}</span>
+            </div>
+
+            <div class="tm-trace-card">
+              <div class="tm-speed-block">
+                <span class="muted-sm">Headroom trace</span>
+                <div style="text-align:right">
+                  <span class="tm-speed">${d.speed}</span>
+                  <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:3px">${d.lost?'':'mph'}</span>
+                </div>
+              </div>
+
+              <svg viewBox="0 0 200 96" style="width:100%;height:112px;display:block">
+                <line x1="0" y1="76" x2="200" y2="76" stroke="${d.isWarn?'#f97316':'var(--line)'}" stroke-dasharray="4 3" stroke-width="1.2"/>
+                ${!d.lost ? `<path d="${path} L 186 96 L 0 96 Z" fill="${fillCol}"/>` : ''}
+                <path d="${path}" fill="none" stroke="${strokeCol}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                ${d.lost
+                  ? `<line x1="126" y1="48" x2="186" y2="48" stroke="#f87171" stroke-dasharray="3 4" stroke-width="2"/><text x="128" y="38" fill="#f87171" font-size="9" font-weight="700">GAP</text>`
+                  : `<circle cx="186" cy="${yNow}" r="5" fill="${strokeCol}" stroke="var(--bg)" stroke-width="2"/>`
+                }
+              </svg>
+
+              <div style="display:flex;justify-content:space-between;align-items:baseline">
+                <span style="font-size:13px;font-weight:800;color:${d.lost?'#f87171':(d.isWarn?'#f97316':'var(--ink)')}">
+                  ${d.lost ? 'Telemetry lost' : d.room + '% room now'}
+                </span>
+                <span class="muted-sm">${d.isWarn ? 'Dipping fast' : (d.lost ? 'Last 4s missing' : 'Steady')}</span>
+              </div>
+            </div>
+
+            <div class="rs-row" style="margin-top:auto">
+              <div class="rs-tile" style="background:var(--surf);border-color:var(--line)">
+                <div class="muted-sm">Battery</div>
+                <div style="font-size:17px;font-weight:800">${d.batt}</div>
+              </div>
+              <div class="rs-tile" style="background:var(--surf);border-color:var(--line)">
+                <div class="muted-sm">Trip</div>
+                <div style="font-size:17px;font-weight:800">${d.trip}</div>
+              </div>
+            </div>
+          </div>
+          <div class="s-nav" style="border-top:1px solid var(--line)">
+            <span style="color:var(--stroke)">Ride</span>
+            <span style="color:var(--muted)">Map</span>
+            <span style="color:var(--muted)">Tune</span>
+            <span style="color:var(--muted)">More</span>
+          </div>
+        </div>
+      </div>
+      <div class="desc-sm">Short filled headroom trace shows whether the last few seconds held steady or dipped—with explicit breaks on dropout.</div>
+    </div>
+  `;
+}
+
+function renderMechCounter(d) {
+  const plateBg = d.lost ? 'var(--plate-lost)' : (d.isWarn ? 'var(--plate-warn)' : 'var(--plate-ok)');
+  const plateInk = d.lost ? 'var(--plate-lost-ink)' : (d.isWarn ? 'var(--plate-warn-ink)' : 'var(--plate-ok-ink)');
+  const glyph = d.lost ? '◌' : (d.isWarn ? '▲' : '●');
+
+  return `
+    <div class="col">
+      <div class="col-hdr">
+        <span class="col-title">3. Mechanical Counter</span>
+        <span class="col-tag">Zero motion</span>
+      </div>
+      <div class="bezel">
+        <div class="screen mc ${light?'light':''}">
+          <div class="s-status"><span>9:41</span><span>5G · 88%</span></div>
+          <div class="s-body">
+            <div class="rs-top">
+              <span>NOSFET Aero</span>
+              <span style="color:var(--muted)">${d.lost ? 'Offline' : 'Live'}</span>
+            </div>
+
+            <div class="mc-window">
+              <span class="muted-sm">WHEEL SPEED</span>
+              <div style="display:flex;align-items:baseline;justify-content:space-between">
+                <span class="mc-digits">${d.speed}</span>
+                <span style="font-size:13px;font-weight:700;color:var(--muted)">${d.lost?'':'mph'}</span>
+              </div>
+            </div>
+
+            <div class="mc-plate" style="background:${plateBg};color:${plateInk}">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <span style="font-size:10px;font-weight:800;letter-spacing:0.05em;text-transform:uppercase">${glyph} ${d.state}</span>
+                <span style="font-size:10px;font-weight:700">PWM</span>
+              </div>
+              <div style="font-size:34px;font-weight:900;letter-spacing:-0.03em;line-height:1">
+                ${d.lost ? '—' : d.room + '%'}
+              </div>
+              <div style="font-size:10.5px;font-weight:600;opacity:0.88">
+                ${d.lost ? 'Waiting for live wheel frames' : (d.isWarn ? 'Ease off to restore margin' : 'Headroom remaining')}
+              </div>
+            </div>
+
+            <div class="rs-row" style="margin-top:auto">
+              <div class="rs-tile" style="background:var(--surf);border-color:var(--line)">
+                <div class="muted-sm">Battery</div>
+                <div style="font-size:17px;font-weight:800">${d.batt}</div>
+              </div>
+              <div class="rs-tile" style="background:var(--surf);border-color:var(--line)">
+                <div class="muted-sm">Trip</div>
+                <div style="font-size:17px;font-weight:800">${d.trip}</div>
+              </div>
+            </div>
+          </div>
+          <div class="s-nav" style="border-top:1px solid var(--line)">
+            <span style="color:var(--ink)">Ride</span>
+            <span style="color:var(--muted)">Map</span>
+            <span style="color:var(--muted)">Tune</span>
+            <span style="color:var(--muted)">More</span>
+          </div>
+        </div>
+      </div>
+      <div class="desc-sm">Visually still rectangular speed window over a solid status plate using distinct shape, word, and number per state.</div>
+    </div>
+  `;
+}
+
+function render() {
+  const d = DATA[mode];
+  document.getElementById('trio').innerHTML =
+    renderRoadSign(d) + renderTrailMap(d) + renderMechCounter(d);
+
+  document.querySelectorAll('#stateBtns .pill').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === mode);
+  });
+  document.getElementById('tDark').classList.toggle('active', !light);
+  document.getElementById('tLight').classList.toggle('active', light);
+}
+
+document.querySelectorAll('#stateBtns .pill').forEach(b => {
+  b.addEventListener('click', () => { mode = b.dataset.mode; render(); });
+});
+document.getElementById('tDark').addEventListener('click', () => { light = false; render(); });
+document.getElementById('tLight').addEventListener('click', () => { light = true; render(); });
+
+render();
+</script>
+</body>
+</html>

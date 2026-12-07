@@ -11,6 +11,8 @@ struct RideMapHistoryContentView: View {
     let isRecording: Bool
     let isPaused: Bool
     let rides: [MobileRideMapHistorySummaryDto]
+    var weeklyWindowRides: [MobileRideMapHistorySummaryDto] = []
+    var weeklyNowWallClockMs: UInt64? = nil
     var periodRollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [:]
     @Binding var searchText: String
     let canLoadMore: Bool
@@ -48,10 +50,14 @@ struct RideMapHistoryContentView: View {
     let cameraSpanDidChange: (MKCoordinateSpan) -> Void
     let previouslyFittedCameraID: String?
     let cameraFitDidApply: (String) -> Void
+    var thumbnailsByRideID: [String: [MobileRouteThumbnailPointDto]] = [:]
+    var detailAggregatesByRideID: [String: MobileRideDetailTelemetryAggregatesDto] = [:]
+    var onLoadThumbnails: () -> Void = {}
 
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
     @State private var rollupPeriod: MobileRideHistoryPeriodDto = .last30Days
+    @State private var selectedWeekBucket: MobileRideHistoryWeeklyBucketDto?
 
     private var vehicleOptions: [RideMapVehicleOption] {
         Self.uniqueVehicleIdentities(
@@ -67,6 +73,7 @@ struct RideMapHistoryContentView: View {
     private var selectedRide: MobileRideMapHistorySummaryDto? {
         guard let selectedRideID else { return nil }
         return rides.first { $0.rideID == selectedRideID }
+            ?? weeklyWindowRides.first { $0.rideID == selectedRideID }
     }
 
     private var isSelectedRouteLoading: Bool {
@@ -103,7 +110,8 @@ struct RideMapHistoryContentView: View {
             searchText: searchText,
             dateFilter: dateFilter,
             vehicleFilter: vehicleFilter,
-            includeShortRides: includeShortRides
+            includeShortRides: includeShortRides,
+            hasSelectedWeek: selectedWeekBucket != nil
         )
     }
 
@@ -162,12 +170,14 @@ struct RideMapHistoryContentView: View {
         searchText: String,
         dateFilter: RideHistoryModel.DateFilter,
         vehicleFilter: String?,
-        includeShortRides: Bool
+        includeShortRides: Bool,
+        hasSelectedWeek: Bool = false
     ) -> Bool {
         !normalizedSearchText(searchText).isEmpty
             || dateFilter != .last30Days
             || vehicleFilter != nil
             || includeShortRides
+            || hasSelectedWeek
     }
 
     @MainActor
@@ -197,46 +207,73 @@ struct RideMapHistoryContentView: View {
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 10)
                             }
-                            if isLoading && rides.isEmpty {
+                            if isLoading && rides.isEmpty && weeklyWindowRides.isEmpty {
                                 ProgressView(localizedAppText("ride_map.history_loading"))
                                     .tint(PevColors.yellow)
                                     .frame(maxWidth: .infinity, alignment: .top)
                                     .padding(24)
-                            } else if rides.isEmpty, historyError != nil {
+                            } else if rides.isEmpty && weeklyWindowRides.isEmpty, historyError != nil {
                                 RideMapHistoryErrorState(load: load)
-                            } else if rides.isEmpty {
+                            } else if rides.isEmpty && weeklyWindowRides.isEmpty {
                                 RideMapHistoryEmptyState(
                                     canLoadMore: canLoadMore,
                                     includeShortRides: includeShortRides,
                                     loadMore: loadMore
                                 )
                             } else {
-                                RideMapHistoryRouteSection(
-                                    displayPoints: displayPoints,
-                                    routeID: selectedRideID ?? "history",
-                                    projectionVersion: projectionVersion,
-                                    endpointMetadata: endpointMetadata,
-                                    cameraRegion: cameraRegion,
-                                    segments: segments,
-                                    mapHeight: RideViewportLayout.mapHeight(for: visibleHeight),
-                                    state: selectedRouteState,
-                                    pointsTruncated: pointsTruncated,
-                                    segmentsOmittedByBudget: segmentsOmittedByBudget,
-                                    mapPosition: $mapPosition,
-                                    isApplyingCamera: $isApplyingCamera,
-                                    cameraDidChange: cameraDidChange,
-                                    cameraSpanDidChange: cameraSpanDidChange,
-                                    defaultCameraSpan: defaultCameraSpan,
-                                    previouslyFittedCameraID: previouslyFittedCameraID,
-                                    cameraFitDidApply: cameraFitDidApply
+                                RideHistoryWeeklyChartView(
+                                    items: rollupItems,
+                                    selectedWeek: $selectedWeekBucket,
+                                    nowWallClockMs: effectiveNowWallClockMs
                                 )
-                                RideMapHistoryListSection(
-                                    rides: rides,
-                                    canLoadMore: canLoadMore,
-                                    selectedRideID: selectedRideID,
-                                    select: select,
-                                    loadMore: loadMore
-                                )
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 10)
+
+                                if rides.isEmpty && selectedWeekBucket == nil {
+                                    RideMapHistoryEmptyState(
+                                        canLoadMore: canLoadMore,
+                                        includeShortRides: includeShortRides,
+                                        loadMore: loadMore
+                                    )
+                                } else {
+                                    RideHistoryPersonalRecordsBar(
+                                        candidates: prCandidates,
+                                        onSelectRide: select
+                                    )
+                                    .padding(.horizontal, 16)
+                                    .padding(.bottom, 10)
+
+                                    RideMapHistoryRouteSection(
+                                        displayPoints: displayPoints,
+                                        routeID: selectedRideID ?? "history",
+                                        projectionVersion: projectionVersion,
+                                        endpointMetadata: endpointMetadata,
+                                        cameraRegion: cameraRegion,
+                                        segments: segments,
+                                        mapHeight: RideViewportLayout.mapHeight(for: visibleHeight),
+                                        state: selectedRouteState,
+                                        pointsTruncated: pointsTruncated,
+                                        segmentsOmittedByBudget: segmentsOmittedByBudget,
+                                        mapPosition: $mapPosition,
+                                        isApplyingCamera: $isApplyingCamera,
+                                        cameraDidChange: cameraDidChange,
+                                        cameraSpanDidChange: cameraSpanDidChange,
+                                        defaultCameraSpan: defaultCameraSpan,
+                                        previouslyFittedCameraID: previouslyFittedCameraID,
+                                        cameraFitDidApply: cameraFitDidApply
+                                    )
+                                    RideMapHistoryListSection(
+                                        rides: visibleRides,
+                                        canLoadMore: selectedWeekBucket == nil && canLoadMore,
+                                        selectedRideID: selectedRideID,
+                                        thumbnailsByRideID: thumbnailsByRideID,
+                                        emptyMessage: selectedWeekBucket != nil
+                                            ? pevLocalizedText("ride_analytics.weekly.empty_week")
+                                            : nil,
+                                        select: select,
+                                        loadMore: loadMore
+                                    )
+                                }
                             }
                         }
                     }
@@ -265,6 +302,7 @@ struct RideMapHistoryContentView: View {
             }
         }
         .onChange(of: dateFilter, initial: true) { _, updatedFilter in
+            selectedWeekBucket = nil
             switch updatedFilter {
             case .last30Days:
                 if rollupPeriod == .allTime {
@@ -275,6 +313,70 @@ struct RideMapHistoryContentView: View {
                     rollupPeriod = .allTime
                 }
             }
+        }
+        .onChange(of: searchText) { _, _ in
+            selectedWeekBucket = nil
+        }
+        .onChange(of: vehicleFilter) { _, _ in
+            selectedWeekBucket = nil
+        }
+        .onChange(of: includeShortRides) { _, _ in
+            selectedWeekBucket = nil
+        }
+        .task(id: [weeklyNowWallClockMs.map(String.init) ?? ""] + rides.map(\.rideID) + weeklyWindowRides.map(\.rideID))
+        {
+            onLoadThumbnails()
+        }
+    }
+
+    private var effectiveWeeklyRides: [MobileRideMapHistorySummaryDto] {
+        weeklyWindowRides.isEmpty ? rides : weeklyWindowRides
+    }
+
+    private var effectiveNowWallClockMs: UInt64 {
+        if let weeklyNowWallClockMs, weeklyNowWallClockMs > 0 {
+            return weeklyNowWallClockMs
+        }
+        return UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+    }
+
+    private var rollupItems: [MobileRideHistoryRollupInputDto] {
+        effectiveWeeklyRides.map { ride in
+            let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
+            let aggregates = detailAggregatesByRideID[ride.rideID]
+            return MobileRideHistoryRollupInputDto(
+                startedAtMs: ride.createdAtMilliseconds,
+                distanceMm: distanceMm,
+                durationMs: ride.summary.durationMilliseconds,
+                maxSpeedMmPerS: aggregates?.maxSpeedMmPerS
+            )
+        }
+    }
+
+    private var visibleRides: [MobileRideMapHistorySummaryDto] {
+        guard let selectedWeekBucket else { return rides }
+        return RideHistoryWeeklyChartView.filterRides(
+            effectiveWeeklyRides,
+            bucket: selectedWeekBucket,
+            startedAtMs: \.createdAtMilliseconds
+        )
+    }
+
+    private var prCandidates: [MobileRideHistoryRecordCandidateDto] {
+        let sourceRides = visibleRides
+        let allHaveAggregates =
+            !sourceRides.isEmpty
+            && sourceRides.allSatisfy { detailAggregatesByRideID[$0.rideID] != nil }
+        return sourceRides.map { ride in
+            let distanceMm = UInt64(max(0, (ride.summary.distanceMeters * 1_000).rounded()))
+            let aggregates = allHaveAggregates ? detailAggregatesByRideID[ride.rideID] : nil
+            return MobileRideHistoryRecordCandidateDto(
+                rideId: ride.rideID,
+                vehicleKind: nil,
+                distanceMm: distanceMm,
+                maxSpeedMmPerS: aggregates?.maxSpeedMmPerS,
+                elevationGainMm: aggregates?.elevationGainMm
+            )
         }
     }
 
@@ -383,7 +485,10 @@ struct RideMapHistoryContentView: View {
                 setDateFilter: setDateFilter,
                 setVehicleFilter: setVehicleFilter,
                 setIncludeShortRides: setIncludeShortRides,
-                clearFilters: clearFilters
+                clearFilters: {
+                    selectedWeekBucket = nil
+                    clearFilters()
+                }
             )
         }
         .padding(.horizontal, 16)

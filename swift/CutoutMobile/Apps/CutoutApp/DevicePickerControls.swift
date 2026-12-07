@@ -3,9 +3,22 @@ import CutoutMobileFFI
 import SwiftUI
 
 struct PickerDeviceRow: View {
+    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     let row: DevicePickerRow
     var action: (() -> Void)? = nil
     @State private var showsDetails = false
+
+    private var palette: RideCockpitPaletteTokens {
+        environmentPalette
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -28,9 +41,9 @@ struct PickerDeviceRow: View {
                 Button(action: action) {
                     Text(localizedAppText("picker.connect"))
                         .font(.headline)
-                        .foregroundStyle(.black)
+                        .foregroundStyle(palette.accentInk)
                         .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
+                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
                 }
                 .accessibilityIdentifier("device-picker.use.\(row.id)")
                 .accessibilityLabel(localizedAppText("picker.connect_device", row.title))
@@ -170,10 +183,11 @@ struct DevicePickerGarageSection: View {
                 )
                 .accessibilityIdentifier("device-picker.garage-header")
 
-                ForEach(vehicles, id: \.platformIdentifier) { vehicle in
+                ForEach(Array(vehicles.enumerated()), id: \.element.platformIdentifier) { index, vehicle in
                     GarageVehicleCard(
                         vehicle: vehicle,
                         actionState: actionState(for: vehicle),
+                        isPrimary: index == 0,
                         onConnect: { onConnect(vehicle) },
                         onRename: { nickname in onRename(vehicle.platformIdentifier, nickname) },
                         onRemove: { onRemove(vehicle.platformIdentifier) }

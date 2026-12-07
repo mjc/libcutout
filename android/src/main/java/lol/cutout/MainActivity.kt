@@ -30,6 +30,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.content.FileProvider
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
@@ -87,6 +88,7 @@ class MainActivity : Activity() {
     private var activeGarageSnapshot: GarageSnapshotState? = null
     private var pendingGarageSnapshot: GarageSnapshotState? = null
     private var lastPersistedGarageSnapshot: GarageSnapshotState? = null
+    private lateinit var demoController: DemoModeController
     private val backCallback = OnBackInvokedCallback { navigateBack() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,16 +117,27 @@ class MainActivity : Activity() {
         root.addView(nestedToolbar, LinearLayout.LayoutParams(-1, -2))
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
-        ride = RideDashboardView(this, onDisconnect = { client.disconnect() }, onChooseDevice = { showPage(R.string.devices) },
+        ride = RideDashboardView(this, onDisconnect = {
+            if (demoController.isActive) exitDemoMode() else client.disconnect()
+        }, onChooseDevice = { showPage(R.string.devices) },
             onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind,
             onOpenDisplaySettings = ::openRideDisplaySettings)
+        demoController = DemoModeController(
+            alarmHeadroomPermille = { ride.currentDisplayPreferences().alarmHeadroomPermille },
+            onUpdate = ::onDemoStateChanged,
+        )
         observations += app.locations.observePhoneSpeed(ride::renderPhoneSpeed)
         picker = DevicePickerPanel(this, onScan = ::scanOrRequestPermission,
             onOpenSettings = ::openAppSettings,
             onOpenConfiguration = { setupReturnPage = page; showPage(R.string.setup) },
-            onConnect = { client.connect(it); showPage(R.string.ride) },
+            onConnect = {
+                if (demoController.isActive) demoController.stop()
+                client.connect(it)
+                showPage(R.string.ride)
+            },
             onRenameGarageVehicle = ::renameGarageVehicle,
-            onRemoveGarageVehicle = ::removeGarageVehicle)
+            onRemoveGarageVehicle = ::removeGarageVehicle,
+            onStartDemo = ::startDemoMode)
         settings = SettingsPanel(this, client.settingsDraftOwnerId,
             onOpenPhoneAlarms = { showPage(R.string.phone_alarm_title) },
             onChooseVehicleKind = ::chooseVehicleKind,
@@ -171,7 +184,12 @@ class MainActivity : Activity() {
         showPage(page)
     }
 
-    override fun onStart() { super.onStart(); hostStarted = true; map?.onHostStart() }
+    override fun onStart() {
+        super.onStart()
+        hostStarted = true
+        map?.onHostStart()
+        demoController.resumeTicker()
+    }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -196,6 +214,7 @@ class MainActivity : Activity() {
         app.music.sceneDidEnterBackground()
         client.observe(null); client.stopScan(); lighting?.setActive(false); camera?.setActive(false)
         if (page == R.string.devices) scanned = false
+        demoController.pauseTicker()
         hostStarted = false; map?.onHostStop(); super.onStop()
     }
     @Deprecated("The capture picker uses the Activity document result contract")
@@ -213,6 +232,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         captureImageResult = null
+        if (::demoController.isInitialized) demoController.close()
         observations.forEach { it.close() }; observations.clear()
         map?.onHostDestroy()
         if (lighting != null) app.lighting.observe(null)
@@ -281,30 +301,40 @@ class MainActivity : Activity() {
         latest = value
         app.existingLighting?.selectVehicle(value.selectedVehicleIdentifier ?: value.session?.connection?.token?.platformIdentifier)
         val connected = value.session?.connection?.token != null
-        if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack)) showPage(R.string.devices)
-        if (!connected && page == R.string.ride && value.phase == NativePhase.IDLE) showPage(R.string.devices)
-        navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
-        navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
-        navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
-        val displayVehicle = activeDisplayVehicle(value)
-        val hasTargetVehicle = (value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier) != null
-        val nextDisplayVehicle = if (hasTargetVehicle) displayVehicle else null
-        if (nextDisplayVehicle != loadedDisplayVehicle && nextDisplayVehicle != failedDisplayVehicle) {
-            loadedDisplayVehicle = nextDisplayVehicle
-            failedDisplayVehicle = null
-            if (hasTargetVehicle) {
-                ride.loadDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.vehicleKind) {
-                    if (loadedDisplayVehicle == nextDisplayVehicle) {
-                        loadedDisplayVehicle = null
-                        failedDisplayVehicle = nextDisplayVehicle
-                    }
-                }
-            } else {
-                ride.resetDisplayPreferences(displayVehicle.vehicleKind)
-            }
+        if (connected && demoController.isActive) {
+            demoController.stop()
         }
-        ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
-        persistGarageSnapshotIfNeeded(value)
+        val demoActive = demoController.isActive
+        if (!demoActive) {
+            if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack)) showPage(R.string.devices)
+            if (!connected && page == R.string.ride && value.phase == NativePhase.IDLE) showPage(R.string.devices)
+            navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
+            navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
+            navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
+            val displayVehicle = activeDisplayVehicle(value)
+            val hasTargetVehicle = (value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier) != null
+            val nextDisplayVehicle = if (hasTargetVehicle) displayVehicle else null
+            if (nextDisplayVehicle != loadedDisplayVehicle && nextDisplayVehicle != failedDisplayVehicle) {
+                loadedDisplayVehicle = nextDisplayVehicle
+                failedDisplayVehicle = null
+                if (hasTargetVehicle) {
+                    ride.loadDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.vehicleKind) {
+                        if (loadedDisplayVehicle == nextDisplayVehicle) {
+                            loadedDisplayVehicle = null
+                            failedDisplayVehicle = nextDisplayVehicle
+                        }
+                    }
+                } else {
+                    ride.resetDisplayPreferences(displayVehicle.vehicleKind)
+                }
+            }
+            ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
+            persistGarageSnapshotIfNeeded(value)
+        } else {
+            navigation[R.string.devices]?.visibility = View.GONE
+            navigation[R.string.ride]?.visibility = View.VISIBLE
+            navigation[R.string.configuration]?.visibility = View.GONE
+        }
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         settings.render(value.settings)
         settings.renderVehicleSetup(value)
@@ -322,11 +352,47 @@ class MainActivity : Activity() {
         return garageVehiclesById[id]?.nickname?.trim()?.takeIf(String::isNotBlank)
     }
 
+    internal fun startDemoMode(profile: MobileDemoVehicleProfileDto) {
+        demoController.start(profile)
+        showPage(R.string.ride)
+    }
+
+    internal fun exitDemoMode() {
+        demoController.stop()
+    }
+
+    internal fun demoControllerForTest(): DemoModeController = demoController
+
+    private fun onDemoStateChanged(state: DemoDashboardState?) {
+        if (isFinishing || isDestroyed) return
+        if (state != null) {
+            navigation[R.string.devices]?.visibility = View.GONE
+            navigation[R.string.ride]?.visibility = View.VISIBLE
+            navigation[R.string.configuration]?.visibility = View.GONE
+            ride.renderDemo(state)
+            updateNavigation()
+        } else {
+            loadedDisplayVehicle = null
+            failedDisplayVehicle = null
+            val connected = latest.session?.connection?.token != null
+            navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
+            navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
+            navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
+            render(latest)
+            if (!connected && page == R.string.ride) {
+                showPage(R.string.devices)
+            } else {
+                updateNavigation()
+            }
+        }
+    }
     private fun applyGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
         if (isFinishing || isDestroyed) return
         garageVehiclesById = vehicles.associateBy { it.platformIdentifier }
         picker.setGarageVehicles(vehicles)
-        ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
+        if (!demoController.isActive) {
+            ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
+        }
     }
 
     private fun loadGarageVehicles() {
@@ -598,6 +664,16 @@ class MainActivity : Activity() {
     private fun navigateBack() {
         if (page == R.string.map && map?.handleBack() == true) return
         if (page == R.string.pack && pack?.handleBack() == true) return
+        if (demoController.isActive) {
+            if (page == R.string.ride) {
+                exitDemoMode()
+                return
+            }
+            if (page == R.string.more || page == R.string.map) {
+                showPage(R.string.ride)
+                return
+            }
+        }
         when (page) {
             R.string.phone_alarm_title -> showPage(R.string.configuration)
             R.string.setup -> showPage(setupReturnPage)
@@ -676,6 +752,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) { Toast.makeText(this, R.string.export_failed, Toast.LENGTH_LONG).show() }
     }
     companion object {
+        private const val TAG = "CutoutMainActivity"
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3
@@ -844,5 +921,3 @@ internal fun nextGarageSnapshotState(
         GarageSnapshotTransition(current, null)
     }
 }
-
-private const val TAG = "CutoutMainActivity"

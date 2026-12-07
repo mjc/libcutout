@@ -22,6 +22,7 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.PropertyFactory
@@ -56,6 +57,62 @@ private fun segmentReasonString(reason: MobileRideSegmentStartReasonDto): Int = 
     MobileRideSegmentStartReasonDto.STATIONARY -> R.string.ride_map_segment_reason_stationary
 }
 
+enum class RideMapLayerMode { STANDARD, SATELLITE, HYBRID }
+
+data class SpeedColoredRouteSegment(
+    val points: List<LatLng>,
+    val intensity: MobileRideSpeedIntensityTierDto,
+    val isBackgroundGap: Boolean = false,
+)
+
+internal fun buildSpeedColoredRouteSegments(
+    projection: MobileRideMapRouteProjectionDto,
+    timeline: MobileRideDetailTimelineDto?,
+): List<SpeedColoredRouteSegment> {
+    val points = timeline?.points.orEmpty()
+    if (points.size < 2) return emptyList()
+    val reasons = projection.segments.associate { it.segmentId to it.startReason }
+    val tiers = mobileClassifyRouteIntensityTiers(points.map { it.speedMmPerS })
+    val segments = mutableListOf<SpeedColoredRouteSegment>()
+
+    var activePoints: MutableList<LatLng>? = null
+    var activeTier: MobileRideSpeedIntensityTierDto? = null
+    var activeGap = false
+
+    fun flush() {
+        val pts = activePoints
+        val tier = activeTier
+        if (pts != null && tier != null && pts.size >= 2) {
+            segments += SpeedColoredRouteSegment(pts, tier, activeGap)
+        }
+        activePoints = null
+        activeTier = null
+    }
+
+    for (i in 1 until points.size) {
+        val prev = points[i - 1]
+        val curr = points[i]
+        if (!curr.connectedToPrevious) {
+            flush()
+            continue
+        }
+        val tier = tiers.getOrElse(i) { MobileRideSpeedIntensityTierDto.UNKNOWN }
+        val isGap = isBackgroundGap(reasons[curr.segmentId.toULong()])
+        val prevLatLng = LatLng(prev.latitudeE7.toDouble() / 1e7, prev.longitudeE7.toDouble() / 1e7)
+        val currLatLng = LatLng(curr.latitudeE7.toDouble() / 1e7, curr.longitudeE7.toDouble() / 1e7)
+        if (activePoints == null || activeTier != tier || activeGap != isGap) {
+            flush()
+            activePoints = mutableListOf(prevLatLng, currLatLng)
+            activeTier = tier
+            activeGap = isGap
+        } else {
+            activePoints?.add(currLatLng)
+        }
+    }
+    flush()
+    return segments
+}
+
 /** Small renderer contract so layout and mode behavior can be tested without MapLibre JNI. */
 interface RideMapSurface {
     val view: View
@@ -63,6 +120,13 @@ interface RideMapSurface {
     var onChargingSpotSelected: ((String) -> Unit)?
     fun show(projection: MobileRideMapRouteProjectionDto)
     fun showRoute(projection: MobileRideMapRouteProjectionDto, fitCamera: Boolean) = show(projection)
+    fun showSpeedColoredRoute(
+        projection: MobileRideMapRouteProjectionDto,
+        segments: List<SpeedColoredRouteSegment>,
+        fitCamera: Boolean,
+    ) = showRoute(projection, fitCamera)
+    fun setLayerMode(mode: RideMapLayerMode) = Unit
+    fun currentLayerMode(): RideMapLayerMode = RideMapLayerMode.STANDARD
     fun followLatestPoint() = recenter()
     var onCameraGesture: (() -> Unit)?
         get() = null
@@ -112,9 +176,12 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private val mapView: MapView
     private var map: MapLibreMap? = null
     private var latestProjection: MobileRideMapRouteProjectionDto? = null
+    private var latestSpeedSegments: List<SpeedColoredRouteSegment> = emptyList()
+    private var layerMode: RideMapLayerMode = RideMapLayerMode.STANDARD
     private var actualLocation: LatLng? = null
     private var detailCursorPoint: LatLng? = null
     private var styleLoaded = false
+    private var styleGeneration = 0L
     private var hostStarted = false
     private var hostResumed = false
     private var active = false
@@ -152,16 +219,9 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
             map = readyMap
             readyMap.uiSettings.isAttributionEnabled = true
             readyMap.uiSettings.isCompassEnabled = true
-            val style = if (ui.dark) DARK_STYLE else LIGHT_STYLE
-            readyMap.setStyle(style) {
-                styleLoaded = true
-                failure.visibility = View.GONE
-                retry.visibility = View.GONE
-                installRouteLayer()
-                latestProjection?.let { showRoute(it, pendingFit) }
-                if (pendingFollow) followLatestPoint() else if (latestProjection == null) focusActualLocationIfAvailable()
-                pendingCameraPosition?.let { readyMap.cameraPosition = it }
-                pendingCameraPosition = null
+            val generation = ++styleGeneration
+            readyMap.setStyle(styleBuilderFor(layerMode)) {
+                applyLoadedStyle(readyMap, generation, fallbackCamera = null, isInitialLoad = true)
             }
             mapView.addOnDidFailLoadingMapListener { _ ->
                 failure.visibility = View.VISIBLE
@@ -199,7 +259,8 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
 
     override fun showRoute(projection: MobileRideMapRouteProjectionDto, fitCamera: Boolean) {
         latestProjection = projection
-        pendingFit = fitCamera
+        latestSpeedSegments = emptyList()
+        pendingFit = pendingFit || fitCamera
         val activeMap = map ?: return
         if (!styleLoaded) return
         val normalJson = routeFeatureCollection(projection, backgroundGap = false)
@@ -207,17 +268,130 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         val style = activeMap.style ?: return
         installRouteLayer()
         style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(normalJson)
+        clearSpeedTierSources(style)
         style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(gapJson)
         style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(endpointFeatureCollection(projection.points))
         style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = false))
         style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = true))
+        updateRouteAccessibilityDescription(projection)
+        if (fitCamera) {
+            pendingFit = false
+            fit(projection.cameraRegion)
+        }
+    }
+
+    override fun showSpeedColoredRoute(
+        projection: MobileRideMapRouteProjectionDto,
+        segments: List<SpeedColoredRouteSegment>,
+        fitCamera: Boolean,
+    ) {
+        if (segments.isEmpty()) {
+            showRoute(projection, fitCamera)
+            return
+        }
+        latestProjection = projection
+        latestSpeedSegments = segments
+        pendingFit = pendingFit || fitCamera
+        val activeMap = map ?: return
+        if (!styleLoaded) return
+        val style = activeMap.style ?: return
+        installRouteLayer()
+        style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(ROUTE_CRUISE_SOURCE)?.setGeoJson(
+            speedSegmentFeatureCollection(segments.filter { !it.isBackgroundGap && it.intensity == MobileRideSpeedIntensityTierDto.CRUISE }),
+        )
+        style.getSourceAs<GeoJsonSource>(ROUTE_FAST_SOURCE)?.setGeoJson(
+            speedSegmentFeatureCollection(segments.filter { !it.isBackgroundGap && it.intensity == MobileRideSpeedIntensityTierDto.FAST }),
+        )
+        style.getSourceAs<GeoJsonSource>(ROUTE_SEND_SOURCE)?.setGeoJson(
+            speedSegmentFeatureCollection(segments.filter { !it.isBackgroundGap && it.intensity == MobileRideSpeedIntensityTierDto.SEND }),
+        )
+        style.getSourceAs<GeoJsonSource>(ROUTE_UNKNOWN_SOURCE)?.setGeoJson(
+            speedSegmentFeatureCollection(segments.filter { !it.isBackgroundGap && it.intensity == MobileRideSpeedIntensityTierDto.UNKNOWN }),
+        )
+        val gapSegments = segments.filter { it.isBackgroundGap }
+        val gapJson = if (gapSegments.isNotEmpty()) speedSegmentFeatureCollection(gapSegments)
+        else routeFeatureCollection(projection, backgroundGap = true)
+        style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(gapJson)
+        style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(endpointFeatureCollection(projection.points))
+        style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = false))
+        style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = true))
+        updateRouteAccessibilityDescription(projection)
+        if (fitCamera) {
+            pendingFit = false
+            fit(projection.cameraRegion)
+        }
+    }
+
+    override fun setLayerMode(mode: RideMapLayerMode) {
+        if (layerMode == mode) return
+        layerMode = mode
+        val activeMap = map ?: return
+        val cameraBeforeSwitch = activeMap.cameraPosition
+        val generation = ++styleGeneration
+        styleLoaded = false
+        failure.visibility = View.GONE
+        retry.visibility = View.GONE
+        activeMap.setStyle(styleBuilderFor(mode)) {
+            applyLoadedStyle(activeMap, generation, fallbackCamera = cameraBeforeSwitch, isInitialLoad = false)
+        }
+    }
+
+    private fun applyLoadedStyle(
+        activeMap: MapLibreMap,
+        generation: Long,
+        fallbackCamera: CameraPosition?,
+        isInitialLoad: Boolean,
+    ) {
+        if (destroyed || generation != styleGeneration) return
+        styleLoaded = true
+        failure.visibility = View.GONE
+        retry.visibility = View.GONE
+        installRouteLayer()
+        val restoredCamera = pendingCameraPosition
+        pendingCameraPosition = null
+        val fit = restoredCamera == null && pendingFit
+        renderActiveProjection(fitCamera = fit)
+        if (fit) {
+            pendingFit = false
+        } else if (restoredCamera != null) {
+            pendingFit = false
+            pendingFollow = false
+            activeMap.cameraPosition = restoredCamera
+        } else if (pendingFollow) {
+            followLatestPoint()
+        } else if (isInitialLoad) {
+            if (latestProjection == null) focusActualLocationIfAvailable()
+        } else {
+            fallbackCamera?.let { activeMap.cameraPosition = it }
+        }
+    }
+
+    override fun currentLayerMode(): RideMapLayerMode = layerMode
+
+    private fun renderActiveProjection(fitCamera: Boolean) {
+        val projection = latestProjection ?: return
+        if (latestSpeedSegments.isNotEmpty()) {
+            showSpeedColoredRoute(projection, latestSpeedSegments, fitCamera)
+        } else {
+            showRoute(projection, fitCamera)
+        }
+    }
+
+    private fun updateRouteAccessibilityDescription(projection: MobileRideMapRouteProjectionDto) {
         val singletonLabels = projection.segments.filter { it.visiblePointCount == 1uL }.map {
             context.getString(R.string.ride_map_singleton_marker_accessibility,
                 context.getString(segmentReasonString(it.startReason)))
         }
         mapView.contentDescription = listOf(context.getString(R.string.ride_map_title), *singletonLabels.toTypedArray())
             .joinToString(". ")
-        if (fitCamera) fit(projection.cameraRegion)
+    }
+
+    private fun clearSpeedTierSources(style: Style) {
+        style.getSourceAs<GeoJsonSource>(ROUTE_CRUISE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(ROUTE_FAST_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(ROUTE_SEND_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(ROUTE_UNKNOWN_SOURCE)?.setGeoJson(EMPTY_ROUTES)
     }
 
     override fun showCurrentLocation(latitude: Double, longitude: Double) {
@@ -241,9 +415,13 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
 
     override fun clearRoute() {
         latestProjection = null
+        latestSpeedSegments = emptyList()
+        pendingFit = false
+        pendingFollow = false
         clearDetailCursorMarker()
         val style = map?.style ?: return
         style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        clearSpeedTierSources(style)
         style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
         style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(EMPTY_ROUTES)
         style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(EMPTY_ROUTES)
@@ -346,11 +524,23 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
 
     private fun installRouteLayer() {
         val style = map?.style ?: return
+        val palette = analyticsPalette(ui)
         if (style.getSource(ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(ROUTE_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(ROUTE_LAYER) == null) style.addLayer(LineLayer(ROUTE_LAYER, ROUTE_SOURCE).withProperties(
             PropertyFactory.lineColor(ui.brand), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
             PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round"),
         ))
+        fun ensureTierLayer(sourceId: String, layerId: String, color: Int) {
+            if (style.getSource(sourceId) == null) style.addSource(GeoJsonSource(sourceId, EMPTY_ROUTES))
+            if (style.getLayer(layerId) == null) style.addLayer(LineLayer(layerId, sourceId).withProperties(
+                PropertyFactory.lineColor(color), PropertyFactory.lineWidth(4.5f), PropertyFactory.lineOpacity(0.95f),
+                PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round"),
+            ))
+        }
+        ensureTierLayer(ROUTE_UNKNOWN_SOURCE, ROUTE_UNKNOWN_LAYER, palette.muted)
+        ensureTierLayer(ROUTE_CRUISE_SOURCE, ROUTE_CRUISE_LAYER, palette.safe)
+        ensureTierLayer(ROUTE_FAST_SOURCE, ROUTE_FAST_LAYER, palette.caution)
+        ensureTierLayer(ROUTE_SEND_SOURCE, ROUTE_SEND_LAYER, palette.alert)
         if (style.getSource(GAP_ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(GAP_ROUTE_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(GAP_ROUTE_LAYER) == null) style.addLayer(LineLayer(GAP_ROUTE_LAYER, GAP_ROUTE_SOURCE).withProperties(
             PropertyFactory.lineColor(ui.brand), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
@@ -426,15 +616,31 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private fun retryStyle() {
         val activeMap = map ?: return
         val cameraBeforeRetry = activeMap.cameraPosition
+        val generation = ++styleGeneration
         styleLoaded = false
         failure.visibility = View.GONE
         retry.visibility = View.GONE
-        activeMap.setStyle(if (ui.dark) DARK_STYLE else LIGHT_STYLE) {
-            styleLoaded = true
-            installRouteLayer()
-            latestProjection?.let { showRoute(it, false) }
-            if (pendingFollow) followLatestPoint() else activeMap.cameraPosition = cameraBeforeRetry
+        activeMap.setStyle(styleBuilderFor(layerMode)) {
+            applyLoadedStyle(activeMap, generation, fallbackCamera = cameraBeforeRetry, isInitialLoad = false)
         }
+    }
+
+    private fun styleBuilderFor(mode: RideMapLayerMode): Style.Builder = when (mode) {
+        RideMapLayerMode.STANDARD -> Style.Builder().fromUri(if (ui.dark) DARK_STYLE else LIGHT_STYLE)
+        RideMapLayerMode.SATELLITE -> Style.Builder().fromJson(SATELLITE_STYLE_JSON)
+        RideMapLayerMode.HYBRID -> Style.Builder().fromJson(HYBRID_STYLE_JSON)
+    }
+
+    private fun speedSegmentFeatureCollection(segments: List<SpeedColoredRouteSegment>): String {
+        val features = JSONArray()
+        segments.forEach { segment ->
+            if (segment.points.size < 2) return@forEach
+            val coordinates = JSONArray()
+            segment.points.forEach { coordinates.put(JSONArray().put(it.longitude).put(it.latitude)) }
+            val geometry = JSONObject().put("type", "LineString").put("coordinates", coordinates)
+            features.put(JSONObject().put("type", "Feature").put("properties", JSONObject()).put("geometry", geometry))
+        }
+        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
     }
 
     private fun routeFeatureCollection(projection: MobileRideMapRouteProjectionDto, backgroundGap: Boolean): String {
@@ -505,6 +711,14 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     companion object {
         private const val ROUTE_SOURCE = "cutout-ride-route"
         private const val ROUTE_LAYER = "cutout-ride-route-line"
+        private const val ROUTE_CRUISE_SOURCE = "cutout-ride-route-cruise"
+        private const val ROUTE_CRUISE_LAYER = "cutout-ride-route-cruise-line"
+        private const val ROUTE_FAST_SOURCE = "cutout-ride-route-fast"
+        private const val ROUTE_FAST_LAYER = "cutout-ride-route-fast-line"
+        private const val ROUTE_SEND_SOURCE = "cutout-ride-route-send"
+        private const val ROUTE_SEND_LAYER = "cutout-ride-route-send-line"
+        private const val ROUTE_UNKNOWN_SOURCE = "cutout-ride-route-unknown"
+        private const val ROUTE_UNKNOWN_LAYER = "cutout-ride-route-unknown-line"
         private const val GAP_ROUTE_SOURCE = "cutout-ride-route-gaps"
         private const val GAP_ROUTE_LAYER = "cutout-ride-route-gap-line"
         private const val ENDPOINT_SOURCE = "cutout-ride-endpoints"
@@ -522,6 +736,10 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         private const val EMPTY_ROUTES = "{\"type\":\"FeatureCollection\",\"features\":[]}"
         private const val LIGHT_STYLE = "https://tiles.openfreemap.org/styles/positron"
         private const val DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
+        private const val SATELLITE_STYLE_JSON =
+            "{\"version\":8,\"sources\":{\"esri-sat\":{\"type\":\"raster\",\"tiles\":[\"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}\"],\"tileSize\":256}},\"layers\":[{\"id\":\"esri-sat-layer\",\"type\":\"raster\",\"source\":\"esri-sat\"}]}"
+        private const val HYBRID_STYLE_JSON =
+            "{\"version\":8,\"sources\":{\"esri-sat\":{\"type\":\"raster\",\"tiles\":[\"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}\"],\"tileSize\":256},\"osm-labels\":{\"type\":\"raster\",\"tiles\":[\"https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}\"],\"tileSize\":256}},\"layers\":[{\"id\":\"esri-sat-layer\",\"type\":\"raster\",\"source\":\"esri-sat\"},{\"id\":\"osm-labels-layer\",\"type\":\"raster\",\"source\":\"osm-labels\"}]}"
     }
 }
 
@@ -686,7 +904,13 @@ class RideMapPanel(
         historyPage.visibility = View.GONE
         chargingPage.visibility = View.GONE
         chargingPage.onLayoutModeChanged = ::updatePresentationOrder
-        history.onChanged = { historyPage.render(); updateMapVisibility(); updateMapHeight(height) }
+        history.onChanged = {
+            if (mode == Mode.HISTORY) {
+                historyPage.render()
+                updateMapVisibility()
+                updateMapHeight(height)
+            }
+        }
         updatePresentationOrder()
         refreshModeButtons()
         closeObserver = runtime.observe(::render)
@@ -743,6 +967,7 @@ class RideMapPanel(
         updatePresentationOrder()
         when (value) {
             Mode.LIVE -> {
+                mapView.setLayerMode(RideMapLayerMode.STANDARD)
                 lastProjectionRevision = null
                 lastProjectedRideId = null
                 render(lastPresentation)
@@ -752,7 +977,11 @@ class RideMapPanel(
                 historyLoaded = true
                 history.refresh(preserveSelection = true)
             }
-            Mode.CHARGING -> { mapView.clearRoute(); chargingPage.activate() }
+            Mode.CHARGING -> {
+                mapView.setLayerMode(RideMapLayerMode.STANDARD)
+                mapView.clearRoute()
+                chargingPage.activate()
+            }
         }
         mapView.restoreCameraPosition(cameraPositions[value])
         updateCameraControl()
@@ -894,7 +1123,7 @@ class RideMapPanel(
 
     private fun shouldShowMap(): Boolean = when (mode) {
         Mode.LIVE -> latestLiveProjection?.points?.isNotEmpty() == true
-        Mode.HISTORY -> history.state.rides.isNotEmpty()
+        Mode.HISTORY -> history.state.rides.isNotEmpty() || history.state.selectedWeek != null
         Mode.CHARGING -> chargingPage.isMapMode
     }
 

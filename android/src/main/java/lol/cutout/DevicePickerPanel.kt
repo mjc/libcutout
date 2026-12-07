@@ -12,6 +12,7 @@ import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -24,6 +25,7 @@ import java.util.Locale
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateAction
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateSection
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 
@@ -54,6 +56,7 @@ class DevicePickerPanel(
     private val onConnect: (String) -> Unit,
     private val onRenameGarageVehicle: (String, String?) -> Unit = { _, _ -> },
     private val onRemoveGarageVehicle: (String) -> Unit = {},
+    private val onStartDemo: (MobileDemoVehicleProfileDto) -> Unit = {},
     private val nowWallClockMs: () -> Long = System::currentTimeMillis,
 ) : ScrollView(context) {
     private val appContext = context
@@ -71,6 +74,8 @@ class DevicePickerPanel(
     private var lastPresentation = BlePresentation()
     private var lastPermitted = true
     private var lastEnabled = true
+    private var lastHasScanned = false
+    private var hasRendered = false
     private var pendingGarageConnectId: String? = null
     private val status = ui.row()
     private val rows = ui.column()
@@ -88,6 +93,18 @@ class DevicePickerPanel(
     private var renderedRecovery: List<Boolean>? = null
 
     private enum class GarageActionState { CONNECT, CONNECTING, RETRY }
+
+    private data class DemoProfileButtonSpec(
+        val profile: MobileDemoVehicleProfileDto,
+        val labelRes: Int,
+        val buttonTag: String,
+    )
+
+    private val demoProfileButtons = listOf(
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE, R.string.demo_profile_euc, "demo_profile_euc"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD, R.string.demo_profile_vesc, "demo_profile_vesc"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD, R.string.demo_profile_eskate, "demo_profile_eskate"),
+    )
 
     init {
         isFillViewport = true
@@ -149,12 +166,50 @@ class DevicePickerPanel(
         recoveryPanel.addView(settingsAction, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         content.addView(recoveryPanel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
         content.addView(rows, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
+
+        val demoSection = ui.column().apply {
+            tag = "picker_demo_section"
+            setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
+            background = ui.rounded(20)
+        }
+        demoSection.addView(ui.text(appContext.getString(R.string.demo_section_title), 18f, true).apply {
+            tag = "picker_demo_header"
+            isAccessibilityHeading = true
+        })
+        demoSection.addView(
+            ui.text(appContext.getString(R.string.demo_section_subtitle), 14f, false, ui.muted),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) },
+        )
+        demoProfileButtons.forEachIndexed { index, spec ->
+            val label = appContext.getString(spec.labelRes)
+            val button = ui.gloveButton(
+                title = label,
+                fill = ui.background,
+                textColor = ui.foreground,
+                borderColor = ui.stroke,
+                borderWidthDp = 1f,
+                minHeightDp = 52,
+            ) {
+                onStartDemo(spec.profile)
+            }.apply {
+                tag = spec.buttonTag
+                maxLines = 2
+                contentDescription = label
+            }
+            demoSection.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(if (index == 0) 12 else 8)
+            })
+        }
+        content.addView(demoSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(20) })
     }
 
     /** Updates saved garage vehicles and refreshes their rows against current connection state. */
     fun setGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
         garageVehicles = vehicles
         renderGarage()
+        if (hasRendered) {
+            renderNearby(lastPresentation, lastPermitted, lastEnabled, lastHasScanned)
+        }
     }
 
     /** Refreshes visible presentation while retaining row views for stable device identities. */
@@ -162,6 +217,8 @@ class DevicePickerPanel(
         lastPresentation = value
         lastPermitted = permitted
         lastEnabled = enabled
+        lastHasScanned = hasScanned
+        hasRendered = true
         val tokenPlatformId = value.session?.connection?.token?.platformIdentifier
         if (tokenPlatformId != null) {
             pendingGarageConnectId = null
@@ -169,7 +226,10 @@ class DevicePickerPanel(
             pendingGarageConnectId = null
         }
         renderGarage()
+        renderNearby(value, permitted, enabled, hasScanned)
+    }
 
+    private fun renderNearby(value: BlePresentation, permitted: Boolean, enabled: Boolean, hasScanned: Boolean) {
         val statusText = status.findViewWithTag<TextView>("picker_status_text")
         val spinner = status.findViewWithTag<ProgressBar>("picker_spinner")
         val statusGlyph = status.findViewWithTag<View>("picker_status_glyph")
@@ -205,7 +265,8 @@ class DevicePickerPanel(
         spinner.visibility = if (showsActivity) View.VISIBLE else View.GONE
         statusGlyph.visibility = if (showsActivity) View.GONE else View.VISIBLE
 
-        val discovered = relevantDevices
+        val garageIds = garageVehicles.mapTo(hashSetOf()) { it.platformIdentifier.lowercase(Locale.US) }
+        val discovered = relevantDevices.filterNot { garageIds.contains(it.id.lowercase(Locale.US)) }
         val activeIds = discovered.mapTo(hashSetOf()) { it.id }
         val staleIds = rowViews.keys.filterNot(activeIds::contains)
         staleIds.forEach { id -> rowViews.remove(id)?.let(rows::removeView) }
@@ -220,7 +281,7 @@ class DevicePickerPanel(
             row.update(device)
         }
         reorderRowsIfNeeded(discovered.map { it.id })
-        updateRecovery(permissionNeeded, bluetoothOff, value.problem, hasScanned && discovered.isEmpty())
+        updateRecovery(permissionNeeded, bluetoothOff, value.problem, hasScanned && relevantDevices.isEmpty())
     }
 
     private fun renderGarage() {

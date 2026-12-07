@@ -25,6 +25,7 @@ import lol.cutout.CutoutUi
 import lol.cutout.DevicePickerPanel
 import lol.cutout.GarageSnapshotState
 import lol.cutout.NativePhase
+import lol.cutout.NearbyPev
 import lol.cutout.R
 import lol.cutout.RideDetailTimelineView
 import lol.cutout.RideHistoryController
@@ -53,6 +54,7 @@ import org.robolectric.shadows.ShadowPopupMenu
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.cutout_mobile_ffi.BatteryLevel
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
+import uniffi.cutout_mobile_ffi.DiscoveryServiceUuid
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
@@ -82,6 +84,7 @@ import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
 import uniffi.cutout_mobile_ffi.Voltage
 import uniffi.cutout_mobile_ffi.VoltageReading
 import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
+import uniffi.cutout_mobile_ffi.mobileDiscoveryCandidateFromAdvertisement
 import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 
 @RunWith(RobolectricTestRunner::class)
@@ -1144,6 +1147,66 @@ class LocalGarageAndRideAnalyticsTest {
         courseDegrees = 45.0,
         courseAccuracyDegrees = 2.0,
     )
+
+    @Test
+    fun devicePickerDeduplicatesGarageVehiclesFromNearbyRows() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val panel = DevicePickerPanel(
+            context = activity,
+            onScan = {},
+            onOpenSettings = {},
+            onOpenConfiguration = {},
+            onConnect = {},
+        )
+        activity.setContentView(panel)
+
+        fun nearbyDevice(id: String, name: String): NearbyPev {
+            val parsed = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
+            val uuidBytes = ByteBuffer.allocate(16)
+                .putLong(parsed.mostSignificantBits)
+                .putLong(parsed.leastSignificantBits)
+                .array()
+            val candidate = mobileDiscoveryCandidateFromAdvertisement(
+                id,
+                name,
+                listOf(DiscoveryServiceUuid(uuidBytes)),
+            )
+            return NearbyPev(id, candidate.displayName, -58, candidate.isPickerCandidate, candidate, name)
+        }
+
+        val savedId = "AA:BB:CC:DD:EE:10"
+        val otherId = "AA:BB:CC:DD:EE:20"
+        val presentation = BlePresentation(
+            devices = listOf(
+                nearbyDevice(savedId, "VESC BLE UART"),
+                nearbyDevice(otherId, "VESC BLE UART 2"),
+            ),
+        )
+        panel.render(presentation, permitted = true, enabled = true, hasScanned = true)
+        layoutAtPhoneSize(activity, panel)
+        assertTrue(children(panel).any { it.tag == "picker_row:$savedId" })
+        assertTrue(children(panel).any { it.tag == "picker_row:$otherId" })
+
+        val garageVehicle = MobileGarageVehicleDto(
+            platformIdentifier = savedId,
+            displayName = "VESC BLE UART",
+            nickname = "Float Board",
+            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+            lastConnectedAtMs = 1_800_000_000_000uL,
+            lastBatteryPercent = 82u,
+            lastVoltageMv = 60_300u,
+            lastOdometerMm = 92_100_000u,
+            batteryObservedAtMs = 1_800_000_000_000uL,
+        )
+        panel.setGarageVehicles(listOf(garageVehicle))
+        layoutAtPhoneSize(activity, panel)
+
+        assertTrue(children(panel).any { it.tag == "picker_garage_row:$savedId" })
+        assertFalse(children(panel).any { it.tag == "picker_row:$savedId" })
+        assertTrue(children(panel).any { it.tag == "picker_row:$otherId" })
+        assertEquals(View.GONE, tagged<View>(panel, "picker_recovery").visibility)
+    }
 
     private fun layoutAtPhoneSize(context: Context, view: View) {
         val density = context.resources.displayMetrics.density

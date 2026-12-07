@@ -59,6 +59,8 @@ mod ride_analytics;
 pub use ride_analytics::*;
 mod ride_cockpit;
 pub use ride_cockpit::*;
+mod demo_simulator;
+pub use demo_simulator::*;
 mod capture_start;
 pub use capture_start::*;
 mod diagnostic_consent;
@@ -4467,7 +4469,7 @@ pub fn mobile_discovery_candidate_from_detection_resolution(
                     Some(DiscoveryConnectionRoute::ElectricUnicycle),
                 ),
                 (_, Some(cutout_protocols::VehicleKind::Onewheel)) => {
-                    ("Onewheel", Some(DiscoveryConnectionRoute::Onewheel))
+                    ("Float board", Some(DiscoveryConnectionRoute::Onewheel))
                 }
                 (_, Some(cutout_protocols::VehicleKind::Eskate)) => (
                     "Electric skateboard",

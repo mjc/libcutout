@@ -45,6 +45,8 @@ pub enum RideFaceStyle {
     RoadSign,
     /// Visually still rectangular speed window over a solid state plate.
     MechanicalCounter,
+    /// Open swept arc headroom dial with alarm tick and crisp endpoints.
+    SweptArc,
 }
 
 impl RideFaceStyle {
@@ -57,6 +59,7 @@ impl RideFaceStyle {
             Self::EnvelopeRibbon => "envelope_ribbon",
             Self::RoadSign => "road_sign",
             Self::MechanicalCounter => "mechanical_counter",
+            Self::SweptArc => "swept_arc",
         }
     }
 
@@ -69,6 +72,7 @@ impl RideFaceStyle {
             "envelope_ribbon" => Some(Self::EnvelopeRibbon),
             "road_sign" => Some(Self::RoadSign),
             "mechanical_counter" => Some(Self::MechanicalCounter),
+            "swept_arc" => Some(Self::SweptArc),
             _ => None,
         }
     }
@@ -553,12 +557,40 @@ impl HeadroomTraceBuffer {
 
         let mut points = Vec::new();
         let mut previous_at_ms: Option<u64> = None;
+        let mut prev_before_window: Option<&StoredHeadroomSample> = None;
         for sample in &self.samples {
-            if sample.at_ms < window_start || sample.at_ms > now_ms {
+            if sample.at_ms > now_ms {
                 continue;
             }
-            let offset = sample.at_ms.saturating_sub(window_start);
-            let offset_ms = u32::try_from(offset).unwrap_or(window_ms);
+            let age = now_ms.saturating_sub(sample.at_ms);
+            if age > HEADROOM_TRACE_WINDOW_MS {
+                prev_before_window = Some(sample);
+                continue;
+            }
+            let offset_ms = window_ms.saturating_sub(u32::try_from(age).unwrap_or(window_ms));
+            if points.is_empty()
+                && offset_ms > 0
+                && let Some(prev) = prev_before_window
+                && sample.bucket_start_ms.saturating_sub(prev.at_ms)
+                    <= HEADROOM_TRACE_GAP_THRESHOLD_MS
+                && sample.at_ms > prev.at_ms
+                && now_ms >= HEADROOM_TRACE_WINDOW_MS
+            {
+                let span = sample.at_ms - prev.at_ms;
+                let into_span = window_start.saturating_sub(prev.at_ms).min(span);
+                let interpolated = interpolate_permille(
+                    prev.headroom_permille,
+                    sample.headroom_permille,
+                    into_span,
+                    span,
+                );
+                points.push(HeadroomTracePoint {
+                    offset_ms: 0,
+                    headroom_permille: interpolated,
+                    connected_to_previous: false,
+                });
+                previous_at_ms = Some(prev.at_ms);
+            }
             let connected = previous_at_ms.is_some_and(|prev| {
                 sample.bucket_start_ms.saturating_sub(prev) <= HEADROOM_TRACE_GAP_THRESHOLD_MS
             });
@@ -605,14 +637,36 @@ impl HeadroomTraceBuffer {
 
     fn trim_for(&mut self, now_ms: u64) {
         let cutoff = now_ms.saturating_sub(HEADROOM_TRACE_WINDOW_MS);
-        while let Some(front) = self.samples.front() {
-            if front.at_ms < cutoff || self.samples.len() > MAX_HEADROOM_TRACE_SAMPLES {
+        while self.samples.len() > 1 {
+            let drop_for_age = self
+                .samples
+                .get(1)
+                .is_some_and(|second| second.at_ms <= cutoff);
+            if drop_for_age || self.samples.len() > MAX_HEADROOM_TRACE_SAMPLES {
                 let _ = self.samples.pop_front();
             } else {
                 break;
             }
         }
     }
+}
+
+fn interpolate_permille(start: u16, end: u16, numerator: u64, denominator: u64) -> u16 {
+    if denominator == 0 || numerator == 0 {
+        return start;
+    }
+    if numerator >= denominator {
+        return end;
+    }
+    let delta = i128::from(end) - i128::from(start);
+    let scaled = delta * i128::from(numerator);
+    let rounded = if scaled >= 0 {
+        (scaled + i128::from(denominator) / 2) / i128::from(denominator)
+    } else {
+        (scaled - i128::from(denominator) / 2) / i128::from(denominator)
+    };
+    let value = (i128::from(start) + rounded).clamp(0, 1_000);
+    u16::try_from(value).unwrap_or(start)
 }
 
 fn compute_trend(
@@ -968,6 +1022,32 @@ mod tests {
         assert_eq!(proj.points[0].headroom_permille, 220);
         // Live latest reading reflects immediate recovery even inside the same coalescing slice.
         assert_eq!(proj.latest_headroom_permille, Some(480));
+    }
+
+    #[test]
+    fn headroom_trace_anchors_right_edge_and_interpolates_left_window_boundary() {
+        let mut trace = HeadroomTraceBuffer::new();
+        // Early timestamps (< 10s window) still anchor `now` at offset_ms == window_ms.
+        trace.record(MonotonicTimestamp::from_milliseconds(0), 800);
+        trace.record(MonotonicTimestamp::from_milliseconds(500), 750);
+        let early = trace.project(MonotonicTimestamp::from_milliseconds(500), 2_000, 200);
+        assert_eq!(early.points.len(), 2);
+        assert_eq!(early.points[0].offset_ms, 9_500);
+        assert_eq!(early.points[1].offset_ms, 10_000);
+
+        // Once samples cross the 10s left boundary, an interpolated anchor at offset_ms == 0
+        // keeps the left edge steady instead of jumping by a sample interval.
+        for t in (1_000..=10_500).step_by(500) {
+            let val = if t == 1_000 { 600 } else { 700 };
+            trace.record(MonotonicTimestamp::from_milliseconds(t), val);
+        }
+        let rolling = trace.project(MonotonicTimestamp::from_milliseconds(10_750), 2_000, 200);
+        assert_eq!(rolling.points[0].offset_ms, 0);
+        assert!(!rolling.points[0].connected_to_previous);
+        assert!(rolling.points[1].connected_to_previous);
+        assert_eq!(rolling.points[1].offset_ms, 250);
+        // Halfway between t=500 (750) and t=1000 (600) -> 675.
+        assert_eq!(rolling.points[0].headroom_permille, 675);
     }
 
     #[test]

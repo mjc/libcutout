@@ -200,12 +200,16 @@ public struct GarageVehicleSilhouette: View {
 /// Reusable garage card displaying saved vehicle identity, odometer, saved battery age,
 /// fixed-height trailing connection slot, and a compact rename/remove menu.
 public struct GarageVehicleCard: View {
+    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let vehicle: MobileGarageVehicleDto
     public let actionState: GarageVehicleConnectionActionState
     public let nowWallClockMs: UInt64
     public let speedUnit: String
+    public let isPrimary: Bool
     public let onConnect: () -> Void
     public let onRename: (String?) -> Void
     public let onRemove: () -> Void
@@ -218,6 +222,7 @@ public struct GarageVehicleCard: View {
         actionState: GarageVehicleConnectionActionState,
         nowWallClockMs: UInt64 = UInt64(max(0, Date().timeIntervalSince1970 * 1_000)),
         speedUnit: String = RideUnits.speedUnit,
+        isPrimary: Bool = false,
         onConnect: @escaping () -> Void,
         onRename: @escaping (String?) -> Void,
         onRemove: @escaping () -> Void
@@ -226,9 +231,19 @@ public struct GarageVehicleCard: View {
         self.actionState = actionState
         self.nowWallClockMs = nowWallClockMs
         self.speedUnit = speedUnit
+        self.isPrimary = isPrimary
         self.onConnect = onConnect
         self.onRename = onRename
         self.onRemove = onRemove
+    }
+
+    private var palette: RideCockpitPaletteTokens {
+        environmentPalette
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
     }
 
     private var trimmedNickname: String? {
@@ -266,40 +281,43 @@ public struct GarageVehicleCard: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 12) {
-                GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
-                    .frame(width: 48, height: 48)
+        let resolvedPalette = palette
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(primaryTitle)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(PevDashboardColors.primaryText)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let secondaryLine {
-                        Text(secondaryLine)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
+                        GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
+                            .frame(width: 44, height: 44)
+                        identityTextBlock(palette: resolvedPalette)
+                        optionsMenu
                     }
+                    trailingActionSlot(palette: resolvedPalette)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                optionsMenu
-            }
-
-            HStack(alignment: .center, spacing: 12) {
-                savedBatteryBlock
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                trailingActionSlot
+            } else {
+                HStack(alignment: .center, spacing: 10) {
+                    GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
+                        .frame(width: 44, height: 44)
+                    identityTextBlock(palette: resolvedPalette)
+                    optionsMenu
+                    trailingActionSlot(palette: resolvedPalette)
+                }
             }
         }
-        .padding(16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 24))
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(resolvedPalette.card)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(
+                            isPrimary ? resolvedPalette.accent : resolvedPalette.border,
+                            lineWidth: resolvedPalette.borderWidth
+                        )
+                )
+        )
         .contextMenu {
             menuItems
         }
@@ -320,21 +338,34 @@ public struct GarageVehicleCard: View {
         .accessibilityIdentifier("garage.vehicle.\(vehicle.platformIdentifier)")
     }
 
-    @ViewBuilder
-    private var savedBatteryBlock: some View {
-        if let batterySummary {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(batterySummary.readingText)
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(PevDashboardColors.primaryText)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                Text(batterySummary.ageText)
+    private func identityTextBlock(palette: RideCockpitPaletteTokens) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(primaryTitle)
+                .font(.body.weight(.bold))
+                .foregroundStyle(palette.ink)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: true)
+            if let secondaryLine {
+                Text(secondaryLine)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.mutedInk)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("garage.battery.\(vehicle.platformIdentifier)")
+            savedBatteryBlock(palette: palette)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func savedBatteryBlock(palette: RideCockpitPaletteTokens) -> some View {
+        if let batterySummary {
+            Text("\(batterySummary.readingText) · \(batterySummary.ageText)")
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(palette.mutedInk)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("garage.battery.\(vehicle.platformIdentifier)")
         } else {
             Text(
                 GarageReadingAgeFormatter.ageText(
@@ -343,70 +374,64 @@ public struct GarageVehicleCard: View {
                 )
             )
             .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(palette.mutedInk)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }
     }
 
     /// Fixed-width, 56pt-tall trailing action slot so row text never jumps or reflows
     /// across Connect / Connecting / Retry transitions.
-    private var trailingActionSlot: some View {
-        Button(action: onConnect) {
-            HStack(spacing: 6) {
+    private func trailingActionSlot(palette: RideCockpitPaletteTokens) -> some View {
+        let fg: Color
+        let bg: Color
+        let stroke: Color
+        let strokeWidth: CGFloat
+        switch actionState {
+        case .connect:
+            fg = palette.accentInk
+            bg = palette.accent
+            stroke = .clear
+            strokeWidth = 0
+        case .connecting:
+            fg = palette.ink
+            bg = palette.elevatedCard
+            stroke = palette.border
+            strokeWidth = max(1, palette.borderWidth)
+        case .retry:
+            fg = palette.staleInk
+            bg = palette.staleFill
+            stroke = palette.alert
+            strokeWidth = 1.5
+        }
+
+        return Button(action: onConnect) {
+            HStack(spacing: 5) {
                 if actionState == .connecting {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(.black)
+                        .tint(fg)
                         .accessibilityHidden(true)
                 }
                 Text(actionState.title)
-                    .font(.subheadline.weight(.bold))
+                    .font(.caption.weight(.bold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.75)
             }
-            .foregroundStyle(actionForeground)
-            .frame(width: 104, height: 56)
-            .background(actionBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 10)
+            .foregroundStyle(fg)
+            .frame(width: 118, height: 56)
+            .background(bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(actionBorder, lineWidth: actionState == .retry ? 1.5 : 0)
+                    .stroke(stroke, lineWidth: strokeWidth)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!actionState.isActionable)
-        .frame(width: 104, height: 56)
+        .frame(width: 118, height: 56)
         .accessibilityLabel("\(actionState.title), \(primaryTitle)")
         .accessibilityIdentifier("garage.connect.\(vehicle.platformIdentifier)")
-    }
-
-    private var actionBackground: Color {
-        switch actionState {
-        case .connect:
-            PevDashboardColors.yellow
-        case .connecting:
-            PevDashboardColors.yellow.opacity(0.65)
-        case .retry:
-            PevDashboardColors.warningFill
-        }
-    }
-
-    private var actionForeground: Color {
-        switch actionState {
-        case .connect, .connecting:
-            .black
-        case .retry:
-            PevDashboardColors.warningText
-        }
-    }
-
-    private var actionBorder: Color {
-        switch actionState {
-        case .retry:
-            PevDashboardColors.warningStroke
-        case .connect, .connecting:
-            .clear
-        }
     }
 
     private var optionsMenu: some View {

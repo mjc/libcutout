@@ -3,6 +3,10 @@ import CutoutMobileFFI
 import SwiftUI
 
 struct DevicePickerView: View {
+    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     let scanState: DevicePickerScanState?
     var connectionPhase: SessionConnectionPhase? = nil
     let pair: (DevicePickerRow) -> Void
@@ -12,14 +16,31 @@ struct DevicePickerView: View {
     var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
     var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
     var removeGarageVehicle: (String) -> Void = { _ in }
+    var startDemo: (MobileDemoVehicleProfileDto) -> Void = { _ in }
     @State private var lastAttemptedGaragePlatformID: String?
 
     private var renderedScanState: DevicePickerScanState {
         scanState ?? DevicePickerScanState(status: .idle, rows: [])
     }
 
+    private var palette: RideCockpitPaletteTokens {
+        environmentPalette
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
+
     private var sections: DevicePickerSections {
         renderedScanState.sections
+    }
+
+    var visibleNearbyRows: [DevicePickerRow] {
+        let garagePlatformIDs = Set(garageVehicles.map { $0.platformIdentifier.lowercased() })
+        return (sections.supported + sections.probeRecommended).filter {
+            !garagePlatformIDs.contains($0.id.lowercased())
+        }
     }
 
     var body: some View {
@@ -51,28 +72,8 @@ struct DevicePickerView: View {
 
                 PevScreenTitleBlock(
                     title: localizedAppText("picker.title"),
-                    subtitle: localizedAppText("picker.subtitle.nearby_devices")
+                    subtitle: garageVehicles.isEmpty ? localizedAppText("picker.subtitle.nearby_devices") : ""
                 )
-
-                HStack(spacing: 10) {
-                    if connectionPresentation.showsActivity {
-                        ProgressView()
-                            .tint(PevColors.yellow)
-                            .accessibilityHidden(true)
-                    } else if let symbol = connectionPresentation.symbolName {
-                        Image(systemName: symbol)
-                            .foregroundStyle(PevColors.yellow)
-                            .accessibilityHidden(true)
-                    }
-                    Text(connectionPresentation.title)
-                        .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .id("device-picker.connection-status")
-                .accessibilityIdentifier("device-picker.connection-status")
 
                 VStack(alignment: .leading, spacing: 18) {
                     DevicePickerGarageSection(
@@ -88,17 +89,40 @@ struct DevicePickerView: View {
                         onRemove: removeGarageVehicle
                     )
 
-                    let nearbyRows = sections.supported + sections.probeRecommended
-                    if !garageVehicles.isEmpty, !nearbyRows.isEmpty {
+                    let nearbyRows = visibleNearbyRows
+                    if !garageVehicles.isEmpty {
                         PevDashboardSectionLabel(
                             title: localizedAppText("picker.subtitle.nearby_devices"),
                             font: .headline.weight(.semibold)
                         )
                     }
+
+                    HStack(spacing: 10) {
+                        if connectionPresentation.showsActivity {
+                            ProgressView()
+                                .tint(palette.accent)
+                                .accessibilityHidden(true)
+                        } else if let symbol = connectionPresentation.symbolName {
+                            Image(systemName: symbol)
+                                .foregroundStyle(palette.accent)
+                                .accessibilityHidden(true)
+                        }
+                        Text(connectionPresentation.title)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.mutedInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .id("device-picker.connection-status")
+                    .accessibilityIdentifier("device-picker.connection-status")
+
                     deviceSection(
                         rows: nearbyRows,
                         action: pair
                     )
+
+                    DevicePickerDemoSection(onSelectProfile: startDemo)
 
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,9 +131,9 @@ struct DevicePickerView: View {
                 proxy.scrollTo("device-picker.connection-status", anchor: .top)
             }
         }
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(palette.ink)
         .buttonStyle(.plain)
-        .tint(PevColors.yellow)
+        .tint(palette.accent)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("device-picker.screen")
     }

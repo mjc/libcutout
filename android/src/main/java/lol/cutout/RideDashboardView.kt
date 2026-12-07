@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +30,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Space
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.DistanceReading
@@ -44,11 +46,13 @@ import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
+import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRideCockpitTracker
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
@@ -75,6 +79,7 @@ import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
 import uniffi.cutout_mobile_ffi.rideSpeedDisplay
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal data class RideDetailReading(val label: String, val value: String)
 
@@ -100,6 +105,7 @@ class RideDashboardView(
         val classificationRequirement: MobileVehicleClassificationRequirementDto?,
         val applicationDiscoveryFailed: Boolean,
         val boardDistances: Boolean,
+        val isDemo: Boolean,
     )
 
     private enum class FontScaleClass { STANDARD, SCALED, LARGE }
@@ -138,13 +144,21 @@ class RideDashboardView(
     private var details: List<RideDetailReading> = emptyList()
     private var detailsDialog: AlertDialog? = null
 
+    private var headingPillView: LinearLayout? = null
     private var headingView: TextView? = null
+    private var headingDot: View? = null
+    private var statusPillView: LinearLayout? = null
     private var statusView: TextView? = null
     private var statusDot: View? = null
     private var customizeView: ImageView? = null
     private var closeView: TextView? = null
     private var emptyStatusView: TextView? = null
     private var warningBanner: CockpitWarningBanner? = null
+    private var heroWellView: LinearLayout? = null
+    private var heroTopPlateView: LinearLayout? = null
+    private var heroHeadroomCaptionView: TextView? = null
+    private var heroHeadroomPercentView: TextView? = null
+    private var heroHeadroomLabel: String = ""
     private var speedView: TextView? = null
     private var speedUnitView: TextView? = null
     private var gpsSpeedView: TextView? = null
@@ -166,6 +180,13 @@ class RideDashboardView(
     private var primaryDividerTop: View? = null
     private var classificationRequirement: MobileVehicleClassificationRequirementDto? = null
     private var applicationDiscoveryFailed = false
+    private var detachedAfterAttach = false
+    private var demoState: DemoDashboardState? = null
+    private var demoBannerView: LinearLayout? = null
+    private var demoBannerBadgeView: TextView? = null
+    private var demoBannerMessageView: TextView? = null
+    private var demoDropoutButton: Button? = null
+    private var demoExitButton: Button? = null
 
     private enum class DisplayKind { EUC, STANDARD_VESC, VESC, UNKNOWN }
 
@@ -193,7 +214,12 @@ class RideDashboardView(
         displayPreferences = mobileNormalizeRideDisplayPreferences(preferences)
         customPreferencesLoaded = true
         setBackgroundColor(activePalette().canvas)
-        latestPresentation?.let { render(it, latestChargeEstimate) }
+        val activeDemo = demoState
+        if (activeDemo != null) {
+            renderDemo(activeDemo)
+        } else {
+            latestPresentation?.let { render(it, latestChargeEstimate) }
+        }
     }
 
     /**
@@ -205,6 +231,7 @@ class RideDashboardView(
         expectedDeviceIdentity: String,
         expectedVehicleKind: MobileVehicleKindDto,
     ): Boolean {
+        if (demoState != null) return false
         val loadingIdentity = loadingPreferencesTarget?.deviceIdentity
         if (loadingIdentity != null && loadingIdentity != expectedDeviceIdentity) return false
         val activeIdentity = latestPresentation?.let { current ->
@@ -248,10 +275,17 @@ class RideDashboardView(
             customPreferencesLoaded = false
             lastDefaultVehicleKind = vehicleKind
             setBackgroundColor(activePalette().canvas)
-            latestPresentation?.let { render(it, latestChargeEstimate) }
+            val activeDemo = demoState
+            if (activeDemo != null) {
+                renderDemo(activeDemo)
+            } else {
+                latestPresentation?.let { render(it, latestChargeEstimate) }
+            }
         }
         app.rides.withDatabase({ it.rideDisplayPreferences(deviceIdentity, vehicleKind) }) { result ->
-            if (loadingPreferencesTarget != target || loadingPreferencesGeneration != generation) return@withDatabase
+            if (detachedAfterAttach || loadingPreferencesTarget != target || loadingPreferencesGeneration != generation) {
+                return@withDatabase
+            }
             result.onSuccess { loaded ->
                 applyDisplayPreferences(loaded)
             }.onFailure {
@@ -261,39 +295,68 @@ class RideDashboardView(
         }
     }
 
+    /** Renders an isolated Demo Mode telemetry frame without persisting or touching live BLE state. */
+    fun renderDemo(state: DemoDashboardState) {
+        if (demoState == null) {
+            loadingPreferencesTarget = null
+            loadingPreferencesGeneration += 1
+        }
+        demoState = state
+        renderPresentation(state.presentation, null, null, state)
+    }
+
     fun render(
         value: BlePresentation,
         chargeEstimate: MobileChargeEstimateStateDto? = null,
         vehicleNickname: String? = latestVehicleNickname,
     ) {
-        latestPresentation = value
-        latestChargeEstimate = chargeEstimate
-        latestVehicleNickname = vehicleNickname
+        demoState = null
+        renderPresentation(value, chargeEstimate, vehicleNickname, null)
+    }
+
+    private fun renderPresentation(
+        value: BlePresentation,
+        chargeEstimate: MobileChargeEstimateStateDto?,
+        vehicleNickname: String?,
+        activeDemo: DemoDashboardState?,
+    ) {
+        if (activeDemo == null) {
+            latestPresentation = value
+            latestChargeEstimate = chargeEstimate
+            latestVehicleNickname = vehicleNickname
+        }
         val identity = value.session?.identity
         val connection = value.session?.connection
         val token = connection?.token
         active = connection?.transport?.let { it != MobileConnectionTransportStateDto.DISCONNECTED } == true
 
-        val tracker = requireTracker()
-        if (!active || token == null) {
+        val tracker: MobileRideCockpitTracker? = if (activeDemo != null || !active || token == null) {
             cancelStalenessRefresh()
             if (trackedAttemptToken != null) {
-                tracker.reset()
+                cockpitTracker?.reset()
                 trackedAttemptToken = null
                 lastObservedSnapshot = null
                 lastObservedAtMs = null
             }
-        } else if (trackedAttemptToken != token) {
-            val previousPlatform = trackedAttemptToken?.platformIdentifier
-            cancelStalenessRefresh()
-            tracker.reset()
-            trackedAttemptToken = token
-            lastObservedSnapshot = null
-            lastObservedAtMs = null
-            if (previousPlatform != null && previousPlatform != token.platformIdentifier) {
-                customPreferencesLoaded = false
-                lastDefaultVehicleKind = null
+            if (activeDemo != null) {
+                closeTracker()
             }
+            null
+        } else {
+            val activeTracker = if (detachedAfterAttach) cockpitTracker else requireTracker()
+            if (trackedAttemptToken != token) {
+                val previousPlatform = trackedAttemptToken?.platformIdentifier
+                cancelStalenessRefresh()
+                activeTracker?.reset()
+                trackedAttemptToken = token
+                lastObservedSnapshot = null
+                lastObservedAtMs = null
+                if (previousPlatform != null && previousPlatform != token.platformIdentifier) {
+                    customPreferencesLoaded = false
+                    lastDefaultVehicleKind = null
+                }
+            }
+            activeTracker
         }
 
         val vehicleKind = identity?.vehicleKind
@@ -337,39 +400,51 @@ class RideDashboardView(
                 MobileVehicleKindDto.ELECTRIC_UNICYCLE -> DisplayKind.EUC
                 else -> DisplayKind.UNKNOWN
             }
-            MobileProtocolFamilyDto.BACKFIRE, MobileProtocolFamilyDto.CATALOG, null -> DisplayKind.UNKNOWN
+            MobileProtocolFamilyDto.BACKFIRE, null -> DisplayKind.UNKNOWN
         }
-
+        val telemetryFresh: Boolean
+        val traceProjection: MobileHeadroomTraceProjectionDto
+        val sessionPeaks: MobileRideSessionPeaksDto
+        val isStaleTelemetry: Boolean
+        val headroomStale: Boolean
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
-        val telemetryFresh = telemetrySampleIsFresh(
-            snapshot?.atMs?.milliseconds,
-            nowMs,
-        )
-        if (readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null && telemetryFresh) {
-            val observedAt = snapshot.atMs?.milliseconds ?: nowMs
-            if (snapshot != lastObservedSnapshot || observedAt != lastObservedAtMs) {
-                tracker.observeSnapshot(snapshot, observedAt)
-                lastObservedSnapshot = snapshot
-                lastObservedAtMs = observedAt
+        if (activeDemo != null) {
+            telemetryFresh = !activeDemo.inDropout
+            traceProjection = activeDemo.traceProjection
+            sessionPeaks = activeDemo.sessionPeaks
+            isStaleTelemetry = activeDemo.inDropout
+            headroomStale = activeDemo.inDropout || (displayKind != DisplayKind.UNKNOWN && traceProjection.isStale)
+        } else {
+            telemetryFresh = telemetrySampleIsFresh(
+                snapshot?.atMs?.milliseconds,
+                nowMs,
+            )
+            if (readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null && telemetryFresh && tracker != null) {
+                val observedAt = snapshot.atMs?.milliseconds ?: nowMs
+                if (snapshot != lastObservedSnapshot || observedAt != lastObservedAtMs) {
+                    tracker.observeSnapshot(snapshot, observedAt)
+                    lastObservedSnapshot = snapshot
+                    lastObservedAtMs = observedAt
+                }
             }
+            traceProjection = tracker?.projectHeadroomTrace(
+                nowMs,
+                TELEMETRY_STALE_AFTER_MS,
+                displayPreferences.alarmHeadroomPermille,
+            ) ?: emptyTraceProjection(displayPreferences.alarmHeadroomPermille)
+            sessionPeaks = tracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
+            isStaleTelemetry = snapshot != null && !telemetryFresh
+            headroomStale = snapshot != null && (!telemetryFresh || traceProjection.isStale)
         }
-        val traceProjection = tracker.projectHeadroomTrace(
-            nowMs,
-            TELEMETRY_STALE_AFTER_MS,
-            displayPreferences.alarmHeadroomPermille,
-        )
-        val sessionPeaks = tracker.sessionPeaks()
-        val isStaleTelemetry = snapshot != null && !telemetryFresh
-        val headroomStale = snapshot != null && (!telemetryFresh || traceProjection.isStale)
         val liveTelemetryFresh = !isStaleTelemetry && telemetryFresh
         val headroomFresh = liveTelemetryFresh && !headroomStale
         val liveSnapshot = snapshot.takeIf { liveTelemetryFresh }
         val liveBms = value.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveTelemetryFresh }
         val speedObservedAt = liveSnapshot?.speedObservedAtMs?.milliseconds
         val speedFresh = liveSnapshot?.speed != null &&
-            (speedObservedAt == null || telemetrySampleIsFresh(speedObservedAt, nowMs))
+            (activeDemo != null || speedObservedAt == null || telemetrySampleIsFresh(speedObservedAt, nowMs))
 
-        if (active && readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null) {
+        if (activeDemo == null && active && readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null) {
             val expiringTimestamps = buildList {
                 liveSnapshot.atMs?.milliseconds?.takeIf { telemetrySampleIsFresh(it, nowMs) }?.let(::add)
                 if (speedFresh) {
@@ -391,9 +466,12 @@ class RideDashboardView(
         }
 
         val activeVescWarning = if (displayKind == DisplayKind.VESC && liveSnapshot != null) vescWarningTitle(liveSnapshot) else null
-        warningStatus = activeVescWarning != null || isStaleTelemetry
+        warningStatus = activeVescWarning != null || isStaleTelemetry ||
+            (activeDemo != null && !activeDemo.inDropout && activeDemo.frame.warningActive)
 
         statusText = when {
+            activeDemo != null && isStaleTelemetry -> context.getString(R.string.ride_cockpit_telemetry_lost)
+            activeDemo != null -> context.getString(R.string.demo_status_active)
             value.problem || readiness == MobileConnectionReadinessDto.FAILED -> context.getString(R.string.connection_failed)
             classificationRequirement == MobileVehicleClassificationRequirementDto.PENDING ->
                 ui.label(if (applicationDiscoveryFailed) "device.type.discovery_failed" else "device.type.discovery_pending")
@@ -476,8 +554,12 @@ class RideDashboardView(
         ) {
             ui.label("euc.warning.reduce_acceleration")
         } else null
+        val demoWarning = if (activeDemo != null && !isStaleTelemetry && activeDemo.frame.warningActive) {
+            val raw = activeDemo.frame.warningMessage?.takeIf(String::isNotBlank)
+            if (raw == null || raw == "Reduce acceleration") ui.label("euc.warning.reduce_acceleration") else raw
+        } else null
         val staleWarning = if (isStaleTelemetry) context.getString(R.string.ride_cockpit_telemetry_lost) else null
-        val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning
+        val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning ?: demoWarning
 
         details = buildList {
             add(RideDetailReading(context.getString(R.string.speed), "$speed ${RideMetricFormatting.speedUnit(context)}"))
@@ -513,6 +595,8 @@ class RideDashboardView(
             if (showsBoardDistances()) {
                 add(RideDetailReading(ui.label("vesc.metric.trip"), boardDistanceText(liveSnapshot?.tripDistance)))
                 add(RideDetailReading(ui.label("ride.metric.odometer"), boardDistanceText(liveSnapshot?.distance)))
+            } else if (liveSnapshot?.distance != null) {
+                add(RideDetailReading(ui.label("ride.metric.odometer"), boardDistanceText(liveSnapshot.distance)))
             }
             metrics.forEach { metric ->
                 when (metric) {
@@ -595,6 +679,7 @@ class RideDashboardView(
     /** Present the connected vehicle's Rust recording. Another open ride stays off these instruments. */
     fun renderRecording(value: MobileRideMapCoreSnapshotDto?) {
         recordingSnapshot = value
+        if (demoState != null) return
         updateRecordingReadings()
         if (displayKind == DisplayKind.STANDARD_VESC) {
             details = details.map { reading ->
@@ -608,9 +693,26 @@ class RideDashboardView(
         }
         sessionStripView?.let { strip ->
             if (strip.visibility == VISIBLE) {
-                val peaks = requireTracker().sessionPeaks()
+                val peaks = cockpitTracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
                 strip.update(activePalette(), recordingTripText(), peaks, RideMetricFormatting.speedUnit(context))
             }
+        }
+        val current = latestPresentation
+        if (current != null && tileDeckView != null) {
+            val readiness = current.session?.connection?.readiness
+            val rawSnapshot = current.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
+            val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            val liveFresh = rawSnapshot != null && telemetrySampleIsFresh(rawSnapshot.atMs?.milliseconds, nowMs)
+            val snapshot = rawSnapshot.takeIf { liveFresh }
+            val thermal = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
+                ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>()?.firstOrNull()?.readback
+            val bms = current.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveFresh }
+            tileDeckView?.update(
+                palette = activePalette(),
+                tiles = displayPreferences.tiles,
+                standardVesc = displayKind == DisplayKind.STANDARD_VESC,
+                boardDistances = showsBoardDistances(),
+            ) { tile -> formatTileValue(tile, snapshot, bms, thermal) }
         }
     }
 
@@ -621,6 +723,11 @@ class RideDashboardView(
     }
 
     private fun recordingTripText(): String {
+        val activeDemo = demoState
+        if (activeDemo != null) {
+            if (activeDemo.inDropout) return context.getString(R.string.unavailable)
+            return RideMetricFormatting.distance(context, activeDemo.frame.tripDistanceMm.toDouble() / 1_000.0)
+        }
         val snapshot = recordingForThisVehicle()
         val statistics = snapshot?.liveActivityStatistics
         return if (snapshot != null && snapshot.summary.pointCount > 0UL && statistics != null) {
@@ -641,6 +748,7 @@ class RideDashboardView(
     /** Apply the independent Rust-normalized phone GPS speed readback. */
     fun renderPhoneSpeed(value: MobilePhoneLocationReadbackDto) {
         phoneSpeedReadback = value
+        if (demoState != null) return
         updatePhoneSpeed()
         val current = latestPresentation ?: return
         val readiness = current.session?.connection?.readiness
@@ -666,6 +774,8 @@ class RideDashboardView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        detachedAfterAttach = false
+        if (demoState != null) return
         val current = latestPresentation ?: return
         if (cockpitTracker == null) {
             render(current, latestChargeEstimate)
@@ -696,6 +806,9 @@ class RideDashboardView(
     }
 
     override fun onDetachedFromWindow() {
+        detachedAfterAttach = true
+        loadingPreferencesTarget = null
+        loadingPreferencesGeneration += 1
         cancelStalenessRefresh()
         detailsDialog?.dismiss()
         detailsDialog = null
@@ -723,8 +836,17 @@ class RideDashboardView(
         val presentation = latestPresentation ?: return
         val showInstruments = currentKey?.showInstruments ?: false
         val landscape = w > h
-        if (surfaceKey(showInstruments, landscape) == currentKey) return
-        render(presentation, latestChargeEstimate)
+        if (surfaceKey(showInstruments, landscape) == currentKey) {
+            if (w != oldw) {
+                val contentWidth = resolvedContentWidthPx()
+                val factor = if (landscape) 0.29f else 0.62f
+                speedView?.maxWidth = (contentWidth * factor).roundToInt().coerceAtLeast(ui.dp(100))
+            }
+            return
+        }
+        val activeDemo = demoState
+        if (activeDemo != null) renderDemo(activeDemo)
+        else render(presentation, latestChargeEstimate)
         val childWidth = (w - paddingLeft - paddingRight).coerceAtLeast(0)
         val childHeight = (h - paddingTop - paddingBottom).coerceAtLeast(0)
         val widthSpec = MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY)
@@ -738,7 +860,9 @@ class RideDashboardView(
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        latestPresentation?.let { render(it, latestChargeEstimate) }
+        val activeDemo = demoState
+        if (activeDemo != null) renderDemo(activeDemo)
+        else latestPresentation?.let { render(it, latestChargeEstimate) }
     }
 
     private fun surfaceKey(showInstruments: Boolean, landscape: Boolean): SurfaceKey {
@@ -755,6 +879,7 @@ class RideDashboardView(
             classificationRequirement = classificationRequirement,
             applicationDiscoveryFailed = applicationDiscoveryFailed,
             boardDistances = showsBoardDistances(),
+            isDemo = demoState != null,
         )
     }
 
@@ -825,6 +950,17 @@ class RideDashboardView(
     private fun createSurface(showInstruments: Boolean, landscape: Boolean) {
         removeAllViews()
         readingValues.clear()
+        headingPillView = null
+        headingView = null
+        headingDot = null
+        statusPillView = null
+        statusDot = null
+        statusView = null
+        heroWellView = null
+        heroTopPlateView = null
+        heroHeadroomCaptionView = null
+        heroHeadroomPercentView = null
+        heroHeadroomLabel = ""
         headroomCockpitView = null
         batteryBarView = null
         footpadCockpitView = null
@@ -843,37 +979,75 @@ class RideDashboardView(
         speedUnitView = null
         gpsSpeedView = null
         emptyStatusView = null
+        demoBannerView = null
+        demoBannerBadgeView = null
+        demoBannerMessageView = null
+        demoDropoutButton = null
+        demoExitButton = null
 
         val palette = activePalette()
-        val root = ui.column().apply { setPadding(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(10)) }
+        val isDemo = demoState != null
+        val root = ui.column().apply { setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(10)) }
         addView(root, LayoutParams(-1, -1))
 
-        val header = ui.row().apply { isBaselineAligned = true }
-        headingView = ui.text(identityTitle, 19f, true, palette.ink).apply {
+        val header = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        val leftPill = ui.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(10), ui.dp(5), ui.dp(11), ui.dp(5))
+            background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 999f)
+        }.also { headingPillView = it }
+        headingDot = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(palette.safe)
+            }
+        }
+        headingView = ui.text(identityTitle, 12.5f, true, palette.ink).apply {
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
             contentDescription = identityTitle
         }
+        leftPill.addView(checkNotNull(headingDot), LinearLayout.LayoutParams(ui.dp(7), ui.dp(7)).apply { marginEnd = ui.dp(6) })
+        leftPill.addView(headingView, LinearLayout.LayoutParams(-2, -2))
+
+        val statusPill = ui.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4))
+            background = cockpitCardDrawable(
+                context,
+                cockpitColorWithAlpha(palette.safe, 0.14f),
+                cockpitColorWithAlpha(palette.safe, 0.34f),
+                radiusDp = 999f,
+            )
+        }.also { statusPillView = it }
         statusDot = View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(palette.muted)
+                setColor(palette.safe)
             }
         }
-        statusView = ui.text(statusText, 13f, color = palette.muted).apply {
+        statusView = ui.text(statusText, 11f, true, palette.safe).apply {
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
         }
-        header.addView(headingView, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(statusDot, LinearLayout.LayoutParams(ui.dp(6), ui.dp(6)).apply { marginEnd = ui.dp(6) })
-        header.addView(statusView, LinearLayout.LayoutParams(0, -2, 0.7f))
+        statusPill.addView(statusDot, LinearLayout.LayoutParams(ui.dp(6), ui.dp(6)).apply { marginEnd = ui.dp(5) })
+        statusPill.addView(statusView, LinearLayout.LayoutParams(-2, -2))
 
-        if (onOpenDisplaySettings != null && showInstruments) {
+        val leftContainer = FrameLayout(context)
+        leftContainer.addView(
+            leftPill,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL),
+        )
+        header.addView(leftContainer, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(8) })
+        header.addView(statusPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(4) })
+
+        if (onOpenDisplaySettings != null && showInstruments && !isDemo) {
             customizeView = ImageView(context).apply {
                 setImageDrawable(CutoutIcon(CutoutSymbol.SETTINGS, palette.ink))
-                setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10))
+                setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12))
+                background = headerIconBackground(palette)
                 contentDescription = context.getString(R.string.ride_display_customize)
                 tag = "ride.customize-display"
                 isClickable = true
@@ -892,10 +1066,17 @@ class RideDashboardView(
 
         val close = TextView(context).apply {
             text = "×"
-            textSize = 25f
+            textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(palette.ink)
-            contentDescription = context.getString(if (active) R.string.disconnect else R.string.choose_device)
+            background = headerIconBackground(palette)
+            contentDescription = context.getString(
+                when {
+                    isDemo -> R.string.demo_exit_button
+                    active -> R.string.disconnect
+                    else -> R.string.choose_device
+                },
+            )
             tag = "dashboard.disconnect"
             isClickable = true
             isFocusable = true
@@ -905,11 +1086,23 @@ class RideDashboardView(
                     info.className = Button::class.java.name
                 }
             }
-            setOnClickListener { if (active) onDisconnect() else onChooseDevice() }
+            setOnClickListener {
+                val activeDemo = demoState
+                when {
+                    activeDemo != null -> activeDemo.onExitDemo()
+                    active -> onDisconnect()
+                    else -> onChooseDevice()
+                }
+            }
         }
         closeView = close
-        header.addView(close, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
-        root.addView(header, LinearLayout.LayoutParams(-1, ui.dp(48)))
+        header.addView(close, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+        root.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(44)))
+
+        if (isDemo) {
+            val banner = buildDemoBanner(palette).also { demoBannerView = it }
+            root.addView(banner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(6) })
+        }
 
         if (classificationRequirement == MobileVehicleClassificationRequirementDto.PENDING) {
             val discovery = ui.column().apply {
@@ -966,6 +1159,9 @@ class RideDashboardView(
             scroll.addView(readings, FrameLayout.LayoutParams(-1, -2))
             root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             createAccessibleReadings(readings)
+            if (isDemo) {
+                root.addView(buildDemoControlsBar(palette), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+            }
             return
         }
 
@@ -979,6 +1175,100 @@ class RideDashboardView(
             DisplayKind.VESC -> createVesc(root, landscape)
             DisplayKind.UNKNOWN -> createUnknown(root, landscape)
         }
+        if (isDemo) {
+            root.addView(buildDemoControlsBar(palette), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        }
+    }
+
+    private fun buildDemoBanner(palette: RideCockpitPalette): LinearLayout {
+        val banner = ui.row().apply {
+            tag = "demo_mode_banner"
+            setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+            contentDescription = "${context.getString(R.string.demo_banner_badge)}: ${context.getString(R.string.demo_banner_message)}"
+        }
+        val badge = ui.text(context.getString(R.string.demo_banner_badge), 11.5f, true).apply {
+            setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3))
+        }.also { demoBannerBadgeView = it }
+        val msg = ui.text(context.getString(R.string.demo_banner_message), 12.5f, true).apply {
+            maxLines = 1
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+        }.also { demoBannerMessageView = it }
+        banner.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
+        banner.addView(msg, LinearLayout.LayoutParams(0, -2, 1f))
+        styleDemoBanner(palette)
+        return banner
+    }
+
+    private fun styleDemoBanner(palette: RideCockpitPalette) {
+        demoBannerView?.background = cockpitCardDrawable(context, palette.card, palette.caution, radiusDp = 12f, strokeDp = 1.5f)
+        demoBannerBadgeView?.apply {
+            background = cockpitCardDrawable(context, palette.caution, palette.caution, radiusDp = 6f, strokeDp = 0f)
+            setTextColor(cockpitContrastInk(palette.caution))
+        }
+        demoBannerMessageView?.setTextColor(palette.ink)
+        demoDropoutButton?.apply {
+            setTextColor(palette.ink)
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (palette.dark) 0x33FFFFFF else 0x22000000),
+                cockpitCardDrawable(context, palette.card, palette.caution, radiusDp = 14f, strokeDp = 1.5f),
+                null,
+            )
+        }
+        demoExitButton?.apply {
+            setTextColor(palette.ink)
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (palette.dark) 0x33FFFFFF else 0x22000000),
+                cockpitCardDrawable(context, palette.card, palette.alert, radiusDp = 14f, strokeDp = 1.5f),
+                null,
+            )
+        }
+    }
+
+    private fun buildDemoControlsBar(palette: RideCockpitPalette): LinearLayout {
+        val stacked = resources.configuration.fontScale >= 1.4f
+        val bar = LinearLayout(context).apply {
+            tag = "demo_controls_bar"
+            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        }
+        val dropoutBtn = ui.gloveButton(
+            title = context.getString(R.string.demo_trigger_dropout),
+            fill = palette.card,
+            textColor = palette.ink,
+            borderColor = palette.caution,
+            borderWidthDp = 1.5f,
+            minHeightDp = 56,
+        ) {
+            demoState?.onTriggerDropout?.invoke()
+        }.apply {
+            tag = "demo_trigger_dropout"
+            contentDescription = context.getString(R.string.demo_trigger_dropout)
+        }.also { demoDropoutButton = it }
+
+        val exitBtn = ui.gloveButton(
+            title = context.getString(R.string.demo_exit_button),
+            fill = palette.card,
+            textColor = palette.ink,
+            borderColor = palette.alert,
+            borderWidthDp = 1.5f,
+            minHeightDp = 56,
+        ) {
+            demoState?.onExitDemo?.invoke()
+        }.apply {
+            tag = "demo_exit_button"
+            contentDescription = context.getString(R.string.demo_exit_button)
+        }.also { demoExitButton = it }
+
+        val firstParams = if (stacked) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
+        val secondParams = if (stacked) {
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) }
+        } else {
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(10) }
+        }
+        bar.addView(dropoutBtn, firstParams)
+        bar.addView(exitBtn, secondParams)
+        return bar
     }
 
     /** Large system fonts get the same essential readings in a native scrollable surface. */
@@ -1060,7 +1350,57 @@ class RideDashboardView(
         parent.addView(cell, LinearLayout.LayoutParams(-1, -2))
     }
 
+    private fun buildIntegratedHeroWell(
+        palette: RideCockpitPalette,
+        cockpit: HeadroomCockpitView,
+        headroomCaption: String,
+        speedPointSize: Int,
+        maxTextWidthPx: Int,
+        footpad: CockpitFootpadView? = null,
+    ): LinearLayout {
+        heroHeadroomLabel = headroomCaption
+        val heroWell = ui.column().apply {
+            setPadding(ui.dp(13), ui.dp(10), ui.dp(13), ui.dp(11))
+            background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 20f)
+        }.also { heroWellView = it }
+
+        val topRow = ui.row().apply {
+            gravity = Gravity.BOTTOM
+        }.also { heroTopPlateView = it }
+
+        val speedRow = speedReading(
+            maxTextWidthPx = maxTextWidthPx,
+            maxPointSizeSp = speedPointSize,
+            withGps = true,
+            alignStart = true,
+        )
+        topRow.addView(speedRow, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val rightStats = ui.column().apply { gravity = Gravity.END }
+        val caption = ui.text(headroomCaption, 10.5f, true, palette.muted).apply {
+            maxLines = 1
+            gravity = Gravity.END
+        }.also { heroHeadroomCaptionView = it }
+        val pct = ui.text(context.getString(R.string.unavailable), 27f, true, palette.safe).apply {
+            maxLines = 1
+            gravity = Gravity.END
+            fontFeatureSettings = "tnum"
+        }.also { heroHeadroomPercentView = it }
+        rightStats.addView(caption, LinearLayout.LayoutParams(-2, -2))
+        rightStats.addView(pct, LinearLayout.LayoutParams(-2, -2))
+        topRow.addView(rightStats, LinearLayout.LayoutParams(-2, -2))
+
+        heroWell.addView(topRow, LinearLayout.LayoutParams(-1, -2))
+        cockpit.setIntegratedInHero(true)
+        heroWell.addView(cockpit, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        if (footpad != null) {
+            heroWell.addView(footpad, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        }
+        return heroWell
+    }
+
     private fun createEuc(root: LinearLayout, landscape: Boolean) {
+        val palette = activePalette()
         val contentWidth = resolvedContentWidthPx()
         val cockpit = HeadroomCockpitView(context).apply {
             tag = "euc.ride.headroom"
@@ -1072,47 +1412,39 @@ class RideDashboardView(
 
         if (landscape) {
             val row = ui.row().apply { gravity = Gravity.TOP }
-            val leftCol = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
-            val slotWidthDp = contentWidth / resources.displayMetrics.density * 0.48f
-            val speedPointSize = minOf(128f, slotWidthDp * 0.25f).toInt().coerceAtLeast(28)
-            leftCol.addView(
-                speedReading(
-                    maxTextWidthPx = contentWidth / 2 - ui.dp(32),
-                    maxPointSizeSp = speedPointSize,
-                    withGps = true,
-                ),
-                LinearLayout.LayoutParams(-1, -2),
+            val slotWidthPx = (contentWidth * 0.44f).roundToInt()
+            val heroWell = buildIntegratedHeroWell(
+                palette = palette,
+                cockpit = cockpit,
+                headroomCaption = context.getString(R.string.pwm_headroom),
+                speedPointSize = 46,
+                maxTextWidthPx = (slotWidthPx * 0.65f).roundToInt(),
             )
-            leftCol.addView(cockpit, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(6) })
-            row.addView(leftCol, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = ui.dp(10) })
+            row.addView(heroWell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(10) })
 
             val rightCol = ui.column()
             rightCol.addView(batteryBar, LinearLayout.LayoutParams(-1, -2))
-            rightCol.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             rightCol.addView(tileDeck, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(6) })
+            rightCol.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             row.addView(rightCol, LinearLayout.LayoutParams(0, -1, 1.15f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
         } else {
-            val speedPointSize = minOf(116f, contentWidth / resources.displayMetrics.density * 0.30f)
-                .toInt().coerceAtLeast(28)
-            val hero = ui.column().apply { gravity = Gravity.CENTER }
-            hero.addView(
-                speedReading(
-                    maxTextWidthPx = contentWidth - ui.dp(48),
-                    maxPointSizeSp = speedPointSize,
-                    withGps = true,
-                ),
-                LinearLayout.LayoutParams(-1, -2),
+            val heroWell = buildIntegratedHeroWell(
+                palette = palette,
+                cockpit = cockpit,
+                headroomCaption = context.getString(R.string.pwm_headroom),
+                speedPointSize = 56,
+                maxTextWidthPx = (contentWidth * 0.62f).roundToInt(),
             )
-            hero.addView(cockpit, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(6) })
-            root.addView(hero, LinearLayout.LayoutParams(-1, 0, 1f))
+            root.addView(heroWell, LinearLayout.LayoutParams(-1, -2))
             root.addView(batteryBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-            root.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             root.addView(tileDeck, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+            root.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         }
     }
 
     private fun createVesc(root: LinearLayout, landscape: Boolean) {
+        val palette = activePalette()
         val contentWidth = resolvedContentWidthPx()
         val cockpit = HeadroomCockpitView(context).apply {
             tag = "euc.ride.headroom"
@@ -1125,37 +1457,36 @@ class RideDashboardView(
 
         if (landscape) {
             val row = ui.row().apply { gravity = Gravity.TOP }
-            val leftCol = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
-            val slotWidthDp = contentWidth / resources.displayMetrics.density * 0.48f
-            val speedPointSize = minOf(120f, slotWidthDp * 0.25f).toInt().coerceAtLeast(28)
-            leftCol.addView(
-                speedReading(maxTextWidthPx = contentWidth / 2 - ui.dp(32), maxPointSizeSp = speedPointSize, withGps = true),
-                LinearLayout.LayoutParams(-1, -2),
+            val slotWidthPx = (contentWidth * 0.44f).roundToInt()
+            val heroWell = buildIntegratedHeroWell(
+                palette = palette,
+                cockpit = cockpit,
+                headroomCaption = ui.label("vesc.duty_headroom.label"),
+                speedPointSize = 46,
+                maxTextWidthPx = (slotWidthPx * 0.65f).roundToInt(),
+                footpad = footpad,
             )
-            leftCol.addView(cockpit, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(6) })
-            leftCol.addView(footpad, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-            row.addView(leftCol, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = ui.dp(10) })
+            row.addView(heroWell, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(10) })
 
             val rightCol = ui.column()
             rightCol.addView(batteryBar, LinearLayout.LayoutParams(-1, -2))
-            rightCol.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             rightCol.addView(tileDeck, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(6) })
+            rightCol.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             row.addView(rightCol, LinearLayout.LayoutParams(0, -1, 1.15f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
         } else {
-            val speedPointSize = minOf(108f, contentWidth / resources.displayMetrics.density * 0.28f)
-                .toInt().coerceAtLeast(28)
-            val hero = ui.column().apply { gravity = Gravity.CENTER }
-            hero.addView(
-                speedReading(maxTextWidthPx = contentWidth - ui.dp(48), maxPointSizeSp = speedPointSize, withGps = true),
-                LinearLayout.LayoutParams(-1, -2),
+            val heroWell = buildIntegratedHeroWell(
+                palette = palette,
+                cockpit = cockpit,
+                headroomCaption = ui.label("vesc.duty_headroom.label"),
+                speedPointSize = 56,
+                maxTextWidthPx = (contentWidth * 0.62f).roundToInt(),
+                footpad = footpad,
             )
-            hero.addView(cockpit, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(6) })
-            root.addView(hero, LinearLayout.LayoutParams(-1, 0, 1f))
+            root.addView(heroWell, LinearLayout.LayoutParams(-1, -2))
             root.addView(batteryBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-            root.addView(footpad, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-            root.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             root.addView(tileDeck, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+            root.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         }
     }
 
@@ -1260,9 +1591,13 @@ class RideDashboardView(
         maxTextWidthPx: Int = ui.dp(280),
         maxPointSizeSp: Int = 140,
         withGps: Boolean = false,
+        alignStart: Boolean = false,
     ): LinearLayout = ui.row().apply {
-        gravity = Gravity.CENTER
-        val readout = ui.row().apply { gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP; isBaselineAligned = !withGps }
+        gravity = if (alignStart) Gravity.START or Gravity.BOTTOM else Gravity.CENTER
+        val readout = ui.row().apply {
+            gravity = if (alignStart) Gravity.START or Gravity.BOTTOM else Gravity.CENTER_HORIZONTAL or Gravity.TOP
+            isBaselineAligned = !withGps
+        }
         val speed = ui.text(context.getString(R.string.unavailable), maxPointSizeSp.toFloat(), true, activePalette().ink).apply {
             setSingleLine(true)
             maxLines = 1
@@ -1296,7 +1631,7 @@ class RideDashboardView(
         addView(readout, LinearLayout.LayoutParams(-2, -2))
     }
 
-    private fun showsBoardDistances(): Boolean = when (latestPresentation?.session?.identity?.protocol) {
+    private fun showsBoardDistances(): Boolean = when ((demoState?.presentation ?: latestPresentation)?.session?.identity?.protocol) {
         MobileProtocolFamilyDto.BACKFIRE, MobileProtocolFamilyDto.CATALOG -> true
         MobileProtocolFamilyDto.VETERAN_LEAPERKIM_NOSFET,
         MobileProtocolFamilyDto.BEGODE_GOTWAY,
@@ -1373,21 +1708,42 @@ class RideDashboardView(
         bannerWarning: String?,
         thermalReadback: MobileRiderThermalReadbackDto?,
     ) {
+        val headerPillColor = if (warningStatus || !active || !telemetryFresh) palette.caution else palette.safe
+        headingPillView?.background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 999f)
+        headingDot?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(headerPillColor)
+        }
         headingView?.text = identityTitle
         headingView?.setTextColor(palette.ink)
         headingView?.contentDescription = identityTitle
+        statusPillView?.background = cockpitCardDrawable(
+            context,
+            cockpitColorWithAlpha(headerPillColor, 0.14f),
+            cockpitColorWithAlpha(headerPillColor, 0.34f),
+            radiusDp = 999f,
+        )
+        statusDot?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(headerPillColor)
+        }
         statusView?.text = statusText
-        statusView?.setTextColor(palette.muted)
+        statusView?.setTextColor(headerPillColor)
         statusView?.contentDescription = statusText
         emptyStatusView?.text = statusText
         emptyStatusView?.setTextColor(palette.ink)
         closeView?.setTextColor(palette.ink)
-        closeView?.contentDescription = context.getString(if (active) R.string.disconnect else R.string.choose_device)
+        closeView?.background = headerIconBackground(palette)
+        closeView?.contentDescription = context.getString(
+            when {
+                demoState != null -> R.string.demo_exit_button
+                active -> R.string.disconnect
+                else -> R.string.choose_device
+            },
+        )
         customizeView?.setImageDrawable(CutoutIcon(CutoutSymbol.SETTINGS, palette.ink))
-        statusDot?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (warningStatus || !active) palette.caution else palette.muted)
-        }
+        customizeView?.background = headerIconBackground(palette)
+        styleDemoBanner(palette)
 
         warningBanner?.update(bannerWarning, palette)
 
@@ -1395,6 +1751,112 @@ class RideDashboardView(
         speedView?.setTextColor(if (speed == ui.label("ride.hero.value.unavailable")) palette.muted else palette.ink)
         speedUnitView?.text = " ${RideMetricFormatting.speedUnit(context)}"
         speedUnitView?.setTextColor(palette.muted)
+
+        val isMechanical = displayPreferences.faceStyle == MobileRideFaceStyleDto.MECHANICAL_COUNTER
+        val isTrailMap = displayPreferences.faceStyle == MobileRideFaceStyleDto.TRAIL_MAP
+        val singlePercentHeroBody =
+            displayPreferences.faceStyle == MobileRideFaceStyleDto.ROAD_SIGN ||
+                displayPreferences.faceStyle == MobileRideFaceStyleDto.SWEPT_ARC
+        val liveHeadroomPermille = if (headroomFresh) {
+            (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
+                ?: traceProjection.latestHeadroomPermille?.toInt()
+        } else {
+            null
+        }
+        val alarmBoundary = displayPreferences.alarmHeadroomPermille.toInt()
+        val headroomStateColor = when {
+            !headroomFresh -> palette.caution
+            bannerWarning != null || (liveHeadroomPermille != null && liveHeadroomPermille <= alarmBoundary) -> palette.alert
+            liveHeadroomPermille == null -> palette.muted
+            liveHeadroomPermille <= alarmBoundary + 120 -> palette.caution
+            else -> palette.safe
+        }
+        heroWellView?.let { well ->
+            heroTopPlateView?.let { topRow ->
+                val statsView = heroHeadroomPercentView?.parent as? View
+                val speedRow = speedView?.parent?.parent as? View
+                if (statsView != null && speedRow != null && statsView.parent === topRow && speedRow.parent === topRow) {
+                    val wantsStatsFirst = !isMechanical && isTrailMap
+                    val currentFirst = topRow.getChildAt(0)
+                    if (wantsStatsFirst && currentFirst !== statsView) {
+                        topRow.removeView(statsView)
+                        topRow.addView(statsView, 0)
+                    } else if (!wantsStatsFirst && currentFirst === statsView) {
+                        topRow.removeView(statsView)
+                        topRow.addView(statsView)
+                    }
+                    (statsView as? LinearLayout)?.gravity = if (wantsStatsFirst) Gravity.START else Gravity.END
+                    (speedRow as? LinearLayout)?.gravity =
+                        if (wantsStatsFirst) Gravity.END or Gravity.BOTTOM else Gravity.START or Gravity.BOTTOM
+                    topRow.gravity = if (wantsStatsFirst) Gravity.TOP else Gravity.BOTTOM
+                }
+                val captionGravity = if (!isMechanical && isTrailMap) Gravity.START else Gravity.END
+                heroHeadroomCaptionView?.gravity = captionGravity
+                heroHeadroomPercentView?.gravity = captionGravity
+            }
+
+            if (isMechanical) {
+                well.background = null
+                well.setPadding(0, 0, 0, 0)
+                heroTopPlateView?.setPadding(ui.dp(13), ui.dp(10), ui.dp(13), ui.dp(10))
+                heroTopPlateView?.background = cockpitCardDrawable(
+                    context,
+                    if (palette.dark) MECHANICAL_PLATE_DARK else MECHANICAL_PLATE_LIGHT,
+                    palette.stroke,
+                    radiusDp = 16f,
+                    strokeDp = 1.5f,
+                )
+                heroHeadroomCaptionView?.text = context.getString(R.string.speed).uppercase()
+                heroHeadroomCaptionView?.setTextColor(palette.muted)
+                heroHeadroomPercentView?.visibility = GONE
+            } else {
+                well.setPadding(ui.dp(13), ui.dp(10), ui.dp(13), ui.dp(11))
+                well.background = cockpitCardDrawable(
+                    context,
+                    palette.card,
+                    if (bannerWarning != null || (headroomFresh && liveHeadroomPermille != null && liveHeadroomPermille <= alarmBoundary)) {
+                        palette.alert
+                    } else {
+                        palette.stroke
+                    },
+                    radiusDp = 20f,
+                )
+                heroTopPlateView?.setPadding(0, 0, 0, 0)
+                heroTopPlateView?.background = null
+                heroHeadroomCaptionView?.text = if (isTrailMap) {
+                    context.getString(R.string.ride_cockpit_headroom_last_10s)
+                } else {
+                    heroHeadroomLabel
+                }
+                heroHeadroomCaptionView?.setTextColor(palette.muted)
+                heroHeadroomPercentView?.visibility = VISIBLE
+                if (singlePercentHeroBody) {
+                    heroHeadroomPercentView?.textSize = 14f
+                    heroHeadroomPercentView?.text = when {
+                        !headroomFresh -> context.getString(R.string.ride_cockpit_telemetry_lost)
+                        liveHeadroomPermille == null -> context.getString(R.string.ride_cockpit_standby)
+                        else -> cockpitHeadroomTrendLabel(context, traceProjection.trend)
+                    }
+                } else if (isTrailMap) {
+                    heroHeadroomPercentView?.textSize = 19f
+                    heroHeadroomPercentView?.text = if (headroomFresh && liveHeadroomPermille != null) {
+                        context.getString(R.string.ride_cockpit_headroom_remaining_format, (liveHeadroomPermille / 10f).roundToInt())
+                    } else if (!headroomFresh) {
+                        context.getString(R.string.ride_cockpit_telemetry_lost)
+                    } else {
+                        context.getString(R.string.unavailable)
+                    }
+                } else {
+                    heroHeadroomPercentView?.textSize = 27f
+                    heroHeadroomPercentView?.text = if (headroomFresh && liveHeadroomPermille != null) {
+                        "${(liveHeadroomPermille / 10f).roundToInt()}%"
+                    } else {
+                        context.getString(R.string.unavailable)
+                    }
+                }
+                heroHeadroomPercentView?.setTextColor(headroomStateColor)
+            }
+        }
 
         headroomCockpitView?.update(
             faceStyle = displayPreferences.faceStyle,
@@ -1523,11 +1985,15 @@ class RideDashboardView(
                     recordingTripText()
                 }
             MobileRideTelemetryTileKindDto.GPS_SPEED ->
-                phoneSpeedReadback
-                    ?.takeIf { it.freshness == MobilePhoneLocationFreshnessDto.FRESH }
-                    ?.snapshot?.gpsSpeed?.value?.value?.let {
-                        "${RideMetricFormatting.speed(it.toLong())} ${RideMetricFormatting.speedUnit(context)}"
-                    } ?: unavailable
+                if (demoState != null) {
+                    unavailable
+                } else {
+                    phoneSpeedReadback
+                        ?.takeIf { it.freshness == MobilePhoneLocationFreshnessDto.FRESH }
+                        ?.snapshot?.gpsSpeed?.value?.value?.let {
+                            "${RideMetricFormatting.speed(it.toLong())} ${RideMetricFormatting.speedUnit(context)}"
+                        } ?: unavailable
+                }
             MobileRideTelemetryTileKindDto.CELL_SPREAD ->
                 bms?.cellDelta?.value?.value?.let { "$it mV" } ?: unavailable
         }
@@ -1535,7 +2001,7 @@ class RideDashboardView(
 
     private fun updatePhoneSpeed(palette: RideCockpitPalette = activePalette()) {
         val view = gpsSpeedView ?: return
-        val readback = phoneSpeedReadback
+        val readback = if (demoState != null) null else phoneSpeedReadback
         val reading = readback?.snapshot?.gpsSpeed
         val value = reading?.let { RideMetricFormatting.speed(it.value.value.toLong()) }
             ?: ui.label("ride.hero.value.unavailable")
@@ -1665,10 +2131,27 @@ class RideDashboardView(
         MobileChargeEstimateUnavailableReasonDto.CONTRADICTORY_INPUTS -> "contradictory_inputs"
     }
 
+    private fun headerIconBackground(palette: RideCockpitPalette): InsetDrawable =
+        InsetDrawable(cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 999f), ui.dp(4))
+
     private fun format(value: Double, digits: Int): String = String.format(Locale.getDefault(), "%.$digits" + "f", value)
 
     companion object {
         private const val TELEMETRY_STALE_AFTER_MS = 2_000UL
+        private const val MECHANICAL_PLATE_DARK = 0xFF0E1310.toInt()
+        private const val MECHANICAL_PLATE_LIGHT = 0xFFE4E7DC.toInt()
+        private fun emptyTraceProjection(alarmThresholdPermille: UShort) = MobileHeadroomTraceProjectionDto(
+            windowMs = 10_000u,
+            points = emptyList(),
+            latestHeadroomPermille = null,
+            trailingGapMs = null,
+            isStale = false,
+            trend = MobileHeadroomTrendDto.UNAVAILABLE,
+            alarmThresholdPermille = alarmThresholdPermille,
+        )
+        private val EMPTY_SESSION_PEAKS = MobileRideSessionPeaksDto(
+            null, null, null, null, null, null, null, null,
+        )
     }
 }
 
