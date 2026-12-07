@@ -19,6 +19,7 @@ mod budgets;
 pub(crate) mod capture_submissions;
 mod identity;
 mod spots;
+pub(crate) mod telemetry_csv;
 #[cfg(test)]
 mod tests;
 mod votes;
@@ -37,6 +38,7 @@ pub struct Store {
     work: Arc<Semaphore>,
     pub(crate) capture_staging: Arc<PathBuf>,
     pub(crate) capture_objects: Arc<PathBuf>,
+    pub(crate) telemetry_csv_objects: Arc<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,11 +89,14 @@ impl Store {
         let staging = database_sibling(&canonical, ".capture-staging");
         let objects = capture_submissions::objects_directory(&canonical);
         capture_submissions::reconcile_capture_objects(&connection, &objects)?;
+        let telemetry_objects = telemetry_csv::objects_directory(&canonical);
+        telemetry_csv::reconcile_telemetry_csv_objects(&connection, &telemetry_objects)?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             work: Arc::new(Semaphore::new(32)),
             capture_staging: Arc::new(staging),
             capture_objects: Arc::new(objects),
+            telemetry_csv_objects: Arc::new(telemetry_objects),
         })
     }
 
@@ -153,12 +158,14 @@ impl Store {
 
     pub(crate) async fn backup(&self, output: PathBuf) -> Result<(), Error> {
         let objects = self.capture_objects.clone();
+        let telemetry_objects = self.telemetry_csv_objects.clone();
         let snapshot = output.clone();
         self.call(move |connection| backup::backup_database(connection, &snapshot))
             .await?;
         let copy_output = output.clone();
         let copied = tokio::task::spawn_blocking(move || {
-            capture_submissions::copy_capture_objects(objects.as_ref(), &copy_output)
+            capture_submissions::copy_capture_objects(objects.as_ref(), &copy_output)?;
+            telemetry_csv::copy_telemetry_csv_objects(telemetry_objects.as_ref(), &copy_output)
         })
         .await
         .map_err(|_| Error::Unavailable)?;
@@ -306,7 +313,7 @@ pub(crate) fn next_change(connection: &Connection) -> Result<u64, Error> {
         .map_err(db_error)
 }
 
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 fn database_sibling(database: &Path, suffix: &str) -> PathBuf {
     let mut name = database.as_os_str().to_owned();
@@ -385,10 +392,16 @@ fn prepare_schema(
         6 if application == 0x4353_5054 && mode == OpenMode::Initialize => {
             capture_submissions::migrate_capture_files(connection, database)?;
             capture_submissions::migrate_capture_byte_limit(connection)?;
+            telemetry_csv::migrate_telemetry_csv(connection)?;
             return Ok(());
         }
         7 if application == 0x4353_5054 && mode == OpenMode::Initialize => {
             capture_submissions::migrate_capture_byte_limit(connection)?;
+            telemetry_csv::migrate_telemetry_csv(connection)?;
+            return Ok(());
+        }
+        8 if application == 0x4353_5054 && mode == OpenMode::Initialize => {
+            telemetry_csv::migrate_telemetry_csv(connection)?;
             return Ok(());
         }
         SCHEMA_VERSION if application == 0x4353_5054 => return Ok(()),
@@ -409,6 +422,7 @@ fn prepare_schema(
     transaction.commit().map_err(db_error)?;
     capture_submissions::migrate_capture_files(connection, database)?;
     capture_submissions::migrate_capture_byte_limit(connection)?;
+    telemetry_csv::migrate_telemetry_csv(connection)?;
     Ok(())
 }
 

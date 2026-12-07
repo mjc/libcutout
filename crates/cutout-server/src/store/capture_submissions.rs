@@ -71,7 +71,7 @@ pub(crate) struct ReviewPage {
     pub(crate) next_cursor: Option<String>,
 }
 
-fn staging_directory(path: &Path) -> Result<(), Error> {
+pub(super) fn staging_directory(path: &Path) -> Result<(), Error> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -559,7 +559,7 @@ fn write_blob(blob: &rusqlite::blob::Blob<'_>, path: &Path, bytes: u64) -> Resul
     Ok(())
 }
 
-fn create_private(path: &Path) -> Result<File, Error> {
+pub(super) fn create_private(path: &Path) -> Result<File, Error> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -666,7 +666,7 @@ fn publish_staged_capture(stage: &Path, object: &Path) -> Result<PublishedCaptur
     Ok(published)
 }
 
-fn sync_directory(directory: &Path) -> Result<(), Error> {
+pub(super) fn sync_directory(directory: &Path) -> Result<(), Error> {
     #[cfg(unix)]
     {
         File::open(directory)

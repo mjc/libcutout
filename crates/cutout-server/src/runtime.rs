@@ -283,7 +283,11 @@ async fn build_router(
     Ok(crate::vhosts::router(
         vhosts,
         music.router(),
-        crate::http::charging_router(store.clone(), ride),
+        crate::http::charging_router(
+            store.clone(),
+            ride,
+            crate::http::telemetry_csv::TelemetryCsvAuth::from_env(),
+        ),
         crate::http::site_router(store, signup),
     ))
 }

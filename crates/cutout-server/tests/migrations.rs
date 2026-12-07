@@ -32,7 +32,7 @@ fn an_unknown_future_schema_is_rejected_without_downgrading() {
     let path = directory.path().join("future.sqlite");
     let connection = Connection::open(&path).expect("database");
     connection
-        .pragma_update(None, "user_version", 9)
+        .pragma_update(None, "user_version", 10)
         .expect("future version");
     assert_eq!(
         Store::open(&path).expect_err("future schema rejected"),
@@ -41,7 +41,7 @@ fn an_unknown_future_schema_is_rejected_without_downgrading() {
     let version: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("version");
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn schema_one_receives_signup_account_deletion_sync_and_removal_migrations() {
     let version: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("version");
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     assert_capture_byte_ceiling(&connection);
     let (token_hash, revoked_at_ms): (String, Option<u64>) = connection
         .query_row(
@@ -173,7 +173,7 @@ fn assert_retained_signup_data(connection: &Connection, version: u32) {
     let actual: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("version");
-    assert_eq!(actual, 8);
+    assert_eq!(actual, 9);
     let (role,review):(String,bool)=connection.query_row("SELECT role,private_capture_review FROM contributors WHERE id='00000000-0000-4000-8000-000000000002'",[],|row|Ok((row.get(0)?,row.get(1)?))).expect("moderator");
     assert_eq!(role, "moderator");
     assert!(
@@ -376,7 +376,7 @@ fn schema_six_capture_blobs_move_into_files_and_a_finished_file_is_kept() {
     let version: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .expect("version");
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     assert_capture_byte_ceiling(&connection);
     let payload_column: u32 = connection
         .query_row(
@@ -426,4 +426,46 @@ fn assert_capture_byte_ceiling(connection: &Connection) {
         .expect("capture table");
     assert!(sql.contains("20000000000"), "{sql}");
     assert!(!sql.contains("536870912"), "{sql}");
+}
+
+#[test]
+fn schema_eight_gains_telemetry_csv_without_losing_existing_data() {
+    let directory = TempDir::new().expect("directory");
+    let path = directory.path().join("schema-eight.sqlite");
+    let connection = Connection::open(&path).expect("database");
+    for migration in [
+        include_str!("../migrations/001_directory.sql"),
+        include_str!("../migrations/002_account_deletion.sql"),
+        include_str!("../migrations/003_alpha_signup.sql"),
+        include_str!("../migrations/004_alpha_signup_sync.sql"),
+        include_str!("../migrations/005_alpha_signup_removal.sql"),
+        include_str!("../migrations/006_private_capture_submissions.sql"),
+        include_str!("../migrations/007_capture_files.sql"),
+        include_str!("../migrations/008_capture_byte_limit.sql"),
+    ] {
+        connection.execute_batch(migration).expect("schema eight");
+    }
+    connection
+        .execute(
+            "INSERT INTO contributors(id,token_hash,role,created_at_ms) VALUES('c1','hash','contributor',1)",
+            [],
+        )
+        .expect("seed contributor");
+    drop(connection);
+
+    assert!(Store::open_existing(&path).is_err());
+    drop(Store::open(&path).expect("migrate schema eight"));
+    assert!(Store::open_existing(&path).is_ok());
+
+    let connection = Connection::open(&path).expect("reopen");
+    let version: u32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, 9);
+    let telemetry_count: u64 = connection
+        .query_row("SELECT count(*) FROM telemetry_csv_uploads", [], |row| {
+            row.get(0)
+        })
+        .expect("telemetry table");
+    assert_eq!(telemetry_count, 0);
 }
