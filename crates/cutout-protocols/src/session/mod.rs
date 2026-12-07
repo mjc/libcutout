@@ -1815,6 +1815,10 @@ impl VescNotificationDecoder {
                     self.refloat_masked_polls_without_reply = 0;
                     self.motor_settings = None;
                     self.app_settings = None;
+                    self.learned_board_profile = None;
+                    self.motor_config_received = false;
+                    self.last_motor_config_poll_ms = None;
+                    self.motor_config_attempts = 0;
                     self.retire_application_query_for_identity_replacement();
                 }
                 self.firmware_version = Some((*major, *minor));

@@ -871,6 +871,7 @@ const fn refloat_compat_ride_warning(sat_compat: u8, beep_reason: u8) -> RideWar
         5 => return RideWarning::LowVoltage,
         6 => return RideWarning::TemperaturePushback,
         7 => return RideWarning::SpeedPushback,
+        8 => return RideWarning::Error,
         _ => {}
     }
     refloat_ride_warning(0, beep_reason)
@@ -1514,6 +1515,10 @@ fn parse_realtime_data_masked(
     let control_flags = cursor.read_u8()?;
     let use_f32 = control_flags & REFLOAT_RT_CONTROL_FLOAT32 != 0;
     let mask1 = cursor.read_u32()?;
+    // Bits 2..=5 and 31 are undefined/unsupported in this mask1 layout; reject rather than misalign.
+    if mask1 & 0x8000_003c != 0 {
+        return Err(RefloatCodecError::UnsupportedCommand);
+    }
     let mask2 = cursor.read_u32()?;
     let time_ticks = cursor.read_u32()?;
 
@@ -2953,6 +2958,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn encodes_and_decodes_all_data_mode3_with_pitch_roll_odometer_trip_and_battery() {
         let mut request = ArrayVec::new();
         encode_refloat_request(RefloatReadOnlyRequest::AllData, &mut request)

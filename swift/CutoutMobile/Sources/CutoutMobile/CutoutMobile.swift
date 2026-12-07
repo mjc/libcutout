@@ -1954,7 +1954,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
     public let stopReason: VescRideStopReason
     public let boardSpeed: Speed?
     public let speedObservedAt: MonotonicMilliseconds?
-    /// Trip shown on the ride screen. VESC uses the current logical ride route. Backfire uses the board's reported trip.
+    /// Trip shown on the ride screen. Refloat and catalog boards prefer reported board trip with route fallback, Backfire uses board trip, and generic VESC uses the current logical ride route.
     public let tripDistance: Distance?
     /// Board lifetime distance when the connected protocol publishes one.
     public let odometer: Distance?

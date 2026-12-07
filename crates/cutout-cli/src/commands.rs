@@ -3477,7 +3477,12 @@ fn refloat_reply_matches(command: DeviceCommand, reply: &RefloatReply<'_>) -> bo
     match (command, reply) {
         (DeviceCommand::RequestIdentity, RefloatReply::Info(_))
         | (DeviceCommand::RequestDiagnostics, RefloatReply::RealtimeFieldIds(_))
-        | (DeviceCommand::RequestTelemetry, RefloatReply::RealtimeData(_)) => true,
+        | (
+            DeviceCommand::RequestTelemetry,
+            RefloatReply::RealtimeData(_)
+            | RefloatReply::RealtimeDataMasked(_)
+            | RefloatReply::AllData(_),
+        ) => true,
         _ => false,
     }
 }
@@ -3510,6 +3515,23 @@ fn print_refloat_reply_summary(reply: RefloatReply<'_>) {
             active_alert_mask_low = data.active_alert_mask_low,
             firmware_fault_code = data.firmware_fault_code,
             "refloat realtime data"
+        ),
+        RefloatReply::RealtimeDataMasked(data) => info!(
+            time_ticks = data.time_ticks,
+            mask1 = data.mask1,
+            mask2 = data.mask2,
+            state = data.package_state,
+            mode = data.package_mode,
+            footpad = data.footpad_state,
+            odometer_metres = data.odometer_metres,
+            "refloat masked realtime data"
+        ),
+        RefloatReply::AllData(data) => info!(
+            mode = data.mode,
+            fault_code = data.fault_code,
+            state_compat = data.state_compat,
+            odometer_metres = data.odometer_metres,
+            "refloat all data"
         ),
     }
 }
@@ -3564,6 +3586,47 @@ fn refloat_reply_json(reply: RefloatReply<'_>) -> serde_json::Value {
             "active_alert_mask_low": data.active_alert_mask_low,
             "active_alert_mask_high": data.active_alert_mask_high,
             "firmware_fault_code": data.firmware_fault_code,
+        }),
+        RefloatReply::RealtimeDataMasked(data) => serde_json::json!({
+            "type": "refloat_realtime_data_masked",
+            "control_flags": data.control_flags,
+            "mask1": data.mask1,
+            "mask2": data.mask2,
+            "time_ticks": data.time_ticks,
+            "extra_flags": data.extra_flags,
+            "package_state": data.package_state,
+            "package_mode": data.package_mode,
+            "footpad_state": data.footpad_state,
+            "charging": data.charging,
+            "darkride": data.darkride,
+            "wheelslip": data.wheelslip,
+            "stop_condition": data.stop_condition,
+            "sat": data.sat,
+            "beep_reason": data.beep_reason,
+            "speed_kmh": data.speed_kmh,
+            "pitch": data.pitch,
+            "balance_pitch": data.balance_pitch,
+            "roll": data.roll,
+            "odometer_metres": data.odometer_metres,
+            "distance_abs_metres": data.distance_abs_metres,
+            "battery_soc": data.battery_soc,
+        }),
+        RefloatReply::AllData(data) => serde_json::json!({
+            "type": "refloat_all_data",
+            "mode": data.mode,
+            "fault_code": data.fault_code,
+            "state_compat": data.state_compat,
+            "sat_compat": data.sat_compat,
+            "switch_compat": data.switch_compat,
+            "handtest": data.handtest,
+            "beep_reason": data.beep_reason,
+            "pitch": data.pitch,
+            "balance_pitch": data.balance_pitch,
+            "roll": data.roll,
+            "speed_mps": data.speed_mps,
+            "odometer_metres": data.odometer_metres,
+            "distance_abs_metres": data.distance_abs_metres,
+            "battery_percent": data.battery_percent,
         }),
     }
 }

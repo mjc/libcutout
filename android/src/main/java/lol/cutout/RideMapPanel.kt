@@ -417,6 +417,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         latestProjection = null
         latestSpeedSegments = emptyList()
         pendingFit = false
+        pendingFollow = false
         clearDetailCursorMarker()
         val style = map?.style ?: return
         style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)

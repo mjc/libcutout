@@ -3914,7 +3914,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let readings = RideCockpitTelemetryFormatter.tileReadings(
             for: [.pitch, .roll, .odometer, .tripDistance],
             vescSnapshot: snapshot,
-            telemetry: telemetry,
+            telemetry: nil,
             bmsSnapshot: nil,
             phoneLocation: PhoneLocationReadback(
                 snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
@@ -3922,6 +3922,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             now: MonotonicMilliseconds(5_500),
             isStale: false
         )
+        XCTAssertEqual(readings.map(\.kind), [.pitch, .roll, .odometer, .tripDistance])
         XCTAssertTrue(readings.allSatisfy(\.isAvailable))
     }
 
