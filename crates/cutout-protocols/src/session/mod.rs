@@ -671,6 +671,9 @@ pub enum VescApplicationDiscovery {
 const REFLOAT_DISCOVERY_TIMEOUT_MS: u64 = 2_000;
 const REFLOAT_QUERY_ADMISSION_TIMEOUT_MS: u64 = 5_000;
 const MAX_APPLICATION_QUERY_FRAGMENTS: usize = 32;
+const MOTOR_CONFIG_POLL_INTERVAL_MS: u64 = 2_000;
+const MAX_MOTOR_CONFIG_ATTEMPTS: u8 = 4;
+const REFLOAT_MASKED_FALLBACK_POLLS: u8 = 5;
 
 /// Transport evidence retained independently from installed-application evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -838,12 +841,16 @@ pub struct VescNotificationDecoder {
     #[cfg(feature = "capture-replay")]
     last_calculated_speed_geometry: Option<cutout_core::VescSpeedGeometry>,
     last_poll_ms: Option<u64>,
+    last_motor_config_poll_ms: Option<u64>,
+    motor_config_attempts: u8,
     now_ms: u64,
     polling: bool,
     motor_config_received: bool,
     refloat_discovery: RefloatDiscovery,
     last_application_query_id: u64,
     refloat_package: Option<crate::RefloatInfo>,
+    refloat_masked_replies: u32,
+    refloat_masked_polls_without_reply: u8,
     refloat_config: Option<(crate::refloat_settings::RefloatSettings, MonotonicTimestamp)>,
     refloat_config_generation: u64,
     motor_settings: Option<(
@@ -903,12 +910,16 @@ impl VescNotificationDecoder {
             #[cfg(feature = "capture-replay")]
             last_calculated_speed_geometry: None,
             last_poll_ms: None,
+            last_motor_config_poll_ms: None,
+            motor_config_attempts: 0,
             now_ms: 0,
             polling: false,
             motor_config_received: false,
             refloat_discovery: RefloatDiscovery::default(),
             last_application_query_id: 0,
             refloat_package: None,
+            refloat_masked_replies: 0,
+            refloat_masked_polls_without_reply: 0,
             refloat_config: None,
             refloat_config_generation: 0,
             motor_settings: None,
@@ -935,12 +946,26 @@ impl VescNotificationDecoder {
             .board_profile()
             .is_some_and(|profile| profile.reports_battery_current);
         let mut package = None;
+        let mut masked_replies = 0_u32;
         let result = self.refloat_stream.feed_result(bytes, |reply| {
-            if let RefloatReply::Info(info) = reply {
-                package = Some(info.clone());
+            match reply {
+                RefloatReply::Info(info) => {
+                    package = Some(info.clone());
+                }
+                RefloatReply::RealtimeDataMasked(_) => {
+                    masked_replies = masked_replies.saturating_add(1);
+                }
+                RefloatReply::RealtimeFieldIds(_)
+                | RefloatReply::RealtimeData(_)
+                | RefloatReply::AllData(_) => {}
             }
             push_refloat_reply(reply, monotonic_ms, reports_battery_current, output);
         });
+        if masked_replies > 0 {
+            self.refloat_masked_replies =
+                self.refloat_masked_replies.saturating_add(masked_replies);
+            self.refloat_masked_polls_without_reply = 0;
+        }
         if let Some(package) = package {
             self.advance_application_query_deadlines(monotonic_ms);
             self.refloat_discovery.observed =
@@ -960,6 +985,8 @@ impl VescNotificationDecoder {
             }
             if self.refloat_package.as_ref() != Some(&package) {
                 self.refloat_config = None;
+                self.refloat_masked_replies = 0;
+                self.refloat_masked_polls_without_reply = 0;
             }
             self.refloat_package = Some(package);
         }
@@ -1053,11 +1080,15 @@ impl ReadOnlyNotificationDecoder for VescNotificationDecoder {
             self.last_calculated_speed_geometry = None;
         }
         self.last_poll_ms = None;
+        self.last_motor_config_poll_ms = None;
+        self.motor_config_attempts = 0;
         self.now_ms = 0;
         self.polling = false;
         self.motor_config_received = false;
         self.refloat_discovery = RefloatDiscovery::default();
         self.refloat_package = None;
+        self.refloat_masked_replies = 0;
+        self.refloat_masked_polls_without_reply = 0;
         self.refloat_config = None;
         self.refloat_config_generation = 0;
         self.motor_settings = None;
@@ -1393,6 +1424,34 @@ impl VescNotificationDecoder {
         true
     }
 
+    fn refloat_supports_masked_realtime(&self) -> bool {
+        self.refloat_package
+            .as_ref()
+            .is_some_and(|pkg| (pkg.package_major, pkg.package_minor) >= (1, 3))
+            && (self.refloat_masked_replies > 0
+                || self.refloat_masked_polls_without_reply < REFLOAT_MASKED_FALLBACK_POLLS)
+    }
+
+    fn next_motor_config_request(&mut self) -> Option<VescReadOnlyRequest> {
+        if self.motor_config_received || self.motor_config_attempts >= MAX_MOTOR_CONFIG_ATTEMPTS {
+            return None;
+        }
+        if self
+            .last_motor_config_poll_ms
+            .is_some_and(|last| self.now_ms.saturating_sub(last) < MOTOR_CONFIG_POLL_INTERVAL_MS)
+        {
+            return None;
+        }
+        self.last_motor_config_poll_ms = Some(self.now_ms);
+        let attempt = self.motor_config_attempts;
+        self.motor_config_attempts = self.motor_config_attempts.saturating_add(1);
+        Some(if attempt < 2 {
+            VescReadOnlyRequest::MotorConfig
+        } else {
+            VescReadOnlyRequest::MotorSetupConfig
+        })
+    }
+
     fn poll_if_due(&mut self, output: &mut Vec<SessionOutput>) {
         if self
             .last_poll_ms
@@ -1405,12 +1464,18 @@ impl VescNotificationDecoder {
         if self.refloat_discovery.application() == VescApplicationDiscovery::Refloat {
             let request = if self.refloat_stream.field_ids().is_some() {
                 RefloatReadOnlyRequest::RealtimeData
+            } else if self.refloat_supports_masked_realtime() {
+                if self.refloat_masked_replies == 0 {
+                    self.refloat_masked_polls_without_reply =
+                        self.refloat_masked_polls_without_reply.saturating_add(1);
+                }
+                RefloatReadOnlyRequest::RealtimeDataMasked
             } else {
-                RefloatReadOnlyRequest::RealtimeDataIds
+                RefloatReadOnlyRequest::AllData
             };
             push_vesc_read_request(VescReadOnlyRequest::Refloat(request), output);
-            if !self.motor_config_received {
-                push_vesc_read_request(VescReadOnlyRequest::MotorConfig, output);
+            if let Some(config_request) = self.next_motor_config_request() {
+                push_vesc_read_request(config_request, output);
             }
         } else if self.refloat_discovery.observed.is_none()
             && let ApplicationQueryProgress::NotRequested = self.refloat_discovery.query
@@ -1746,6 +1811,8 @@ impl VescNotificationDecoder {
                 {
                     self.refloat_package = None;
                     self.refloat_config = None;
+                    self.refloat_masked_replies = 0;
+                    self.refloat_masked_polls_without_reply = 0;
                     self.motor_settings = None;
                     self.app_settings = None;
                     self.retire_application_query_for_identity_replacement();
@@ -1761,10 +1828,14 @@ impl VescNotificationDecoder {
                     if self.controller_id.is_some_and(|previous| previous != id) {
                         self.refloat_package = None;
                         self.refloat_config = None;
+                        self.refloat_masked_replies = 0;
+                        self.refloat_masked_polls_without_reply = 0;
                         self.motor_settings = None;
                         self.app_settings = None;
                         self.learned_board_profile = None;
                         self.motor_config_received = false;
+                        self.last_motor_config_poll_ms = None;
+                        self.motor_config_attempts = 0;
                         self.retire_application_query_for_identity_replacement();
                     }
                     self.controller_id = Some(id);
@@ -1998,6 +2069,16 @@ fn push_refloat_reply(
 ) {
     match reply {
         RefloatReply::RealtimeData(data) => {
+            output.push(SessionOutput::Event(DeviceEvent::Telemetry(
+                data.to_delta(monotonic_ms, reports_battery_current),
+            )));
+        }
+        RefloatReply::RealtimeDataMasked(data) => {
+            output.push(SessionOutput::Event(DeviceEvent::Telemetry(
+                data.to_delta(monotonic_ms, reports_battery_current),
+            )));
+        }
+        RefloatReply::AllData(data) => {
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(
                 data.to_delta(monotonic_ms, reports_battery_current),
             )));

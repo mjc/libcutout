@@ -595,6 +595,8 @@ class RideDashboardView(
             if (showsBoardDistances()) {
                 add(RideDetailReading(ui.label("vesc.metric.trip"), boardDistanceText(liveSnapshot?.tripDistance)))
                 add(RideDetailReading(ui.label("ride.metric.odometer"), boardDistanceText(liveSnapshot?.distance)))
+            } else if (liveSnapshot?.distance != null) {
+                add(RideDetailReading(ui.label("ride.metric.odometer"), boardDistanceText(liveSnapshot.distance)))
             }
             metrics.forEach { metric ->
                 when (metric) {

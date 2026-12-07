@@ -31,4 +31,43 @@ final class DevicePickerAppearanceTests: XCTestCase {
             XCTAssertEqual(row.secondaryTextColor, PevColors.disabledSecondaryText)
         }
     }
+
+    @MainActor
+    func testDevicePickerDeduplicatesGarageVehiclesFromNearbyRows() {
+        let savedRow = DevicePickerRow(
+            id: "11111111-2222-3333-4444-555555555555",
+            title: "VESC BLE UART",
+            subtitle: "Float board",
+            detail: "Supported",
+            state: .supported(action: "Connect"),
+            symbolName: "bolt"
+        )
+        let otherRow = DevicePickerRow(
+            id: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+            title: "Other Wheel",
+            subtitle: "Electric unicycle",
+            detail: "Supported",
+            state: .supported(action: "Connect"),
+            symbolName: "circle"
+        )
+        let savedGarage = MobileGarageVehicleDto(
+            platformIdentifier: "11111111-2222-3333-4444-555555555555",
+            displayName: "VESC BLE UART",
+            nickname: "Trail Board",
+            vehicleKind: .onewheel,
+            lastConnectedAtMs: 1_800_000_000_000,
+            lastBatteryPercent: 80,
+            lastVoltageMv: 60_300,
+            lastOdometerMm: 145_230_000,
+            batteryObservedAtMs: 1_800_000_000_000
+        )
+        let view = DevicePickerView(
+            scanState: DevicePickerScanState(status: .idle, rows: [savedRow, otherRow]),
+            pair: { _ in },
+            openSetup: {},
+            garageVehicles: [savedGarage]
+        )
+
+        XCTAssertEqual(view.visibleNearbyRows.map(\.id), [otherRow.id])
+    }
 }

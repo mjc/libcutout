@@ -74,6 +74,8 @@ class DevicePickerPanel(
     private var lastPresentation = BlePresentation()
     private var lastPermitted = true
     private var lastEnabled = true
+    private var lastHasScanned = false
+    private var hasRendered = false
     private var pendingGarageConnectId: String? = null
     private val status = ui.row()
     private val rows = ui.column()
@@ -205,6 +207,9 @@ class DevicePickerPanel(
     fun setGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
         garageVehicles = vehicles
         renderGarage()
+        if (hasRendered) {
+            renderNearby(lastPresentation, lastPermitted, lastEnabled, lastHasScanned)
+        }
     }
 
     /** Refreshes visible presentation while retaining row views for stable device identities. */
@@ -212,6 +217,8 @@ class DevicePickerPanel(
         lastPresentation = value
         lastPermitted = permitted
         lastEnabled = enabled
+        lastHasScanned = hasScanned
+        hasRendered = true
         val tokenPlatformId = value.session?.connection?.token?.platformIdentifier
         if (tokenPlatformId != null) {
             pendingGarageConnectId = null
@@ -219,7 +226,10 @@ class DevicePickerPanel(
             pendingGarageConnectId = null
         }
         renderGarage()
+        renderNearby(value, permitted, enabled, hasScanned)
+    }
 
+    private fun renderNearby(value: BlePresentation, permitted: Boolean, enabled: Boolean, hasScanned: Boolean) {
         val statusText = status.findViewWithTag<TextView>("picker_status_text")
         val spinner = status.findViewWithTag<ProgressBar>("picker_spinner")
         val statusGlyph = status.findViewWithTag<View>("picker_status_glyph")
@@ -255,7 +265,8 @@ class DevicePickerPanel(
         spinner.visibility = if (showsActivity) View.VISIBLE else View.GONE
         statusGlyph.visibility = if (showsActivity) View.GONE else View.VISIBLE
 
-        val discovered = relevantDevices
+        val garageIds = garageVehicles.mapTo(hashSetOf()) { it.platformIdentifier.lowercase(Locale.US) }
+        val discovered = relevantDevices.filterNot { garageIds.contains(it.id.lowercase(Locale.US)) }
         val activeIds = discovered.mapTo(hashSetOf()) { it.id }
         val staleIds = rowViews.keys.filterNot(activeIds::contains)
         staleIds.forEach { id -> rowViews.remove(id)?.let(rows::removeView) }
@@ -270,7 +281,7 @@ class DevicePickerPanel(
             row.update(device)
         }
         reorderRowsIfNeeded(discovered.map { it.id })
-        updateRecovery(permissionNeeded, bluetoothOff, value.problem, hasScanned && discovered.isEmpty())
+        updateRecovery(permissionNeeded, bluetoothOff, value.problem, hasScanned && relevantDevices.isEmpty())
     }
 
     private fun renderGarage() {

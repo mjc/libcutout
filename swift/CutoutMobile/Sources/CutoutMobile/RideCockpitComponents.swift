@@ -253,7 +253,7 @@ public enum RideCockpitTelemetryFormatter {
                         )
                     }
                 case .roll:
-                    if let angle = telemetry?.roll {
+                    if let angle = vescSnapshot.roll ?? telemetry?.roll {
                         return availableReading(
                             kind: kind,
                             value: RideUnits.angleText(millidegrees: angle.value, fractionDigits: 1),

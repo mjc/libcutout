@@ -1971,6 +1971,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
     public let motorCurrent: PhaseCurrent?
     public let boardAngle: Angle?
     public let balanceAngle: Angle?
+    public let roll: Angle?
     public let controllerTemperature: Temperature?
     public let motorTemperature: Temperature?
     public let footpad: FootpadTelemetry?
@@ -2003,6 +2004,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         motorCurrent: PhaseCurrent? = nil,
         boardAngle: Angle? = nil,
         balanceAngle: Angle? = nil,
+        roll: Angle? = nil,
         controllerTemperature: Temperature? = nil,
         motorTemperature: Temperature? = nil,
         footpad: FootpadTelemetry? = nil,
@@ -2033,6 +2035,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         self.motorCurrent = motorCurrent
         self.boardAngle = boardAngle
         self.balanceAngle = balanceAngle
+        self.roll = roll
         self.controllerTemperature = controllerTemperature
         self.motorTemperature = motorTemperature
         self.footpad = footpad
@@ -2065,14 +2068,17 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
         let routeDistance =
             (recording?.summary.pointCount ?? 0) > 0
             ? statistics.map { Distance(value: $0.distanceMillimetres) } : nil
-        let boardDistances = identity?.protocol == .backfire || identity?.protocol == .catalog
+        let isNonVescBoard = identity?.protocol == .backfire || identity?.protocol == .catalog
+        let boardDistances = isNonVescBoard || identity?.vescApplication == .refloat
         let application: VescApplication =
-            boardDistances ? .absent : (identity?.vescApplication ?? .pending)
+            isNonVescBoard ? .absent : (identity?.vescApplication ?? .pending)
         let tripDistance: Distance? =
             switch identity?.protocol {
             case .backfire:
                 telemetry.tripDistance
             case .catalog:
+                telemetry.tripDistance ?? routeDistance
+            case .vesc where identity?.vescApplication == .refloat:
                 telemetry.tripDistance ?? routeDistance
             default:
                 routeDistance
@@ -2102,6 +2108,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
             motorCurrent: telemetry.motorCurrent,
             boardAngle: telemetry.pitch,
             balanceAngle: telemetry.balanceAngle,
+            roll: telemetry.roll,
             controllerTemperature: telemetry.controllerTemperature,
             motorTemperature: telemetry.motorTemperature,
             footpad: telemetry.footpad,

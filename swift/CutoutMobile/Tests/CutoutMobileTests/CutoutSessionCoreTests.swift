@@ -3878,6 +3878,53 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertNil(stopped.rideDuration)
     }
 
+    func testRefloatRideSnapshotExposesOdometerTripPitchRollAndBattery() throws {
+        let identity = MobileDeviceIdentityDto(
+            protocol: .vesc,
+            vehicleKind: .onewheel,
+            classificationProvenance: .protocol,
+            classificationRequirement: .resolved,
+            vescApplication: .refloat,
+            vescApplicationQuery: .resolved,
+            model: nil
+        )
+        let telemetry = TelemetrySnapshot(
+            at: MonotonicMilliseconds(5_000),
+            voltage: voltageValue(63_400),
+            distance: Distance(value: 145_230_000),
+            tripDistance: Distance(value: 4_250_500),
+            pitch: Angle(value: -2_400),
+            roll: Angle(value: 3_700),
+            batteryLevelReported: BatteryLevel(value: 78)
+        )
+        let snapshot = try XCTUnwrap(
+            VescRideSnapshot(
+                displayState: RideDisplayState(telemetry: telemetry),
+                title: "Trail Board",
+                identity: identity,
+                connectedPlatformIdentifier: "vesc-1"
+            )
+        )
+        XCTAssertEqual(snapshot.odometer, Distance(value: 145_230_000))
+        XCTAssertEqual(snapshot.tripDistance, Distance(value: 4_250_500))
+        XCTAssertEqual(snapshot.boardAngle, Angle(value: -2_400))
+        XCTAssertEqual(snapshot.roll, Angle(value: 3_700))
+        XCTAssertEqual(snapshot.batteryLevelReported, BatteryLevel(value: 78))
+
+        let readings = RideCockpitTelemetryFormatter.tileReadings(
+            for: [.pitch, .roll, .odometer, .tripDistance],
+            vescSnapshot: snapshot,
+            telemetry: telemetry,
+            bmsSnapshot: nil,
+            phoneLocation: PhoneLocationReadback(
+                snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
+            ),
+            now: MonotonicMilliseconds(5_500),
+            isStale: false
+        )
+        XCTAssertTrue(readings.allSatisfy(\.isAvailable))
+    }
+
     func testBackfireRideSnapshotShowsBoardTripAndOdometerWhenARouteIsRecording() throws {
         let identity = MobileDeviceIdentityDto(
             protocol: .backfire,

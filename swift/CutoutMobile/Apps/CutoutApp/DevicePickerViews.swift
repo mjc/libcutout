@@ -36,6 +36,13 @@ struct DevicePickerView: View {
         renderedScanState.sections
     }
 
+    var visibleNearbyRows: [DevicePickerRow] {
+        let garagePlatformIDs = Set(garageVehicles.map { $0.platformIdentifier.lowercased() })
+        return (sections.supported + sections.probeRecommended).filter {
+            !garagePlatformIDs.contains($0.id.lowercased())
+        }
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             PevDashboardScaffold(
@@ -82,7 +89,7 @@ struct DevicePickerView: View {
                         onRemove: removeGarageVehicle
                     )
 
-                    let nearbyRows = sections.supported + sections.probeRecommended
+                    let nearbyRows = visibleNearbyRows
                     if !garageVehicles.isEmpty {
                         PevDashboardSectionLabel(
                             title: localizedAppText("picker.subtitle.nearby_devices"),
