@@ -23,6 +23,7 @@ use std::net::IpAddr;
 
 mod capture_submissions;
 pub(crate) mod registration;
+pub(crate) mod telemetry_csv;
 
 /// A proxy peer allowed to supply one client address through `X-Real-IP`.
 /// The proxy must overwrite that header rather than forwarding caller input.
@@ -89,11 +90,19 @@ pub(crate) fn router_with_signup_state(store: Store, signup: crate::signup::Sign
         store.clone(),
     )
     .merge(crate::site::router())
-    .merge(capture_submissions::router().with_state(store))
+    .merge(capture_submissions::router().with_state(store.clone()))
+    .merge(telemetry_csv::router(
+        store,
+        telemetry_csv::TelemetryCsvAuth::from_env(),
+    ))
 }
 
 /// Charging routes for `rides.cutout.lol`. Readiness pings the ride database thread.
-pub(crate) fn charging_router(store: Store, ride: libcutout_persistence::RideDatabase) -> Router {
+pub(crate) fn charging_router(
+    store: Store,
+    ride: libcutout_persistence::RideDatabase,
+    telemetry_auth: telemetry_csv::TelemetryCsvAuth,
+) -> Router {
     finish_router(
         Router::new()
             .route("/healthz", get(|| async { StatusCode::OK }))
@@ -101,7 +110,8 @@ pub(crate) fn charging_router(store: Store, ride: libcutout_persistence::RideDat
             .merge(charging_routes()),
         store.clone(),
     )
-    .merge(capture_submissions::router().with_state(store))
+    .merge(capture_submissions::router().with_state(store.clone()))
+    .merge(telemetry_csv::router(store, telemetry_auth))
 }
 
 /// Website and signup router for the separately hosted public site.
