@@ -517,6 +517,7 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
             XCTAssertFalse(resolved.isEmpty)
         }
         XCTAssertTrue(pevLocalizedText("ride.cockpit.headroom_remaining_format", "42%").contains("42%"))
+        XCTAssertTrue(pevLocalizedText("ride.cockpit.headroom_alarm_format", Int64(20)).contains("20"))
         XCTAssertTrue(pevLocalizedText("ride.cockpit.trace_caption", Int64(20)).contains("20"))
     }
 

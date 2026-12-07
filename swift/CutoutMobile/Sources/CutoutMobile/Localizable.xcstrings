@@ -1250,6 +1250,12 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen PWM" } }
       }
     },
+    "ride.cockpit.headroom_alarm_format" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% headroom alarm" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Alarma al %lld%% de margen" } }
+      }
+    },
     "ride.cockpit.headroom_last_10s" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Headroom (last 10 s)" } },

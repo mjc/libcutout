@@ -275,6 +275,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     isEnabled = true
                     isSelected = selected
                     isFocusable = true
+                    isFocused = this@WeeklyBarsCanvasView.isFocused && focusedBarIndex == virtualViewId
                     isAccessibilityFocused = focusedVirtualViewId == virtualViewId
                     isVisibleToUser = parentRect.width() > 0 && parentRect.height() > 0
                     @Suppress("DEPRECATION")
@@ -318,12 +319,15 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                 }
             }
 
-            override fun findFocus(focus: Int): AccessibilityNodeInfo? =
-                if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY && focusedVirtualViewId != HOST_VIEW_ID) {
-                    createAccessibilityNodeInfo(focusedVirtualViewId)
-                } else {
-                    null
-                }
+            override fun findFocus(focus: Int): AccessibilityNodeInfo? = when (focus) {
+                AccessibilityNodeInfo.FOCUS_ACCESSIBILITY ->
+                    if (focusedVirtualViewId != HOST_VIEW_ID) createAccessibilityNodeInfo(focusedVirtualViewId) else null
+                AccessibilityNodeInfo.FOCUS_INPUT ->
+                    if (this@WeeklyBarsCanvasView.isFocused && focusedBarIndex in items.indices) {
+                        createAccessibilityNodeInfo(focusedBarIndex)
+                    } else null
+                else -> null
+            }
         }
 
         init {
@@ -454,8 +458,10 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                     else -> ""
                 }
             }
-            if (focusedBarIndex >= items.size) {
-                focusedBarIndex = if (isFocused) defaultKeyboardBarIndex() else -1
+            focusedBarIndex = if (isFocused) {
+                if (focusedBarIndex in items.indices) focusedBarIndex else defaultKeyboardBarIndex()
+            } else {
+                -1
             }
             recomputeRects(width, height)
             invalidate()

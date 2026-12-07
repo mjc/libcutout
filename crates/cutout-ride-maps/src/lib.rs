@@ -464,6 +464,29 @@ mod tests {
                 |point| point.speed_intensity() == cutout_core::RideSpeedIntensityTier::Unknown
             )
         );
+
+        // Zooming into only the slow Cruise point (sequence 1) must preserve its canonical Cruise
+        // tier rather than promoting it to Send or dropping to Unknown across viewport entry.
+        let slow_viewport = RouteViewport::new(
+            LatitudeE7::new(400_000_200),
+            LatitudeE7::new(400_000_500),
+            LongitudeE7::new(-1_050_100_000),
+            LongitudeE7::new(-1_049_900_000),
+        )
+        .unwrap();
+        let zoomed = project_route_points(
+            &points,
+            RidePointSequence::new(0),
+            Some(slow_viewport),
+            RouteDisplayBudget::new(16).unwrap(),
+            RoutePrivacyPolicy::Precise,
+        );
+        assert_eq!(zoomed.len(), 1);
+        assert_eq!(zoomed[0].sequence().as_u64(), 1);
+        assert_eq!(
+            zoomed[0].speed_intensity(),
+            cutout_core::RideSpeedIntensityTier::Cruise
+        );
     }
 
     #[test]

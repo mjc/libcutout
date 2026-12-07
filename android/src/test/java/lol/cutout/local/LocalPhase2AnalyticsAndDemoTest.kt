@@ -740,6 +740,9 @@ class LocalPhase2AnalyticsAndDemoTest {
         canvas.isFocusableInTouchMode = true
         assertTrue(canvas.requestFocus())
         assertEquals(7, chart.focusedBarIndexForTest())
+        val inputFocusNode = chart.accessibilityNodeProviderForTest().findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        assertNotNull(inputFocusNode)
+        assertTrue(inputFocusNode!!.isFocused)
         assertTrue(drawToBitmap(chart).width > 0)
 
         assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)))

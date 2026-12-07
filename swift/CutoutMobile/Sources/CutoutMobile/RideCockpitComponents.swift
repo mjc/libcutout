@@ -1285,7 +1285,7 @@ public struct RideCockpitHeadroomInstrument: View {
             Text(leading)
                 .foregroundStyle(palette.mutedInk)
             Spacer(minLength: 4)
-            Text("\(alarmHeadroomPercent)% headroom alarm")
+            Text(pevLocalizedText("ride.cockpit.headroom_alarm_format", Int64(alarmHeadroomPercent)))
                 .foregroundStyle(palette.mutedInk)
         }
         .font(.caption2.weight(.semibold).monospacedDigit())

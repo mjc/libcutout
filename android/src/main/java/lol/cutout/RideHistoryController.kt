@@ -332,12 +332,13 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         val cursor = state.baseNextCursor ?: state.nextCursor ?: return
         if (state.loadingMore || state.loading) return
         val generation = queryGeneration
+        val knownThumbnailKeys = state.projectedThumbnails.keys.toSet()
         state = state.copy(loadingMore = true, error = null)
         notifyChanged()
         runtime.withDatabase({ db ->
             val page = db.listRidesFiltered(cursor, filter(), mobileRideMapLimits().historyPageLimit)
             val missingThumbIds = page.rides
-                .filter { !state.projectedThumbnails.containsKey(rideIdKey(it.id)) }
+                .filter { it.summary.pointCount > 0uL && !knownThumbnailKeys.contains(rideIdKey(it.id)) }
                 .take(64)
                 .map { it.id }
             val thumbs = try {
@@ -430,8 +431,9 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         }
         val rideId = parseRideIdKey(idKey) ?: return
         val generation = queryGeneration
+        val currentDetailGeneration = detailGeneration
         runtime.withDatabase({ db -> db.findRide(rideId) }) { result ->
-            if (generation != queryGeneration) return@withDatabase
+            if (generation != queryGeneration || currentDetailGeneration != detailGeneration) return@withDatabase
             val found = result.getOrNull() ?: return@withDatabase
             select(found)
         }

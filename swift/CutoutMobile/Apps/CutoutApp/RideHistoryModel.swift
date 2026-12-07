@@ -585,19 +585,21 @@ final class RideHistoryModel {
                     let aggregates = projectedTimeline.aggregates
                     self.detailAggregates = aggregates
                     self.detailAggregatesByRideID[request.rideID] = aggregates
-                    let thumbnail = RideRouteThumbnailView.buildPolyline(
-                        from: RideDetailTimelineBuilder.thumbnailInputPoints(
-                            from: projectedTimeline.timeline.points
+                    if self.routeThumbnailsByRideID[request.rideID] == nil {
+                        let thumbnail = RideRouteThumbnailView.buildPolyline(
+                            from: RideDetailTimelineBuilder.thumbnailInputPoints(
+                                from: projectedTimeline.timeline.points
+                            )
                         )
-                    )
-                    if !thumbnail.isEmpty {
-                        self.routeThumbnailsByRideID[request.rideID] = thumbnail
+                        if !thumbnail.isEmpty {
+                            self.routeThumbnailsByRideID[request.rideID] = thumbnail
+                        }
                     }
                 } else {
                     self.detailTimeline = nil
                     self.detailTimelineOriginWallClockMs = 0
                     self.detailAggregates = nil
-                    if !projection.points.isEmpty {
+                    if self.routeThumbnailsByRideID[request.rideID] == nil, !projection.points.isEmpty {
                         let thumbnail = RideRouteThumbnailView.buildPolyline(
                             from: RideDetailTimelineBuilder.thumbnailInputPoints(from: projection.points)
                         )
@@ -773,8 +775,8 @@ final class RideHistoryModel {
         guard !candidateRides.isEmpty, let state = stateProvider() else { return }
         let missingRideIDs =
             candidateRides
+            .filter { $0.summary.pointCount > 0 && routeThumbnailsByRideID[$0.rideID] == nil }
             .map(\.rideID)
-            .filter { routeThumbnailsByRideID[$0] == nil }
         guard !missingRideIDs.isEmpty else { return }
 
         thumbnailTask?.cancel()

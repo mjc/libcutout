@@ -12206,6 +12206,14 @@ fn project_route_candidates(
     cancellation: Option<&RouteProjectionCancellation>,
 ) -> Result<ProjectedRouteCandidates, StorageError> {
     let segment_metadata = route_segment_projection_metadata(connection, ride_id, cancellation)?;
+    // When projecting precise coordinates inside a viewport, stream the full canonical sequence
+    // so speed intensity tiers use the ride's true peak speed and adjacent sequence predecessors
+    // rather than distorting colors on pan/zoom.
+    let observe_all_for_speed = viewport.is_some()
+        && match privacy {
+            RoutePrivacyPolicy::Precise => true,
+            RoutePrivacyPolicy::Grid(_) => false,
+        };
     let select = format!(
         "SELECT points.sequence, points.segment_id, points.telemetry_state, points.monotonic_ms,
                 points.wall_clock_ms, points.latitude_e7, points.longitude_e7,
@@ -12213,50 +12221,66 @@ fn project_route_candidates(
          FROM ride_points AS points
          WHERE points.ride_id = ?1{}
          ORDER BY points.sequence ASC",
-        counts.viewport_predicate
+        if observe_all_for_speed {
+            ""
+        } else {
+            &counts.viewport_predicate
+        }
     );
     let mut statement = projection_sqlite(connection.prepare(&select), cancellation)?;
     projection_checkpoint(cancellation)?;
-    let rows: Box<dyn Iterator<Item = rusqlite::Result<(RoutePoint, u64)>>> =
-        if let Some(viewport) = viewport {
-            Box::new(projection_sqlite(
-                statement.query_map(
-                    params![
-                        ride_id,
-                        viewport.minimum_latitude().as_i32(),
-                        viewport.maximum_latitude().as_i32(),
-                        viewport.minimum_longitude().as_i32(),
-                        viewport.maximum_longitude().as_i32(),
-                    ],
-                    |row| projected_route_point_from_row(row, &segment_metadata),
-                ),
-                cancellation,
-            )?)
-        } else {
-            Box::new(projection_sqlite(
-                statement.query_map([ride_id], |row| {
-                    projected_route_point_from_row(row, &segment_metadata)
-                }),
-                cancellation,
-            )?)
-        };
+    let rows: Box<dyn Iterator<Item = rusqlite::Result<(RoutePoint, u64)>>> = if let Some(viewport) =
+        viewport
+        && !observe_all_for_speed
+    {
+        Box::new(projection_sqlite(
+            statement.query_map(
+                params![
+                    ride_id,
+                    viewport.minimum_latitude().as_i32(),
+                    viewport.maximum_latitude().as_i32(),
+                    viewport.minimum_longitude().as_i32(),
+                    viewport.maximum_longitude().as_i32(),
+                ],
+                |row| projected_route_point_from_row(row, &segment_metadata),
+            ),
+            cancellation,
+        )?)
+    } else {
+        Box::new(projection_sqlite(
+            statement.query_map([ride_id], |row| {
+                projected_route_point_from_row(row, &segment_metadata)
+            }),
+            cancellation,
+        )?)
+    };
     let candidate_count = usize::try_from(counts.candidate_point_count).unwrap_or(usize::MAX);
     let mut accumulator = RouteProjectionAccumulator::new(candidate_count, budget, privacy);
-    for (candidate_ordinal, row) in rows.enumerate() {
+    let mut candidate_ordinal = 0_usize;
+    for row in rows {
         projection_checkpoint(cancellation)?;
         let (point, canonical_point_count) = projection_sqlite(row, cancellation)?;
+        let ride_map_point = RideMapPoint::new_with_start_reason(
+            point.sample(),
+            RideMapSegmentId::new(point.segment_id()),
+            point.telemetry_state(),
+            point.start_reason(),
+        );
+        if observe_all_for_speed
+            && let Some(active_viewport) = viewport
+            && !active_viewport.contains(point.sample().coordinate())
+        {
+            accumulator.observe_non_visible(point.sequence(), ride_map_point);
+            continue;
+        }
         accumulator.push_with_canonical_point_count(
             candidate_ordinal,
             point.sequence(),
-            RideMapPoint::new_with_start_reason(
-                point.sample(),
-                RideMapSegmentId::new(point.segment_id()),
-                point.telemetry_state(),
-                point.start_reason(),
-            ),
+            ride_map_point,
             Some(RidePointCount::new(canonical_point_count)),
         );
-        if accumulator.is_complete() {
+        candidate_ordinal += 1;
+        if accumulator.is_complete() && !observe_all_for_speed {
             break;
         }
     }

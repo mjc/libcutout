@@ -668,14 +668,13 @@ impl RouteProjectionAccumulator {
         self.push_with_canonical_point_count(candidate_ordinal, sequence, point, None);
     }
 
-    /// Adds one candidate with an optional complete source-segment cardinality.
-    pub fn push_with_canonical_point_count(
-        &mut self,
-        candidate_ordinal: usize,
-        sequence: u64,
-        point: RideMapPoint,
-        canonical_point_count: Option<RidePointCount>,
-    ) {
+    /// Updates canonical speed-tracking state for a point outside the active viewport without
+    /// consuming a display candidate ordinal or retaining the point.
+    pub fn observe_non_visible(&mut self, sequence: u64, point: RideMapPoint) {
+        let _ = self.observe_speed(sequence, point);
+    }
+
+    fn observe_speed(&mut self, sequence: u64, point: RideMapPoint) -> Option<i32> {
         let is_precise = match self.privacy {
             RoutePrivacyPolicy::Precise => true,
             RoutePrivacyPolicy::Grid(_) => false,
@@ -703,6 +702,18 @@ impl RouteProjectionAccumulator {
             None
         };
         self.previous_sample = Some((sequence, point.segment_id(), point.sample()));
+        speed_mm_per_s
+    }
+
+    /// Adds one candidate with an optional complete source-segment cardinality.
+    pub fn push_with_canonical_point_count(
+        &mut self,
+        candidate_ordinal: usize,
+        sequence: u64,
+        point: RideMapPoint,
+        canonical_point_count: Option<RidePointCount>,
+    ) {
+        let speed_mm_per_s = self.observe_speed(sequence, point);
 
         if self.output_ordinal == self.output_count || candidate_ordinal != self.next_target {
             return;
@@ -863,19 +874,26 @@ pub fn project_route_points_cancellable(
         }
         Ok(count + usize::from(is_visible(point)))
     })?;
+    let observe_all_for_speed = match privacy {
+        RoutePrivacyPolicy::Precise => viewport.is_some(),
+        RoutePrivacyPolicy::Grid(_) => false,
+    };
     let mut accumulator = RouteProjectionAccumulator::new(candidate_count, budget, privacy);
     let mut candidate_ordinal = 0;
     for (offset, point) in points.iter().copied().enumerate() {
         if is_cancelled() {
             return Err(RouteProjectionError::Cancelled);
         }
+        let sequence = first_sequence.saturating_add(as_u64(offset)).as_u64();
         if !is_visible(point) {
+            if observe_all_for_speed {
+                accumulator.observe_non_visible(sequence, point);
+            }
             continue;
         }
-        let sequence = first_sequence.saturating_add(as_u64(offset)).as_u64();
         accumulator.push(candidate_ordinal, sequence, point);
         candidate_ordinal += 1;
-        if accumulator.is_complete() {
+        if accumulator.is_complete() && !observe_all_for_speed {
             break;
         }
     }
