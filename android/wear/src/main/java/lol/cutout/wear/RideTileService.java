@@ -24,7 +24,10 @@ public final class RideTileService extends TileService {
                 .build();
         LayoutElementBuilders.Layout layout = new LayoutElementBuilders.Layout.Builder().setRoot(root).build();
         long now = System.currentTimeMillis();
-        long validFor = Math.max(1L, state.remainingLifetimeMs());
+        // Keep the metric-free fallback visible after live telemetry expires.
+        long validFor = state.fresh()
+                ? Math.max(1L, state.remainingLifetimeMs())
+                : 60L * 60L * 1_000L;
         TimelineBuilders.TimeInterval validity = new TimelineBuilders.TimeInterval.Builder()
                 .setStartMillis(now)
                 .setEndMillis(now + validFor)

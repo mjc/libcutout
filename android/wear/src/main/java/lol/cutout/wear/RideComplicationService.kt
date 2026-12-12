@@ -32,6 +32,9 @@ class RideComplicationService : ComplicationDataSourceService() {
         ).build(),
     ).setValidTimeRange(TimeRange.between(
         Instant.now(),
-        Instant.now().plusMillis(state.remainingLifetimeMs().coerceAtLeast(1L)),
+        Instant.now().plusMillis(
+            if (state.fresh()) state.remainingLifetimeMs().coerceAtLeast(1L)
+            else 60L * 60L * 1_000L,
+        ),
     )).build()
 }
