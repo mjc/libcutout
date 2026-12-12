@@ -1444,18 +1444,14 @@ final class MusicIntegrationTests: XCTestCase {
             )
         }
         await fulfillment(of: [firstReadStarted], timeout: 1)
-        let second = Task { @MainActor in
+        // Enter the second observation on this actor through its first suspension
+        // while the first read is held. Its own identity lookup can wait for the lease.
+        let second = Task.immediate { @MainActor in
             try await coordinator.ingestAsync(
                 snapshot: musicOrderingSnapshot(trackID: "second", observedAtMs: 1_200),
                 wallClockAtMs: 1_700_000_000_200,
                 clockUncertaintyMs: 5
             )
-        }
-        // Only the reader is delayed. Both source callbacks have already entered the coordinator.
-        // A repaired ordered admission may defer the second query until the first settles.
-        // The bounded fallback releases it without requiring that implementation detail.
-        for _ in 0..<100 where reads < 2 {
-            try await Task.sleep(for: .milliseconds(10))
         }
         heldRead?.resume(returning: ride.rideID)
         heldRead = nil
