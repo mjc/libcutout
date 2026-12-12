@@ -156,6 +156,8 @@ class RideDashboardView(
     private var warningBanner: CockpitWarningBanner? = null
     private var heroWellView: LinearLayout? = null
     private var heroTopPlateView: LinearLayout? = null
+    private var heroSpeedRowView: LinearLayout? = null
+    private var heroHeadroomSummaryView: LinearLayout? = null
     private var heroHeadroomCaptionView: TextView? = null
     private var heroHeadroomPercentView: TextView? = null
     private var heroHeadroomLabel: String = ""
@@ -958,6 +960,8 @@ class RideDashboardView(
         statusView = null
         heroWellView = null
         heroTopPlateView = null
+        heroSpeedRowView = null
+        heroHeadroomSummaryView = null
         heroHeadroomCaptionView = null
         heroHeadroomPercentView = null
         heroHeadroomLabel = ""
@@ -1367,28 +1371,40 @@ class RideDashboardView(
         val topRow = ui.row().apply {
             gravity = Gravity.BOTTOM
         }.also { heroTopPlateView = it }
+        val trendFirst = displayPreferences.faceStyle == MobileRideFaceStyleDto.TRAIL_MAP
 
         val speedRow = speedReading(
             maxTextWidthPx = maxTextWidthPx,
             maxPointSizeSp = speedPointSize,
             withGps = true,
-            alignStart = true,
-        )
-        topRow.addView(speedRow, LinearLayout.LayoutParams(0, -2, 1f))
+            alignStart = !trendFirst,
+        ).apply {
+            tag = "ride.hero.speed.row"
+            if (trendFirst) gravity = Gravity.END or Gravity.BOTTOM
+        }.also { heroSpeedRowView = it }
 
-        val rightStats = ui.column().apply { gravity = Gravity.END }
+        val rightStats = ui.column().apply {
+            gravity = if (trendFirst) Gravity.START else Gravity.END
+            tag = "ride.hero.headroom.summary"
+        }.also { heroHeadroomSummaryView = it }
         val caption = ui.text(headroomCaption, 10.5f, true, palette.muted).apply {
             maxLines = 1
-            gravity = Gravity.END
+            gravity = if (trendFirst) Gravity.START else Gravity.END
         }.also { heroHeadroomCaptionView = it }
         val pct = ui.text(context.getString(R.string.unavailable), 27f, true, palette.safe).apply {
             maxLines = 1
-            gravity = Gravity.END
+            gravity = if (trendFirst) Gravity.START else Gravity.END
             fontFeatureSettings = "tnum"
         }.also { heroHeadroomPercentView = it }
         rightStats.addView(caption, LinearLayout.LayoutParams(-2, -2))
         rightStats.addView(pct, LinearLayout.LayoutParams(-2, -2))
-        topRow.addView(rightStats, LinearLayout.LayoutParams(-2, -2))
+        if (trendFirst) {
+            topRow.addView(rightStats, LinearLayout.LayoutParams(-2, -2))
+            topRow.addView(speedRow, LinearLayout.LayoutParams(0, -2, 1f))
+        } else {
+            topRow.addView(speedRow, LinearLayout.LayoutParams(0, -2, 1f))
+            topRow.addView(rightStats, LinearLayout.LayoutParams(-2, -2))
+        }
 
         heroWell.addView(topRow, LinearLayout.LayoutParams(-1, -2))
         cockpit.setIntegratedInHero(true)
@@ -1515,11 +1531,14 @@ class RideDashboardView(
         }, LinearLayout.LayoutParams(-1, -2))
 
         sessionStripView = CockpitSessionStripView(context).also {
-            root.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(6) })
+            // Keep the live ride summary as the last content row, directly above
+            // MainActivity's compact music player and navigation dock.
+            it.visibility = if (displayPreferences.showSessionStrip) VISIBLE else GONE
         }
         tileDeckView = CockpitTileDeckView(context).also {
             root.addView(it, LinearLayout.LayoutParams(-1, -2))
         }
+        root.addView(checkNotNull(sessionStripView), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
     }
 
     private fun createUnknown(root: LinearLayout, landscape: Boolean) {
@@ -1537,8 +1556,8 @@ class RideDashboardView(
             )
             val rightCol = ui.column()
             rightCol.addView(batteryBar, LinearLayout.LayoutParams(-1, -2))
-            rightCol.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             rightCol.addView(tileDeck, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(6) })
+            rightCol.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             row.addView(rightCol, LinearLayout.LayoutParams(0, -1, 1.15f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
         } else {
@@ -1550,8 +1569,8 @@ class RideDashboardView(
             )
             root.addView(hero, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(batteryBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-            root.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
             root.addView(tileDeck, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+            root.addView(sessionStrip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         }
     }
 
@@ -1754,6 +1773,7 @@ class RideDashboardView(
 
         val isMechanical = displayPreferences.faceStyle == MobileRideFaceStyleDto.MECHANICAL_COUNTER
         val isTrailMap = displayPreferences.faceStyle == MobileRideFaceStyleDto.TRAIL_MAP
+        updateHeroTopPlateOrder(trendFirst = isTrailMap)
         val singlePercentHeroBody =
             displayPreferences.faceStyle == MobileRideFaceStyleDto.ROAD_SIGN ||
                 displayPreferences.faceStyle == MobileRideFaceStyleDto.SWEPT_ARC
@@ -1939,6 +1959,28 @@ class RideDashboardView(
         }
 
         updatePhoneSpeed(palette)
+    }
+
+    /** Trail Map leads with headroom and trend on the left, then places speed on the right. */
+    private fun updateHeroTopPlateOrder(trendFirst: Boolean) {
+        val row = heroTopPlateView ?: return
+        val speed = heroSpeedRowView ?: return
+        val summary = heroHeadroomSummaryView ?: return
+        speed.gravity = if (trendFirst) Gravity.END or Gravity.BOTTOM else Gravity.START or Gravity.BOTTOM
+        summary.gravity = if (trendFirst) Gravity.START else Gravity.END
+        (summary.getChildAt(0) as? TextView)?.gravity = if (trendFirst) Gravity.START else Gravity.END
+        (summary.getChildAt(1) as? TextView)?.gravity = if (trendFirst) Gravity.START else Gravity.END
+
+        val first = if (trendFirst) summary else speed
+        if (row.getChildAt(0) === first) return
+        row.removeAllViews()
+        if (trendFirst) {
+            row.addView(summary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(speed, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        } else {
+            row.addView(speed, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(summary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     private fun formatTileValue(
