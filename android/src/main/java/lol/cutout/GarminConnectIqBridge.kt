@@ -117,11 +117,19 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
                 if (status == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(changed)
                 else devices.remove(changed.deviceIdentifier)
             }
+        } catch (error: InvalidStateException) {
+            Log.w(TAG, "Connect IQ is not ready to register device events", error)
+            return
+        } catch (error: ServiceUnavailableException) {
+            Log.w(TAG, "Connect IQ service is unavailable while registering device events", error)
+            return
+        }
+        try {
             if (connectIq.getDeviceStatus(device) == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(device)
         } catch (error: InvalidStateException) {
-            invalidateDevice(device, "Connect IQ is not ready to register device events", error)
+            removeApplication(device, "Connect IQ state changed while checking device status", error)
         } catch (error: ServiceUnavailableException) {
-            invalidateDevice(device, "Connect IQ service is unavailable during device registration", error)
+            removeApplication(device, "Connect IQ service became unavailable while checking device status", error)
         }
     }
 
@@ -139,20 +147,16 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
                 }
             })
         } catch (error: InvalidStateException) {
-            invalidateDevice(device, "Connect IQ state changed while resolving the watch app", error)
+            removeApplication(device, "Connect IQ state changed while resolving the watch app", error)
         } catch (error: ServiceUnavailableException) {
-            invalidateDevice(device, "Connect IQ service became unavailable while resolving the watch app", error)
+            removeApplication(device, "Connect IQ service became unavailable while resolving the watch app", error)
         }
     }
 
-    private fun invalidateDevice(device: IQDevice, reason: String, error: Exception) {
+    /** Drop the app handle but keep its device listener so a later reconnect can recover. */
+    private fun removeApplication(device: IQDevice, reason: String, error: Exception) {
         devices.remove(device.deviceIdentifier)
-        try {
-            connectIq.unregisterForDeviceEvents(device)
-        } catch (unregisterError: InvalidStateException) {
-            Log.d(TAG, "Could not unregister the unavailable Connect IQ device", unregisterError)
-        }
-        Log.w(TAG, "$reason; a later device discovery can register it again", error)
+        Log.w(TAG, "$reason; keeping the device listener for a later reconnect", error)
     }
 
     private fun send(data: Map<String, Any>) {

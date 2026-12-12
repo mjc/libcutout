@@ -64,12 +64,21 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
 
     private fun render() {
         val ride = WearRideState.read(this)
+        val live = ride.fresh()
         content.removeAllViews()
-        content.addView(label(if (!ride.connected) "DISCONNECTED" else if (!ride.fresh()) "STALE" else "CUTOUT LIVE", 12, Color.LTGRAY))
-        content.addView(label("${ride.speedText()} mph", 34, Color.WHITE, true))
-        content.addView(label("${ride.batteryPercent?.let { "$it%" } ?: "--"} battery", 16, Color.rgb(114, 232, 180)))
-        content.addView(label("${ride.headroomPermille?.let { "${it / 10}% headroom" } ?: "-- headroom"}", 14, Color.LTGRAY))
-        content.addView(label("Values age out after 3 seconds", 10, Color.DKGRAY))
+        content.addView(label(if (!ride.connected) "DISCONNECTED" else if (!live) "STALE" else "CUTOUT LIVE", 12, Color.LTGRAY))
+        content.addView(label(if (live) "${ride.speedText()} mph" else "-- mph", 34, Color.WHITE, true))
+        content.addView(label(
+            "${if (live) ride.batteryPercent?.let { "$it%" } ?: "--" else "--"} battery",
+            16,
+            Color.rgb(114, 232, 180),
+        ))
+        content.addView(label(
+            "${if (live) ride.headroomPermille?.let { "${it / 10}%" } ?: "--" else "--"} headroom",
+            14,
+            Color.LTGRAY,
+        ))
+        content.addView(label("Live readings expire after 2 seconds", 10, Color.DKGRAY))
     }
 
     private fun label(text: String, size: Int, color: Int, bold: Boolean = false) = TextView(this).apply {

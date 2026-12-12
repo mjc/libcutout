@@ -40,6 +40,37 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertNil(frame.margin)
     }
 
+    func testPowerUsesFreshRustCalculatedPackPowerWithoutRawPowerField() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let telemetry = TelemetrySnapshot(
+            at: .init(4500),
+            voltage: Voltage(value: 60_000),
+            batteryCurrent: BatteryCurrent.currentOut(milliamps: 10_000),
+            voltageObservedAt: .init(4000),
+            batteryCurrentObservedAt: .init(4200))
+
+        frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
+
+        XCTAssertEqual(frame.watts, 600)
+        XCTAssertEqual(
+            frame.power, RideUnits.powerText(milliwatts: 600_000, fractionDigits: 2) + " " + RideUnits.powerUnit)
+    }
+
+    func testCalculatedPowerRequiresFreshVoltageAndBatteryCurrent() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let telemetry = TelemetrySnapshot(
+            at: .init(4500),
+            voltage: Voltage(value: 60_000),
+            batteryCurrent: BatteryCurrent.currentOut(milliamps: 10_000),
+            voltageObservedAt: .init(1000),
+            batteryCurrentObservedAt: .init(4200))
+
+        frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
+
+        XCTAssertNil(frame.watts)
+        XCTAssertNil(frame.power)
+    }
+
     func testLaterFramesCannotKeepAnOldWarningOnScreen() {
         let warning = WatchSnapshot.Notice(created: now, title: "PWM", body: "High duty", critical: true)
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)

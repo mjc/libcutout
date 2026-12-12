@@ -323,12 +323,18 @@ struct PhoneAlarmChannelState {
     delivered_at: Option<MonotonicTimestamp>,
     failed_at: Option<MonotonicTimestamp>,
     pending_request_id: Option<u64>,
+    delivered_request_ids: Vec<u64>,
     waiting_for_rearm: bool,
 }
 
 impl PhoneAlarmChannelState {
-    fn clear(&mut self) {
+    fn clear(&mut self) -> Vec<u64> {
+        let mut cancelled = std::mem::take(&mut self.delivered_request_ids);
+        if let Some(request_id) = self.pending_request_id.take() {
+            cancelled.push(request_id);
+        }
         *self = Self::default();
+        cancelled
     }
 }
 
@@ -428,6 +434,7 @@ impl PhoneAlarmEvaluator {
                 if delivered {
                     state.delivered_at = Some(now);
                     state.failed_at = None;
+                    state.delivered_request_ids.push(request_id);
                 } else {
                     state.failed_at = Some(now);
                 }
@@ -448,13 +455,8 @@ impl PhoneAlarmEvaluator {
         let Some(event) = event else { return };
         let condition = event.condition();
         if state.active != Some(condition) {
-            if let Some(id) = state.pending_request_id.take() {
-                cancelled_request_ids.push(id);
-            }
+            cancelled_request_ids.extend(state.clear());
             state.active = Some(condition);
-            state.delivered_at = None;
-            state.failed_at = None;
-            state.pending_request_id = None;
         }
         if state.pending_request_id.is_some() {
             return;
@@ -513,7 +515,7 @@ impl PhoneAlarmEvaluator {
         let should_clear =
             duty.is_none_or(|duty| duty.as_permille().unsigned_abs() <= threshold.rearm_permille());
         if should_clear {
-            state.clear();
+            cancelled_request_ids.extend(state.clear());
         } else if cancelled_pending {
             state.waiting_for_rearm = true;
         }
@@ -525,21 +527,14 @@ impl PhoneAlarmEvaluator {
         cancelled_request_ids: &mut Vec<u64>,
     ) {
         if event.is_none() {
-            if let Some(id) = state.pending_request_id {
-                cancelled_request_ids.push(id);
-            }
-            state.clear();
+            cancelled_request_ids.extend(state.clear());
         }
     }
 
     fn clear(&mut self) -> Vec<u64> {
-        let cancelled_request_ids = [&self.pwm, &self.warning, &self.stop]
-            .into_iter()
-            .filter_map(|state| state.pending_request_id)
-            .collect();
-        self.pwm.clear();
-        self.warning.clear();
-        self.stop.clear();
+        let mut cancelled_request_ids = self.pwm.clear();
+        cancelled_request_ids.extend(self.warning.clear());
+        cancelled_request_ids.extend(self.stop.clear());
         cancelled_request_ids
     }
 }
@@ -1048,6 +1043,33 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn delivered_request_id_is_cancelled_when_its_condition_clears() {
+        let mut manager = PhoneAlarmManager::default();
+        manager.activate_device("wheel-a".to_owned()).unwrap();
+        manager.set_enabled(true).unwrap();
+
+        let request = manager.evaluate(pwm_evidence(900), at(1_000)).scheduled()[0];
+        assert!(manager.complete_delivery(request.id(), true, at(1_100)));
+
+        let cleared = manager.evaluate(pwm_evidence(700), at(1_200));
+        assert!(cleared.scheduled().is_empty());
+        assert_eq!(cleared.cancelled_request_ids(), &[request.id()]);
+    }
+
+    #[test]
+    fn delivered_request_id_is_cancelled_when_active_device_disconnects() {
+        let mut manager = PhoneAlarmManager::default();
+        manager.activate_device("wheel-a".to_owned()).unwrap();
+        manager.set_enabled(true).unwrap();
+
+        let request = manager.evaluate(pwm_evidence(900), at(1_000)).scheduled()[0];
+        assert!(manager.complete_delivery(request.id(), true, at(1_100)));
+
+        manager.clear_active_device();
+        assert_eq!(manager.take_cancelled_request_ids(), vec![request.id()]);
     }
 
     #[test]

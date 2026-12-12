@@ -22,6 +22,7 @@ class CutoutApp extends Application.AppBase {
         Application.Storage.setValue("headroom", null);
         Application.Storage.setValue("alert", null);
         Application.Storage.setValue("receivedAt", null);
+        Application.Storage.setValue("rideExpiresAt", 0);
         Communications.registerForPhoneAppMessages(method(:onPhoneMessage));
         _timer = new Timer.Timer();
         _timer.start(method(:onTimer), 500, true);
@@ -64,6 +65,7 @@ class CutoutApp extends Application.AppBase {
         Application.Storage.setValue("headroom", data.get("headroom"));
         Application.Storage.setValue("receivedAt", System.getTimer());
         _rideExpiresAt = fresh ? System.getTimer() + remainingMs : 0;
+        Application.Storage.setValue("rideExpiresAt", _rideExpiresAt);
         WatchUi.requestUpdate();
     }
 
@@ -85,7 +87,9 @@ class CutoutView extends WatchUi.View {
         var connected = Application.Storage.getValue("connected");
         var fresh = Application.Storage.getValue("fresh");
         var now = System.getTimer();
-        var live = connected == true && fresh == true && _rideExpiresAt != 0 && now < _rideExpiresAt;
+        var rideExpiresAt = Application.Storage.getValue("rideExpiresAt");
+        var live = connected == true && fresh == true && rideExpiresAt != null &&
+            rideExpiresAt.toLong() != 0 && now < rideExpiresAt.toLong();
         var status = live ? "LIVE RIDE" : (connected == true ? "STALE" : "DISCONNECTED");
         var speed = live ? Application.Storage.getValue("speed") : null;
         var battery = live ? Application.Storage.getValue("battery") : null;

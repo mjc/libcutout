@@ -61,10 +61,23 @@ extension WatchSnapshot {
         }
         if include(t.batteryCurrentObservedAt) {
             current = t.batteryCurrent?.displayText
-            if voltage != nil, let raw = t.power {
-                watts = Double(raw.value) / 1000
-                power = RideUnits.powerText(milliwatts: raw.value, fractionDigits: 2) + " " + RideUnits.powerUnit
+        }
+        func publishPower(_ raw: Power) {
+            watts = Double(raw.value) / 1000
+            power = RideUnits.powerText(milliwatts: raw.value, fractionDigits: 2) + " " + RideUnits.powerUnit
+        }
+        switch t.powerPresentation {
+        case .calculatedPackCurrent(let raw):
+            if let voltageObservedAt = t.voltageObservedAt,
+                let currentObservedAt = t.batteryCurrentObservedAt,
+                include(voltageObservedAt), include(currentObservedAt)
+            {
+                publishPower(raw)
             }
+        case .calculated(let raw), .estimated(let raw), .reported(let raw):
+            if include(t.at) { publishPower(raw) }
+        case .unavailable:
+            break
         }
         if include(t.motorTemperatureObservedAt) {
             motor = t.motorTemperature.map { RideUnits.temperatureText(millicelsius: $0.value) + "°C" }
