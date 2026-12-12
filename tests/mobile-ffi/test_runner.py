@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 import tempfile
 import io
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
@@ -23,6 +23,64 @@ def status(name, code=0, failure=""):
         f"INSTRUMENTATION_STATUS: stack={failure}\n"
         f"INSTRUMENTATION_STATUS_CODE: {code}\n"
     )
+
+
+class HostCompilationTests(unittest.TestCase):
+    def test_reuses_only_matching_host_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            jar = root / "uniffi-smoke/kotlin-smoke.jar"
+            jar.parent.mkdir()
+            source = root / "Smoke.kt"
+            source.write_text("original")
+            dependency = root / "dependency.jar"
+            dependency.write_bytes(b"dependency")
+            run = runner.Run.__new__(runner.Run)
+            run.receipt = {}
+            run.env = {"JAVA_HOME": "/nix/store/test-jdk", "PATH": "/bin"}
+            run.command = Mock(side_effect=lambda args, name: jar.write_bytes(b"compiled"))
+            with patch.object(runner.shutil, "which", return_value="/nix/store/test-kotlin/bin/kotlinc"):
+                def compile_host():
+                    run.compile_host([source], [dependency], jar)
+
+                compile_host()
+                compile_host()
+                self.assertEqual(run.command.call_count, 1)
+                source.write_text("modified")
+                compile_host()
+                dependency.write_bytes(b"updated")
+                compile_host()
+                jar.write_bytes(b"damaged")
+                compile_host()
+                run.env["JAVA_HOME"] = "/nix/store/updated-jdk"
+                compile_host()
+                self.assertEqual(run.command.call_count, 5)
+                run.env["JAVA_OPTS"] = "-Xmx1G"
+                compile_host()
+                compile_host()
+                self.assertEqual(run.command.call_count, 7)
+                del run.env["JAVA_OPTS"]
+                source.write_text("bad")
+                run.command.side_effect = RuntimeError("compiler failed")
+                with self.assertRaisesRegex(RuntimeError, "compiler failed"):
+                    compile_host()
+                with self.assertRaisesRegex(RuntimeError, "compiler failed"):
+                    compile_host()
+
+    def test_host_always_prepares_native_library_and_runs_java(self):
+        run = runner.Run.__new__(runner.Run)
+        run.receipt = {}
+        run.env = {"JNA_JAR": "jna.jar", "KOTLIN_COROUTINES_JAR": "coroutines.jar"}
+        run.prepare = Mock(return_value=Path("/build/native/library"))
+        run.compile_host = Mock()
+        run.command = Mock(return_value="")
+        run.host()
+        run.host()
+        self.assertEqual(run.prepare.call_count, 2)
+        self.assertEqual([call.args[1] for call in run.command.call_args_list], ["host-tests", "host-tests"])
+        run.command.side_effect = RuntimeError("smoke failed")
+        with self.assertRaisesRegex(RuntimeError, "smoke failed"):
+            run.host()
 
 
 class DeviceSelectionTests(unittest.TestCase):

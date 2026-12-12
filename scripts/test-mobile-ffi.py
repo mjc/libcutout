@@ -232,19 +232,52 @@ class Run:
         self.receipt["rust_library_sha256"] = digest(library)
         return library
 
+    def compile_host(self, sources: list[Path], dependencies: list[Path], jar: Path) -> None:
+        classpath = os.pathsep.join(map(str, dependencies))
+        args = ["kotlinc", *map(str, sources), "-cp", classpath, "-include-runtime", "-d", str(jar)]
+        compiler_path = shutil.which("kotlinc", path=self.env["PATH"])
+        compiler = str(Path(compiler_path).resolve()) if compiler_path else None
+        java_home = str(Path(self.env.get("JAVA_HOME", "")).resolve())
+        # Only the pinned Nix toolchain has immutable compiler and JDK inputs.
+        overrides = ("JAVA_OPTS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
+                     "KOTLIN_HOME", "KOTLIN_COMPILER", "KOTLIN_RUNNER", "KOTLIN_TOOL", "JAVACMD")
+        pinned = (compiler and compiler.startswith("/nix/store/")
+                  and java_home.startswith("/nix/store/") and not any(self.env.get(k) for k in overrides))
+        stamp = jar.with_suffix(".sha256")
+
+        def fingerprint() -> str:
+            inputs = [compiler, java_home, self.env.get("CLASSPATH"), args,
+                      [digest(path) for path in sources + dependencies]]
+            return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+
+        key = fingerprint() if pinned else None
+        if key and jar.is_file() and stamp.is_file() and stamp.read_bytes() == f"{key} {digest(jar)}".encode():
+            self.receipt["reused_host_jar"] = True
+            print("Reusing verified Kotlin smoke JAR", flush=True)
+            return
+
+        self.receipt["reused_host_jar"] = False
+        stamp.unlink(missing_ok=True)
+        self.command(args, "compile-host")
+        if key:
+            if key != fingerprint():
+                raise RuntimeError("Kotlin smoke inputs changed during compilation")
+            stamp.write_text(f"{key} {digest(jar)}")
+
     def host(self):
         self.receipt["build_status"] = "running"
         library = self.prepare(False)
-        classpath = os.pathsep.join([self.env["JNA_JAR"], self.env["KOTLIN_COROUTINES_JAR"]])
+        dependencies = [Path(self.env["JNA_JAR"]), Path(self.env["KOTLIN_COROUTINES_JAR"])]
+        classpath = os.pathsep.join(map(str, dependencies))
         jar = TARGET / "uniffi-smoke/kotlin-smoke.jar"
-        self.command(["kotlinc", str(BINDINGS / "uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt"),
-                      str(ANDROID / "src/main/java/lol/cutout/GattOperationQueue.kt"),
-                      str(ANDROID / "src/main/java/lol/cutout/PevSession.kt"),
-                      str(ROOT / "tests/mobile-ffi/shared/MobileFfiSmoke.kt"),
-                      str(ROOT / "tests/mobile-ffi/shared/AndroidTransportSmoke.kt"),
-                      str(ROOT / "tests/mobile-ffi/shared/EucReplaySmoke.kt"), str(REPLAY_SOURCE),
-                      str(ROOT / "tests/mobile-ffi/kotlin-smoke.kt"), "-cp", classpath,
-                      "-include-runtime", "-d", str(jar)], "compile-host")
+        sources = [BINDINGS / "uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt",
+                   ANDROID / "src/main/java/lol/cutout/GattOperationQueue.kt",
+                   ANDROID / "src/main/java/lol/cutout/PevSession.kt",
+                   ROOT / "tests/mobile-ffi/shared/MobileFfiSmoke.kt",
+                   ROOT / "tests/mobile-ffi/shared/AndroidTransportSmoke.kt",
+                   ROOT / "tests/mobile-ffi/shared/EucReplaySmoke.kt", REPLAY_SOURCE,
+                   ROOT / "tests/mobile-ffi/kotlin-smoke.kt"]
+        self.compile_host(sources, dependencies, jar)
         self.receipt["build_status"] = "passed"
         self.receipt["test_status"] = "running"
         print(self.command(["java", f"-Djava.library.path={library.parent}",
