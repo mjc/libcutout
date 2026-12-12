@@ -43,7 +43,9 @@ class HostCompilationTests(unittest.TestCase):
 
     def compile_host(self, *, reuse=False):
         self.build.command.reset_mock()
-        self.build.compile_host([self.source], [self.dependency], self.jar)
+        # Keep simulated cache hits out of the real smoke task's output.
+        with patch("sys.stdout", io.StringIO()):
+            self.build.compile_host([self.source], [self.dependency], self.jar)
         self.assertEqual(self.build.receipt["reused_host_jar"], reuse)
         self.assertEqual(self.build.command.call_count, 0 if reuse else 1)
 
