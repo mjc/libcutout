@@ -16,6 +16,7 @@ import socket
 import time
 import subprocess
 import sys
+import tempfile
 import traceback
 from datetime import datetime, timezone
 from xml.etree import ElementTree as ET
@@ -234,7 +235,6 @@ class Run:
 
     def compile_host(self, sources: list[Path], dependencies: list[Path], jar: Path) -> None:
         classpath = os.pathsep.join(map(str, dependencies))
-        args = ["kotlinc", *map(str, sources), "-cp", classpath, "-include-runtime", "-d", str(jar)]
         compiler_path = shutil.which("kotlinc", path=self.env["PATH"])
         compiler = str(Path(compiler_path).resolve()) if compiler_path else None
         java_home = str(Path(self.env.get("JAVA_HOME", "")).resolve())
@@ -245,12 +245,13 @@ class Run:
                   and java_home.startswith("/nix/store/") and not any(self.env.get(k) for k in overrides))
         stamp = jar.with_suffix(".sha256")
 
-        def fingerprint() -> str:
-            inputs = [compiler, java_home, self.env.get("CLASSPATH"), args,
-                      [digest(path) for path in sources + dependencies]]
+        def fingerprint(source_paths: list[Path]) -> str:
+            inputs = [compiler, java_home, self.env.get("CLASSPATH"),
+                      ["kotlinc", "-cp", classpath, "-include-runtime"],
+                      [path.name for path in sources], [digest(path) for path in source_paths + dependencies]]
             return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
-        key = fingerprint() if pinned else None
+        key = fingerprint(sources) if pinned else None
         if key and jar.is_file() and stamp.is_file() and stamp.read_bytes() == f"{key} {digest(jar)}".encode():
             self.receipt["reused_host_jar"] = True
             print("Reusing verified Kotlin smoke JAR", flush=True)
@@ -258,11 +259,23 @@ class Run:
 
         self.receipt["reused_host_jar"] = False
         stamp.unlink(missing_ok=True)
-        self.command(args, "compile-host")
-        if key:
-            if key != fingerprint():
-                raise RuntimeError("Kotlin smoke inputs changed during compilation")
-            stamp.write_text(f"{key} {digest(jar)}")
+        # Compile immutable source copies so an edit and restoration during kotlinc
+        # cannot make a JAR for one snapshot reusable under another snapshot's key.
+        with tempfile.TemporaryDirectory(prefix="cutout-kotlin-smoke-") as temporary:
+            snapshot = Path(temporary)
+            source_paths = []
+            for index, source in enumerate(sources):
+                copied_dir = snapshot / f"{index:03d}"
+                copied_dir.mkdir()
+                copied = copied_dir / source.name
+                shutil.copyfile(source, copied)
+                source_paths.append(copied)
+            args = ["kotlinc", *map(str, source_paths), "-cp", classpath,
+                    "-include-runtime", "-d", str(jar)]
+            key = fingerprint(source_paths) if pinned else None
+            self.command(args, "compile-host")
+            if key:
+                stamp.write_text(f"{key} {digest(jar)}")
 
     def host(self):
         self.receipt["build_status"] = "running"
