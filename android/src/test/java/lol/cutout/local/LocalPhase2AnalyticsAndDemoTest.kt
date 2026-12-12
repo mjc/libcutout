@@ -166,12 +166,11 @@ class LocalPhase2AnalyticsAndDemoTest {
                 headerTexts.any { it.contains("ride") && it.contains("mi") },
             )
 
-            // PR chips truthfully omit Fastest and Most climb when speed/elevation are unknown,
-            // while showing Longest when distance > 0.
+            // Stored GPS points supply speed even before any detail has been opened.
             val prRow = tagged<PersonalRecordChipsView>(panel, "ride_history_pr_chips")
             assertEquals(View.VISIBLE, prRow.visibility)
             assertNotNull(findTag(prRow, "ride_history_pr_longest"))
-            assertNull(findTag(prRow, "ride_history_pr_fastest"))
+            assertNotNull(findTag(prRow, "ride_history_pr_fastest"))
             assertNull(findTag(prRow, "ride_history_pr_most_climb"))
 
             // Standalone PR chip test with full candidate metrics and tap selection.
@@ -470,7 +469,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             controller.setSearch("")
             shadowOf(activity.mainLooper).idle()
 
-            // Partial aggregate coverage (second ride never opened in detail) suppresses Fastest & Most climb PRs.
+            // A ride that was never opened still participates in the GPS speed record.
             recordShortRide(runtime, System.currentTimeMillis() - 30_000L, latDelta = 0.0009)
             val secondRefreshLatch = CountDownLatch(1)
             controller.onChanged = {
@@ -482,7 +481,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             layoutAtPhoneSize(activity, panel)
             assertTrue(controller.state.rides.size >= 2)
             assertNotNull(findTag(panel, "ride_history_pr_longest"))
-            assertNull("Partial aggregate coverage must not claim Fastest PR", findTag(panel, "ride_history_pr_fastest"))
+            assertNotNull(findTag(panel, "ride_history_pr_fastest"))
             assertNull("Partial aggregate coverage must not claim Most climb PR", findTag(panel, "ride_history_pr_most_climb"))
         } finally {
             cleanupRide(runtime)

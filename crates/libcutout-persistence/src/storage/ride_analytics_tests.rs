@@ -466,6 +466,21 @@ fn ride_history_analytics_exceeds_thousand_ride_cap_and_projects_more_than_eight
     );
     assert_eq!(analytics.personal_records.longest_ride_mm, Some(42_000_000));
 
+    assert_eq!(
+        analytics.personal_records.fastest_ride_id,
+        Some(thumb_ids[0].uuid().to_string())
+    );
+    let exact_peak = reopened
+        .project_ride_detail_timeline(thumb_ids[0], 2)
+        .unwrap()
+        .aggregates
+        .max_speed_mm_per_s;
+    assert!(exact_peak.is_some());
+    assert_eq!(
+        analytics.personal_records.fastest_speed_mm_per_s,
+        exact_peak
+    );
+
     let thumbnails = reopened.project_route_thumbnails(thumb_ids, 24).unwrap();
     assert_eq!(thumbnails.len(), 12);
     assert!(thumbnails.iter().all(|thumb| thumb.points.len() == 3));

@@ -320,43 +320,61 @@ fn ride_history_analytics(
 
     // 2. Full-scope personal records honoring the active filter across all matching rides.
     let (pr_filters_sql, pr_parameters) = history_filter_predicates(query, 1);
-    let longest_sql = format!(
-        "SELECT rides.id, rides.distance_mm
+    let records_sql = format!(
+        "SELECT rides.id, rides.distance_mm, rides.created_at_ms, rides.monotonic_created_at_ms,
+                rides.point_count
            FROM rides
       LEFT JOIN devices AS associated_device
              ON associated_device.platform_identifier = rides.associated_vehicle
       LEFT JOIN devices AS candidate_device
              ON candidate_device.platform_identifier = rides.candidate_vehicle
           WHERE rides.state NOT IN ('draft', 'discarded'){pr_filters_sql}
-            AND rides.distance_mm > 0
-       ORDER BY rides.distance_mm DESC, rides.created_at_ms DESC, rides.id ASC
-          LIMIT 1"
+       ORDER BY rides.created_at_ms DESC, rides.id ASC"
     );
-    let longest_candidate = tx
-        .query_row(
-            &longest_sql,
-            params_from_iter(pr_parameters.iter()),
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
-        )
-        .optional()?;
-    tx.commit()?;
-
-    let weekly_buckets = compute_weekly_ride_series(now_wall_clock_ms, &weekly_items);
-    let personal_records = if let Some((ride_id, distance_raw)) = longest_candidate {
-        let distance_mm = non_negative_u64(distance_raw, "ride distance_mm")?;
-        compute_ride_personal_records(
-            &[RideHistoryRecordCandidate {
+    let mut candidates = Vec::new();
+    {
+        let mut records = tx.prepare(&records_sql)?;
+        let mut points = tx.prepare(
+            "SELECT segment_id, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7
+               FROM ride_points WHERE ride_id = ?1 ORDER BY sequence ASC",
+        )?;
+        let mut rows = records.query(params_from_iter(pr_parameters.iter()))?;
+        while let Some(row) = rows.next()? {
+            let ride_id = row.get::<_, String>(0)?;
+            let distance_mm = non_negative_u64(row.get(1)?, "ride distance_mm")?;
+            // Speed is derived from GPS, not a stored ride column. Keep at most one
+            // route in memory and use the same clock and dropout rules as Ride Detail.
+            let max_speed_mm_per_s = if row.get::<_, i64>(4)? >= 2 {
+                let header = RideClockHeader {
+                    created_at_ms: non_negative_u64(row.get(2)?, "ride created_at_ms")?,
+                    monotonic_created_at_ms: optional_non_negative_u64(
+                        row.get(3)?,
+                        "ride monotonic_created_at_ms",
+                    )?,
+                };
+                let raw = load_raw_timeline_points(&mut points, &ride_id)?;
+                raw.split_first().and_then(|(&first, rest)| {
+                    let clock = select_timeline_clock(header, first, rest);
+                    timeline_samples(clock, &raw)
+                        .filter_map(|sample| sample.speed_mm_per_s)
+                        .max()
+                })
+            } else {
+                None
+            };
+            candidates.push(RideHistoryRecordCandidate {
                 ride_id,
                 vehicle_kind: None,
                 distance_mm,
-                max_speed_mm_per_s: None,
+                max_speed_mm_per_s,
                 elevation_gain_mm: None,
-            }],
-            None,
-        )
-    } else {
-        RideHistoryPersonalRecords::default()
-    };
+            });
+        }
+    }
+    tx.commit()?;
+
+    let weekly_buckets = compute_weekly_ride_series(now_wall_clock_ms, &weekly_items);
+    let personal_records = compute_ride_personal_records(&candidates, None);
 
     Ok(RideHistoryAnalyticsSnapshot {
         weekly_buckets,
@@ -461,7 +479,7 @@ fn project_ride_detail_timeline(
     };
 
     let clock = select_timeline_clock(ride, first, rest);
-    let samples = build_timeline_samples(clock, &raw_points);
+    let samples: Vec<_> = timeline_samples(clock, &raw_points).collect();
     let aggregate_samples: Vec<RideDetailAggregateSample> = samples
         .iter()
         .map(|sample| RideDetailAggregateSample {
@@ -549,7 +567,7 @@ fn project_route_thumbnails(
             continue;
         };
         let clock = select_timeline_clock(ride, first, rest);
-        let samples = build_timeline_samples(clock, &raw_points);
+        let samples: Vec<_> = timeline_samples(clock, &raw_points).collect();
         let mut synthetic_segment_id = 0_u32;
         let mut prev_elapsed_ms: Option<u64> = None;
         let mut prev_stored_segment_id: Option<u32> = None;
@@ -692,15 +710,14 @@ fn select_timeline_clock(
     TimelineClockOrigin::WallClock { wall_origin }
 }
 
-fn build_timeline_samples(
+fn timeline_samples(
     clock: TimelineClockOrigin,
     raw_points: &[RawTimelinePoint],
-) -> Vec<RideDetailSampleInput> {
-    let mut samples = Vec::with_capacity(raw_points.len());
+) -> impl Iterator<Item = RideDetailSampleInput> + '_ {
     let mut previous: Option<(RawTimelinePoint, u64, u64)> = None;
     let mut last_elapsed_ms: Option<u64> = None;
 
-    for &point in raw_points {
+    raw_points.iter().map(move |&point| {
         let raw_clock_ms = clock.raw_clock_ms(point);
         let raw_elapsed_ms = clock.raw_elapsed_ms(point);
         let was_clamped = last_elapsed_ms.is_some_and(|prev| raw_elapsed_ms < prev);
@@ -720,7 +737,8 @@ fn build_timeline_samples(
             })
         };
 
-        samples.push(RideDetailSampleInput {
+        previous = Some((point, raw_clock_ms, elapsed_ms));
+        RideDetailSampleInput {
             elapsed_ms,
             latitude_e7: point.latitude_e7,
             longitude_e7: point.longitude_e7,
@@ -728,11 +746,8 @@ fn build_timeline_samples(
             headroom_permille: None,
             battery_percent: None,
             segment_id: point.segment_id,
-        });
-        previous = Some((point, raw_clock_ms, elapsed_ms));
-    }
-
-    samples
+        }
+    })
 }
 
 fn segment_speed_mm_per_s(

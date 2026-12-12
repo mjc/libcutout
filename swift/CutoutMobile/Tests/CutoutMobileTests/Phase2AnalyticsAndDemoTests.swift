@@ -621,6 +621,8 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertEqual(analytics.weeklyBuckets.count, 8)
         XCTAssertEqual(analytics.weeklyBuckets[7].rideCount, 1)
         XCTAssertEqual(analytics.personalRecords.longestRideId, rideID)
+        XCTAssertEqual(analytics.personalRecords.fastestRideId, rideID)
+        XCTAssertEqual(analytics.personalRecords.fastestSpeedMmPerS, timeline.aggregates.maxSpeedMmPerS)
 
         let thumbnails = try state.projectRouteThumbnails(rideIDs: [rideID], maxPointsPerRide: 24)
         XCTAssertFalse(thumbnails[rideID]?.isEmpty ?? true)
