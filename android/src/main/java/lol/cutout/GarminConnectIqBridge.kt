@@ -52,6 +52,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             "connected" to connected,
             "fresh" to (connected && (speedFresh || batteryFresh || pwmFresh)),
             "publishedAtEpochMs" to System.currentTimeMillis(),
+            "publishedAtEpochSeconds" to System.currentTimeMillis() / 1_000L,
         )
         if (speedFresh) snapshot?.speed?.let { message["speed"] = it.value.value / 1000.0 * 2.236936 }
         if (batteryFresh) snapshot?.batteryLevelReported?.let { message["battery"] = it.value.value.toInt() }
@@ -121,6 +122,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             "connected" to false,
             "fresh" to false,
             "publishedAtEpochMs" to System.currentTimeMillis(),
+            "publishedAtEpochSeconds" to System.currentTimeMillis() / 1_000L,
         ))
     }
 

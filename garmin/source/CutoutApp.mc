@@ -4,12 +4,14 @@ import Toybox.Communications;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.System;
+import Toybox.Time;
 import Toybox.Timer;
 import Toybox.WatchUi;
 
 class CutoutApp extends Application.AppBase {
     var _timer;
     var _alertExpiresAt = 0;
+    var _rideExpiresAt = 0;
 
     function initialize() {
         AppBase.initialize();
@@ -45,22 +47,24 @@ class CutoutApp extends Application.AppBase {
             return;
         }
         Application.Storage.setValue("connected", data.get("connected"));
-        var publishedAt = data.get("publishedAtEpochMs");
-        var nowEpochMs = System.getClockTime().value() * 1000;
-        var age = publishedAt == null ? -1 : nowEpochMs - publishedAt;
-        var fresh = data.get("fresh") == true && age >= 0 && age <= 3000;
+        var publishedAtSeconds = data.get("publishedAtEpochSeconds");
+        var nowEpochSeconds = Time.now().value().toLong();
+        var ageSeconds = publishedAtSeconds == null ? -1 : nowEpochSeconds - publishedAtSeconds.toLong();
+        var fresh = data.get("fresh") == true && ageSeconds >= 0 && ageSeconds <= 1;
+        var remainingMs = fresh ? 2000 - ageSeconds * 1000 : 0;
         Application.Storage.setValue("fresh", fresh);
         Application.Storage.setValue("speed", data.get("speed"));
         Application.Storage.setValue("battery", data.get("battery"));
         Application.Storage.setValue("duty", data.get("duty"));
         Application.Storage.setValue("headroom", data.get("headroom"));
         Application.Storage.setValue("receivedAt", System.getTimer());
+        _rideExpiresAt = fresh ? System.getTimer() + remainingMs : 0;
         WatchUi.requestUpdate();
     }
 
     function onTimer() as Void {
         var receivedAt = Application.Storage.getValue("receivedAt");
-        if (receivedAt == null || System.getTimer() - receivedAt > 3000) {
+        if (receivedAt == null || _rideExpiresAt == 0 || System.getTimer() >= _rideExpiresAt) {
             Application.Storage.setValue("fresh", false);
         }
         if (_alertExpiresAt != 0 && System.getTimer() >= _alertExpiresAt) {
