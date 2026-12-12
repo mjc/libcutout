@@ -11,9 +11,16 @@ data class WearRideState(
     val batteryPercent: Int?,
     val dutyPermille: Int?,
     val headroomPermille: Int?,
+    val publishedAtEpochMs: Long,
+    val receivedAtElapsedMs: Long,
 ) {
     fun speedText() = speedMmPerSecond?.let { "%.1f".format(it / 1000.0 * 2.236936) } ?: "--"
     fun fresh(): Boolean = !stale && connected
+    fun remainingLifetimeMs(): Long {
+        val wallRemaining = publishedAtEpochMs + MAX_AGE_MS - System.currentTimeMillis()
+        val monotonicRemaining = receivedAtElapsedMs + MAX_AGE_MS - SystemClock.elapsedRealtime()
+        return minOf(wallRemaining, monotonicRemaining).coerceIn(0L, MAX_AGE_MS)
+    }
 
     companion object {
         private const val PREFS = "wear_ride"
@@ -38,6 +45,8 @@ data class WearRideState(
                 headroomPermille = p.getInt("headroomPermille", Int.MIN_VALUE).takeIf {
                     p.getBoolean("hasHeadroom", false) && !agedOut
                 },
+                publishedAtEpochMs = p.getLong("publishedAtEpochMs", 0L),
+                receivedAtElapsedMs = updated,
             )
         }
 
@@ -58,5 +67,7 @@ data class WearRideState(
                 putInt("headroomPermille", data.getInt("headroomPermille", Int.MIN_VALUE))
             }.apply()
         }
+
+        private const val MAX_AGE_MS = 3_000L
     }
 }

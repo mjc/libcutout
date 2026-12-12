@@ -51,6 +51,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         val message = hashMapOf<String, Any>(
             "connected" to connected,
             "fresh" to (connected && (speedFresh || batteryFresh || pwmFresh)),
+            "publishedAtEpochMs" to System.currentTimeMillis(),
         )
         if (speedFresh) snapshot?.speed?.let { message["speed"] = it.value.value / 1000.0 * 2.236936 }
         if (batteryFresh) snapshot?.batteryLevelReported?.let { message["battery"] = it.value.value.toInt() }
@@ -90,7 +91,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             override fun onApplicationInfoReceived(application: IQApp) {
                 if (application.status == IQApp.IQAppStatus.INSTALLED) {
                     devices[device.deviceIdentifier] = device to application
-                    send(latestTelemetry)
+                    sendLatestTelemetry()
                 }
             }
             override fun onApplicationNotInstalled(applicationId: String) {
@@ -108,6 +109,19 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
                 Log.d(TAG, "Connect IQ watch did not accept the latest snapshot", error)
             }
         }
+    }
+
+    private fun sendLatestTelemetry() {
+        val publishedAt = latestTelemetry["publishedAtEpochMs"] as? Long ?: return
+        val age = System.currentTimeMillis() - publishedAt
+        val fresh = age in 0L..3_000L && latestTelemetry["connected"] == true && latestTelemetry["fresh"] == true
+        if (fresh) send(latestTelemetry)
+        else send(hashMapOf(
+            "type" to "ride",
+            "connected" to false,
+            "fresh" to false,
+            "publishedAtEpochMs" to System.currentTimeMillis(),
+        ))
     }
 
     companion object {

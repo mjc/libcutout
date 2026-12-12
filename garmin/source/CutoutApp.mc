@@ -4,10 +4,12 @@ import Toybox.Communications;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.System;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 class CutoutApp extends Application.AppBase {
     var _timer;
+    var _alertExpiresAt = 0;
 
     function initialize() {
         AppBase.initialize();
@@ -17,8 +19,9 @@ class CutoutApp extends Application.AppBase {
         Application.Storage.setValue("battery", null);
         Application.Storage.setValue("headroom", null);
         Application.Storage.setValue("alert", null);
+        Application.Storage.setValue("receivedAt", null);
         Communications.registerForPhoneAppMessages(method(:onPhoneMessage));
-        _timer = new WatchUi.Timer();
+        _timer = new Timer.Timer();
         _timer.start(method(:onTimer), 500, true);
     }
 
@@ -35,19 +38,23 @@ class CutoutApp extends Application.AppBase {
             var alert = data.get("alert");
             if (alert != null) {
                 Application.Storage.setValue("alert", alert);
+                _alertExpiresAt = System.getTimer() + 5000;
                 Attention.vibrate([ new Attention.VibeProfile(60, 450) ]);
             }
             WatchUi.requestUpdate();
             return;
         }
         Application.Storage.setValue("connected", data.get("connected"));
-        Application.Storage.setValue("fresh", data.get("fresh"));
+        var publishedAt = data.get("publishedAtEpochMs");
+        var nowEpochMs = System.getClockTime().value() * 1000;
+        var age = publishedAt == null ? -1 : nowEpochMs - publishedAt;
+        var fresh = data.get("fresh") == true && age >= 0 && age <= 3000;
+        Application.Storage.setValue("fresh", fresh);
         Application.Storage.setValue("speed", data.get("speed"));
         Application.Storage.setValue("battery", data.get("battery"));
         Application.Storage.setValue("duty", data.get("duty"));
         Application.Storage.setValue("headroom", data.get("headroom"));
         Application.Storage.setValue("receivedAt", System.getTimer());
-        Application.Storage.setValue("alert", null);
         WatchUi.requestUpdate();
     }
 
@@ -55,6 +62,10 @@ class CutoutApp extends Application.AppBase {
         var receivedAt = Application.Storage.getValue("receivedAt");
         if (receivedAt == null || System.getTimer() - receivedAt > 3000) {
             Application.Storage.setValue("fresh", false);
+        }
+        if (_alertExpiresAt != 0 && System.getTimer() >= _alertExpiresAt) {
+            Application.Storage.setValue("alert", null);
+            _alertExpiresAt = 0;
         }
         WatchUi.requestUpdate();
     }
@@ -64,12 +75,12 @@ class CutoutView extends WatchUi.View {
     function onUpdate(dc as Graphics.Dc) as Void {
         var connected = Application.Storage.getValue("connected");
         var fresh = Application.Storage.getValue("fresh");
+        var live = connected == true && fresh == true;
         var status = connected == true && fresh == true ? "LIVE RIDE" : (connected == true ? "STALE" : "DISCONNECTED");
-        var speed = Application.Storage.getValue("speed");
-        var battery = Application.Storage.getValue("battery");
-        var duty = Application.Storage.getValue("duty");
+        var speed = live ? Application.Storage.getValue("speed") : null;
+        var battery = live ? Application.Storage.getValue("battery") : null;
         var alert = Application.Storage.getValue("alert");
-        var headroom = Application.Storage.getValue("headroom");
+        var headroom = live ? Application.Storage.getValue("headroom") : null;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
         dc.drawText(dc.getWidth() / 2, 12, Graphics.FONT_SMALL, status, Graphics.TEXT_JUSTIFY_CENTER);

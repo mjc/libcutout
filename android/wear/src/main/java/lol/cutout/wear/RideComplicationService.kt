@@ -30,5 +30,8 @@ class RideComplicationService : ComplicationDataSourceService() {
         contentDescription = PlainComplicationText.Builder(
             if (!state.connected) "CutOut disconnected" else if (!state.fresh()) "CutOut telemetry stale" else "CutOut speed",
         ).build(),
-    ).setValidTimeRange(TimeRange.between(Instant.now(), Instant.now().plusSeconds(3))).build()
+    ).setValidTimeRange(TimeRange.between(
+        Instant.now(),
+        Instant.now().plusMillis(state.remainingLifetimeMs().coerceAtLeast(1L)),
+    )).build()
 }

@@ -243,6 +243,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
                 .setAutoCancel(true)
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setPriority(Notification.PRIORITY_HIGH)
+                .setLocalOnly(true)
                 .build()
             val tag = "$NOTIFICATION_TAG${request.id}"
             notificationManager.notify(tag, NOTIFICATION_ID, notification)

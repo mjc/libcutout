@@ -24,9 +24,10 @@ public final class RideTileService extends TileService {
                 .build();
         LayoutElementBuilders.Layout layout = new LayoutElementBuilders.Layout.Builder().setRoot(root).build();
         long now = System.currentTimeMillis();
+        long validFor = Math.max(1L, state.remainingLifetimeMs());
         TimelineBuilders.TimeInterval validity = new TimelineBuilders.TimeInterval.Builder()
                 .setStartMillis(now)
-                .setEndMillis(now + 3_000L)
+                .setEndMillis(now + validFor)
                 .build();
         TimelineBuilders.Timeline timeline = new TimelineBuilders.Timeline.Builder()
                 .addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder()
