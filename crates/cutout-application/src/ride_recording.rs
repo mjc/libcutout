@@ -203,6 +203,8 @@ pub struct RideRecordingSnapshot {
     pub route_point_count: u64,
     /// Sequence number of the first retained route point.
     pub first_point_sequence: u64,
+    /// Peak speed of route edges before the in-memory tail.
+    pub prior_peak_mm_per_s: Option<i32>,
     /// Distance retained by the route projection.
     pub distance_millimetres: u64,
     /// Number of canonical route segments.
@@ -1831,6 +1833,7 @@ fn snapshot_from_at(
         music_history_available: state.music_history_available,
         route_point_count: state.recorder.summary().point_count().as_u64(),
         first_point_sequence: state.recorder.first_point_sequence().as_u64(),
+        prior_peak_mm_per_s: state.recorder.prior_peak_mm_per_s(),
         distance_millimetres: state.recorder.summary().distance_millimetres(),
         segment_count: state.recorder.segment_count().as_u64(),
         duration_milliseconds: state.recorder.duration_milliseconds_at(latest_at).as_u64(),
@@ -1940,6 +1943,7 @@ fn restore_projection(
         timing,
     );
     let mut recorder = recorder;
+    recorder.restore_prior_peak(restored.prior_peak_mm_per_s());
     if let Some(motion) = ride.motion_observation()
         && let Some(at) = motion.last_stationary_at_milliseconds
     {

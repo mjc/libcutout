@@ -785,6 +785,12 @@ impl RouteProjectionAccumulator {
     }
 }
 
+/// GPS speed of a consecutive pair in one route segment, under the projection clock rules.
+#[must_use]
+pub fn route_edge_speed_mm_per_s(prev: LocationSample, curr: LocationSample) -> Option<i32> {
+    speed_mm_per_s_for_delta(prev, curr, sample_delta_ms(prev, curr)?)
+}
+
 fn sample_delta_ms(prev: LocationSample, curr: LocationSample) -> Option<u64> {
     let prev_mono = prev.monotonic_milliseconds().as_u64();
     let curr_mono = curr.monotonic_milliseconds().as_u64();
@@ -972,6 +978,30 @@ pub fn project_route_points_cancellable(
     viewport: Option<RouteViewport>,
     budget: RouteDisplayBudget,
     privacy: RoutePrivacyPolicy,
+    is_cancelled: impl FnMut() -> bool,
+) -> Result<Vec<RouteDisplayPoint>, RouteProjectionError> {
+    project_route_tail_cancellable(
+        points,
+        first_sequence,
+        viewport,
+        budget,
+        privacy,
+        None,
+        is_cancelled,
+    )
+}
+
+/// Projects the retained live tail relative to the peak of edges preceding that tail.
+///
+/// # Errors
+/// Returns [`RouteProjectionError::Cancelled`] when the predicate requests cancellation.
+pub fn project_route_tail_cancellable(
+    points: &[RideMapPoint],
+    first_sequence: RidePointSequence,
+    viewport: Option<RouteViewport>,
+    budget: RouteDisplayBudget,
+    privacy: RoutePrivacyPolicy,
+    prior_peak_mm_per_s: Option<i32>,
     mut is_cancelled: impl FnMut() -> bool,
 ) -> Result<Vec<RouteDisplayPoint>, RouteProjectionError> {
     if is_cancelled() {
@@ -991,6 +1021,7 @@ pub fn project_route_points_cancellable(
         RoutePrivacyPolicy::Grid(_) => false,
     };
     let mut accumulator = RouteProjectionAccumulator::new(candidate_count, budget, privacy);
+    accumulator.reference_peak_speed_mm_per_s = prior_peak_mm_per_s;
     let mut candidate_ordinal = 0;
     for (offset, point) in points.iter().copied().enumerate() {
         if is_cancelled() {

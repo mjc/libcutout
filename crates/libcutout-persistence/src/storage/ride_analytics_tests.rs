@@ -532,6 +532,15 @@ fn project_route_thumbnails_preserves_temporal_dropout_breaks_within_one_segment
         tx.commit().unwrap();
     }
 
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let peak = crate::storage::route_prefix_peak(&conn, ride_id, 1).unwrap();
+        assert!(peak.is_some_and(|speed| speed > 0));
+        assert_eq!(
+            crate::storage::route_prefix_peak(&conn, ride_id, 2).unwrap(),
+            peak
+        );
+    }
     let reopened = RideDatabase::open(&db_path).unwrap();
     let thumbnails = reopened
         .project_route_thumbnails(vec![ride_id], 24)

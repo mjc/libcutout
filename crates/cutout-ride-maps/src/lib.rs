@@ -80,8 +80,9 @@ pub use projection::{
     RoutePrivacyPolicy, RouteProjectionAccumulator, RouteProjectionError,
     RouteSegmentDisplayMetadata, RouteSpeedColoredSegment, RouteViewport,
     build_speed_colored_route_segments, count_segment_runs, project_route_points,
-    project_route_points_cancellable, project_route_points_from_iter, route_camera_region,
-    route_camera_region_with_privacy, route_endpoint_metadata, route_segment_display_metadata,
+    project_route_points_cancellable, project_route_points_from_iter,
+    project_route_tail_cancellable, route_camera_region, route_camera_region_with_privacy,
+    route_edge_speed_mm_per_s, route_endpoint_metadata, route_segment_display_metadata,
 };
 mod recovery;
 pub use recovery::{
@@ -452,6 +453,18 @@ mod tests {
             precise[5].speed_intensity(),
             cutout_core::RideSpeedIntensityTier::Fast
         );
+
+        let tail = super::project_route_tail_cancellable(
+            &points[4..],
+            RidePointSequence::new(4),
+            None,
+            RouteDisplayBudget::new(16).unwrap(),
+            RoutePrivacyPolicy::Precise,
+            super::route_edge_speed_mm_per_s(points[1].sample(), points[2].sample()),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(tail[1].speed_intensity(), precise[5].speed_intensity());
 
         let redacted = project_route_points(
             &points,

@@ -625,6 +625,7 @@ pub struct RideMapRecorder {
     /// mutation copies it only while another projection still holds it.
     points: Arc<Vec<RideMapPoint>>,
     first_point_sequence: RidePointSequence,
+    prior_peak_mm_per_s: Option<i32>,
     summary: RideSummary,
     segment_id: RideMapSegmentId,
     segment_started: bool,
@@ -659,6 +660,7 @@ impl RideMapRecorder {
             stationary_boundary_at: None,
             points: Arc::new(Vec::new()),
             first_point_sequence: RidePointSequence::new(0),
+            prior_peak_mm_per_s: None,
             summary: RideSummary::from_stored(RidePointCount::new(0), 0),
             segment_id: RideMapSegmentId::new(0),
             segment_started: false,
@@ -825,6 +827,7 @@ impl RideMapRecorder {
                 u64::try_from(observed_background_gap_count).unwrap_or(u64::MAX),
             )),
             first_point_sequence,
+            prior_peak_mm_per_s: None,
             summary,
             points: Arc::new(points),
         }
@@ -887,6 +890,7 @@ impl RideMapRecorder {
                 u64::try_from(observed_background_gap_count).unwrap_or(u64::MAX),
             )),
             first_point_sequence,
+            prior_peak_mm_per_s: None,
             summary,
             points: Arc::new(points),
         }
@@ -1120,6 +1124,17 @@ impl RideMapRecorder {
         self.first_point_sequence
     }
 
+    /// Peak GPS speed across edges already evicted from the bounded route tail.
+    #[must_use]
+    pub const fn prior_peak_mm_per_s(&self) -> Option<i32> {
+        self.prior_peak_mm_per_s
+    }
+
+    /// Restores the peak of the persisted route prefix omitted from this tail.
+    pub fn restore_prior_peak(&mut self, peak: Option<i32>) {
+        self.prior_peak_mm_per_s = peak;
+    }
+
     /// Returns the total number of accepted points, including points evicted from the live tail.
     #[must_use]
     pub const fn point_count(&self) -> u64 {
@@ -1200,6 +1215,7 @@ impl RideMapRecorder {
         self.stationary_boundary_at = None;
         self.points = Arc::new(Vec::new());
         self.first_point_sequence = RidePointSequence::new(0);
+        self.prior_peak_mm_per_s = None;
         self.summary = RideSummary::from_stored(RidePointCount::new(0), 0);
         self.segment_id = RideMapSegmentId::new(0);
         self.segment_started = true;
@@ -1624,6 +1640,17 @@ impl RideMapRecorder {
             points.push(point);
             if points.len() > MAX_LIVE_ROUTE_POINTS {
                 let excess = points.len() - MAX_LIVE_ROUTE_POINTS;
+                // Include the edge crossing into the first retained point.
+                for edge in points[..=excess].windows(2) {
+                    if edge[0].segment_id() == edge[1].segment_id() {
+                        self.prior_peak_mm_per_s =
+                            self.prior_peak_mm_per_s
+                                .max(crate::route_edge_speed_mm_per_s(
+                                    edge[0].sample(),
+                                    edge[1].sample(),
+                                ));
+                    }
+                }
                 points.drain(..excess);
             }
         }
@@ -2828,6 +2855,7 @@ mod tests {
             (super::MAX_LIVE_ROUTE_POINTS + 2) as u64
         );
         assert_eq!(recorder.first_point_sequence(), RidePointSequence::new(2));
+        assert!(recorder.prior_peak_mm_per_s().is_some_and(|peak| peak > 0));
         assert_eq!(
             recorder
                 .points()

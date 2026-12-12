@@ -955,6 +955,7 @@ pub struct RideRestoreSnapshot {
     last_connected_device: Option<String>,
     ride: Option<RideRecord>,
     route_points: Vec<RoutePoint>,
+    prior_peak_mm_per_s: Option<i32>,
     music_history_policy: Option<MusicHistoryPolicy>,
     music_history_available: bool,
     inactivity_evidence: Option<RideInactivityEvidence>,
@@ -971,6 +972,12 @@ impl RideRestoreSnapshot {
     #[must_use]
     pub const fn ride(&self) -> Option<&RideRecord> {
         self.ride.as_ref()
+    }
+
+    /// Peak of the evicted route edges, including the edge into the retained tail.
+    #[must_use]
+    pub const fn prior_peak_mm_per_s(&self) -> Option<i32> {
+        self.prior_peak_mm_per_s
     }
 
     /// Returns the bounded canonical route tail for the recoverable ride.
@@ -11499,6 +11506,41 @@ fn newest_recoverable_ride(connection: &Connection) -> Result<Option<RideRecord>
         .map_err(StorageError::from)
 }
 
+pub(crate) fn route_prefix_peak(
+    connection: &Connection,
+    ride_id: RideId,
+    first_retained: u64,
+) -> Result<Option<i32>, StorageError> {
+    if first_retained == 0 {
+        return Ok(None);
+    }
+    // Stream through the boundary point once at restore, without expanding the retained tail.
+    let mut statement = connection.prepare(
+        "SELECT sequence, segment_id, telemetry_state, monotonic_ms, wall_clock_ms,
+                latitude_e7, longitude_e7, horizontal_accuracy_mm, source
+           FROM ride_points WHERE ride_id = ?1 AND sequence <= ?2 ORDER BY sequence",
+    )?;
+    let rows = statement.query_map(params![ride_id.uuid().to_string(), first_retained], |row| {
+        route_point_from_row_with_start_reason(row, RideSegmentStartReason::Initial)
+    })?;
+    let mut previous: Option<RoutePoint> = None;
+    let mut peak = None;
+    for row in rows {
+        let point = row?;
+        if let Some(prev) = previous
+            && prev.segment_id == point.segment_id
+            && prev.sequence.checked_add(1) == Some(point.sequence)
+        {
+            peak = peak.max(cutout_ride_maps::route_edge_speed_mm_per_s(
+                prev.sample,
+                point.sample,
+            ));
+        }
+        previous = Some(point);
+    }
+    Ok(peak)
+}
+
 fn load_ride_restore_snapshot(
     connection: &mut Connection,
 ) -> Result<RideRestoreSnapshot, StorageError> {
@@ -11560,6 +11602,7 @@ fn load_ride_restore_snapshot(
             last_connected_device,
             ride: None,
             route_points: Vec::new(),
+            prior_peak_mm_per_s: None,
             music_history_policy: None,
             music_history_available: false,
             inactivity_evidence: None,
@@ -11568,6 +11611,7 @@ fn load_ride_restore_snapshot(
 
     let point_count = ride.summary().point_count().as_u64();
     let first_sequence = point_count.saturating_sub(MAX_LIVE_ROUTE_POINTS as u64);
+    let prior_peak_mm_per_s = route_prefix_peak(&transaction, ride.id(), first_sequence)?;
     let mut cursor = first_sequence.checked_sub(1).map(RoutePointCursor::new);
     let limit = QueryLimit::new(MAX_QUERY_LIMIT)?;
     let mut restored_points = Vec::new();
@@ -11586,6 +11630,7 @@ fn load_ride_restore_snapshot(
         last_connected_device,
         ride: Some(ride),
         route_points: restored_points,
+        prior_peak_mm_per_s,
         music_history_policy,
         music_history_available,
         inactivity_evidence,

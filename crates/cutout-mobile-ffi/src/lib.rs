@@ -13340,6 +13340,7 @@ fn project_live_route_points(
     let (
         points,
         first_sequence,
+        prior_peak_mm_per_s,
         source_revision,
         source_point_count,
         source_segment_count,
@@ -13351,6 +13352,7 @@ fn project_live_route_points(
         (
             route_points,
             ride_maps::RidePointSequence::new(recording.first_point_sequence),
+            recording.prior_peak_mm_per_s,
             recording.revision,
             recording.route_point_count,
             recording.segment_count,
@@ -13372,12 +13374,13 @@ fn project_live_route_points(
     );
     let candidate_segment_count = mobile_segment_count(&points, viewport, &mut is_cancelled)?;
     let candidate_point_count = mobile_point_count(&points, viewport, &mut is_cancelled)?;
-    let projected_points = ride_maps::project_route_points_cancellable(
+    let projected_points = ride_maps::project_route_tail_cancellable(
         &points,
         first_sequence,
         viewport,
         budget,
         privacy,
+        prior_peak_mm_per_s,
         &mut is_cancelled,
     )
     .map_err(|_| MobileRideMapCoreErrorDto::Cancelled)?;
