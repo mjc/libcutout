@@ -470,21 +470,26 @@ final class EucRideInstrumentTests: XCTestCase {
         }
 
         private func instrumentBounds(in image: CGImage) throws -> [CGRect] {
+            let width = image.width
+            let height = image.height
             let pixels = [UInt8](
-                try normalizedPixels(in: image, region: CGRect(x: 0, y: 0, width: image.width, height: image.height)))
+                try normalizedPixels(in: image, region: CGRect(x: 0, y: 0, width: width, height: height)))
             var gauge = CGRect.null
             var whiteRun = CGRect.null
             var hero: CGRect?
-            for y in 0..<image.height {
+            for y in 0..<height {
                 var whiteRow = CGRect.null
-                for x in 0..<image.width {
-                    let offset = (y * image.width + x) * 4
+                let rowStart = y * width * 4
+                for x in 0..<width {
+                    let offset = rowStart + x * 4
+                    // Neither the yellow gauge nor white speed text can match a dark red channel.
+                    guard pixels[offset] > 120 else { continue }
                     let red = Int(pixels[offset])
                     let green = Int(pixels[offset + 1])
                     let blue = Int(pixels[offset + 2])
                     let point = CGRect(x: x, y: y, width: 1, height: 1)
                     if red > 180 && green > 130 && blue < 100 { gauge = gauge.union(point) }
-                    if red > 120 && abs(red - green) < 10 && abs(green - blue) < 10 {
+                    if abs(red - green) < 10 && abs(green - blue) < 10 {
                         whiteRow = whiteRow.union(point)
                     }
                 }
@@ -562,6 +567,7 @@ final class EucRideInstrumentTests: XCTestCase {
 
         private func pixelsMatchWithinOneChannelStep(_ lhs: Data, _ rhs: Data) -> Bool {
             guard lhs.count == rhs.count, lhs.count.isMultiple(of: 4) else { return false }
+            if lhs == rhs { return true }
             let left = [UInt8](lhs)
             let right = [UInt8](rhs)
             for index in left.indices where abs(Int(left[index]) - Int(right[index])) > 1 {
