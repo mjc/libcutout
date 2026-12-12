@@ -99,10 +99,10 @@ private struct ComplicationView: View {
     }
 }
 
-private struct RideWidget: Widget {
-    let instrument: Instrument
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "CutOut." + instrument.rawValue, provider: RideProvider()) { entry in
+extension Instrument {
+    fileprivate var configuration: some WidgetConfiguration {
+        let instrument = self
+        return StaticConfiguration(kind: "CutOut." + instrument.rawValue, provider: RideProvider()) { entry in
             ComplicationView(entry: entry, instrument: instrument)
         }
         .configurationDisplayName(Text(instrument.rawValue))
@@ -114,12 +114,28 @@ private struct RideWidget: Widget {
     }
 }
 
+private struct BatteryWidget: Widget {
+    var body: some WidgetConfiguration { Instrument.battery.configuration }
+}
+
+private struct MarginWidget: Widget {
+    var body: some WidgetConfiguration { Instrument.margin.configuration }
+}
+
+private struct SpeedWidget: Widget {
+    var body: some WidgetConfiguration { Instrument.speed.configuration }
+}
+
+private struct TimeWidget: Widget {
+    var body: some WidgetConfiguration { Instrument.time.configuration }
+}
+
 @main
 struct CutoutComplications: WidgetBundle {
     var body: some Widget {
-        RideWidget(instrument: .battery)
-        RideWidget(instrument: .margin)
-        RideWidget(instrument: .speed)
-        RideWidget(instrument: .time)
+        BatteryWidget()
+        MarginWidget()
+        SpeedWidget()
+        TimeWidget()
     }
 }
