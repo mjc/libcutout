@@ -57,6 +57,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private val notificationManager = appContext.getSystemService(NotificationManager::class.java)
     private val permissions = appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val observers = CopyOnWriteArrayList<(PhoneAlarmPresentation) -> Unit>()
+    private val alarmObservers = CopyOnWriteArrayList<(MobilePhoneAlarmEventDto) -> Unit>()
     private val pendingObservation = AtomicReference<Pair<BlePresentation, CutoutSessionStateHandle>?>(null)
     private val observationScheduled = AtomicBoolean(false)
     @Volatile private var presentation = PhoneAlarmPresentation()
@@ -76,6 +77,11 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         observers += callback
         main.post { if (callback in observers) callback(presentation) }
         return AutoCloseable { observers.remove(callback) }
+    }
+
+    fun addAlarmObserver(callback: (MobilePhoneAlarmEventDto) -> Unit): AutoCloseable {
+        alarmObservers += callback
+        return AutoCloseable { alarmObservers.remove(callback) }
     }
 
     /** Called by the BLE app owner after each Rust-backed presentation update. */
@@ -258,6 +264,11 @@ class AndroidPhoneAlarmClient(private val context: Context) {
                 publish(presentation.copy(error = appContext.getString(R.string.phone_alarm_receipt_failed)))
             }
         } else if (posted && accepted) {
+            main.post { alarmObservers.forEach { observer ->
+                try { observer(request.event) } catch (error: Exception) {
+                    Log.w(TAG, "Could not forward accepted ride alarm", error)
+                }
+            } }
             publish(presentation.copy(error = null))
         }
     }

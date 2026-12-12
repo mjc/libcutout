@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
+    <iq:application id="8b9c688962d74f848fb6399af7d32684" name="@Strings.AppName" type="watch-app" entry="CutoutApp" minApiLevel="3.2.0">
+        <iq:products><iq:product id="round-watch" /></iq:products>
+        <iq:permissions>
+            <iq:uses-permission id="Communications" />
+            <iq:uses-permission id="Background" />
+        </iq:permissions>
+        <iq:languages>
+            <iq:language>eng</iq:language>
+        </iq:languages>
+    </iq:application>
+</iq:manifest>
