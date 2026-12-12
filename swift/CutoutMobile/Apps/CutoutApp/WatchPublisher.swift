@@ -9,9 +9,14 @@ extension WatchSnapshot {
         recording = ride.state == .active
         duration = RideUnits.durationText(milliseconds: stats?.durationMilliseconds ?? summary.durationMilliseconds)
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
-        if let distanceMillimetres = stats?.distanceMillimetres
-            ?? (summary.pointCount > 0 ? summary.distanceMillimetres : nil)
-        {
+        let summaryDistanceMillimetres: Int64? =
+            if summary.pointCount > 0, summary.distanceMeters.isFinite {
+                Int64(max(0, summary.distanceMeters * 1000).rounded())
+            } else {
+                nil
+            }
+        let liveDistanceMillimetres = stats.map { Int64(clamping: $0.distanceMillimetres) }
+        if let distanceMillimetres = liveDistanceMillimetres ?? summaryDistanceMillimetres {
             distance = RideUnits.distanceText(millimeters: distanceMillimetres, unit: distanceUnit) + " " + distanceUnit
         }
         average = summary.averageSpeedMillimetresPerSecond.map {
