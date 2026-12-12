@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
+import java.util.UUID
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto
 import uniffi.cutout_mobile_ffi.MobileRideCockpitTracker
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
@@ -14,6 +15,8 @@ import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 class WearablePhoneBridge(context: Context, private val app: CutoutApplication) : DataClient.OnDataChangedListener {
     private val context = context.applicationContext
     private val dataClient = Wearable.getDataClient(context)
+    // Rust allocates request IDs monotonically within one phone process.
+    private val alarmSession = UUID.randomUUID().toString()
     private val messageClient = Wearable.getMessageClient(context)
     private val garmin = GarminConnectIqBridge(context)
     private val cockpitTracker = MobileRideCockpitTracker()
@@ -132,6 +135,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     }
 
     private fun sendAlarmMessage(message: DataMap) {
+        message.putString("alarmSession", alarmSession)
         val bytes = message.toByteArray()
         Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { nodes ->
             nodes.forEach { node -> messageClient.sendMessage(node.id, ALARM_PATH, bytes) }

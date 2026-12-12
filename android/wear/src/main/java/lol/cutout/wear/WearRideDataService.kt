@@ -52,16 +52,21 @@ class WearRideDataService : WearableListenerService() {
         }
     }
 
+    @Synchronized
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (messageEvent.path != ALARM_PATH) return
         val data = DataMap.fromByteArray(messageEvent.data)
         if (!data.containsKey("requestId")) return
-        val rawRequestId = data.getLong("requestId")
-        val requestId = rawRequestId.toULong()
-        val tag = alarmNotificationTag(requestId)
+        val session = data.getString("alarmSession") ?: return
+        val requestId = data.getLong("requestId").toULong()
+        val tag = "cutout-alarm-${messageEvent.sourceNodeId}-$session-$requestId"
+        val now = System.currentTimeMillis()
         val manager = getSystemService(NotificationManager::class.java)
         when (data.getString("type")) {
             "cancel" -> {
+                // Node discovery can deliver cancellation before the matching alert.
+                // Mark either message as seen before touching notifications or haptics.
+                rememberAlarm(tag, now)
                 manager.cancel(tag, ALARM_ID)
                 return
             }
@@ -69,14 +74,13 @@ class WearRideDataService : WearableListenerService() {
             else -> return
         }
         if (!data.containsKey("expiresAtEpochMs")) return
-        val now = System.currentTimeMillis()
         val expiresAt = data.getLong("expiresAtEpochMs")
         val remainingLifetime = expiresAt - now
         if (remainingLifetime <= 0L) return
 
         val createdAt = data.getLong("createdAtEpochMs", expiresAt - ALARM_MAX_AGE_MS)
         if (createdAt > now || expiresAt - createdAt !in 1L..ALARM_MAX_AGE_MS) return
-        if (!rememberAlarm("$rawRequestId:$createdAt", now)) return
+        if (!rememberAlarm(tag, now)) return
         val title = data.getString("title") ?: "Ride alert"
         val body = data.getString("body") ?: "Check your ride"
         if (Build.VERSION.SDK_INT >= 26) {
@@ -103,7 +107,8 @@ class WearRideDataService : WearableListenerService() {
             val createdAt = value.substringAfterLast(':').toLongOrNull()
             createdAt == null || now - createdAt > ALARM_MAX_AGE_MS
         }
-        if (!seen.add(key)) return false
+        if (seen.any { it.substringBeforeLast(':') == key }) return false
+        seen.add("$key:$now")
         preferences.edit().putStringSet(SEEN_ALARM_KEYS, seen).apply()
         return true
     }
@@ -116,6 +121,5 @@ class WearRideDataService : WearableListenerService() {
         private const val ALARM_PREFERENCES = "wear_alarms"
         private const val SEEN_ALARM_KEYS = "seen_alarm_keys"
         private const val ALARM_MAX_AGE_MS = 30_000L
-        private fun alarmNotificationTag(requestId: ULong) = "cutout-alarm-$requestId"
     }
 }
