@@ -7974,8 +7974,14 @@ pub struct TelemetrySnapshot {
     /// Latest known battery level reported by the device.
     pub battery_level_reported: Option<Measured<BatteryLevel>>,
 
+    /// Timestamp of the delta that last supplied the reported battery level.
+    pub battery_level_reported_observed_at_ms: Option<MonotonicTimestamp>,
+
     /// Latest known battery level estimated by Cutout.
     pub battery_level_estimated: Option<Measured<BatteryLevel>>,
+
+    /// Timestamp of the delta that last supplied the estimated battery level.
+    pub battery_level_estimated_observed_at_ms: Option<MonotonicTimestamp>,
 }
 
 impl TelemetrySnapshot {
@@ -8068,11 +8074,18 @@ impl TelemetrySnapshot {
         }
         if delta.battery_level_reported.is_some() {
             self.battery_level_reported = delta.battery_level_reported;
+            self.battery_level_reported_observed_at_ms = Some(delta.at_ms);
         }
         match delta.battery_level_estimated {
             TelemetryFieldUpdate::Unchanged => {}
-            TelemetryFieldUpdate::Set(value) => self.battery_level_estimated = Some(value),
-            TelemetryFieldUpdate::Invalid => self.battery_level_estimated = None,
+            TelemetryFieldUpdate::Set(value) => {
+                self.battery_level_estimated = Some(value);
+                self.battery_level_estimated_observed_at_ms = Some(delta.at_ms);
+            }
+            TelemetryFieldUpdate::Invalid => {
+                self.battery_level_estimated = None;
+                self.battery_level_estimated_observed_at_ms = None;
+            }
         }
     }
 }
@@ -10417,7 +10430,15 @@ mod tests {
             snapshot.battery_level_reported,
             Some(Measured::reported(BatteryLevel::from_percent(80)))
         );
+        assert_eq!(
+            snapshot.battery_level_reported_observed_at_ms,
+            Some(ms(300))
+        );
         assert_eq!(snapshot.battery_level_estimated, Some(estimated_level));
+        assert_eq!(
+            snapshot.battery_level_estimated_observed_at_ms,
+            Some(ms(300))
+        );
         assert_eq!(
             snapshot
                 .battery_level_estimated
@@ -10443,6 +10464,14 @@ mod tests {
             snapshot.battery_level_estimated,
             before.battery_level_estimated
         );
+        assert_eq!(
+            snapshot.battery_level_estimated_observed_at_ms,
+            before.battery_level_estimated_observed_at_ms
+        );
+        assert_eq!(
+            snapshot.battery_level_reported_observed_at_ms,
+            before.battery_level_reported_observed_at_ms
+        );
         let invalid = TelemetryDelta {
             battery_level_estimated: TelemetryFieldUpdate::Invalid,
             ..TelemetryDelta::empty(ms(3))
@@ -10451,6 +10480,7 @@ mod tests {
         assert_eq!(dto.battery_level_estimated, TelemetryFieldUpdate::Invalid);
         snapshot.apply_delta(invalid);
         assert_eq!(snapshot.battery_level_estimated, None);
+        assert_eq!(snapshot.battery_level_estimated_observed_at_ms, None);
         assert_eq!(
             snapshot.battery_level_reported,
             before.battery_level_reported
@@ -10467,6 +10497,7 @@ mod tests {
         );
         snapshot.apply_delta(restored);
         assert_eq!(snapshot.battery_level_estimated, Some(zero));
+        assert_eq!(snapshot.battery_level_estimated_observed_at_ms, Some(ms(4)));
         assert_eq!(
             crate::TelemetrySnapshotDto::from(snapshot).battery_level_estimated,
             Some(zero.into())

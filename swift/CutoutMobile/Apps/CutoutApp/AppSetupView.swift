@@ -22,7 +22,9 @@ struct AppSetupView: View {
         case music
         case captures
         case rideDisplay
-        case watch
+        #if os(iOS)
+            case watch
+        #endif
     }
 
     init(

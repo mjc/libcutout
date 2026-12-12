@@ -38,12 +38,15 @@ class CutoutApp extends Application.AppBase {
         }
         if (data.get("type") == "alert") {
             var alert = data.get("alert");
-            if (alert != null) {
+            var createdAtSeconds = data.get("createdAtEpochSeconds");
+            var nowEpochSeconds = Time.now().value().toLong();
+            var ageSeconds = createdAtSeconds == null ? -1 : nowEpochSeconds - createdAtSeconds.toLong();
+            if (alert != null && ageSeconds >= 0 && ageSeconds <= 3) {
                 Application.Storage.setValue("alert", alert);
-                _alertExpiresAt = System.getTimer() + 5000;
+                _alertExpiresAt = System.getTimer() + 4000 - ageSeconds * 1000;
                 Attention.vibrate([ new Attention.VibeProfile(60, 450) ]);
+                WatchUi.requestUpdate();
             }
-            WatchUi.requestUpdate();
             return;
         }
         Application.Storage.setValue("connected", data.get("connected"));

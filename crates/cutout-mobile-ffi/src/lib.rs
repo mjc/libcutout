@@ -5907,8 +5907,15 @@ pub struct MobileTelemetrySnapshotDto {
     /// Reported battery level.
     pub battery_level_reported: Option<BatteryLevelReading>,
 
+    /// Timestamp of the most recent delta that supplied the reported battery level.
+    pub battery_level_reported_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
     /// Estimated battery percent.
     pub battery_level_estimated: Option<BatteryLevelReading>,
+
+    /// Timestamp of the most recent delta that supplied the estimated battery level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_level_estimated_observed_at_ms: Option<MobileMonotonicMillisDto>,
 }
 
 /// One vehicle-speed observation with its original monotonic sample timestamp.
@@ -17019,7 +17026,13 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             roll: snapshot.roll.map(Into::into),
             footpad: snapshot.footpad.map(Into::into),
             battery_level_reported: snapshot.battery_level_reported.map(Into::into),
+            battery_level_reported_observed_at_ms: snapshot
+                .battery_level_reported_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             battery_level_estimated: snapshot.battery_level_estimated.map(Into::into),
+            battery_level_estimated_observed_at_ms: snapshot
+                .battery_level_estimated_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
         }
     }
 }
@@ -18858,6 +18871,7 @@ mod tests {
     fn production_snapshot_projects_supported_rider_metrics_through_mobile_ffi() {
         let core_snapshot = cutout_core::TelemetrySnapshot {
             battery_level_estimated: Some(Measured::estimated(CoreBatteryLevel::from_percent(62))),
+            battery_level_estimated_observed_at_ms: Some(MonotonicTimestamp::new(77)),
             voltage: Some(Measured::reported(CoreVoltage::from_millivolts(62_800))),
             battery_current: Some(Measured::reported(CoreBatteryCurrent::Zero)),
             power: Some(Measured::reported(cutout_core::Power::from_milliwatts(0))),
@@ -18875,6 +18889,11 @@ mod tests {
         };
         let mobile_snapshot =
             MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core_snapshot));
+
+        assert_eq!(
+            mobile_snapshot.battery_level_estimated_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 77 })
+        );
 
         let projection = mobile_rider_dashboard_projection(mobile_snapshot);
 
@@ -22253,6 +22272,29 @@ mod tests {
         assert_eq!(stale_explicit_charging.charge_mode, None);
     }
 
+    #[test]
+    fn mobile_snapshot_preserves_source_specific_battery_observation_times() {
+        let snapshot = cutout_core::TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::new(500)),
+            battery_level_reported: Some(Measured::reported(CoreBatteryLevel::from_percent(72))),
+            battery_level_reported_observed_at_ms: Some(MonotonicTimestamp::new(450)),
+            battery_level_estimated: Some(Measured::estimated(CoreBatteryLevel::from_percent(68))),
+            battery_level_estimated_observed_at_ms: Some(MonotonicTimestamp::new(400)),
+            ..cutout_core::TelemetrySnapshot::default()
+        };
+
+        let mobile = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(snapshot));
+
+        assert_eq!(
+            mobile.battery_level_reported_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 450 })
+        );
+        assert_eq!(
+            mobile.battery_level_estimated_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 400 })
+        );
+    }
+
     const fn ms(value: u64) -> MobileMonotonicMillisDto {
         MobileMonotonicMillisDto {
             milliseconds: value,
@@ -24486,7 +24528,11 @@ mod tests {
                 quality: MobileValueQualityDto::Known,
                 verification: MobileVerificationStatusDto::SourceAndHardwareVerified,
             }),
+            battery_level_reported_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: at,
+            }),
             battery_level_estimated: None,
+            battery_level_estimated_observed_at_ms: None,
         }
     }
 

@@ -8,9 +8,18 @@ private struct RideEntry: TimelineEntry {
         guard let snapshot, snapshot.fresh(at: date), [.live, .charging].contains(snapshot.state) else { return nil }
         return snapshot
     }
+    var observed: WatchSnapshot? {
+        guard let snapshot,
+            snapshot.speed != nil || snapshot.battery != nil || snapshot.margin != nil
+                || snapshot.voltage != nil || snapshot.current != nil || snapshot.watts != nil
+        else { return nil }
+        return snapshot
+    }
 }
 
 private struct RideProvider: TimelineProvider {
+    private let refreshInterval: TimeInterval = 60 * 60
+
     func placeholder(in context: Context) -> RideEntry {
         RideEntry(date: .now, snapshot: nil)
     }
@@ -30,7 +39,7 @@ private struct RideProvider: TimelineProvider {
         if let frame = first.current {
             entries.append(RideEntry(date: frame.expires, snapshot: frame))
         }
-        completion(Timeline(entries: entries, policy: .never))
+        completion(Timeline(entries: entries, policy: .after(.now.addingTimeInterval(refreshInterval))))
     }
 }
 
@@ -76,6 +85,34 @@ private struct ComplicationView: View {
                             Spacer()
                             Text(frame.sent, style: .time)
                         }
+                        HStack {
+                            Text(Instrument.speed.value(frame)).bold()
+                            Spacer()
+                            Text(Instrument.battery.value(frame)).foregroundStyle(.green)
+                        }
+                        Text("\(frame.marginName) margin \(Instrument.margin.value(frame))").foregroundStyle(.cyan)
+                    }
+                }
+            } else if let frame = entry.observed {
+                switch family {
+                case .accessoryInline:
+                    Text("Last \(instrument.value(frame))")
+                case .accessoryCorner:
+                    Text(instrument.value(frame)).widgetCurvesContent()
+                        .widgetLabel { Text("Last \(instrument.rawValue)") }
+                case .accessoryCircular:
+                    VStack(spacing: 0) {
+                        Text(instrument.value(frame)).bold()
+                        Text("Last").font(.caption2)
+                    }.widgetAccentable()
+                default:
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("CutOut").foregroundStyle(.yellow)
+                            Spacer()
+                            Text(frame.sent, style: .relative)
+                        }
+                        Text("Last observed").font(.caption).foregroundStyle(.secondary)
                         HStack {
                             Text(Instrument.speed.value(frame)).bold()
                             Spacer()

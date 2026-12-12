@@ -314,7 +314,9 @@ internal fun demoFrameToBlePresentation(
         roll = frame.rollMillidegrees?.let { AngleReading(Angle(it), src, qual, ver) },
         footpad = null,
         batteryLevelReported = BatteryLevelReading(BatteryLevel(frame.batteryPercent), src, qual, ver),
+        batteryLevelReportedObservedAtMs = timestamp,
         batteryLevelEstimated = null,
+        batteryLevelEstimatedObservedAtMs = null,
     )
 
     return BlePresentation(

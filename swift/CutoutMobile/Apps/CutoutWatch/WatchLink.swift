@@ -21,6 +21,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     private var lastWrite = Date.distantPast
     private(set) var reconnectedUntil = Date.distantPast
     private var lastReload = Date.distantPast
+    private let complicationReloadInterval: TimeInterval = 60 * 60
     private var player: AVAudioPlayer?
     private var active = false
 
@@ -68,7 +69,9 @@ final class WatchLink: NSObject, WCSessionDelegate {
             samples.append(next)
             if samples.count > 40 { samples.removeFirst() }
         }
-        let reload = previous?.state != next.state || now.timeIntervalSince(lastReload) >= 60
+        let reload =
+            previous?.state != next.state
+            || now.timeIntervalSince(lastReload) >= complicationReloadInterval
         if reload || now.timeIntervalSince(lastWrite) >= 1 {
             var copy = next
             copy.notice = nil

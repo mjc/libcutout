@@ -509,6 +509,12 @@ fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> Telemetry
         pwm_observed_at_ms: snapshot
             .pwm_observed_at_ms
             .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
+        battery_level_reported_observed_at_ms: snapshot
+            .battery_level_reported_observed_at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
+        battery_level_estimated_observed_at_ms: snapshot
+            .battery_level_estimated_observed_at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         speed: snapshot.speed.map(|reading| {
             core_measured(
                 CoreSpeed::from_millimetres_per_second(reading.value.value),
@@ -630,7 +636,9 @@ mod tests {
             roll: None,
             footpad: None,
             battery_level_reported: None,
+            battery_level_reported_observed_at_ms: None,
             battery_level_estimated: None,
+            battery_level_estimated_observed_at_ms: None,
         }
     }
 

@@ -54,12 +54,30 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val speedFresh = snapshot?.let {
             telemetrySampleIsFresh(it.speedObservedAtMs?.milliseconds, now)
         } == true
-        val batteryFresh = snapshot?.let {
-            telemetrySampleIsFresh(it.voltageObservedAtMs?.milliseconds, now)
-        } == true
+        val battery = snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated
+        val batteryObservedAtMs = when {
+            snapshot?.batteryLevelReported != null ->
+                snapshot.batteryLevelReportedObservedAtMs?.milliseconds
+            snapshot?.batteryLevelEstimated != null ->
+                snapshot.batteryLevelEstimatedObservedAtMs?.milliseconds
+            else -> null
+        }
+        val batteryFresh = battery != null && telemetrySampleIsFresh(batteryObservedAtMs, now)
         val pwmFresh = snapshot?.let {
             telemetrySampleIsFresh(it.pwmObservedAtMs?.milliseconds, now)
         } == true
+        val hasSpeed = connected && speedFresh && snapshot?.speed != null
+        val hasBattery = connected && batteryFresh && battery != null
+        val hasPwm = connected && pwmFresh && snapshot?.pwm != null
+        val oldestIncludedSampleAtMs = listOfNotNull(
+            snapshot?.speed?.takeIf { hasSpeed }?.let { snapshot?.speedObservedAtMs?.milliseconds },
+            battery?.takeIf { hasBattery }?.let { batteryObservedAtMs },
+            snapshot?.pwm?.takeIf { hasPwm }?.let { snapshot?.pwmObservedAtMs?.milliseconds },
+        ).minOrNull()
+        val nowEpochMs = System.currentTimeMillis()
+        val validUntilEpochMs = oldestIncludedSampleAtMs?.let { observedAtMs ->
+            nowEpochMs + (MAX_TELEMETRY_AGE_MS - (now - observedAtMs).toLong()).coerceAtLeast(0L)
+        } ?: nowEpochMs
         if (connected && snapshot != null && snapshot != observedSnapshot) {
             cockpitTracker.observeSnapshot(snapshot, snapshot.atMs?.milliseconds ?: now)
             observedSnapshot = snapshot
@@ -71,14 +89,15 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             putString("type", "ride")
             putBoolean("connected", connected)
             putBoolean("stale", !connected || snapshot == null ||
-                !(speedFresh || batteryFresh || pwmFresh))
+                !(hasSpeed || hasBattery || hasPwm) || validUntilEpochMs <= nowEpochMs)
             putLong("updatedAtElapsedMs", now.toLong())
-            putLong("publishedAtEpochMs", System.currentTimeMillis())
-            putBoolean("hasSpeed", connected && speedFresh && snapshot?.speed != null)
+            putLong("publishedAtEpochMs", nowEpochMs)
+            putLong("validUntilEpochMs", validUntilEpochMs)
+            putBoolean("hasSpeed", hasSpeed)
             snapshot?.speed?.let { putInt("speedMmPerSecond", it.value.value) }
-            putBoolean("hasBattery", connected && batteryFresh && snapshot?.batteryLevelReported != null)
-            snapshot?.batteryLevelReported?.let { putInt("batteryPercent", it.value.value.toInt()) }
-            putBoolean("hasPwm", connected && pwmFresh && snapshot?.pwm != null)
+            putBoolean("hasBattery", hasBattery)
+            battery?.let { putInt("batteryPercent", it.value.value.toInt()) }
+            putBoolean("hasPwm", hasPwm)
             snapshot?.pwm?.let { putInt("dutyPermille", it.permille.toInt()) }
             putBoolean("hasHeadroom", connected && headroom != null)
             headroom?.let { putInt("headroomPermille", it.toInt()) }
@@ -93,7 +112,6 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val (title, body) = event.notificationText(context)
         val message = DataMap().apply {
             putString("type", "alert")
-            putString("type", "alert")
             putString("title", title)
             putString("body", body)
             putLong("createdAtElapsedMs", SystemClock.elapsedRealtime())
@@ -107,5 +125,6 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     companion object {
         const val RIDE_PATH = "/cutout/ride/v1"
         const val ALARM_PATH = "/cutout/alarm/v1"
+        private const val MAX_TELEMETRY_AGE_MS = 2_000L
     }
 }

@@ -3480,8 +3480,14 @@ pub struct TelemetrySnapshotDto {
     /// Battery level reported by the device.
     pub battery_level_reported: Option<BatteryLevelReadingDto>,
 
+    /// Observation time of the retained reported battery level.
+    pub battery_level_reported_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Battery level estimated by Cutout.
     pub battery_level_estimated: Option<BatteryLevelReadingDto>,
+
+    /// Observation time of the retained estimated battery level.
+    pub battery_level_estimated_observed_at_ms: Option<MonotonicMillisDto>,
 }
 
 impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
@@ -3521,7 +3527,13 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
             roll: snapshot.roll.map(Into::into),
             footpad: snapshot.footpad.map(Into::into),
             battery_level_reported: snapshot.battery_level_reported.map(Into::into),
+            battery_level_reported_observed_at_ms: snapshot
+                .battery_level_reported_observed_at_ms
+                .map(MonotonicMillisDto::from_core),
             battery_level_estimated: snapshot.battery_level_estimated.map(Into::into),
+            battery_level_estimated_observed_at_ms: snapshot
+                .battery_level_estimated_observed_at_ms
+                .map(MonotonicMillisDto::from_core),
         }
     }
 }
@@ -4089,6 +4101,8 @@ mod tests {
             battery_current_observed_at_ms: None,
             voltage_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             pwm_observed_at_ms: Some(MonotonicTimestamp::new(42)),
+            battery_level_reported_observed_at_ms: None,
+            battery_level_estimated_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             speed: Some(Measured::reported(Speed::from_millimetres_per_second(
                 1_200,
             ))),
@@ -4125,6 +4139,8 @@ mod tests {
         let dto = TelemetrySnapshotDto::from(snapshot);
 
         assert_eq!(dto.at_ms, Some(ms(42)));
+        assert_eq!(dto.battery_level_reported_observed_at_ms, None);
+        assert_eq!(dto.battery_level_estimated_observed_at_ms, Some(ms(42)));
         assert_eq!(dto.speed.expect("speed").value, 1_200);
         assert_eq!(dto.voltage.expect("voltage").value, 84_000);
         assert_eq!(dto.battery_current, None);

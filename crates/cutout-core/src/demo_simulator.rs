@@ -133,6 +133,7 @@ impl DemoTelemetryFrame {
             battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(
                 self.battery_percent,
             ))),
+            battery_level_reported_observed_at_ms: Some(at),
             ..TelemetrySnapshot::default()
         }
     }
