@@ -503,9 +503,6 @@ impl MobileRideCockpitTracker {
 
 fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> TelemetrySnapshot {
     let mut core_snapshot = TelemetrySnapshot {
-        at_ms: snapshot
-            .at_ms
-            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         pwm_observed_at_ms: snapshot
             .pwm_observed_at_ms
             .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
@@ -573,11 +570,10 @@ fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> Telemetry
         );
         core_snapshot.apply_delta(delta);
     }
-    if let Some(timestamp) = snapshot.at_ms {
-        core_snapshot.apply_delta(cutout_core::TelemetryDelta::empty(
-            MonotonicTimestamp::from_milliseconds(timestamp.milliseconds),
-        ));
-    }
+    // Field deltas advance the clock even when the source has no overall timestamp.
+    core_snapshot.at_ms = snapshot
+        .at_ms
+        .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds));
     core_snapshot
 }
 
