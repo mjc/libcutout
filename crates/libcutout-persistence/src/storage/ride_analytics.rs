@@ -550,13 +550,28 @@ fn project_route_thumbnails(
         };
         let clock = select_timeline_clock(ride, first, rest);
         let samples = build_timeline_samples(clock, &raw_points);
+        let mut synthetic_segment_id = 0_u32;
+        let mut prev_elapsed_ms: Option<u64> = None;
+        let mut prev_stored_segment_id: Option<u32> = None;
         let input_points: Vec<RouteThumbnailInputPoint> = samples
             .iter()
-            .map(|sample| RouteThumbnailInputPoint {
-                latitude_e7: sample.latitude_e7,
-                longitude_e7: sample.longitude_e7,
-                speed_mm_per_s: sample.speed_mm_per_s,
-                segment_id: sample.segment_id,
+            .map(|sample| {
+                if let (Some(prev_elapsed), Some(prev_seg)) =
+                    (prev_elapsed_ms, prev_stored_segment_id)
+                    && (sample.segment_id != prev_seg
+                        || sample.elapsed_ms.saturating_sub(prev_elapsed)
+                            > RIDE_DETAIL_GAP_THRESHOLD_MS)
+                {
+                    synthetic_segment_id = synthetic_segment_id.saturating_add(1);
+                }
+                prev_elapsed_ms = Some(sample.elapsed_ms);
+                prev_stored_segment_id = Some(sample.segment_id);
+                RouteThumbnailInputPoint {
+                    latitude_e7: sample.latitude_e7,
+                    longitude_e7: sample.longitude_e7,
+                    speed_mm_per_s: sample.speed_mm_per_s,
+                    segment_id: synthetic_segment_id,
+                }
             })
             .collect();
         let points = build_route_thumbnail_polyline(&input_points, max_points);

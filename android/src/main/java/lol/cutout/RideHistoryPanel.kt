@@ -241,7 +241,7 @@ class RideHistoryPanel(
     }
 
     private fun renderPersonalRecords(state: RideHistoryState) {
-        if (state.selectedWeek == null && state.personalRecords != null) {
+        if (state.personalRecords != null) {
             prChipsView.update(state.personalRecords)
             return
         }

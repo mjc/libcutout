@@ -494,45 +494,42 @@ impl MobileRideHistorySelection {
             (current.ride_id, current.cancellation.clone())
         };
 
-        let Some(ride_record) = self
-            .database
-            .inner
-            .find_ride(ride_id)
-            .map_err(map_ride_database_error)?
-        else {
-            return Ok(None);
-        };
+        let ride_result = self.database.inner.find_ride(ride_id);
         if !self.is_token_current(token) {
             return Ok(None);
         }
+        let Some(ride_record) = ride_result.map_err(map_ride_database_error)? else {
+            return Ok(None);
+        };
 
         let budget = usize::try_from(route_budget)
             .ok()
             .and_then(RouteDisplayBudget::new)
             .ok_or(MobileRideDatabaseError::InvalidRouteProjection)?;
-        let route_projection = match self.database.inner.project_route_points_cancellable(
+        let route_result = self.database.inner.project_route_points_cancellable(
             ride_id,
             None,
             budget,
             RoutePrivacyPolicy::Precise,
             &cancellation,
-        ) {
+        );
+        if !self.is_token_current(token) {
+            return Ok(None);
+        }
+        let route_projection = match route_result {
             Ok(projection) => projection,
             Err(StorageError::Cancelled) => return Ok(None),
             Err(error) => return Err(map_ride_database_error(error)),
         };
-        if !self.is_token_current(token) {
-            return Ok(None);
-        }
 
-        let projected = self
+        let timeline_result = self
             .database
             .inner
-            .project_ride_detail_timeline(ride_id, timeline_max_points)
-            .map_err(map_ride_database_error)?;
+            .project_ride_detail_timeline(ride_id, timeline_max_points);
         if !self.is_token_current(token) {
             return Ok(None);
         }
+        let projected = timeline_result.map_err(map_ride_database_error)?;
 
         let ride_id_dto = MobileRideIdDto {
             bytes: ride_id.uuid().as_bytes().to_vec(),

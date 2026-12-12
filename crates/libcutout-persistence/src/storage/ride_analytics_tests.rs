@@ -471,3 +471,62 @@ fn ride_history_analytics_exceeds_thousand_ride_cap_and_projects_more_than_eight
     assert!(thumbnails.iter().all(|thumb| thumb.points.len() == 3));
     reopened.shutdown().unwrap();
 }
+
+#[test]
+fn project_route_thumbnails_preserves_temporal_dropout_breaks_within_one_segment() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("thumbnail-dropout.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    db.shutdown().unwrap();
+
+    let ride_id = RideId::from_uuid(Uuid::new_v4());
+    let ride_key = ride_id.uuid().to_string();
+    let base_wall = 1_800_000_000_000_i64;
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        tx.execute(
+            "INSERT INTO rides (id, source, state, created_at_ms, updated_at_ms, point_count, distance_mm, completed_duration_ms)
+             VALUES (?1, 'live', 'saved', ?2, ?2, 4, 40000, 12000)",
+            rusqlite::params![&ride_key, base_wall],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO ride_segments
+             (ride_id, segment_id, point_count, sequence, start_reason, source, started_monotonic_ms, started_wall_clock_ms)
+             VALUES (?1, 0, 4, 0, 'initial', 'live', 1000, ?2)",
+            rusqlite::params![&ride_key, base_wall],
+        )
+        .unwrap();
+        // 10s gap between sequence 1 (2000ms) and sequence 2 (12000ms) inside the same stored segment 0.
+        for (seq, mono_ms, lat) in [
+            (0_i64, 1_000_i64, 400_000_000_i64),
+            (1_i64, 2_000_i64, 400_001_000_i64),
+            (2_i64, 12_000_i64, 400_010_000_i64),
+            (3_i64, 13_000_i64, 400_011_000_i64),
+        ] {
+            tx.execute(
+                "INSERT INTO ride_points
+                 (ride_id, sequence, segment_id, telemetry_state, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7, source)
+                 VALUES (?1, ?2, 0, 0, ?3, ?4, ?5, -1050000000, 'live')",
+                rusqlite::params![&ride_key, seq, mono_ms, base_wall + mono_ms, lat],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let thumbnails = reopened
+        .project_route_thumbnails(vec![ride_id], 24)
+        .unwrap();
+    assert_eq!(thumbnails.len(), 1);
+    let pts = &thumbnails[0].points;
+    assert_eq!(pts.len(), 4);
+    assert!(!pts[0].connected_to_previous);
+    assert!(pts[1].connected_to_previous);
+    assert!(!pts[2].connected_to_previous);
+    assert!(pts[3].connected_to_previous);
+    reopened.shutdown().unwrap();
+}

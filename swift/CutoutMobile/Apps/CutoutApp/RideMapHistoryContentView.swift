@@ -220,7 +220,7 @@ struct RideMapHistoryContentView: View {
                                     .tint(PevColors.yellow)
                                     .frame(maxWidth: .infinity, alignment: .top)
                                     .padding(24)
-                            } else if rides.isEmpty && !hasWeeklyActivity && selectedWeekBucket == nil,
+                            } else if rides.isEmpty && !hasWeeklyActivity,
                                 historyError != nil
                             {
                                 RideMapHistoryErrorState(load: load)
@@ -248,7 +248,9 @@ struct RideMapHistoryContentView: View {
                                     .padding(.bottom, 10)
                                 }
 
-                                if rides.isEmpty && selectedWeekBucket == nil {
+                                if rides.isEmpty, historyError != nil {
+                                    RideMapHistoryErrorState(load: load)
+                                } else if rides.isEmpty && selectedWeekBucket == nil {
                                     RideMapHistoryEmptyState(
                                         canLoadMore: canLoadMore,
                                         includeShortRides: includeShortRides,

@@ -829,7 +829,10 @@ final class RideHistoryModel {
         }
 
         let filter = historyFilter
-        let nowWallClockMs = currentWallClockMilliseconds
+        let nowWallClockMs =
+            selectedWeekBucket != nil && weeklyNowWallClockMs > 0
+            ? weeklyNowWallClockMs
+            : currentWallClockMilliseconds
         let selectionToPreserve = requestedRideID == nil ? selectedRideID : nil
         loadTask = Task { [weak self] in
             do {
