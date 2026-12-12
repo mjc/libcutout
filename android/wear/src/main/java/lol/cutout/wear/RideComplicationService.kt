@@ -24,12 +24,13 @@ class RideComplicationService : ComplicationDataSourceService() {
             return
         }
         val state = WearRideState.read(this)
-        if (!state.fresh()) {
+        val start = Instant.now()
+        val remaining = state.remainingLifetimeMs()
+        if (remaining == 0L) {
             listener.onComplicationData(fallbackData())
             return
         }
-        val start = Instant.now()
-        val end = start.plusMillis(state.remainingLifetimeMs().coerceAtLeast(1L))
+        val end = start.plusMillis(remaining)
         listener.onComplicationDataTimeline(
             ComplicationDataTimeline(
                 defaultComplicationData = fallbackData(),

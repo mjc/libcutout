@@ -21,6 +21,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core:1.19.1")
     implementation("androidx.wear:wear-phone-interactions:1.1.1")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")

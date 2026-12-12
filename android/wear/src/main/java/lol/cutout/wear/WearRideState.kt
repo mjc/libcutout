@@ -18,11 +18,16 @@ data class WearRideState(
     val speedMph: Double? get() = speedMmPerSecond?.let { it / 1000.0 * 2.236936 }
 
     fun speedText() = speedMph?.let { "%.1f".format(it) } ?: "--"
-    fun fresh(): Boolean = !stale && connected
-    fun remainingLifetimeMs(): Long {
-        val wallRemaining = validUntilEpochMs - System.currentTimeMillis()
-        val monotonicRemaining = receivedAtElapsedMs + MAX_AGE_MS - SystemClock.elapsedRealtime()
-        return minOf(wallRemaining, monotonicRemaining).coerceIn(0L, MAX_AGE_MS)
+    fun remainingLifetimeMs(
+        nowEpochMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+    ): Long {
+        if (!connected || stale || receivedAtElapsedMs <= 0L) return 0L
+        val wallAge = nowEpochMs - publishedAtEpochMs
+        val elapsed = nowElapsedMs - receivedAtElapsedMs
+        if (wallAge !in 0L until MAX_AGE_MS || elapsed !in 0L until MAX_AGE_MS) return 0L
+        return minOf(validUntilEpochMs - nowEpochMs, MAX_AGE_MS - wallAge, MAX_AGE_MS - elapsed)
+            .coerceAtLeast(0L)
     }
 
     companion object {
@@ -30,15 +35,11 @@ data class WearRideState(
         fun read(context: Context): WearRideState {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val updated = p.getLong("receivedAtElapsedMs", 0)
-            val monotonicAge = SystemClock.elapsedRealtime() - updated
             val publishedAt = p.getLong("publishedAtEpochMs", 0L)
             val validUntil = p.getLong("validUntilEpochMs", publishedAt + MAX_AGE_MS)
-            val wallAge = System.currentTimeMillis() - publishedAt
-            val agedOut = updated == 0L || monotonicAge !in 0L..MAX_AGE_MS ||
-                wallAge !in 0L..MAX_AGE_MS || System.currentTimeMillis() >= validUntil
             return WearRideState(
                 connected = p.getBoolean("connected", false),
-                stale = p.getBoolean("stale", true) || agedOut,
+                stale = p.getBoolean("stale", true),
                 speedMmPerSecond = p.getInt("speedMmPerSecond", Int.MIN_VALUE).takeIf {
                     p.getBoolean("hasSpeed", false)
                 },

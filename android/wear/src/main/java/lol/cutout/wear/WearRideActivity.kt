@@ -1,7 +1,10 @@
 package lol.cutout.wear
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -20,6 +23,10 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     private lateinit var content: RideDial
     private val handler = Handler(Looper.getMainLooper())
     private val expire = Runnable { render() }
+    // Handler delays pause in deep sleep, but both telemetry clocks continue.
+    private val wakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = render()
+    }
     private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,12 +42,14 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
 
     override fun onResume() {
         super.onResume()
+        registerReceiver(wakeReceiver, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED)
         Wearable.getDataClient(this).addListener(this)
         resumed = true
         render()
     }
 
     override fun onPause() {
+        unregisterReceiver(wakeReceiver)
         Wearable.getDataClient(this).removeListener(this)
         resumed = false
         handler.removeCallbacks(expire)
@@ -58,7 +67,7 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
         handler.removeCallbacks(expire)
         val ride = WearRideState.read(this)
         val remaining = ride.remainingLifetimeMs()
-        val live = ride.fresh() && remaining > 0L
+        val live = remaining > 0L
         content.show(ride, live)
         if (live) handler.postDelayed(expire, remaining)
     }
@@ -80,7 +89,7 @@ private class RideDial(context: Context) : View(context) {
     private var margin = ""
     private var battery = ""
     private var fraction = 0f
-    private var live = false
+    private var liveRide: WearRideState? = null
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -88,7 +97,12 @@ private class RideDial(context: Context) : View(context) {
     }
 
     fun show(ride: WearRideState, fresh: Boolean) {
-        live = fresh
+        bind(ride, fresh)
+        invalidate()
+    }
+
+    private fun bind(ride: WearRideState, fresh: Boolean) {
+        liveRide = ride.takeIf { fresh }
         status = context.getString(when {
             !ride.connected -> R.string.offline
             !fresh -> R.string.delayed
@@ -101,11 +115,13 @@ private class RideDial(context: Context) : View(context) {
         battery = if (fresh && ride.batteryPercent != null) "${ride.batteryPercent}%" else absent
         contentDescription = if (fresh) context.getString(R.string.readings, status, speed, margin, battery)
             else status + ". " + context.getString(R.string.open_phone)
-        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // The first frame after wake can precede the screen-on broadcast.
+        liveRide?.let { if (it.remainingLifetimeMs() == 0L) bind(it, false) }
+        val live = liveRide != null
         val side = minOf(width, height).toFloat()
         if (side <= 0f) return
         canvas.translate(width / 2f, height / 2f)
