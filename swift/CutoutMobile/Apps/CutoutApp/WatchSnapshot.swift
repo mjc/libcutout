@@ -52,6 +52,14 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         date >= sent.addingTimeInterval(-1) && date < expires
     }
 
+    /// Only the phone's current ride can populate the speed face preview.
+    func speedFace(at date: Date) -> Self {
+        guard state == .live, fresh(at: date) else {
+            return Self(sent: sent, expires: expires, state: .idle)
+        }
+        return self
+    }
+
     var hasObservedComplicationValue: Bool {
         speed != nil || battery != nil || margin != nil || voltage != nil || current != nil || watts != nil
             || duration != nil

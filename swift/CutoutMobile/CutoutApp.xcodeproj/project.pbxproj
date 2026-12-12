@@ -137,12 +137,14 @@
 		7EF1923CCBBD4BAFB32DCB46 /* Apps/CutoutApp/ChargingCommunityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBDB868FC3F44EFDA34A6773 /* Apps/CutoutApp/ChargingCommunityViews.swift */; };
 		8CAB8049064C4B658E51C7D6 /* ChargingCommunitySyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E9BA8958E2E459398811F07 /* ChargingCommunitySyncTests.swift */; };
 		ACCE0000000000000000000B /* WatchSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000000 /* WatchSnapshot.swift */; };
+		ACCF0000000000000000000B /* WatchSpeedPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCF00000000000000000000 /* WatchSpeedPanel.swift */; };
 		ACCE0000000000000000000C /* WatchPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000001 /* WatchPublisher.swift */; };
 		ACCE0000000000000000006E /* WatchSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000000 /* WatchSnapshot.swift */; };
 		ACCE00000000000000000072 /* CutoutComplications.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000004 /* CutoutComplications.swift */; };
 		ACCE00000000000000000075 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000007 /* PrivacyInfo.xcprivacy */; };
 		ACCE0000000000000000006B /* CutoutComplications.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000064 /* CutoutComplications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		ACCE000000000000000000D2 /* WatchSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000000 /* WatchSnapshot.swift */; };
+		ACCF000000000000000000D2 /* WatchSpeedPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCF00000000000000000000 /* WatchSpeedPanel.swift */; };
 		ACCE000000000000000000D4 /* CutoutWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000002 /* CutoutWatch.swift */; };
 		ACCE000000000000000000D5 /* WatchLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000003 /* WatchLink.swift */; };
 		ACCE000000000000000000D7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ACCE00000000000000000005 /* Assets.xcassets */; };
@@ -332,6 +334,7 @@
 		EBDB868FC3F44EFDA34A6773 /* Apps/CutoutApp/ChargingCommunityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/ChargingCommunityViews.swift; sourceTree = SOURCE_ROOT; };
 		2E9BA8958E2E459398811F07 /* ChargingCommunitySyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/CutoutAppTests/ChargingCommunitySyncTests.swift; sourceTree = SOURCE_ROOT; };
 		ACCE00000000000000000000 /* WatchSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/WatchSnapshot.swift; sourceTree = "<group>"; };
+		ACCF00000000000000000000 /* WatchSpeedPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/WatchSpeedPanel.swift; sourceTree = "<group>"; };
 		ACCE00000000000000000001 /* WatchPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/WatchPublisher.swift; sourceTree = "<group>"; };
 		ACCE00000000000000000002 /* CutoutWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutWatch/CutoutWatch.swift; sourceTree = "<group>"; };
 		ACCE00000000000000000003 /* WatchLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutWatch/WatchLink.swift; sourceTree = "<group>"; };
@@ -582,6 +585,7 @@
 		};
 		ACCE0000000000000000000A /* Watch */ = {isa = PBXGroup; children = (
 				ACCE00000000000000000000 /* WatchSnapshot.swift */,
+				ACCF00000000000000000000 /* WatchSpeedPanel.swift */,
 				ACCE00000000000000000001 /* WatchPublisher.swift */,
 				ACCE00000000000000000002 /* CutoutWatch.swift */,
 				ACCE00000000000000000003 /* WatchLink.swift */,
@@ -856,6 +860,7 @@
 				111111111111111111111111 /* Apps/CutoutApp/CutoutApp.swift in Sources */,
 				ACCE0000000000000000000C /* WatchPublisher.swift in Sources */,
 				ACCE0000000000000000000B /* WatchSnapshot.swift in Sources */,
+				ACCF0000000000000000000B /* WatchSpeedPanel.swift in Sources */,
 				111111111111111111111112 /* Apps/CutoutApp/ContentView.swift in Sources */,
 				C00100000000000000000001 /* Apps/CutoutApp/TabAccentColors.swift in Sources */,
 				111111111111111111111113 /* Apps/CutoutApp/CutoutAppModel.swift in Sources */,
@@ -996,6 +1001,7 @@
 			); runOnlyForDeploymentPostprocessing = 0; };
 		ACCE000000000000000000C9 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 				ACCE000000000000000000D2 /* WatchSnapshot.swift in Sources */,
+				ACCF000000000000000000D2 /* WatchSpeedPanel.swift in Sources */,
 				ACCE000000000000000000D4 /* CutoutWatch.swift in Sources */,
 				ACCE000000000000000000D5 /* WatchLink.swift in Sources */,
 			); runOnlyForDeploymentPostprocessing = 0; };

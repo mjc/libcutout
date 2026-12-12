@@ -24,6 +24,9 @@ struct ContentView: View {
 
     private enum Sheet: Identifiable {
         case setup, music, musicSettings
+        #if os(iOS)
+            case watch
+        #endif
         var id: Self { self }
     }
 
@@ -67,6 +70,17 @@ struct ContentView: View {
                     AppSetupView(model: model) {
                         rideMapPresentation.charging.communityAccountDeletionCompleted()
                     }
+                #if os(iOS)
+                    case .watch:
+                        NavigationStack {
+                            WatchCompanionSettingsView(model: model)
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) {
+                                        Button(role: .close) { presentedSheet = nil }
+                                    }
+                                }
+                        }
+                #endif
                 case .music:
                     AppMusicPlayerView(model: model, onOpenSettings: { presentedSheet = .musicSettings })
                 case .musicSettings:
@@ -509,6 +523,13 @@ struct ContentView: View {
                     }
                 }
                 Section {
+                    #if os(iOS)
+                        Button(action: { presentedSheet = .watch }) {
+                            Label("Apple Watch", systemImage: "applewatch")
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("more.apple-watch")
+                    #endif
                     Button(action: { presentedSheet = .musicSettings }) {
                         HStack(spacing: 12) {
                             Image(systemName: "music.note")

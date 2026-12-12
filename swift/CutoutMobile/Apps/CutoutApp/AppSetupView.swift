@@ -428,7 +428,7 @@ struct PhoneRideAlarmSettingsView: View {
 }
 
 #if os(iOS)
-    private struct WatchCompanionSettingsView: View {
+    struct WatchCompanionSettingsView: View {
         let model: CutoutAppModel
         @Environment(\.scenePhase) private var scenePhase
         @State private var activation: WCSessionActivationState = .notActivated
@@ -439,32 +439,52 @@ struct PhoneRideAlarmSettingsView: View {
 
         var body: some View {
             Form {
-                Section("Apple Watch") {
-                    LabeledContent("Connection") {
-                        Text(connectionLabel)
-                            .foregroundStyle(connectionColor)
-                    }
-                    if supported, isPaired, watchAppInstalled {
-                        LabeledContent("Live data") {
-                            Text(isReachable ? "Available" : "Waiting for iPhone link")
-                                .foregroundStyle(isReachable ? .green : .secondary)
-                        }
-                    }
-                }
-                Section("Ride alerts") {
-                    Text(
-                        "CutOut sends supported PWM and controller alerts to Apple Watch while the iPhone companion is active."
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                }
                 Section {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { clock in
+                        let snapshot = model.watchFrame()
+                        let face = snapshot.speedFace(at: clock.date)
+                        VStack(spacing: 12) {
+                            WatchSpeedPanel(
+                                frame: face,
+                                marginLabel: localizedAppText("watch.margin", face.marginName),
+                                batteryLabel: localizedAppText("watch.battery")
+                            )
+                            .frame(width: 172, height: 196)
+                            .padding(16)
+                            .background(.black, in: RoundedRectangle(cornerRadius: 48))
+                            .overlay(RoundedRectangle(cornerRadius: 48).strokeBorder(.gray.opacity(0.55), lineWidth: 5))
+                            .environment(\.colorScheme, .dark)
+                            .dynamicTypeSize(...DynamicTypeSize.large)
+                            Text(localizedAppText(face.state == .live ? "watch.preview" : "watch.waiting"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityIdentifier("setup.apple-watch.preview")
+                }
+                .listRowBackground(Color.clear)
+                Section {
+                    LabeledContent {
+                        Text(connectionLabel).foregroundStyle(connectionColor)
+                    } label: {
+                        Label(localizedAppText("watch.connection"), systemImage: "applewatch")
+                    }
                     NavigationLink {
                         PhoneRideAlarmSettingsView(model: model)
                     } label: {
-                        Label(localizedAppText("controls.alarms.title"), systemImage: "bell.badge")
+                        LabeledContent {
+                            Text(alarmSummary)
+                        } label: {
+                            Label(localizedAppText("controls.alarms.title"), systemImage: "bell.badge")
+                        }
                     }
                     .accessibilityIdentifier("setup.apple-watch.ride-alarms")
+                    if let settings = model.phoneAlarmSettings, settings.enabled {
+                        LabeledContent(localizedAppText("watch.duty"), value: "\(settings.pwmDutyPercent)%")
+                    }
+                } footer: {
+                    Text(localizedAppText("watch.help"))
                 }
             }
             .navigationTitle("Apple Watch")
@@ -478,12 +498,18 @@ struct PhoneRideAlarmSettingsView: View {
             }
         }
 
+        private var alarmSummary: String {
+            guard let settings = model.phoneAlarmSettings else { return "—" }
+            guard settings.enabled else { return localizedAppText("watch.off") }
+            return localizedAppText(model.phoneAlarmAuthorization.capability.canSchedule ? "watch.on" : "watch.blocked")
+        }
+
         private var connectionLabel: String {
-            guard supported else { return "Unavailable on this device" }
-            guard activation == .activated else { return "Connecting…" }
-            guard isPaired else { return "No paired Apple Watch" }
-            guard watchAppInstalled else { return "Install CutOut from the Watch app" }
-            return isReachable ? "Connected" : "Paired"
+            guard supported else { return localizedAppText("watch.unsupported") }
+            guard activation == .activated else { return localizedAppText("watch.activating") }
+            guard isPaired else { return localizedAppText("watch.unpaired") }
+            guard watchAppInstalled else { return localizedAppText("watch.install") }
+            return localizedAppText(isReachable ? "watch.connected" : "watch.paired")
         }
 
         private var connectionColor: Color {
@@ -497,8 +523,13 @@ struct PhoneRideAlarmSettingsView: View {
                 return
             }
             let session = WCSession.default
-            if session.activationState != .activated { session.activate() }
             activation = session.activationState
+            guard activation == .activated else {
+                isPaired = false
+                watchAppInstalled = false
+                isReachable = false
+                return
+            }
             isPaired = session.isPaired
             watchAppInstalled = session.isWatchAppInstalled
             isReachable = session.isReachable

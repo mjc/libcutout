@@ -2366,7 +2366,7 @@ final class CutoutAppModel {
             watch = WatchPublisher { [weak self] in self?.watchFrame() }
         }
 
-        private func watchFrame() -> WatchSnapshot {
+        func watchFrame() -> WatchSnapshot {
             let now = Date()
             var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
             frame.authorized = phoneAlarmAuthorization.capability.canSchedule

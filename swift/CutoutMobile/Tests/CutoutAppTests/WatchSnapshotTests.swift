@@ -6,6 +6,26 @@ import XCTest
 final class WatchSnapshotTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 100)
 
+    func testSpeedFaceClearsEveryReadingAtExpiryAndOutsideLiveRides() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
+        frame.speed = 25
+        frame.battery = 72
+        frame.margin = 31
+        frame.duration = "04:12"
+        XCTAssertEqual(frame.speedFace(at: now), frame)
+        func assertEmpty(_ preview: WatchSnapshot) {
+            XCTAssertNil(preview.speed)
+            XCTAssertNil(preview.battery)
+            XCTAssertNil(preview.margin)
+            XCTAssertNil(preview.duration)
+        }
+        assertEmpty(frame.speedFace(at: frame.expires))
+        for state in [WatchSnapshot.State.idle, .delayed, .disconnected, .charging, .connecting] {
+            frame.state = state
+            assertEmpty(frame.speedFace(at: now))
+        }
+    }
+
     func testRejectsDuplicateReorderedCorruptAndFutureMessages() throws {
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
         frame.notice = .init(title: "Warning", body: "Test", critical: false)
