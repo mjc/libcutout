@@ -5,7 +5,8 @@ use std::f64::consts::{PI, TAU};
 use crate::{
     BatteryCurrent, BatteryLevel, DutyCycle, HeadroomTraceBuffer, HeadroomTraceProjection,
     Measured, MonotonicTimestamp, Power, RideSessionPeaks, RideSessionPeaksTracker, Speed,
-    TelemetrySnapshot, Temperature, VehicleKind, Voltage,
+    TelemetryObservationClock, TelemetryObservationTimestamps, TelemetrySnapshot, Temperature,
+    VehicleKind, Voltage,
 };
 
 const LOOP_MS: u64 = 60_000;
@@ -113,6 +114,8 @@ impl DemoTelemetryFrame {
         });
 
         let at = MonotonicTimestamp::from_milliseconds(self.elapsed_ms);
+        let mut observation_timestamps = TelemetryObservationTimestamps::default();
+        observation_timestamps.set(TelemetryObservationClock::BatteryLevelReported, Some(at));
         TelemetrySnapshot {
             at_ms: Some(at),
             speed: Some(Measured::reported(Speed::from_millimetres_per_second(
@@ -125,6 +128,7 @@ impl DemoTelemetryFrame {
             power: Some(Measured::reported(Power::from_milliwatts(i64::from(
                 self.power_milliwatts,
             )))),
+            observation_timestamps,
             controller_temperature: Some(Measured::reported(Temperature::from_millicelsius(
                 self.temperature_millicelsius,
             ))),
@@ -133,7 +137,6 @@ impl DemoTelemetryFrame {
             battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(
                 self.battery_percent,
             ))),
-            battery_level_reported_observed_at_ms: Some(at),
             ..TelemetrySnapshot::default()
         }
     }

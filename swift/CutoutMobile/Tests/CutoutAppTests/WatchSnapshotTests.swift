@@ -71,6 +71,49 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertNil(frame.power)
     }
 
+    func testReportedPowerExpiresAtItsOwnObservationTimeAfterSpeedRefreshes() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let telemetry = TelemetrySnapshot(
+            at: .init(4900),
+            speed: Speed(value: 5000),
+            speedObservedAt: .init(4900),
+            power: Power(value: 600_000),
+            powerObservedAt: .init(1000))
+
+        frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
+
+        XCTAssertNotNil(frame.speed)
+        XCTAssertNil(frame.watts)
+        XCTAssertNil(frame.power)
+    }
+
+    func testComplicationObservationComparisonIncludesDurationAndPendingMetrics() {
+        let baseline = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
+        var changed = baseline
+        changed.duration = "00:12"
+        XCTAssertTrue(changed.complicationObservationChanged(comparedTo: baseline))
+        XCTAssertFalse(baseline.complicationObservationChanged(comparedTo: baseline))
+        XCTAssertTrue(changed.complicationObservationChanged(comparedTo: nil))
+    }
+
+    func testRideTimeMakesAStaleComplicationObservationAvailable() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
+        frame.duration = "12:34"
+        XCTAssertTrue(frame.hasObservedComplicationValue)
+    }
+
+    func testComplicationReloadDelayPreservesThePersistedBudget() {
+        let lastReload = now.addingTimeInterval(-60)
+        XCTAssertEqual(
+            WatchSnapshot.complicationReloadDelay(
+                lastReload: lastReload, now: now, minimumInterval: 900),
+            840)
+        XCTAssertEqual(
+            WatchSnapshot.complicationReloadDelay(
+                lastReload: lastReload, now: lastReload.addingTimeInterval(901), minimumInterval: 900),
+            0)
+    }
+
     func testLaterFramesCannotKeepAnOldWarningOnScreen() {
         let warning = WatchSnapshot.Notice(created: now, title: "PWM", body: "High duty", critical: true)
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)

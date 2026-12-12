@@ -456,9 +456,6 @@ impl MobileRideCockpitTracker {
             controller_temperature: values
                 .temperature_millicelsius
                 .map(|value| Measured::reported(CoreTemperature::from_millicelsius(value))),
-            controller_temperature_observed_at_ms: values
-                .temperature_millicelsius
-                .map(|_| MonotonicTimestamp::from_milliseconds(observed_at_ms)),
             pwm: values
                 .pwm_permille
                 .map(|value| Measured::reported(CoreDutyCycle::from_permille(value))),
@@ -505,18 +502,12 @@ impl MobileRideCockpitTracker {
 }
 
 fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> TelemetrySnapshot {
-    TelemetrySnapshot {
+    let mut core_snapshot = TelemetrySnapshot {
         at_ms: snapshot
             .at_ms
             .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         pwm_observed_at_ms: snapshot
             .pwm_observed_at_ms
-            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
-        battery_level_reported_observed_at_ms: snapshot
-            .battery_level_reported_observed_at_ms
-            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
-        battery_level_estimated_observed_at_ms: snapshot
-            .battery_level_estimated_observed_at_ms
             .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         speed: snapshot.speed.map(|reading| {
             core_measured(
@@ -537,24 +528,57 @@ fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> Telemetry
             )
         }),
         controller_temperature: snapshot.controller_temperature.map(core_temperature),
-        controller_temperature_observed_at_ms: snapshot
-            .controller_temperature_observed_at_ms
-            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         motor_temperature: snapshot.motor_temperature.map(core_temperature),
-        motor_temperature_observed_at_ms: snapshot
-            .motor_temperature_observed_at_ms
-            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         battery_temperature: snapshot.battery_temperature.map(core_temperature),
-        battery_temperature_observed_at_ms: snapshot
-            .battery_temperature_observed_at_ms
-            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         pwm: snapshot
             .pwm
             .map(|duty| Measured::reported(CoreDutyCycle::from_permille(duty.permille))),
         battery_level_reported: snapshot.battery_level_reported.map(core_battery_level),
         battery_level_estimated: snapshot.battery_level_estimated.map(core_battery_level),
         ..TelemetrySnapshot::default()
+    };
+
+    macro_rules! apply_observed_value {
+        ($timestamp:expr, $field:ident) => {
+            if let Some(timestamp) = $timestamp {
+                let mut delta = cutout_core::TelemetryDelta::empty(
+                    MonotonicTimestamp::from_milliseconds(timestamp.milliseconds),
+                );
+                delta.$field = core_snapshot.$field;
+                core_snapshot.apply_delta(delta);
+            }
+        };
     }
+    apply_observed_value!(snapshot.power_observed_at_ms, power);
+    apply_observed_value!(
+        snapshot.controller_temperature_observed_at_ms,
+        controller_temperature
+    );
+    apply_observed_value!(snapshot.motor_temperature_observed_at_ms, motor_temperature);
+    apply_observed_value!(
+        snapshot.battery_temperature_observed_at_ms,
+        battery_temperature
+    );
+    apply_observed_value!(
+        snapshot.battery_level_reported_observed_at_ms,
+        battery_level_reported
+    );
+    if let Some(timestamp) = snapshot.battery_level_estimated_observed_at_ms {
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(
+            timestamp.milliseconds,
+        ));
+        delta.battery_level_estimated = core_snapshot.battery_level_estimated.map_or(
+            cutout_core::TelemetryFieldUpdate::Unchanged,
+            cutout_core::TelemetryFieldUpdate::Set,
+        );
+        core_snapshot.apply_delta(delta);
+    }
+    if let Some(timestamp) = snapshot.at_ms {
+        core_snapshot.apply_delta(cutout_core::TelemetryDelta::empty(
+            MonotonicTimestamp::from_milliseconds(timestamp.milliseconds),
+        ));
+    }
+    core_snapshot
 }
 
 #[uniffi::export]
@@ -634,6 +658,7 @@ mod tests {
             charge_mode: None,
             motor_current: None,
             power: None,
+            power_observed_at_ms: None,
             power_flow: None,
             voltage_sag: None,
             controller_temperature: None,

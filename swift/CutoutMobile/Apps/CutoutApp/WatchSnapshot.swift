@@ -52,6 +52,24 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         date >= sent.addingTimeInterval(-1) && date < expires
     }
 
+    var hasObservedComplicationValue: Bool {
+        speed != nil || battery != nil || margin != nil || voltage != nil || current != nil || watts != nil
+            || duration != nil
+    }
+
+    static func complicationReloadDelay(lastReload: Date, now: Date, minimumInterval: TimeInterval) -> TimeInterval {
+        max(0, minimumInterval - now.timeIntervalSince(lastReload))
+    }
+
+    func complicationObservationChanged(comparedTo previous: Self?) -> Bool {
+        guard let previous else { return true }
+        return previous.speed != speed
+            || previous.battery != battery
+            || previous.margin != margin
+            || previous.duration != duration
+            || previous.distance != distance
+    }
+
     static func receive(_ data: Data, after previous: Self?, at date: Date) -> Self? {
         guard let next = try? JSONDecoder().decode(Self.self, from: data),
             next.sent <= date.addingTimeInterval(1),

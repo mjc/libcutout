@@ -1414,6 +1414,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let pwmObservedAt: MonotonicMilliseconds?
     public let motorCurrent: PhaseCurrent?
     public let power: Power?
+    public let powerObservedAt: MonotonicMilliseconds?
     public let powerFlow: PowerFlowDirection?
     public let voltageSag: VoltageDelta?
     public let controllerTemperature: Temperature?
@@ -1455,6 +1456,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         pwmObservedAt: MonotonicMilliseconds? = nil,
         motorCurrent: PhaseCurrent? = nil,
         power: Power? = nil,
+        powerObservedAt: MonotonicMilliseconds? = nil,
         powerFlow: PowerFlowDirection? = nil,
         voltageSag: VoltageDelta? = nil,
         controllerTemperature: Temperature? = nil,
@@ -1495,6 +1497,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.pwmObservedAt = pwmObservedAt
         self.motorCurrent = motorCurrent
         self.power = power
+        self.powerObservedAt = powerObservedAt
         self.powerFlow = powerFlow
         self.voltageSag = voltageSag
         self.controllerTemperature = controllerTemperature
@@ -1565,6 +1568,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             },
             motorCurrent: dto.motorCurrent?.value,
             power: dto.power?.value,
+            powerObservedAt: dto.powerObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             powerFlow: dto.powerFlow,
             voltageSag: chargeEstimate?.voltageSag.map {
                 VoltageDelta(value: $0.deltaMillivolts)

@@ -14,8 +14,9 @@ use crate::{
     ReservedPayloadEvidence, RideOperatingMode, RideOperatingState, RideStopReason, RideWarning,
     RollAngle, SafetyClass, SemanticEventCount, SessionInput, SessionOutput, SettingId,
     SettingsEntry, SettingsReadback, SettingsReadbackAvailability, Speed, SpeedAlarmMode,
-    TelemetryDelta, TelemetrySnapshot, Temperature, TransportAction, TransportOperationId,
-    TransportWriteLimit, ValueQuality, ValueSource, VerificationStatus, Voltage, WriteMode,
+    TelemetryDelta, TelemetryObservationClock, TelemetryObservationTimestamps, TelemetrySnapshot,
+    Temperature, TransportAction, TransportOperationId, TransportWriteLimit, ValueQuality,
+    ValueSource, VerificationStatus, Voltage, WriteMode,
 };
 
 /// UniFFI-ready owned read-only output.
@@ -1614,6 +1615,37 @@ impl From<VerificationStatus> for VerificationStatusDto {
     }
 }
 
+impl From<ValueSourceDto> for ValueSource {
+    fn from(source: ValueSourceDto) -> Self {
+        match source {
+            ValueSourceDto::Reported => Self::Reported,
+            ValueSourceDto::Calculated => Self::Calculated,
+            ValueSourceDto::Estimated => Self::Estimated,
+        }
+    }
+}
+
+impl From<ValueQualityDto> for ValueQuality {
+    fn from(quality: ValueQualityDto) -> Self {
+        match quality {
+            ValueQualityDto::Known => Self::Known,
+            ValueQualityDto::Inferred => Self::Inferred,
+        }
+    }
+}
+
+impl From<VerificationStatusDto> for VerificationStatus {
+    fn from(verification: VerificationStatusDto) -> Self {
+        match verification {
+            VerificationStatusDto::Unverified => Self::Unverified,
+            VerificationStatusDto::Inferred => Self::Inferred,
+            VerificationStatusDto::SourceVerified => Self::SourceVerified,
+            VerificationStatusDto::HardwareVerified => Self::HardwareVerified,
+            VerificationStatusDto::SourceAndHardwareVerified => Self::SourceAndHardwareVerified,
+        }
+    }
+}
+
 /// UniFFI-ready diagnostic severity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiagnosticSeverityDto {
@@ -1739,6 +1771,18 @@ impl From<RideOperatingMode> for RideOperatingModeDto {
     }
 }
 
+impl From<RideOperatingModeDto> for RideOperatingMode {
+    fn from(mode: RideOperatingModeDto) -> Self {
+        match mode {
+            RideOperatingModeDto::Unknown => Self::Unknown,
+            RideOperatingModeDto::Normal => Self::Normal,
+            RideOperatingModeDto::Darkride => Self::Darkride,
+            RideOperatingModeDto::Handtest => Self::Handtest,
+            RideOperatingModeDto::Flywheel => Self::Flywheel,
+        }
+    }
+}
+
 /// UniFFI-ready protocol-decoded ride warning.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RideWarningDto {
@@ -1827,6 +1871,42 @@ impl From<RideWarning> for RideWarningDto {
             RideWarning::Error => Self::Error,
             RideWarning::BmsConnection => Self::BmsConnection,
             RideWarning::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<RideWarningDto> for RideWarning {
+    fn from(warning: RideWarningDto) -> Self {
+        match warning {
+            RideWarningDto::None => Self::None,
+            RideWarningDto::LowVoltage => Self::LowVoltage,
+            RideWarningDto::HighVoltage => Self::HighVoltage,
+            RideWarningDto::MosfetTemperature => Self::MosfetTemperature,
+            RideWarningDto::MotorTemperature => Self::MotorTemperature,
+            RideWarningDto::Current => Self::Current,
+            RideWarningDto::DutyPushback => Self::DutyPushback,
+            RideWarningDto::SpeedPushback => Self::SpeedPushback,
+            RideWarningDto::TemperaturePushback => Self::TemperaturePushback,
+            RideWarningDto::Wheelslip => Self::Wheelslip,
+            RideWarningDto::Sensors => Self::Sensors,
+            RideWarningDto::LowBattery => Self::LowBattery,
+            RideWarningDto::Error => Self::Error,
+            RideWarningDto::BmsConnection => Self::BmsConnection,
+            RideWarningDto::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<RideStopReasonDto> for RideStopReason {
+    fn from(reason: RideStopReasonDto) -> Self {
+        match reason {
+            RideStopReasonDto::None => Self::None,
+            RideStopReasonDto::Pitch => Self::Pitch,
+            RideStopReasonDto::Roll => Self::Roll,
+            RideStopReasonDto::SwitchHalf => Self::SwitchHalf,
+            RideStopReasonDto::SwitchFull => Self::SwitchFull,
+            RideStopReasonDto::Reverse => Self::Reverse,
+            RideStopReasonDto::QuickStop => Self::QuickStop,
         }
     }
 }
@@ -2027,6 +2107,48 @@ macro_rules! measured_reading_from_i32 {
     };
 }
 
+macro_rules! measured_reading_from_dto {
+    ($name:ident, $quantity:ty, $map:expr) => {
+        impl From<$name> for Measured<$quantity> {
+            fn from(reading: $name) -> Self {
+                Self {
+                    value: $map(reading.value),
+                    source: reading.source.into(),
+                    quality: reading.quality.into(),
+                    verification: reading.verification.into(),
+                }
+            }
+        }
+    };
+}
+
+measured_reading_from_dto!(SpeedReadingDto, Speed, Speed::from_millimetres_per_second);
+measured_reading_from_dto!(VoltageReadingDto, Voltage, Voltage::from_millivolts);
+measured_reading_from_dto!(
+    BatteryCurrentReadingDto,
+    BatteryCurrent,
+    BatteryCurrent::from
+);
+measured_reading_from_dto!(
+    PhaseCurrentReadingDto,
+    PhaseCurrent,
+    PhaseCurrent::from_milliamps
+);
+measured_reading_from_dto!(PowerReadingDto, Power, Power::from_milliwatts);
+measured_reading_from_dto!(
+    TemperatureReadingDto,
+    Temperature,
+    Temperature::from_millicelsius
+);
+measured_reading_from_dto!(DistanceReadingDto, Distance, Distance::from_millimetres);
+measured_reading_from_dto!(AngleReadingDto, Angle, Angle::from_millidegrees);
+measured_reading_from_dto!(
+    BatteryLevelReadingDto,
+    BatteryLevel,
+    BatteryLevel::from_percent
+);
+measured_reading_from_dto!(DutyCycleReadingDto, DutyCycle, DutyCycle::from_permille);
+
 measured_reading_from_i32!(SpeedReadingDto);
 measured_reading_from_i32!(VoltageReadingDto);
 measured_reading_from_i32!(PhaseCurrentReadingDto);
@@ -2067,6 +2189,17 @@ impl From<Measured<ChargeMode>> for ChargeModeReadingDto {
             source: measured.source.into(),
             quality: measured.quality.into(),
             verification: measured.verification.into(),
+        }
+    }
+}
+
+impl From<ChargeModeReadingDto> for Measured<ChargeMode> {
+    fn from(reading: ChargeModeReadingDto) -> Self {
+        Self {
+            value: reading.value.into(),
+            source: reading.source.into(),
+            quality: reading.quality.into(),
+            verification: reading.verification.into(),
         }
     }
 }
@@ -3390,6 +3523,17 @@ impl From<FootpadContactState> for FootpadContactStateDto {
     }
 }
 
+impl From<FootpadContactStateDto> for FootpadContactState {
+    fn from(state: FootpadContactStateDto) -> Self {
+        match state {
+            FootpadContactStateDto::None => Self::None,
+            FootpadContactStateDto::Left => Self::Left,
+            FootpadContactStateDto::Right => Self::Right,
+            FootpadContactStateDto::Both => Self::Both,
+        }
+    }
+}
+
 /// UniFFI-ready footpad telemetry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FootpadTelemetryDto {
@@ -3408,6 +3552,17 @@ pub struct FootpadTelemetryDto {
 
 impl From<FootpadTelemetry> for FootpadTelemetryDto {
     fn from(footpad: FootpadTelemetry) -> Self {
+        Self {
+            state: footpad.state,
+            contact_state: footpad.contact_state.map(Into::into),
+            adc1_milliunits: footpad.adc1_milliunits,
+            adc2_milliunits: footpad.adc2_milliunits,
+        }
+    }
+}
+
+impl From<FootpadTelemetryDto> for FootpadTelemetry {
+    fn from(footpad: FootpadTelemetryDto) -> Self {
         Self {
             state: footpad.state,
             contact_state: footpad.contact_state.map(Into::into),
@@ -3464,6 +3619,9 @@ pub struct TelemetrySnapshotDto {
 
     /// Electrical power in milliwatts.
     pub power: Option<PowerReadingDto>,
+
+    /// Observation time of the retained power reading.
+    pub power_observed_at_ms: Option<MonotonicMillisDto>,
 
     /// Controller temperature in millicelsius.
     pub controller_temperature: Option<TemperatureReadingDto>,
@@ -3543,17 +3701,20 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
             ride_stop_reason: snapshot.ride_stop_reason.map(Into::into),
             motor_current: snapshot.motor_current.map(Into::into),
             power: snapshot.power.map(Into::into),
+            power_observed_at_ms: snapshot
+                .power_observed_at_ms()
+                .map(MonotonicMillisDto::from_core),
             controller_temperature: snapshot.controller_temperature.map(Into::into),
             controller_temperature_observed_at_ms: snapshot
-                .controller_temperature_observed_at_ms
+                .controller_temperature_observed_at_ms()
                 .map(MonotonicMillisDto::from_core),
             motor_temperature: snapshot.motor_temperature.map(Into::into),
             motor_temperature_observed_at_ms: snapshot
-                .motor_temperature_observed_at_ms
+                .motor_temperature_observed_at_ms()
                 .map(MonotonicMillisDto::from_core),
             battery_temperature: snapshot.battery_temperature.map(Into::into),
             battery_temperature_observed_at_ms: snapshot
-                .battery_temperature_observed_at_ms
+                .battery_temperature_observed_at_ms()
                 .map(MonotonicMillisDto::from_core),
             pwm: snapshot.pwm.map(Into::into),
             distance: snapshot.distance.map(Into::into),
@@ -3564,12 +3725,82 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
             footpad: snapshot.footpad.map(Into::into),
             battery_level_reported: snapshot.battery_level_reported.map(Into::into),
             battery_level_reported_observed_at_ms: snapshot
-                .battery_level_reported_observed_at_ms
+                .battery_level_reported_observed_at_ms()
                 .map(MonotonicMillisDto::from_core),
             battery_level_estimated: snapshot.battery_level_estimated.map(Into::into),
             battery_level_estimated_observed_at_ms: snapshot
-                .battery_level_estimated_observed_at_ms
+                .battery_level_estimated_observed_at_ms()
                 .map(MonotonicMillisDto::from_core),
+        }
+    }
+}
+
+impl From<TelemetrySnapshotDto> for TelemetrySnapshot {
+    fn from(dto: TelemetrySnapshotDto) -> Self {
+        let mut observation_timestamps = TelemetryObservationTimestamps::default();
+        observation_timestamps.set(
+            TelemetryObservationClock::Power,
+            dto.power_observed_at_ms.map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::ControllerTemperature,
+            dto.controller_temperature_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::MotorTemperature,
+            dto.motor_temperature_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::BatteryTemperature,
+            dto.battery_temperature_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::BatteryLevelReported,
+            dto.battery_level_reported_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::BatteryLevelEstimated,
+            dto.battery_level_estimated_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+
+        Self {
+            at_ms: dto.at_ms.map(MonotonicMillisDto::into_core),
+            speed_observed_at_ms: dto.speed_observed_at_ms.map(MonotonicMillisDto::into_core),
+            voltage_observed_at_ms: dto
+                .voltage_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+            battery_current_observed_at_ms: dto
+                .battery_current_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+            pwm_observed_at_ms: dto.pwm_observed_at_ms.map(MonotonicMillisDto::into_core),
+            speed: dto.speed.map(Into::into),
+            voltage: dto.voltage.map(Into::into),
+            battery_current: dto.battery_current.map(Into::into),
+            charge_mode: dto.charge_mode.map(Into::into),
+            operating_state: dto.operating_state.map(Into::into),
+            operating_mode: dto.operating_mode.map(Into::into),
+            ride_warning: dto.ride_warning.map(Into::into),
+            ride_stop_reason: dto.ride_stop_reason.map(Into::into),
+            motor_current: dto.motor_current.map(Into::into),
+            power: dto.power.map(Into::into),
+            observation_timestamps,
+            controller_temperature: dto.controller_temperature.map(Into::into),
+            motor_temperature: dto.motor_temperature.map(Into::into),
+            battery_temperature: dto.battery_temperature.map(Into::into),
+            pwm: dto.pwm.map(Into::into),
+            distance: dto.distance.map(Into::into),
+            trip_distance: dto.trip_distance.map(Into::into),
+            pitch: dto.pitch.map(Into::into),
+            balance_angle: dto.balance_angle.map(Into::into),
+            roll: dto.roll.map(Into::into),
+            footpad: dto.footpad.map(Into::into),
+            battery_level_reported: dto.battery_level_reported.map(Into::into),
+            battery_level_estimated: dto.battery_level_estimated.map(Into::into),
         }
     }
 }
@@ -4131,34 +4362,55 @@ mod tests {
 
     #[test]
     fn telemetry_snapshot_dto_preserves_optional_fields() {
+        let mut observation_timestamps = TelemetryObservationTimestamps::default();
+        observation_timestamps.set(
+            TelemetryObservationClock::Power,
+            Some(MonotonicTimestamp::new(0)),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::ControllerTemperature,
+            Some(MonotonicTimestamp::new(42)),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::MotorTemperature,
+            Some(MonotonicTimestamp::new(43)),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::BatteryTemperature,
+            Some(MonotonicTimestamp::new(44)),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::BatteryLevelReported,
+            Some(MonotonicTimestamp::new(45)),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::BatteryLevelEstimated,
+            Some(MonotonicTimestamp::new(46)),
+        );
         let snapshot = TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::new(42)),
             speed_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             battery_current_observed_at_ms: None,
             voltage_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             pwm_observed_at_ms: Some(MonotonicTimestamp::new(42)),
-            battery_level_reported_observed_at_ms: None,
-            battery_level_estimated_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             speed: Some(Measured::reported(Speed::from_millimetres_per_second(
                 1_200,
             ))),
             voltage: Some(Measured::reported(Voltage::from_millivolts(84_000))),
-            battery_current: None,
+            battery_current: Some(Measured::reported(BatteryCurrent::unknown(1_234))),
             charge_mode: Some(Measured::reported(ChargeMode::Charging)),
             operating_state: Some(RideOperatingState::Charging),
             operating_mode: Some(RideOperatingMode::Darkride),
             ride_warning: Some(RideWarning::DutyPushback),
             ride_stop_reason: Some(RideStopReason::Pitch),
             motor_current: Some(Measured::reported(PhaseCurrent::from_milliamps(-1_500))),
-            power: None,
+            power: Some(Measured::calculated(Power::from_milliwatts(600_000))),
+            observation_timestamps,
             controller_temperature: Some(Measured::reported(Temperature::from_millicelsius(
                 31_000,
             ))),
-            controller_temperature_observed_at_ms: Some(MonotonicTimestamp::new(42)),
-            motor_temperature: None,
-            motor_temperature_observed_at_ms: None,
-            battery_temperature: None,
-            battery_temperature_observed_at_ms: None,
+            motor_temperature: Some(Measured::estimated(Temperature::from_millicelsius(45_000))),
+            battery_temperature: Some(Measured::reported(Temperature::from_millicelsius(31_000))),
             pwm: Some(Measured::reported(DutyCycle::from_permille(250))),
             distance: Some(Measured::reported(Distance::from_millimetres(12_345))),
             trip_distance: Some(Measured::reported(Distance::from_millimetres(678))),
@@ -4171,21 +4423,25 @@ mod tests {
                 adc1_milliunits: Some(1_250),
                 adc2_milliunits: None,
             }),
-            battery_level_reported: None,
+            battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(85))),
             battery_level_estimated: Some(Measured::estimated(BatteryLevel::from_percent(80))),
         };
 
         let dto = TelemetrySnapshotDto::from(snapshot);
 
         assert_eq!(dto.at_ms, Some(ms(42)));
+        assert_eq!(dto.power_observed_at_ms, Some(ms(0)));
         assert_eq!(dto.controller_temperature_observed_at_ms, Some(ms(42)));
-        assert_eq!(dto.motor_temperature_observed_at_ms, None);
-        assert_eq!(dto.battery_temperature_observed_at_ms, None);
-        assert_eq!(dto.battery_level_reported_observed_at_ms, None);
-        assert_eq!(dto.battery_level_estimated_observed_at_ms, Some(ms(42)));
+        assert_eq!(dto.motor_temperature_observed_at_ms, Some(ms(43)));
+        assert_eq!(dto.battery_temperature_observed_at_ms, Some(ms(44)));
+        assert_eq!(dto.battery_level_reported_observed_at_ms, Some(ms(45)));
+        assert_eq!(dto.battery_level_estimated_observed_at_ms, Some(ms(46)));
         assert_eq!(dto.speed.expect("speed").value, 1_200);
         assert_eq!(dto.voltage.expect("voltage").value, 84_000);
-        assert_eq!(dto.battery_current, None);
+        assert_eq!(
+            dto.battery_current.expect("battery current").value,
+            BatteryCurrentDto::Unknown { milliamps: 1_234 }
+        );
         assert_eq!(
             dto.charge_mode.expect("charge mode").value,
             ChargeModeDto::Charging
@@ -4218,5 +4474,6 @@ mod tests {
             })
         );
         assert_eq!(dto.battery_level_estimated.expect("level").value, 80);
+        assert_eq!(TelemetrySnapshot::from(dto), snapshot);
     }
 }

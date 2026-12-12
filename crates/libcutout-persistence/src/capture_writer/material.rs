@@ -84,6 +84,12 @@ fn material_record(record: &PevcapRecord) -> Option<PreparedMaterialRecord> {
         "battery_current_observed_at_ms",
         "voltage_observed_at_ms",
         "pwm_observed_at_ms",
+        "power_observed_at_ms",
+        "controller_temperature_observed_at_ms",
+        "motor_temperature_observed_at_ms",
+        "battery_temperature_observed_at_ms",
+        "battery_level_reported_observed_at_ms",
+        "battery_level_estimated_observed_at_ms",
     ] {
         if let Some(value) = object.get_mut(key) {
             normalize_observation_clock(value)?;
@@ -345,6 +351,71 @@ mod tests {
             baseline.prepare(&second, CaptureRecordAdmission::StationaryTelemetry),
             MaterialDecision::Retain(Some(_))
         ));
+    }
+
+    #[test]
+    fn all_telemetry_observation_clocks_are_ignored_but_values_and_presence_remain_material() {
+        let mut first = stationary_record(1);
+        first.semantic_telemetry.as_mut().unwrap().snapshot_json = r#"{
+            "at_ms":1,"speed_observed_at_ms":1,"battery_current_observed_at_ms":1,
+            "voltage_observed_at_ms":1,"pwm_observed_at_ms":1,"power_observed_at_ms":1,
+            "controller_temperature_observed_at_ms":1,"motor_temperature_observed_at_ms":1,
+            "battery_temperature_observed_at_ms":1,"battery_level_reported_observed_at_ms":1,
+            "battery_level_estimated_observed_at_ms":1,
+            "speed":0,"controller_temperature":31000,"battery_temperature":null
+        }"#
+        .into();
+        let mut second = stationary_record(2);
+        second.semantic_telemetry.as_mut().unwrap().snapshot_json = r#"{
+            "at_ms":2,"speed_observed_at_ms":2,"battery_current_observed_at_ms":2,
+            "voltage_observed_at_ms":2,"pwm_observed_at_ms":2,"power_observed_at_ms":2,
+            "controller_temperature_observed_at_ms":2,"motor_temperature_observed_at_ms":2,
+            "battery_temperature_observed_at_ms":2,"battery_level_reported_observed_at_ms":2,
+            "battery_level_estimated_observed_at_ms":2,
+            "speed":0,"controller_temperature":31000,"battery_temperature":null
+        }"#
+        .into();
+        let mut baseline = MaterialBaseline::new(CaptureRecordingPolicy::MaterialChanges);
+        let MaterialDecision::Retain(candidate) =
+            baseline.prepare(&first, CaptureRecordAdmission::StationaryTelemetry)
+        else {
+            panic!("first event was suppressed");
+        };
+        baseline.commit(candidate);
+        assert!(matches!(
+            baseline.prepare(&second, CaptureRecordAdmission::StationaryTelemetry),
+            MaterialDecision::Suppress
+        ));
+
+        second.semantic_telemetry.as_mut().unwrap().snapshot_json = r#"{
+            "at_ms":2,"speed_observed_at_ms":2,"battery_current_observed_at_ms":2,
+            "voltage_observed_at_ms":2,"pwm_observed_at_ms":2,"power_observed_at_ms":2,
+            "controller_temperature_observed_at_ms":2,"motor_temperature_observed_at_ms":2,
+            "battery_temperature_observed_at_ms":2,"battery_level_reported_observed_at_ms":2,
+            "battery_level_estimated_observed_at_ms":2,
+            "speed":0,"controller_temperature":32000,"battery_temperature":null
+        }"#
+        .into();
+        assert!(matches!(
+            baseline.prepare(&second, CaptureRecordAdmission::StationaryTelemetry),
+            MaterialDecision::Retain(Some(_))
+        ));
+
+        second.semantic_telemetry.as_mut().unwrap().snapshot_json = r#"{
+            "at_ms":2,"speed_observed_at_ms":2,"battery_current_observed_at_ms":2,
+            "voltage_observed_at_ms":2,"pwm_observed_at_ms":2,"power_observed_at_ms":2,
+            "controller_temperature_observed_at_ms":2,"motor_temperature_observed_at_ms":2,
+            "battery_level_reported_observed_at_ms":2,"battery_level_estimated_observed_at_ms":2,
+            "speed":0,"controller_temperature":31000,"battery_temperature":null
+        }"#
+        .into();
+        assert!(
+            matches!(
+                baseline.prepare(&second, CaptureRecordAdmission::StationaryTelemetry),
+                MaterialDecision::Retain(Some(_))
+            ),
+            "removing an observation-clock member must remain material"
+        );
     }
     #[test]
     fn unknown_numeric_lexemes_are_material_without_f64_rounding() {

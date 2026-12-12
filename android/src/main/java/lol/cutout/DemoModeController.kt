@@ -296,6 +296,7 @@ internal fun demoFrameToBlePresentation(
         chargeMode = null,
         motorCurrent = frame.motorCurrentMilliamps?.let { PhaseCurrentReading(PhaseCurrent(it), src, qual, ver) },
         power = PowerReading(Power(frame.powerMilliwatts.toLong()), src, qual, ver),
+        powerObservedAtMs = timestamp,
         powerFlow = when {
             frame.batteryCurrentMilliamps > 0 -> PowerFlowDirection.DISCHARGE
             frame.batteryCurrentMilliamps < 0 -> PowerFlowDirection.REGENERATION

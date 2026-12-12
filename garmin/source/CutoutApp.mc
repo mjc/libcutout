@@ -37,7 +37,8 @@ class CutoutApp extends Application.AppBase {
         if (!(data instanceof Lang.Dictionary)) {
             return;
         }
-        if (data.get("type") == "alert") {
+        var messageType = data.get("type");
+        if ("alert".equals(messageType)) {
             var alert = data.get("alert");
             var createdAtSeconds = data.get("createdAtEpochSeconds");
             var nowEpochSeconds = Time.now().value().toLong();
@@ -48,6 +49,9 @@ class CutoutApp extends Application.AppBase {
                 Attention.vibrate([ new Attention.VibeProfile(60, 450) ]);
                 WatchUi.requestUpdate();
             }
+            return;
+        }
+        if (!"ride".equals(messageType)) {
             return;
         }
         Application.Storage.setValue("connected", data.get("connected"));

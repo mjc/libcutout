@@ -7893,6 +7893,52 @@ pub struct FootpadTelemetry {
     pub adc2_milliunits: Option<i32>,
 }
 
+/// Observation clocks added to a telemetry snapshot.
+///
+/// Timestamps are stored as raw 64-bit values with a shared presence mask. This keeps each
+/// additional optional timestamp at eight bytes instead of the sixteen bytes used by
+/// `Option<MonotonicTimestamp>` while preserving the full timestamp range, including zero.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[doc(hidden)]
+pub struct TelemetryObservationTimestamps {
+    values: [MonotonicTimestamp; 6],
+    present: u8,
+}
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum TelemetryObservationClock {
+    Power,
+    ControllerTemperature,
+    MotorTemperature,
+    BatteryTemperature,
+    BatteryLevelReported,
+    BatteryLevelEstimated,
+}
+
+impl TelemetryObservationTimestamps {
+    const fn get(self, clock: TelemetryObservationClock) -> Option<MonotonicTimestamp> {
+        let index = clock as usize;
+        if self.present & (1 << index) == 0 {
+            None
+        } else {
+            Some(self.values[index])
+        }
+    }
+
+    const fn set(&mut self, clock: TelemetryObservationClock, value: Option<MonotonicTimestamp>) {
+        let index = clock as usize;
+        let bit = 1 << index;
+        if let Some(value) = value {
+            self.values[index] = value;
+            self.present |= bit;
+        } else {
+            self.values[index] = MonotonicTimestamp::new(0);
+            self.present &= !bit;
+        }
+    }
+}
+
 /// Aggregated latest-known telemetry snapshot.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TelemetrySnapshot {
@@ -7941,23 +7987,20 @@ pub struct TelemetrySnapshot {
     /// Latest known electrical power in milliwatts.
     pub power: Option<Measured<Power>>,
 
+    /// Compact timestamps for fields whose observation ages can differ from the latest delta.
+    /// Private packed clocks kept public only so external `..Default::default()` struct updates
+    /// remain source-compatible.
+    #[doc(hidden)]
+    pub observation_timestamps: TelemetryObservationTimestamps,
+
     /// Latest known controller temperature in millicelsius.
     pub controller_temperature: Option<Measured<Temperature>>,
-
-    /// Timestamp of the delta that last supplied the controller temperature.
-    pub controller_temperature_observed_at_ms: Option<MonotonicTimestamp>,
 
     /// Latest known motor temperature in millicelsius.
     pub motor_temperature: Option<Measured<Temperature>>,
 
-    /// Timestamp of the delta that last supplied the motor temperature.
-    pub motor_temperature_observed_at_ms: Option<MonotonicTimestamp>,
-
     /// Latest known battery temperature in millicelsius.
     pub battery_temperature: Option<Measured<Temperature>>,
-
-    /// Timestamp of the delta that last supplied the battery temperature.
-    pub battery_temperature_observed_at_ms: Option<MonotonicTimestamp>,
 
     /// Latest known PWM duty in permille.
     pub pwm: Option<Measured<DutyCycle>>,
@@ -7983,17 +8026,53 @@ pub struct TelemetrySnapshot {
     /// Latest known battery level reported by the device.
     pub battery_level_reported: Option<Measured<BatteryLevel>>,
 
-    /// Timestamp of the delta that last supplied the reported battery level.
-    pub battery_level_reported_observed_at_ms: Option<MonotonicTimestamp>,
-
     /// Latest known battery level estimated by Cutout.
     pub battery_level_estimated: Option<Measured<BatteryLevel>>,
-
-    /// Timestamp of the delta that last supplied the estimated battery level.
-    pub battery_level_estimated_observed_at_ms: Option<MonotonicTimestamp>,
 }
 
 impl TelemetrySnapshot {
+    /// Timestamp of the delta that last supplied electrical power.
+    #[must_use]
+    pub const fn power_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::Power)
+    }
+
+    /// Timestamp of the delta that last supplied controller temperature.
+    #[must_use]
+    pub const fn controller_temperature_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::ControllerTemperature)
+    }
+
+    /// Timestamp of the delta that last supplied motor temperature.
+    #[must_use]
+    pub const fn motor_temperature_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::MotorTemperature)
+    }
+
+    /// Timestamp of the delta that last supplied battery temperature.
+    #[must_use]
+    pub const fn battery_temperature_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::BatteryTemperature)
+    }
+
+    /// Timestamp of the delta that last supplied the reported battery level.
+    #[must_use]
+    pub const fn battery_level_reported_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::BatteryLevelReported)
+    }
+
+    /// Timestamp of the delta that last supplied the estimated battery level.
+    #[must_use]
+    pub const fn battery_level_estimated_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::BatteryLevelEstimated)
+    }
+
     /// Discards speed calculated from a configuration that no longer applies.
     /// Other values and their observation timestamps remain unchanged.
     pub fn invalidate_calculated_speed(&mut self) {
@@ -8042,18 +8121,29 @@ impl TelemetrySnapshot {
         }
         if delta.power.is_some() {
             self.power = delta.power;
+            self.observation_timestamps
+                .set(TelemetryObservationClock::Power, Some(delta.at_ms));
         }
         if delta.controller_temperature.is_some() {
             self.controller_temperature = delta.controller_temperature;
-            self.controller_temperature_observed_at_ms = Some(delta.at_ms);
+            self.observation_timestamps.set(
+                TelemetryObservationClock::ControllerTemperature,
+                Some(delta.at_ms),
+            );
         }
         if delta.motor_temperature.is_some() {
             self.motor_temperature = delta.motor_temperature;
-            self.motor_temperature_observed_at_ms = Some(delta.at_ms);
+            self.observation_timestamps.set(
+                TelemetryObservationClock::MotorTemperature,
+                Some(delta.at_ms),
+            );
         }
         if delta.battery_temperature.is_some() {
             self.battery_temperature = delta.battery_temperature;
-            self.battery_temperature_observed_at_ms = Some(delta.at_ms);
+            self.observation_timestamps.set(
+                TelemetryObservationClock::BatteryTemperature,
+                Some(delta.at_ms),
+            );
         }
         match delta.pwm {
             TelemetryFieldUpdate::Unchanged => {}
@@ -8086,17 +8176,24 @@ impl TelemetrySnapshot {
         }
         if delta.battery_level_reported.is_some() {
             self.battery_level_reported = delta.battery_level_reported;
-            self.battery_level_reported_observed_at_ms = Some(delta.at_ms);
+            self.observation_timestamps.set(
+                TelemetryObservationClock::BatteryLevelReported,
+                Some(delta.at_ms),
+            );
         }
         match delta.battery_level_estimated {
             TelemetryFieldUpdate::Unchanged => {}
             TelemetryFieldUpdate::Set(value) => {
                 self.battery_level_estimated = Some(value);
-                self.battery_level_estimated_observed_at_ms = Some(delta.at_ms);
+                self.observation_timestamps.set(
+                    TelemetryObservationClock::BatteryLevelEstimated,
+                    Some(delta.at_ms),
+                );
             }
             TelemetryFieldUpdate::Invalid => {
                 self.battery_level_estimated = None;
-                self.battery_level_estimated_observed_at_ms = None;
+                self.observation_timestamps
+                    .set(TelemetryObservationClock::BatteryLevelEstimated, None);
             }
         }
     }
@@ -9639,7 +9736,11 @@ mod tests {
         assert!(size_of::<crate::NotificationEvidence>() <= 64);
         assert!(size_of::<crate::PayloadClassifier>() <= 4);
         assert!(size_of::<crate::ReservedPayloadEvidence>() <= 64);
-        assert!(size_of::<TelemetrySnapshot>() <= 256);
+        assert!(size_of::<crate::TelemetryObservationTimestamps>() <= 56);
+        // Six additional observation clocks cost 56 bytes after packing, versus 96 bytes
+        // as independent `Option<MonotonicTimestamp>` fields. This keeps the copied hot-path
+        // snapshot at 312 bytes instead of the uncompressed 352-byte layout.
+        assert!(size_of::<TelemetrySnapshot>() <= 312);
         assert!(size_of::<crate::CaptureRecord>() <= 48);
         assert!(size_of::<crate::HostSession<EchoSession>>() <= 352);
     }
@@ -10431,30 +10532,30 @@ mod tests {
             Some(Measured::reported(Temperature::from_millicelsius(35_000)))
         );
         assert_eq!(
-            snapshot.controller_temperature_observed_at_ms,
+            snapshot.controller_temperature_observed_at_ms(),
             Some(ms(300))
         );
         assert_eq!(
             snapshot.motor_temperature,
             Some(Measured::reported(Temperature::from_millicelsius(45_000)))
         );
-        assert_eq!(snapshot.motor_temperature_observed_at_ms, Some(ms(300)));
+        assert_eq!(snapshot.motor_temperature_observed_at_ms(), Some(ms(300)));
         assert_eq!(
             snapshot.battery_temperature,
             Some(Measured::reported(Temperature::from_millicelsius(31_000)))
         );
-        assert_eq!(snapshot.battery_temperature_observed_at_ms, Some(ms(300)));
+        assert_eq!(snapshot.battery_temperature_observed_at_ms(), Some(ms(300)));
         assert_eq!(
             snapshot.battery_level_reported,
             Some(Measured::reported(BatteryLevel::from_percent(80)))
         );
         assert_eq!(
-            snapshot.battery_level_reported_observed_at_ms,
+            snapshot.battery_level_reported_observed_at_ms(),
             Some(ms(300))
         );
         assert_eq!(snapshot.battery_level_estimated, Some(estimated_level));
         assert_eq!(
-            snapshot.battery_level_estimated_observed_at_ms,
+            snapshot.battery_level_estimated_observed_at_ms(),
             Some(ms(300))
         );
         assert_eq!(
@@ -10463,6 +10564,24 @@ mod tests {
                 .map(|value| value.verification),
             Some(VerificationStatus::Inferred)
         );
+    }
+
+    #[test]
+    fn retained_power_keeps_its_own_observation_timestamp() {
+        let mut snapshot = TelemetrySnapshot::default();
+        snapshot.apply_delta(TelemetryDelta {
+            at_ms: ms(0),
+            power: Some(Measured::reported(Power::from_milliwatts(600_000))),
+            ..TelemetryDelta::empty(ms(0))
+        });
+        assert_eq!(snapshot.power_observed_at_ms(), Some(ms(0)));
+
+        snapshot.apply_delta(TelemetryDelta {
+            at_ms: ms(2_500),
+            speed: Some(Measured::reported(Speed::from_millimetres_per_second(0))),
+            ..TelemetryDelta::empty(ms(2_500))
+        });
+        assert_eq!(snapshot.power_observed_at_ms(), Some(ms(0)));
     }
 
     #[test]
@@ -10483,12 +10602,12 @@ mod tests {
             before.battery_level_estimated
         );
         assert_eq!(
-            snapshot.battery_level_estimated_observed_at_ms,
-            before.battery_level_estimated_observed_at_ms
+            snapshot.battery_level_estimated_observed_at_ms(),
+            before.battery_level_estimated_observed_at_ms()
         );
         assert_eq!(
-            snapshot.battery_level_reported_observed_at_ms,
-            before.battery_level_reported_observed_at_ms
+            snapshot.battery_level_reported_observed_at_ms(),
+            before.battery_level_reported_observed_at_ms()
         );
         let invalid = TelemetryDelta {
             battery_level_estimated: TelemetryFieldUpdate::Invalid,
@@ -10498,7 +10617,7 @@ mod tests {
         assert_eq!(dto.battery_level_estimated, TelemetryFieldUpdate::Invalid);
         snapshot.apply_delta(invalid);
         assert_eq!(snapshot.battery_level_estimated, None);
-        assert_eq!(snapshot.battery_level_estimated_observed_at_ms, None);
+        assert_eq!(snapshot.battery_level_estimated_observed_at_ms(), None);
         assert_eq!(
             snapshot.battery_level_reported,
             before.battery_level_reported
@@ -10515,7 +10634,10 @@ mod tests {
         );
         snapshot.apply_delta(restored);
         assert_eq!(snapshot.battery_level_estimated, Some(zero));
-        assert_eq!(snapshot.battery_level_estimated_observed_at_ms, Some(ms(4)));
+        assert_eq!(
+            snapshot.battery_level_estimated_observed_at_ms(),
+            Some(ms(4))
+        );
         assert_eq!(
             crate::TelemetrySnapshotDto::from(snapshot).battery_level_estimated,
             Some(zero.into())

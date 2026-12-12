@@ -75,7 +75,9 @@ extension WatchSnapshot {
                 publishPower(raw)
             }
         case .calculated(let raw), .estimated(let raw), .reported(let raw):
-            if include(t.at) { publishPower(raw) }
+            if let powerObservedAt = t.powerObservedAt, include(powerObservedAt) {
+                publishPower(raw)
+            }
         case .unavailable:
             break
         }

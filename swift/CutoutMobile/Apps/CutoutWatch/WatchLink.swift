@@ -21,14 +21,22 @@ final class WatchLink: NSObject, WCSessionDelegate {
     private var lastWrite = Date.distantPast
     private(set) var reconnectedUntil = Date.distantPast
     private var lastReload = UserDefaults.standard.object(forKey: "complicationLastReloadAt") as? Date ?? .distantPast
-    private var lastReloadedObservation: WatchSnapshot?
-    private var observationReloadPending = false
+    @ObservationIgnored private var lastReloadedObservation = UserDefaults.standard.data(
+        forKey: "complicationLastReloadedObservation"
+    )
+    .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
+    @ObservationIgnored private var pendingSnapshot = UserDefaults.standard.data(forKey: "complicationPendingSnapshot")
+        .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
+    @ObservationIgnored private var observationReloadPending = UserDefaults.standard.bool(
+        forKey: "complicationObservationReloadPending")
+    @ObservationIgnored private var pendingReloadTask: Task<Void, Never>?
     private let complicationReloadInterval: TimeInterval = 15 * 60
     private var player: AVAudioPlayer?
     private var active = false
 
     func start() {
         active = true
+        servicePendingReload(at: Date())
         let session = WCSession.default
         session.delegate = self
         if session.activationState == .activated {
@@ -41,6 +49,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
     func suspend() {
         active = false
         notice = nil
+        pendingReloadTask?.cancel()
+        pendingReloadTask = nil
     }
 
     private func refresh() {
@@ -74,38 +84,76 @@ final class WatchLink: NSObject, WCSessionDelegate {
         let lifecycleChanged =
             previous?.state != next.state
             || previous?.recording != next.recording
-        let observationChanged =
-            lastReloadedObservation.map { old in
-                old.speed != next.speed
-                    || old.battery != next.battery
-                    || old.margin != next.margin
-                    || old.duration != next.duration
-                    || old.distance != next.distance
-            } ?? true
-        observationReloadPending = observationReloadPending || observationChanged
-        let reload =
-            lifecycleChanged
-            || (observationReloadPending && now.timeIntervalSince(lastReload) >= complicationReloadInterval)
-        if reload || now.timeIntervalSince(lastWrite) >= 1 {
-            var copy = next
-            copy.notice = nil
-            if let store = UserDefaults(suiteName: WatchSnapshot.group),
-                let encoded = try? JSONEncoder().encode(copy)
-            {
-                store.set(encoded, forKey: WatchSnapshot.key)
-                lastWrite = now
-                if reload {
-                    WidgetCenter.shared.reloadAllTimelines()
-                    lastReload = now
-                    lastReloadedObservation = next
-                    observationReloadPending = false
-                    UserDefaults.standard.set(now, forKey: "complicationLastReloadAt")
-                }
-            }
+        let observationChanged = next.complicationObservationChanged(comparedTo: lastReloadedObservation)
+        if lifecycleChanged || observationChanged || observationReloadPending {
+            observationReloadPending = true
+            pendingSnapshot = next
+            persistPendingReload()
+        }
+        if observationReloadPending {
+            servicePendingReload(at: now)
+        } else if now.timeIntervalSince(lastWrite) >= 1 {
+            writeSharedSnapshot(next, at: now)
         }
         guard active, let event = next.notice, event.visible(on: next, at: now) else { return }
         notice = event
         if !event.saved { play(critical: event.critical) }
+    }
+
+    private func persistPendingReload() {
+        let defaults = UserDefaults.standard
+        defaults.set(observationReloadPending, forKey: "complicationObservationReloadPending")
+        if let pendingSnapshot, let data = try? JSONEncoder().encode(pendingSnapshot) {
+            defaults.set(data, forKey: "complicationPendingSnapshot")
+        }
+    }
+
+    private func servicePendingReload(at now: Date) {
+        guard active, observationReloadPending else { return }
+        let remaining = WatchSnapshot.complicationReloadDelay(
+            lastReload: lastReload, now: now, minimumInterval: complicationReloadInterval)
+        guard remaining <= 0 else {
+            schedulePendingReload(after: remaining)
+            return
+        }
+        guard let pendingSnapshot, writeSharedSnapshot(pendingSnapshot, at: now) else { return }
+        WidgetCenter.shared.reloadAllTimelines()
+        lastReload = now
+        lastReloadedObservation = pendingSnapshot
+        observationReloadPending = false
+        self.pendingSnapshot = nil
+        let defaults = UserDefaults.standard
+        defaults.set(now, forKey: "complicationLastReloadAt")
+        if let data = try? JSONEncoder().encode(pendingSnapshot) {
+            defaults.set(data, forKey: "complicationLastReloadedObservation")
+        }
+        defaults.set(false, forKey: "complicationObservationReloadPending")
+        defaults.removeObject(forKey: "complicationPendingSnapshot")
+        pendingReloadTask?.cancel()
+        pendingReloadTask = nil
+    }
+
+    private func schedulePendingReload(after delay: TimeInterval) {
+        guard active, observationReloadPending else { return }
+        pendingReloadTask?.cancel()
+        let boundedDelay = min(max(0, delay), complicationReloadInterval)
+        pendingReloadTask = Task { [weak self] in
+            let nanoseconds = UInt64(boundedDelay * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            self?.servicePendingReload(at: Date())
+        }
+    }
+
+    @discardableResult
+    private func writeSharedSnapshot(_ snapshot: WatchSnapshot, at date: Date) -> Bool {
+        guard let store = UserDefaults(suiteName: WatchSnapshot.group) else { return false }
+        var copy = snapshot
+        copy.notice = nil
+        guard let encoded = try? JSONEncoder().encode(copy) else { return false }
+        store.set(encoded, forKey: WatchSnapshot.key)
+        lastWrite = date
+        return true
     }
 
     func play(critical: Bool) {

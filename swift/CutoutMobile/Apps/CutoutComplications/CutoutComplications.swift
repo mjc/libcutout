@@ -9,10 +9,7 @@ private struct RideEntry: TimelineEntry {
         return snapshot
     }
     var observed: WatchSnapshot? {
-        guard let snapshot,
-            snapshot.speed != nil || snapshot.battery != nil || snapshot.margin != nil
-                || snapshot.voltage != nil || snapshot.current != nil || snapshot.watts != nil
-        else { return nil }
+        guard let snapshot, snapshot.hasObservedComplicationValue else { return nil }
         return snapshot
     }
 }
