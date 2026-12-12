@@ -26,47 +26,75 @@ def status(name, code=0, failure=""):
 
 
 class HostCompilationTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.jar = root / "kotlin-smoke.jar"
+        self.source = root / "Smoke.kt"
+        self.source.write_text("original")
+        self.dependency = root / "dependency.jar"
+        self.dependency.write_bytes(b"dependency")
+        self.compiler = self.enterContext(
+            patch.object(runner.shutil, "which", return_value="/nix/store/test-kotlin/bin/kotlinc")
+        )
+        self.build = runner.Run.__new__(runner.Run)
+        self.build.receipt = {}
+        self.build.env = {"JAVA_HOME": "/nix/store/test-jdk", "PATH": "/bin"}
+        self.build.command = Mock(side_effect=lambda args, name: self.jar.write_bytes(b"compiled"))
+
+    def compile_host(self, *, reuse=False):
+        self.build.command.reset_mock()
+        self.build.compile_host([self.source], [self.dependency], self.jar)
+        self.assertEqual(self.build.receipt["reused_host_jar"], reuse)
+        self.assertEqual(self.build.command.call_count, 0 if reuse else 1)
+
     def test_reuses_only_matching_host_builds(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            jar = root / "uniffi-smoke/kotlin-smoke.jar"
-            jar.parent.mkdir()
-            source = root / "Smoke.kt"
-            source.write_text("original")
-            dependency = root / "dependency.jar"
-            dependency.write_bytes(b"dependency")
-            run = runner.Run.__new__(runner.Run)
-            run.receipt = {}
-            run.env = {"JAVA_HOME": "/nix/store/test-jdk", "PATH": "/bin"}
-            run.command = Mock(side_effect=lambda args, name: jar.write_bytes(b"compiled"))
-            with patch.object(runner.shutil, "which", return_value="/nix/store/test-kotlin/bin/kotlinc"):
-                def compile_host():
-                    run.compile_host([source], [dependency], jar)
+        self.compile_host()
+        self.compile_host(reuse=True)
+        self.source.write_text("modified")
+        self.compile_host()
+        self.dependency.write_bytes(b"updated")
+        self.compile_host()
+        self.jar.write_bytes(b"damaged")
+        self.compile_host()
+        self.build.env["JAVA_HOME"] = "/nix/store/updated-jdk"
+        self.compile_host()
+        self.compiler.return_value = "/nix/store/new-kotlin/bin/kotlinc"
+        self.compile_host()
+        self.compile_host(reuse=True)
 
-                compile_host()
-                compile_host()
-                self.assertEqual(run.command.call_count, 1)
-                source.write_text("modified")
-                compile_host()
-                dependency.write_bytes(b"updated")
-                compile_host()
-                jar.write_bytes(b"damaged")
-                compile_host()
-                run.env["JAVA_HOME"] = "/nix/store/updated-jdk"
-                compile_host()
-                self.assertEqual(run.command.call_count, 5)
-                run.env["JAVA_OPTS"] = "-Xmx1G"
-                compile_host()
-                compile_host()
-                self.assertEqual(run.command.call_count, 7)
-                del run.env["JAVA_OPTS"]
-                source.write_text("bad")
-                run.command.side_effect = RuntimeError("compiler failed")
-                with self.assertRaisesRegex(RuntimeError, "compiler failed"):
-                    compile_host()
-                with self.assertRaisesRegex(RuntimeError, "compiler failed"):
-                    compile_host()
+    def test_overrides_and_unpinned_compilers_always_rebuild(self):
+        self.compile_host()
+        self.build.env["JAVA_OPTS"] = "-Xmx1G"
+        self.compile_host()
+        self.compile_host()
+        del self.build.env["JAVA_OPTS"]
+        self.compiler.return_value = str(self.jar.parent / "kotlinc")
+        self.compile_host()
+        self.compile_host()
 
+    def test_failed_build_invalidates_previous_jar_even_if_source_is_restored(self):
+        self.compile_host()
+        self.build.command.side_effect = RuntimeError("compiler failed")
+        for contents in ("bad", "bad", "original"):
+            self.source.write_text(contents)
+            with self.assertRaisesRegex(RuntimeError, "compiler failed"):
+                self.compile_host()
+
+    def test_source_edit_during_compilation_cannot_publish_a_reusable_jar(self):
+        def compile_while_editing(args, name):
+            self.jar.write_bytes(b"stale")
+            self.source.write_text("edited")
+
+        self.build.command.side_effect = compile_while_editing
+        with self.assertRaisesRegex(RuntimeError, "inputs changed"):
+            self.compile_host()
+        self.build.command.side_effect = lambda args, name: self.jar.write_bytes(b"fresh")
+        self.compile_host()
+        self.assertEqual(self.jar.read_bytes(), b"fresh")
+        self.compile_host(reuse=True)
+
+
+class HostExecutionTests(unittest.TestCase):
     def test_host_always_prepares_native_library_and_runs_java(self):
         run = runner.Run.__new__(runner.Run)
         run.receipt = {}
