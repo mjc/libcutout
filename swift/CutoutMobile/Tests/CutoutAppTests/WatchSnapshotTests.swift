@@ -46,8 +46,8 @@ final class WatchSnapshotTests: XCTestCase {
             at: .init(4500),
             voltage: Voltage(value: 60_000),
             batteryCurrent: BatteryCurrent.currentOut(milliamps: 10_000),
-            voltageObservedAt: .init(4000),
-            batteryCurrentObservedAt: .init(4200))
+            batteryCurrentObservedAt: .init(4200),
+            voltageObservedAt: .init(4000))
 
         frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
 
@@ -62,8 +62,8 @@ final class WatchSnapshotTests: XCTestCase {
             at: .init(4500),
             voltage: Voltage(value: 60_000),
             batteryCurrent: BatteryCurrent.currentOut(milliamps: 10_000),
-            voltageObservedAt: .init(1000),
-            batteryCurrentObservedAt: .init(4200))
+            batteryCurrentObservedAt: .init(4200),
+            voltageObservedAt: .init(1000))
 
         frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
 
