@@ -86,14 +86,14 @@ class HostCompilationTests(unittest.TestCase):
 
     def test_source_edit_during_compilation_cannot_publish_a_reusable_jar(self):
         def compile_while_editing(args, name):
-            self.assertEqual(Path(args[1]).read_text(), "original")
-            self.jar.write_bytes(b"stale")
             self.source.write_text("edited")
+            self.assertEqual(Path(args[1]).read_text(), "original")
+            self.jar.write_bytes(Path(args[1]).read_bytes())
             self.source.write_text("original")
 
         self.build.command.side_effect = compile_while_editing
         self.compile_host()
-        self.assertEqual(self.jar.read_bytes(), b"stale")
+        self.assertEqual(self.jar.read_bytes(), b"original")
         self.compile_host(reuse=True)
 
 
