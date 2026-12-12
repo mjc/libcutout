@@ -190,9 +190,10 @@ class Run:
         self.logs = TARGET / "test-logs" / f"mobile-ffi-{mode}-{stamp}"
         self.logs.mkdir(parents=True)
         self.count = 0
-        self.env = dict(os.environ, CARGO_BUILD_JOBS="1")
+        jobs = 3 if os.environ.get("CUTOUT_ANDROID_CI") == "1" else 1
+        self.env = dict(os.environ, CARGO_BUILD_JOBS=str(jobs))
         self.receipt = {"mode": mode, "status": "running", "logs": str(self.logs),
-                        "rust_jobs": 1, "gradle_workers": 2, "build_status": "not_run",
+                        "rust_jobs": jobs, "gradle_workers": 2, "build_status": "not_run",
                         "install_status": "not_run", "test_status": "not_run", "launch_status": "not_run"}
         self.selector = ""
         self.last_returncode = 0
@@ -202,9 +203,12 @@ class Run:
         self.count += 1
         log = self.logs / f"{self.count:02d}-{name}.log"
         print(f"{name}: {log}", flush=True)
+        started = time.monotonic()
         with log.open("w") as output:
             result = subprocess.run(args, cwd=ROOT, env=self.env, stdout=output,
                                     stderr=subprocess.STDOUT, timeout=timeout)
+        if self.env.get("CUTOUT_ANDROID_CI") == "1":
+            print(f"{name} took {time.monotonic() - started:.1f}s", flush=True)
         self.last_returncode = result.returncode
         text = log.read_text(errors="replace")
         if result.returncode and not allow_failure:
@@ -218,7 +222,7 @@ class Run:
         prepare_replay()
         prepare_shared_labels()
         self.receipt["replay_capture_sha256"] = digest(REPLAY_CAPTURE)
-        args = ["cargo", "build", "--locked", "--jobs", "1", "-p", "cutout-mobile-ffi", "--lib"]
+        args = ["cargo", "build", "--locked", "-p", "cutout-mobile-ffi", "--lib"]
         folder = TARGET / "debug"
         if android:
             target = ANDROID_TARGETS[abi]
@@ -227,7 +231,7 @@ class Run:
         self.command(args, "rust-library")
         extension = "dylib" if not android and platform.system() == "Darwin" else "so"
         library = folder / f"libcutout_mobile_ffi.{extension}"
-        self.command(["cargo", "run", "--locked", "--jobs", "1", "-p", "cutout-uniffi-bindgen", "--",
+        self.command(["cargo", "run", "--locked", "-p", "cutout-uniffi-bindgen", "--",
                       "generate", "--library", str(library), "--language", "kotlin", "--no-format",
                       "--out-dir", str(BINDINGS)], "generate-kotlin")
         self.receipt["rust_library_sha256"] = digest(library)
