@@ -36,7 +36,6 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     func start() {
         active = true
-        servicePendingReload(at: Date())
         let session = WCSession.default
         session.delegate = self
         if session.activationState == .activated {
@@ -49,6 +48,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     func suspend() {
         active = false
         notice = nil
+        if let frame { writeSharedSnapshot(frame, at: Date()) }
         pendingReloadTask?.cancel()
         pendingReloadTask = nil
     }
@@ -57,6 +57,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
         let session = WCSession.default
         reachable = session.isReachable
         if let data = session.receivedApplicationContext[WatchSnapshot.key] as? Data { receive(data) }
+        // A newer application context takes priority over the deferred observation.
+        servicePendingReload(at: Date())
         guard reachable, active else { return }
         session.sendMessageData(Data(WatchSnapshot.key.utf8), replyHandler: nil) { [weak self] error in
             let message = error.localizedDescription
@@ -66,7 +68,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     private func receive(_ data: Data) {
         let now = Date()
-        guard let next = WatchSnapshot.receive(data, after: frame, at: now) else { return }
+        guard let next = WatchSnapshot.receive(data, after: frame ?? pendingSnapshot, at: now) else { return }
         let previous = frame
         frame = next
         errorText = nil
@@ -90,11 +92,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
             pendingSnapshot = next
             persistPendingReload()
         }
-        if observationReloadPending {
-            servicePendingReload(at: now)
-        } else if now.timeIntervalSince(lastWrite) >= 1 {
+        // WidgetKit can request a timeline independently while a reload is deferred.
+        // Background delivery may be the last update before suspension.
+        if !active || lifecycleChanged || now.timeIntervalSince(lastWrite) >= 1 {
             writeSharedSnapshot(next, at: now)
         }
+        servicePendingReload(at: now)
         guard active, let event = next.notice, event.visible(on: next, at: now) else { return }
         notice = event
         if !event.saved { play(critical: event.critical) }
@@ -134,13 +137,13 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
 
     private func schedulePendingReload(after delay: TimeInterval) {
-        guard active, observationReloadPending else { return }
-        pendingReloadTask?.cancel()
+        guard active, observationReloadPending, pendingReloadTask == nil else { return }
         let boundedDelay = min(max(0, delay), complicationReloadInterval)
         pendingReloadTask = Task { [weak self] in
             let nanoseconds = UInt64(boundedDelay * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanoseconds)
             guard !Task.isCancelled else { return }
+            self?.pendingReloadTask = nil
             self?.servicePendingReload(at: Date())
         }
     }
