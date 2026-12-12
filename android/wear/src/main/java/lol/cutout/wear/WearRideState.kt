@@ -20,7 +20,9 @@ data class WearRideState(
         fun read(context: Context): WearRideState {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val updated = p.getLong("receivedAtElapsedMs", 0)
-            val agedOut = updated == 0L || SystemClock.elapsedRealtime() - updated > 3_000L
+            val monotonicAge = SystemClock.elapsedRealtime() - updated
+            val wallAge = System.currentTimeMillis() - p.getLong("publishedAtEpochMs", 0L)
+            val agedOut = updated == 0L || monotonicAge !in 0L..3_000L || wallAge !in 0L..3_000L
             return WearRideState(
                 connected = p.getBoolean("connected", false),
                 stale = p.getBoolean("stale", true) || agedOut,
@@ -45,6 +47,7 @@ data class WearRideState(
                 putBoolean("stale", data.getBoolean("stale", true))
                 putLong("updatedAtElapsedMs", data.getLong("updatedAtElapsedMs", 0L))
                 putLong("receivedAtElapsedMs", SystemClock.elapsedRealtime())
+                putLong("publishedAtEpochMs", data.getLong("publishedAtEpochMs", 0L))
                 putBoolean("hasSpeed", data.getBoolean("hasSpeed", false))
                 putInt("speedMmPerSecond", data.getInt("speedMmPerSecond", Int.MIN_VALUE))
                 putBoolean("hasBattery", data.getBoolean("hasBattery", false))

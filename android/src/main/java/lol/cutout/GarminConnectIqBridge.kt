@@ -6,18 +6,18 @@ import com.garmin.android.connectiq.ConnectIQ
 import com.garmin.android.connectiq.IQApp
 import com.garmin.android.connectiq.IQDevice
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
-import java.util.UUID
 
 /** Routes the bounded, Rust-backed dashboard projection to the installed Connect IQ app. */
 class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     private val context = context.applicationContext
     private val connectIq = ConnectIQ.getInstance(context, ConnectIQ.IQConnectType.WIRELESS)
     private val devices = linkedMapOf<Long, Pair<IQDevice, IQApp>>()
+    @Volatile private var latestTelemetry: Map<String, Any> = emptyMap()
     @Volatile private var ready = false
 
     fun start() {
         try {
-            connectIq.initialize(context, true, this)
+            connectIq.initialize(context, false, this)
         } catch (error: Exception) {
             Log.i(TAG, "Connect IQ is unavailable until Garmin Connect Mobile is installed", error)
         }
@@ -56,11 +56,13 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         if (batteryFresh) snapshot?.batteryLevelReported?.let { message["battery"] = it.value.value.toInt() }
         if (pwmFresh) snapshot?.pwm?.let { message["duty"] = it.permille.toInt() / 10 }
         if (headroomPermille != null) message["headroom"] = headroomPermille / 10
+        message["type"] = "ride"
+        latestTelemetry = message.toMap()
         send(message)
     }
 
     fun publishAlarm(event: uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto) {
-        send(hashMapOf("alert" to event.notificationText(context).second, "fresh" to true))
+        send(hashMapOf("type" to "alert", "alert" to event.notificationText(context).second))
     }
 
     fun close() {
@@ -88,6 +90,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             override fun onApplicationInfoReceived(application: IQApp) {
                 if (application.status == IQApp.IQAppStatus.INSTALLED) {
                     devices[device.deviceIdentifier] = device to application
+                    send(latestTelemetry)
                 }
             }
             override fun onApplicationNotInstalled(applicationId: String) {

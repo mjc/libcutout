@@ -15,6 +15,8 @@ import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
+import android.content.ComponentName
 
 class WearRideDataService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
@@ -22,6 +24,10 @@ class WearRideDataService : WearableListenerService() {
             if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == RIDE_PATH) {
                 WearRideState.write(this, DataMapItem.fromDataItem(event.dataItem).dataMap)
                 androidx.wear.tiles.TileService.getUpdater(this).requestUpdate(RideTileService::class.java)
+                ComplicationDataSourceUpdateRequester.create(
+                    this,
+                    ComponentName(this, RideComplicationService::class.java),
+                ).requestUpdateAll()
             }
         }
     }

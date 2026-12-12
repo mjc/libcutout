@@ -68,17 +68,19 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             cockpitTracker.projectHeadroomTrace(now, 2_000UL, 0.toUShort()).latestHeadroomPermille
         } else null
         val data = DataMap().apply {
+            putString("type", "ride")
             putBoolean("connected", connected)
             putBoolean("stale", !connected || snapshot == null ||
                 !(speedFresh || batteryFresh || pwmFresh))
             putLong("updatedAtElapsedMs", now.toLong())
-            putBoolean("hasSpeed", speedFresh && snapshot?.speed != null)
+            putLong("publishedAtEpochMs", System.currentTimeMillis())
+            putBoolean("hasSpeed", connected && speedFresh && snapshot?.speed != null)
             snapshot?.speed?.let { putInt("speedMmPerSecond", it.value.value) }
-            putBoolean("hasBattery", batteryFresh && snapshot?.batteryLevelReported != null)
+            putBoolean("hasBattery", connected && batteryFresh && snapshot?.batteryLevelReported != null)
             snapshot?.batteryLevelReported?.let { putInt("batteryPercent", it.value.value.toInt()) }
-            putBoolean("hasPwm", pwmFresh && snapshot?.pwm != null)
+            putBoolean("hasPwm", connected && pwmFresh && snapshot?.pwm != null)
             snapshot?.pwm?.let { putInt("dutyPermille", it.permille.toInt()) }
-            putBoolean("hasHeadroom", headroom != null)
+            putBoolean("hasHeadroom", connected && headroom != null)
             headroom?.let { putInt("headroomPermille", it.toInt()) }
         }
         val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
@@ -90,6 +92,8 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     private fun publishAlarm(event: MobilePhoneAlarmEventDto) {
         val (title, body) = event.notificationText(context)
         val message = DataMap().apply {
+            putString("type", "alert")
+            putString("type", "alert")
             putString("title", title)
             putString("body", body)
             putLong("createdAtElapsedMs", SystemClock.elapsedRealtime())

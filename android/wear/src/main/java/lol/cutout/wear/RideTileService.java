@@ -9,6 +9,7 @@ import androidx.wear.tiles.TileBuilders;
 import androidx.wear.tiles.TileService;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
+import java.time.Instant;
 
 public final class RideTileService extends TileService {
     @Override
@@ -22,8 +23,14 @@ public final class RideTileService extends TileService {
                 .addContent(text("Margin " + (state.getHeadroomPermille() == null ? "--" : (state.getHeadroomPermille() / 10) + "%"), 14f))
                 .build();
         LayoutElementBuilders.Layout layout = new LayoutElementBuilders.Layout.Builder().setRoot(root).build();
+        long now = System.currentTimeMillis();
+        TimelineBuilders.TimeInterval validity = new TimelineBuilders.TimeInterval.Builder()
+                .setStartMillis(now)
+                .setEndMillis(now + 3_000L)
+                .build();
         TimelineBuilders.Timeline timeline = new TimelineBuilders.Timeline.Builder()
-                .addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder().setLayout(layout).build())
+                .addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder()
+                        .setLayout(layout).setValidity(validity).build())
                 .build();
         return Futures.immediateFuture(new TileBuilders.Tile.Builder()
                 .setResourcesVersion("1")

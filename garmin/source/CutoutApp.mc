@@ -1,13 +1,25 @@
 import Toybox.Application;
 import Toybox.Attention;
 import Toybox.Communications;
+import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.System;
 import Toybox.WatchUi;
 
 class CutoutApp extends Application.AppBase {
+    var _timer;
+
     function initialize() {
         AppBase.initialize();
+        Application.Storage.setValue("connected", false);
+        Application.Storage.setValue("fresh", false);
+        Application.Storage.setValue("speed", null);
+        Application.Storage.setValue("battery", null);
+        Application.Storage.setValue("headroom", null);
+        Application.Storage.setValue("alert", null);
         Communications.registerForPhoneAppMessages(method(:onPhoneMessage));
+        _timer = new WatchUi.Timer();
+        _timer.start(method(:onTimer), 500, true);
     }
 
     function getInitialView() {
@@ -15,24 +27,41 @@ class CutoutApp extends Application.AppBase {
     }
 
     function onPhoneMessage(message as Communications.PhoneAppMessage) as Void {
-        var data = message.getData();
+        var data = message.data;
+        if (!(data instanceof Lang.Dictionary)) {
+            return;
+        }
+        if (data.get("type") == "alert") {
+            var alert = data.get("alert");
+            if (alert != null) {
+                Application.Storage.setValue("alert", alert);
+                Attention.vibrate([ new Attention.VibeProfile(60, 450) ]);
+            }
+            WatchUi.requestUpdate();
+            return;
+        }
         Application.Storage.setValue("connected", data.get("connected"));
         Application.Storage.setValue("fresh", data.get("fresh"));
         Application.Storage.setValue("speed", data.get("speed"));
         Application.Storage.setValue("battery", data.get("battery"));
         Application.Storage.setValue("duty", data.get("duty"));
         Application.Storage.setValue("headroom", data.get("headroom"));
-        var alert = data.get("alert");
-        if (alert != null) {
-            Application.Storage.setValue("alert", alert);
-            Attention.vibrate([ new Attention.VibeProfile(60, 450) ]);
+        Application.Storage.setValue("receivedAt", System.getTimer());
+        Application.Storage.setValue("alert", null);
+        WatchUi.requestUpdate();
+    }
+
+    function onTimer() as Void {
+        var receivedAt = Application.Storage.getValue("receivedAt");
+        if (receivedAt == null || System.getTimer() - receivedAt > 3000) {
+            Application.Storage.setValue("fresh", false);
         }
         WatchUi.requestUpdate();
     }
 }
 
 class CutoutView extends WatchUi.View {
-    function onUpdate(dc as Dc) as Void {
+    function onUpdate(dc as Graphics.Dc) as Void {
         var connected = Application.Storage.getValue("connected");
         var fresh = Application.Storage.getValue("fresh");
         var status = connected == true && fresh == true ? "LIVE RIDE" : (connected == true ? "STALE" : "DISCONNECTED");

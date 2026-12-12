@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -16,6 +18,13 @@ import com.google.android.gms.wearable.DataClient
 
 class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     private lateinit var content: LinearLayout
+    private val refreshHandler = Handler(Looper.getMainLooper())
+    private val refresh = object : Runnable {
+        override fun run() {
+            render()
+            refreshHandler.postDelayed(this, 500L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,11 +46,13 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     override fun onResume() {
         super.onResume()
         Wearable.getDataClient(this).addListener(this)
+        refreshHandler.post(refresh)
         render()
     }
 
     override fun onPause() {
         Wearable.getDataClient(this).removeListener(this)
+        refreshHandler.removeCallbacks(refresh)
         super.onPause()
     }
 

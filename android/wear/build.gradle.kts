@@ -12,7 +12,7 @@ android {
     }
     buildToolsVersion = providers.environmentVariable("CUTOUT_ANDROID_BUILD_TOOLS").get()
     defaultConfig {
-        applicationId = "lol.cutout.wear"
+        applicationId = "lol.cutout"
         minSdk = 33
         targetSdk = 37
         versionCode = 1
