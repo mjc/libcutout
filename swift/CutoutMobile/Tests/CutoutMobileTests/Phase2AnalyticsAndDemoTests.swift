@@ -536,11 +536,13 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
     }
 
     func testProjectedRouteExcludesBackgroundGapAndKeepsFollowingSegment() {
-        let points = (0..<4).map { index in
-            MobileRideMapRouteDisplayPoint(
-                sequence: UInt64(index), segmentId: UInt64(index / 2),
-                latitudeDegrees: 40 + Double(index), longitudeDegrees: -105,
-                privacyClass: .precise, speedIntensity: .cruise, connectedToPrevious: index % 2 == 1)
+        var points = [MobileRideMapRouteDisplayPoint]()
+        for sequence in UInt64(0)..<4 {
+            let point = MobileRideMapRouteDisplayPoint(
+                sequence: sequence, segmentId: sequence / 2,
+                latitudeDegrees: 40.0 + Double(sequence), longitudeDegrees: -105,
+                privacyClass: .precise, speedIntensity: .cruise, connectedToPrevious: sequence % 2 == 1)
+            points.append(point)
         }
         let segments = RideDetailRouteTraceBuilder.segments(
             from: points,
