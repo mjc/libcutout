@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CutOut · iPhone studies</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,CanvasText);font:14px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+main{max-width:862px;margin:auto}
+button,select,input{font:inherit;color:inherit;cursor:pointer}
+button,select{background:none;border:0;padding:0}
+button:focus-visible,select:focus-visible{outline:3px solid #3ca6ff;outline-offset:-3px}
+button:active{opacity:.65}
+header,footer,.row,.between,.tabs,.center,.toolbar,.status,.segments{display:flex;align-items:center}
+header,footer,.center{justify-content:center}
+header,footer{gap:8px;flex-wrap:wrap}
+header{padding-bottom:15px}
+header button,header select,footer button{height:35px;min-width:35px;background:#8882;border-radius:20px;font-size:14px;font-weight:600;padding:0 12px}
+header select{max-width:178px}
+option{color:CanvasText;background:Canvas}
+header svg,footer svg{vertical-align:middle}
+footer{margin-top:14px;font-size:13px}
+.pair{display:flex;justify-content:center;gap:18px}
+.slot{flex:1;min-width:0;max-width:402px}
+.caption{text-align:center;margin-top:12px;font-size:14px;font-weight:600}
+.phone{--bg:#0a0b0d;--panel:#191b1f;--raised:#24272b;--line:#ffffff19;--ink:#f9f9fa;--muted:#aaafb9;--gold:#ffda39;--blue:#6ad5ff;--mint:#66e5af;--red:#ff786e;--orange:#ffb352;position:relative;isolation:isolate;overflow:hidden;background:var(--bg);color:var(--ink);font-size:16px;letter-spacing:-.3px;width:402px;height:874px;border-radius:54px;box-shadow:0 0 0 1px #8885,inset 0 0 0 3px #80808022;font-variant-numeric:tabular-nums;color-scheme:dark}
+.day{--bg:#f1f2f5;--ink:#14171d;--panel:white;--raised:#e4e7ed;--line:#17213421;--muted:#565d68;--gold:#885600;--mint:#00734c;--blue:#006798;--red:#bd2823;--orange:#a74a00;color-scheme:light}
+.phone svg{display:block;flex-shrink:0}
+.phone button{touch-action:manipulation}
+.phone button:hover{filter:brightness(1.15)}
+.status{height:56px;padding:0 33px 0 46px;font-size:17px;font-weight:650;justify-content:space-between;position:relative;z-index:3}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);height:35px;width:119px;background:black;border-radius:25px}
+.home{position:absolute;bottom:8px;width:134px;height:5px;background:currentColor;border-radius:5px;left:134px;z-index:6}
+.tabs{position:absolute;bottom:25px;left:17px;right:17px;border-radius:38px;height:73px;padding:5px;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(22px);border:1px solid var(--line);box-shadow:0 6px 22px #0002;z-index:4}
+.tabs button{width:25%;height:61px;border-radius:32px;display:grid;place-items:center;align-content:center;gap:4px;font-size:12px;font-weight:600}
+.tabs .on{color:var(--gold);background:var(--raised)}
+.scroll{height:711px;overflow:auto;scrollbar-width:none;padding:0 20px 18px}
+.toolbar{height:56px;justify-content:space-between;gap:10px}
+.circle{width:44px;height:44px;border-radius:50%;background:var(--panel);display:grid;place-items:center;flex-shrink:0}
+.row{gap:10px}.between{justify-content:space-between;gap:8px}.center{gap:7px}
+.grow{flex:1;min-width:0;text-align:left}
+small,.sub,.k{color:var(--muted);font-size:14px;font-weight:500;letter-spacing:0}
+small{display:block;margin-top:4px;line-height:1.3}
+.k{font-size:12px;font-weight:650;text-transform:uppercase;letter-spacing:1.2px}
+.gold{color:var(--gold)}.blue{color:var(--blue)}.mint{color:var(--mint)}.red{color:var(--red)}.orange{color:var(--orange)}
+h1,h2,h3,p{margin:0}h1{font-size:34px;letter-spacing:-1.4px;font-weight:730}h2{font-size:22px;letter-spacing:-.7px}h3{font-size:17px;font-weight:620}p{line-height:1.4}
+.heading{margin:21px 3px 9px;font-size:14px;color:var(--muted);font-weight:600}
+.panel{display:block;background:var(--panel);border-radius:24px;padding:18px;margin:12px 0;text-align:left;width:100%}
+.list{padding:0 16px;margin:0 0 12px;overflow:hidden}
+.item{display:flex;align-items:center;width:100%;gap:12px;min-height:57px;text-align:left;padding:12px 0}
+.item+.item,.rule{border-top:1px solid var(--line)}
+.item strong{font-size:16px;font-weight:550}.item>b{font-weight:520;text-align:right}
+.item>svg:last-child{color:var(--muted)}
+.tile{width:36px;height:36px;display:grid;place-items:center;flex-shrink:0;border-radius:12px;background:var(--raised)}
+.pill,.primary{display:flex;align-items:center;justify-content:center;gap:7px;font-weight:650;border-radius:40px;background:var(--raised);padding:0 14px;height:44px;font-size:15px}
+.primary{width:100%;height:55px;font-size:17px;color:#17160a;background:#ffda39;margin-top:14px}
+.segments{background:var(--panel);padding:4px;border-radius:50px;margin:14px 0}
+.segments button{flex:1;height:36px;font-size:14px;border-radius:40px;font-weight:600}
+.segments .on{background:var(--raised);box-shadow:0 2px 5px #0002}
+.dot{width:8px;height:8px;background:currentColor;border-radius:50%;display:inline-block}
+.number{font-size:35px;letter-spacing:-1.4px;line-height:1.12;font-weight:630}
+.number em,.big em{font-size:.54em;font-weight:500;letter-spacing:0;color:var(--muted);font-style:normal;margin-left:3px}
+.big{font-size:56px;font-weight:650;letter-spacing:-2.6px;line-height:1.08}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{padding:14px 15px;background:var(--panel);border-radius:21px;text-align:left}
+.stat .number{margin-top:7px;font-size:31px}
+.stat .row{gap:6px}
+.statusline{display:flex;align-items:center;gap:5px;font-size:14px;font-weight:560}
+.hero{position:relative;text-align:center;margin:12px 0 0}
+.speed{font-weight:695;font-size:128px;line-height:1;letter-spacing:-8px}
+.speed i{font-style:normal;font-size:.65em;letter-spacing:-5px}
+.speedunit{font-size:20px;font-weight:550;color:var(--muted);position:absolute;right:15px;bottom:12px}
+.chart{margin:0 -20px;position:relative}
+.chart .key{position:absolute;top:4px;left:22px;font-size:12px;color:var(--muted)}
+.trip{height:62px;display:flex;align-items:center;justify-content:space-between}
+.trip b{font-size:19px;font-weight:600}
+.bar{height:13px;display:flex;gap:3px;margin:12px 0 0;position:relative}
+.bar i{flex:1;background:var(--raised);border-radius:3px}
+.bar i:first-child{border-radius:6px 2px 2px 6px}.bar i:last-child{border-radius:2px 6px 6px 2px}
+.split{display:flex;gap:16px;align-items:center}
+.split .number{font-size:26px;white-space:nowrap}.split>*{flex:1;min-width:0;text-align:left}
+.split>*+*{border-left:1px solid var(--line);padding-left:17px}
+.alert{border-radius:20px;padding:14px;background:color-mix(in srgb,var(--orange) 13%,var(--bg));color:var(--orange);margin:10px 0}
+.mapbox{position:absolute;inset:0 0 auto;height:622px;overflow:hidden;z-index:-1}
+.mapbar{background:#13171bec;color:white;border-radius:28px;padding:5px;display:flex;box-shadow:0 3px 12px #0003}
+.mapbar button{height:38px;padding:0 18px;font-weight:600;border-radius:24px;font-size:15px}
+.mapbar .on{background:#393e45}
+.maphead{position:relative;top:5px;margin:0 17px}
+.maphead .circle,.locate{background:#15191eee;color:white}
+.locate{position:absolute;right:20px;top:415px}
+.drawer{position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:34px 34px 0 0;padding:10px 22px 114px;box-shadow:0 -8px 28px #0003}
+.grab{width:40px;height:5px;background:var(--muted);opacity:.5;margin:0 auto 16px;border-radius:5px}
+.drawer .split{margin:20px 0}.drawer .number{font-size:29px}
+.drawer .primary{margin:0}
+.route{overflow:hidden;border-radius:24px;margin:12px 0;background:#182328}
+.switch{width:50px;height:30px;padding:3px;border-radius:20px;background:var(--raised)}
+.switch:before{content:"";display:block;width:24px;height:24px;border-radius:50%;background:white;box-shadow:0 1px 4px #0003}
+.switch.on{background:#30bd65}.switch.on:before{margin-left:auto}
+.cells{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin:14px 0}
+.cells button{border-radius:10px;height:44px;display:grid;align-content:center;gap:1px;font-size:13px;font-weight:650}
+.cells span{font-size:10px;opacity:.83}
+.scrub{position:relative}.scrub input{position:absolute;top:40px;left:5%;width:90%;height:80px;opacity:0;cursor:ew-resize}.scrub:focus-within{outline:2px solid var(--gold)}
+.range{width:100%;height:31px;accent-color:var(--gold);margin:6px 0}
+.sheet{position:absolute;inset:auto 0 0;z-index:7;border-radius:34px 34px 0 0;padding:12px 22px 35px;background:var(--bg);box-shadow:0 -40px 0 900px #0008}
+.cover{border-radius:14px;overflow:hidden;flex-shrink:0;background:#242535}
+.lock{background:radial-gradient(ellipse at 10% 65%,#cb7d39,transparent 44%),linear-gradient(152deg,#14131a,#694c53 52%,#17141e 76%);color:white}
+.lock .panel{background:#101115e8;color:white;--muted:#ccc;--gold:#ffda39;--mint:#66e5af;--line:#ffffff29;--raised:#ffffff24}
+@media(max-width:620px){.pair{display:block}.slot{margin:auto}.slot+.slot{margin-top:24px}header{gap:5px}header button,header select{padding:0 9px}}
+@media print{header,footer{display:none}.pair{break-after:page}.phone{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style>
+<main><header></header><div id="gallery"></div><footer></footer></main>
+<script>
+const paths={
+ ride:'M3 18a10 10 0 1 1 18 0H3ZM12 14l5-6M6 12h1M9 7l.5 1M15 7l-.5 1M17 12h1',
+ map:'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16',
+ tune:'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m6 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+ more:'M4 12h.1M12 12h.1M20 12h.1',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',down:'M5 9l7 7 7-7',
+ bolt:'M14 2 4 14h7l-1 8 10-13h-7z',battery:'M3 6h14q2 0 2 2v8q0 2-2 2H3q-2 0-2-2V8q0-2 2-2M22 10v4M5 10v4m4-4v4m4-4v4',
+ temp:'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 9v9M18 6h3m-3 4h2',
+ clock:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 6v6l4 2',
+ route:'M6 20a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm16-16a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM6 20h10a4 4 0 0 0 0-8H8a4 4 0 0 1 0-8h10',
+ nav:'M3 10 21 3l-7 18-3-8z',layers:'M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5',
+ pause:'M8 6v12m8-12v12',play:'M7 4l13 8-13 8z',stop:'M6 6h12v12H6z',check:'M4 12l5 5L20 6',
+ add:'M12 4v16M4 12h16',close:'M5 5l14 14M19 5 5 19',warn:'M12 3 2 21h20zM12 9v5m0 3v.1',
+ cell:'M6 5h12v16H6zM10 2h4m-5 9h6m-3-3v6m-3 3h6',watch:'M7 6l1-4h8l1 4M7 18l1 4h8l1-4M8 6h8q3 0 3 3v6q0 3-3 3H8q-3 0-3-3V9q0-3 3-3M12 9v3l2 1',
+ wheel:'M12 2a8 10 0 1 1 0 20 8 10 0 1 1 0-20ZM12 7v10M1 16h6m10 0h6',
+ board:'M2 12l5 1m10 0 5-1M17 13a5 5 0 1 1-10 0 5 5 0 1 1 10 0M2 9h5m10 0h5',
+ music:'M8 17V5l12-3v13M8 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+ camera:'M3 8h4l2-3h6l2 3h4v12H3zM16 14a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+ light:'M12 2v2M12 20v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0Z',
+ scan:'M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M8 12h8M12 8v8',pulse:'M2 12h5l3-8 4 16 3-8h5',
+ bell:'M4 18h16l-2-3V9a6 6 0 1 0-12 0v6zM10 21h4',share:'M9 9H4v12h16V9h-5M12 15V2M8 6l4-4 4 4',
+ pin:'M12 22S4 14 4 10a8 8 0 0 1 16 0c0 4-8 12-8 12ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+ moon:'M19 15a9 9 0 0 1-10-11 9 9 0 1 0 10 11Z',heart:'M12 21 3 12C-2 4 8 0 12 7c4-7 14-3 9 5z'
+}
+const icon=(name,size=22)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${['play','stop','nav'].includes(name)?'currentColor':'none'}" stroke="currentColor" stroke-width="${['pause','more'].includes(name)?3.6:1.85}" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`
+const btn=(to,label,cls='',name='')=>`<button class="${cls}" data-to="${to}" ${name?'aria-label="'+name+'"':''}>${label}</button>`
+const circle=(to,glyph,name)=>btn(to,icon(glyph),'circle',name)
+const bar=(pct,c='gold',n=32)=>`<div class="bar">${Array.from({length:n},(_,i)=>'<i style="background:'+(i<n*pct/100?'var(--'+c+')':'var(--raised)')+'"></i>').join('')}</div>`
+const num=(v,u='',cls='number')=>`<div class="${cls}">${v}${u?'<em>'+u+'</em>':''}</div>`
+const stat=(glyph,k,v,u,color='muted',to='')=>btn(to,`<div class="row sub"><span class="${color}">${icon(glyph,18)}</span>${k}</div>${num(v,u)}`,'stat')
+const head=(title,back='',extra='')=>`<div class="toolbar">${back?circle(back,'back','Back'):''}<h1 class="grow" style="font-size:${title.length>14?25:32}px">${title}</h1>${extra}</div>`
+const item=(glyph,label,value='',to='',sub='',color='gold')=>{
+ const html=`${glyph?'<span class="tile '+color+'">'+icon(glyph,21)+'</span>':''}<div class="grow"><strong>${label}</strong>${sub?'<small>'+sub+'</small>':''}</div>${value?'<b>'+value+'</b>':''}${to?icon('next',16):''}`
+ return to?btn(to,html,'item'):'<div class="item">'+html+'</div>'
+}
+const list=(title,...rows)=>(title?'<div class="heading">'+title+'</div>':'')+'<div class="panel list">'+rows.join('')+'</div>'
+const seg=(items,current)=>'<div class="segments">'+items.map(([id,name])=>btn(id,name,current===id?'on':'')).join('')+'</div>'
+const toggle=(label,on=true)=>`<div class="item"><strong class="grow">${label}</strong><button role="switch" aria-label="${label}" aria-checked="${on}" class="switch ${on?'on':''}"></button></div>`
+const split=(...rows)=>'<div class="split">'+rows.map(([k,v,u])=>'<div><small>'+k+'</small>'+num(v,u)+'</div>').join('')+'</div>'
+const status=`<div class="status"><span>9:41</span><i class="island"></i><svg width="76" height="17" viewBox="0 0 76 17" fill="currentColor"><path d="M1 14v-4h3v4zm5 0V8h3v6zm5 0V5h3v9zm5 0V2h3v12zM24 6q9-9 18 0l-2 2q-7-7-14 0zm3 4q6-6 12 0l-2 2q-4-4-8 0zm3 3q3-3 6 0l-3 3z"/><rect x="48" y="2" width="24" height="13" rx="4" stroke="currentColor" fill="none" opacity=".65"/><rect x="50" y="4" width="19" height="9" rx="2"/><path d="M74 6q4 2 0 5"/></svg></div>`
+const tabs=active=>'<div class="tabs">'+[['ride','Ride'],['map','Map'],['tune','Tune'],['more','More']].map(([key,name])=>btn(key,icon(key,24)+name,active===key?'on':'')).join('')+'</div>'
+let serial=0
+function trace(c='gold',h=94,marker=false){
+ const id='fade'+serial++
+ const vals=[20,22,23,26,25,28,37,38,42,40,45,55,54,60,65,61,62,56,54,53,41,39,31,32,30,34,38,37,43,44,50,59,60,64,63,68,72,69,70,64,63,59,52,51,53,52,60,63,61,66,72,74,76,71,72,79,82,83,80,81,79,74,71,70,66,68,74,72,75,79,78,82,86]
+ const pts=vals.map((v,i)=>[i*380/(vals.length-1),h*(1-v/111)])
+ const d='M'+pts.join(' L'),[x,y]=pts.at(-1)
+ return `<svg viewBox="0 0 402 ${h}" width="100%" style="color:var(--${c})"><defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+ ${[.24,.55,.86].map(a=>'<path d="M0 '+h*a+'h402" stroke="var(--line)" stroke-dasharray="3 5"/>').join('')}
+ <path d="${d}V${h}H0Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/>
+ <circle cx="${x}" cy="${y}" r="12" fill="currentColor" opacity=".2"/><circle cx="${x}" cy="${y}" r="5" fill="currentColor"/>
+ ${marker?'<path d="M230 0v'+h+'" stroke="var(--ink)" stroke-width="2"/><circle cx="230" cy="'+h*.52+'" r="6" fill="var(--ink)"/>':''}</svg>`
+}
+function cockpit(mode){
+ const board=mode==='vesc',skate=mode==='skate',lost=mode==='lost',warn=mode==='warning',bad=lost||warn
+ const margin=lost?'—':warn?'8%':board?'42%':skate?'54%':'38%'
+ const title=board?'VESC · Refloat':skate?'Zealot S':'Aero 126V'
+ const color=bad?'orange':'mint',speed=lost?'—':warn?'31':board?'18':skate?'16':'24'
+ return `<div class="toolbar">
+ ${btn('connect','<span class="row"><span class="gold">'+icon(board||skate?'board':'wheel',28)+'</span><h2>'+title+'</h2>'+icon('down',17)+'</span>','grow')}
+ ${btn('watch',icon('watch',19)+'<span class="dot"></span>','center '+color,'Apple Watch')}${circle('display','tune','Ride display')}</div>
+ <div class="hero"><div class="speed">${speed}${lost?'':'<i>.'+(warn?'2':board?'6':'8')+'</i>'}</div><div class="speedunit">mph</div></div>
+ ${bad?`<div class="alert row">${icon('warn',26)}<div class="grow"><h3>${lost?'Telemetry lost':'Low PWM headroom'}</h3><small>${lost?'Last update 12 seconds ago':'92% duty · 9.4 V sag'}</small></div>${lost?btn('ride','Retry','pill'):''}</div>`:`<div class="chart">${trace()}<span class="key">60 sec</span></div>`}
+ <div class="trip"><span class="row"><span class="dot red"></span><b>32:18</b></span><span class="row"><span class="sub">Trip</span><b>8.4 mi</b></span><span class="row"><span class="sub">Peak</span><b>${warn?'31.2':'26.2'}</b></span></div>
+ ${btn('limits',`<div class="between"><h3>${board||skate?'Duty':'PWM'} headroom</h3><span class="number ${color}">${margin}</span></div>${bar(lost?0:parseInt(margin),color)}`,'panel').replace('class="panel"','class="panel" style="margin:0 0 10px"')}
+ ${btn(board||skate?'nodata':'pack',`<div class="between"><div><h3>Battery</h3><small>${lost?'No recent data':skate?'46.8 V · Estimated':board?'81.6 V · 1.8 V sag':warn?'109.1 V · 9.4 V sag':'116.4 V · 2.1 V sag'}</small></div><div class="row"><span class="number">${lost?'—':board?'62%':skate?'81%':'76%'}</span>${icon('next',17)}</div></div>${bar(lost?0:board?62:skate?81:76,'gold',32)}`,'panel').replace('class="panel"','class="panel" style="margin:0 0 10px"')}
+ <div class="grid">${stat('bolt',board?'Motor current':'Power',lost?'—':board?'24.7':'1.42',board?'A':'kW','gold','debug')}${stat(board?'pulse':'temp',board?'Board angle':'Motor',lost?'—':board?'1.6':'54',board?'°':'°C','blue','debug')}</div>
+ <div class="between" style="height:54px"><span class="statusline sub">${icon('route',18)} ${board?'Battery current':skate?'Controller':'Est. range'} <b style="color:var(--ink)">${lost?'—':board?'12.2 A':skate?'42°C':'18.6 mi'}</b></span>${btn('map','Ride map '+icon('next',14),'center gold')}</div>`
+}
+function city(charging=false){
+ const key='city'+serial++
+ const ink=day?'#f0eee6':'#1b2026',road=day?'#fff':'#353d46',major=day?'#fff':'#49515c',park=day?'#bfdfbc':'#213e35',water=day?'#93cceb':'#204761',type=day?'#475661':'#a6b0ba'
+ let blocks=''
+ for(let x=-6;x<11;x++)for(let y=-4;y<17;y++){
+  let a=x*39,b=y*52
+  blocks+=`<rect x="${a}" y="${b}" width="35" height="48" rx="4" fill="${(x===2&&y===5)||(x===7&&y===3)||(x===0&&y===6)?park:ink}"/>`
+  for(let j=0;j<4;j++)blocks+=`<rect x="${a+4+j%2*15}" y="${b+5+Math.floor(j/2)*21}" width="${9+(x+y+j+50)%5}" height="${10+(x*y+100+j)%8}" rx="1" fill="${road}" opacity=".33"/>`
+ }
+ const river='M-22 41Q97 54 117 134T179 236Q212 249 174 307T116 405Q115 430 174 492T210 640'
+ const route='M83 436L96 409Q102 400 115 382L150 332L187 282Q197 256 169 236L129 206L149 172L204 198L239 151L325 190L300 245L276 280L310 303L270 357L230 330L202 372L162 348L186 310L208 276L236 290'
+ const pin=(x,y,selected)=>`<g transform="translate(${x} ${y})"><circle r="${selected?22:16}" fill="${selected?'#ffda39':'#60edb2'}" stroke="#16292b" stroke-width="3"/><path d="M2 -10 -7 2H-1L-2 10 7 -2H1Z" fill="#0c2425"/></g>`
+ return `<svg viewBox="0 0 402 600" width="100%" xmlns="http://www.w3.org/2000/svg"><defs><pattern id="${key}" width="14" height="14" patternUnits="userSpaceOnUse"><circle r="1" cx="5" cy="4" fill="#84cb98" opacity=".2"/></pattern></defs>
+ <rect width="402" height="600" fill="${road}"/><g transform="rotate(27 195 260)">${blocks}
+ <path d="M-60 258H530M-60 102H530M-60 414H530M116 -100V700M310 -100V700" stroke="${major}" stroke-width="7"/>
+ <g fill="${type}" font-size="10" font-weight="500"><text x="127" y="106">32nd Ave</text><text x="265" y="261">15th St</text><text x="20" y="417">W 23rd Ave</text><text transform="translate(315 64) rotate(90)">Market St</text><text transform="translate(80 310) rotate(90)">Central St</text></g></g>
+ <path d="M-18 257L39 285 72 246 108 267 96 304 122 322 91 365 50 337 24 370-18 348Z M292 416l42-77 87 51v114Z" fill="${park}"/>
+ <path d="${river}" fill="none" stroke="${park}" stroke-width="60"/><path d="${river}" fill="none" stroke="url(#${key})" stroke-width="53"/>
+ <path d="${river}" fill="none" stroke="${water}" stroke-width="19"/><path d="M4 590Q44 473 109 391T195 274Q216 246 168 213T129 133Q132 94 93 28" stroke="${major}" stroke-width="9" fill="none"/>
+ <path d="M4 590Q44 473 109 391T195 274Q216 246 168 213T129 133Q132 94 93 28" stroke="${ink}" stroke-width="2" fill="none"/>
+ <path d="M92 185L207 244M93 305L220 372M89 409L210 471" stroke="${major}" stroke-width="8"/>
+ <g fill="${type}" font-size="12" font-weight="540" text-anchor="middle" stroke="${ink}" stroke-width="3" paint-order="stroke">
+ <text x="56" y="185" letter-spacing="1.6">HIGHLAND</text><text x="327" y="399" letter-spacing="2">LODO</text><text x="73" y="304" fill="${day?'#266948':'#92c5a0'}">Commons</text><text x="73" y="318" fill="${day?'#266948':'#92c5a0'}">Park</text><text x="320" y="130">Coors Field</text><text x="237" y="436">Union Station</text></g>
+ ${charging?[[82,218],[313,253],[193,399],[102,342],[276,170],[214,265]].map(([x,y],i)=>pin(x,y,i===5)).join(''):`<path d="${route}" fill="none" stroke="#282315" stroke-width="10" stroke-linejoin="round"/><path d="${route}" fill="none" stroke="#ffda39" stroke-width="5.5" stroke-linejoin="round"/><circle cx="83" cy="436" r="8" stroke="#fff" stroke-width="3" fill="#30b97c"/>`}
+ <g transform="translate(${charging?'158 321':'236 290'})"><circle r="35" fill="#55a6ff" opacity=".21"/><circle r="14" fill="#238fff" stroke="white" stroke-width="3"/><path d="M0 -9 7 6 0 3-7 6Z" transform="rotate(65)" fill="white"/></g></svg>`
+}
+function mapPage(id){
+ const charging=id==='charge',paused=id==='paused'
+ return `<div class="mapbox">${city(charging)}</div><div class="between maphead"><div class="mapbar">${[['map','Ride'],['charge','Charging'],['history','History']].map(([i,n])=>btn(i,n,(paused?'map':id)===i?'on':'')).join('')}</div>${circle('history','clock','History')}</div>
+ ${btn('locate',icon('nav'),'circle locate','Recenter')}
+ <div class="drawer"><div class="grab"></div>
+ ${charging?`<div class="between"><div><h2>Commons Park</h2><small>0.4 mi · Public outlet</small></div><span class="mint">${icon('bolt',30)}</span></div>
+ <div style="margin:20px 0">${item('pin','West terrace','120 V','spot','Two outlets near the benches','mint')}</div>${btn('spot','View charging spot','primary')}`:`
+ <div class="between"><span class="row"><i class="dot ${paused?'gold':'red'}"></i><h2>${paused?'Paused':'Recording'}</h2></span><span class="gold" style="font-size:23px;font-weight:620">32:18</span></div>
+ ${split(['Distance','8.4','mi'],['Average','15.6','mph'],['Ascent','312','ft'])}
+ <div class="row">${btn(paused?'map':'paused',icon(paused?'play':'pause',20)+(paused?'Resume':'Pause'),'primary')}${btn('finish',icon('stop',23),'circle red','End ride').replace('class="circle red"','class="circle red" style="background:var(--raised);width:55px;height:55px"')}</div>`}
+ </div>`
+}
+function summary(){
+ return head('River loop','history',circle('share','share','Share ride'))+`<small>Today · 9:09 AM · Aero 126V</small><div class="route" style="height:246px">${city().replace('0 0 402 600','0 128 402 340')}</div>
+ ${split(['Distance','8.4','mi'],['Ride time','32:18'],['Ascent','312','ft'])}
+ <div class="panel scrub"><div class="between"><h3>Speed</h3><b class="gold">18.2 mph</b></div>${trace('gold',96,true)}<input type="range" aria-label="Ride time cursor" min="0" max="1938" value="1109"><div class="between sub"><span>0:00</span><span class="time">18:29</span><span>32:18</span></div></div>
+ ${list('',item('music','Listening history','7 songs','songs','','blue'),item('pulse','Ride statistics','','stats'))}`
+}
+function history(){
+ return head('Rides','map',circle('stats','pulse','Statistics'))+seg([['map','Ride'],['charge','Charging'],['history','History']],'history')+
+ '<div class="panel">'+split(['This week','64.2','mi'],['Ride time','4:09'],['Rides','7'])+'</div>'+
+ btn('detail','<div class="route" style="height:177px">'+city().replace('0 0 402 600','0 170 402 228')+'</div><div class="between"><h2>River loop</h2><b>8.4 mi</b></div><small>Today · 9:09 AM · 32 min</small>','grow').replace('class="grow"','class="grow" style="width:100%"')+
+ list('Earlier this week',item('route','Cherry Creek Trail','14.2 mi','detail','Yesterday · 55 min','mint'),item('route','City Park','6.7 mi','detail','Monday · 28 min','blue'),item('route','South Platte','12.1 mi','detail','Sunday · 48 min','gold'))
+}
+const heroPanel=(label,v,u,c,desc)=>`<div class="panel"><div class="row ${c}">${icon('bolt',19)}<h3>${label}</h3></div><div style="margin:10px 0">${num(v,u,'big')}</div><small>${desc}</small></div>`
+const info=(title,copy,i='pulse',c='blue')=>`<div class="panel"><div class="row ${c}">${icon(i)}<h3>${title}</h3></div><p class="sub" style="margin-top:10px">${copy}</p></div>`
+const range=(title,v,unit)=>`<div class="item" style="display:block"><div class="between"><strong>${title}</strong><b class="gold">${v}${unit}</b></div><input aria-label="${title}" class="range" type="range" value="${v}" data-unit="${unit}"><div class="between draft" hidden style="display:none"><span class="sub">Draft</span>${btn('cancel','Reset','pill')}${btn('apply','Apply','pill gold')}</div></div>`
+const trips=[['tune','Lights & limits'],['feel','Ride feel & modes']]
+const data40=[78,80,75,78,79,77,83,80,81,79,75,76,82,77,79,80,61,84,78,80,78,80,80,79,77,83,80,75,82,80,76,83,80,77,79,81,82,80,79,77]
+const voltage=n=>(3.8+data40[n-1]/1000).toFixed(3)
+function packPage(id){
+ let charging=id==='charging'
+ return head(charging?'Charging':'Battery','more',circle(charging?'pack':'charging',charging?'battery':'bolt',charging?'Pack health':'Charging'))+
+ `<small>Aero 126V · 30S4P · Smart BMS</small>
+ <div class="panel"><div class="between"><div><span class="k">State of charge</span>${num('76','%','big')}</div><div style="text-align:right"><h2 class="${charging?'mint':'gold'}">${charging?'3.2 A in':'116.4 V'}</h2><small>${charging?'116.4 V':'3.88 V average'}</small></div></div>
+ ${bar(76,charging?'mint':'gold')}${charging?'<div style="margin-top:18px">'+trace('mint',90)+'</div><div class="between sub"><span>34 min ago</span><span>Now</span></div>':'<div class="between" style="margin-top:18px"><span class="sub">Sag-adjusted energy</span><b>72%</b></div>'}</div>
+ <div class="grid">${stat('cell','Group spread','23','mV','gold','aeroCells')}${stat('temp','Warmest','37.8','°C','blue','aeroCells')}</div>
+ ${list('Pack health',item('layers','Cell groups','30S','aeroCells','Group 17 lowest · 3.861 V','mint'),item('pulse','Balancing',charging?'Active':'Idle'),item('bolt','Discharge','Enabled'),item('check','Faults','None reported','','','mint'))}
+ ${charging?btn('spot','Charging location','primary'):btn('charging','View charging session','pill gold')}`
+}
+function cellPage(id){
+ const detail=id==='group',origin=detail?sourcePack:id,small=origin==='small',partial=origin==='partial',count=small?6:partial||origin==='aeroCells'?30:40
+ const cells=data40.slice(0,count).map((v,i)=>{
+ const missing=partial&&[6,11,12,24].includes(i)
+ const col=missing?'muted':v===61?'orange':v===84?'blue':'mint'
+ return btn(missing?'partial':'group-'+(i+1),'<span>'+String(i+1).padStart(2,'0')+'</span>'+(missing?'—':voltage(i+1)),col).replace('data-to=',`style="background:color-mix(in srgb,var(--${col}) ${v===61?26:14}%,var(--panel))" data-to=`)
+ }).join('')
+ return head('Cell groups','pack')+`<div class="between"><small>${count}S · ${small?'Skate pack':count===30?'Aero 126V':'40S wheel pack'}</small><small>Volts</small></div>`+
+ (small&&!detail?list('Series groups',...data40.slice(0,6).map((v,i)=>item('cell','Group 0'+(i+1),voltage(i+1)+' V','group-'+(i+1),'',v===75?'orange':'mint')))+info('5 mV spread','Group 3 is lowest. Group 2 is highest.','pulse','mint'):
+ `<div class="panel" style="padding:14px">${split([partial?'Reported':'Spread',partial?'26/30':small?'5':'23',partial?'':'mV'],['Lowest',small?'3.875':'3.861','V'],['Highest',small?'3.880':'3.884','V'])}</div>
+ <div class="cells">${cells}</div><div class="between sub"><span class="orange">● Low · G17</span><span class="mint">● Other groups</span><span class="blue">● High · G18</span></div>
+ ${partial?info('4 missing readings','Groups 7, 12, 13 and 25 have no recent data. The range covers reported groups only.','warn','orange'):''}
+ ${detail?`<div class="sheet"><div class="grab"></div><div class="between"><h2>Group ${chosen}</h2>${circle(sourcePack,'close','Close')}</div>${num(voltage(chosen),'V','big')}${trace('blue',75)}
+ ${list('',item('pulse','From mean',(data40[chosen-1]-(small?78:79))+' mV'),item('temp','Temperature','35.2°C'),item('cell','Resistance','2.8 mΩ'),item('bolt','Balancing','Off'))}${btn(sourcePack,'Done','primary')}</div>`:''}`)
+}
+function machine(board=false){
+ return `<svg width="106" height="106" viewBox="0 0 106 106" fill="none" stroke-linejoin="round"><ellipse cx="53" cy="94" rx="41" ry="6" fill="#0003"/>
+ <g transform="rotate(-12 53 53)"><ellipse cx="54" cy="56" rx="31" ry="40" fill="#101216" stroke="#444953" stroke-width="4"/>
+ <ellipse cx="55" cy="56" rx="26" ry="34" stroke="#555b65" stroke-width="5" stroke-dasharray="2 5"/>
+ <ellipse cx="56" cy="56" rx="21" ry="29" stroke="#9398a1" stroke-width="2" fill="#282b30"/>
+ ${board?'<path d="M3 58h28l6 9H4ZM75 60l28-5v10l-30 4Z" fill="#535968" stroke="#979eab"/><path d="M3 57h29m46 3 25-5" stroke="#ffda39" stroke-width="3"/>':'<path d="M24 65V27L37 9h33l15 16v35l-13 7-9-30-26 4-3 24Z" fill="#383e47" stroke="#78828e" stroke-width="2"/><path d="M40 12h24l12 14-7 35-9 10H39L31 28Z" fill="#17191f" stroke="#666d78"/><path d="m39 24 16 5 12-5-3 22-11 17-9-18Z" fill="#ffda39"/><path d="m53 34 6 3-7 15-4-16Z" fill="#111"/><path d="M16 65h24v6H16zm49 0h27v6H65z" fill="#69717a"/>'}
+ </g></svg>`
+}
+function garage(id){
+ const nearby=id==='connect'
+ return head(nearby?'Connect':'Garage','ride',circle('setup','tune','Setup'))+seg([['connect','Nearby'],['garage','Saved']],id)+
+ `<div class="panel"><div class="row">${machine()}<div class="grow"><div class="statusline mint"><i class="dot"></i>${nearby?'In range':'Connected'}</div><h2 style="margin:6px 0">Aero 126V</h2><small>${nearby?'Electric unicycle':'76% · 116.4 V'}</small></div></div>
+ ${btn('ride',nearby?'Connect to Aero':'Open Ride','primary')}</div>`+
+ list(nearby?'Nearby devices':'My vehicles',item('board','VESC · Refloat',nearby?'−57 dBm':'62%','vesc','One-wheel board','blue'),item('board','Zealot S',nearby?'−68 dBm':'81%','skate','Electric skateboard','mint'))+
+ (nearby?list('Other devices',item('scan','BLE-47A','Record','capture','Unrecognized device','orange'))+ '<small>Scans stay on this iPhone.</small>':list('Accessories',item('camera','Insta360','Camera','camera'),item('light','Prism','Lights','lights','','mint')))
+}
+function art(n=0){
+ return `<svg viewBox="0 0 160 160" width="100%" style="background:${['#f8985f','#9172eb','#58aac9'][n%3]}"><circle cx="100" cy="58" r="34" fill="#ffdf88"/><path d="M0 113 47 63 83 90 114 71 160 95V160H0Z" fill="#932f50"/><path d="M0 95 47 119 98 84 160 102V160H0Z" fill="#343256"/><path d="M0 140 60 122 124 129 160 108V160H0Z" fill="#19162d"/><path d="M88 160Q44 147 96 138T88 123L103 121Q153 133 106 141T121 160Z" fill="#ffbc70"/></svg>`
+}
+function other(id){
+ switch(id){
+ case 'connect':case 'garage':return garage(id)
+ case 'pack':case 'charging':return packPage(id)
+ case 'aeroCells':case 'small':case 'cells':case 'partial':case 'group':return cellPage(id)
+ case 'unknown':case 'nodata':{
+ const no=id==='nodata'
+ return head('Battery','more')+heroPanel(no?'Controller estimate':'Reported charge',no?'68':'72','%','gold',no?'Voltage-based estimate · 49.8 V':'Smart BMS · 81.6 V')+
+ info(no?'No BMS connection':'Group layout unknown',no?'The controller reports pack voltage. Cell voltages, balancing and battery faults aren’t available.':'The BMS reports pack totals. CutOut can’t identify the order of the cell groups.','cell','orange')+
+ list('Available readings',item('bolt','Pack voltage',no?'49.8 V':'81.6 V'),item('pulse','Current',no?'8.6 A out':'3.2 A in'),...no?[]:[item('temp','Pack temperature','31.2°C')])+
+ btn('capture','Record Bluetooth data','primary')+btn('connect','Change device','pill gold')
+ }
+ case 'tune':case 'feel':return head('Tune','ride')+'<small>Aero 126V · Parked</small>'+seg(trips,id)+(id==='tune'?
+ list('Lights & display',toggle('Headlight'),range('Display brightness',75,'%'),item('','Display units','mph'),range('Beeper volume',60,'%'))+
+ list('Limits & alarms',item('','Tilt-back speed','28 mph'),item('','PWM duty tilt-back','80%'),item('','Lateral tilt limit','45°'),item('','Speed alarm','25 mph'),toggle('Brake alarm')):
+ list('Ride feel',range('Pedal hardness',72,'%'),range('Dynamic assist',35,'%'),toggle('Pedal-dip compensation'),item('','Pedal angle','1.5°'),item('','Riding mode','Sport'))+
+ list('Wheel modes',item('','Voltage correction','0.0 V'),toggle('High-speed mode',false),toggle('Low-battery mode'),toggle('Transport mode',false))+
+ list('Actions',item('','Horn'),item('','Reset trip'),item('','Calibrate pedals')))
+ case 'more':return head('More','',circle('setup','tune','Setup'))+btn('garage','<div class="row">'+machine()+'<div class="grow"><h2>Aero 126V</h2><small>Connected · 76%</small></div>'+icon('next')+'</div>','panel')+
+ list('Vehicle',item('battery','Battery & cells','','pack','','mint'),item('pulse','Diagnostics','','debug','','blue'),item('scan','Bluetooth capture','','capture'))+
+ list('Accessories',item('watch','Apple Watch','Connected','watch','','mint'),item('light','Lighting','','lights'),item('camera','Camera','','camera','','blue'),item('music','Music','','music','','red'))
+ case 'setup':return head('Setup','more')+list('Ride',item('ride','Ride display','','display'),item('bell','Ride alarms','','limits'),item('watch','Apple Watch','','watch'),item('music','Music','','music'))+list('Devices',item('wheel','Garage','','garage'),item('scan','Scan nearby','','connect'))+list('Appearance',toggle('Use system appearance'),toggle('Keep screen awake'))
+ case 'limits':return head('Ride alarms','setup')+'<small>Aero 126V · On this iPhone</small>'+list('Notifications',toggle('Ride alarms'),item('watch','Apple Watch','Connected','watch','','mint'))+
+ `<div class="panel"><h3>PWM duty</h3>${num('80','%','big')}${bar(80)}<div class="between" style="margin-top:18px"><span class="sub">Headroom at alert</span><b>20%</b></div></div>`+info('Controller warnings','CutOut also relays warnings and stop events reported by the controller.','bell','orange')+btn('warning','Preview low headroom','primary')
+ case 'display':return head('Ride display','ride')+`<div class="panel"><div class="center">${num('24.8','mph','big')}</div>${trace()}<div class="between"><b>PWM headroom</b><b class="mint">38%</b></div>${bar(38,'mint')}</div>`+list('Show on Ride',toggle('Speed history'),toggle('Trip distance'),toggle('Peak speed'),toggle('Estimated range'))+list('Instruments',item('bolt','Left','Power'),item('temp','Right','Motor'))+btn('ride','Done','primary')
+ case 'watch':return head('Apple Watch','more')+`<div class="panel center" style="height:252px"><div style="width:176px;background:black;border:5px solid #494c52;box-shadow:0 12px 18px #0004;color:white;border-radius:45px;padding:15px 12px"><div class="between" style="font-size:13px"><span>● 32:18</span>9:41</div><svg width="142" height="112" viewBox="0 0 144 112"><path d="M26 104a58 58 0 1 1 92 0" fill="none" stroke="#423917" stroke-width="8" stroke-linecap="round"/><path d="M26 104a58 58 0 0 1 75-85" fill="none" stroke="#ffda39" stroke-width="8" stroke-linecap="round"/><text x="72" y="80" font-size="55" font-weight="700" fill="white" text-anchor="middle">25</text><text x="72" y="99" font-size="14" fill="#ffda39" text-anchor="middle">mph</text></svg><div class="between" style="padding:0 14px;font-size:21px;font-weight:650"><span style="color:#6ad5ff">38%</span><span style="color:#66e5af">76%</span></div><div class="between" style="font-size:11px;padding:0 12px;color:#aaa"><span>Margin</span><span>Battery</span></div></div></div>`+
+ list('',item('watch','Apple Watch','Connected','','','mint'),item('bell','Ride alarms','On','limits'),item('pulse','PWM duty','80%','limits'))+info('On your wrist','Swipe through Ride for gauges and alert settings. Choose complications in the Watch app.','watch','blue')
+ case 'debug':return head('Diagnostics','more')+'<small>VESC · Refloat · Parked</small>'+list('Controller',item('','Firmware','6.05'),item('','Application','Refloat'),item('','CAN nodes','2'),item('','Last fault','None reported'))+list('Live readings',item('','Duty cycle','0%'),item('','Pack voltage','81.6 V'),item('','Battery current','0.0 A'),item('','Motor current','0.0 A'))+btn('capture','Bluetooth capture','primary')
+ case 'capture':return head('Bluetooth capture','more')+heroPanel('Ready to record','00:00','','blue','BLE-47A · Connected')+list('Capture',item('','Device','BLE-47A'),item('','Notifications','0'),item('','Storage','This iPhone'))+info('Local recording','Record the Bluetooth session to help identify an unsupported device. You choose whether to share it.','scan','mint')+btn('record','Start recording','primary')
+ case 'spot':return head('Commons Park','charge')+'<div class="route" style="height:184px">'+city(true).replace('0 0 402 600','0 143 402 270')+'</div>'+list('West terrace',item('bolt','Power','120 V AC'),item('','Outlets','2 × NEMA 5-15'),item('','Access','Public'),item('','Cost','Free'))+info('Location notes','Look beside the benches on the west terrace.','pin','mint')+btn('charge','Back to map','primary')
+ case 'stats':return head('Ride statistics','detail')+heroPanel('Distance','8.4','mi','gold','River loop · 32:18')+'<div class="grid">'+stat('ride','Average','15.6','mph')+stat('ride','Top speed','26.2','mph')+stat('bolt','Peak power','2.8','kW')+stat('temp','Peak motor','54','°C')+'</div><div class="panel"><h3>Speed</h3>'+trace('gold',132)+'</div>'
+ case 'finish':return head('End ride?','paused')+summaryCard()+btn('detail','Save ride','primary')+btn('map','Resume recording','primary').replace('class="primary"','class="primary" style="background:var(--raised);color:var(--ink)"')
+ case 'share':return head('Share ride','detail')+summaryCard()+list('Include',toggle('Route',false),toggle('Statistics'),toggle('Listening history',false))+btn('detail','Done','primary')
+ case 'music':return head('Now playing','more')+`<div class="cover" style="width:282px;margin:24px auto;border-radius:26px">${art()}</div><div style="padding:0 12px"><h1>Afterglow</h1><small>Low Sun · Westbound</small>${bar(54,'gold',48)}<div class="between sub" style="margin-top:6px"><span>2:08</span><span>−1:48</span></div><div class="center" style="margin:14px">${btn('play',icon('pause',26),'circle','Play or pause').replace('class="circle"','class="circle" style="width:65px;height:65px"')}</div></div>`+list('',item('music','Listening history','Opted in','songs','','red'))
+ case 'songs':return head('Listening history','detail')+'<small>River loop · 7 songs</small><div style="height:18px"></div>'+list('',...['Afterglow','Late Departure','Open Road','Parallel Lines','Westbound','Soft Focus','The Crossing'].map((name,i)=>'<div class="item"><div class="cover" style="width:45px">'+art(i)+'</div><div class="grow"><b>'+name+'</b><small>'+['Low Sun','The Markers','Arroyo'][i%3]+'</small></div><span class="sub">'+['01:15','05:42','09:08','14:00','17:49','23:09','29:32'][i]+'</span></div>'))+'<small>Saved privately on this iPhone.</small>'
+ case 'lights':return head('Lighting','more')+`<div class="panel"><div style="margin:10px auto 25px;width:195px;height:195px;border-radius:50%;background:radial-gradient(circle,var(--panel) 49%,transparent 51%),conic-gradient(#f4585d,#ffda39,#63e4a0,#68d9fa,#7060fd,#ed59dc,#f4585d);display:grid;place-items:center"><span class="gold">${icon('light',52)}</span></div>${range('Brightness',80,'%')}</div>`+list('Prism',toggle('Lights'),item('','Effect','Solid'),item('','Color','Amber'),toggle('Brake light'))
+ case 'camera':return head('Camera','more')+`<div class="panel"><div class="center" style="height:140px"><span class="blue">${icon('camera',84)}</span></div><h2>Insta360</h2><small>Connected · 82% battery</small></div>`+list('Video',item('','Resolution','4K'),item('','Frame rate','30 fps'),item('','Storage available','48 GB'))+btn('record','Start recording','primary')
+ case 'lock':return `<div style="text-align:center;margin-top:22px"><h3>Friday, December 11</h3><div style="font-size:102px;letter-spacing:-5px;font-weight:630">9:41</div></div><div style="height:207px"></div>${btn('ride','<div class="between"><span class="row gold">'+icon('wheel')+'<b>CutOut</b></span><span class="row"><i class="dot red"></i>32:18</span></div><div class="between" style="margin:14px 0">'+num('24.8','mph','big')+'<div><h2 class="mint">38%</h2><small>PWM margin</small></div></div>'+bar(38,'mint')+'<div class="between" style="margin-top:16px"><b>8.4 mi</b><span>Battery 76%</span></div>','panel')}`
+ }
+}
+function summaryCard(){return '<div class="route" style="height:240px">'+city().replace('0 0 402 600','0 126 402 340')+'</div><div class="panel"><h2>River loop</h2><div style="height:18px"></div>'+split(['Distance','8.4','mi'],['Time','32:18'],['Avg','15.6','mph'])+'</div>'}
+document.addEventListener('input',e=>{
+ if(e.target.closest('.scrub')){
+ const card=e.target.closest('.scrub'),svg=card.querySelector('svg'),t=+e.target.value
+ const path=svg.querySelector('path[stroke="currentColor"]'),total=path.getTotalLength()
+ let lo=0,hi=total
+ for(let i=0;i<15;i++){const m=(lo+hi)/2;if(path.getPointAtLength(m).x<t/1938*380)lo=m;else hi=m}
+ const pos=path.getPointAtLength(hi)
+ svg.querySelector('path[stroke="var(--ink)"]').setAttribute('d','M'+pos.x+' 0v96')
+ const point=svg.querySelector('circle:last-child')
+ point.setAttribute('cx',pos.x);point.setAttribute('cy',pos.y)
+ card.querySelector('b').textContent=((1-pos.y/96)*32).toFixed(1)+' mph'
+ card.querySelector('.time').textContent=Math.floor(t/60)+':'+String(t%60).padStart(2,'0')
+ return
+ }
+ if(!e.target.matches('.range'))return
+ const el=e.target,root=el.parentElement
+ root.querySelector('b').textContent=el.value+el.dataset.unit
+ root.querySelector('.draft').style.display='flex'
+})
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(b.dataset.to==='record'){b.textContent=b.classList.toggle('recording')?'Stop recording':'Start recording'}
+ if(['apply','cancel'].includes(b.dataset.to)){
+ const root=b.closest('.item'),el=root.querySelector('input')
+ if(b.dataset.to==='cancel'){el.value=el.defaultValue;root.querySelector('b').textContent=el.value+el.dataset.unit;root.querySelector('.draft').style.display='none'}
+ else root.querySelector('.draft span').textContent='Pending'
+ }
+})
+const pairs=[
+ ['Ride & map','ride','map'],['Connect','connect','garage'],['Boards','vesc','skate'],['Warnings','warning','lost'],['Pack','pack','charging'],['Cells','cells','group'],['Other packs','small','unknown'],['Missing data','nodata','partial'],['Ride log','history','detail'],['Charging','charge','spot'],['Tune','tune','feel'],['Setup','more','watch'],['Alerts','limits','display'],['Diagnostics','debug','capture'],['Accessories','lights','camera'],['Music','music','songs'],['Lock screen','lock','paused'],['Summary','stats','finish'],['Preferences','setup','share']
+]
+const names={ride:'EUC · Live ride',map:'Map · Recording',vesc:'VESC · Refloat',skate:'E-skate',connect:'Nearby devices',garage:'Garage',warning:'Low headroom',lost:'Signal lost',pack:'Pack health',charging:'Charging session',aeroCells:'Aero · Group voltages',cells:'40S · Group voltages',group:'Group detail',small:'6S · Inline voltages',unknown:'Unknown topology',nodata:'Controller estimate',partial:'Partial readback',history:'Ride history',detail:'Ride detail',charge:'Charging map',spot:'Charging spot',tune:'Lights & alarms',feel:'Ride feel & modes',more:'More',watch:'Apple Watch',limits:'Ride alarms',display:'Ride display',debug:'VESC diagnostics',capture:'Bluetooth capture',lights:'Lighting',camera:'Camera',music:'Now playing',songs:'Listening history',lock:'Live Activity',paused:'Paused ride',stats:'Ride statistics',finish:'End ride',share:'Share ride',setup:'Setup'}
+let day=false,index=0,views=[],chosen=17,sourcePack='cells',backStack=[[],[]]
+const gallery=document.querySelector('#gallery'),header=document.querySelector('header'),footer=document.querySelector('footer')
+function renderPhone(id){
+ const tab=['ride','warning','lost','vesc','skate'].includes(id)?'ride':['map','history','detail','charge','paused','finish','spot','songs','share','stats'].includes(id)?'map':['tune','feel'].includes(id)?'tune':'more'
+ const full=['map','charge','paused'].includes(id)
+ const body=full?mapPage(id):tab==='ride'?cockpit(id):id==='history'?history():id==='detail'?summary():other(id)
+ return `<div class="phone ${day&&id!=='lock'?'day':''} ${id==='lock'?'lock':''}" data-id="${id}">${status}${full?body:'<div class="scroll">'+body+'</div>'}${id==='lock'?'':tabs(tab)}<div class="home"></div></div>`
+}
+function size(){
+ document.querySelectorAll('.slot').forEach(el=>{el.firstChild.style.zoom=el.clientWidth/402})
+}
+function draw(){
+ header.innerHTML=btn('prev',icon('back',17),'','Previous pair')+'<select aria-label="Screen pair">'+pairs.map(([n],i)=>'<option value="'+i+'" '+(index===i?'selected':'')+'>'+String(i+1).padStart(2,'0')+' · '+n+'</option>').join('')+'</select>'+btn('next',icon('next',17),'','Next pair')+btn('theme',icon(day?'moon':'light',18),'',day?'Dark mode':'Daylight mode')+btn('reset','Reset')
+ gallery.innerHTML='<div class="pair">'+views.map(id=>'<div class="slot">'+renderPhone(id)+'<div class="caption">'+names[id]+'</div></div>').join('')+'</div>'
+ footer.innerHTML='<span>Tap a screen to explore · Sample data</span>'+btn('next','Next pair →')
+ size()
+}
+function show(i){index=(i+pairs.length)%pairs.length;views=pairs[index].slice(1);backStack=[[],[]];chosen=17;sourcePack='cells';draw()}
+function go(slot,id){
+ let i=[...gallery.querySelectorAll('.slot')].indexOf(slot)
+ if(!names[id])return
+ if(id===backStack[i].at(-1))backStack[i].pop()
+ else if(views[i]!==id)backStack[i].push(views[i])
+ views[i]=id
+ slot.innerHTML=renderPhone(id)+'<div class="caption">'+names[id]+'</div>'
+ size()
+}
+header.onchange=e=>show(+e.target.value)
+window.addEventListener('resize',size)
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ const id=b.dataset.to,slot=b.closest('.slot')
+ if(id==='theme'){day=!day;draw()}
+ else if(id==='reset')show(index)
+ else if(id==='next'||id==='prev')show(index+(id==='next'?1:-1))
+ else if(b.matches('.switch'))b.setAttribute('aria-checked',b.classList.toggle('on'))
+ else if(id==='locate')slot.querySelector('.mapbox').animate([{transform:'scale(1.15)'},{transform:'scale(1)'}],{duration:400})
+ else if(id?.startsWith('group-')){sourcePack=slot.firstChild.dataset.id;chosen=+id.split('-')[1];go(slot,'group')}
+ else if(id==='play'){b.innerHTML=icon(b.classList.toggle('playing')?'play':'pause',26)}
+ else if(id==='pick'){b.closest('.segments').querySelectorAll('button').forEach(x=>x.classList.toggle('on',b===x))}
+ else if(slot&&id){
+ const i=[...gallery.querySelectorAll('.slot')].indexOf(slot)
+ go(slot,b.getAttribute('aria-label')==='Back'&&backStack[i].length?backStack[i].at(-1):id)
+ }
+})
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('input,select'))return
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft')show(index+(e.key==='ArrowRight'?1:-1))
+})
+const params=new URLSearchParams(location.search)
+day=params.get('theme')==='day'
+const single=params.get('screen')
+if(Object.hasOwn(names,single)){
+ document.querySelector('main').innerHTML=renderPhone(single)
+ document.querySelector('.phone').style.cssText='border-radius:0;box-shadow:none'
+}else show(Number(params.get('pair'))-1||0)
+</script>
+</html>
