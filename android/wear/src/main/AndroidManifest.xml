@@ -2,10 +2,10 @@
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:name=".WearApplication" android:theme="@android:style/Theme.DeviceDefault" android:label="CutOut Ride">
+    <application android:name=".WearApplication" android:icon="@drawable/ic_cutout" android:theme="@android:style/Theme.DeviceDefault" android:label="CutOut Ride">
         <uses-library android:name="com.google.android.wearable" android:required="false" />
         <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
-        <activity android:name=".WearRideActivity" android:exported="true">
+        <activity android:name=".WearRideActivity" android:taskAffinity="" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -5,9 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Application
 import android.content.Context
-import android.os.Build
 import android.os.VibrationEffect
-import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.wear.phone.interactions.notifications.BridgingConfig
@@ -83,9 +81,7 @@ class WearRideDataService : WearableListenerService() {
         if (!rememberAlarm(tag, now)) return
         val title = data.getString("title") ?: "Ride alert"
         val body = data.getString("body") ?: "Check your ride"
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel(ALARM_CHANNEL, "Ride alerts", NotificationManager.IMPORTANCE_HIGH))
-        }
+        manager.createNotificationChannel(NotificationChannel(ALARM_CHANNEL, "Ride alerts", NotificationManager.IMPORTANCE_HIGH))
         val notification: Notification = NotificationCompat.Builder(this, ALARM_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle(title).setContentText(body)
@@ -94,9 +90,7 @@ class WearRideDataService : WearableListenerService() {
             .setWhen(createdAt).setShowWhen(true).setTimeoutAfter(remainingLifetime)
             .build()
         manager.notify(tag, ALARM_ID, notification)
-        val vibrator = if (Build.VERSION.SDK_INT >= 31) {
-            getSystemService(VibratorManager::class.java).defaultVibrator
-        } else @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
+        val vibrator = getSystemService(VibratorManager::class.java).defaultVibrator
         vibrator.vibrate(VibrationEffect.createOneShot(350L, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
