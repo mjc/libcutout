@@ -196,4 +196,13 @@
     <string name="demo_trigger_dropout">Test dropout</string>
     <string name="demo_exit_button">Exit demo</string>
     <string name="demo_status_active">Demo live</string>
+    <string name="watches_title">Watches</string>
+    <string name="watches_wear">Wear OS</string>
+    <string name="watches_garmin">Garmin Connect IQ</string>
+    <string name="watches_checking">Checking connection…</string>
+    <string name="watches_check_failed">Could not check the connection</string>
+    <string name="watches_missing">No connected companion found</string>
+    <string name="watches_wear_help">Open CutOut Ride on your watch and allow notifications for wrist alerts. You can also add the ride tile or a speed complication.</string>
+    <string name="watches_garmin_help">Pair your watch in Garmin Connect, then open CutOut on the watch to see ride data and alerts.</string>
+    <string name="watches_refresh">Check connections</string>
 </resources>

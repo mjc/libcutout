@@ -19,6 +19,27 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalGarageNavigationTest {
     @Test
+    fun watchAlarmSettingsReturnThroughTheOpeningPage() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<CutoutApplication>()
+        for ((origin, shortcut) in listOf(R.string.more to "more.watches", R.string.setup to "setup.watches")) {
+            val host = Robolectric.buildActivity(MainActivity::class.java,
+                Intent(context, MainActivity::class.java).putExtra("page", origin)).setup().visible()
+            try {
+                val decor = host.get().window.decorView
+                fun visible(tag: Any) = checkNotNull(decor.findViewWithTag<View>(tag)).also { assertTrue(it.isShown) }
+                assertTrue(visible(shortcut).performClick())
+                visible(R.string.watches_title)
+                assertTrue(visible("watches.alarms").performClick())
+                visible(R.string.phone_alarm_title)
+                assertTrue(visible("nested.back").performClick())
+                visible("watches.alarms")
+                assertTrue(visible("nested.back").performClick())
+                visible(shortcut)
+            } finally { host.pause().stop().destroy() }
+        }
+    }
+
+    @Test
     fun garageIsReachableFromMoreAndUsesTheExistingDevicePicker() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<CutoutApplication>()
         val host = Robolectric.buildActivity(MainActivity::class.java,

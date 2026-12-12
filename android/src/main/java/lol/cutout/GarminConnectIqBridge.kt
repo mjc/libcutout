@@ -16,6 +16,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     private val context = context.applicationContext
     private val connectIq = ConnectIQ.getInstance(context, ConnectIQ.IQConnectType.WIRELESS)
     private val devices = linkedMapOf<Long, Pair<IQDevice, IQApp>>()
+    internal val hasConnectedApp: Boolean get() = ready && devices.isNotEmpty()
     private val lookups = mutableMapOf<Long, Any>()
     private val registeredDeviceIds = mutableSetOf<Long>()
     private val unresolvedDeviceIds = mutableSetOf<Long>()

@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private val ui by lazy { CutoutUi(this) }
     private var page = R.string.devices
     private var restoredMapUiState: Bundle? = null
+    private var watchReturnPage = R.string.more
+    private var alarmReturnPage = R.string.configuration
     private var setupReturnPage = R.string.devices
     private var musicReturnPage = R.string.more
     private var soundCloudReturnPage = R.string.music_settings
@@ -95,6 +97,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         page = savedInstanceState?.getInt("page") ?: intent.getIntExtra("page", R.string.devices)
         restoredMapUiState = savedInstanceState?.getBundle("map-ui")
+        watchReturnPage = savedInstanceState?.getInt("watch-return", R.string.more) ?: R.string.more
+        alarmReturnPage = savedInstanceState?.getInt("alarm-return", R.string.configuration) ?: R.string.configuration
         setupReturnPage = savedInstanceState?.getInt("setup-return", R.string.devices) ?: R.string.devices
         musicReturnPage = savedInstanceState?.getInt("music-return", R.string.more) ?: R.string.more
         soundCloudReturnPage = savedInstanceState?.getInt("soundcloud-return", R.string.music_settings) ?: R.string.music_settings
@@ -109,6 +113,7 @@ class MainActivity : Activity() {
         }
         nestedToolbar = ui.row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(ui.dp(16), 0, ui.dp(16), 0) }
         nestedToolbar.addView(ui.action("‹ ${getString(R.string.back)}") { navigateBack() }.apply {
+            tag = "nested.back"
             background = null; setTextColor(ui.brand); contentDescription = getString(R.string.back)
             minHeight = ui.dp(44); minimumHeight = ui.dp(44); setPadding(ui.dp(8), 0, ui.dp(8), 0)
         }, LinearLayout.LayoutParams(-2, ui.dp(44)))
@@ -139,7 +144,7 @@ class MainActivity : Activity() {
             onRemoveGarageVehicle = ::removeGarageVehicle,
             onStartDemo = ::startDemoMode)
         settings = SettingsPanel(this, client.settingsDraftOwnerId,
-            onOpenPhoneAlarms = { showPage(R.string.phone_alarm_title) },
+            onOpenPhoneAlarms = { alarmReturnPage = R.string.configuration; showPage(R.string.phone_alarm_title) },
             onChooseVehicleKind = ::chooseVehicleKind,
             loadDrivetrain = client::loadVescDrivetrain,
             saveDrivetrain = client::saveVescDrivetrain,
@@ -207,6 +212,7 @@ class MainActivity : Activity() {
             MobileRideMapLocationAuthorizationDto.DENIED else MobileRideMapLocationAuthorizationDto.NOT_DETERMINED)
         map?.onHostResume(); map?.refreshLocation(); camera?.setActive(page == R.string.camera); lighting?.setActive(page == R.string.lighting)
         setup?.takeIf { page == R.string.setup }?.reload()
+        (panels[page] as? WatchesPanel)?.refresh()
         scanIfNeeded(); maintainForegroundWork()
     }
     override fun onPause() { resumed = false; map?.onHostPause(); super.onPause() }
@@ -248,6 +254,8 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("page", page)
         (map?.saveUiState() ?: restoredMapUiState)?.let { outState.putBundle("map-ui", it) }
+        outState.putInt("watch-return", watchReturnPage)
+        outState.putInt("alarm-return", alarmReturnPage)
         outState.putInt("setup-return", setupReturnPage); outState.putInt("music-return", musicReturnPage)
         outState.putInt("soundcloud-return", soundCloudReturnPage)
         outState.putBundle("settings-ui", settings.saveUiState())
@@ -580,6 +588,10 @@ class MainActivity : Activity() {
                     })
                 captures = panel; addPanel(id, panel)
             }
+            R.string.watches_title -> addPanel(id, WatchesPanel(this, app) {
+                alarmReturnPage = R.string.watches_title
+                showPage(R.string.phone_alarm_title)
+            })
             R.string.phone_alarm_title -> {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms, ::requestNotifications)
                 phoneAlarms = panel
@@ -594,6 +606,7 @@ class MainActivity : Activity() {
                     onCaptures = { showPage(R.string.captures) },
                     onLocation = ::requestLocation, onNotifications = ::requestNotifications,
                     onOpenUrl = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
+                    onWatches = { watchReturnPage = R.string.setup; showPage(R.string.watches_title) },
                     onRideDisplay = ::openRideDisplaySettings)
                 setup = panel; addPanel(id, panel)
             }
@@ -620,6 +633,7 @@ class MainActivity : Activity() {
         lighting?.setActive(resumed && id == R.string.lighting)
         camera?.setActive(resumed && id == R.string.camera)
         if (id == R.string.more) renderMore()
+        if (resumed) (panels[id] as? WatchesPanel)?.refresh()
         if (id == R.string.setup) setup?.reload()
         if (id == R.string.captures) captures?.refresh()
         updateNestedToolbar()
@@ -650,6 +664,10 @@ class MainActivity : Activity() {
             if (accessories.childCount > 0) accessories.addView(ui.divider())
             accessories.addView(ui.navigationRow(getString(id), symbol) { showPage(id) })
         }
+        accessories.addView(ui.navigationRow(getString(R.string.watches_title), CutoutSymbol.WATCH) {
+            watchReturnPage = R.string.more
+            showPage(R.string.watches_title)
+        }.apply { tag = "more.watches" })
         row(R.string.camera, CutoutSymbol.CAMERA)
         row(R.string.lighting, CutoutSymbol.LIGHTING)
         if (latest.session?.identity?.vehicleKind == MobileVehicleKindDto.ELECTRIC_UNICYCLE) row(R.string.pack, CutoutSymbol.PACK)
@@ -687,7 +705,8 @@ class MainActivity : Activity() {
             }
         }
         when (page) {
-            R.string.phone_alarm_title -> showPage(R.string.configuration)
+            R.string.phone_alarm_title -> showPage(alarmReturnPage)
+            R.string.watches_title -> showPage(watchReturnPage)
             R.string.setup -> showPage(setupReturnPage)
             R.string.music_soundcloud_brand -> showPage(soundCloudReturnPage)
             R.string.music_settings -> showPage(if (musicReturnPage == R.string.setup) R.string.setup else R.string.music)
@@ -712,7 +731,7 @@ class MainActivity : Activity() {
         compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page != R.string.music && page != R.string.music_settings && page != R.string.music_soundcloud_brand) View.VISIBLE else View.GONE
     }
     private fun updateNavigation() {
-        val selectedId = if (page == R.string.phone_alarm_title) R.string.configuration
+        val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
             else if (page in nestedPages || page == R.string.more ||
                 (page == R.string.devices && latest.session?.connection?.token != null)) R.string.more
             else page
@@ -772,7 +791,7 @@ class MainActivity : Activity() {
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3
-        private val nestedPages = setOf(R.string.phone_alarm_title, R.string.setup, R.string.camera, R.string.lighting, R.string.pack, R.string.music, R.string.music_settings, R.string.music_soundcloud_brand,
+        private val nestedPages = setOf(R.string.watches_title, R.string.phone_alarm_title, R.string.setup, R.string.camera, R.string.lighting, R.string.pack, R.string.music, R.string.music_settings, R.string.music_soundcloud_brand,
             R.string.vesc_debug, R.string.captures)
     }
 }

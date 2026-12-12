@@ -19,6 +19,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     private val alarmSession = UUID.randomUUID().toString()
     private val messageClient = Wearable.getMessageClient(context)
     private val garmin = GarminConnectIqBridge(context)
+    internal val garminConnected: Boolean get() = garmin.hasConnectedApp
     private val cockpitTracker = MobileRideCockpitTracker()
     private var observedToken: String? = null
     private var observedSnapshot: uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto? = null
