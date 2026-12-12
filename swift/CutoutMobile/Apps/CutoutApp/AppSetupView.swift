@@ -491,10 +491,7 @@ struct PhoneRideAlarmSettingsView: View {
                 return
             }
             let session = WCSession.default
-            if session.activationState != .activated {
-                session.delegate = WatchSessionStatusDelegate.shared
-                session.activate()
-            }
+            if session.activationState != .activated { session.activate() }
             activation = session.activationState
             isPaired = session.isPaired
             watchAppInstalled = session.isWatchAppInstalled
@@ -502,14 +499,4 @@ struct PhoneRideAlarmSettingsView: View {
         }
     }
 
-    private final class WatchSessionStatusDelegate: NSObject, WCSessionDelegate {
-        static let shared = WatchSessionStatusDelegate()
-        func session(
-            _ session: WCSession,
-            activationDidCompleteWith activationState: WCSessionActivationState,
-            error: Error?
-        ) {}
-        func sessionDidBecomeInactive(_ session: WCSession) {}
-        func sessionDidDeactivate(_ session: WCSession) { session.activate() }
-    }
 #endif
