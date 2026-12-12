@@ -579,16 +579,25 @@ final class RideHistoryModelTests: XCTestCase {
     func testRoutePreviewActionLoadsTheLargestBoundedPreview() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 100)
-        for index in 0...4_096 {
-            _ = await Self.settle(
-                state,
-                try state.ingestLocation(
+        // Checkpoint once per Rust write queue, including the final partial batch.
+        let batchSize = 64
+        for start in stride(from: 0, to: 4_097, by: batchSize) {
+            let indices = start..<min(start + batchSize, 4_097)
+            for index in indices {
+                let decision = try state.ingestLocation(
                     monotonicMs: 100 + UInt64(index) * 1_000,
                     wallClockUnixMs: 1_700_000_000_100 + UInt64(index) * 1_000,
                     latitudeDegrees: 39.7000 + Double(index) * 0.00001,
                     longitudeDegrees: -104.9000,
                     horizontalAccuracyMeters: 5
-                ))
+                )
+                guard case .pending = decision else { return XCTFail("Point \(index) returned \(decision)") }
+            }
+            let outcomes = try await state.checkpoint()
+            XCTAssertEqual(outcomes.count, indices.count)
+            for outcome in outcomes {
+                guard case .accepted = outcome.decision else { return XCTFail("Write returned \(outcome.decision)") }
+            }
         }
         _ = try state.stop(atMs: 4_096_100)
         let rideID = try state.save().rideID

@@ -521,8 +521,28 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertTrue(pevLocalizedText("ride.cockpit.trace_caption", Int64(20)).contains("20"))
     }
 
+    func testProjectedRouteExcludesBackgroundGapAndKeepsFollowingSegment() {
+        let points = (0..<4).map { index in
+            MobileRideMapRouteDisplayPoint(
+                sequence: UInt64(index), segmentId: UInt64(index / 2),
+                latitudeDegrees: 40 + Double(index), longitudeDegrees: -105,
+                privacyClass: .precise, speedIntensity: .cruise, connectedToPrevious: index % 2 == 1)
+        }
+        let segments = RideDetailRouteTraceBuilder.segments(
+            from: points,
+            segments: [
+                .init(
+                    segmentId: 0, startReason: .backgroundGap, visiblePointCount: 2,
+                    canonicalPointCount: 2, firstVisibleSequence: 0, lastVisibleSequence: 1),
+                .init(
+                    segmentId: 1, startReason: .resume, visiblePointCount: 2,
+                    canonicalPointCount: 2, firstVisibleSequence: 2, lastVisibleSequence: 3),
+            ])
+        XCTAssertEqual(segments.map { $0.coordinates.map(\.latitude) }, [[42, 43]])
+    }
+
     @MainActor
-    func testFullResolutionRouteTraceBuilderPreservesPointsAndSkipsBackgroundGaps() async throws {
+    func testFullResolutionRouteTraceBuilderPreservesPointsAndSpeedTiers() async throws {
         let state = MobileRideMapState()
         let started = try state.startGpsOnly(atMs: 1_000)
         let rideID = try XCTUnwrap(started.rideID)
