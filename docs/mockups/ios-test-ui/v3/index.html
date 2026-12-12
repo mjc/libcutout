@@ -155,12 +155,12 @@ function trace(c='gold',h=94,marker=false){
  const id='fade'+serial++
  const vals=[20,22,23,26,25,28,37,38,42,40,45,55,54,60,65,61,62,56,54,53,41,39,31,32,30,34,38,37,43,44,50,59,60,64,63,68,72,69,70,64,63,59,52,51,53,52,60,63,61,66,72,74,76,71,72,79,82,83,80,81,79,74,71,70,66,68,74,72,75,79,78,82,86]
  const pts=vals.map((v,i)=>[i*380/(vals.length-1),h*(1-v/111)])
- const d='M'+pts.join(' L'),[x,y]=pts.at(-1)
+ const d='M'+pts.join(' L'),[x,y]=pts.at(-1),[mx,my]=pts[41]
  return `<svg viewBox="0 0 402 ${h}" width="100%" style="color:var(--${c})"><defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".35"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
  ${[.24,.55,.86].map(a=>'<path d="M0 '+h*a+'h402" stroke="var(--line)" stroke-dasharray="3 5"/>').join('')}
  <path d="${d}V${h}H0Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/>
  <circle cx="${x}" cy="${y}" r="12" fill="currentColor" opacity=".2"/><circle cx="${x}" cy="${y}" r="5" fill="currentColor"/>
- ${marker?'<path d="M230 0v'+h+'" stroke="var(--ink)" stroke-width="2"/><circle cx="230" cy="'+h*.52+'" r="6" fill="var(--ink)"/>':''}</svg>`
+ ${marker?'<path d="M'+mx+' 0v'+h+'" stroke="var(--ink)" stroke-width="2"/><circle cx="'+mx+'" cy="'+my+'" r="6" fill="var(--ink)"/>':''}</svg>`
 }
 function cockpit(mode){
  const board=mode==='vesc',skate=mode==='skate',lost=mode==='lost',warn=mode==='warning',bad=lost||warn
@@ -219,7 +219,7 @@ function mapPage(id){
 function summary(){
  return head('River loop','history',circle('share','share','Share ride'))+`<small>Today · 9:09 AM · Aero 126V</small><div class="route" style="height:246px">${city().replace('0 0 402 600','0 128 402 340')}</div>
  ${split(['Distance','8.4','mi'],['Ride time','32:18'],['Ascent','312','ft'])}
- <div class="panel scrub"><div class="between"><h3>Speed</h3><b class="gold">18.2 mph</b></div>${trace('gold',96,true)}<input type="range" aria-label="Ride time cursor" min="0" max="1938" value="1109"><div class="between sub"><span>0:00</span><span class="time">18:29</span><span>32:18</span></div></div>
+ <div class="panel scrub"><div class="between"><h3>Speed</h3><b class="gold">15.3 mph</b></div>${trace('gold',96,true)}<input type="range" aria-label="Ride time cursor" min="0" max="1938" value="1109"><div class="between sub"><span>0:00</span><span class="time">18:29</span><span>32:18</span></div></div>
  ${list('',item('music','Listening history','7 songs','songs','','blue'),item('pulse','Ride statistics','','stats'))}`
 }
 function history(){
@@ -251,7 +251,7 @@ function cellPage(id){
  const col=missing?'muted':v===61?'orange':v===84?'blue':'mint'
  return btn(missing?'partial':'group-'+(i+1),'<span>'+String(i+1).padStart(2,'0')+'</span>'+(missing?'—':voltage(i+1)),col).replace('data-to=',`style="background:color-mix(in srgb,var(--${col}) ${v===61?26:14}%,var(--panel))" data-to=`)
  }).join('')
- return head('Cell groups','pack')+`<div class="between"><small>${count}S · ${small?'Skate pack':count===30?'Aero 126V':'40S wheel pack'}</small><small>Volts</small></div>`+
+ return head('Cell groups','pack')+`<div class="between"><small>${count}S · ${small?'Skate pack':count===30?'Aero 126V':'Wheel pack'}</small><small>Volts</small></div>`+
  (small&&!detail?list('Series groups',...data40.slice(0,6).map((v,i)=>item('cell','Group 0'+(i+1),voltage(i+1)+' V','group-'+(i+1),'',v===75?'orange':'mint')))+info('5 mV spread','Group 3 is lowest. Group 2 is highest.','pulse','mint'):
  `<div class="panel" style="padding:14px">${split([partial?'Reported':'Spread',partial?'26/30':small?'5':'23',partial?'':'mV'],['Lowest',small?'3.875':'3.861','V'],['Highest',small?'3.880':'3.884','V'])}</div>
  <div class="cells">${cells}</div><div class="between sub"><span class="orange">● Low · G17</span><span class="mint">● Other groups</span><span class="blue">● High · G18</span></div>
@@ -310,7 +310,7 @@ function other(id){
  case 'spot':return head('Commons Park','charge')+'<div class="route" style="height:184px">'+city(true).replace('0 0 402 600','0 143 402 270')+'</div>'+list('West terrace',item('bolt','Power','120 V AC'),item('','Outlets','2 × NEMA 5-15'),item('','Access','Public'),item('','Cost','Free'))+info('Location notes','Look beside the benches on the west terrace.','pin','mint')+btn('charge','Back to map','primary')
  case 'stats':return head('Ride statistics','detail')+heroPanel('Distance','8.4','mi','gold','River loop · 32:18')+'<div class="grid">'+stat('ride','Average','15.6','mph')+stat('ride','Top speed','26.2','mph')+stat('bolt','Peak power','2.8','kW')+stat('temp','Peak motor','54','°C')+'</div><div class="panel"><h3>Speed</h3>'+trace('gold',132)+'</div>'
  case 'finish':return head('End ride?','paused')+summaryCard()+btn('detail','Save ride','primary')+btn('map','Resume recording','primary').replace('class="primary"','class="primary" style="background:var(--raised);color:var(--ink)"')
- case 'share':return head('Share ride','detail')+summaryCard()+list('Include',toggle('Route',false),toggle('Statistics'),toggle('Listening history',false))+btn('detail','Done','primary')
+ case 'share':return head('Share ride','detail')+summaryCard().replace('height:240px','height:150px;display:none')+'<div class="panel previewPrivate"><h3>Route hidden</h3><small>Location won’t appear in the shared summary.</small></div>'+list('Include',toggle('Route',false),toggle('Statistics'),toggle('Listening history',false))+btn('detail','Done','primary')
  case 'music':return head('Now playing','more')+`<div class="cover" style="width:282px;margin:24px auto;border-radius:26px">${art()}</div><div style="padding:0 12px"><h1>Afterglow</h1><small>Low Sun · Westbound</small>${bar(54,'gold',48)}<div class="between sub" style="margin-top:6px"><span>2:08</span><span>−1:48</span></div><div class="center" style="margin:14px">${btn('play',icon('pause',26),'circle','Play or pause').replace('class="circle"','class="circle" style="width:65px;height:65px"')}</div></div>`+list('',item('music','Listening history','Opted in','songs','','red'))
  case 'songs':return head('Listening history','detail')+'<small>River loop · 7 songs</small><div style="height:18px"></div>'+list('',...['Afterglow','Late Departure','Open Road','Parallel Lines','Westbound','Soft Focus','The Crossing'].map((name,i)=>'<div class="item"><div class="cover" style="width:45px">'+art(i)+'</div><div class="grow"><b>'+name+'</b><small>'+['Low Sun','The Markers','Arroyo'][i%3]+'</small></div><span class="sub">'+['01:15','05:42','09:08','14:00','17:49','23:09','29:32'][i]+'</span></div>'))+'<small>Saved privately on this iPhone.</small>'
  case 'lights':return head('Lighting','more')+`<div class="panel"><div style="margin:10px auto 25px;width:195px;height:195px;border-radius:50%;background:radial-gradient(circle,var(--panel) 49%,transparent 51%),conic-gradient(#f4585d,#ffda39,#63e4a0,#68d9fa,#7060fd,#ed59dc,#f4585d);display:grid;place-items:center"><span class="gold">${icon('light',52)}</span></div>${range('Brightness',80,'%')}</div>`+list('Prism',toggle('Lights'),item('','Effect','Solid'),item('','Color','Amber'),toggle('Brake light'))
@@ -341,7 +341,16 @@ document.addEventListener('input',e=>{
 document.addEventListener('click',e=>{
  const b=e.target.closest('button')
  if(!b)return
- if(b.dataset.to==='record'){b.textContent=b.classList.toggle('recording')?'Stop recording':'Start recording'}
+ if(b.dataset.to==='record'){
+ const active=b.classList.toggle('recording')
+ b.textContent=active?'Stop recording':'Start recording'
+ const phone=b.closest('.phone')
+ if(phone.dataset.id==='capture'){
+ phone.querySelector('h3').textContent=active?'Recording':'Recording stopped'
+ phone.querySelector('.big').textContent=active?'00:01':'00:08'
+ phone.querySelectorAll('.item b')[1].textContent=active?'18':'144'
+ }
+ }
  if(['apply','cancel'].includes(b.dataset.to)){
  const root=b.closest('.item'),el=root.querySelector('input')
  if(b.dataset.to==='cancel'){el.value=el.defaultValue;root.querySelector('b').textContent=el.value+el.dataset.unit;root.querySelector('.draft').style.display='none'}
@@ -372,7 +381,7 @@ function draw(){
 function show(i){index=(i+pairs.length)%pairs.length;views=pairs[index].slice(1);backStack=[[],[]];chosen=17;sourcePack='cells';draw()}
 function go(slot,id){
  let i=[...gallery.querySelectorAll('.slot')].indexOf(slot)
- if(!names[id])return
+ if(!Object.hasOwn(names,id))return
  if(id===backStack[i].at(-1))backStack[i].pop()
  else if(views[i]!==id)backStack[i].push(views[i])
  views[i]=id
@@ -388,7 +397,20 @@ document.addEventListener('click',e=>{
  if(id==='theme'){day=!day;draw()}
  else if(id==='reset')show(index)
  else if(id==='next'||id==='prev')show(index+(id==='next'?1:-1))
- else if(b.matches('.switch'))b.setAttribute('aria-checked',b.classList.toggle('on'))
+ else if(b.matches('.switch')){
+ const on=b.classList.toggle('on')
+ b.setAttribute('aria-checked',on)
+ const phone=b.closest('.phone')
+ if(phone.dataset.id==='share'){
+ const label=b.getAttribute('aria-label')
+ if(label==='Route'){
+ phone.querySelector('.route').style.display=on?'block':'none'
+ phone.querySelector('.previewPrivate').hidden=on
+ phone.querySelector('.previewPrivate').style.display=on?'none':'block'
+ }
+ if(label==='Statistics')phone.querySelector('.split').style.display=on?'flex':'none'
+ }
+ }
  else if(id==='locate')slot.querySelector('.mapbox').animate([{transform:'scale(1.15)'},{transform:'scale(1)'}],{duration:400})
  else if(id?.startsWith('group-')){sourcePack=slot.firstChild.dataset.id;chosen=+id.split('-')[1];go(slot,'group')}
  else if(id==='play'){b.innerHTML=icon(b.classList.toggle('playing')?'play':'pause',26)}
@@ -408,6 +430,6 @@ const single=params.get('screen')
 if(Object.hasOwn(names,single)){
  document.querySelector('main').innerHTML=renderPhone(single)
  document.querySelector('.phone').style.cssText='border-radius:0;box-shadow:none'
-}else show(Number(params.get('pair'))-1||0)
+}else show(Math.max(0,(Number.parseInt(params.get('pair'),10)||1)-1))
 </script>
 </html>
