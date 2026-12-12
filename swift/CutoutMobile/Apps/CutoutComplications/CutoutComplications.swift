@@ -100,7 +100,7 @@ private struct ComplicationView: View {
 }
 
 extension Instrument {
-    fileprivate var configuration: some WidgetConfiguration {
+    @MainActor fileprivate var configuration: some WidgetConfiguration {
         let instrument = self
         return StaticConfiguration(kind: "CutOut." + instrument.rawValue, provider: RideProvider()) { entry in
             ComplicationView(entry: entry, instrument: instrument)
