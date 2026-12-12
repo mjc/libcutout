@@ -16,6 +16,7 @@ import socket
 import time
 import subprocess
 import sys
+import tempfile
 import traceback
 from datetime import datetime, timezone
 from xml.etree import ElementTree as ET
@@ -189,9 +190,10 @@ class Run:
         self.logs = TARGET / "test-logs" / f"mobile-ffi-{mode}-{stamp}"
         self.logs.mkdir(parents=True)
         self.count = 0
-        self.env = dict(os.environ, CARGO_BUILD_JOBS="1")
+        jobs = 3 if os.environ.get("CUTOUT_ANDROID_CI") == "1" else 1
+        self.env = dict(os.environ, CARGO_BUILD_JOBS=str(jobs))
         self.receipt = {"mode": mode, "status": "running", "logs": str(self.logs),
-                        "rust_jobs": 1, "gradle_workers": 2, "build_status": "not_run",
+                        "rust_jobs": jobs, "gradle_workers": 2, "build_status": "not_run",
                         "install_status": "not_run", "test_status": "not_run", "launch_status": "not_run"}
         self.selector = ""
         self.last_returncode = 0
@@ -201,9 +203,12 @@ class Run:
         self.count += 1
         log = self.logs / f"{self.count:02d}-{name}.log"
         print(f"{name}: {log}", flush=True)
+        started = time.monotonic()
         with log.open("w") as output:
             result = subprocess.run(args, cwd=ROOT, env=self.env, stdout=output,
                                     stderr=subprocess.STDOUT, timeout=timeout)
+        if self.env.get("CUTOUT_ANDROID_CI") == "1":
+            print(f"{name} took {time.monotonic() - started:.1f}s", flush=True)
         self.last_returncode = result.returncode
         text = log.read_text(errors="replace")
         if result.returncode and not allow_failure:
@@ -217,7 +222,7 @@ class Run:
         prepare_replay()
         prepare_shared_labels()
         self.receipt["replay_capture_sha256"] = digest(REPLAY_CAPTURE)
-        args = ["cargo", "build", "--locked", "--jobs", "1", "-p", "cutout-mobile-ffi", "--lib"]
+        args = ["cargo", "build", "--locked", "-p", "cutout-mobile-ffi", "--lib"]
         folder = TARGET / "debug"
         if android:
             target = ANDROID_TARGETS[abi]
@@ -226,25 +231,70 @@ class Run:
         self.command(args, "rust-library")
         extension = "dylib" if not android and platform.system() == "Darwin" else "so"
         library = folder / f"libcutout_mobile_ffi.{extension}"
-        self.command(["cargo", "run", "--locked", "--jobs", "1", "-p", "cutout-uniffi-bindgen", "--",
+        self.command(["cargo", "run", "--locked", "-p", "cutout-uniffi-bindgen", "--",
                       "generate", "--library", str(library), "--language", "kotlin", "--no-format",
                       "--out-dir", str(BINDINGS)], "generate-kotlin")
         self.receipt["rust_library_sha256"] = digest(library)
         return library
 
+    def compile_host(self, sources: list[Path], dependencies: list[Path], jar: Path) -> None:
+        classpath = os.pathsep.join(map(str, dependencies))
+        compiler_path = shutil.which("kotlinc", path=self.env["PATH"])
+        compiler = str(Path(compiler_path).resolve()) if compiler_path else None
+        java_home = str(Path(self.env.get("JAVA_HOME", "")).resolve())
+        # Only the pinned Nix toolchain has immutable compiler and JDK inputs.
+        overrides = ("BASH_ENV", "JAVA_OPTS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
+                     "KOTLIN_HOME", "KOTLIN_COMPILER", "KOTLIN_RUNNER", "KOTLIN_TOOL", "JAVACMD")
+        pinned = (compiler and compiler.startswith("/nix/store/")
+                  and java_home.startswith("/nix/store/") and not any(self.env.get(k) for k in overrides))
+        stamp = jar.with_suffix(".sha256")
+
+        def fingerprint(source_paths: list[Path]) -> str:
+            inputs = [compiler, java_home, self.env.get("CLASSPATH"),
+                      ["kotlinc", "-cp", classpath, "-include-runtime"],
+                      [path.name for path in sources], [digest(path) for path in source_paths + dependencies]]
+            return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+
+        key = fingerprint(sources) if pinned else None
+        if key and jar.is_file() and stamp.is_file() and stamp.read_bytes() == f"{key} {digest(jar)}".encode():
+            self.receipt["reused_host_jar"] = True
+            print("Reusing verified Kotlin smoke JAR", flush=True)
+            return
+
+        self.receipt["reused_host_jar"] = False
+        stamp.unlink(missing_ok=True)
+        # Compile immutable source copies so an edit and restoration during kotlinc
+        # cannot make a JAR for one snapshot reusable under another snapshot's key.
+        with tempfile.TemporaryDirectory(prefix="cutout-kotlin-smoke-") as temporary:
+            snapshot = Path(temporary)
+            source_paths = []
+            for index, source in enumerate(sources):
+                copied_dir = snapshot / f"{index:03d}"
+                copied_dir.mkdir()
+                copied = copied_dir / source.name
+                shutil.copyfile(source, copied)
+                source_paths.append(copied)
+            args = ["kotlinc", *map(str, source_paths), "-cp", classpath,
+                    "-include-runtime", "-d", str(jar)]
+            key = fingerprint(source_paths) if pinned else None
+            self.command(args, "compile-host")
+            if key:
+                stamp.write_text(f"{key} {digest(jar)}")
+
     def host(self):
         self.receipt["build_status"] = "running"
         library = self.prepare(False)
-        classpath = os.pathsep.join([self.env["JNA_JAR"], self.env["KOTLIN_COROUTINES_JAR"]])
+        dependencies = [Path(self.env["JNA_JAR"]), Path(self.env["KOTLIN_COROUTINES_JAR"])]
+        classpath = os.pathsep.join(map(str, dependencies))
         jar = TARGET / "uniffi-smoke/kotlin-smoke.jar"
-        self.command(["kotlinc", str(BINDINGS / "uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt"),
-                      str(ANDROID / "src/main/java/lol/cutout/GattOperationQueue.kt"),
-                      str(ANDROID / "src/main/java/lol/cutout/PevSession.kt"),
-                      str(ROOT / "tests/mobile-ffi/shared/MobileFfiSmoke.kt"),
-                      str(ROOT / "tests/mobile-ffi/shared/AndroidTransportSmoke.kt"),
-                      str(ROOT / "tests/mobile-ffi/shared/EucReplaySmoke.kt"), str(REPLAY_SOURCE),
-                      str(ROOT / "tests/mobile-ffi/kotlin-smoke.kt"), "-cp", classpath,
-                      "-include-runtime", "-d", str(jar)], "compile-host")
+        sources = [BINDINGS / "uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt",
+                   ANDROID / "src/main/java/lol/cutout/GattOperationQueue.kt",
+                   ANDROID / "src/main/java/lol/cutout/PevSession.kt",
+                   ROOT / "tests/mobile-ffi/shared/MobileFfiSmoke.kt",
+                   ROOT / "tests/mobile-ffi/shared/AndroidTransportSmoke.kt",
+                   ROOT / "tests/mobile-ffi/shared/EucReplaySmoke.kt", REPLAY_SOURCE,
+                   ROOT / "tests/mobile-ffi/kotlin-smoke.kt"]
+        self.compile_host(sources, dependencies, jar)
         self.receipt["build_status"] = "passed"
         self.receipt["test_status"] = "running"
         print(self.command(["java", f"-Djava.library.path={library.parent}",

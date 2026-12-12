@@ -1317,7 +1317,7 @@ async fn drive_session_rejects_same_characteristic_from_wrong_service() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn drive_session_emits_deadline_ticks_during_quiet_notifications() {
     let peripheral = RecordingPeripheral::with_open_notifications(Vec::new());
     let mut session = TickCountingSession::default();
@@ -1344,7 +1344,7 @@ async fn drive_session_emits_deadline_ticks_during_quiet_notifications() {
     assert!(ticks.iter().any(|tick| tick.get() >= 100));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn drive_session_rebases_deadline_after_transport_submission() {
     let peripheral = RecordingPeripheral::with_open_notifications_and_write_delay(
         Vec::new(),
@@ -2691,7 +2691,7 @@ async fn capture_reconnecting_session_retries_after_external_notification_stream
     assert_eq!(second_link, first_link_down.next());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn capture_reconnecting_session_retries_after_external_notification_idle() {
     let first = RecordingPeripheral::with_open_notifications(vec![
         crate::BtleNotification::from_raw_bytes(

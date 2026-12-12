@@ -29208,17 +29208,36 @@ mod tests {
             state
                 .start_gps_only_with_candidate(1_000, Some("pev-1"))
                 .expect("map recording starts");
-            for index in 0..(ride_maps::MAX_LIVE_ROUTE_POINTS as u64 + 2) {
-                state
-                    .ingest_location(
-                        1_000 + index * 1_000,
-                        1_700_000_000_000 + index * 1_000,
-                        40.0 + (f64::from(u32::try_from(index).expect("bounded")) * 0.000_01),
-                        -105.0,
-                        3.0,
-                    )
-                    .expect("route point is accepted");
-                let _ = drain_location_writes(&state);
+            let point_count = ride_maps::MAX_LIVE_ROUTE_POINTS + 2;
+            for start in (0..point_count).step_by(MAX_PENDING_LOCATION_WRITES) {
+                let end = (start + MAX_PENDING_LOCATION_WRITES).min(point_count);
+                for index in start..end {
+                    let elapsed = index as u64 * 1_000;
+                    let decision = state
+                        .ingest_location(
+                            1_000 + elapsed,
+                            1_700_000_000_000 + elapsed,
+                            40.0 + f64::from(u32::try_from(index).expect("bounded")) * 0.000_01,
+                            -105.0,
+                            3.0,
+                        )
+                        .expect("route point is submitted");
+                    assert!(matches!(
+                        decision,
+                        MobileRideMapCoreDecisionDto::Pending { .. }
+                    ));
+                }
+                // Polling can return a partial batch. Settle every write before reusing the queue.
+                let mut settled = 0;
+                while settled < end - start {
+                    let decisions = drain_location_writes(&state);
+                    assert!(decisions.iter().all(|decision| matches!(
+                        decision,
+                        MobileRideMapCoreDecisionDto::Accepted { .. }
+                    )));
+                    settled += decisions.len();
+                }
+                assert_eq!(settled, end - start);
             }
             database.shutdown().expect("database shuts down");
         }

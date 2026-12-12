@@ -472,7 +472,7 @@ JNA Android AAR supplies its native dispatcher. Default builds package only
 `arm64-v8a`; explicit emulator builds package only `x86_64`. Linux x86_64 devenv
 also provisions the API 35 Google APIs emulator image and emulator binary.
 
-The runner serializes its own invocations, uses one Cargo compiler job and at
+The local runner serializes its own invocations, uses one Cargo compiler job and at
 most two Gradle workers, runs Kotlin compilation within the capped Gradle JVM,
 and disables persistent Gradle daemons. Rust uses the existing `target`;
 Android intermediates and native-library symlinks live in `target/android-tests`.
@@ -490,8 +490,10 @@ revision/diff, tool versions, device identity, APK hashes and packaged native
 library hashes. An ADB exit code of zero alone does not pass instrumentation:
 all advertised tests must finish with explicit outcomes.
 
-The Android FFI CI workflow runs host smoke, local native-view tests and ARM64
-APK builds serially on an ARM64 Mac runner. Physical-device tests remain opt-in. Android cross-builds
+The Android FFI workflow runs `devenv --profile android-ci tasks run build:android-tests`
+on an ARM64 Mac. This profile runs the runner tests, Kotlin smoke, local UI tests
+and ARM64 APK builds in order. It uses three Cargo jobs and omits Swift tools
+and editor services. Physical-device tests remain opt-in. Android cross-builds
 remain outside `project:quality-gate` under LIBCU-860. Remove obsolete run logs
 or `target/android-tests` only when no runner owns its lock; retain the relevant
 receipts and reuse the shared Cargo/Gradle caches rather than creating new ones.

@@ -13,12 +13,16 @@ internal fun awaitWithMainLooper(
 ): Boolean {
     val deadline = System.nanoTime() + unit.toNanos(timeout)
     val mainLooper = shadowOf(Looper.getMainLooper())
+    // A callback posted to the paused looper cannot signal the latch until the next idle().
+    // Check promptly for fast database operations, then back off for slower work.
+    var pollMillis = 1L
     while (latch.count > 0 && System.nanoTime() < deadline) {
         mainLooper.idle()
         if (latch.count > 0) {
             val remaining = deadline - System.nanoTime()
             if (remaining > 0) {
-                latch.await(minOf(TimeUnit.MILLISECONDS.toNanos(10), remaining), TimeUnit.NANOSECONDS)
+                latch.await(minOf(TimeUnit.MILLISECONDS.toNanos(pollMillis), remaining), TimeUnit.NANOSECONDS)
+                pollMillis = minOf(pollMillis * 2, 10L)
             }
         }
     }

@@ -6,6 +6,7 @@
 }:
 
 let
+  androidCi = (config.env.CUTOUT_ANDROID_CI or "") == "1";
   cutoutSwiftFormat = import ./nix/swift-format { inherit pkgs; };
   cutoutCargoSwift = import ./nix/cargo-swift { inherit pkgs; };
   swiftToolchainCheck = ''
@@ -127,18 +128,32 @@ in
   languages.kotlin.enable = true;
   languages.nix.enable = true;
 
+  # Keep the shared output directory serialized in one devenv invocation.
+  profiles.android-ci.module = {
+    env.CUTOUT_ANDROID_CI = "1";
+    languages.c.lsp.enable = false;
+    languages.kotlin.lsp.enable = false;
+    languages.rust.lsp.enable = false;
+    languages.nix.enable = false;
+    treefmt.enable = false;
+    tasks."test:android-ui".after = [ "test:kotlin-bindings-smoke" ];
+    tasks."build:android-tests".after = [ "test:android-ui" ];
+  };
+
   packages = [
     androidPackages.androidsdk
+    pkgs.jna
+    pkgs.python315
+  ]
+  ++ lib.optionals (!androidCi) [
     cutoutCargoFuzz
     pkgs.cargo-deny
     pkgs.cargo-fuzz
     pkgs.cargo-mutants
     pkgs.cargo-nextest
-    pkgs.jna
-    pkgs.python315
     pkgs.secretspec
   ]
-  ++ lib.optionals pkgs.stdenv.isDarwin [
+  ++ lib.optionals (pkgs.stdenv.isDarwin && !androidCi) [
     cutoutCargoSwift
   ]
   ++ lib.optionals pkgs.stdenv.isLinux [
@@ -185,11 +200,11 @@ in
     };
   };
 
-  git-hooks.hooks.treefmt.enable = true;
+  git-hooks.hooks.treefmt.enable = config.treefmt.enable;
 
   # Formatting belongs to the explicit project tasks and commits—not every
   # interactive shell or Codex command.
-  tasks."devenv:treefmt:run".before = lib.mkForce [ ];
+  tasks."devenv:treefmt:run".before = lib.mkIf config.treefmt.enable (lib.mkForce [ ]);
 
   tasks."project:lint".exec = ''
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

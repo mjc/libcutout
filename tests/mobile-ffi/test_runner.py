@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 import tempfile
 import io
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
@@ -23,6 +23,95 @@ def status(name, code=0, failure=""):
         f"INSTRUMENTATION_STATUS: stack={failure}\n"
         f"INSTRUMENTATION_STATUS_CODE: {code}\n"
     )
+
+
+class HostCompilationTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.jar = root / "kotlin-smoke.jar"
+        self.source = root / "Smoke.kt"
+        self.source.write_text("original")
+        self.dependency = root / "dependency.jar"
+        self.dependency.write_bytes(b"dependency")
+        self.compiler = self.enterContext(
+            patch.object(runner.shutil, "which", return_value="/nix/store/test-kotlin/bin/kotlinc")
+        )
+        self.build = runner.Run.__new__(runner.Run)
+        self.build.receipt = {}
+        self.build.env = {"JAVA_HOME": "/nix/store/test-jdk", "PATH": "/bin"}
+        self.build.command = Mock(side_effect=lambda args, name: self.jar.write_bytes(b"compiled"))
+
+    def compile_host(self, *, reuse=False):
+        self.build.command.reset_mock()
+        # Keep simulated cache hits out of the real smoke task's output.
+        with patch("sys.stdout", io.StringIO()):
+            self.build.compile_host([self.source], [self.dependency], self.jar)
+        self.assertEqual(self.build.receipt["reused_host_jar"], reuse)
+        self.assertEqual(self.build.command.call_count, 0 if reuse else 1)
+
+    def test_reuses_only_matching_host_builds(self):
+        self.compile_host()
+        self.compile_host(reuse=True)
+        self.source.write_text("modified")
+        self.compile_host()
+        self.dependency.write_bytes(b"updated")
+        self.compile_host()
+        self.jar.write_bytes(b"damaged")
+        self.compile_host()
+        self.build.env["JAVA_HOME"] = "/nix/store/updated-jdk"
+        self.compile_host()
+        self.compiler.return_value = "/nix/store/new-kotlin/bin/kotlinc"
+        self.compile_host()
+        self.compile_host(reuse=True)
+
+    def test_overrides_and_unpinned_compilers_always_rebuild(self):
+        for key, value in (("JAVA_OPTS", "-Xmx1G"), ("BASH_ENV", "/tmp/compiler-env")):
+            with self.subTest(key=key):
+                self.compile_host()
+                self.compile_host(reuse=True)
+                with patch.dict(self.build.env, {key: value}):
+                    self.compile_host()
+                    self.compile_host()
+        self.compiler.return_value = str(self.jar.parent / "kotlinc")
+        self.compile_host()
+        self.compile_host()
+
+    def test_failed_build_invalidates_previous_jar_even_if_source_is_restored(self):
+        self.compile_host()
+        self.build.command.side_effect = RuntimeError("compiler failed")
+        for contents in ("bad", "bad", "original"):
+            self.source.write_text(contents)
+            with self.assertRaisesRegex(RuntimeError, "compiler failed"):
+                self.compile_host()
+
+    def test_source_edit_during_compilation_cannot_publish_a_reusable_jar(self):
+        def compile_while_editing(args, name):
+            self.source.write_text("edited")
+            self.assertEqual(Path(args[1]).read_text(), "original")
+            self.jar.write_bytes(Path(args[1]).read_bytes())
+            self.source.write_text("original")
+
+        self.build.command.side_effect = compile_while_editing
+        self.compile_host()
+        self.assertEqual(self.jar.read_bytes(), b"original")
+        self.compile_host(reuse=True)
+
+
+class HostExecutionTests(unittest.TestCase):
+    def test_host_always_prepares_native_library_and_runs_java(self):
+        run = runner.Run.__new__(runner.Run)
+        run.receipt = {}
+        run.env = {"JNA_JAR": "jna.jar", "KOTLIN_COROUTINES_JAR": "coroutines.jar"}
+        run.prepare = Mock(return_value=Path("/build/native/library"))
+        run.compile_host = Mock()
+        run.command = Mock(return_value="")
+        run.host()
+        run.host()
+        self.assertEqual(run.prepare.call_count, 2)
+        self.assertEqual([call.args[1] for call in run.command.call_args_list], ["host-tests", "host-tests"])
+        run.command.side_effect = RuntimeError("smoke failed")
+        with self.assertRaisesRegex(RuntimeError, "smoke failed"):
+            run.host()
 
 
 class DeviceSelectionTests(unittest.TestCase):

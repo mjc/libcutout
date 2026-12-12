@@ -192,24 +192,28 @@ final class RideHistoryModelTests: XCTestCase {
         latitude: Double = 39.7000
     ) async throws -> String {
         _ = try state.startGpsOnly(atMs: startMs)
-        _ = await settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: startMs,
-                wallClockUnixMs: 1_700_000_000_000 + startMs,
-                latitudeDegrees: latitude,
+        for (offset, pointLatitude) in [latitude, latitude + 0.0001].enumerated() {
+            let atMs = startMs + UInt64(offset) * 1_000
+            let decision = try state.ingestLocation(
+                monotonicMs: atMs,
+                wallClockUnixMs: 1_700_000_000_000 + atMs,
+                latitudeDegrees: pointLatitude,
                 longitudeDegrees: -104.9000,
                 horizontalAccuracyMeters: 5
-            ))
-        _ = await settle(
-            state,
-            try state.ingestLocation(
-                monotonicMs: startMs + 1_000,
-                wallClockUnixMs: 1_700_000_001_000 + startMs,
-                latitudeDegrees: latitude + 0.0001,
-                longitudeDegrees: -104.9000,
-                horizontalAccuracyMeters: 5
-            ))
+            )
+            guard case .pending = decision else {
+                XCTFail("History point \(offset) returned \(decision)")
+                continue
+            }
+        }
+        let outcomes = try await state.checkpoint()
+        XCTAssertEqual(outcomes.count, 2)
+        for outcome in outcomes {
+            guard case .accepted = outcome.decision else {
+                XCTFail("History write returned \(outcome.decision)")
+                continue
+            }
+        }
         _ = try state.stop(atMs: startMs + 1_000)
         return try state.save().rideID
     }
@@ -1009,27 +1013,7 @@ final class RideHistoryModelTests: XCTestCase {
         let pageLimit = Int(MobileRideMapLimits.rustOwned.historyPageLimit)
         for index in 0...pageLimit {
             let startMs = UInt64(index + 1) * 10_000
-            _ = try state.startGpsOnly(atMs: startMs)
-            _ = await Self.settle(
-                state,
-                try state.ingestLocation(
-                    monotonicMs: startMs,
-                    wallClockUnixMs: 1_700_000_000_000 + startMs,
-                    latitudeDegrees: 39.7000,
-                    longitudeDegrees: -104.9000,
-                    horizontalAccuracyMeters: 5
-                ))
-            _ = await Self.settle(
-                state,
-                try state.ingestLocation(
-                    monotonicMs: startMs + 1_000,
-                    wallClockUnixMs: 1_700_000_001_000 + startMs,
-                    latitudeDegrees: 39.7001,
-                    longitudeDegrees: -104.9000,
-                    horizontalAccuracyMeters: 5
-                ))
-            _ = try state.stop(atMs: startMs + 1_000)
-            _ = try state.save()
+            _ = try await Self.saveHistoryRide(in: state, startingAt: startMs)
         }
 
         let query = GatedRideHistoryQuery(base: state, failAfterRelease: false)
