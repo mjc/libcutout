@@ -281,13 +281,6 @@ final class CutoutAppModel {
         if !actions.cancelRequestIds.isEmpty {
             phoneAlarmDelivery.cancel(requestIDs: actions.cancelRequestIds)
         }
-        #if os(iOS)
-            for request in actions.schedule {
-                let alert = PhoneRideAlarmAlert(event: request.event)
-                let critical = if case .controllerWarning = request.event { false } else { true }
-                watch?.publish(notice: .init(title: alert.title, body: alert.body, critical: critical))
-            }
-        #endif
         actions.schedule.forEach(schedulePhoneAlarmDelivery)
         if core.rideSessionStateHandle.phoneAlarmPreferences() == nil {
             phoneAlarmSettings = nil
@@ -308,6 +301,11 @@ final class CutoutAppModel {
                     phoneAlarmDelivery.cancel(requestIDs: [request.id])
                 } else {
                     phoneAlarmDeliveryError = nil
+                    #if os(iOS)
+                        let alert = PhoneRideAlarmAlert(event: request.event)
+                        let critical = if case .controllerWarning = request.event { false } else { true }
+                        watch?.publish(notice: .init(title: alert.title, body: alert.body, critical: critical))
+                    #endif
                 }
             } catch {
                 let accepted = core.rideSessionStateHandle.completePhoneAlarmDelivery(
@@ -2345,7 +2343,7 @@ final class CutoutAppModel {
         }
     }
 
-    private var watchRecording: MobileRideMapSnapshotDto? {
+    private var currentRecordingSnapshot: MobileRideMapSnapshotDto? {
         let displayed = latestPlatformDisplayState ?? displayState
         let recording: MobileRideMapSnapshotDto?
         if let commandSnapshot = liveRide.snapshot, let displayedSnapshot = displayed.logicalRide,
@@ -2374,7 +2372,12 @@ final class CutoutAppModel {
             frame.authorized = phoneAlarmAuthorization.capability.canSchedule
             frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
             frame.alarmLimit = phoneAlarmSettings.map { Int($0.pwmDutyPercent) }
-            if let ride = watchRecording, ride.state.isOpen { frame.setRide(ride) }
+            if let ride = currentRecordingSnapshot, ride.state.isOpen, let selectedRideIdentifier,
+                recordingMatchesConnectedVehicle(
+                    associatedVehicle: ride.associatedVehicle, connectedPlatformId: selectedRideIdentifier)
+            {
+                frame.setRide(ride)
+            }
             switch phase {
             case .live where !isRecordOnlyCapture:
                 frame.setTelemetry(
@@ -2395,7 +2398,7 @@ final class CutoutAppModel {
 
     private func currentLiveActivitySnapshot() -> LiveActivityRideSnapshot? {
         let displayed = latestPlatformDisplayState ?? displayState
-        let statistics = watchRecording?.liveActivityStatistics
+        let statistics = currentRecordingSnapshot?.liveActivityStatistics
         return liveActivityIdentity.map {
             LiveActivityRideSnapshot(
                 identity: $0,

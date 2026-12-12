@@ -39,4 +39,30 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(frame.state, .delayed)
         XCTAssertNil(frame.margin)
     }
+
+    func testLaterFramesCannotKeepAnOldWarningOnScreen() {
+        let warning = WatchSnapshot.Notice(created: now, title: "PWM", body: "High duty", critical: true)
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
+        XCTAssertTrue(warning.visible(on: frame, at: now))
+        frame.state = .disconnected
+        XCTAssertFalse(warning.visible(on: frame, at: now))
+        frame.state = .live
+        frame.sent = now.addingTimeInterval(6)
+        frame.expires = now.addingTimeInterval(8)
+        XCTAssertFalse(warning.visible(on: frame, at: frame.sent))
+    }
+
+    func testPausedRideUsesRustActiveTimeAndDistance() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
+        let ride = MobileRideMapSnapshotDto(
+            rideID: "ride", state: .paused,
+            summary: .init(pointCount: 2, distanceMeters: 1000, durationMilliseconds: 75000),
+            liveActivityStatistics: .init(durationMilliseconds: 60000, distanceMillimetres: 1_000_000),
+            segmentCount: 1, associatedVehicle: "board")
+        frame.setRide(ride)
+        XCTAssertFalse(frame.recording)
+        XCTAssertEqual(frame.duration, RideUnits.durationText(milliseconds: 60000))
+        XCTAssertNotNil(frame.distance)
+        XCTAssertNil(frame.average)
+    }
 }

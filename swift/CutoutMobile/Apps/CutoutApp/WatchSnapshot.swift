@@ -9,11 +9,17 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     }
 
     struct Notice: Codable, Equatable {
-        var id = UUID()
+        var created = Date()
         var title: String
         var body: String
         var critical: Bool
         var saved = false
+
+        func visible(on frame: WatchSnapshot, at date: Date) -> Bool {
+            if saved { return date.timeIntervalSince(created) < 30 }
+            return frame.state == .live && frame.fresh(at: date)
+                && date.timeIntervalSince(created) < 5
+        }
     }
 
     var sent: Date

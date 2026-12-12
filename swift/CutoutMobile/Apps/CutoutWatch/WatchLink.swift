@@ -18,6 +18,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
     var sound = UserDefaults.standard.bool(forKey: "sound") {
         didSet { UserDefaults.standard.set(sound, forKey: "sound") }
     }
+    private var lastWrite = Date.distantPast
+    private(set) var reconnectedUntil = Date.distantPast
     private var lastReload = Date.distantPast
     private var player: AVAudioPlayer?
     private var active = false
@@ -57,23 +59,31 @@ final class WatchLink: NSObject, WCSessionDelegate {
         errorText = nil
         if previous?.state != next.state || previous?.fresh(at: now) != true {
             samples.removeAll()
+            if previous != nil, next.state == .live, next.fresh(at: now) {
+                reconnectedUntil = now.addingTimeInterval(2)
+            }
+            if notice?.saved != true { notice = nil }
         }
         if next.state == .live && next.fresh(at: now) {
             samples.append(next)
             if samples.count > 40 { samples.removeFirst() }
         }
-        if previous?.state != next.state || now.timeIntervalSince(lastReload) >= 60 {
+        let reload = previous?.state != next.state || now.timeIntervalSince(lastReload) >= 60
+        if reload || now.timeIntervalSince(lastWrite) >= 1 {
             var copy = next
             copy.notice = nil
             if let store = UserDefaults(suiteName: WatchSnapshot.group),
                 let encoded = try? JSONEncoder().encode(copy)
             {
                 store.set(encoded, forKey: WatchSnapshot.key)
-                WidgetCenter.shared.reloadAllTimelines()
-                lastReload = now
+                lastWrite = now
+                if reload {
+                    WidgetCenter.shared.reloadAllTimelines()
+                    lastReload = now
+                }
             }
         }
-        guard active, next.fresh(at: now), let event = next.notice else { return }
+        guard active, let event = next.notice, event.visible(on: next, at: now) else { return }
         notice = event
         if !event.saved { play(critical: event.critical) }
     }

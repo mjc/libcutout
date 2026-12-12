@@ -25,7 +25,7 @@ private struct WristDashboard: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { clock in
             Group {
-                if let notice = link.notice, let frame = link.frame, frame.fresh(at: clock.date) || notice.saved {
+                if let notice = link.notice, let frame = link.frame, notice.visible(on: frame, at: clock.date) {
                     message(
                         notice.saved ? "checkmark.circle" : "exclamationmark.triangle.fill",
                         notice.title, notice.body, notice.saved ? .green : notice.critical ? .red : .orange,
@@ -33,6 +33,11 @@ private struct WristDashboard: View {
                     ) { link.notice = nil }
                 } else if let frame = link.frame, frame.fresh(at: clock.date) {
                     content(frame)
+                        .overlay(alignment: .top) {
+                            if clock.date < link.reconnectedUntil {
+                                Text("Back online").font(.caption2).foregroundStyle(.green).background(.black)
+                            }
+                        }
                 } else if link.frame == nil {
                     message(
                         "iphone", "Set up CutOut", "Open CutOut on your iPhone.", .yellow, "Check again", link.start)
