@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.View
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
@@ -35,6 +36,7 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
         }
     }
     private var resumed = false
+    private val powerManager by lazy { getSystemService(PowerManager::class.java) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,6 +82,10 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     private fun render() {
         if (!resumed) return
         handler.removeCallbacks(expire)
+        if (!powerManager.isInteractive) {
+            content.clearLivePresentation()
+            return
+        }
         val ride = WearRideState.read(this)
         val remaining = ride.remainingLifetimeMs()
         val live = remaining > 0L
