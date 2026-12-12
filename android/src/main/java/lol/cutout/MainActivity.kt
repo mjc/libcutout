@@ -621,8 +621,9 @@ class MainActivity : Activity() {
         if (id == R.string.more) renderMore()
         if (id == R.string.setup) setup?.reload()
         if (id == R.string.captures) captures?.refresh()
-        nestedToolbar.visibility = if (id in nestedPages) View.VISIBLE else View.GONE
-        nestedTitle.text = getString(id)
+        val connectedGarage = id == R.string.devices && latest.session?.connection?.token != null
+        nestedToolbar.visibility = if (id in nestedPages || connectedGarage) View.VISIBLE else View.GONE
+        nestedTitle.text = if (connectedGarage) getString(R.string.garage_section_title) else getString(id)
         updateCompactPlayer(app.music.latestPresentation)
         updateNavigation(); scanIfNeeded()
     }
@@ -632,6 +633,12 @@ class MainActivity : Activity() {
         moreIdentity = latest.session?.identity?.toString()
         container.removeAllViews(); container.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(24))
         container.addView(ui.title(getString(R.string.more))); container.addView(ui.space(20))
+        val garage = ui.column().apply { background = ui.rounded(18, outlined = false) }
+        container.addView(garage, LinearLayout.LayoutParams(-1, -2))
+        garage.addView(ui.navigationRow(getString(R.string.garage_section_title), CutoutSymbol.DEVICES) {
+            showPage(R.string.devices)
+        }.apply { tag = "more.garage" })
+        container.addView(ui.space(18))
         val accessories = ui.column().apply { background = ui.rounded(18, outlined = false) }
         container.addView(accessories, LinearLayout.LayoutParams(-1, -2))
         fun row(id: Int, symbol: CutoutSymbol) {
@@ -681,6 +688,7 @@ class MainActivity : Activity() {
             R.string.music_settings -> showPage(if (musicReturnPage == R.string.setup) R.string.setup else R.string.music)
             R.string.music -> showPage(musicReturnPage)
             R.string.camera, R.string.lighting, R.string.pack, R.string.vesc_debug, R.string.captures -> showPage(R.string.more)
+            R.string.devices -> if (latest.session?.connection?.token != null) showPage(R.string.ride) else finish()
             R.string.more, R.string.configuration, R.string.map -> showPage(if (latest.session?.connection?.token != null) R.string.ride else R.string.devices)
             else -> finish()
         }
@@ -699,7 +707,10 @@ class MainActivity : Activity() {
         compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page != R.string.music && page != R.string.music_settings && page != R.string.music_soundcloud_brand) View.VISIBLE else View.GONE
     }
     private fun updateNavigation() {
-        val selectedId = if (page == R.string.phone_alarm_title) R.string.configuration else if (page in nestedPages || page == R.string.more) R.string.more else page
+        val selectedId = if (page == R.string.phone_alarm_title) R.string.configuration
+            else if (page in nestedPages || page == R.string.more ||
+                (page == R.string.devices && latest.session?.connection?.token != null)) R.string.more
+            else page
         navigation.forEach { (itemId, item) ->
             val selected = itemId == selectedId; item.isSelected = selected
             item.background = RippleDrawable(ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
