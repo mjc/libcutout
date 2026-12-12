@@ -152,18 +152,24 @@ function button(label,action,selected){
   if(selected!==undefined)b.setAttribute('aria-pressed',selected)
   return b
 }
-function select(i,index=null){
+function select(i,index=null,focusTarget=null){
   page=i
   focusIndex=index
   draw()
+  if(focusTarget){
+    const selector=focusTarget.kind==='nav'?'nav button':focusTarget.kind==='footer'?'footer button':'#gallery .watch'
+    document.querySelectorAll(selector)[focusTarget.index]?.focus()
+  }
 }
-function step(dir){
+function step(dir,footerIndex=null){
   const count=groups[page].screens.length
   const next=focusIndex+dir
-  select((page+groups.length+(next<0?-1:next>=count?1:0))%groups.length,(next+count)%count)
+  const nextPage=(page+groups.length+(next<0?-1:next>=count?1:0))%groups.length
+  const nextIndex=(next+groups[nextPage].screens.length)%groups[nextPage].screens.length
+  select(nextPage,nextIndex,footerIndex===null?{kind:'watch',index:0}:{kind:'footer',index:footerIndex})
 }
 function draw(){
-  nav.replaceChildren(...groups.map((g,i)=>button(g.name,()=>select(i),page===i)))
+  nav.replaceChildren(...groups.map((g,i)=>button(g.name,()=>select(i,null,{kind:'nav',index:i}),page===i)))
   gallery.replaceChildren()
   const section=document.createElement('section')
   section.setAttribute('aria-label',groups[page].name)
@@ -172,7 +178,7 @@ function draw(){
   groups[page].screens.forEach(({title,caption,face},i)=>{
     if(single && i!==focusIndex)return
     const figure=document.createElement('figure')
-    const watch=button('',()=>select(page,single?null:i))
+    const watch=button('',()=>select(page,single?null:i,{kind:'watch',index:single?i:0}))
     watch.className='watch'
     watch.setAttribute('aria-label',single?'Return to gallery':'Enlarge '+title)
     watch.innerHTML=`<svg viewBox="0 0 240 278" aria-hidden="true" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif">${rect(4,4,232,270,58,'#111113')}${rect(7,7,226,264,56,'black')}<g transform="translate(15 15)">${face}</g></svg>`
@@ -182,13 +188,23 @@ function draw(){
     section.append(figure)
   })
   gallery.append(section)
-  if(single) footer.replaceChildren(button('← Previous',()=>step(-1)),button('Gallery',()=>select(page)),button('Next →',()=>step(1)))
-  else footer.replaceChildren(button('←',()=>select((page+groups.length-1)%groups.length)),document.createTextNode('Tap a watch to enlarge · '+(page+1)+' / '+groups.length),button('→',()=>select((page+1)%groups.length)))
+  if(single) footer.replaceChildren(button('← Previous',()=>step(-1,0)),button('Gallery',()=>select(page,null,{kind:'watch',index:focusIndex})),button('Next →',()=>step(1,2)))
+  else footer.replaceChildren(button('←',()=>select((page+groups.length-1)%groups.length,null,{kind:'footer',index:0})),document.createTextNode('Tap a watch to enlarge · '+(page+1)+' / '+groups.length),button('→',()=>select((page+1)%groups.length,null,{kind:'footer',index:1})))
 }
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape')select(page)
+  const focusedNav=[...nav.querySelectorAll('button')].indexOf(document.activeElement)
+  const focusedFooter=[...footer.querySelectorAll('button')].indexOf(document.activeElement)
+  const focusedWatch=[...gallery.querySelectorAll('.watch')].indexOf(document.activeElement)
+  if(e.key==='Escape')select(page,null,focusIndex===null?{kind:'footer',index:1}:{kind:'watch',index:focusIndex})
   const dir={ArrowLeft:-1,ArrowRight:1}[e.key]
-  if(dir)focusIndex===null?select((page+dir+groups.length)%groups.length):step(dir)
+  if(dir){
+    const next=(page+dir+groups.length)%groups.length
+    if(focusIndex!==null)step(dir)
+    else if(focusedNav>=0)select(next,null,{kind:'nav',index:next})
+    else if(focusedFooter>=0)select(next,null,{kind:'footer',index:focusedFooter})
+    else if(focusedWatch>=0)select(next,null,{kind:'watch',index:0})
+    else select(next)
+  }
 })
 window.addEventListener('beforeprint',()=>{
   const previous=[page,focusIndex]
