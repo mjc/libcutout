@@ -23,9 +23,16 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     private lateinit var content: RideDial
     private val handler = Handler(Looper.getMainLooper())
     private val expire = Runnable { render() }
-    // Handler delays pause in deep sleep, but both telemetry clocks continue.
+    // Clear before the display can retain the previous live frame during sleep.
     private val wakeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = render()
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                handler.removeCallbacks(expire)
+                content.clearLivePresentation()
+            } else {
+                render()
+            }
+        }
     }
     private var resumed = false
 
@@ -42,7 +49,14 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
 
     override fun onResume() {
         super.onResume()
-        registerReceiver(wakeReceiver, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED)
+        registerReceiver(
+            wakeReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+            Context.RECEIVER_NOT_EXPORTED,
+        )
         Wearable.getDataClient(this).addListener(this)
         resumed = true
         render()
@@ -50,6 +64,7 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
 
     override fun onPause() {
         unregisterReceiver(wakeReceiver)
+        content.clearLivePresentation()
         Wearable.getDataClient(this).removeListener(this)
         resumed = false
         handler.removeCallbacks(expire)
@@ -98,6 +113,17 @@ private class RideDial(context: Context) : View(context) {
 
     fun show(ride: WearRideState, fresh: Boolean) {
         bind(ride, fresh)
+        invalidate()
+    }
+
+    fun clearLivePresentation() {
+        liveRide = null
+        speed = "—"
+        margin = "—"
+        battery = "—"
+        fraction = 0f
+        status = context.getString(R.string.delayed)
+        contentDescription = status + ". " + context.getString(R.string.open_phone)
         invalidate()
     }
 
