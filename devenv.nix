@@ -32,6 +32,7 @@ let
   androidApi = "37";
   androidMinorApi = "2";
   androidPlatform = "${androidApi}.${androidMinorApi}";
+  wearOsPlatform = androidPlatform;
   androidSystemImageType = "google_apis_ps16k";
   androidBuildTools = "37.0.0";
   androidPackages = (pkgs.androidenv.override { licenseAccepted = true; }).composeAndroidPackages {
@@ -167,6 +168,7 @@ in
   env.ANDROID_NDK_ROOT = androidNdkRoot;
   env.ANDROID_HOME = "${androidPackages.androidsdk}/libexec/android-sdk";
   env.ANDROID_SDK_ROOT = config.env.ANDROID_HOME;
+  env.CUTOUT_WEAR_OS_COMPILE_API = wearOsPlatform;
   env.CUTOUT_ANDROID_MIN_API = androidMinApi;
   env.CUTOUT_ANDROID_API = androidApi;
   env.CUTOUT_ANDROID_API_MINOR = androidMinorApi;

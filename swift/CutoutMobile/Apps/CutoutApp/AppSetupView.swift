@@ -5,6 +5,9 @@ import SwiftUI
 #if canImport(UIKit)
     import UIKit
 #endif
+#if os(iOS)
+    import WatchConnectivity
+#endif
 
 struct AppSetupView: View {
     let model: CutoutAppModel
@@ -19,6 +22,9 @@ struct AppSetupView: View {
         case music
         case captures
         case rideDisplay
+        #if os(iOS)
+            case watch
+        #endif
     }
 
     init(
@@ -81,6 +87,12 @@ struct AppSetupView: View {
                         Label(pevLocalizedText("music.settings.title"), systemImage: "music.note")
                     }
                     .accessibilityIdentifier("setup.music")
+                    #if os(iOS)
+                        NavigationLink(value: Destination.watch) {
+                            Label("Apple Watch", systemImage: "applewatch")
+                        }
+                        .accessibilityIdentifier("setup.apple-watch")
+                    #endif
                 }
                 if model.device.hasSavedDevice {
                     Section(localizedAppText("setup.device")) {
@@ -195,6 +207,11 @@ struct AppSetupView: View {
                 case .captures:
                     BluetoothCapturesView(model: model)
                         .toolbar { doneToolbar }
+                #if os(iOS)
+                    case .watch:
+                        WatchCompanionSettingsView(model: model)
+                            .toolbar { doneToolbar }
+                #endif
                 case .music:
                     let music = model.music
                     MusicSettingsView(
@@ -409,3 +426,114 @@ struct PhoneRideAlarmSettingsView: View {
         .accessibilityIdentifier("settings.screen.alarms")
     }
 }
+
+#if os(iOS)
+    struct WatchCompanionSettingsView: View {
+        let model: CutoutAppModel
+        @Environment(\.scenePhase) private var scenePhase
+        @State private var activation: WCSessionActivationState = .notActivated
+        @State private var isPaired = false
+        @State private var watchAppInstalled = false
+        @State private var isReachable = false
+        @State private var supported = WCSession.isSupported()
+
+        var body: some View {
+            Form {
+                Section {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { clock in
+                        let snapshot = model.watchFrame()
+                        let face = snapshot.speedFace(at: clock.date)
+                        VStack(spacing: 12) {
+                            WatchSpeedPanel(
+                                frame: face,
+                                marginLabel: localizedAppText("watch.margin", face.marginName),
+                                batteryLabel: localizedAppText("watch.battery")
+                            )
+                            .frame(width: 172, height: 196)
+                            .padding(16)
+                            .background(.black, in: RoundedRectangle(cornerRadius: 48))
+                            .overlay(RoundedRectangle(cornerRadius: 48).strokeBorder(.gray.opacity(0.55), lineWidth: 5))
+                            .environment(\.colorScheme, .dark)
+                            .dynamicTypeSize(...DynamicTypeSize.large)
+                            Text(localizedAppText(face.state == .live ? "watch.preview" : "watch.waiting"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityIdentifier("setup.apple-watch.preview")
+                }
+                .listRowBackground(Color.clear)
+                Section {
+                    LabeledContent {
+                        Text(connectionLabel).foregroundStyle(connectionColor)
+                    } label: {
+                        Label(localizedAppText("watch.connection"), systemImage: "applewatch")
+                    }
+                    NavigationLink {
+                        PhoneRideAlarmSettingsView(model: model)
+                    } label: {
+                        LabeledContent {
+                            Text(alarmSummary)
+                        } label: {
+                            Label(localizedAppText("controls.alarms.title"), systemImage: "bell.badge")
+                        }
+                    }
+                    .accessibilityIdentifier("setup.apple-watch.ride-alarms")
+                    if let settings = model.phoneAlarmSettings, settings.enabled {
+                        LabeledContent(localizedAppText("watch.duty"), value: "\(settings.pwmDutyPercent)%")
+                    }
+                } footer: {
+                    Text(localizedAppText("watch.help"))
+                }
+            }
+            .navigationTitle("Apple Watch")
+            .accessibilityIdentifier("setup.apple-watch.screen")
+            .task { refresh() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { refresh() }
+            }
+            .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+                refresh()
+            }
+        }
+
+        private var alarmSummary: String {
+            guard let settings = model.phoneAlarmSettings else { return "—" }
+            guard settings.enabled else { return localizedAppText("watch.off") }
+            return localizedAppText(model.phoneAlarmAuthorization.capability.canSchedule ? "watch.on" : "watch.blocked")
+        }
+
+        private var connectionLabel: String {
+            guard supported else { return localizedAppText("watch.unsupported") }
+            guard activation == .activated else { return localizedAppText("watch.activating") }
+            guard isPaired else { return localizedAppText("watch.unpaired") }
+            guard watchAppInstalled else { return localizedAppText("watch.install") }
+            return localizedAppText(isReachable ? "watch.connected" : "watch.paired")
+        }
+
+        private var connectionColor: Color {
+            guard supported, activation == .activated, isPaired, watchAppInstalled else { return .secondary }
+            return isReachable ? .green : .orange
+        }
+
+        private func refresh() {
+            guard WCSession.isSupported() else {
+                supported = false
+                return
+            }
+            let session = WCSession.default
+            activation = session.activationState
+            guard activation == .activated else {
+                isPaired = false
+                watchAppInstalled = false
+                isReachable = false
+                return
+            }
+            isPaired = session.isPaired
+            watchAppInstalled = session.isWatchAppInstalled
+            isReachable = session.isReachable
+        }
+    }
+
+#endif

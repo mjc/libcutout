@@ -1,0 +1,9 @@
+project.manifest = manifest.xml
+base.sourcePath = source
+base.resourcePath = resources
+base.fontPath = fonts
+base.imagesPath = images
+base.languagePath = resources
+base.typecheck = true
+base.minApiLevel = 3.2.0
+base.debugLog = true

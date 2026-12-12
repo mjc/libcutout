@@ -502,10 +502,7 @@ impl MobileRideCockpitTracker {
 }
 
 fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> TelemetrySnapshot {
-    TelemetrySnapshot {
-        at_ms: snapshot
-            .at_ms
-            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
+    let mut core_snapshot = TelemetrySnapshot {
         pwm_observed_at_ms: snapshot
             .pwm_observed_at_ms
             .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
@@ -536,7 +533,48 @@ fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> Telemetry
         battery_level_reported: snapshot.battery_level_reported.map(core_battery_level),
         battery_level_estimated: snapshot.battery_level_estimated.map(core_battery_level),
         ..TelemetrySnapshot::default()
+    };
+
+    macro_rules! apply_observed_value {
+        ($timestamp:expr, $field:ident) => {
+            if let Some(timestamp) = $timestamp {
+                let mut delta = cutout_core::TelemetryDelta::empty(
+                    MonotonicTimestamp::from_milliseconds(timestamp.milliseconds),
+                );
+                delta.$field = core_snapshot.$field;
+                core_snapshot.apply_delta(delta);
+            }
+        };
     }
+    apply_observed_value!(snapshot.power_observed_at_ms, power);
+    apply_observed_value!(
+        snapshot.controller_temperature_observed_at_ms,
+        controller_temperature
+    );
+    apply_observed_value!(snapshot.motor_temperature_observed_at_ms, motor_temperature);
+    apply_observed_value!(
+        snapshot.battery_temperature_observed_at_ms,
+        battery_temperature
+    );
+    apply_observed_value!(
+        snapshot.battery_level_reported_observed_at_ms,
+        battery_level_reported
+    );
+    if let Some(timestamp) = snapshot.battery_level_estimated_observed_at_ms {
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(
+            timestamp.milliseconds,
+        ));
+        delta.battery_level_estimated = core_snapshot.battery_level_estimated.map_or(
+            cutout_core::TelemetryFieldUpdate::Unchanged,
+            cutout_core::TelemetryFieldUpdate::Set,
+        );
+        core_snapshot.apply_delta(delta);
+    }
+    // Field deltas advance the clock even when the source has no overall timestamp.
+    core_snapshot.at_ms = snapshot
+        .at_ms
+        .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds));
+    core_snapshot
 }
 
 #[uniffi::export]
@@ -616,11 +654,15 @@ mod tests {
             charge_mode: None,
             motor_current: None,
             power: None,
+            power_observed_at_ms: None,
             power_flow: None,
             voltage_sag: None,
             controller_temperature: None,
+            controller_temperature_observed_at_ms: None,
             motor_temperature: None,
+            motor_temperature_observed_at_ms: None,
             battery_temperature: None,
+            battery_temperature_observed_at_ms: None,
             pwm: None,
             distance: None,
             trip_distance: None,
@@ -630,7 +672,9 @@ mod tests {
             roll: None,
             footpad: None,
             battery_level_reported: None,
+            battery_level_reported_observed_at_ms: None,
             battery_level_estimated: None,
+            battery_level_estimated_observed_at_ms: None,
         }
     }
 

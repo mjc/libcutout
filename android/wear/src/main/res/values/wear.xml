@@ -1,0 +1,12 @@
+<resources>
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>cutout_ride_v1</item>
+    </string-array>
+    <string name="live">LIVE RIDE</string>
+    <string name="offline">DISCONNECTED</string>
+    <string name="delayed">DATA DELAYED</string>
+    <string name="open_phone">Check CutOut on phone</string>
+    <string name="margin">Margin</string>
+    <string name="battery">Battery</string>
+    <string name="readings">%1$s. %2$s mph. Margin %3$s. Battery %4$s.</string>
+</resources>

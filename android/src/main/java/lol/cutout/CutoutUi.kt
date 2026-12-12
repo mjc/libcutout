@@ -328,7 +328,7 @@ class CutoutUi(val context: Context) {
     }
 }
 
-enum class CutoutSymbol { DEVICES, RIDE, SETTINGS, BLUETOOTH, CHEVRON, CLOSE, INFO, GEAR, SIGNAL, MAP, MORE, CAMERA, LIGHTING, PACK, MUSIC, POSITION, FIT_ROUTE, BELL, CHECK }
+enum class CutoutSymbol { WATCH, DEVICES, RIDE, SETTINGS, BLUETOOTH, CHEVRON, CLOSE, INFO, GEAR, SIGNAL, MAP, MORE, CAMERA, LIGHTING, PACK, MUSIC, POSITION, FIT_ROUTE, BELL, CHECK }
 
 /** Small native stroke icons keep navigation independent of a platform emoji/font. */
 class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Drawable() {
@@ -357,6 +357,13 @@ class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Draw
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         canvas.scale(bounds.width() / 24f, bounds.height() / 24f)
         when (symbol) {
+            CutoutSymbol.WATCH -> {
+                canvas.drawRoundRect(5f, 5f, 19f, 19f, 4f, 4f, paint)
+                canvas.drawLine(9f, 2f, 15f, 2f, paint)
+                canvas.drawLine(9f, 22f, 15f, 22f, paint)
+                canvas.drawLine(12f, 9f, 12f, 12f, paint)
+                canvas.drawLine(12f, 12f, 15f, 13f, paint)
+            }
             CutoutSymbol.BELL -> {
                 canvas.drawArc(6f, 3f, 18f, 15f, 180f, 180f, false, paint)
                 drawPolyline(canvas, BELL_BODY)

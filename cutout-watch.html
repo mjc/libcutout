@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CutOut · Apple Watch</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,CanvasText);font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color-scheme:light dark}
+main{max-width:1000px;margin:auto}
+nav,footer{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:5px}
+button{color:inherit;font:inherit;cursor:pointer;background:none;border:0;padding:9px 12px;border-radius:22px;font-weight:550}
+button:hover{background:#89899022}
+button[aria-pressed=true]{color:#171500;background:#ffd629}
+section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 16px;padding:24px 5px}
+figure{margin:0;text-align:center;min-width:0}
+.watch{position:relative;display:block;width:94%;max-width:242px;margin:auto;padding:0;border-radius:26% / 22%;background:linear-gradient(132deg,#272729,#777879 12%,#242526 25%,#535458 52%,#19191b 76%,#68696a 92%,#242424);box-shadow:0 5px 10px #0003,inset 0 0 2px #ffffff98}
+.watch:before,.watch:after{content:"";position:absolute;left:99.5%;width:4%;top:21%;height:18%;background:repeating-linear-gradient(#303134 0 1px,#747579 1px 2px,#232324 2px 3px);border-radius:0 60% 60% 0 / 0 14% 14% 0;box-shadow:inset 2px 0 4px #0009;z-index:-1}
+.watch:after{top:55%;height:25%;width:2%;background:#616267}
+.watch svg{width:100%;display:block}
+.watch:hover{background:linear-gradient(120deg,#999,#29292b,#999)}
+figcaption{margin-top:12px;font-weight:600;font-size:14px}
+small{display:block;font-weight:400;opacity:.74;font-size:12px;margin:4px auto 0;line-height:1.4;max-width:230px}
+footer{font-size:13px}
+.focus{display:block;max-width:410px;margin:auto}
+.focus .watch{max-width:316px}
+@media(max-width:630px){section{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 9px}nav{display:grid;grid-template-columns:repeat(3,1fr)}nav button{font-size:13px;padding:8px 10px}figcaption{font-size:13px}}
+@media print{nav,footer{display:none}section{break-after:page;grid-template-columns:repeat(3,minmax(0,1fr))}section:last-child{break-after:auto}body{color:black;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style>
+<main>
+<nav aria-label="Screen groups"></nav>
+<div id="gallery"></div>
+<footer></footer>
+</main>
+<script>
+const gold='#ffd629', blue='#65d9ff', green='#70ef96', red='#ff615c', amber='#ffac44', gray='#a5a5af', white='#fff'
+const text=(x,y,value,size=16,color=white,anchor='middle',weight=600)=>
+  `<text x="${x}" y="${y}" fill="${color}" font-size="${size}" text-anchor="${anchor}" font-weight="${weight}">${value}</text>`
+const mid=(...args)=>text(105,...args)
+const rect=(x,y,w,h,r,color)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${color}"/>`
+const line=(d,c,w=2)=>`<path d="${d}" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`
+const dot=(x,y,r,c)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`
+const header=(title,c=gold)=>text(23,26,title,15,c,'start',700)+text(186,26,'10:09',16,white,'end')
+const pill=(label,c=gold,y=187)=>rect(17,y,176,41,21,c+'29')+mid(y+26,label,16,c)
+function arc(x,y,r,pct,c,w=8){
+  const point=a=>[x+r*Math.sin(a),y-r*Math.cos(a)]
+  const trace=p=>line('M'+point(-2.15)+' A'+[r,r,0,p>73?1:0,1, ...point(-2.15+4.3*p/100)],c,w)
+  return '<g opacity=".22">'+trace(100)+'</g>'+trace(pct)
+}
+function bars(y,p,c,n=20){
+  return Array.from({length:n},(_,i)=>rect(16+i*179/n,y,179/n-2,9,2,i<n*p/100?c:'#303034')).join('')
+}
+function row(y,k,v,c=white){
+  return text(16,y,k,15,gray,'start',500)+text(194,y,v,17,c,'end',650)
+}
+const rows=(items,y=65,step=37)=>items.map((a,i)=>row(y+i*step,...a)).join('')
+function chart(data,c,y=140,h=40){
+  const points=data.map((v,i)=>[15+i*180/(data.length-1),y-v*h/100]).join(' ')
+  return line('M15 '+y+'h180','#343438',1)+`<polygon points="15,${y} ${points} 195,${y}" fill="${c}" opacity=".11"/>`+line('M'+points,c,2.5)
+}
+const pulse=[15,16,29,50,48,64,62,77,54,49,53,54,70,74,64,41,39,62,81,77,85,69,62,66]
+function ride(head='38%',label='PWM',speed='24',unit='mph',tone=blue){
+  return dot(25,21,4,red)+text(35,27,'32:18',17,white,'start')+text(185,27,'10:09',16,white,'end')+
+    arc(105,120,73,Number(speed)/40*100,gold,9)+
+    mid(138,speed,80,white,'middle',700)+mid(161,unit,17,gold)+
+    line('M105 181v43','#333338',1)+
+    text(55,205,head,27,tone)+text(55,224,label+' margin',13,gray)+
+    text(155,205,'76%',27,green)+text(155,224,'Battery',14,gray)
+}
+function metric(title,value,c,extra,graph){
+  return header(title,c)+mid(92,value,48,c)+graph+rows(extra,181,34)
+}
+const icons={
+ phone:'M-9 -17h18q4 0 4 4v26q0 4 -4 4h-18q-4 0 -4 -4v-26q0 -4 4 -4M-3 12h6',
+ signal:'M-18 -6q18 -17 36 0M-12 1q12 -12 24 0M-6 8q6 -6 12 0M0 15h.1',
+ warning:'M-17 14L-2 -14q2 -4 4 0L17 14Z M0 -4v7M0 9h.1',
+ clock:'M0 -17a17 17 0 1 1 -.1 0M0 -9v10l8 4',
+ check:'M-14 0l9 10 19 -21',
+ bolt:'M2 -18L-12 3H-1L-4 18 13 -4H2Z',
+ link:'M-3 -6l6 -6a8 8 0 0 1 11 11l-7 7M3 6l-6 6a8 8 0 0 1 -11 -11l7 -7M-6 6L6 -6'
+}
+function badge(name,c,y=66){
+  return dot(105,y,28,c+'24')+`<g transform="translate(105 ${y})">${line(icons[name],c,3)}</g>`
+}
+function status(icon,title,a,b,action,c=gold){
+  return header('CutOut')+badge(icon,c)+mid(119,title,20,c)+mid(145,a,15)+mid(165,b,15)+pill(action,c)
+}
+function alertScreen(name,value,limit,c){
+  return header('Ride alert',c)+mid(68,name,19,c)+mid(127,value,49)+mid(159,limit,15,gray)+pill('Dismiss',c)
+}
+const groups=[]
+function group(name){groups.push({name,screens:[]})}
+function add(title,caption,face){groups.at(-1).screens.push({title,caption,face})}
+group('Ride')
+add('Live ride','PWM headroom · EUC',ride())
+add('Headroom','Margin before full duty',metric('PWM','38%',blue,[['Duty','62%'],['Lowest','21%',blue]],bars(114,38,blue)+mid(146,'PWM headroom',15,gray)))
+add('Battery','Vehicle pack',metric('Battery','76%',green,[['Voltage','94.8 V'],['Current','9.2 A']],bars(113,76,green)+mid(146,'Remaining',15,gray)))
+add('Ride time','Recording on iPhone',metric('Recording','32:18',gold,[['Distance','8.4 mi'],['Avg speed','15.6 mph']],chart(pulse,gold)))
+add('Power','Live draw and temperatures',metric('Power','872 W',blue,[['Motor','54°C'],['Controller','43°C']],chart(pulse.slice().reverse(),blue)))
+add('Duty headroom','VESC · metric units',ride('42%','Duty','32','km/h'))
+group('Connect')
+add('First launch','Pair through CutOut on iPhone',status('phone','Set up CutOut','Open CutOut on','your iPhone.','Check again'))
+add('No vehicle','Phone connected',status('link','No vehicle','Connect a vehicle','on your iPhone.','Check again',blue))
+add('Connecting','Waiting for a live reading',status('signal','Connecting','Waiting for data','from your VESC.','Retry',blue))
+add('Ready','Connected before a ride',status('check','VESC connected','Battery 76%','No active recording','View gauges',green))
+add('Charging','Parked vehicle',header('Charging',green)+badge('bolt',green,69)+mid(143,'76%',46,green)+bars(161,76,green)+row(207,'Input','3.2 A'))
+add('Ride saved','Confirmed by iPhone',header('Ride saved',green)+mid(83,'8.4 mi',42)+rows([['Duration','32:18'],['Average','15.6 mph'],['Top speed','26 mph']],121,30)+mid(218,'View on iPhone',15,green))
+group('Alerts')
+add('Low margin','Critical · repeated haptic',alertScreen('PWM headroom','8%','Below 10%',red))
+add('Duty warning','Caution · double tap',alertScreen('Duty headroom','14%','Below 15%',amber))
+add('Battery warning','Vehicle charge',alertScreen('Low battery','15%','Below 20%',amber))
+add('Speed alert','Rider’s speed setting',alertScreen('Speed','27 mph','Above 25 mph',amber))
+add('Temperature','Controller reading',alertScreen('Controller hot','82°C','Above 80°C',red))
+add('Alert cleared','Fresh reading after a warning',status('check','Alert cleared','PWM headroom','is back to 24%.','View ride',green))
+group('Signal')
+add('Stale data','Hide readings until refreshed',status('clock','Data delayed','Last update','12 seconds ago','Retry',amber))
+add('Phone offline','Watch lost contact',status('phone','iPhone offline','Bring your iPhone','closer to reconnect.','Retry',amber))
+add('Vehicle offline','Phone is still reachable',status('signal','Vehicle offline','Reconnect the VESC','on your iPhone.','Retry',amber))
+add('Partial data','No headroom reading',ride('—','PWM','24','mph',gray))
+add('No battery data','Voltage only',header('Battery')+mid(95,'—',45,gray)+mid(126,'Charge unavailable',16,gray)+rows([['Voltage','94.8 V'],['Current','9.2 A']],175,36))
+add('Reconnected','Live readings restored',status('check','Back online','Receiving live data','from your VESC.','View ride',green))
+group('Settings')
+function toggle(y,label,on){
+  return text(17,y,label,16,white,'start')+rect(144,y-20,48,28,14,on?'#32bb57':'#38383d')+dot(on?178:158,y-6,11,white)
+}
+add('Delivery','Phone supplies alert limits',header('Alerts')+toggle(67,'Haptics',true)+toggle(110,'Sound',false)+pill('Test haptic',blue,133)+mid(200,'Change limits',14,gray)+mid(218,'on iPhone',14,gray))
+add('Sound enabled','Haptics and audio',header('Alerts')+toggle(67,'Haptics',true)+toggle(110,'Sound',true)+pill('Test both',blue,133)+mid(200,'Change limits',14,gray)+mid(218,'on iPhone',14,gray))
+add('Alert limits','Example settings from iPhone',header('Limits')+rows([['PWM','&lt;10%',red],['Battery','&lt;20%',amber],['Speed','&gt;25 mph'],['Controller','&gt;80°C']],65,36)+mid(215,'Edit on iPhone',15,gray))
+add('Permission','Notifications disabled',status('warning','Alerts are off','Allow notifications','for CutOut in Settings.','Check again',amber))
+add('Test alert','Preview with sound enabled',header('Test alert',blue)+badge('signal',blue)+mid(123,'Sound + haptics',18)+mid(150,'This is a test.',16,gray)+pill('Done',blue))
+add('Quiet display','Dimmed ride view',header('Recording',gray)+mid(99,'32:18',47,'#bcbcc3')+mid(131,'Ride time',16,gray)+mid(188,'Raise your wrist',16,gray)+mid(208,'for live gauges',16,gray))
+group('Faces')
+function face(content){
+  return text(20,42,'FRI',16,red,'start')+text(20,69,'11',27,white,'start')+text(192,68,'10:09',44,white,'end',550)+content
+}
+function mini(x,y,num,label,c,pct){
+  return arc(x,y,25,pct,c,5)+text(x,y+5,num,16,c)+text(x,y+26,label,11,gray)
+}
+const trio=mini(41,184,'76','BATT',green,76)+mini(105,184,'38','PWM',blue,38)+mini(169,184,'24','MPH',gold,60)
+add('Circular','Battery, headroom and speed',face(mid(111,'CutOut',18,gold)+mid(134,'32:18 elapsed',15,gray)+trio))
+add('Rectangular','Ride snapshot · update time',face(rect(12,94,186,104,19,'#19191b')+text(23,120,'CutOut',16,gold,'start')+text(186,120,'10:09',14,gray,'end')+text(23,157,'24 mph',27,white,'start')+text(185,156,'76%',22,green,'end')+text(23,182,'PWM margin 38%',15,blue,'start')))
+add('Inline','Ride timer above the clock',mid(45,'FRI 11',16,gray)+dot(37,77,4,red)+mid(82,'CutOut  32:18',17,gold)+mid(150,'10:09',65)+mid(198,'8.4 mi',20,gray))
+const ticks=Array.from({length:60},(_,i)=>`<g transform="rotate(${i*6} 105 124)">${line('M105 37v'+(i%5?3:9),i%5?'#59595e':white,i%5?1:3)}</g>`).join('')
+add('Corner','Battery on an analog face',ticks+line('M105 124L59 97',white,7)+line('M105 124L157 85',white,5)+dot(105,124,5,gold)+line('M105 124L121 195',gold,1.5)+text(42,30,'76%',16,green)+line('M13 57Q28 35 60 36',green,4)+text(163,220,'FRI 11',14,gray))
+add('Smart Stack','Ride widget',mid(40,'FRI 11',15,red)+mid(84,'10:09',43)+rect(10,102,190,110,24,'#202023')+text(25,130,'CutOut',17,gold,'start')+text(185,130,'32:18',16,white,'end')+mini(54,169,'76','BATT',green,76)+mini(151,169,'38','PWM',blue,38))
+add('Expired snapshot','Complication without fresh data',face(rect(12,94,186,104,19,'#19191b')+text(25,124,'CutOut',16,gold,'start')+text(25,154,'No recent data',18,white,'start')+text(25,180,'Updated 10:04',15,gray,'start')))
+const nav=document.querySelector('nav'), gallery=document.querySelector('#gallery'), footer=document.querySelector('footer')
+let page=0, focusIndex=null
+function button(label,action,selected){
+  const b=document.createElement('button')
+  b.textContent=label
+  b.onclick=action
+  if(selected!==undefined)b.setAttribute('aria-pressed',selected)
+  return b
+}
+function select(i,index=null,focusTarget=null){
+  page=i
+  focusIndex=index
+  draw()
+  if(focusTarget){
+    const selector=focusTarget.kind==='nav'?'nav button':focusTarget.kind==='footer'?'footer button':'#gallery .watch'
+    document.querySelectorAll(selector)[focusTarget.index]?.focus()
+  }
+}
+function step(dir,footerIndex=null){
+  const count=groups[page].screens.length
+  const next=focusIndex+dir
+  const nextPage=(page+groups.length+(next<0?-1:next>=count?1:0))%groups.length
+  const nextIndex=(next+groups[nextPage].screens.length)%groups[nextPage].screens.length
+  select(nextPage,nextIndex,footerIndex===null?{kind:'watch',index:0}:{kind:'footer',index:footerIndex})
+}
+function draw(){
+  nav.replaceChildren(...groups.map((g,i)=>button(g.name,()=>select(i,null,{kind:'nav',index:i}),page===i)))
+  gallery.replaceChildren()
+  const section=document.createElement('section')
+  section.setAttribute('aria-label',groups[page].name)
+  const single=focusIndex!==null
+  if(single)section.className='focus'
+  groups[page].screens.forEach(({title,caption,face},i)=>{
+    if(single && i!==focusIndex)return
+    const figure=document.createElement('figure')
+    const watch=button('',()=>select(page,single?null:i,{kind:'watch',index:single?i:0}))
+    watch.className='watch'
+    watch.setAttribute('aria-label',single?'Return to gallery':'Enlarge '+title)
+    watch.innerHTML=`<svg viewBox="0 0 240 278" aria-hidden="true" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif">${rect(4,4,232,270,58,'#111113')}${rect(7,7,226,264,56,'black')}<g transform="translate(15 15)">${face}</g></svg>`
+    const label=document.createElement('figcaption')
+    label.innerHTML=title+'<small>'+caption+'</small>'
+    figure.append(watch,label)
+    section.append(figure)
+  })
+  gallery.append(section)
+  if(single) footer.replaceChildren(button('← Previous',()=>step(-1,0)),button('Gallery',()=>select(page,null,{kind:'watch',index:focusIndex})),button('Next →',()=>step(1,2)))
+  else footer.replaceChildren(button('←',()=>select((page+groups.length-1)%groups.length,null,{kind:'footer',index:0})),document.createTextNode('Tap a watch to enlarge · '+(page+1)+' / '+groups.length),button('→',()=>select((page+1)%groups.length,null,{kind:'footer',index:1})))
+}
+document.addEventListener('keydown',e=>{
+  const focusedNav=[...nav.querySelectorAll('button')].indexOf(document.activeElement)
+  const focusedFooter=[...footer.querySelectorAll('button')].indexOf(document.activeElement)
+  const focusedWatch=[...gallery.querySelectorAll('.watch')].indexOf(document.activeElement)
+  if(e.key==='Escape')select(page,null,focusIndex===null?{kind:'footer',index:1}:{kind:'watch',index:focusIndex})
+  const dir={ArrowLeft:-1,ArrowRight:1}[e.key]
+  if(dir){
+    const next=(page+dir+groups.length)%groups.length
+    if(focusIndex!==null)step(dir)
+    else if(focusedNav>=0)select(next,null,{kind:'nav',index:next})
+    else if(focusedFooter>=0)select(next,null,{kind:'footer',index:focusedFooter})
+    else if(focusedWatch>=0)select(next,null,{kind:'watch',index:0})
+    else select(next)
+  }
+})
+window.addEventListener('beforeprint',()=>{
+  const previous=[page,focusIndex]
+  const all=groups.map((_,i)=>{
+    select(i)
+    return gallery.firstChild
+  })
+  ;[page,focusIndex]=previous
+  gallery.replaceChildren(...all)
+})
+window.addEventListener('afterprint',draw)
+draw()
+</script>
+</html>

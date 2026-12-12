@@ -120,6 +120,8 @@ configurations.configureEach {
 
 dependencies {
     implementation("androidx.core:core:1.19.1")
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("com.garmin.connectiq:ciq-companion-app-sdk:2.4.0@aar")
     implementation("org.rustls:rustls-platform-verifier")
     implementation("org.maplibre.gl:android-sdk-opengl:13.7.1")
     implementation("net.java.dev.jna:jna:${providers.environmentVariable("CUTOUT_JNA_VERSION").get()}@aar")

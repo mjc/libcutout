@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
+    <iq:application id="8b9c688962d74f848fb6399af7d32684" name="@Strings.AppName" type="watch-app" entry="CutoutApp" minApiLevel="3.2.0">
+        <iq:products>
+            <iq:product id="fenix843mm" />
+            <iq:product id="fenix847mm" />
+            <iq:product id="fenix8pro47mm" />
+            <iq:product id="fr965" />
+            <iq:product id="fr970" />
+            <iq:product id="venu3" />
+            <iq:product id="vivoactive5" />
+            <iq:product id="vivoactive6" />
+        </iq:products>
+        <iq:permissions>
+            <iq:uses-permission id="Communications" />
+            <iq:uses-permission id="Background" />
+        </iq:permissions>
+        <iq:languages>
+            <iq:language>eng</iq:language>
+        </iq:languages>
+    </iq:application>
+</iq:manifest>

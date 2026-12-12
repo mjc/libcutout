@@ -6,6 +6,8 @@ import SwiftUI
 public enum GarageVehicleConnectionActionState: Equatable, Sendable {
     case connect
     case connecting
+    case connected
+    case saved
     case retry
 
     public var title: String {
@@ -14,13 +16,17 @@ public enum GarageVehicleConnectionActionState: Equatable, Sendable {
             pevLocalizedText("garage.action.connect")
         case .connecting:
             pevLocalizedText("garage.action.connecting")
+        case .connected:
+            pevLocalizedText("garage.action.connected")
+        case .saved:
+            pevLocalizedText("garage.action.saved")
         case .retry:
             pevLocalizedText("garage.action.retry")
         }
     }
 
     public var isActionable: Bool {
-        self != .connecting
+        self == .connect || self == .retry
     }
 }
 
@@ -392,7 +398,7 @@ public struct GarageVehicleCard: View {
             bg = palette.accent
             stroke = .clear
             strokeWidth = 0
-        case .connecting:
+        case .connecting, .connected, .saved:
             fg = palette.ink
             bg = palette.elevatedCard
             stroke = palette.border

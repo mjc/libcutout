@@ -296,6 +296,7 @@ internal fun demoFrameToBlePresentation(
         chargeMode = null,
         motorCurrent = frame.motorCurrentMilliamps?.let { PhaseCurrentReading(PhaseCurrent(it), src, qual, ver) },
         power = PowerReading(Power(frame.powerMilliwatts.toLong()), src, qual, ver),
+        powerObservedAtMs = timestamp,
         powerFlow = when {
             frame.batteryCurrentMilliamps > 0 -> PowerFlowDirection.DISCHARGE
             frame.batteryCurrentMilliamps < 0 -> PowerFlowDirection.REGENERATION
@@ -303,8 +304,11 @@ internal fun demoFrameToBlePresentation(
         },
         voltageSag = null,
         controllerTemperature = TemperatureReading(Temperature(frame.temperatureMillicelsius), src, qual, ver),
+        controllerTemperatureObservedAtMs = timestamp,
         motorTemperature = null,
+        motorTemperatureObservedAtMs = null,
         batteryTemperature = null,
+        batteryTemperatureObservedAtMs = null,
         pwm = frame.pwmPermille?.let { DutyCycle(it.coerceAtMost(1_000u).toShort()) },
         distance = DistanceReading(Distance(frame.odometerMm), src, qual, ver),
         tripDistance = DistanceReading(Distance(frame.tripDistanceMm), src, qual, ver),
@@ -314,7 +318,9 @@ internal fun demoFrameToBlePresentation(
         roll = frame.rollMillidegrees?.let { AngleReading(Angle(it), src, qual, ver) },
         footpad = null,
         batteryLevelReported = BatteryLevelReading(BatteryLevel(frame.batteryPercent), src, qual, ver),
+        batteryLevelReportedObservedAtMs = timestamp,
         batteryLevelEstimated = null,
+        batteryLevelEstimatedObservedAtMs = null,
     )
 
     return BlePresentation(

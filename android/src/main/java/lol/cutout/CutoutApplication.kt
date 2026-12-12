@@ -54,6 +54,9 @@ open class CutoutApplication : Application() {
     val bluetooth: AndroidBleClient get() = bluetoothOwner.value
     private val phoneAlarmOwner = lazy { AndroidPhoneAlarmClient(this) }
     val phoneAlarms: AndroidPhoneAlarmClient get() = phoneAlarmOwner.value
+    private val wearableBridgeOwner = lazy { WearablePhoneBridge(this, this) }
+    internal val garminConnected: Boolean
+        get() = wearableBridgeOwner.isInitialized() && wearableBridgeOwner.value.garminConnected
     fun refreshPhoneAlarmAuthorization() {
         if (!phoneAlarmOwner.isInitialized()) return
         rides.withDatabase({ phoneAlarms.refreshAuthorization(sessionStateForNativeOwner()) }) { }
@@ -75,6 +78,7 @@ open class CutoutApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         RustTlsPlatformVerifier.initialize(applicationContext)
+        wearableBridgeOwner.value.start()
     }
 
     override fun onTerminate() {
@@ -84,6 +88,7 @@ open class CutoutApplication : Application() {
         if (soundCloudOwner.isInitialized()) soundCloudMusic.close()
         if (mediaAdmissionOwner.isInitialized()) mediaPlaybackAdmission.close()
         if (phoneAlarmOwner.isInitialized()) phoneAlarms.close()
+        if (wearableBridgeOwner.isInitialized()) wearableBridgeOwner.value.close()
         if (chargingOwner.isInitialized()) charging.close()
         if (bluetoothOwner.isInitialized()) bluetooth.close {
             if (rideOwner.isInitialized()) rides.close()

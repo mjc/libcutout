@@ -200,6 +200,9 @@ struct CutoutApp: App {
             #endif
             self.lighting = lighting
             model = opened
+            #if os(iOS)
+                opened.startWatch()
+            #endif
             opened.start(sceneIsActive: latestScenePhase == .active)
             if latestScenePhase == .active {
                 Task { await RustPersistenceStore.deduplicateManagedCaptureFiles() }

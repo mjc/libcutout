@@ -1,4 +1,5 @@
 /target/
+/android/wear/build/
 .build/
 __pycache__/
 .kotlin/

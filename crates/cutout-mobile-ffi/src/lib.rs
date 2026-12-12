@@ -3365,7 +3365,9 @@ impl CutoutSessionStateHandle {
         state.activation_error = None;
         let cancel_request_ids = state.alarms.take_cancelled_request_ids();
         state.actions.discard_queued_schedules(&cancel_request_ids);
-        MobilePhoneAlarmActionsDto::cancellations(cancel_request_ids)
+        let mut accumulated = state.actions.drain();
+        accumulated.cancel_request_ids.extend(cancel_request_ids);
+        phone_alarm_effects_to_dto(accumulated)
     }
 
     /// Updates the selected device's phone alarm opt-in and persists it through Rust.
@@ -5865,6 +5867,9 @@ pub struct MobileTelemetrySnapshotDto {
     /// Reported power.
     pub power: Option<PowerReading>,
 
+    /// Timestamp of the most recent delta that supplied power.
+    pub power_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
     /// Battery power flow direction when known enough for conservative UI labels.
     pub power_flow: Option<PowerFlowDirection>,
 
@@ -5874,11 +5879,20 @@ pub struct MobileTelemetrySnapshotDto {
     /// Reported controller temperature.
     pub controller_temperature: Option<TemperatureReading>,
 
+    /// Timestamp of the most recent delta that supplied the controller temperature.
+    pub controller_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
     /// Reported motor temperature.
     pub motor_temperature: Option<TemperatureReading>,
 
+    /// Timestamp of the most recent delta that supplied the motor temperature.
+    pub motor_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
     /// Reported battery temperature.
     pub battery_temperature: Option<TemperatureReading>,
+
+    /// Timestamp of the most recent delta that supplied the battery temperature.
+    pub battery_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
 
     /// Reported PWM duty in permille.
     pub pwm: Option<DutyCycle>,
@@ -5907,8 +5921,15 @@ pub struct MobileTelemetrySnapshotDto {
     /// Reported battery level.
     pub battery_level_reported: Option<BatteryLevelReading>,
 
+    /// Timestamp of the most recent delta that supplied the reported battery level.
+    pub battery_level_reported_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
     /// Estimated battery percent.
     pub battery_level_estimated: Option<BatteryLevelReading>,
+
+    /// Timestamp of the most recent delta that supplied the estimated battery level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_level_estimated_observed_at_ms: Option<MobileMonotonicMillisDto>,
 }
 
 /// One vehicle-speed observation with its original monotonic sample timestamp.
@@ -15293,6 +15314,19 @@ fn capture_relative_timestamp(
         })
 }
 
+fn capture_relative_observation_timestamp(
+    builder: &MobilePevcapCaptureBuilder,
+    timestamp: Option<MobileMonotonicMillisDto>,
+) -> Option<MobileMonotonicMillisDto> {
+    timestamp.and_then(|timestamp| {
+        capture_relative_timestamp(builder, timestamp)
+            .ok()
+            .map(|relative| MobileMonotonicMillisDto {
+                milliseconds: relative.get(),
+            })
+    })
+}
+
 #[uniffi::export]
 impl MobilePevcapCaptureBuilder {
     /// Saves an independent reported-value snapshot through the current capture writer.
@@ -15770,44 +15804,40 @@ impl MobilePevcapCaptureBuilder {
             record = record.with_telemetry(raw_telemetry_from_mobile(telemetry));
         }
         if let Some(mut snapshot) = semantic_telemetry {
-            snapshot.at_ms = snapshot.at_ms.and_then(|timestamp| {
-                capture_relative_timestamp(self, timestamp)
-                    .ok()
-                    .map(|relative| MobileMonotonicMillisDto {
-                        milliseconds: relative.get(),
-                    })
-            });
-            snapshot.speed_observed_at_ms = snapshot.speed_observed_at_ms.and_then(|timestamp| {
-                capture_relative_timestamp(self, timestamp)
-                    .ok()
-                    .map(|relative| MobileMonotonicMillisDto {
-                        milliseconds: relative.get(),
-                    })
-            });
-            snapshot.battery_current_observed_at_ms = snapshot
-                .battery_current_observed_at_ms
-                .and_then(|timestamp| {
-                    capture_relative_timestamp(self, timestamp)
-                        .ok()
-                        .map(|relative| MobileMonotonicMillisDto {
-                            milliseconds: relative.get(),
-                        })
-                });
+            snapshot.at_ms = capture_relative_observation_timestamp(self, snapshot.at_ms);
+            snapshot.speed_observed_at_ms =
+                capture_relative_observation_timestamp(self, snapshot.speed_observed_at_ms);
+            snapshot.battery_current_observed_at_ms = capture_relative_observation_timestamp(
+                self,
+                snapshot.battery_current_observed_at_ms,
+            );
             snapshot.voltage_observed_at_ms =
-                snapshot.voltage_observed_at_ms.and_then(|timestamp| {
-                    capture_relative_timestamp(self, timestamp)
-                        .ok()
-                        .map(|relative| MobileMonotonicMillisDto {
-                            milliseconds: relative.get(),
-                        })
-                });
-            snapshot.pwm_observed_at_ms = snapshot.pwm_observed_at_ms.and_then(|timestamp| {
-                capture_relative_timestamp(self, timestamp)
-                    .ok()
-                    .map(|relative| MobileMonotonicMillisDto {
-                        milliseconds: relative.get(),
-                    })
-            });
+                capture_relative_observation_timestamp(self, snapshot.voltage_observed_at_ms);
+            snapshot.pwm_observed_at_ms =
+                capture_relative_observation_timestamp(self, snapshot.pwm_observed_at_ms);
+            snapshot.power_observed_at_ms =
+                capture_relative_observation_timestamp(self, snapshot.power_observed_at_ms);
+            snapshot.controller_temperature_observed_at_ms = capture_relative_observation_timestamp(
+                self,
+                snapshot.controller_temperature_observed_at_ms,
+            );
+            snapshot.motor_temperature_observed_at_ms = capture_relative_observation_timestamp(
+                self,
+                snapshot.motor_temperature_observed_at_ms,
+            );
+            snapshot.battery_temperature_observed_at_ms = capture_relative_observation_timestamp(
+                self,
+                snapshot.battery_temperature_observed_at_ms,
+            );
+            snapshot.battery_level_reported_observed_at_ms = capture_relative_observation_timestamp(
+                self,
+                snapshot.battery_level_reported_observed_at_ms,
+            );
+            snapshot.battery_level_estimated_observed_at_ms =
+                capture_relative_observation_timestamp(
+                    self,
+                    snapshot.battery_level_estimated_observed_at_ms,
+                );
             let Ok(snapshot_json) = serde_json::to_string(&snapshot) else {
                 return MobileCaptureWriteOutcomeDto::Failed;
             };
@@ -16994,6 +17024,9 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             }),
             motor_current: snapshot.motor_current.map(Into::into),
             power: snapshot.power.map(Into::into),
+            power_observed_at_ms: snapshot
+                .power_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             power_flow: snapshot.battery_current.map(|current| {
                 power_flow_from_current(
                     current,
@@ -17008,8 +17041,17 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             }),
             voltage_sag: None,
             controller_temperature: snapshot.controller_temperature.map(Into::into),
+            controller_temperature_observed_at_ms: snapshot
+                .controller_temperature_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             motor_temperature: snapshot.motor_temperature.map(Into::into),
+            motor_temperature_observed_at_ms: snapshot
+                .motor_temperature_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             battery_temperature: snapshot.battery_temperature.map(Into::into),
+            battery_temperature_observed_at_ms: snapshot
+                .battery_temperature_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             pwm: snapshot.pwm.map(Into::into),
             distance: snapshot.distance.map(Into::into),
             trip_distance: snapshot.trip_distance.map(Into::into),
@@ -17019,7 +17061,13 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             roll: snapshot.roll.map(Into::into),
             footpad: snapshot.footpad.map(Into::into),
             battery_level_reported: snapshot.battery_level_reported.map(Into::into),
+            battery_level_reported_observed_at_ms: snapshot
+                .battery_level_reported_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             battery_level_estimated: snapshot.battery_level_estimated.map(Into::into),
+            battery_level_estimated_observed_at_ms: snapshot
+                .battery_level_estimated_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
         }
     }
 }
@@ -18097,6 +18145,32 @@ mod tests {
     }
 
     #[test]
+    fn phone_alarm_deactivation_returns_cancellations_queued_by_prior_clearance() {
+        let state = CutoutSessionStateHandle::new();
+        state
+            .activate_phone_alarm_device("wheel".to_owned())
+            .unwrap();
+        state
+            .lock_phone_alarm()
+            .actions
+            .enqueue(cutout_application::alarms::PhoneAlarmEffects {
+                schedule: Vec::new(),
+                cancel_request_ids: vec![42],
+            });
+
+        let actions = state.deactivate_phone_alarm_device();
+
+        assert!(actions.schedule.is_empty());
+        assert_eq!(actions.cancel_request_ids, vec![42]);
+        assert!(
+            state
+                .drain_phone_alarm_actions()
+                .cancel_request_ids
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn mobile_ride_id_boundary_rejects_non_uuid_bytes() {
         assert!(matches!(
             parse_mobile_ride_id(&MobileRideIdDto { bytes: vec![0; 15] }),
@@ -18856,8 +18930,7 @@ mod tests {
 
     #[test]
     fn production_snapshot_projects_supported_rider_metrics_through_mobile_ffi() {
-        let core_snapshot = cutout_core::TelemetrySnapshot {
-            battery_level_estimated: Some(Measured::estimated(CoreBatteryLevel::from_percent(62))),
+        let mut core_snapshot = cutout_core::TelemetrySnapshot {
             voltage: Some(Measured::reported(CoreVoltage::from_millivolts(62_800))),
             battery_current: Some(Measured::reported(CoreBatteryCurrent::Zero)),
             power: Some(Measured::reported(cutout_core::Power::from_milliwatts(0))),
@@ -18873,8 +18946,39 @@ mod tests {
             operating_state: Some(CoreRideOperatingState::Riding),
             ..cutout_core::TelemetrySnapshot::default()
         };
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(73));
+        delta.power = core_snapshot.power;
+        core_snapshot.apply_delta(delta);
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(71));
+        delta.controller_temperature = core_snapshot.controller_temperature;
+        core_snapshot.apply_delta(delta);
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(72));
+        delta.motor_temperature = core_snapshot.motor_temperature;
+        core_snapshot.apply_delta(delta);
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(77));
+        delta.battery_level_estimated = cutout_core::TelemetryFieldUpdate::Set(
+            Measured::estimated(CoreBatteryLevel::from_percent(62)),
+        );
+        core_snapshot.apply_delta(delta);
         let mobile_snapshot =
             MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core_snapshot));
+
+        assert_eq!(
+            mobile_snapshot.battery_level_estimated_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 77 })
+        );
+        assert_eq!(
+            mobile_snapshot.controller_temperature_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 71 })
+        );
+        assert_eq!(
+            mobile_snapshot.motor_temperature_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 72 })
+        );
+        assert_eq!(
+            mobile_snapshot.power_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 73 })
+        );
 
         let projection = mobile_rider_dashboard_projection(mobile_snapshot);
 
@@ -22253,6 +22357,33 @@ mod tests {
         assert_eq!(stale_explicit_charging.charge_mode, None);
     }
 
+    #[test]
+    fn mobile_snapshot_preserves_source_specific_battery_observation_times() {
+        let mut snapshot = cutout_core::TelemetrySnapshot::default();
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(400));
+        delta.battery_level_estimated = cutout_core::TelemetryFieldUpdate::Set(
+            Measured::estimated(CoreBatteryLevel::from_percent(68)),
+        );
+        snapshot.apply_delta(delta);
+        let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(450));
+        delta.battery_level_reported = Some(Measured::reported(CoreBatteryLevel::from_percent(72)));
+        snapshot.apply_delta(delta);
+        snapshot.apply_delta(cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(
+            500,
+        )));
+
+        let mobile = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(snapshot));
+
+        assert_eq!(
+            mobile.battery_level_reported_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 450 })
+        );
+        assert_eq!(
+            mobile.battery_level_estimated_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 400 })
+        );
+    }
+
     const fn ms(value: u64) -> MobileMonotonicMillisDto {
         MobileMonotonicMillisDto {
             milliseconds: value,
@@ -23230,6 +23361,16 @@ mod tests {
         let snapshot: serde_json::Value =
             serde_json::from_str(&telemetry.snapshot_json).expect("snapshot JSON is valid");
         assert_eq!(snapshot["at_ms"]["milliseconds"], 8);
+        for field in [
+            "power_observed_at_ms",
+            "controller_temperature_observed_at_ms",
+            "motor_temperature_observed_at_ms",
+            "battery_temperature_observed_at_ms",
+            "battery_level_reported_observed_at_ms",
+            "battery_level_estimated_observed_at_ms",
+        ] {
+            assert_eq!(snapshot[field]["milliseconds"], 8, "{field}");
+        }
         assert_eq!(snapshot["voltage"]["value"]["value"], 95_000);
         assert_eq!(
             snapshot["battery_current"]["value"]["unknown"]["milliamps"],
@@ -23243,6 +23384,16 @@ mod tests {
         let prior_snapshot_json: serde_json::Value =
             serde_json::from_str(&prior_snapshot.snapshot_json).expect("snapshot JSON is valid");
         assert!(prior_snapshot_json["at_ms"].is_null());
+        for field in [
+            "power_observed_at_ms",
+            "controller_temperature_observed_at_ms",
+            "motor_temperature_observed_at_ms",
+            "battery_temperature_observed_at_ms",
+            "battery_level_reported_observed_at_ms",
+            "battery_level_estimated_observed_at_ms",
+        ] {
+            assert!(prior_snapshot_json[field].is_null(), "{field}");
+        }
         let _ = fs::remove_file(path);
     }
 
@@ -24437,6 +24588,7 @@ mod tests {
             battery_current_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             voltage_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             pwm_observed_at_ms: None,
+            power_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             speed: Some(SpeedReading {
                 value: Speed { value: 0 },
                 source: MobileValueSourceDto::Reported,
@@ -24470,8 +24622,13 @@ mod tests {
             power_flow: Some(power_flow),
             voltage_sag: None,
             controller_temperature: None,
+            controller_temperature_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: at,
+            }),
             motor_temperature: None,
+            motor_temperature_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             battery_temperature: None,
+            battery_temperature_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             pwm: None,
             distance: None,
             trip_distance: None,
@@ -24486,7 +24643,13 @@ mod tests {
                 quality: MobileValueQualityDto::Known,
                 verification: MobileVerificationStatusDto::SourceAndHardwareVerified,
             }),
+            battery_level_reported_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: at,
+            }),
             battery_level_estimated: None,
+            battery_level_estimated_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: at,
+            }),
         }
     }
 

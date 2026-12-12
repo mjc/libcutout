@@ -4851,6 +4851,13 @@ extension CutoutAppModelTests {
         )
         XCTAssertEqual(sectionConnecting.actionState(for: vehicle), GarageVehicleConnectionActionState.connecting)
 
+        let connected = DevicePickerGarageSection(
+            vehicles: [vehicle], connectionState: .connected(selection), scanStatus: .idle,
+            lastAttemptedPlatformID: nil, onConnect: { _ in }, onRename: { _, _ in }, onRemove: { _ in })
+        XCTAssertEqual(connected.actionState(for: vehicle), .connected)
+        XCTAssertFalse(connected.actionState(for: vehicle).isActionable)
+        XCTAssertFalse(GarageVehicleConnectionActionState.saved.isActionable)
+
         driver.emitPhase(.failed(.connectFailed("Device is no longer available")))
         let sectionAfterTimeout = DevicePickerGarageSection(
             vehicles: [vehicle],
