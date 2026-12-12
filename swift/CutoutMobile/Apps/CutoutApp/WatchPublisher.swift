@@ -48,7 +48,7 @@ extension WatchSnapshot {
             voltage = t.voltage.map { RideUnits.voltageText(millivolts: $0.value) + " V" }
         }
         if include(t.batteryCurrentObservedAt) {
-            current = t.batteryCurrent.map { RideUnits.currentText(milliamps: $0.value) + " A" }
+            current = t.batteryCurrent?.displayText
             if voltage != nil, let raw = t.power {
                 watts = Double(raw.value) / 1000
                 power = RideUnits.powerText(milliwatts: raw.value, fractionDigits: 2) + " " + RideUnits.powerUnit
