@@ -5,6 +5,9 @@ import SwiftUI
 #if canImport(UIKit)
     import UIKit
 #endif
+#if os(iOS)
+    import WatchConnectivity
+#endif
 
 struct AppSetupView: View {
     let model: CutoutAppModel
@@ -19,6 +22,7 @@ struct AppSetupView: View {
         case music
         case captures
         case rideDisplay
+        case watch
     }
 
     init(
@@ -81,6 +85,12 @@ struct AppSetupView: View {
                         Label(pevLocalizedText("music.settings.title"), systemImage: "music.note")
                     }
                     .accessibilityIdentifier("setup.music")
+                    #if os(iOS)
+                        NavigationLink(value: Destination.watch) {
+                            Label("Apple Watch", systemImage: "applewatch")
+                        }
+                        .accessibilityIdentifier("setup.apple-watch")
+                    #endif
                 }
                 if model.device.hasSavedDevice {
                     Section(localizedAppText("setup.device")) {
@@ -195,6 +205,11 @@ struct AppSetupView: View {
                 case .captures:
                     BluetoothCapturesView(model: model)
                         .toolbar { doneToolbar }
+                #if os(iOS)
+                    case .watch:
+                        WatchCompanionSettingsView()
+                            .toolbar { doneToolbar }
+                #endif
                 case .music:
                     let music = model.music
                     MusicSettingsView(
@@ -409,3 +424,92 @@ struct PhoneRideAlarmSettingsView: View {
         .accessibilityIdentifier("settings.screen.alarms")
     }
 }
+
+#if os(iOS)
+    private struct WatchCompanionSettingsView: View {
+        @Environment(\.scenePhase) private var scenePhase
+        @State private var activation: WCSessionActivationState = .notActivated
+        @State private var isPaired = false
+        @State private var watchAppInstalled = false
+        @State private var isReachable = false
+        @State private var supported = WCSession.isSupported()
+
+        var body: some View {
+            Form {
+                Section("Apple Watch") {
+                    LabeledContent("Connection") {
+                        Text(connectionLabel)
+                            .foregroundStyle(connectionColor)
+                    }
+                    if supported, isPaired, watchAppInstalled {
+                        LabeledContent("Live data") {
+                            Text(isReachable ? "Available" : "Waiting for iPhone link")
+                                .foregroundStyle(isReachable ? .green : .secondary)
+                        }
+                    }
+                }
+                Section("Ride alerts") {
+                    Text(
+                        "CutOut sends supported PWM and controller alerts to Apple Watch while the iPhone companion is active."
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+                Section {
+                    Text("Change alert thresholds and notification permission on iPhone in Setup → Ride alarms.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Apple Watch")
+            .accessibilityIdentifier("setup.apple-watch.screen")
+            .task { refresh() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { refresh() }
+            }
+            .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+                refresh()
+            }
+        }
+
+        private var connectionLabel: String {
+            guard supported else { return "Unavailable on this device" }
+            guard activation == .activated else { return "Connecting…" }
+            guard isPaired else { return "No paired Apple Watch" }
+            guard watchAppInstalled else { return "Install CutOut from the Watch app" }
+            return "Connected"
+        }
+
+        private var connectionColor: Color {
+            guard supported, activation == .activated, isPaired, watchAppInstalled else { return .secondary }
+            return isReachable ? .green : .orange
+        }
+
+        private func refresh() {
+            guard WCSession.isSupported() else {
+                supported = false
+                return
+            }
+            let session = WCSession.default
+            if session.activationState != .activated {
+                session.delegate = WatchSessionStatusDelegate.shared
+                session.activate()
+            }
+            activation = session.activationState
+            isPaired = session.isPaired
+            watchAppInstalled = session.isWatchAppInstalled
+            isReachable = session.isReachable
+        }
+    }
+
+    private final class WatchSessionStatusDelegate: NSObject, WCSessionDelegate {
+        static let shared = WatchSessionStatusDelegate()
+        func session(
+            _ session: WCSession,
+            activationDidCompleteWith activationState: WCSessionActivationState,
+            error: Error?
+        ) {}
+        func sessionDidBecomeInactive(_ session: WCSession) {}
+        func sessionDidDeactivate(_ session: WCSession) { session.activate() }
+    }
+#endif
