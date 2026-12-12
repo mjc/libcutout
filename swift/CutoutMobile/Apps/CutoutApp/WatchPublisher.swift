@@ -9,9 +9,10 @@ extension WatchSnapshot {
         recording = ride.state == .active
         duration = RideUnits.durationText(milliseconds: stats?.durationMilliseconds ?? summary.durationMilliseconds)
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
-        if let stats {
-            distance =
-                RideUnits.distanceText(millimeters: stats.distanceMillimetres, unit: distanceUnit) + " " + distanceUnit
+        if let distanceMillimetres = stats?.distanceMillimetres
+            ?? (summary.pointCount > 0 ? summary.distanceMillimetres : nil)
+        {
+            distance = RideUnits.distanceText(millimeters: distanceMillimetres, unit: distanceUnit) + " " + distanceUnit
         }
         average = summary.averageSpeedMillimetresPerSecond.map {
             RideUnits.speedText(millimetresPerSecond: Int64(clamping: $0)) + " " + RideUnits.speedUnit
@@ -43,8 +44,14 @@ extension WatchSnapshot {
         if let raw = t.speed, include(t.speedObservedAt) {
             speed = RideUnits.speedValue(millimetersPerSecond: raw.value)
         }
-        if include(t.voltageObservedAt) {
+        let batteryObservedAt =
+            t.batteryLevelReported != nil
+            ? t.batteryLevelReportedObservedAt
+            : t.batteryLevelEstimatedObservedAt
+        if include(batteryObservedAt) {
             battery = (t.batteryLevelReported ?? t.batteryLevelEstimated).map { Int($0.value) }
+        }
+        if include(t.voltageObservedAt) {
             voltage = t.voltage.map { RideUnits.voltageText(millivolts: $0.value) + " V" }
         }
         if include(t.batteryCurrentObservedAt) {
@@ -54,8 +61,14 @@ extension WatchSnapshot {
                 power = RideUnits.powerText(milliwatts: raw.value, fractionDigits: 2) + " " + RideUnits.powerUnit
             }
         }
-        motor = t.motorTemperature.map { RideUnits.temperatureText(millicelsius: $0.value) + "°C" }
-        controller = t.controllerTemperature.map { RideUnits.temperatureText(millicelsius: $0.value) + "°C" }
+        if include(t.motorTemperatureObservedAt) {
+            motor = t.motorTemperature.map { RideUnits.temperatureText(millicelsius: $0.value) + "°C" }
+        }
+        if include(t.controllerTemperatureObservedAt) {
+            controller = t.controllerTemperature.map {
+                RideUnits.temperatureText(millicelsius: $0.value) + "°C"
+            }
+        }
         marginName = board ? "Duty" : "PWM"
         if include(t.pwmObservedAt) {
             margin = ride.pwmHeadroomPermille.map { Double($0) / 10 }

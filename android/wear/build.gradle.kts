@@ -22,6 +22,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core:1.19.1")
+    implementation("androidx.wear:wear-phone-interactions:1.1.1")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
     implementation("androidx.wear.tiles:tiles:1.6.2")
     implementation("androidx.wear.watchface:watchface-complications-data-source:1.2.1")

@@ -1319,6 +1319,7 @@
 			name = Release;
 		};
 		ACCE00000000000000000067 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CODE_SIGN_ENTITLEMENTS = Apps/CutoutWatch/Watch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -1337,6 +1338,8 @@
 				INFOPLIST_FILE = Apps/CutoutComplications/Info.plist;
 			}; name = Debug; };
 		ACCE00000000000000000068 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
+				ONLY_ACTIVE_ARCH = NO;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CODE_SIGN_ENTITLEMENTS = Apps/CutoutWatch/Watch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -1355,6 +1358,7 @@
 				INFOPLIST_FILE = Apps/CutoutComplications/Info.plist;
 			}; name = Release; };
 		ACCE000000000000000000CB /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CODE_SIGN_ENTITLEMENTS = Apps/CutoutWatch/Watch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -1375,6 +1379,8 @@
 				INFOPLIST_KEY_WKApplication = YES;
 			}; name = Debug; };
 		ACCE000000000000000000CC /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
+				ONLY_ACTIVE_ARCH = NO;
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CODE_SIGN_ENTITLEMENTS = Apps/CutoutWatch/Watch.entitlements;
 				CODE_SIGN_STYLE = Automatic;

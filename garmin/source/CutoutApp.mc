@@ -53,8 +53,10 @@ class CutoutApp extends Application.AppBase {
         var publishedAtSeconds = data.get("publishedAtEpochSeconds");
         var nowEpochSeconds = Time.now().value().toLong();
         var ageSeconds = publishedAtSeconds == null ? -1 : nowEpochSeconds - publishedAtSeconds.toLong();
-        var fresh = data.get("fresh") == true && ageSeconds >= 0 && ageSeconds <= 1;
-        var remainingMs = fresh ? 2000 - ageSeconds * 1000 : 0;
+        // Both timestamps have one-second precision. Reserve a full second for
+        // truncation so delivery cannot renew a sample past its two-second TTL.
+        var fresh = data.get("fresh") == true && ageSeconds == 0;
+        var remainingMs = fresh ? 1000 : 0;
         Application.Storage.setValue("fresh", fresh);
         Application.Storage.setValue("speed", data.get("speed"));
         Application.Storage.setValue("battery", data.get("battery"));
@@ -82,8 +84,9 @@ class CutoutView extends WatchUi.View {
     function onUpdate(dc as Graphics.Dc) as Void {
         var connected = Application.Storage.getValue("connected");
         var fresh = Application.Storage.getValue("fresh");
-        var live = connected == true && fresh == true;
-        var status = connected == true && fresh == true ? "LIVE RIDE" : (connected == true ? "STALE" : "DISCONNECTED");
+        var now = System.getTimer();
+        var live = connected == true && fresh == true && _rideExpiresAt != 0 && now < _rideExpiresAt;
+        var status = live ? "LIVE RIDE" : (connected == true ? "STALE" : "DISCONNECTED");
         var speed = live ? Application.Storage.getValue("speed") : null;
         var battery = live ? Application.Storage.getValue("battery") : null;
         var alert = Application.Storage.getValue("alert");

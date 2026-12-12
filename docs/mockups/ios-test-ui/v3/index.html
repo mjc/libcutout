@@ -24,6 +24,7 @@ footer{margin-top:14px;font-size:13px}
 .slot{flex:1;min-width:0;max-width:402px}
 .caption{text-align:center;margin-top:12px;font-size:14px;font-weight:600}
 .phone{--bg:#0a0b0d;--panel:#191b1f;--raised:#24272b;--line:#ffffff19;--ink:#f9f9fa;--muted:#aaafb9;--gold:#ffda39;--blue:#6ad5ff;--mint:#66e5af;--red:#ff786e;--orange:#ffb352;position:relative;isolation:isolate;overflow:hidden;background:var(--bg);color:var(--ink);font-size:16px;letter-spacing:-.3px;width:402px;height:874px;border-radius:54px;box-shadow:0 0 0 1px #8885,inset 0 0 0 3px #80808022;font-variant-numeric:tabular-nums;color-scheme:dark}
+.phone.fullbleed{border-radius:0;box-shadow:none}
 .day{--bg:#f1f2f5;--ink:#14171d;--panel:white;--raised:#e4e7ed;--line:#17213421;--muted:#565d68;--gold:#885600;--mint:#00734c;--blue:#006798;--red:#bd2823;--orange:#a74a00;color-scheme:light}
 .phone svg{display:block;flex-shrink:0}
 .phone button{touch-action:manipulation}
@@ -244,8 +245,8 @@ function packPage(id){
  ${list('Pack health',item('layers','Cell groups','30S','aeroCells','Group 17 lowest · 3.861 V','mint'),item('pulse','Balancing',charging?'Active':'Idle'),item('bolt','Discharge','Enabled'),item('check','Faults','None reported','','','mint'))}
  ${charging?btn('spot','Charging location','primary'):btn('charging','View charging session','pill gold')}`
 }
-function cellPage(id){
- const detail=id==='group',origin=detail?sourcePack:id,small=origin==='small',partial=origin==='partial',count=small?6:partial||origin==='aeroCells'?30:40
+function cellPage(id,selection){
+ const detail=id==='group',origin=detail?selection.sourcePack:id,small=origin==='small',partial=origin==='partial',count=small?6:partial||origin==='aeroCells'?30:40
  const cells=data40.slice(0,count).map((v,i)=>{
  const missing=partial&&[6,11,12,24].includes(i)
  const col=missing?'muted':v===61?'orange':v===84?'blue':'mint'
@@ -256,8 +257,8 @@ function cellPage(id){
  `<div class="panel" style="padding:14px">${split([partial?'Reported':'Spread',partial?'26/30':small?'5':'23',partial?'':'mV'],['Lowest',small?'3.875':'3.861','V'],['Highest',small?'3.880':'3.884','V'])}</div>
  <div class="cells">${cells}</div><div class="between sub"><span class="orange">● Low · G17</span><span class="mint">● Other groups</span><span class="blue">● High · G18</span></div>
  ${partial?info('4 missing readings','Groups 7, 12, 13 and 25 have no recent data. The range covers reported groups only.','warn','orange'):''}
- ${detail?`<div class="sheet"><div class="grab"></div><div class="between"><h2>Group ${chosen}</h2>${circle(sourcePack,'close','Close')}</div>${num(voltage(chosen),'V','big')}${trace('blue',75)}
- ${list('',item('pulse','From mean',(data40[chosen-1]-(small?78:79))+' mV'),item('temp','Temperature','35.2°C'),item('cell','Resistance','2.8 mΩ'),item('bolt','Balancing','Off'))}${btn(sourcePack,'Done','primary')}</div>`:''}`)
+ ${detail?`<div class="sheet"><div class="grab"></div><div class="between"><h2>Group ${selection.chosen}</h2>${circle(selection.sourcePack,'close','Close')}</div>${num(voltage(selection.chosen),'V','big')}${trace('blue',75)}
+ ${list('',item('pulse','From mean',(data40[selection.chosen-1]-(small?78:79))+' mV'),item('temp','Temperature','35.2°C'),item('cell','Resistance','2.8 mΩ'),item('bolt','Balancing','Off'))}${btn(selection.sourcePack,'Done','primary')}</div>`:''}`)
 }
 function machine(board=false){
  return `<svg width="106" height="106" viewBox="0 0 106 106" fill="none" stroke-linejoin="round"><ellipse cx="53" cy="94" rx="41" ry="6" fill="#0003"/>
@@ -278,11 +279,11 @@ function garage(id){
 function art(n=0){
  return `<svg viewBox="0 0 160 160" width="100%" style="background:${['#f8985f','#9172eb','#58aac9'][n%3]}"><circle cx="100" cy="58" r="34" fill="#ffdf88"/><path d="M0 113 47 63 83 90 114 71 160 95V160H0Z" fill="#932f50"/><path d="M0 95 47 119 98 84 160 102V160H0Z" fill="#343256"/><path d="M0 140 60 122 124 129 160 108V160H0Z" fill="#19162d"/><path d="M88 160Q44 147 96 138T88 123L103 121Q153 133 106 141T121 160Z" fill="#ffbc70"/></svg>`
 }
-function other(id){
+function other(id,selection){
  switch(id){
  case 'connect':case 'garage':return garage(id)
  case 'pack':case 'charging':return packPage(id)
- case 'aeroCells':case 'small':case 'cells':case 'partial':case 'group':return cellPage(id)
+ case 'aeroCells':case 'small':case 'cells':case 'partial':case 'group':return cellPage(id,selection)
  case 'unknown':case 'nodata':{
  const no=id==='nodata'
  return head('Battery','more')+heroPanel(no?'Controller estimate':'Reported charge',no?'68':'72','%','gold',no?'Voltage-based estimate · 49.8 V':'Smart BMS · 81.6 V')+
@@ -361,31 +362,32 @@ const pairs=[
  ['Ride & map','ride','map'],['Connect','connect','garage'],['Boards','vesc','skate'],['Warnings','warning','lost'],['Pack','pack','charging'],['Cells','cells','group'],['Other packs','small','unknown'],['Missing data','nodata','partial'],['Ride log','history','detail'],['Charging','charge','spot'],['Tune','tune','feel'],['Setup','more','watch'],['Alerts','limits','display'],['Diagnostics','debug','capture'],['Accessories','lights','camera'],['Music','music','songs'],['Lock screen','lock','paused'],['Summary','stats','finish'],['Preferences','setup','share']
 ]
 const names={ride:'EUC · Live ride',map:'Map · Recording',vesc:'VESC · Refloat',skate:'E-skate',connect:'Nearby devices',garage:'Garage',warning:'Low headroom',lost:'Signal lost',pack:'Pack health',charging:'Charging session',aeroCells:'Aero · Group voltages',cells:'40S · Group voltages',group:'Group detail',small:'6S · Inline voltages',unknown:'Unknown topology',nodata:'Controller estimate',partial:'Partial readback',history:'Ride history',detail:'Ride detail',charge:'Charging map',spot:'Charging spot',tune:'Lights & alarms',feel:'Ride feel & modes',more:'More',watch:'Apple Watch',limits:'Ride alarms',display:'Ride display',debug:'VESC diagnostics',capture:'Bluetooth capture',lights:'Lighting',camera:'Camera',music:'Now playing',songs:'Listening history',lock:'Live Activity',paused:'Paused ride',stats:'Ride statistics',finish:'End ride',share:'Share ride',setup:'Setup'}
-let day=false,index=0,views=[],chosen=17,sourcePack='cells',backStack=[[],[]]
+let day=false,index=0,views=[],singleMode=false,cellSelections=[{chosen:17,sourcePack:'cells'},{chosen:17,sourcePack:'cells'}],backStack=[[],[]]
 const gallery=document.querySelector('#gallery'),header=document.querySelector('header'),footer=document.querySelector('footer')
-function renderPhone(id){
+function renderPhone(id,slotIndex=0){
  const tab=['ride','warning','lost','vesc','skate'].includes(id)?'ride':['map','history','detail','charge','paused','finish','spot','songs','share','stats'].includes(id)?'map':['tune','feel'].includes(id)?'tune':'more'
  const full=['map','charge','paused'].includes(id)
- const body=full?mapPage(id):tab==='ride'?cockpit(id):id==='history'?history():id==='detail'?summary():other(id)
- return `<div class="phone ${day&&id!=='lock'?'day':''} ${id==='lock'?'lock':''}" data-id="${id}">${status}${full?body:'<div class="scroll">'+body+'</div>'}${id==='lock'?'':tabs(tab)}<div class="home"></div></div>`
+ const body=full?mapPage(id):tab==='ride'?cockpit(id):id==='history'?history():id==='detail'?summary():other(id,cellSelections[slotIndex])
+ return `<div class="phone ${day&&id!=='lock'?'day':''} ${id==='lock'?'lock':''} ${singleMode?'fullbleed':''}" data-id="${id}">${status}${full?body:'<div class="scroll">'+body+'</div>'}${id==='lock'?'':tabs(tab)}<div class="home"></div></div>`
 }
 function size(){
  document.querySelectorAll('.slot').forEach(el=>{el.firstChild.style.zoom=el.clientWidth/402})
 }
 function draw(){
  header.innerHTML=btn('prev',icon('back',17),'','Previous pair')+'<select aria-label="Screen pair">'+pairs.map(([n],i)=>'<option value="'+i+'" '+(index===i?'selected':'')+'>'+String(i+1).padStart(2,'0')+' · '+n+'</option>').join('')+'</select>'+btn('next',icon('next',17),'','Next pair')+btn('theme',icon(day?'moon':'light',18),'',day?'Dark mode':'Daylight mode')+btn('reset','Reset')
- gallery.innerHTML='<div class="pair">'+views.map(id=>'<div class="slot">'+renderPhone(id)+'<div class="caption">'+names[id]+'</div></div>').join('')+'</div>'
+ gallery.innerHTML='<div class="pair">'+views.map((id,i)=>'<div class="slot">'+renderPhone(id,i)+'<div class="caption">'+names[id]+'</div></div>').join('')+'</div>'
+ if(singleMode){header.hidden=true;footer.hidden=true}
  footer.innerHTML='<span>Tap a screen to explore · Sample data</span>'+btn('next','Next pair →')
  size()
 }
-function show(i){index=(i+pairs.length)%pairs.length;views=pairs[index].slice(1);backStack=[[],[]];chosen=17;sourcePack='cells';draw()}
+function show(i){index=(i+pairs.length)%pairs.length;views=pairs[index].slice(1);backStack=[[],[]];cellSelections=[{chosen:17,sourcePack:'cells'},{chosen:17,sourcePack:'cells'}];draw()}
 function go(slot,id){
  let i=[...gallery.querySelectorAll('.slot')].indexOf(slot)
  if(!Object.hasOwn(names,id))return
  if(id===backStack[i].at(-1))backStack[i].pop()
  else if(views[i]!==id)backStack[i].push(views[i])
  views[i]=id
- slot.innerHTML=renderPhone(id)+'<div class="caption">'+names[id]+'</div>'
+ slot.innerHTML=renderPhone(id,i)+'<div class="caption">'+names[id]+'</div>'
  size()
 }
 header.onchange=e=>show(+e.target.value)
@@ -412,7 +414,7 @@ document.addEventListener('click',e=>{
  }
  }
  else if(id==='locate')slot.querySelector('.mapbox').animate([{transform:'scale(1.15)'},{transform:'scale(1)'}],{duration:400})
- else if(id?.startsWith('group-')){sourcePack=slot.firstChild.dataset.id;chosen=+id.split('-')[1];go(slot,'group')}
+ else if(id?.startsWith('group-')){const i=[...gallery.querySelectorAll('.slot')].indexOf(slot);cellSelections[i]={sourcePack:slot.firstChild.dataset.id,chosen:+id.split('-')[1]};go(slot,'group')}
  else if(id==='play'){b.innerHTML=icon(b.classList.toggle('playing')?'play':'pause',26)}
  else if(id==='pick'){b.closest('.segments').querySelectorAll('button').forEach(x=>x.classList.toggle('on',b===x))}
  else if(slot&&id){
@@ -421,6 +423,7 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
+ if(singleMode)return
  if(e.target.matches('input,select'))return
  if(e.key==='ArrowRight'||e.key==='ArrowLeft')show(index+(e.key==='ArrowRight'?1:-1))
 })
@@ -428,8 +431,9 @@ const params=new URLSearchParams(location.search)
 day=params.get('theme')==='day'
 const single=params.get('screen')
 if(Object.hasOwn(names,single)){
- document.querySelector('main').innerHTML=renderPhone(single)
- document.querySelector('.phone').style.cssText='border-radius:0;box-shadow:none'
+ singleMode=true
+ views=[single]
+ draw()
 }else show(Math.max(0,(Number.parseInt(params.get('pair'),10)||1)-1))
 </script>
 </html>

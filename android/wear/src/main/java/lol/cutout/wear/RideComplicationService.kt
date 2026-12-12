@@ -6,11 +6,14 @@ import androidx.wear.watchface.complications.data.ShortTextComplicationData
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceService.ComplicationRequestListener
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
+import androidx.wear.watchface.complications.datasource.ComplicationDataTimeline
+import androidx.wear.watchface.complications.datasource.TimeInterval
+import androidx.wear.watchface.complications.datasource.TimelineEntry
 import androidx.wear.watchface.complications.data.TimeRange
 import java.time.Instant
 
 class RideComplicationService : ComplicationDataSourceService() {
-    override fun getPreviewData(type: ComplicationType) = data(WearRideState.read(this))
+    override fun getPreviewData(type: ComplicationType) = fallbackData()
 
     override fun onComplicationRequest(
         request: ComplicationRequest,
@@ -20,21 +23,37 @@ class RideComplicationService : ComplicationDataSourceService() {
             listener.onComplicationData(null)
             return
         }
-        listener.onComplicationData(data(WearRideState.read(this)))
+        val state = WearRideState.read(this)
+        if (!state.fresh()) {
+            listener.onComplicationData(fallbackData())
+            return
+        }
+        val start = Instant.now()
+        val end = start.plusMillis(state.remainingLifetimeMs().coerceAtLeast(1L))
+        listener.onComplicationDataTimeline(
+            ComplicationDataTimeline(
+                defaultComplicationData = fallbackData(),
+                timelineEntries = listOf(
+                    TimelineEntry(
+                        validity = TimeInterval(start, end),
+                        complicationData = speedData(state),
+                    ),
+                ),
+            ),
+        )
     }
 
-    private fun data(state: WearRideState) = ShortTextComplicationData.Builder(
+    private fun fallbackData() = ShortTextComplicationData.Builder(
+        text = PlainComplicationText.Builder("--").build(),
+        contentDescription = PlainComplicationText.Builder("CutOut speed unavailable").build(),
+    ).setValidTimeRange(TimeRange.ALWAYS).build()
+
+    private fun speedData(state: WearRideState) = ShortTextComplicationData.Builder(
         text = PlainComplicationText.Builder(
-            if (!state.fresh()) "--" else "${state.speedText()} mph",
+            "${state.speedText()} mph",
         ).build(),
         contentDescription = PlainComplicationText.Builder(
-            if (!state.connected) "CutOut disconnected" else if (!state.fresh()) "CutOut telemetry stale" else "CutOut speed",
+            "CutOut speed",
         ).build(),
-    ).setValidTimeRange(TimeRange.between(
-        Instant.now(),
-        Instant.now().plusMillis(
-            if (state.fresh()) state.remainingLifetimeMs().coerceAtLeast(1L)
-            else 60L * 60L * 1_000L,
-        ),
-    )).build()
+    ).setValidTimeRange(TimeRange.ALWAYS).build()
 }

@@ -5,6 +5,8 @@ import android.util.Log
 import com.garmin.android.connectiq.ConnectIQ
 import com.garmin.android.connectiq.IQApp
 import com.garmin.android.connectiq.IQDevice
+import com.garmin.android.connectiq.exception.InvalidStateException
+import com.garmin.android.connectiq.exception.ServiceUnavailableException
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 /** Routes the bounded, Rust-backed dashboard projection to the installed Connect IQ app. */
@@ -110,25 +112,47 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     private fun register(device: IQDevice) {
-        connectIq.registerForDeviceEvents(device) { changed, status ->
-            if (status == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(changed)
-            else devices.remove(changed.deviceIdentifier)
+        try {
+            connectIq.registerForDeviceEvents(device) { changed, status ->
+                if (status == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(changed)
+                else devices.remove(changed.deviceIdentifier)
+            }
+            if (connectIq.getDeviceStatus(device) == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(device)
+        } catch (error: InvalidStateException) {
+            invalidateDevice(device, "Connect IQ is not ready to register device events", error)
+        } catch (error: ServiceUnavailableException) {
+            invalidateDevice(device, "Connect IQ service is unavailable during device registration", error)
         }
-        if (connectIq.getDeviceStatus(device) == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(device)
     }
 
     private fun resolveApplication(device: IQDevice) {
-        connectIq.getApplicationInfo(APP_ID, device, object : ConnectIQ.IQApplicationInfoListener {
-            override fun onApplicationInfoReceived(application: IQApp) {
-                if (application.status == IQApp.IQAppStatus.INSTALLED) {
-                    devices[device.deviceIdentifier] = device to application
-                    sendLatestTelemetry()
+        try {
+            connectIq.getApplicationInfo(APP_ID, device, object : ConnectIQ.IQApplicationInfoListener {
+                override fun onApplicationInfoReceived(application: IQApp) {
+                    if (application.status == IQApp.IQAppStatus.INSTALLED) {
+                        devices[device.deviceIdentifier] = device to application
+                        sendLatestTelemetry()
+                    }
                 }
-            }
-            override fun onApplicationNotInstalled(applicationId: String) {
-                devices.remove(device.deviceIdentifier)
-            }
-        })
+                override fun onApplicationNotInstalled(applicationId: String) {
+                    devices.remove(device.deviceIdentifier)
+                }
+            })
+        } catch (error: InvalidStateException) {
+            invalidateDevice(device, "Connect IQ state changed while resolving the watch app", error)
+        } catch (error: ServiceUnavailableException) {
+            invalidateDevice(device, "Connect IQ service became unavailable while resolving the watch app", error)
+        }
+    }
+
+    private fun invalidateDevice(device: IQDevice, reason: String, error: Exception) {
+        devices.remove(device.deviceIdentifier)
+        try {
+            connectIq.unregisterForDeviceEvents(device)
+        } catch (unregisterError: InvalidStateException) {
+            Log.d(TAG, "Could not unregister the unavailable Connect IQ device", unregisterError)
+        }
+        Log.w(TAG, "$reason; a later device discovery can register it again", error)
     }
 
     private fun send(data: Map<String, Any>) {

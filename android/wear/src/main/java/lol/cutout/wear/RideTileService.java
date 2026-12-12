@@ -16,16 +16,9 @@ public final class RideTileService extends TileService {
         WearRideState state = WearRideState.Companion.read(this);
         long now = System.currentTimeMillis();
         TimelineBuilders.Timeline.Builder timeline = new TimelineBuilders.Timeline.Builder();
-        if (state.fresh()) {
-            long liveUntil = now + Math.max(1L, state.remainingLifetimeMs());
-            timeline.addTimelineEntry(entry(liveLayout(state), now, liveUntil));
-            timeline.addTimelineEntry(entry(fallbackLayout("STALE"), liveUntil, Long.MAX_VALUE));
-        } else {
-            timeline.addTimelineEntry(entry(
-                    fallbackLayout(state.getConnected() ? "STALE" : "DISCONNECTED"),
-                    now,
-                    Long.MAX_VALUE));
-        }
+        // Tile timeline transitions can be delayed or throttled past the telemetry expiry.
+        // Always label this immutable tile snapshot as the last observed reading instead.
+        timeline.addTimelineEntry(entry(lastObservedLayout(state), now, Long.MAX_VALUE));
         return Futures.immediateFuture(new TileBuilders.Tile.Builder()
                 .setResourcesVersion("1")
                 .setTileTimeline(timeline.build())
@@ -59,24 +52,17 @@ public final class RideTileService extends TileService {
                 .build();
     }
 
-    private static LayoutElementBuilders.Layout liveLayout(WearRideState state) {
+    private static LayoutElementBuilders.Layout lastObservedLayout(WearRideState state) {
+        String status = state.getPublishedAtEpochMs() > 0L
+                ? "LAST OBSERVED " + android.text.format.DateFormat.format("HH:mm", state.getPublishedAtEpochMs())
+                : state.getConnected() ? "WAITING FOR DATA" : "DISCONNECTED";
         LayoutElementBuilders.Column root = new LayoutElementBuilders.Column.Builder()
-                .addContent(text("LIVE RIDE", 12f))
+                .addContent(text(status, 12f))
                 .addContent(text(state.speedText() + " mph", 28f))
                 .addContent(text("Battery " + (state.getBatteryPercent() == null
                         ? "--" : state.getBatteryPercent() + "%"), 14f))
                 .addContent(text("Margin " + (state.getHeadroomPermille() == null
                         ? "--" : (state.getHeadroomPermille() / 10) + "%"), 14f))
-                .build();
-        return new LayoutElementBuilders.Layout.Builder().setRoot(root).build();
-    }
-
-    private static LayoutElementBuilders.Layout fallbackLayout(String status) {
-        LayoutElementBuilders.Column root = new LayoutElementBuilders.Column.Builder()
-                .addContent(text(status, 12f))
-                .addContent(text("-- mph", 28f))
-                .addContent(text("Battery --", 14f))
-                .addContent(text("Margin --", 14f))
                 .build();
         return new LayoutElementBuilders.Layout.Builder().setRoot(root).build();
     }

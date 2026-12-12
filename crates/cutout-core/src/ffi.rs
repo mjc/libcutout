@@ -3283,11 +3283,20 @@ pub struct TelemetryDeltaDto {
     /// Controller temperature in millicelsius.
     pub controller_temperature: Option<TemperatureReadingDto>,
 
+    /// Observation time of the retained controller temperature.
+    pub controller_temperature_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Motor temperature in millicelsius.
     pub motor_temperature: Option<TemperatureReadingDto>,
 
+    /// Observation time of the retained motor temperature.
+    pub motor_temperature_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Battery temperature in millicelsius.
     pub battery_temperature: Option<TemperatureReadingDto>,
+
+    /// Observation time of the retained battery temperature.
+    pub battery_temperature_observed_at_ms: Option<MonotonicMillisDto>,
 
     /// PWM update, preserving explicit invalidation across the projection.
     pub pwm: crate::TelemetryFieldUpdate<DutyCycleReadingDto>,
@@ -3330,8 +3339,17 @@ impl From<TelemetryDelta> for TelemetryDeltaDto {
             motor_current: delta.motor_current.map(Into::into),
             power: delta.power.map(Into::into),
             controller_temperature: delta.controller_temperature.map(Into::into),
+            controller_temperature_observed_at_ms: delta
+                .controller_temperature
+                .map(|_| MonotonicMillisDto::from_core(delta.at_ms)),
             motor_temperature: delta.motor_temperature.map(Into::into),
+            motor_temperature_observed_at_ms: delta
+                .motor_temperature
+                .map(|_| MonotonicMillisDto::from_core(delta.at_ms)),
             battery_temperature: delta.battery_temperature.map(Into::into),
+            battery_temperature_observed_at_ms: delta
+                .battery_temperature
+                .map(|_| MonotonicMillisDto::from_core(delta.at_ms)),
             pwm: delta.pwm.map(Into::into),
             distance: delta.distance.map(Into::into),
             trip_distance: delta.trip_distance.map(Into::into),
@@ -3450,11 +3468,20 @@ pub struct TelemetrySnapshotDto {
     /// Controller temperature in millicelsius.
     pub controller_temperature: Option<TemperatureReadingDto>,
 
+    /// Observation time of the retained controller temperature.
+    pub controller_temperature_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Motor temperature in millicelsius.
     pub motor_temperature: Option<TemperatureReadingDto>,
 
+    /// Observation time of the retained motor temperature.
+    pub motor_temperature_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Battery temperature in millicelsius.
     pub battery_temperature: Option<TemperatureReadingDto>,
+
+    /// Observation time of the retained battery temperature.
+    pub battery_temperature_observed_at_ms: Option<MonotonicMillisDto>,
 
     /// PWM duty in permille.
     pub pwm: Option<DutyCycleReadingDto>,
@@ -3517,8 +3544,17 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
             motor_current: snapshot.motor_current.map(Into::into),
             power: snapshot.power.map(Into::into),
             controller_temperature: snapshot.controller_temperature.map(Into::into),
+            controller_temperature_observed_at_ms: snapshot
+                .controller_temperature_observed_at_ms
+                .map(MonotonicMillisDto::from_core),
             motor_temperature: snapshot.motor_temperature.map(Into::into),
+            motor_temperature_observed_at_ms: snapshot
+                .motor_temperature_observed_at_ms
+                .map(MonotonicMillisDto::from_core),
             battery_temperature: snapshot.battery_temperature.map(Into::into),
+            battery_temperature_observed_at_ms: snapshot
+                .battery_temperature_observed_at_ms
+                .map(MonotonicMillisDto::from_core),
             pwm: snapshot.pwm.map(Into::into),
             distance: snapshot.distance.map(Into::into),
             trip_distance: snapshot.trip_distance.map(Into::into),

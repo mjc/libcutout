@@ -21,7 +21,11 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     private var observedSnapshot: uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto? = null
     private val observers = listOf(
         app.bluetooth.addObserver(::publish),
-        app.phoneAlarms.addAlarmObserver { event -> publishAlarm(event); garmin.publishAlarm(event) },
+        app.phoneAlarms.addAlarmObserver { requestId, event ->
+            publishAlarm(requestId, event)
+            garmin.publishAlarm(event)
+        },
+        app.phoneAlarms.addAlarmCancellationObserver(::cancelAlarm),
     )
 
     fun start() {
@@ -106,14 +110,28 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         garmin.publish(presentation, headroom?.toInt())
     }
 
-    private fun publishAlarm(event: MobilePhoneAlarmEventDto) {
+    private fun publishAlarm(requestId: ULong, event: MobilePhoneAlarmEventDto) {
         val (title, body) = event.notificationText(context)
+        val createdAt = System.currentTimeMillis()
         val message = DataMap().apply {
             putString("type", "alert")
+            putLong("requestId", requestId.toLong())
             putString("title", title)
             putString("body", body)
-            putLong("createdAtElapsedMs", SystemClock.elapsedRealtime())
+            putLong("createdAtEpochMs", createdAt)
+            putLong("expiresAtEpochMs", createdAt + WEAR_ALARM_MAX_AGE_MS)
         }
+        sendAlarmMessage(message)
+    }
+
+    private fun cancelAlarm(requestId: ULong) {
+        sendAlarmMessage(DataMap().apply {
+            putString("type", "cancel")
+            putLong("requestId", requestId.toLong())
+        })
+    }
+
+    private fun sendAlarmMessage(message: DataMap) {
         val bytes = message.toByteArray()
         Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { nodes ->
             nodes.forEach { node -> messageClient.sendMessage(node.id, ALARM_PATH, bytes) }
@@ -124,5 +142,6 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         const val RIDE_PATH = "/cutout/ride/v1"
         const val ALARM_PATH = "/cutout/alarm/v1"
         private const val MAX_TELEMETRY_AGE_MS = 2_000L
+        private const val WEAR_ALARM_MAX_AGE_MS = 30_000L
     }
 }

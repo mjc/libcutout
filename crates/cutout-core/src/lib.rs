@@ -7944,11 +7944,20 @@ pub struct TelemetrySnapshot {
     /// Latest known controller temperature in millicelsius.
     pub controller_temperature: Option<Measured<Temperature>>,
 
+    /// Timestamp of the delta that last supplied the controller temperature.
+    pub controller_temperature_observed_at_ms: Option<MonotonicTimestamp>,
+
     /// Latest known motor temperature in millicelsius.
     pub motor_temperature: Option<Measured<Temperature>>,
 
+    /// Timestamp of the delta that last supplied the motor temperature.
+    pub motor_temperature_observed_at_ms: Option<MonotonicTimestamp>,
+
     /// Latest known battery temperature in millicelsius.
     pub battery_temperature: Option<Measured<Temperature>>,
+
+    /// Timestamp of the delta that last supplied the battery temperature.
+    pub battery_temperature_observed_at_ms: Option<MonotonicTimestamp>,
 
     /// Latest known PWM duty in permille.
     pub pwm: Option<Measured<DutyCycle>>,
@@ -8036,12 +8045,15 @@ impl TelemetrySnapshot {
         }
         if delta.controller_temperature.is_some() {
             self.controller_temperature = delta.controller_temperature;
+            self.controller_temperature_observed_at_ms = Some(delta.at_ms);
         }
         if delta.motor_temperature.is_some() {
             self.motor_temperature = delta.motor_temperature;
+            self.motor_temperature_observed_at_ms = Some(delta.at_ms);
         }
         if delta.battery_temperature.is_some() {
             self.battery_temperature = delta.battery_temperature;
+            self.battery_temperature_observed_at_ms = Some(delta.at_ms);
         }
         match delta.pwm {
             TelemetryFieldUpdate::Unchanged => {}
@@ -10419,13 +10431,19 @@ mod tests {
             Some(Measured::reported(Temperature::from_millicelsius(35_000)))
         );
         assert_eq!(
+            snapshot.controller_temperature_observed_at_ms,
+            Some(ms(300))
+        );
+        assert_eq!(
             snapshot.motor_temperature,
             Some(Measured::reported(Temperature::from_millicelsius(45_000)))
         );
+        assert_eq!(snapshot.motor_temperature_observed_at_ms, Some(ms(300)));
         assert_eq!(
             snapshot.battery_temperature,
             Some(Measured::reported(Temperature::from_millicelsius(31_000)))
         );
+        assert_eq!(snapshot.battery_temperature_observed_at_ms, Some(ms(300)));
         assert_eq!(
             snapshot.battery_level_reported,
             Some(Measured::reported(BatteryLevel::from_percent(80)))

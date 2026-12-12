@@ -1417,8 +1417,11 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let powerFlow: PowerFlowDirection?
     public let voltageSag: VoltageDelta?
     public let controllerTemperature: Temperature?
+    public let controllerTemperatureObservedAt: MonotonicMilliseconds?
     public let motorTemperature: Temperature?
+    public let motorTemperatureObservedAt: MonotonicMilliseconds?
     public let batteryTemperature: Temperature?
+    public let batteryTemperatureObservedAt: MonotonicMilliseconds?
     public let pwm: DutyCycle?
     public let distance: Distance?
     public let tripDistance: Distance?
@@ -1428,7 +1431,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let roll: Angle?
     public let footpad: FootpadTelemetry?
     public let batteryLevelReported: BatteryLevel?
+    public let batteryLevelReportedObservedAt: MonotonicMilliseconds?
     public let batteryLevelEstimated: BatteryLevel?
+    public let batteryLevelEstimatedObservedAt: MonotonicMilliseconds?
     public let chargeMode: ChargeMode?
     public let chargeEstimate: ChargeEstimateState?
     public let riderDashboardProjection: RiderDashboardProjection
@@ -1453,8 +1458,11 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         powerFlow: PowerFlowDirection? = nil,
         voltageSag: VoltageDelta? = nil,
         controllerTemperature: Temperature? = nil,
+        controllerTemperatureObservedAt: MonotonicMilliseconds? = nil,
         motorTemperature: Temperature? = nil,
+        motorTemperatureObservedAt: MonotonicMilliseconds? = nil,
         batteryTemperature: Temperature? = nil,
+        batteryTemperatureObservedAt: MonotonicMilliseconds? = nil,
         pwm: DutyCycle? = nil,
         distance: Distance? = nil,
         tripDistance: Distance? = nil,
@@ -1464,7 +1472,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         roll: Angle? = nil,
         footpad: FootpadTelemetry? = nil,
         batteryLevelReported: BatteryLevel? = nil,
+        batteryLevelReportedObservedAt: MonotonicMilliseconds? = nil,
         batteryLevelEstimated: BatteryLevel? = nil,
+        batteryLevelEstimatedObservedAt: MonotonicMilliseconds? = nil,
         chargeMode: ChargeMode? = nil,
         chargeEstimate: ChargeEstimateState? = nil,
         riderDashboardProjection: RiderDashboardProjection? = nil
@@ -1488,8 +1498,11 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.powerFlow = powerFlow
         self.voltageSag = voltageSag
         self.controllerTemperature = controllerTemperature
+        self.controllerTemperatureObservedAt = controllerTemperatureObservedAt
         self.motorTemperature = motorTemperature
+        self.motorTemperatureObservedAt = motorTemperatureObservedAt
         self.batteryTemperature = batteryTemperature
+        self.batteryTemperatureObservedAt = batteryTemperatureObservedAt
         self.pwm = pwm
         self.distance = distance
         self.tripDistance = tripDistance
@@ -1499,7 +1512,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.roll = roll
         self.footpad = footpad
         self.batteryLevelReported = batteryLevelReported
+        self.batteryLevelReportedObservedAt = batteryLevelReportedObservedAt
         self.batteryLevelEstimated = batteryLevelEstimated
+        self.batteryLevelEstimatedObservedAt = batteryLevelEstimatedObservedAt
         self.chargeMode = chargeMode
         self.chargeEstimate = chargeEstimate
         self.riderDashboardProjection =
@@ -1555,8 +1570,17 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
                 VoltageDelta(value: $0.deltaMillivolts)
             } ?? dto.voltageSag?.value,
             controllerTemperature: dto.controllerTemperature?.value,
+            controllerTemperatureObservedAt: dto.controllerTemperatureObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             motorTemperature: dto.motorTemperature?.value,
+            motorTemperatureObservedAt: dto.motorTemperatureObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             batteryTemperature: dto.batteryTemperature?.value,
+            batteryTemperatureObservedAt: dto.batteryTemperatureObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             pwm: dto.pwm,
             distance: dto.distance?.value,
             tripDistance: dto.tripDistance?.value,
@@ -1566,7 +1590,13 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             roll: dto.roll?.value,
             footpad: dto.footpad.map(FootpadTelemetry.init),
             batteryLevelReported: dto.batteryLevelReported?.value,
+            batteryLevelReportedObservedAt: dto.batteryLevelReportedObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             batteryLevelEstimated: dto.batteryLevelEstimated?.value,
+            batteryLevelEstimatedObservedAt: dto.batteryLevelEstimatedObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             chargeMode: dto.chargeMode.map { ChargeMode($0.value) },
             chargeEstimate: chargeEstimate,
             riderDashboardProjection: mobileRiderDashboardProjection(snapshot: dto)

@@ -209,7 +209,7 @@ struct AppSetupView: View {
                         .toolbar { doneToolbar }
                 #if os(iOS)
                     case .watch:
-                        WatchCompanionSettingsView()
+                        WatchCompanionSettingsView(model: model)
                             .toolbar { doneToolbar }
                 #endif
                 case .music:
@@ -429,6 +429,7 @@ struct PhoneRideAlarmSettingsView: View {
 
 #if os(iOS)
     private struct WatchCompanionSettingsView: View {
+        let model: CutoutAppModel
         @Environment(\.scenePhase) private var scenePhase
         @State private var activation: WCSessionActivationState = .notActivated
         @State private var isPaired = false
@@ -458,9 +459,12 @@ struct PhoneRideAlarmSettingsView: View {
                     .foregroundStyle(.secondary)
                 }
                 Section {
-                    Text("Change alert thresholds and notification permission on iPhone in Setup → Ride alarms.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    NavigationLink {
+                        PhoneRideAlarmSettingsView(model: model)
+                    } label: {
+                        Label(localizedAppText("controls.alarms.title"), systemImage: "bell.badge")
+                    }
+                    .accessibilityIdentifier("setup.apple-watch.ride-alarms")
                 }
             }
             .navigationTitle("Apple Watch")

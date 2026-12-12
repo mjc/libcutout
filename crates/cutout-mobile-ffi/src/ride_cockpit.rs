@@ -456,6 +456,9 @@ impl MobileRideCockpitTracker {
             controller_temperature: values
                 .temperature_millicelsius
                 .map(|value| Measured::reported(CoreTemperature::from_millicelsius(value))),
+            controller_temperature_observed_at_ms: values
+                .temperature_millicelsius
+                .map(|_| MonotonicTimestamp::from_milliseconds(observed_at_ms)),
             pwm: values
                 .pwm_permille
                 .map(|value| Measured::reported(CoreDutyCycle::from_permille(value))),
@@ -534,8 +537,17 @@ fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> Telemetry
             )
         }),
         controller_temperature: snapshot.controller_temperature.map(core_temperature),
+        controller_temperature_observed_at_ms: snapshot
+            .controller_temperature_observed_at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         motor_temperature: snapshot.motor_temperature.map(core_temperature),
+        motor_temperature_observed_at_ms: snapshot
+            .motor_temperature_observed_at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         battery_temperature: snapshot.battery_temperature.map(core_temperature),
+        battery_temperature_observed_at_ms: snapshot
+            .battery_temperature_observed_at_ms
+            .map(|value| MonotonicTimestamp::from_milliseconds(value.milliseconds)),
         pwm: snapshot
             .pwm
             .map(|duty| Measured::reported(CoreDutyCycle::from_permille(duty.permille))),
@@ -625,8 +637,11 @@ mod tests {
             power_flow: None,
             voltage_sag: None,
             controller_temperature: None,
+            controller_temperature_observed_at_ms: None,
             motor_temperature: None,
+            motor_temperature_observed_at_ms: None,
             battery_temperature: None,
+            battery_temperature_observed_at_ms: None,
             pwm: None,
             distance: None,
             trip_distance: None,

@@ -20,8 +20,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
     private var lastWrite = Date.distantPast
     private(set) var reconnectedUntil = Date.distantPast
-    private var lastReload = Date.distantPast
-    private let complicationReloadInterval: TimeInterval = 60 * 60
+    private var lastReload = UserDefaults.standard.object(forKey: "complicationLastReloadAt") as? Date ?? .distantPast
+    private let complicationReloadInterval: TimeInterval = 15 * 60
     private var player: AVAudioPlayer?
     private var active = false
 
@@ -69,9 +69,20 @@ final class WatchLink: NSObject, WCSessionDelegate {
             samples.append(next)
             if samples.count > 40 { samples.removeFirst() }
         }
-        let reload =
+        let lifecycleChanged =
             previous?.state != next.state
-            || now.timeIntervalSince(lastReload) >= complicationReloadInterval
+            || previous?.recording != next.recording
+        let observationChanged =
+            previous.map { old in
+                old.speed != next.speed
+                    || old.battery != next.battery
+                    || old.margin != next.margin
+                    || old.duration != next.duration
+                    || old.distance != next.distance
+            } ?? true
+        let reload =
+            lifecycleChanged
+            || (observationChanged && now.timeIntervalSince(lastReload) >= complicationReloadInterval)
         if reload || now.timeIntervalSince(lastWrite) >= 1 {
             var copy = next
             copy.notice = nil
@@ -83,6 +94,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
                 if reload {
                     WidgetCenter.shared.reloadAllTimelines()
                     lastReload = now
+                    UserDefaults.standard.set(now, forKey: "complicationLastReloadAt")
                 }
             }
         }

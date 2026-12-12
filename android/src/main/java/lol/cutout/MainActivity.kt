@@ -341,6 +341,7 @@ class MainActivity : Activity() {
         pack?.render(value)
         debug?.render(value)
         if (page == R.string.more && moreIdentity != latest.session?.identity?.toString()) renderMore()
+        updateNestedToolbar()
         updateNavigation()
         if (resumed) maintainForegroundWork()
     }
@@ -621,11 +622,15 @@ class MainActivity : Activity() {
         if (id == R.string.more) renderMore()
         if (id == R.string.setup) setup?.reload()
         if (id == R.string.captures) captures?.refresh()
-        val connectedGarage = id == R.string.devices && latest.session?.connection?.token != null
-        nestedToolbar.visibility = if (id in nestedPages || connectedGarage) View.VISIBLE else View.GONE
-        nestedTitle.text = if (connectedGarage) getString(R.string.garage_section_title) else getString(id)
+        updateNestedToolbar()
         updateCompactPlayer(app.music.latestPresentation)
         updateNavigation(); scanIfNeeded()
+    }
+
+    private fun updateNestedToolbar() {
+        val connectedGarage = page == R.string.devices && latest.session?.connection?.token != null
+        nestedToolbar.visibility = if (page in nestedPages || connectedGarage) View.VISIBLE else View.GONE
+        nestedTitle.text = if (connectedGarage) getString(R.string.garage_section_title) else getString(page)
     }
 
     private fun renderMore() {

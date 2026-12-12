@@ -3,12 +3,15 @@ package lol.cutout.wear
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
+import androidx.wear.phone.interactions.notifications.BridgingConfig
+import androidx.wear.phone.interactions.notifications.BridgingManager
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMap
@@ -17,6 +20,23 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import android.content.ComponentName
+
+class WearApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        runCatching {
+            BridgingManager.fromContext(this).setConfig(
+                BridgingConfig.Builder(this, true)
+                    .addExcludedTag(WEAR_ALARM_BRIDGE_TAG)
+                    .build(),
+            )
+        }
+    }
+
+    private companion object {
+        const val WEAR_ALARM_BRIDGE_TAG = "cutout_ride_alert"
+    }
+}
 
 class WearRideDataService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
@@ -35,9 +55,30 @@ class WearRideDataService : WearableListenerService() {
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (messageEvent.path != ALARM_PATH) return
         val data = DataMap.fromByteArray(messageEvent.data)
+        if (!data.containsKey("requestId")) return
+        val rawRequestId = data.getLong("requestId")
+        val requestId = rawRequestId.toULong()
+        val tag = alarmNotificationTag(requestId)
+        val manager = getSystemService(NotificationManager::class.java)
+        when (data.getString("type")) {
+            "cancel" -> {
+                manager.cancel(tag, ALARM_ID)
+                return
+            }
+            "alert" -> Unit
+            else -> return
+        }
+        if (!data.containsKey("expiresAtEpochMs")) return
+        val now = System.currentTimeMillis()
+        val expiresAt = data.getLong("expiresAtEpochMs")
+        val remainingLifetime = expiresAt - now
+        if (remainingLifetime <= 0L) return
+
+        val createdAt = data.getLong("createdAtEpochMs", expiresAt - ALARM_MAX_AGE_MS)
+        if (createdAt > now || expiresAt - createdAt !in 1L..ALARM_MAX_AGE_MS) return
+        if (!rememberAlarm("$rawRequestId:$createdAt", now)) return
         val title = data.getString("title") ?: "Ride alert"
         val body = data.getString("body") ?: "Check your ride"
-        val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(NotificationChannel(ALARM_CHANNEL, "Ride alerts", NotificationManager.IMPORTANCE_HIGH))
         }
@@ -45,12 +86,26 @@ class WearRideDataService : WearableListenerService() {
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle(title).setContentText(body)
             .setCategory(Notification.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
-            .setDefaults(Notification.DEFAULT_VIBRATE).setAutoCancel(true).build()
-        manager.notify(ALARM_ID, notification)
+            .setDefaults(Notification.DEFAULT_VIBRATE).setAutoCancel(true)
+            .setWhen(createdAt).setShowWhen(true).setTimeoutAfter(remainingLifetime)
+            .build()
+        manager.notify(tag, ALARM_ID, notification)
         val vibrator = if (Build.VERSION.SDK_INT >= 31) {
             getSystemService(VibratorManager::class.java).defaultVibrator
         } else @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
         vibrator.vibrate(VibrationEffect.createOneShot(350L, VibrationEffect.DEFAULT_AMPLITUDE))
+    }
+
+    private fun rememberAlarm(key: String, now: Long): Boolean {
+        val preferences = getSharedPreferences(ALARM_PREFERENCES, Context.MODE_PRIVATE)
+        val seen = preferences.getStringSet(SEEN_ALARM_KEYS, emptySet()).orEmpty().toMutableSet()
+        seen.removeAll { value ->
+            val createdAt = value.substringAfterLast(':').toLongOrNull()
+            createdAt == null || now - createdAt > ALARM_MAX_AGE_MS
+        }
+        if (!seen.add(key)) return false
+        preferences.edit().putStringSet(SEEN_ALARM_KEYS, seen).apply()
+        return true
     }
 
     companion object {
@@ -58,5 +113,9 @@ class WearRideDataService : WearableListenerService() {
         private const val ALARM_PATH = "/cutout/alarm/v1"
         private const val ALARM_CHANNEL = "cutout_ride_alerts"
         private const val ALARM_ID = 1104
+        private const val ALARM_PREFERENCES = "wear_alarms"
+        private const val SEEN_ALARM_KEYS = "seen_alarm_keys"
+        private const val ALARM_MAX_AGE_MS = 30_000L
+        private fun alarmNotificationTag(requestId: ULong) = "cutout-alarm-$requestId"
     }
 }

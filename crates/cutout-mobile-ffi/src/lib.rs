@@ -5874,11 +5874,20 @@ pub struct MobileTelemetrySnapshotDto {
     /// Reported controller temperature.
     pub controller_temperature: Option<TemperatureReading>,
 
+    /// Timestamp of the most recent delta that supplied the controller temperature.
+    pub controller_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
     /// Reported motor temperature.
     pub motor_temperature: Option<TemperatureReading>,
 
+    /// Timestamp of the most recent delta that supplied the motor temperature.
+    pub motor_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
     /// Reported battery temperature.
     pub battery_temperature: Option<TemperatureReading>,
+
+    /// Timestamp of the most recent delta that supplied the battery temperature.
+    pub battery_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
 
     /// Reported PWM duty in permille.
     pub pwm: Option<DutyCycle>,
@@ -17015,8 +17024,17 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             }),
             voltage_sag: None,
             controller_temperature: snapshot.controller_temperature.map(Into::into),
+            controller_temperature_observed_at_ms: snapshot
+                .controller_temperature_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             motor_temperature: snapshot.motor_temperature.map(Into::into),
+            motor_temperature_observed_at_ms: snapshot
+                .motor_temperature_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             battery_temperature: snapshot.battery_temperature.map(Into::into),
+            battery_temperature_observed_at_ms: snapshot
+                .battery_temperature_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             pwm: snapshot.pwm.map(Into::into),
             distance: snapshot.distance.map(Into::into),
             trip_distance: snapshot.trip_distance.map(Into::into),
@@ -18878,9 +18896,11 @@ mod tests {
             controller_temperature: Some(Measured::reported(
                 cutout_core::Temperature::from_millicelsius(42_000),
             )),
+            controller_temperature_observed_at_ms: Some(MonotonicTimestamp::new(71)),
             motor_temperature: Some(Measured::reported(
                 cutout_core::Temperature::from_millicelsius(54_000),
             )),
+            motor_temperature_observed_at_ms: Some(MonotonicTimestamp::new(72)),
             pwm: Some(Measured::reported(cutout_core::DutyCycle::from_permille(
                 1_000,
             ))),
@@ -18893,6 +18913,14 @@ mod tests {
         assert_eq!(
             mobile_snapshot.battery_level_estimated_observed_at_ms,
             Some(MobileMonotonicMillisDto { milliseconds: 77 })
+        );
+        assert_eq!(
+            mobile_snapshot.controller_temperature_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 71 })
+        );
+        assert_eq!(
+            mobile_snapshot.motor_temperature_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 72 })
         );
 
         let projection = mobile_rider_dashboard_projection(mobile_snapshot);
@@ -24512,8 +24540,11 @@ mod tests {
             power_flow: Some(power_flow),
             voltage_sag: None,
             controller_temperature: None,
+            controller_temperature_observed_at_ms: None,
             motor_temperature: None,
+            motor_temperature_observed_at_ms: None,
             battery_temperature: None,
+            battery_temperature_observed_at_ms: None,
             pwm: None,
             distance: None,
             trip_distance: None,

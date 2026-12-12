@@ -38,16 +38,16 @@ data class WearRideState(
                 connected = p.getBoolean("connected", false),
                 stale = p.getBoolean("stale", true) || agedOut,
                 speedMmPerSecond = p.getInt("speedMmPerSecond", Int.MIN_VALUE).takeIf {
-                    p.getBoolean("hasSpeed", false) && !agedOut
+                    p.getBoolean("hasSpeed", false)
                 },
                 batteryPercent = p.getInt("batteryPercent", Int.MIN_VALUE).takeIf {
-                    p.getBoolean("hasBattery", false) && !agedOut
+                    p.getBoolean("hasBattery", false)
                 },
                 dutyPermille = p.getInt("dutyPermille", Int.MIN_VALUE).takeIf {
-                    p.getBoolean("hasPwm", false) && !agedOut
+                    p.getBoolean("hasPwm", false)
                 },
                 headroomPermille = p.getInt("headroomPermille", Int.MIN_VALUE).takeIf {
-                    p.getBoolean("hasHeadroom", false) && !agedOut
+                    p.getBoolean("hasHeadroom", false)
                 },
                 publishedAtEpochMs = publishedAt,
                 validUntilEpochMs = validUntil,
@@ -56,21 +56,27 @@ data class WearRideState(
         }
 
         fun write(context: Context, data: DataMap) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
+            val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val hasObservation = data.getBoolean("connected", false) && !data.getBoolean("stale", true) &&
+                (data.getBoolean("hasSpeed", false) || data.getBoolean("hasBattery", false) ||
+                    data.getBoolean("hasPwm", false) || data.getBoolean("hasHeadroom", false))
+            preferences.edit().apply {
                 putBoolean("connected", data.getBoolean("connected", false))
                 putBoolean("stale", data.getBoolean("stale", true))
                 putLong("updatedAtElapsedMs", data.getLong("updatedAtElapsedMs", 0L))
                 putLong("receivedAtElapsedMs", SystemClock.elapsedRealtime())
-                putLong("publishedAtEpochMs", data.getLong("publishedAtEpochMs", 0L))
-                putLong("validUntilEpochMs", data.getLong("validUntilEpochMs", 0L))
-                putBoolean("hasSpeed", data.getBoolean("hasSpeed", false))
-                putInt("speedMmPerSecond", data.getInt("speedMmPerSecond", Int.MIN_VALUE))
-                putBoolean("hasBattery", data.getBoolean("hasBattery", false))
-                putInt("batteryPercent", data.getInt("batteryPercent", Int.MIN_VALUE))
-                putBoolean("hasPwm", data.getBoolean("hasPwm", false))
-                putInt("dutyPermille", data.getInt("dutyPermille", Int.MIN_VALUE))
-                putBoolean("hasHeadroom", data.getBoolean("hasHeadroom", false))
-                putInt("headroomPermille", data.getInt("headroomPermille", Int.MIN_VALUE))
+                if (hasObservation) {
+                    putLong("publishedAtEpochMs", data.getLong("publishedAtEpochMs", 0L))
+                    putLong("validUntilEpochMs", data.getLong("validUntilEpochMs", 0L))
+                    putBoolean("hasSpeed", data.getBoolean("hasSpeed", false))
+                    putInt("speedMmPerSecond", data.getInt("speedMmPerSecond", Int.MIN_VALUE))
+                    putBoolean("hasBattery", data.getBoolean("hasBattery", false))
+                    putInt("batteryPercent", data.getInt("batteryPercent", Int.MIN_VALUE))
+                    putBoolean("hasPwm", data.getBoolean("hasPwm", false))
+                    putInt("dutyPermille", data.getInt("dutyPermille", Int.MIN_VALUE))
+                    putBoolean("hasHeadroom", data.getBoolean("hasHeadroom", false))
+                    putInt("headroomPermille", data.getInt("headroomPermille", Int.MIN_VALUE))
+                }
             }.apply()
         }
 
