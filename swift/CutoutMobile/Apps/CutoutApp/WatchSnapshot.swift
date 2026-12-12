@@ -1,0 +1,56 @@
+import Foundation
+
+/// Only presentation values cross the paired link. No device identifiers, route or commands.
+struct WatchSnapshot: Codable, Equatable, Sendable {
+    static let key = "ride.v1"
+    static let group = "group.lol.cutout.app.watch"
+    enum State: String, Codable {
+        case idle, connecting, disconnected, live, charging, delayed
+    }
+
+    struct Notice: Codable, Equatable {
+        var id = UUID()
+        var title: String
+        var body: String
+        var critical: Bool
+        var saved = false
+    }
+
+    var sent: Date
+    var expires: Date
+    var state: State
+    var speed: Double?
+    var unit = ""
+    var battery: Int?
+    var voltage: String?
+    var current: String?
+    var power: String?
+    var watts: Double?
+    var motor: String?
+    var controller: String?
+    var margin: Double?
+    var marginName = "PWM"
+    var minimum: String?
+    var duty: String?
+    var duration: String?
+    var recording = false
+    var distance: String?
+    var average: String?
+    var peak: String?
+    var alarmLimit: Int?
+    var alarmsEnabled = false
+    var authorized = false
+    var notice: Notice?
+
+    func fresh(at date: Date) -> Bool {
+        date >= sent.addingTimeInterval(-1) && date < expires
+    }
+
+    static func receive(_ data: Data, after previous: Self?, at date: Date) -> Self? {
+        guard let next = try? JSONDecoder().decode(Self.self, from: data),
+            next.sent <= date.addingTimeInterval(1),
+            previous.map({ next.sent > $0.sent || $0.sent > date.addingTimeInterval(1) }) ?? true
+        else { return nil }
+        return next
+    }
+}

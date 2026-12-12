@@ -1,0 +1,42 @@
+import CutoutMobile
+import XCTest
+
+@testable import CutoutApp
+
+final class WatchSnapshotTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 100)
+
+    func testRejectsDuplicateReorderedCorruptAndFutureMessages() throws {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
+        frame.notice = .init(title: "Warning", body: "Test", critical: false)
+        let data = try JSONEncoder().encode(frame)
+        XCTAssertEqual(WatchSnapshot.receive(data, after: nil, at: now), frame)
+        XCTAssertNil(WatchSnapshot.receive(data, after: frame, at: now))
+        XCTAssertNil(WatchSnapshot.receive(Data(), after: nil, at: now))
+        XCTAssertNil(WatchSnapshot.receive(data, after: nil, at: now.addingTimeInterval(-10)))
+        frame.sent = now.addingTimeInterval(0.5)
+        XCTAssertNil(WatchSnapshot.receive(data, after: frame, at: now))
+    }
+
+    func testOldFieldIsHiddenAndResendDoesNotRenewTelemetry() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let t = TelemetrySnapshot(
+            at: .init(4000), speed: .init(value: 5000), speedObservedAt: .init(1000),
+            voltage: .init(value: 84000), voltageObservedAt: .init(3500))
+        frame.setTelemetry(.init(telemetry: t), now: .init(5000), board: true)
+        XCTAssertNil(frame.speed)
+        XCTAssertNil(frame.battery)
+        XCTAssertNotNil(frame.voltage)
+        XCTAssertTrue(frame.fresh(at: now))
+        XCTAssertFalse(frame.fresh(at: now.addingTimeInterval(0.51)))
+    }
+
+    func testOfflineAndAbsentSamplesDoNotProduceGauges() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        frame.setTelemetry(.init(), now: .init(5000), board: false)
+        XCTAssertEqual(frame.state, .connecting)
+        frame.setTelemetry(.init(telemetry: .init(at: .init(1))), now: .init(5000), board: false)
+        XCTAssertEqual(frame.state, .delayed)
+        XCTAssertNil(frame.margin)
+    }
+}
