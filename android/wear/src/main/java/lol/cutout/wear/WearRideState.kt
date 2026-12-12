@@ -15,7 +15,9 @@ data class WearRideState(
     val validUntilEpochMs: Long,
     val receivedAtElapsedMs: Long,
 ) {
-    fun speedText() = speedMmPerSecond?.let { "%.1f".format(it / 1000.0 * 2.236936) } ?: "--"
+    val speedMph: Double? get() = speedMmPerSecond?.let { it / 1000.0 * 2.236936 }
+
+    fun speedText() = speedMph?.let { "%.1f".format(it) } ?: "--"
     fun fresh(): Boolean = !stale && connected
     fun remainingLifetimeMs(): Long {
         val wallRemaining = validUntilEpochMs - System.currentTimeMillis()

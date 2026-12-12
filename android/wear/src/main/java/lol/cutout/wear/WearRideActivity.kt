@@ -1,15 +1,15 @@
 package lol.cutout.wear
 
 import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.view.View
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
@@ -17,42 +17,33 @@ import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.DataClient
 
 class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
-    private lateinit var content: LinearLayout
-    private val refreshHandler = Handler(Looper.getMainLooper())
-    private val refresh = object : Runnable {
-        override fun run() {
-            render()
-            refreshHandler.postDelayed(this, 500L)
-        }
-    }
+    private lateinit var content: RideDial
+    private val handler = Handler(Looper.getMainLooper())
+    private val expire = Runnable { render() }
+    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(20, 20, 20, 20)
-            setBackgroundColor(Color.rgb(16, 24, 32))
-        }
+        content = RideDial(this)
         setContentView(content)
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1104)
         }
-        render()
     }
 
     override fun onResume() {
         super.onResume()
         Wearable.getDataClient(this).addListener(this)
-        refreshHandler.post(refresh)
+        resumed = true
         render()
     }
 
     override fun onPause() {
         Wearable.getDataClient(this).removeListener(this)
-        refreshHandler.removeCallbacks(refresh)
+        resumed = false
+        handler.removeCallbacks(expire)
         super.onPause()
     }
 
@@ -63,30 +54,90 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     }
 
     private fun render() {
+        if (!resumed) return
+        handler.removeCallbacks(expire)
         val ride = WearRideState.read(this)
-        val live = ride.fresh()
-        content.removeAllViews()
-        content.addView(label(if (!ride.connected) "DISCONNECTED" else if (!live) "STALE" else "CUTOUT LIVE", 12, Color.LTGRAY))
-        content.addView(label(if (live) "${ride.speedText()} mph" else "-- mph", 34, Color.WHITE, true))
-        content.addView(label(
-            "${if (live) ride.batteryPercent?.let { "$it%" } ?: "--" else "--"} battery",
-            16,
-            Color.rgb(114, 232, 180),
-        ))
-        content.addView(label(
-            "${if (live) ride.headroomPermille?.let { "${it / 10}%" } ?: "--" else "--"} headroom",
-            14,
-            Color.LTGRAY,
-        ))
-        content.addView(label("Live readings expire after 2 seconds", 10, Color.DKGRAY))
+        val remaining = ride.remainingLifetimeMs()
+        val live = ride.fresh() && remaining > 0L
+        content.show(ride, live)
+        if (live) handler.postDelayed(expire, remaining)
+    }
+}
+
+/** A single accessible instrument, sized to the inscribed circle on round and square watches. */
+private class RideDial(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val gold = Color.rgb(255, 218, 57)
+    private val mint = Color.rgb(98, 229, 184)
+    private val cyan = Color.rgb(100, 207, 255)
+    private val muted = Color.rgb(187, 193, 203)
+    private var status = ""
+    private var speed = ""
+    private var margin = ""
+    private var battery = ""
+    private var fraction = 0f
+    private var live = false
+
+    init {
+        setBackgroundColor(Color.BLACK)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
-    private fun label(text: String, size: Int, color: Int, bold: Boolean = false) = TextView(this).apply {
-        this.text = text
-        textSize = size.toFloat()
-        setTextColor(color)
-        gravity = Gravity.CENTER
-        if (bold) setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, 4, 0, 4)
+    fun show(ride: WearRideState, fresh: Boolean) {
+        live = fresh
+        status = context.getString(when {
+            !ride.connected -> R.string.offline
+            !fresh -> R.string.delayed
+            else -> R.string.live
+        })
+        val absent = "—"
+        speed = if (fresh && ride.speedMmPerSecond != null) ride.speedText() else absent
+        fraction = if (fresh) kotlin.math.abs((ride.speedMph ?: 0.0).toFloat() / 40f).coerceAtMost(1f) else 0f
+        margin = if (fresh && ride.headroomPermille != null) "${ride.headroomPermille / 10}%" else absent
+        battery = if (fresh && ride.batteryPercent != null) "${ride.batteryPercent}%" else absent
+        contentDescription = if (fresh) context.getString(R.string.readings, status, speed, margin, battery)
+            else status + ". " + context.getString(R.string.open_phone)
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val side = minOf(width, height).toFloat()
+        if (side <= 0f) return
+        canvas.translate(width / 2f, height / 2f)
+        canvas.scale(side / 200f, side / 200f)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 7f
+        paint.color = if (live) Color.rgb(68, 58, 22) else Color.DKGRAY
+        canvas.drawArc(-89f, -89f, 89f, 89f, 146f, 248f, false, paint)
+        if (fraction > 0f) {
+            paint.color = gold
+            canvas.drawArc(-89f, -89f, 89f, 89f, 146f, 248f * fraction, false, paint)
+        }
+        paint.style = Paint.Style.FILL
+        label(canvas, status, 0f, -46f, 12f, 116f, if (live) mint else gold)
+        if (!live) {
+            label(canvas, speed, 0f, 11f, 50f, 110f, muted)
+            label(canvas, context.getString(R.string.open_phone), 0f, 39f, 13f, 139f, Color.WHITE)
+            return
+        }
+        label(canvas, speed, 0f, 7f, 55f, 142f, Color.WHITE)
+        label(canvas, "mph", 0f, 26f, 14f, 60f, gold)
+        label(canvas, margin, -35f, 51f, 21f, 61f, cyan)
+        label(canvas, battery, 35f, 51f, 21f, 61f, mint)
+        label(canvas, context.getString(R.string.margin), -35f, 65f, 11f, 55f, muted)
+        label(canvas, context.getString(R.string.battery), 35f, 65f, 11f, 55f, muted)
+    }
+
+    private fun label(canvas: Canvas, text: String, x: Float, baseline: Float, size: Float, maxWidth: Float, color: Int) {
+        paint.textSize = size
+        paint.color = color
+        val measured = paint.measureText(text)
+        if (measured > maxWidth) paint.textSize *= maxWidth / measured
+        canvas.drawText(text, x, baseline, paint)
     }
 }
