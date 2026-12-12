@@ -34,6 +34,7 @@ import lol.cutout.RouteThumbnailView
 import lol.cutout.SpeedColoredRouteSegment
 import lol.cutout.WeeklyRideChartView
 import lol.cutout.buildSpeedColoredRouteSegments
+import lol.cutout.routeSegmentsForStyle
 import lol.cutout.buildThumbnailInputPointsFromTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -103,6 +104,15 @@ import java.util.concurrent.atomic.AtomicReference
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalPhase2AnalyticsAndDemoTest {
+
+    @Test
+    fun plainAndDashedRoutesBreakAtDropoutsInsideOneSegment() {
+        for (gap in listOf(false, true)) {
+            val reason = if (gap) MobileRideSegmentStartReasonDto.BACKGROUND_GAP else MobileRideSegmentStartReasonDto.INITIAL
+            val runs = routeSegmentsForStyle(listOf(1, 2, 3, 4), { 1uL }, mapOf(1uL to reason), gap) { it == 2 || it == 4 }
+            assertEquals(listOf(listOf(1, 2), listOf(3, 4)), runs)
+        }
+    }
 
     @Test
     fun weeklyChartTapFilteringMonthHeadersAndTruthfulPrChips() {

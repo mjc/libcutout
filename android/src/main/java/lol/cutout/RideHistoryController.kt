@@ -136,6 +136,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
 
     private data class RefreshPayload(
         val rides: List<MobileRideRecordDto>,
+        val retainedRide: MobileRideRecordDto?,
         val nextCursor: MobileRideCursorDto?,
         val vehicles: List<MobileRideHistoryVehicleOptionDto>,
         val rollups: Map<MobileRideHistoryPeriodDto, MobileRideHistoryRollupDto>,
@@ -159,6 +160,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         }
         val selected = state.selected.takeIf { preserveSelection }
         val preview = state.listPreviewRide.takeIf { preserveSelection }
+        val selectionEpoch = selectionRequestEpoch.get()
         val retainedRide = selected ?: preview
         val retainedCount = if (preserveSelection) state.rides.size else 0
         val cachedPointCounts = state.thumbnailPointCounts
@@ -183,11 +185,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             var cursor: MobileRideCursorDto? = null
             var page = db.listRidesFiltered(cursor, currentFilter, pageLimit)
             rides.addAll(page.rides)
-            while (page.nextCursor != null && (
-                rides.size < retainedCount ||
-                    (retainedRide != null && rides.none { it.id.bytes.contentEquals(retainedRide.id.bytes) } &&
-                        rides.size < retainedCount + pageLimit.toInt())
-            )) {
+            while (page.nextCursor != null && rides.size < retainedCount) {
                 cursor = page.nextCursor
                 page = db.listRidesFiltered(cursor, currentFilter, pageLimit)
                 rides.addAll(page.rides)
@@ -227,6 +225,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 .associate { rideIdKey(it.id) to it.summary.pointCount }
             RefreshPayload(
                 rides = rides,
+                retainedRide = retainedRide?.let { db.findRideFiltered(it.id, currentFilter) },
                 nextCursor = page.nextCursor,
                 vehicles = vehicles,
                 rollups = rollups,
@@ -237,7 +236,8 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 thumbnailPointCounts = updatedCounts,
             )
         }) { result ->
-            if (generation != queryGeneration) return@withDatabase
+            if (generation != queryGeneration || runtime.isClosed) return@withDatabase
+            val selectionChanged = selectionRequestEpoch.get() != selectionEpoch
             result.fold(
                 onSuccess = { payload ->
                     weeklyChartClockSnapshotMs = chartClockMs
@@ -252,10 +252,11 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                         vehicleKindsByPlatformId = payload.vehicleKindsByPlatformId,
                         projectedThumbnails = state.projectedThumbnails + payload.projectedThumbnails,
                         thumbnailPointCounts = state.thumbnailPointCounts + payload.thumbnailPointCounts,
-                        loading = false,
-                        error = null,
+                        loading = selectionChanged && state.loading,
+                        error = state.error.takeIf { selectionChanged },
                     )
-                    val retained = restoreRideSelection(retainedRide?.id?.bytes, payload.rides) { it.id.bytes }
+                    if (selectionChanged) return@fold
+                    val retained = payload.retainedRide
                     when {
                         selected != null && retained != null -> select(retained)
                         selected != null -> {
@@ -269,7 +270,9 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                         )
                     }
                 },
-                onFailure = { error -> state = state.copy(loading = false, error = error.message ?: "") },
+                onFailure = { error ->
+                    if (!selectionChanged) state = state.copy(loading = false, error = error.message ?: "")
+                },
             )
             notifyChanged()
         }

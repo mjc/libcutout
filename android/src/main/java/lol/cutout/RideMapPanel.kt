@@ -45,8 +45,19 @@ internal fun <T> routeSegmentsForStyle(
     segmentId: (T) -> ULong,
     reasons: Map<ULong, MobileRideSegmentStartReasonDto>,
     backgroundGap: Boolean,
-): List<List<T>> = points.groupBy(segmentId).values.filter { segment ->
-    isBackgroundGap(reasons[segmentId(segment.first())]) == backgroundGap
+    connectedToPrevious: (T) -> Boolean = { true },
+): List<List<T>> {
+    val runs = mutableListOf<MutableList<T>>()
+    var previousId: ULong? = null
+    for (point in points) {
+        val id = segmentId(point)
+        if (isBackgroundGap(reasons[id]) == backgroundGap) {
+            if (previousId != id || !connectedToPrevious(point)) runs.add(mutableListOf())
+            runs.last().add(point)
+        }
+        previousId = id
+    }
+    return runs
 }
 
 private fun segmentReasonString(reason: MobileRideSegmentStartReasonDto): Int = when (reason) {
@@ -697,7 +708,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private fun routeFeatureCollection(projection: MobileRideMapRouteProjectionDto, backgroundGap: Boolean): String {
         val reasons = projection.segments.associate { it.segmentId to it.startReason }
         val features = JSONArray()
-        routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, backgroundGap).forEach { segment ->
+        routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, backgroundGap) { it.connectedToPrevious }.forEach { segment ->
             if (segment.size < 2) return@forEach
             val coordinates = JSONArray()
             segment.forEach { coordinates.put(JSONArray().put(it.longitudeDegrees).put(it.latitudeDegrees)) }
@@ -711,9 +722,9 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private fun singletonFeatureCollection(projection: MobileRideMapRouteProjectionDto, gap: Boolean): String {
         val reasons = projection.segments.associate { it.segmentId to it.startReason }
         val features = JSONArray()
-        val groups = projection.points.groupBy { it.segmentId }.values
+        val groups = routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, gap) { it.connectedToPrevious }
         groups.forEach { segment ->
-            if (segment.size != 1 || isBackgroundGap(reasons[segment.first().segmentId]) != gap) return@forEach
+            if (segment.size != 1) return@forEach
             val point = segment.single()
             val geometry = JSONObject().put("type", "Point")
                 .put("coordinates", JSONArray().put(point.longitudeDegrees).put(point.latitudeDegrees))

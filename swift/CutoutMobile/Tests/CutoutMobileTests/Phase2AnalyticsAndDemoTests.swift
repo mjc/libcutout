@@ -521,6 +521,20 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertTrue(pevLocalizedText("ride.cockpit.trace_caption", Int64(20)).contains("20"))
     }
 
+    func testRustBackgroundGapRunsStaySeparateAndDashed() {
+        let runs = [40.0, 42.0].map { latitude in
+            MobileSpeedColoredRouteSegmentDto(
+                tier: .cruise, isBackgroundGap: true,
+                points: [
+                    .init(latitudeDegrees: latitude, longitudeDegrees: -105),
+                    .init(latitudeDegrees: latitude + 1, longitudeDegrees: -105),
+                ])
+        }
+        let segments = RideDetailRouteTraceBuilder.segments(from: runs)
+        XCTAssertEqual(segments.map(\.isBackgroundGap), [true, true])
+        XCTAssertEqual(segments.map { $0.coordinates.map(\.latitude) }, [[40, 41], [42, 43]])
+    }
+
     func testProjectedRouteExcludesBackgroundGapAndKeepsFollowingSegment() {
         let points = (0..<4).map { index in
             MobileRideMapRouteDisplayPoint(

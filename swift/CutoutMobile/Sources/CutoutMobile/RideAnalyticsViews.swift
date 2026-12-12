@@ -1749,7 +1749,13 @@ public struct RideDetailColoredSegment: Identifiable, Equatable, Sendable {
     public let tier: MobileRideSpeedIntensityTierDto
     public let coordinates: [CLLocationCoordinate2D]
 
-    public init(id: String, tier: MobileRideSpeedIntensityTierDto, coordinates: [CLLocationCoordinate2D]) {
+    public let isBackgroundGap: Bool
+
+    public init(
+        id: String, tier: MobileRideSpeedIntensityTierDto, isBackgroundGap: Bool = false,
+        coordinates: [CLLocationCoordinate2D]
+    ) {
+        self.isBackgroundGap = isBackgroundGap
         self.id = id
         self.tier = tier
         self.coordinates = coordinates
@@ -1758,6 +1764,7 @@ public struct RideDetailColoredSegment: Identifiable, Equatable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id
             && lhs.tier == rhs.tier
+            && lhs.isBackgroundGap == rhs.isBackgroundGap
             && lhs.coordinates.count == rhs.coordinates.count
             && zip(lhs.coordinates, rhs.coordinates).allSatisfy {
                 $0.latitude == $1.latitude && $0.longitude == $1.longitude
@@ -1826,11 +1833,12 @@ public enum RideDetailRouteTraceBuilder {
     ) -> [RideDetailColoredSegment] {
         var result = [RideDetailColoredSegment]()
         result.reserveCapacity(rustSegments.count)
-        for (index, segment) in rustSegments.enumerated() where !segment.isBackgroundGap && segment.points.count >= 2 {
+        for (index, segment) in rustSegments.enumerated() where segment.points.count >= 2 {
             result.append(
                 RideDetailColoredSegment(
                     id: "rust-seg-\(index)-\(segment.tier)",
                     tier: segment.tier,
+                    isBackgroundGap: segment.isBackgroundGap,
                     coordinates: segment.points.map {
                         CLLocationCoordinate2D(
                             latitude: $0.latitudeDegrees,
