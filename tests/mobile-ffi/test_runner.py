@@ -65,11 +65,13 @@ class HostCompilationTests(unittest.TestCase):
         self.compile_host(reuse=True)
 
     def test_overrides_and_unpinned_compilers_always_rebuild(self):
-        self.compile_host()
-        self.build.env["JAVA_OPTS"] = "-Xmx1G"
-        self.compile_host()
-        self.compile_host()
-        del self.build.env["JAVA_OPTS"]
+        for key, value in (("JAVA_OPTS", "-Xmx1G"), ("BASH_ENV", "/tmp/compiler-env")):
+            with self.subTest(key=key):
+                self.compile_host()
+                self.compile_host(reuse=True)
+                with patch.dict(self.build.env, {key: value}):
+                    self.compile_host()
+                    self.compile_host()
         self.compiler.return_value = str(self.jar.parent / "kotlinc")
         self.compile_host()
         self.compile_host()

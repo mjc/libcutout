@@ -239,7 +239,7 @@ class Run:
         compiler = str(Path(compiler_path).resolve()) if compiler_path else None
         java_home = str(Path(self.env.get("JAVA_HOME", "")).resolve())
         # Only the pinned Nix toolchain has immutable compiler and JDK inputs.
-        overrides = ("JAVA_OPTS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
+        overrides = ("BASH_ENV", "JAVA_OPTS", "_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS",
                      "KOTLIN_HOME", "KOTLIN_COMPILER", "KOTLIN_RUNNER", "KOTLIN_TOOL", "JAVACMD")
         pinned = (compiler and compiler.startswith("/nix/store/")
                   and java_home.startswith("/nix/store/") and not any(self.env.get(k) for k in overrides))
