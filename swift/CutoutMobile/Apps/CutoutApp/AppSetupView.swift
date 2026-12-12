@@ -477,7 +477,7 @@ struct PhoneRideAlarmSettingsView: View {
             guard activation == .activated else { return "Connecting…" }
             guard isPaired else { return "No paired Apple Watch" }
             guard watchAppInstalled else { return "Install CutOut from the Watch app" }
-            return "Connected"
+            return isReachable ? "Connected" : "Paired"
         }
 
         private var connectionColor: Color {
