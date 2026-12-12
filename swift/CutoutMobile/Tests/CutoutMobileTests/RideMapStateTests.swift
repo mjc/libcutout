@@ -1018,19 +1018,27 @@ final class RideMapStateTests: XCTestCase {
     func testMapStatePointsAfterReturnsTheCompleteRustPagedSequence() async throws {
         let state = MobileRideMapState()
         _ = try state.startGpsOnly(atMs: 1_000)
-        for offset in 0..<4_097 {
-            let monotonicMs = UInt64(1_001 + offset)
-            // One native E7 coordinate unit per millisecond is about 11 m/s.
-            // Paging needs distinct retained points, rather than clock-only observations.
-            _ = await settle(
-                state,
-                try state.ingestLocation(
+        // Checkpoint once per Rust write queue, including the final partial batch.
+        let batchSize = 64
+        for start in stride(from: 0, to: 4_097, by: batchSize) {
+            let offsets = start..<min(start + batchSize, 4_097)
+            for offset in offsets {
+                let monotonicMs = UInt64(1_001 + offset)
+                // One E7 coordinate unit per millisecond keeps distinct points at about 11 m/s.
+                let decision = try state.ingestLocation(
                     monotonicMs: monotonicMs,
                     wallClockUnixMs: 1_700_000_000_000 + monotonicMs,
                     latitudeDegrees: 40.0 + Double(offset) * 0.0000001,
                     longitudeDegrees: -105.0,
                     horizontalAccuracyMeters: 3
-                ))
+                )
+                guard case .pending = decision else { return XCTFail("Point \(offset) returned \(decision)") }
+            }
+            let outcomes = try await state.checkpoint()
+            XCTAssertEqual(outcomes.count, offsets.count)
+            for outcome in outcomes {
+                guard case .accepted = outcome.decision else { return XCTFail("Write returned \(outcome.decision)") }
+            }
         }
 
         var points: [MobileRideMapPointDto] = []

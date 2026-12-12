@@ -7,6 +7,7 @@ import SwiftUI
 struct RideMapCanvasView: View {
     private struct SegmentPath: Identifiable {
         let id: UInt64
+        let segmentId: UInt64
         let startReason: MobileRideMapSegmentStartReason
         let singletonAccessibilityLabel: String?
         var coordinates: [CLLocationCoordinate2D]
@@ -274,6 +275,10 @@ struct RideMapCanvasView: View {
         return wrapped
     }
 
+    private var fallbackGapPaths: [SegmentPath] {
+        coloredRouteSegments.contains(where: \.isBackgroundGap) ? [] : segmentPaths.filter(\.isGap)
+    }
+
     var body: some View {
         let startPoint = Self.canonicalEndpointPoint(
             in: points,
@@ -297,7 +302,7 @@ struct RideMapCanvasView: View {
         )
         let retainedSingletonSegmentIDs = Self.retainedSingletonSegmentIDs(in: points, segments: segments)
         let retainedSingletonPaths = segmentPaths.filter {
-            retainedSingletonSegmentIDs.contains($0.id) && $0.coordinates.count == 1
+            retainedSingletonSegmentIDs.contains($0.segmentId) && $0.coordinates.count == 1
         }
 
         GeometryReader { mapGeometry in
@@ -339,7 +344,7 @@ struct RideMapCanvasView: View {
                             )
                     }
                 } else {
-                    ForEach(segmentPaths.filter(\.isGap)) { segment in
+                    ForEach(fallbackGapPaths) { segment in
                         MapPolyline(coordinates: segment.coordinates)
                             .stroke(
                                 palette.mutedInk.opacity(0.6),
@@ -353,11 +358,14 @@ struct RideMapCanvasView: View {
                     ForEach(coloredRouteSegments) { segment in
                         MapPolyline(coordinates: segment.coordinates)
                             .stroke(
-                                RideSpeedIntensityStyle.color(for: segment.tier, palette: palette),
+                                segment.isBackgroundGap
+                                    ? palette.mutedInk.opacity(0.6)
+                                    : RideSpeedIntensityStyle.color(for: segment.tier, palette: palette),
                                 style: StrokeStyle(
-                                    lineWidth: 4.5,
+                                    lineWidth: segment.isBackgroundGap ? 3 : 4.5,
                                     lineCap: .round,
-                                    lineJoin: .round
+                                    lineJoin: .round,
+                                    dash: segment.isBackgroundGap ? [8, 6] : []
                                 )
                             )
                     }
@@ -549,12 +557,12 @@ struct RideMapCanvasView: View {
         var rebuilt = [SegmentPath]()
         for point in points {
             let coordinate = coordinate(for: point)
-            if rebuilt.last?.id == point.segmentId {
+            if point.connectedToPrevious, rebuilt.last?.segmentId == point.segmentId {
                 rebuilt[rebuilt.index(before: rebuilt.endIndex)].coordinates.append(coordinate)
             } else {
                 rebuilt.append(
                     SegmentPath(
-                        id: point.segmentId,
+                        id: point.sequence, segmentId: point.segmentId,
                         startReason: startReasonsBySegmentID[point.segmentId] ?? .unknown,
                         singletonAccessibilityLabel: segmentMetadataByID[point.segmentId]?
                             .singletonAccessibilityLabel,
@@ -582,14 +590,15 @@ struct RideMapCanvasView: View {
                 route.projection.segments.map { ($0.segmentId, $0.startReason) },
                 uniquingKeysWith: { first, _ in first }
             )
+            var previousSegment: UInt64?
             for point in route.projection.points {
-                let pathID = "\(route.rideID):\(point.segmentId)"
-                if rebuilt.last?.id == pathID {
+                defer { previousSegment = point.segmentId }
+                if point.connectedToPrevious, previousSegment == point.segmentId {
                     rebuilt[rebuilt.index(before: rebuilt.endIndex)].coordinates.append(coordinate(for: point))
                 } else {
                     rebuilt.append(
                         ContextSegmentPath(
-                            id: pathID,
+                            id: "\(route.rideID):\(point.sequence)",
                             startReason: reasonsBySegmentID[point.segmentId] ?? .unknown,
                             coordinates: [coordinate(for: point)]
                         )
@@ -602,12 +611,12 @@ struct RideMapCanvasView: View {
 
     private func append(_ point: MobileRideMapRouteDisplayPoint) {
         let coordinate = coordinate(for: point)
-        if segmentPaths.last?.id == point.segmentId {
+        if point.connectedToPrevious, segmentPaths.last?.segmentId == point.segmentId {
             segmentPaths[segmentPaths.index(before: segmentPaths.endIndex)].coordinates.append(coordinate)
         } else {
             segmentPaths.append(
                 SegmentPath(
-                    id: point.segmentId,
+                    id: point.sequence, segmentId: point.segmentId,
                     startReason: startReasonsBySegmentID[point.segmentId] ?? .unknown,
                     singletonAccessibilityLabel: segmentMetadataByID[point.segmentId]?
                         .singletonAccessibilityLabel,

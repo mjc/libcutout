@@ -49,10 +49,14 @@ protocol RideHistoryQuerying: Sendable {
         nowWallClockMs: UInt64,
         filter: MobileRideHistoryFilterDto
     ) throws -> MobileRideHistoryRollupDto
-    func storedHistoryWindow(
+    func rideHistoryAnalytics(
         nowWallClockMs: UInt64,
         filter: MobileRideHistoryFilterDto
-    ) throws -> [MobileRideMapHistorySummaryDto]
+    ) throws -> MobileRideHistoryAnalyticsDto
+    func projectRouteThumbnails(
+        rideIDs: [String],
+        maxPointsPerRide: UInt32
+    ) throws -> [String: [MobileRouteThumbnailPointDto]]
 }
 
 extension RideHistoryQuerying {
@@ -75,7 +79,25 @@ extension RideHistoryQuerying {
                 gapCount: 0,
                 gapThresholdMs: 5_000
             ),
-            originWallClockMs: 0
+            originWallClockMs: 0,
+            aggregates: MobileRideDetailTelemetryAggregatesDto(
+                maxSpeedMmPerS: nil,
+                averageSpeedMmPerS: nil,
+                maxPwmPermille: nil,
+                peakPwmHeldMs: nil,
+                elevationGainMm: nil,
+                elevationLossMm: nil,
+                maxTemperatureMc: nil,
+                batteryStartPercent: nil,
+                batteryEndPercent: nil,
+                batteryUsedPercent: nil,
+                maxPitchMillidegrees: nil,
+                maxAccelMilliG: nil,
+                cruiseSharePermille: 0,
+                fastSharePermille: 0,
+                sendSharePermille: 0,
+                unknownSharePermille: 0
+            )
         )
     }
 
@@ -94,12 +116,30 @@ extension RideHistoryQuerying {
         )
     }
 
-    func storedHistoryWindow(
+    func rideHistoryAnalytics(
         nowWallClockMs: UInt64,
         filter: MobileRideHistoryFilterDto
-    ) throws -> [MobileRideMapHistorySummaryDto] {
+    ) throws -> MobileRideHistoryAnalyticsDto {
         _ = (nowWallClockMs, filter)
-        return []
+        return MobileRideHistoryAnalyticsDto(
+            weeklyBuckets: [],
+            personalRecords: MobileRideHistoryPersonalRecordsDto(
+                longestRideId: nil,
+                longestRideMm: nil,
+                fastestRideId: nil,
+                fastestSpeedMmPerS: nil,
+                mostClimbRideId: nil,
+                mostClimbMm: nil
+            )
+        )
+    }
+
+    func projectRouteThumbnails(
+        rideIDs: [String],
+        maxPointsPerRide: UInt32
+    ) throws -> [String: [MobileRouteThumbnailPointDto]] {
+        _ = (rideIDs, maxPointsPerRide)
+        return [:]
     }
 }
 
@@ -141,13 +181,16 @@ final class RideHistoryModel {
 
     private(set) var error: MobileRideMapError?
     private(set) var rides = [MobileRideMapHistorySummaryDto]()
-    private(set) var weeklyWindowRides = [MobileRideMapHistorySummaryDto]()
+    private(set) var weeklyBuckets = [MobileRideHistoryWeeklyBucketDto]()
+    private(set) var selectedWeekBucket: MobileRideHistoryWeeklyBucketDto?
+    private(set) var personalRecords: MobileRideHistoryPersonalRecordsDto?
     private(set) var weeklyNowWallClockMs: UInt64 = 0
     private(set) var periodRollups = [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto]()
     private(set) var canLoadMore = false
     var searchText = "" {
         didSet {
             guard searchText != oldValue else { return }
+            selectedWeekBucket = nil
             scheduleSearchReload()
         }
     }
@@ -168,6 +211,7 @@ final class RideHistoryModel {
     private(set) var pointsTruncated = false
     private(set) var segmentsOmittedByBudget = false
     private(set) var detailDisplayPoints = [MobileRideMapRouteDisplayPoint]()
+    private(set) var detailSpeedColoredSegments = [MobileSpeedColoredRouteSegmentDto]()
     private(set) var detailRoutePresence = MobileRideMapRoutePresence.emptyRide
     private(set) var detailMusicTimeline = [MobileMusicRideEventDto]()
     private(set) var detailMusicTimelineUnavailable = false
@@ -178,6 +222,7 @@ final class RideHistoryModel {
     private(set) var detailAggregates: MobileRideDetailTelemetryAggregatesDto?
     private(set) var detailAggregatesByRideID = [String: MobileRideDetailTelemetryAggregatesDto]()
     private(set) var routeThumbnailsByRideID = [String: [MobileRouteThumbnailPointDto]]()
+    private var routeThumbnailPointCountsByRideID = [String: UInt64]()
     private(set) var detailProjectionRideID: String?
     private(set) var detailCameraRegion: MobileRideMapCameraRegion?
     private(set) var detailEndpointMetadata = MobileRideMapRouteEndpointMetadata.empty
@@ -255,9 +300,10 @@ final class RideHistoryModel {
         invalidateProjectionWork()
         isLoading = false
         self.error = error
-        if rides.isEmpty && weeklyWindowRides.isEmpty {
+        if rides.isEmpty {
             periodRollups = [:]
-            weeklyWindowRides = []
+            weeklyBuckets = []
+            personalRecords = nil
         }
         routeLoading = false
         routeError = error
@@ -295,14 +341,11 @@ final class RideHistoryModel {
     }
 
     var knownRides: [MobileRideMapHistorySummaryDto] {
-        if weeklyWindowRides.isEmpty { return rides }
-        let listedIDs = Set(rides.map(\.rideID))
-        return rides + weeklyWindowRides.filter { listedIDs.contains($0.rideID) == false }
+        rides
     }
 
     private func containsKnownRide(id rideID: String) -> Bool {
         rides.contains(where: { $0.rideID == rideID })
-            || weeklyWindowRides.contains(where: { $0.rideID == rideID })
     }
 
     func ensureSelection(requestedRideID: String?) {
@@ -377,6 +420,7 @@ final class RideHistoryModel {
                 else { return }
                 self.replaceDetailDisplayPoints(
                     result.points,
+                    speedColoredSegments: result.speedColoredSegments,
                     cameraRegion: result.canonicalCameraRegion ?? result.cameraRegion,
                     endpointMetadata: result.endpointMetadata,
                     segments: result.segments,
@@ -518,6 +562,8 @@ final class RideHistoryModel {
                 self.detailMusicTimelineUnavailable = musicHistory.error != nil
                 self.detailMusicState = musicHistory.state
                 self.detailMusicError = musicHistory.error
+                let selectedPointCount =
+                    self.rides.first(where: { $0.rideID == request.rideID })?.summary.pointCount ?? 0
                 if let projectedTimeline, !projectedTimeline.timeline.points.isEmpty {
                     let rideCreatedAt =
                         self.knownRides.first(where: { $0.rideID == request.rideID })?.createdAtMilliseconds ?? 0
@@ -526,40 +572,36 @@ final class RideHistoryModel {
                         projectedTimeline.originWallClockMs > 0
                         ? projectedTimeline.originWallClockMs
                         : rideCreatedAt
-                    let aggregateSamples = projectedTimeline.timeline.points.map {
-                        MobileRideDetailAggregateSampleDto(
-                            elapsedMs: $0.elapsedMs,
-                            speedMmPerS: $0.speedMmPerS,
-                            pwmPermille: $0.headroomPermille.map { $0 >= 1_000 ? 0 : 1_000 - $0 },
-                            altitudeMm: nil,
-                            temperatureMc: nil,
-                            batteryPercent: $0.batteryPercent,
-                            pitchMillidegrees: nil,
-                            accelMilliG: nil,
-                            segmentId: $0.segmentId
-                        )
-                    }
-                    let aggregates = mobileComputeRideDetailAggregates(samples: aggregateSamples)
+                    let aggregates = projectedTimeline.aggregates
                     self.detailAggregates = aggregates
                     self.detailAggregatesByRideID[request.rideID] = aggregates
-                    let thumbnail = RideRouteThumbnailView.buildPolyline(
-                        from: RideDetailTimelineBuilder.thumbnailInputPoints(
-                            from: projectedTimeline.timeline.points
+                    if self.routeThumbnailsByRideID[request.rideID] == nil
+                        || self.routeThumbnailPointCountsByRideID[request.rideID] != selectedPointCount
+                    {
+                        let thumbnail = RideRouteThumbnailView.buildPolyline(
+                            from: RideDetailTimelineBuilder.thumbnailInputPoints(
+                                from: projectedTimeline.timeline.points
+                            )
                         )
-                    )
-                    if !thumbnail.isEmpty {
-                        self.routeThumbnailsByRideID[request.rideID] = thumbnail
+                        if !thumbnail.isEmpty {
+                            self.routeThumbnailsByRideID[request.rideID] = thumbnail
+                            self.routeThumbnailPointCountsByRideID[request.rideID] = selectedPointCount
+                        }
                     }
                 } else {
                     self.detailTimeline = nil
                     self.detailTimelineOriginWallClockMs = 0
                     self.detailAggregates = nil
-                    if !projection.points.isEmpty {
+                    if self.routeThumbnailsByRideID[request.rideID] == nil
+                        || self.routeThumbnailPointCountsByRideID[request.rideID] != selectedPointCount,
+                        !projection.points.isEmpty
+                    {
                         let thumbnail = RideRouteThumbnailView.buildPolyline(
                             from: RideDetailTimelineBuilder.thumbnailInputPoints(from: projection.points)
                         )
                         if !thumbnail.isEmpty {
                             self.routeThumbnailsByRideID[request.rideID] = thumbnail
+                            self.routeThumbnailPointCountsByRideID[request.rideID] = selectedPointCount
                         }
                     }
                 }
@@ -567,6 +609,7 @@ final class RideHistoryModel {
                 self.detailRoutePresence = projection.presence
                 self.replaceDetailDisplayPoints(
                     projection.points,
+                    speedColoredSegments: projection.speedColoredSegments,
                     cameraRegion: projection.canonicalCameraRegion ?? projection.cameraRegion,
                     endpointMetadata: projection.endpointMetadata,
                     segments: projection.segments,
@@ -654,6 +697,7 @@ final class RideHistoryModel {
 
     private func replaceDetailDisplayPoints(
         _ points: [MobileRideMapRouteDisplayPoint],
+        speedColoredSegments: [MobileSpeedColoredRouteSegmentDto] = [],
         cameraRegion: MobileRideMapCameraRegion? = nil,
         endpointMetadata: MobileRideMapRouteEndpointMetadata = .empty,
         segments: [MobileRideMapSegmentDisplayMetadata] = [],
@@ -662,6 +706,7 @@ final class RideHistoryModel {
         segmentsOmittedByBudget: Bool = false
     ) {
         detailDisplayPoints = points
+        detailSpeedColoredSegments = speedColoredSegments
         detailCameraRegion = cameraRegion
         detailEndpointMetadata = endpointMetadata
         detailSegments = segments
@@ -727,52 +772,40 @@ final class RideHistoryModel {
 
     func loadRouteThumbnailsIfNeeded() {
         let candidateRides = knownRides
-        guard !candidateRides.isEmpty, let mapState = stateProvider() as? MobileRideMapState else { return }
-        let missingRideIDs = Set(candidateRides.map(\.rideID)).subtracting(routeThumbnailsByRideID.keys)
-        guard !missingRideIDs.isEmpty else { return }
+        guard !candidateRides.isEmpty, let state = stateProvider() else { return }
+        let staleCandidates =
+            candidateRides
+            .filter {
+                $0.summary.pointCount > 0
+                    && (routeThumbnailsByRideID[$0.rideID] == nil
+                        || routeThumbnailPointCountsByRideID[$0.rideID] != $0.summary.pointCount)
+            }
+        guard !staleCandidates.isEmpty else { return }
 
         thumbnailTask?.cancel()
         thumbnailGeneration &+= 1
         let generation = thumbnailGeneration
-        let baseFilter = historyFilter
-        let filter: MobileRideHistoryFilterDto
-        if !weeklyWindowRides.isEmpty, weeklyNowWallClockMs > 0 {
-            let fiftySixDaysMs: UInt64 = 56 * 24 * 60 * 60 * 1_000
-            let weeklyCutoff = weeklyNowWallClockMs > fiftySixDaysMs ? weeklyNowWallClockMs - fiftySixDaysMs : 0
-            let effectiveCutoff = min(baseFilter.createdAfterMilliseconds ?? weeklyCutoff, weeklyCutoff)
-            filter = MobileRideHistoryFilterDto(
-                createdAfterMilliseconds: baseFilter.createdAfterMilliseconds == nil ? nil : effectiveCutoff,
-                vehicleIdentity: baseFilter.vehicleIdentity,
-                searchText: baseFilter.searchText,
-                includeShortRides: baseFilter.includeShortRides
-            )
-        } else {
-            filter = baseFilter
-        }
+        let batch = Array(staleCandidates.prefix(64))
+        let batchIDs = batch.map(\.rideID)
+        let batchPointCounts = Dictionary(
+            uniqueKeysWithValues: batch.map { ($0.rideID, $0.summary.pointCount) }
+        )
 
         thumbnailTask = Task { [weak self] in
             do {
                 let thumbnails = try await Self.runCancellableDetached(priority: .utility) {
-                    let context = try mapState.projectStoredHistoryContext(
-                        filter: filter,
-                        selectedRideID: nil,
-                        budget: .overview
+                    try state.projectRouteThumbnails(
+                        rideIDs: batchIDs,
+                        maxPointsPerRide: 32
                     )
-                    var computed = [String: [MobileRouteThumbnailPointDto]]()
-                    for route in context.routes where !route.projection.points.isEmpty {
-                        let polyline = RideRouteThumbnailView.buildPolyline(
-                            from: RideDetailTimelineBuilder.thumbnailInputPoints(from: route.projection.points)
-                        )
-                        if !polyline.isEmpty {
-                            computed[route.rideID] = polyline
-                        }
-                    }
-                    return computed
                 }
                 guard let self, !Task.isCancelled, self.thumbnailGeneration == generation else { return }
                 self.thumbnailTask = nil
-                for (rideID, polyline) in thumbnails where self.routeThumbnailsByRideID[rideID] == nil {
+                for (rideID, polyline) in thumbnails {
                     self.routeThumbnailsByRideID[rideID] = polyline
+                    if let pointCount = batchPointCounts[rideID] {
+                        self.routeThumbnailPointCountsByRideID[rideID] = pointCount
+                    }
                 }
             } catch {
                 guard let self, self.thumbnailGeneration == generation else { return }
@@ -796,7 +829,10 @@ final class RideHistoryModel {
         }
 
         let filter = historyFilter
-        let nowWallClockMs = currentWallClockMilliseconds
+        let nowWallClockMs =
+            selectedWeekBucket != nil && weeklyNowWallClockMs > 0
+            ? weeklyNowWallClockMs
+            : currentWallClockMilliseconds
         let selectionToPreserve = requestedRideID == nil ? selectedRideID : nil
         loadTask = Task { [weak self] in
             do {
@@ -824,7 +860,7 @@ final class RideHistoryModel {
                             filter: filter
                         ),
                     ]
-                    let weeklyRides = try state.storedHistoryWindow(
+                    let analytics = try state.rideHistoryAnalytics(
                         nowWallClockMs: nowWallClockMs,
                         filter: filter
                     )
@@ -850,7 +886,7 @@ final class RideHistoryModel {
                             } ?? summaries.endIndex
                         summaries.insert(retainedRide, at: insertionIndex)
                     }
-                    return (summaries, page.nextCursor, vehicleOptions, rollups, weeklyRides)
+                    return (summaries, page.nextCursor, vehicleOptions, rollups, analytics)
                 }
                 guard let self,
                     self.accepts(generation: generation, isCancelled: Task.isCancelled)
@@ -859,7 +895,8 @@ final class RideHistoryModel {
                 self.isLoading = false
                 self.rides = result.0
                 self.periodRollups = result.3
-                self.weeklyWindowRides = result.4
+                self.weeklyBuckets = result.4.weeklyBuckets
+                self.personalRecords = result.4.personalRecords
                 self.weeklyNowWallClockMs = nowWallClockMs
                 self.vehicleIdentities = Self.mergeVehicleIdentities(
                     existing: result.2.map(\.platformIdentifier),
@@ -938,38 +975,56 @@ final class RideHistoryModel {
     }
 
     func setDateFilter(_ filter: DateFilter) {
-        guard dateFilter != filter else { return }
+        guard dateFilter != filter || selectedWeekBucket != nil else { return }
         dateFilter = filter
+        selectedWeekBucket = nil
         reload()
     }
 
     func setVehicleFilter(_ identity: String?) {
         guard vehicleFilter != identity else { return }
         vehicleFilter = identity
+        selectedWeekBucket = nil
         reload()
     }
 
     func setIncludeShortRides(_ include: Bool) {
         guard includeShortRides != include else { return }
         includeShortRides = include
+        selectedWeekBucket = nil
+        reload()
+    }
+
+    func setSelectedWeek(_ bucket: MobileRideHistoryWeeklyBucketDto?) {
+        guard selectedWeekBucket != bucket else { return }
+        selectedWeekBucket = bucket
         reload()
     }
 
     func clearFilters() {
         let searchChanged = !searchText.isEmpty
-        let filtersChanged = dateFilter != .last30Days || vehicleFilter != nil || includeShortRides
+        let filtersChanged =
+            dateFilter != .last30Days
+            || vehicleFilter != nil
+            || includeShortRides
+            || selectedWeekBucket != nil
         guard searchChanged || filtersChanged else { return }
         searchText = ""
         dateFilter = .last30Days
         vehicleFilter = nil
         includeShortRides = false
+        selectedWeekBucket = nil
         if !searchChanged {
             reload()
         }
     }
 
     func selectFromHistoryList(_ rideID: String) {
-        select(rideID: rideID, requestedPointLimit: Int(Self.limits.historyContextPerRouteBudget))
+        if containsKnownRide(id: rideID) {
+            select(rideID: rideID, requestedPointLimit: Int(Self.limits.historyContextPerRouteBudget))
+        } else {
+            reload(selecting: rideID)
+        }
     }
 
     func setError(_ error: MobileRideMapError?) {
@@ -1026,11 +1081,28 @@ final class RideHistoryModel {
     }
 
     private var historyFilter: MobileRideHistoryFilterDto {
-        MobileRideHistoryFilterDto(
-            createdAfterMilliseconds: queryDateAfterMilliseconds ?? historyDateAfterMilliseconds,
+        let createdAfter: UInt64?
+        let createdBeforeExclusive: UInt64?
+        if let selectedWeekBucket {
+            createdAfter = selectedWeekBucket.weekStartMs
+            if selectedWeekBucket.weekIndex == 7 {
+                createdBeforeExclusive =
+                    selectedWeekBucket.weekEndMs < UInt64.max
+                    ? selectedWeekBucket.weekEndMs + 1
+                    : nil
+            } else {
+                createdBeforeExclusive = selectedWeekBucket.weekEndMs
+            }
+        } else {
+            createdAfter = queryDateAfterMilliseconds ?? historyDateAfterMilliseconds
+            createdBeforeExclusive = nil
+        }
+        return MobileRideHistoryFilterDto(
+            createdAfterMilliseconds: createdAfter,
             vehicleIdentity: vehicleFilter,
             searchText: Self.normalizedSearchText(searchText),
-            includeShortRides: includeShortRides
+            includeShortRides: includeShortRides,
+            createdBeforeExclusiveMilliseconds: createdBeforeExclusive
         )
     }
 

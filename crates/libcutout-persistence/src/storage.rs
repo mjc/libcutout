@@ -79,7 +79,9 @@ pub(crate) use normalization::pause_legacy_archive_for_test;
 pub(crate) use normalization::test_compaction_completed_for;
 mod phone_control;
 mod ride_analytics;
-pub use ride_analytics::ProjectedRideDetailTimeline;
+pub use ride_analytics::{
+    ProjectedRideDetailTimeline, RideHistoryAnalyticsSnapshot, RideRouteThumbnail,
+};
 mod ride_display;
 mod ride_inactivity;
 mod ride_write;
@@ -429,6 +431,7 @@ pub enum RideHistoryDistanceFilter {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RideHistoryQuery {
     created_after_ms: Option<WallClockUnixMilliseconds>,
+    created_before_exclusive_ms: Option<WallClockUnixMilliseconds>,
     vehicle_identity: Option<VehicleIdentity>,
     search_text: Option<String>,
     distance: RideHistoryDistanceFilter,
@@ -466,12 +469,33 @@ impl RideHistoryQuery {
     ) -> Self {
         Self {
             created_after_ms: created_after_milliseconds.map(WallClockUnixMilliseconds::new),
+            created_before_exclusive_ms: None,
             vehicle_identity: vehicle_identity.and_then(VehicleIdentity::new),
             search_text: search_text
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
             distance,
+        }
+    }
+
+    /// Sets an optional exclusive upper creation-time bound (`created_at_ms < bound`).
+    #[must_use]
+    pub fn with_created_before_exclusive_milliseconds(
+        mut self,
+        created_before_exclusive_milliseconds: Option<u64>,
+    ) -> Self {
+        self.created_before_exclusive_ms =
+            created_before_exclusive_milliseconds.map(WallClockUnixMilliseconds::new);
+        self
+    }
+
+    /// Returns the exclusive upper creation-time bound, when set.
+    #[must_use]
+    pub const fn created_before_exclusive_milliseconds(&self) -> Option<u64> {
+        match self.created_before_exclusive_ms {
+            Some(value) => Some(value.as_u64()),
+            None => None,
         }
     }
 
@@ -931,6 +955,7 @@ pub struct RideRestoreSnapshot {
     last_connected_device: Option<String>,
     ride: Option<RideRecord>,
     route_points: Vec<RoutePoint>,
+    prior_peak_mm_per_s: Option<i32>,
     music_history_policy: Option<MusicHistoryPolicy>,
     music_history_available: bool,
     inactivity_evidence: Option<RideInactivityEvidence>,
@@ -947,6 +972,12 @@ impl RideRestoreSnapshot {
     #[must_use]
     pub const fn ride(&self) -> Option<&RideRecord> {
         self.ride.as_ref()
+    }
+
+    /// Peak of the evicted route edges, including the edge into the retained tail.
+    #[must_use]
+    pub const fn prior_peak_mm_per_s(&self) -> Option<i32> {
+        self.prior_peak_mm_per_s
     }
 
     /// Returns the bounded canonical route tail for the recoverable ride.
@@ -11367,6 +11398,13 @@ fn history_filter_predicates(
             i64::try_from(created_after.as_u64()).unwrap_or(i64::MAX),
         ));
     }
+    if let Some(created_before_exclusive) = query.created_before_exclusive_ms {
+        let parameter_index = first_parameter_index + parameters.len();
+        predicates.push(format!(" AND rides.created_at_ms < ?{parameter_index}"));
+        parameters.push(Value::Integer(
+            i64::try_from(created_before_exclusive.as_u64()).unwrap_or(i64::MAX),
+        ));
+    }
     if let Some(vehicle_identity) = query.vehicle_identity.as_ref() {
         let parameter_index = first_parameter_index + parameters.len();
         predicates.push(format!(
@@ -11468,6 +11506,41 @@ fn newest_recoverable_ride(connection: &Connection) -> Result<Option<RideRecord>
         .map_err(StorageError::from)
 }
 
+pub(crate) fn route_prefix_peak(
+    connection: &Connection,
+    ride_id: RideId,
+    first_retained: u64,
+) -> Result<Option<i32>, StorageError> {
+    if first_retained == 0 {
+        return Ok(None);
+    }
+    // Stream through the boundary point once at restore, without expanding the retained tail.
+    let mut statement = connection.prepare(
+        "SELECT sequence, segment_id, telemetry_state, monotonic_ms, wall_clock_ms,
+                latitude_e7, longitude_e7, horizontal_accuracy_mm, source
+           FROM ride_points WHERE ride_id = ?1 AND sequence <= ?2 ORDER BY sequence",
+    )?;
+    let rows = statement.query_map(params![ride_id.uuid().to_string(), first_retained], |row| {
+        route_point_from_row_with_start_reason(row, RideSegmentStartReason::Initial)
+    })?;
+    let mut previous: Option<RoutePoint> = None;
+    let mut peak = None;
+    for row in rows {
+        let point = row?;
+        if let Some(prev) = previous
+            && prev.segment_id == point.segment_id
+            && prev.sequence.checked_add(1) == Some(point.sequence)
+        {
+            peak = peak.max(cutout_ride_maps::route_edge_speed_mm_per_s(
+                prev.sample,
+                point.sample,
+            ));
+        }
+        previous = Some(point);
+    }
+    Ok(peak)
+}
+
 fn load_ride_restore_snapshot(
     connection: &mut Connection,
 ) -> Result<RideRestoreSnapshot, StorageError> {
@@ -11529,6 +11602,7 @@ fn load_ride_restore_snapshot(
             last_connected_device,
             ride: None,
             route_points: Vec::new(),
+            prior_peak_mm_per_s: None,
             music_history_policy: None,
             music_history_available: false,
             inactivity_evidence: None,
@@ -11537,6 +11611,7 @@ fn load_ride_restore_snapshot(
 
     let point_count = ride.summary().point_count().as_u64();
     let first_sequence = point_count.saturating_sub(MAX_LIVE_ROUTE_POINTS as u64);
+    let prior_peak_mm_per_s = route_prefix_peak(&transaction, ride.id(), first_sequence)?;
     let mut cursor = first_sequence.checked_sub(1).map(RoutePointCursor::new);
     let limit = QueryLimit::new(MAX_QUERY_LIMIT)?;
     let mut restored_points = Vec::new();
@@ -11555,6 +11630,7 @@ fn load_ride_restore_snapshot(
         last_connected_device,
         ride: Some(ride),
         route_points: restored_points,
+        prior_peak_mm_per_s,
         music_history_policy,
         music_history_available,
         inactivity_evidence,
@@ -12204,6 +12280,14 @@ fn project_route_candidates(
     cancellation: Option<&RouteProjectionCancellation>,
 ) -> Result<ProjectedRouteCandidates, StorageError> {
     let segment_metadata = route_segment_projection_metadata(connection, ride_id, cancellation)?;
+    // When projecting precise coordinates inside a viewport, stream the full canonical sequence
+    // so speed intensity tiers use the ride's true peak speed and adjacent sequence predecessors
+    // rather than distorting colors on pan/zoom.
+    let observe_all_for_speed = viewport.is_some()
+        && match privacy {
+            RoutePrivacyPolicy::Precise => true,
+            RoutePrivacyPolicy::Grid(_) => false,
+        };
     let select = format!(
         "SELECT points.sequence, points.segment_id, points.telemetry_state, points.monotonic_ms,
                 points.wall_clock_ms, points.latitude_e7, points.longitude_e7,
@@ -12211,50 +12295,66 @@ fn project_route_candidates(
          FROM ride_points AS points
          WHERE points.ride_id = ?1{}
          ORDER BY points.sequence ASC",
-        counts.viewport_predicate
+        if observe_all_for_speed {
+            ""
+        } else {
+            &counts.viewport_predicate
+        }
     );
     let mut statement = projection_sqlite(connection.prepare(&select), cancellation)?;
     projection_checkpoint(cancellation)?;
-    let rows: Box<dyn Iterator<Item = rusqlite::Result<(RoutePoint, u64)>>> =
-        if let Some(viewport) = viewport {
-            Box::new(projection_sqlite(
-                statement.query_map(
-                    params![
-                        ride_id,
-                        viewport.minimum_latitude().as_i32(),
-                        viewport.maximum_latitude().as_i32(),
-                        viewport.minimum_longitude().as_i32(),
-                        viewport.maximum_longitude().as_i32(),
-                    ],
-                    |row| projected_route_point_from_row(row, &segment_metadata),
-                ),
-                cancellation,
-            )?)
-        } else {
-            Box::new(projection_sqlite(
-                statement.query_map([ride_id], |row| {
-                    projected_route_point_from_row(row, &segment_metadata)
-                }),
-                cancellation,
-            )?)
-        };
+    let rows: Box<dyn Iterator<Item = rusqlite::Result<(RoutePoint, u64)>>> = if let Some(viewport) =
+        viewport
+        && !observe_all_for_speed
+    {
+        Box::new(projection_sqlite(
+            statement.query_map(
+                params![
+                    ride_id,
+                    viewport.minimum_latitude().as_i32(),
+                    viewport.maximum_latitude().as_i32(),
+                    viewport.minimum_longitude().as_i32(),
+                    viewport.maximum_longitude().as_i32(),
+                ],
+                |row| projected_route_point_from_row(row, &segment_metadata),
+            ),
+            cancellation,
+        )?)
+    } else {
+        Box::new(projection_sqlite(
+            statement.query_map([ride_id], |row| {
+                projected_route_point_from_row(row, &segment_metadata)
+            }),
+            cancellation,
+        )?)
+    };
     let candidate_count = usize::try_from(counts.candidate_point_count).unwrap_or(usize::MAX);
     let mut accumulator = RouteProjectionAccumulator::new(candidate_count, budget, privacy);
-    for (candidate_ordinal, row) in rows.enumerate() {
+    let mut candidate_ordinal = 0_usize;
+    for row in rows {
         projection_checkpoint(cancellation)?;
         let (point, canonical_point_count) = projection_sqlite(row, cancellation)?;
+        let ride_map_point = RideMapPoint::new_with_start_reason(
+            point.sample(),
+            RideMapSegmentId::new(point.segment_id()),
+            point.telemetry_state(),
+            point.start_reason(),
+        );
+        if observe_all_for_speed
+            && let Some(active_viewport) = viewport
+            && !active_viewport.contains(point.sample().coordinate())
+        {
+            accumulator.observe_non_visible(point.sequence(), ride_map_point);
+            continue;
+        }
         accumulator.push_with_canonical_point_count(
             candidate_ordinal,
             point.sequence(),
-            RideMapPoint::new_with_start_reason(
-                point.sample(),
-                RideMapSegmentId::new(point.segment_id()),
-                point.telemetry_state(),
-                point.start_reason(),
-            ),
+            ride_map_point,
             Some(RidePointCount::new(canonical_point_count)),
         );
-        if accumulator.is_complete() {
+        candidate_ordinal += 1;
+        if accumulator.is_complete() && !observe_all_for_speed {
             break;
         }
     }

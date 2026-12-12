@@ -502,12 +502,161 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
             "demo.profile.euc.title",
             "demo.profile.vesc.title",
             "demo.profile.eskate.title",
+            "ride.cockpit.headroom_last_10s",
+            "ride.cockpit.headroom_remaining_title",
+            "ride.cockpit.ribbon.idle",
+            "ride.cockpit.ribbon.cutout",
+            "ride.cockpit.ribbon.alarm",
+            "ride.cockpit.road_sign.no_signal",
+            "ride.cockpit.road_sign.room",
+            "ride.cockpit.swept_dial",
         ]
         for key in keys {
             let resolved = pevLocalizedText(key)
             XCTAssertNotEqual(resolved, key, "Missing localization for \(key)")
             XCTAssertFalse(resolved.isEmpty)
         }
+        XCTAssertTrue(pevLocalizedText("ride.cockpit.headroom_remaining_format", "42%").contains("42%"))
+        XCTAssertTrue(pevLocalizedText("ride.cockpit.headroom_alarm_format", Int64(20)).contains("20"))
+        XCTAssertTrue(pevLocalizedText("ride.cockpit.trace_caption", Int64(20)).contains("20"))
+    }
+
+    func testRustBackgroundGapRunsStaySeparateAndDashed() {
+        let runs = [40.0, 42.0].map { latitude in
+            MobileSpeedColoredRouteSegmentDto(
+                tier: .cruise, isBackgroundGap: true,
+                points: [
+                    .init(latitudeDegrees: latitude, longitudeDegrees: -105),
+                    .init(latitudeDegrees: latitude + 1, longitudeDegrees: -105),
+                ])
+        }
+        let segments = RideDetailRouteTraceBuilder.segments(from: runs)
+        XCTAssertEqual(segments.map(\.isBackgroundGap), [true, true])
+        XCTAssertEqual(segments.map { $0.coordinates.map(\.latitude) }, [[40, 41], [42, 43]])
+    }
+
+    func testProjectedRouteExcludesBackgroundGapAndKeepsFollowingSegment() {
+        var points = [MobileRideMapRouteDisplayPoint]()
+        for sequence in UInt64(0)..<4 {
+            let point = MobileRideMapRouteDisplayPoint(
+                sequence: sequence, segmentId: sequence / 2,
+                latitudeDegrees: 40.0 + Double(sequence), longitudeDegrees: -105,
+                privacyClass: .precise, speedIntensity: .cruise, connectedToPrevious: sequence % 2 == 1)
+            points.append(point)
+        }
+        let segments = RideDetailRouteTraceBuilder.segments(
+            from: points,
+            segments: [
+                .init(
+                    segmentId: 0, startReason: .backgroundGap, visiblePointCount: 2,
+                    canonicalPointCount: 2, firstVisibleSequence: 0, lastVisibleSequence: 1),
+                .init(
+                    segmentId: 1, startReason: .resume, visiblePointCount: 2,
+                    canonicalPointCount: 2, firstVisibleSequence: 2, lastVisibleSequence: 3),
+            ])
+        XCTAssertEqual(segments.map { $0.coordinates.map(\.latitude) }, [[42, 43]])
+    }
+
+    @MainActor
+    func testFullResolutionRouteTraceBuilderPreservesPointsAndSpeedTiers() async throws {
+        let state = MobileRideMapState()
+        let started = try state.startGpsOnly(atMs: 1_000)
+        let rideID = try XCTUnwrap(started.rideID)
+        let baseWall = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+        var lat = 40.0
+        var pending = 0
+        for idx in 0..<720 {
+            let stepDeg = idx < 360 ? 0.00003 : 0.00014
+            lat += stepDeg
+            _ = try state.ingestLocation(
+                monotonicMs: UInt64(1_000 + idx * 1_000),
+                wallClockUnixMs: baseWall + UInt64(idx * 1_000),
+                latitudeDegrees: lat,
+                longitudeDegrees: -105.0,
+                horizontalAccuracyMeters: 5.0
+            )
+            pending += 1
+            if pending >= 32 || idx == 719 {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+                while pending > 0 && ContinuousClock.now < deadline {
+                    let completed = state.pollLocationWrites().count
+                    if completed > 0 {
+                        pending = max(0, pending - completed)
+                    } else {
+                        try await Task.sleep(for: .milliseconds(1))
+                    }
+                }
+                XCTAssertEqual(pending, 0, "Expected all queued location writes to flush")
+            }
+        }
+        _ = try state.stop(atMs: 730_000)
+        _ = try state.save()
+
+        let projection = try state.projectStoredPoints(
+            rideID: rideID,
+            budget: 4_097,
+            viewport: nil,
+            privacy: .precise,
+            cancellation: nil
+        )
+        XCTAssertGreaterThan(projection.points.count, 600)
+        XCTAssertTrue(projection.points.contains { $0.speedIntensity == .cruise })
+        XCTAssertTrue(projection.points.contains { $0.speedIntensity == .send })
+        XCTAssertFalse(projection.speedColoredSegments.isEmpty)
+
+        let rustColored = RideDetailRouteTraceBuilder.segments(
+            from: projection.speedColoredSegments
+        )
+        let rustVertexCount = rustColored.reduce(0) { $0 + $1.coordinates.count }
+        XCTAssertGreaterThan(rustVertexCount, 600)
+        XCTAssertTrue(rustColored.contains { $0.tier == .cruise })
+        XCTAssertTrue(rustColored.contains { $0.tier == .send })
+
+        let colored = RideDetailRouteTraceBuilder.segments(
+            from: projection.points,
+            segments: projection.segments
+        )
+        let vertexCount = colored.reduce(0) { $0 + $1.coordinates.count }
+        XCTAssertGreaterThan(vertexCount, 600)
+        XCTAssertTrue(colored.contains { $0.tier == .cruise })
+        XCTAssertTrue(colored.contains { $0.tier == .send })
+
+        let timeline = try state.projectRideDetailTimeline(rideID: rideID, maxPoints: 100)
+        XCTAssertLessThanOrEqual(timeline.timeline.points.count, 100)
+        XCTAssertNotNil(timeline.aggregates.maxSpeedMmPerS)
+
+        let analytics = try state.rideHistoryAnalytics(
+            nowWallClockMs: baseWall + 800_000,
+            filter: MobileRideHistoryFilterDto(
+                createdAfterMilliseconds: nil,
+                vehicleIdentity: nil,
+                searchText: rideID,
+                includeShortRides: true
+            )
+        )
+        XCTAssertEqual(analytics.weeklyBuckets.count, 8)
+        XCTAssertEqual(analytics.weeklyBuckets[7].rideCount, 1)
+        XCTAssertEqual(analytics.personalRecords.longestRideId, rideID)
+        XCTAssertEqual(analytics.personalRecords.fastestRideId, rideID)
+        XCTAssertEqual(analytics.personalRecords.fastestSpeedMmPerS, timeline.aggregates.maxSpeedMmPerS)
+
+        let thumbnails = try state.projectRouteThumbnails(rideIDs: [rideID], maxPointsPerRide: 24)
+        XCTAssertFalse(thumbnails[rideID]?.isEmpty ?? true)
+
+        try assertRendersNonEmptyImage(
+            RideHistoryWeeklyChartView(
+                buckets: analytics.weeklyBuckets,
+                selectedWeek: .constant(nil)
+            )
+            .frame(width: 360)
+        )
+        try assertRendersNonEmptyImage(
+            RideHistoryPersonalRecordsBar(
+                records: analytics.personalRecords,
+                onSelectRide: { _ in }
+            )
+            .frame(width: 360)
+        )
     }
 
     private func assertRendersNonEmptyImage<V: View>(

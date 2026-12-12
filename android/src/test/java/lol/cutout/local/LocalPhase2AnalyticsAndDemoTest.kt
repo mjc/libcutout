@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -32,6 +33,8 @@ import lol.cutout.RideMapSurface
 import lol.cutout.RouteThumbnailView
 import lol.cutout.SpeedColoredRouteSegment
 import lol.cutout.WeeklyRideChartView
+import lol.cutout.buildSpeedColoredRouteSegments
+import lol.cutout.routeSegmentsForStyle
 import lol.cutout.buildThumbnailInputPointsFromTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,6 +56,9 @@ import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoordinateDto
+import uniffi.cutout_mobile_ffi.MobileSpeedColoredRouteSegmentDto
+import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
@@ -69,7 +75,12 @@ import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRouteDisplayPointDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRoutePresenceDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRoutePrivacyClassDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
+import uniffi.cutout_mobile_ffi.MobileRideMapSegmentDisplayMetadataDto
+import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
 import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedIntensityTierDto
@@ -93,6 +104,15 @@ import java.util.concurrent.atomic.AtomicReference
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalPhase2AnalyticsAndDemoTest {
+
+    @Test
+    fun plainAndDashedRoutesBreakAtDropoutsInsideOneSegment() {
+        for (gap in listOf(false, true)) {
+            val reason = if (gap) MobileRideSegmentStartReasonDto.BACKGROUND_GAP else MobileRideSegmentStartReasonDto.INITIAL
+            val runs = routeSegmentsForStyle(listOf(1, 2, 3, 4), { 1uL }, mapOf(1uL to reason), gap) { it == 2 || it == 4 }
+            assertEquals(listOf(listOf(1, 2), listOf(3, 4)), runs)
+        }
+    }
 
     @Test
     fun weeklyChartTapFilteringMonthHeadersAndTruthfulPrChips() {
@@ -156,12 +176,11 @@ class LocalPhase2AnalyticsAndDemoTest {
                 headerTexts.any { it.contains("ride") && it.contains("mi") },
             )
 
-            // PR chips truthfully omit Fastest and Most climb when speed/elevation are unknown,
-            // while showing Longest when distance > 0.
+            // Stored GPS points supply speed even before any detail has been opened.
             val prRow = tagged<PersonalRecordChipsView>(panel, "ride_history_pr_chips")
             assertEquals(View.VISIBLE, prRow.visibility)
             assertNotNull(findTag(prRow, "ride_history_pr_longest"))
-            assertNull(findTag(prRow, "ride_history_pr_fastest"))
+            assertNotNull(findTag(prRow, "ride_history_pr_fastest"))
             assertNull(findTag(prRow, "ride_history_pr_most_climb"))
 
             // Standalone PR chip test with full candidate metrics and tap selection.
@@ -182,19 +201,35 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertTrue(tagged<Button>(fullPrView, "ride_history_pr_fastest").performClick())
             assertEquals("r-fast", selectedFromPr)
 
-            // Tap week 0 (empty older week) via MotionEvent -> filters visible history list to 0 rides.
+            // Tap week 0 (empty older week) via MotionEvent -> filters visible history list via SQLite to 0 rides.
             val totalBeforeFilter = controller.state.rides.size
             assertTrue(totalBeforeFilter >= 2)
             val canvasView = tagged<View>(weeklyChart, "ride_history_weekly_canvas")
             val bar0 = checkNotNull(weeklyChart.barBounds(0))
+            val week0Filtered = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek?.weekIndex == 0.toUByte()) {
+                    week0Filtered.countDown()
+                }
+            }
             dispatchTap(canvasView, bar0.centerX(), bar0.centerY())
+            assertTrue(awaitWithMainLooper(week0Filtered, 10, TimeUnit.SECONDS))
             assertEquals(0, controller.state.rides.size)
             assertEquals(0.toUByte(), controller.state.selectedWeek?.weekIndex)
             val clearWeekBtn = tagged<Button>(weeklyChart, "ride_history_weekly_clear")
             assertEquals(View.VISIBLE, clearWeekBtn.visibility)
 
-            // Tap week 0 again -> clears week filter and restores rides.
+            // Tap week 0 again -> clears week filter and restores rides from SQLite.
+            val week0Cleared = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek == null) {
+                    week0Cleared.countDown()
+                }
+            }
             dispatchTap(canvasView, bar0.centerX(), bar0.centerY())
+            assertTrue(awaitWithMainLooper(week0Cleared, 10, TimeUnit.SECONDS))
             assertNull(controller.state.selectedWeek)
             assertEquals(totalBeforeFilter, controller.state.rides.size)
             assertEquals(View.GONE, clearWeekBtn.visibility)
@@ -215,11 +250,27 @@ class LocalPhase2AnalyticsAndDemoTest {
             )
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
             assertTrue(checkNotNull(provider.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)).isAccessibilityFocused)
+            val week7Selected = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek?.weekIndex == 7.toUByte()) {
+                    week7Selected.countDown()
+                }
+            }
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertTrue(awaitWithMainLooper(week7Selected, 10, TimeUnit.SECONDS))
             assertEquals(7.toUByte(), controller.state.selectedWeek?.weekIndex)
             val week8SelectedNode = checkNotNull(provider.createAccessibilityNodeInfo(7))
             assertTrue(week8SelectedNode.isSelected)
+            val week7Cleared = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek == null) {
+                    week7Cleared.countDown()
+                }
+            }
             assertTrue(provider.performAction(7, AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertTrue(awaitWithMainLooper(week7Cleared, 10, TimeUnit.SECONDS))
             assertNull(controller.state.selectedWeek)
 
             val singularDesc = weeklyChart.accessibilityDescriptionForBar(
@@ -234,12 +285,31 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertFalse("Unexpected plural '1 rides' in '$singularDesc'", singularDesc.contains("1 rides"))
             assertTrue("Expected plural '3 rides' in '$pluralDesc'", pluralDesc.contains("3 rides"))
 
-            // Tap week 7 -> filters to current week, then Clear button clears it.
+            // Tap week 7 -> filters to current week via SQLite, then Clear button clears it.
             val bar7 = checkNotNull(weeklyChart.barBounds(7))
+            val week7Tapped = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek?.weekIndex == 7.toUByte()) {
+                    week7Tapped.countDown()
+                }
+            }
             dispatchTap(canvasView, bar7.centerX(), bar7.centerY())
+            assertTrue(awaitWithMainLooper(week7Tapped, 10, TimeUnit.SECONDS))
             assertEquals(7.toUByte(), controller.state.selectedWeek?.weekIndex)
-            assertEquals(currentWeekBucket.rideCount.toInt(), controller.state.rides.size)
+            val pageLimit = mobileRideMapLimits().historyPageLimit.toInt()
+            val expectedVisible = minOf(currentWeekBucket.rideCount.toInt(), pageLimit)
+            assertEquals(expectedVisible, controller.state.rides.size)
+            assertEquals(currentWeekBucket.rideCount.toInt() > pageLimit, controller.state.nextCursor != null)
+            val week7ButtonCleared = CountDownLatch(1)
+            controller.onChanged = {
+                panel.render()
+                if (!controller.state.loading && controller.state.selectedWeek == null) {
+                    week7ButtonCleared.countDown()
+                }
+            }
             assertTrue(clearWeekBtn.performClick())
+            assertTrue(awaitWithMainLooper(week7ButtonCleared, 10, TimeUnit.SECONDS))
             assertNull(controller.state.selectedWeek)
             assertEquals(totalBeforeFilter, controller.state.rides.size)
 
@@ -409,7 +479,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             controller.setSearch("")
             shadowOf(activity.mainLooper).idle()
 
-            // Partial aggregate coverage (second ride never opened in detail) suppresses Fastest & Most climb PRs.
+            // A ride that was never opened still participates in the GPS speed record.
             recordShortRide(runtime, System.currentTimeMillis() - 30_000L, latDelta = 0.0009)
             val secondRefreshLatch = CountDownLatch(1)
             controller.onChanged = {
@@ -421,7 +491,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             layoutAtPhoneSize(activity, panel)
             assertTrue(controller.state.rides.size >= 2)
             assertNotNull(findTag(panel, "ride_history_pr_longest"))
-            assertNull("Partial aggregate coverage must not claim Fastest PR", findTag(panel, "ride_history_pr_fastest"))
+            assertNotNull(findTag(panel, "ride_history_pr_fastest"))
             assertNull("Partial aggregate coverage must not claim Most climb PR", findTag(panel, "ride_history_pr_most_climb"))
         } finally {
             cleanupRide(runtime)
@@ -706,6 +776,133 @@ class LocalPhase2AnalyticsAndDemoTest {
         courseDegrees = 45.0,
         courseAccuracyDegrees = 2.0,
     )
+
+    @Test
+    fun weeklyBarsCanvasSupportsKeyboardDpadFocusAndEnterActivation() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val nowMs = 1_800_000_000_000uL
+        val dayMs = 24uL * 60uL * 60uL * 1_000uL
+        val series = uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries(
+            nowMs,
+            listOf(
+                uniffi.cutout_mobile_ffi.MobileRideHistoryRollupInputDto(nowMs - 2uL * dayMs, 5_000_000uL, 600_000uL, null),
+                uniffi.cutout_mobile_ffi.MobileRideHistoryRollupInputDto(nowMs - 16uL * dayMs, 8_000_000uL, 900_000uL, null),
+            ),
+        )
+        val chart = WeeklyRideChartView(activity)
+        val selections = mutableListOf<Int?>()
+        chart.onWeekSelected = { selections += it?.weekIndex?.toInt() }
+        chart.setSeries(series)
+        activity.setContentView(chart)
+        layoutAtPhoneSize(activity, chart, widthDp = 360, heightDp = 180)
+
+        val canvas = chart.canvasViewForTest()
+        assertTrue(canvas.isFocusable)
+        assertFalse(canvas.isFocusableInTouchMode)
+        // Simulate hardware-keyboard navigation exiting touch mode before focusing the chart.
+        canvas.isFocusableInTouchMode = true
+        assertTrue(canvas.requestFocus())
+        assertEquals(7, chart.focusedBarIndexForTest())
+        val inputFocusNode = chart.accessibilityNodeProviderForTest().findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        assertNotNull(inputFocusNode)
+        assertTrue(inputFocusNode!!.isFocused)
+        assertTrue(drawToBitmap(chart).width > 0)
+
+        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)))
+        assertEquals(6, chart.focusedBarIndexForTest())
+        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)))
+        assertEquals(5, chart.focusedBarIndexForTest())
+
+        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_ENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertEquals(5, chart.selectedBucket()?.weekIndex?.toInt())
+        assertEquals(listOf<Int?>(5), selections)
+
+        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_SPACE, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE)))
+        assertNull(chart.selectedBucket())
+        assertEquals(listOf<Int?>(5, null), selections)
+
+        assertTrue(canvas.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)))
+        assertEquals(6, chart.focusedBarIndexForTest())
+    }
+
+    @Test
+    fun speedColoredRouteUsesFullResolutionProjectionInsteadOfThinnedTimeline() {
+        val points = (0 until 750).map { idx ->
+            val tier = when {
+                idx == 0 -> MobileRideSpeedIntensityTierDto.UNKNOWN
+                idx < 250 -> MobileRideSpeedIntensityTierDto.CRUISE
+                idx < 500 -> MobileRideSpeedIntensityTierDto.FAST
+                else -> MobileRideSpeedIntensityTierDto.SEND
+            }
+            MobileRideMapRouteDisplayPointDto(
+                sequence = idx.toULong(),
+                segmentId = if (idx < 400) 0uL else 1uL,
+                latitudeDegrees = 40.0 + idx * 0.0001,
+                longitudeDegrees = -105.0,
+                privacyClass = MobileRideMapRoutePrivacyClassDto.PRECISE,
+                speedIntensity = tier,
+                connectedToPrevious = idx > 0 && idx != 400,
+            )
+        }
+        val projection = MobileRideMapRouteProjectionDto(
+            points = points,
+            cameraRegion = null,
+            canonicalCameraRegion = null,
+            sourceRevision = 1uL,
+            sourcePointCount = 750uL,
+            sourceSegmentCount = 2uL,
+            candidatePointCount = 750uL,
+            candidateSegmentCount = 2uL,
+            displayedSegmentCount = 2uL,
+            backgroundGapCount = 0uL,
+            canonicalStartSequence = 0uL,
+            canonicalEndSequence = 749uL,
+            canonicalStartVisible = true,
+            canonicalEndVisible = true,
+            segments = listOf(
+                MobileRideMapSegmentDisplayMetadataDto(0uL, MobileRideSegmentStartReasonDto.INITIAL, 400uL, 400uL, 0uL, 399uL),
+                MobileRideMapSegmentDisplayMetadataDto(1uL, MobileRideSegmentStartReasonDto.RESUME, 350uL, 350uL, 400uL, 749uL),
+            ),
+            routePresence = MobileRideMapRoutePresenceDto.VISIBLE,
+        )
+
+        val colored = buildSpeedColoredRouteSegments(projection, timeline = null)
+        assertTrue("Expected full-resolution speed-colored segments without timeline", colored.isNotEmpty())
+        val totalVertices = colored.sumOf { it.points.size }
+        assertTrue("Expected >600 full-resolution vertices, got $totalVertices", totalVertices > 600)
+        assertTrue(colored.any { it.intensity == MobileRideSpeedIntensityTierDto.CRUISE })
+        assertTrue(colored.any { it.intensity == MobileRideSpeedIntensityTierDto.FAST })
+        assertTrue(colored.any { it.intensity == MobileRideSpeedIntensityTierDto.SEND })
+
+        // Verify Rust-pregrouped speedColoredSegments are consumed directly and preserve isBackgroundGap.
+        val rustGroupedProjection = projection.copy(
+            speedColoredSegments = listOf(
+                MobileSpeedColoredRouteSegmentDto(
+                    tier = MobileRideSpeedIntensityTierDto.FAST,
+                    isBackgroundGap = false,
+                    points = listOf(
+                        MobileRideMapCoordinateDto(40.0, -105.0),
+                        MobileRideMapCoordinateDto(40.001, -105.0),
+                    ),
+                ),
+                MobileSpeedColoredRouteSegmentDto(
+                    tier = MobileRideSpeedIntensityTierDto.SEND,
+                    isBackgroundGap = true,
+                    points = listOf(
+                        MobileRideMapCoordinateDto(40.002, -105.0),
+                        MobileRideMapCoordinateDto(40.003, -105.0),
+                    ),
+                ),
+            ),
+        )
+        val rustColored = buildSpeedColoredRouteSegments(rustGroupedProjection, timeline = null)
+        assertEquals(2, rustColored.size)
+        assertEquals(MobileRideSpeedIntensityTierDto.FAST, rustColored[0].intensity)
+        assertFalse(rustColored[0].isBackgroundGap)
+        assertEquals(2, rustColored[0].points.size)
+        assertEquals(MobileRideSpeedIntensityTierDto.SEND, rustColored[1].intensity)
+        assertTrue(rustColored[1].isBackgroundGap)
+    }
 
     private fun dispatchTap(view: View, x: Float, y: Float) {
         val downTime = SystemClock.uptimeMillis()

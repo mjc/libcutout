@@ -1,6 +1,9 @@
 //! `UniFFI` bindings for ride history period rollups, weekly series, personal records,
 //! route thumbnails, and gap-preserving ride detail timeline and aggregate projections.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
 use cutout_core::{
     RideDetailAggregateSample, RideDetailCursorState, RideDetailListeningEventInput,
     RideDetailSampleInput, RideDetailTelemetryAggregates, RideDetailTimelinePoint,
@@ -11,10 +14,16 @@ use cutout_core::{
     classify_route_intensity_tiers, compute_ride_detail_aggregates, compute_ride_history_rollup,
     compute_ride_personal_records, compute_weekly_ride_series, project_ride_detail_cursor,
 };
+use cutout_ride_maps::{RouteDisplayBudget, RoutePrivacyPolicy};
+use libcutout_persistence::{RideId, RouteProjectionCancellation, StorageError};
+use uuid::Uuid;
 
 use crate::{
-    MobileRideDatabaseError, MobileRideHistoryFilterDto, MobileRideIdDto, MobileVehicleKindDto,
-    RideDatabaseHandle, map_ride_database_error, mobile_history_query, parse_mobile_ride_id,
+    MobileMusicHistoryDto, MobileMusicHistoryStateDto, MobileRideDatabaseError,
+    MobileRideHistoryFilterDto, MobileRideIdDto, MobileRideMapRouteProjectionDto,
+    MobileRideRecordDto, MobileVehicleKindDto, RideDatabaseHandle, map_ride_database_error,
+    mobile_history_query, mobile_ride_record_dto, mobile_route_projection_dto,
+    parse_mobile_ride_id,
 };
 
 /// Time window used to aggregate ride history metrics.
@@ -308,17 +317,265 @@ pub fn mobile_build_ride_detail_timeline(
     build_ride_detail_timeline(&core_samples).into()
 }
 
-/// Projected gap-preserving ride detail timeline paired with its canonical wall-clock origin.
+/// Projected gap-preserving ride detail timeline paired with its canonical wall-clock origin
+/// and pre-thinning telemetry aggregates computed across all stored points.
 #[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
 pub struct MobileProjectedRideDetailTimelineDto {
     /// Bounded, gap-preserving timeline spanning the full stored ride.
     pub timeline: MobileRideDetailTimelineDto,
     /// Canonical Unix epoch millisecond origin matching `elapsed_ms == 0` on `timeline`.
     pub origin_wall_clock_ms: u64,
+    /// Exact telemetry aggregates computed on all stored points before timeline thinning.
+    pub aggregates: MobileRideDetailTelemetryAggregatesDto,
+}
+
+/// Exact `SQLite`-computed 8-week ride buckets and full-scope personal records.
+#[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideHistoryAnalyticsDto {
+    /// Trailing 8-week buckets spanning `[now - 56d, now]` across all matching rides.
+    pub weekly_buckets: Vec<MobileRideHistoryWeeklyBucketDto>,
+    /// Full-scope personal records across all rides matching the active filter.
+    pub personal_records: MobileRideHistoryPersonalRecordsDto,
+}
+
+/// Bounded, speed-colored route thumbnail projected for one stored ride.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideRouteThumbnailDto {
+    /// Identifier of the projected ride.
+    pub ride_id: MobileRideIdDto,
+    /// Normalized `0..=1_000` permille vertices with speed intensity tiers.
+    pub points: Vec<MobileRouteThumbnailPointDto>,
+}
+
+/// Complete Rust-assembled Ride Detail bundle loaded for one active selection token.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct MobileRideDetailBundleDto {
+    /// Canonical stored ride record.
+    pub ride: MobileRideRecordDto,
+    /// Full-resolution projected route including Rust-grouped speed-colored segments.
+    pub route: MobileRideMapRouteProjectionDto,
+    /// Bounded timeline, canonical wall-clock origin, and pre-thinning telemetry aggregates.
+    pub projected_timeline: MobileProjectedRideDetailTimelineDto,
+    /// Ride music listening history when available.
+    pub music_history: Option<MobileMusicHistoryDto>,
+    /// Retained music history policy/redaction state when available.
+    pub music_history_state: Option<MobileMusicHistoryStateDto>,
+    /// Non-fatal music history load error message, if either music query failed.
+    pub music_error: Option<String>,
+}
+
+#[derive(Debug)]
+struct ActiveDetailSelection {
+    token: u64,
+    ride_id: RideId,
+    cancellation: RouteProjectionCancellation,
+}
+
+/// Rust-owned ride-history detail selection coordinator.
+///
+/// Owns monotonic selection tokens, cooperative route-projection cancellation, canonical UUID/hex
+/// ride-ID parsing, and stale-result rejection across asynchronous UI loads.
+#[derive(uniffi::Object)]
+pub struct MobileRideHistorySelection {
+    database: Arc<RideDatabaseHandle>,
+    generation: AtomicU64,
+    active: Mutex<Option<ActiveDetailSelection>>,
+}
+
+impl std::fmt::Debug for MobileRideHistorySelection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MobileRideHistorySelection")
+            .field("generation", &self.generation.load(Ordering::SeqCst))
+            .finish_non_exhaustive()
+    }
+}
+
+impl MobileRideHistorySelection {
+    fn begin_for_parsed_id(&self, ride_id: RideId) -> u64 {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let token = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(previous) = active.take() {
+            previous.cancellation.cancel();
+        }
+        *active = Some(ActiveDetailSelection {
+            token,
+            ride_id,
+            cancellation: RouteProjectionCancellation::new(),
+        });
+        token
+    }
+}
+
+#[uniffi::export]
+impl MobileRideHistorySelection {
+    /// Begins selecting `ride_id`, cancelling any superseded detail projection and returning the
+    /// Rust-owned monotonic selection token.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError::InvalidRideId`] when `ride_id` is malformed.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary identifiers"
+    )]
+    pub fn begin_selection(
+        &self,
+        ride_id: MobileRideIdDto,
+    ) -> Result<u64, MobileRideDatabaseError> {
+        let parsed = parse_mobile_ride_id(&ride_id)?;
+        Ok(self.begin_for_parsed_id(parsed))
+    }
+
+    /// Begins selecting a ride from a canonical hyphenated UUID or 32-char hex identifier string,
+    /// cancelling any superseded detail projection and returning the monotonic selection token.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError::InvalidIdentifier`] when `ride_id` is not a valid UUID.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary String arguments"
+    )]
+    pub fn begin_selection_by_id_string(
+        &self,
+        ride_id: String,
+    ) -> Result<u64, MobileRideDatabaseError> {
+        let parsed = Uuid::parse_str(ride_id.trim())
+            .map(RideId::from_uuid)
+            .map_err(|_| MobileRideDatabaseError::InvalidIdentifier)?;
+        Ok(self.begin_for_parsed_id(parsed))
+    }
+
+    /// Clears the active detail selection, cancelling any in-flight projection and invalidating
+    /// earlier tokens.
+    #[must_use]
+    pub fn clear_selection(&self) -> u64 {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let token = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(previous) = active.take() {
+            previous.cancellation.cancel();
+        }
+        token
+    }
+
+    /// Returns `true` when `token` is still the active selection generation.
+    #[must_use]
+    pub fn is_token_current(&self, token: u64) -> bool {
+        token > 0 && self.generation.load(Ordering::SeqCst) == token
+    }
+
+    /// Loads the ride record, full-resolution speed-colored route, pre-thinning detail timeline,
+    /// and music history for `token`. Returns `Ok(None)` when `token` was superseded, cleared,
+    /// cancelled, or the ride does not exist.
+    ///
+    /// # Errors
+    /// Returns a typed database error when a non-cancelled `SQLite` or projection failure occurs.
+    pub fn load_selected_detail(
+        &self,
+        token: u64,
+        route_budget: u32,
+        timeline_max_points: u32,
+    ) -> Result<Option<MobileRideDetailBundleDto>, MobileRideDatabaseError> {
+        let (ride_id, cancellation) = {
+            let active = self
+                .active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(current) = active.as_ref() else {
+                return Ok(None);
+            };
+            if current.token != token || !self.is_token_current(token) {
+                return Ok(None);
+            }
+            (current.ride_id, current.cancellation.clone())
+        };
+
+        let ride_result = self.database.inner.find_ride(ride_id);
+        if !self.is_token_current(token) {
+            return Ok(None);
+        }
+        let Some(ride_record) = ride_result.map_err(map_ride_database_error)? else {
+            return Ok(None);
+        };
+
+        let budget = usize::try_from(route_budget)
+            .ok()
+            .and_then(RouteDisplayBudget::new)
+            .ok_or(MobileRideDatabaseError::InvalidRouteProjection)?;
+        let route_result = self.database.inner.project_route_points_cancellable(
+            ride_id,
+            None,
+            budget,
+            RoutePrivacyPolicy::Precise,
+            &cancellation,
+        );
+        if !self.is_token_current(token) {
+            return Ok(None);
+        }
+        let route_projection = match route_result {
+            Ok(projection) => projection,
+            Err(StorageError::Cancelled) => return Ok(None),
+            Err(error) => return Err(map_ride_database_error(error)),
+        };
+
+        let timeline_result = self
+            .database
+            .inner
+            .project_ride_detail_timeline(ride_id, timeline_max_points);
+        if !self.is_token_current(token) {
+            return Ok(None);
+        }
+        let projected = timeline_result.map_err(map_ride_database_error)?;
+
+        let ride_id_dto = MobileRideIdDto {
+            bytes: ride_id.uuid().as_bytes().to_vec(),
+        };
+        let music_result = self.database.music_history(ride_id_dto.clone());
+        let music_state_result = self.database.music_history_state(ride_id_dto);
+        if !self.is_token_current(token) {
+            return Ok(None);
+        }
+
+        let (music_history, music_err) = match music_result {
+            Ok(history) => (Some(history), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let (music_history_state, state_err) = match music_state_result {
+            Ok(state) => (Some(state), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+
+        Ok(Some(MobileRideDetailBundleDto {
+            ride: mobile_ride_record_dto(&ride_record),
+            route: mobile_route_projection_dto(&route_projection),
+            projected_timeline: MobileProjectedRideDetailTimelineDto {
+                timeline: projected.timeline.into(),
+                origin_wall_clock_ms: projected.origin_wall_clock_ms,
+                aggregates: projected.aggregates.into(),
+            },
+            music_history,
+            music_history_state,
+            music_error: music_err.or(state_err),
+        }))
+    }
 }
 
 #[uniffi::export]
 impl RideDatabaseHandle {
+    /// Creates a Rust-owned ride-history detail selection coordinator bound to this database.
+    #[must_use]
+    pub fn create_history_selection(self: Arc<Self>) -> Arc<MobileRideHistorySelection> {
+        Arc::new(MobileRideHistorySelection {
+            database: self,
+            generation: AtomicU64::new(0),
+            active: Mutex::new(None),
+        })
+    }
+
     /// Computes an exact ride history rollup across all matching stored rides in a single
     /// atomic `SQLite` read transaction, independent of UI list pagination or page caps.
     ///
@@ -345,9 +602,40 @@ impl RideDatabaseHandle {
             .map_err(map_ride_database_error)
     }
 
+    /// Computes exact 8-week ride buckets (ignoring `filter.created_after_milliseconds`) and
+    /// full-scope personal records (honoring `filter`) across all matching stored rides in one
+    /// atomic `SQLite` read transaction, independent of UI list pagination caps.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the query or `SQLite` read fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary filter DTOs"
+    )]
+    pub fn ride_history_analytics(
+        &self,
+        now_wall_clock_ms: u64,
+        filter: MobileRideHistoryFilterDto,
+    ) -> Result<MobileRideHistoryAnalyticsDto, MobileRideDatabaseError> {
+        let query = mobile_history_query(&filter);
+        let snapshot = self
+            .inner
+            .ride_history_analytics(now_wall_clock_ms, query)
+            .map_err(map_ride_database_error)?;
+        Ok(MobileRideHistoryAnalyticsDto {
+            weekly_buckets: snapshot
+                .weekly_buckets
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            personal_records: snapshot.personal_records.into(),
+        })
+    }
+
     /// Reads the ride header and stored route points for `ride_id` inside one atomic `SQLite`
-    /// read transaction and builds a bounded, gap-preserving ride detail timeline with its
-    /// canonical wall-clock origin.
+    /// read transaction, computes pre-thinning telemetry aggregates, and builds a bounded,
+    /// gap-preserving ride detail timeline with its canonical wall-clock origin.
     ///
     /// # Errors
     ///
@@ -369,7 +657,42 @@ impl RideDatabaseHandle {
         Ok(MobileProjectedRideDetailTimelineDto {
             timeline: projected.timeline.into(),
             origin_wall_clock_ms: projected.origin_wall_clock_ms,
+            aggregates: projected.aggregates.into(),
         })
+    }
+
+    /// Projects speed-colored, bounded route thumbnails for up to 64 stored rides in one atomic
+    /// `SQLite` read transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when any ride identifier or the `SQLite` read fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary identifier lists"
+    )]
+    pub fn project_route_thumbnails(
+        &self,
+        ride_ids: Vec<MobileRideIdDto>,
+        max_points_per_ride: u32,
+    ) -> Result<Vec<MobileRideRouteThumbnailDto>, MobileRideDatabaseError> {
+        let mut parsed_ids = Vec::with_capacity(ride_ids.len());
+        for ride_id in &ride_ids {
+            parsed_ids.push(parse_mobile_ride_id(ride_id)?);
+        }
+        let projected = self
+            .inner
+            .project_route_thumbnails(parsed_ids, max_points_per_ride)
+            .map_err(map_ride_database_error)?;
+        Ok(projected
+            .into_iter()
+            .map(|item| MobileRideRouteThumbnailDto {
+                ride_id: MobileRideIdDto {
+                    bytes: item.ride_id.uuid().as_bytes().to_vec(),
+                },
+                points: item.points.into_iter().map(Into::into).collect(),
+            })
+            .collect())
     }
 }
 
@@ -877,10 +1200,8 @@ mod tests {
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let db_path = std::env::temp_dir().join(format!(
-            "cutout-ffi-analytics-{}.sqlite",
-            uuid::Uuid::new_v4()
-        ));
+        let db_path =
+            std::env::temp_dir().join(format!("cutout-ffi-analytics-{}.sqlite", Uuid::new_v4()));
         let handle = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
 
         let rollup = handle
@@ -889,6 +1210,7 @@ mod tests {
                 1_800_000_000_000,
                 MobileRideHistoryFilterDto {
                     created_after_milliseconds: None,
+                    created_before_exclusive_milliseconds: None,
                     vehicle_identity: None,
                     search_text: None,
                     include_short_rides: true,
@@ -900,7 +1222,7 @@ mod tests {
         let missing = handle
             .project_ride_detail_timeline(
                 MobileRideIdDto {
-                    bytes: uuid::Uuid::new_v4().as_bytes().to_vec(),
+                    bytes: Uuid::new_v4().as_bytes().to_vec(),
                 },
                 100,
             )
@@ -1065,5 +1387,118 @@ mod tests {
                 + agg.unknown_share_permille,
             1_000
         );
+    }
+
+    fn history_filter_before(
+        created_before_exclusive_milliseconds: Option<u64>,
+    ) -> MobileRideHistoryFilterDto {
+        MobileRideHistoryFilterDto {
+            created_after_milliseconds: None,
+            created_before_exclusive_milliseconds,
+            vehicle_identity: None,
+            search_text: None,
+            include_short_rides: true,
+        }
+    }
+
+    #[test]
+    fn history_selection_owns_stale_rejection_hex_parsing_and_week_window_filtering() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let db_path = std::env::temp_dir().join(format!(
+            "cutout-ffi-selection-coordinator-{}.sqlite",
+            Uuid::new_v4()
+        ));
+        let db = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+
+        let core = crate::MobileRideMapCore::with_database(Arc::clone(&db));
+        let _ = core.restore(0).unwrap();
+        let first_ride_uuid = core.start_gps_only(1_000).unwrap().ride_id;
+        let base_wall = 1_750_000_000_000_u64;
+        for step in 0_u32..4 {
+            let offset_ms = u64::from(step) * 1_000;
+            let _ = core
+                .ingest_location(
+                    1_000 + offset_ms,
+                    base_wall + offset_ms,
+                    40.0 + f64::from(step) * 0.00014,
+                    -105.0,
+                    5.0,
+                )
+                .unwrap();
+        }
+        for _ in 0..20 {
+            if core.poll_location_writes().is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        let _ = core.stop(10_000).unwrap();
+        let _ = core.save().unwrap();
+
+        let second_ride_uuid = core.start_gps_only(20_000).unwrap().ride_id;
+        let _ = core.stop(25_000).unwrap();
+        let _ = core.save().unwrap();
+
+        let selection = Arc::clone(&db).create_history_selection();
+        let compact_hex = first_ride_uuid.replace('-', "");
+        let first_token = selection.begin_selection_by_id_string(compact_hex).unwrap();
+        assert!(selection.is_token_current(first_token));
+
+        // Superseding with second ride invalidates first token in Rust before load returns.
+        let second_token = selection
+            .begin_selection_by_id_string(second_ride_uuid)
+            .unwrap();
+        assert!(!selection.is_token_current(first_token));
+        assert!(selection.is_token_current(second_token));
+        assert!(
+            selection
+                .load_selected_detail(first_token, 512, 100)
+                .unwrap()
+                .is_none()
+        );
+
+        let reselected_token = selection
+            .begin_selection_by_id_string(first_ride_uuid)
+            .unwrap();
+        let bundle = selection
+            .load_selected_detail(reselected_token, 512, 100)
+            .unwrap()
+            .expect("active token must return assembled ride detail bundle");
+        assert_ne!(bundle.route.speed_colored_segments, Vec::new());
+        assert!(
+            bundle
+                .projected_timeline
+                .aggregates
+                .max_speed_mm_per_s
+                .is_some()
+        );
+
+        let _ = selection.clear_selection();
+        assert!(!selection.is_token_current(reselected_token));
+        assert!(
+            selection
+                .load_selected_detail(reselected_token, 512, 100)
+                .unwrap()
+                .is_none()
+        );
+
+        let all_rides = db
+            .list_rides_filtered(None, history_filter_before(None), 10)
+            .unwrap();
+        assert_eq!(all_rides.rides.len(), 2);
+        let earliest_ms = all_rides
+            .rides
+            .iter()
+            .map(|r| r.created_at_milliseconds)
+            .min()
+            .unwrap();
+        let before_earliest = db
+            .list_rides_filtered(None, history_filter_before(Some(earliest_ms)), 10)
+            .unwrap();
+        assert_eq!(before_earliest.rides, Vec::new());
+
+        db.shutdown().unwrap();
+        let _ = std::fs::remove_file(db_path);
     }
 }

@@ -994,14 +994,14 @@ public struct RideCockpitHeadroomInstrument: View {
         HStack(alignment: .top, spacing: 8) {
             if !effectivelyStale {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Headroom (last 10 s)")
+                    Text(pevLocalizedText("ride.cockpit.headroom_last_10s"))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(palette.mutedInk)
                         .lineLimit(1)
                     Text(
                         activeHeadroomPermille == nil
                             ? RideCockpitTelemetryFormatter.unavailablePlaceholder
-                            : "\(headroomPercentText) remaining"
+                            : pevLocalizedText("ride.cockpit.headroom_remaining_format", headroomPercentText)
                     )
                     .font(
                         dynamicTypeSize.isAccessibilitySize
@@ -1248,13 +1248,13 @@ public struct RideCockpitHeadroomInstrument: View {
             GeometryReader { axisGeometry in
                 ZStack(alignment: .leading) {
                     HStack(spacing: 4) {
-                        Text("Idle")
+                        Text(pevLocalizedText("ride.cockpit.ribbon.idle"))
                             .foregroundStyle(palette.mutedInk)
                         Spacer(minLength: 4)
-                        Text("Cutout")
+                        Text(pevLocalizedText("ride.cockpit.ribbon.cutout"))
                             .foregroundStyle(palette.mutedInk)
                     }
-                    Text("ALARM")
+                    Text(pevLocalizedText("ride.cockpit.ribbon.alarm"))
                         .fontWeight(.bold)
                         .foregroundStyle(palette.alert)
                         .position(x: axisGeometry.size.width * alarmFraction, y: axisGeometry.size.height / 2)
@@ -1266,8 +1266,14 @@ public struct RideCockpitHeadroomInstrument: View {
                 Text(pevLocalizedText("ride.cockpit.load_readout", loadPercentText))
                     .foregroundStyle(palette.mutedInk)
                 Spacer(minLength: 4)
-                Text("\(alarmHeadroomPercent)% headroom alarm (\(alarmLoadPercent)% load)")
-                    .foregroundStyle(palette.mutedInk)
+                Text(
+                    pevLocalizedText(
+                        "ride.cockpit.ribbon.alarm_load_detail",
+                        Int64(alarmHeadroomPercent),
+                        Int64(alarmLoadPercent)
+                    )
+                )
+                .foregroundStyle(palette.mutedInk)
             }
             .font(.caption2.weight(.semibold).monospacedDigit())
         }
@@ -1279,7 +1285,7 @@ public struct RideCockpitHeadroomInstrument: View {
             Text(leading)
                 .foregroundStyle(palette.mutedInk)
             Spacer(minLength: 4)
-            Text("\(alarmHeadroomPercent)% headroom alarm")
+            Text(pevLocalizedText("ride.cockpit.headroom_alarm_format", Int64(alarmHeadroomPercent)))
                 .foregroundStyle(palette.mutedInk)
         }
         .font(.caption2.weight(.semibold).monospacedDigit())
@@ -1350,7 +1356,7 @@ public struct RideCockpitHeadroomInstrument: View {
     private func roadSignOverlayContent(ink: Color) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("HEADROOM REMAINING")
+                Text(pevLocalizedText("ride.cockpit.headroom_remaining_title"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(ink)
                 Text(headroomPercentText)
@@ -1362,9 +1368,13 @@ public struct RideCockpitHeadroomInstrument: View {
             .transaction { $0.animation = nil }
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(activeHeadroomPermille == nil ? "NO SIGNAL" : "ROOM")
-                    .font(.caption2.weight(.black))
-                    .foregroundStyle(ink)
+                Text(
+                    activeHeadroomPermille == nil
+                        ? pevLocalizedText("ride.cockpit.road_sign.no_signal")
+                        : pevLocalizedText("ride.cockpit.road_sign.room")
+                )
+                .font(.caption2.weight(.black))
+                .foregroundStyle(ink)
                 Text("PWM")
                     .font(.caption2.weight(.black))
                     .foregroundStyle(ink)
@@ -1452,7 +1462,7 @@ public struct RideCockpitHeadroomInstrument: View {
                 }
             }
             .frame(height: arcHeight)
-            faceFooterRow(leading: "Swept reserve dial")
+            faceFooterRow(leading: pevLocalizedText("ride.cockpit.swept_dial"))
         }
     }
 
@@ -1753,7 +1763,7 @@ private struct RideCockpitTraceCanvas: View {
 
             if showsCaption {
                 let alarmPercent = max(0, min(100, Int(projection.alarmThresholdPermille / 10)))
-                let caption = Text("\(alarmPercent)% ALARM · 10S TRACE")
+                let caption = Text(pevLocalizedText("ride.cockpit.trace_caption", Int64(alarmPercent)))
                     .font(.system(size: 8, weight: .bold, design: .monospaced))
                     .foregroundColor(palette.mutedInk.opacity(0.85))
                 context.draw(caption, at: CGPoint(x: insetX, y: height - 5), anchor: .bottomLeading)

@@ -1,32 +1,62 @@
+use std::collections::HashSet;
+
 use super::{
     RIDE_DURATION_MS_SQL, Reply, RideDatabase, RideHistoryQuery, RideId, StorageError,
     history_filter_predicates,
 };
 use cutout_core::{
-    RIDE_DETAIL_GAP_THRESHOLD_MS, RideDetailSampleInput, RideDetailTimelineTrack,
-    RideHistoryPeriod, RideHistoryPeriodRollup, RideHistoryRollupItem,
-    build_bounded_ride_detail_timeline, compute_ride_history_rollup,
+    RIDE_DETAIL_GAP_THRESHOLD_MS, RideDetailAggregateSample, RideDetailSampleInput,
+    RideDetailTelemetryAggregates, RideDetailTimelineTrack, RideHistoryPeriod,
+    RideHistoryPeriodRollup, RideHistoryPersonalRecords, RideHistoryRecordCandidate,
+    RideHistoryRollupItem, RideHistoryWeeklyBucket, RouteThumbnailInputPoint, RouteThumbnailPoint,
+    build_bounded_ride_detail_timeline, build_route_thumbnail_polyline,
+    compute_ride_detail_aggregates, compute_ride_history_rollup, compute_ride_personal_records,
+    compute_weekly_ride_series,
 };
 use cutout_ride_maps::{
     Coordinate, LocationSample, LocationSource, WallClockUnixMilliseconds,
     distance_between_millimetres,
 };
-use rusqlite::{Connection, OptionalExtension, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
 
 const DEFAULT_TIMELINE_MAX_POINTS: u32 = 600;
+const DEFAULT_THUMBNAIL_MAX_POINTS: u32 = 32;
+const MAX_THUMBNAIL_BATCH_RIDES: usize = 64;
+const FIFTY_SIX_DAYS_MS: u64 = 56 * 24 * 60 * 60 * 1_000;
 /// Maximum allowed discrepancy between `(first_mono - created_mono)` and
 /// `(first_wall - created_wall)` when anchoring monotonic route points to the ride's
 /// wall-clock creation timestamp. Exceeding this indicates a reboot or clock jump between
 /// ride creation and the first recorded fix.
 const MAX_CLOCK_ORIGIN_DRIFT_MS: u64 = 60_000;
 
-/// Bounded ride detail timeline paired with its canonical Unix epoch wall-clock origin.
+/// Bounded ride detail timeline paired with its canonical Unix epoch wall-clock origin
+/// and pre-thinning telemetry aggregates computed across every stored point.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectedRideDetailTimeline {
     /// Ordered, gap-preserving ride detail timeline track.
     pub timeline: RideDetailTimelineTrack,
     /// Canonical Unix epoch millisecond origin aligned with `elapsed_ms == 0`.
     pub origin_wall_clock_ms: u64,
+    /// Exact telemetry aggregates computed on all stored points before timeline thinning.
+    pub aggregates: RideDetailTelemetryAggregates,
+}
+
+/// Exact `SQLite`-computed 8-week series and full-scope personal records for a history query.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RideHistoryAnalyticsSnapshot {
+    /// Trailing 8-week buckets spanning `[now - 56d, now]` across all matching rides.
+    pub weekly_buckets: Vec<RideHistoryWeeklyBucket>,
+    /// Full-scope personal records across all rides matching the active filter.
+    pub personal_records: RideHistoryPersonalRecords,
+}
+
+/// Bounded, speed-colored route thumbnail projected for one stored ride.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RideRouteThumbnail {
+    /// Identifier of the projected ride.
+    pub ride_id: RideId,
+    /// Normalized `0..=1_000` permille vertices with speed intensity tiers.
+    pub points: Vec<RouteThumbnailPoint>,
 }
 
 pub(super) enum Command {
@@ -36,10 +66,20 @@ pub(super) enum Command {
         query: RideHistoryQuery,
         reply: Reply<RideHistoryPeriodRollup>,
     },
+    HistoryAnalytics {
+        now_wall_clock_ms: u64,
+        query: RideHistoryQuery,
+        reply: Reply<RideHistoryAnalyticsSnapshot>,
+    },
     ProjectDetailTimeline {
         ride_id: RideId,
         max_points: u32,
         reply: Reply<ProjectedRideDetailTimeline>,
+    },
+    ProjectRouteThumbnails {
+        ride_ids: Vec<RideId>,
+        max_points_per_ride: u32,
+        reply: Reply<Vec<RideRouteThumbnail>>,
     },
 }
 
@@ -68,8 +108,29 @@ impl RideDatabase {
         })
     }
 
+    /// Computes exact 8-week ride buckets (ignoring `query.created_after_ms`) and full-scope
+    /// personal records (honoring `query`) across all matching stored rides in one atomic
+    /// `SQLite` read transaction, without client pagination caps.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the `SQLite` read transaction fails.
+    pub fn ride_history_analytics(
+        &self,
+        now_wall_clock_ms: u64,
+        query: RideHistoryQuery,
+    ) -> Result<RideHistoryAnalyticsSnapshot, StorageError> {
+        self.request(|reply| {
+            super::Command::RideAnalytics(Command::HistoryAnalytics {
+                now_wall_clock_ms,
+                query,
+                reply,
+            })
+        })
+    }
+
     /// Reads the ride header and all stored route points for `ride_id` inside one atomic
-    /// `SQLite` read transaction and builds a bounded, gap-preserving ride detail timeline.
+    /// `SQLite` read transaction, computes exact pre-thinning telemetry aggregates, and builds
+    /// a bounded, gap-preserving ride detail timeline.
     ///
     /// Returns an empty timeline with `origin_wall_clock_ms == 0` when the ride does not exist.
     ///
@@ -84,6 +145,25 @@ impl RideDatabase {
             super::Command::RideAnalytics(Command::ProjectDetailTimeline {
                 ride_id,
                 max_points,
+                reply,
+            })
+        })
+    }
+
+    /// Projects speed-colored, bounded route thumbnails for up to 64 stored rides in one atomic
+    /// `SQLite` read transaction.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the `SQLite` read transaction fails or stored data is corrupt.
+    pub fn project_route_thumbnails(
+        &self,
+        ride_ids: Vec<RideId>,
+        max_points_per_ride: u32,
+    ) -> Result<Vec<RideRouteThumbnail>, StorageError> {
+        self.request(|reply| {
+            super::Command::RideAnalytics(Command::ProjectRouteThumbnails {
+                ride_ids,
+                max_points_per_ride,
                 reply,
             })
         })
@@ -105,6 +185,17 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
                 query,
             ));
         }
+        Command::HistoryAnalytics {
+            now_wall_clock_ms,
+            query,
+            reply,
+        } => {
+            let _ = reply.send(ride_history_analytics(
+                connection,
+                now_wall_clock_ms,
+                &query,
+            ));
+        }
         Command::ProjectDetailTimeline {
             ride_id,
             max_points,
@@ -112,6 +203,17 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
         } => {
             let _ = reply.send(project_ride_detail_timeline(
                 connection, ride_id, max_points,
+            ));
+        }
+        Command::ProjectRouteThumbnails {
+            ride_ids,
+            max_points_per_ride,
+            reply,
+        } => {
+            let _ = reply.send(project_route_thumbnails(
+                connection,
+                &ride_ids,
+                max_points_per_ride,
             ));
         }
     }
@@ -126,6 +228,7 @@ fn ride_history_rollup(
     query.created_after_ms = period
         .cutoff_ms(now_wall_clock_ms)
         .map(WallClockUnixMilliseconds::new);
+    query.created_before_exclusive_ms = None;
 
     let tx = connection.transaction()?;
     let (filters_sql, parameters) = history_filter_predicates(&query, 1);
@@ -164,6 +267,119 @@ fn ride_history_rollup(
         now_wall_clock_ms,
         &items,
     ))
+}
+
+fn ride_history_analytics(
+    connection: &mut Connection,
+    now_wall_clock_ms: u64,
+    query: &RideHistoryQuery,
+) -> Result<RideHistoryAnalyticsSnapshot, StorageError> {
+    let tx = connection.transaction()?;
+
+    // 1. Exact 8-week series spanning [now - 56d, now] (ignoring `query.created_after_ms` and
+    // `query.created_before_exclusive_ms` so the 8-week chart stays intact while filtering by
+    // 30D or a selected week bucket).
+    let mut weekly_query = query.clone();
+    weekly_query.created_after_ms = Some(WallClockUnixMilliseconds::new(
+        now_wall_clock_ms.saturating_sub(FIFTY_SIX_DAYS_MS),
+    ));
+    weekly_query.created_before_exclusive_ms = None;
+    let (weekly_filters_sql, mut weekly_parameters) = history_filter_predicates(&weekly_query, 1);
+    let now_param_idx = 1 + weekly_parameters.len();
+    weekly_parameters.push(Value::Integer(
+        i64::try_from(now_wall_clock_ms).unwrap_or(i64::MAX),
+    ));
+    let weekly_sql = format!(
+        "SELECT rides.created_at_ms,
+                rides.distance_mm,
+                {RIDE_DURATION_MS_SQL}
+           FROM rides
+      LEFT JOIN devices AS associated_device
+             ON associated_device.platform_identifier = rides.associated_vehicle
+      LEFT JOIN devices AS candidate_device
+             ON candidate_device.platform_identifier = rides.candidate_vehicle
+          WHERE rides.state NOT IN ('draft', 'discarded'){weekly_filters_sql}
+            AND rides.created_at_ms <= ?{now_param_idx}"
+    );
+    let mut weekly_items = Vec::new();
+    {
+        let mut statement = tx.prepare(&weekly_sql)?;
+        let mut rows = statement.query(params_from_iter(weekly_parameters.iter()))?;
+        while let Some(row) = rows.next()? {
+            let started_at_ms = non_negative_u64(row.get::<_, i64>(0)?, "ride created_at_ms")?;
+            let distance_mm = non_negative_u64(row.get::<_, i64>(1)?, "ride distance_mm")?;
+            let duration_ms = non_negative_u64(row.get::<_, i64>(2)?, "ride duration_ms")?;
+            weekly_items.push(RideHistoryRollupItem {
+                started_at_ms,
+                distance_mm,
+                duration_ms,
+                max_speed_mm_per_s: None,
+            });
+        }
+    }
+
+    // 2. Full-scope personal records honoring the active filter across all matching rides.
+    let (pr_filters_sql, pr_parameters) = history_filter_predicates(query, 1);
+    let records_sql = format!(
+        "SELECT rides.id, rides.distance_mm, rides.created_at_ms, rides.monotonic_created_at_ms,
+                rides.point_count
+           FROM rides
+      LEFT JOIN devices AS associated_device
+             ON associated_device.platform_identifier = rides.associated_vehicle
+      LEFT JOIN devices AS candidate_device
+             ON candidate_device.platform_identifier = rides.candidate_vehicle
+          WHERE rides.state NOT IN ('draft', 'discarded'){pr_filters_sql}
+       ORDER BY rides.created_at_ms DESC, rides.id ASC"
+    );
+    let mut candidates = Vec::new();
+    {
+        let mut records = tx.prepare(&records_sql)?;
+        let mut points = tx.prepare(
+            "SELECT segment_id, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7
+               FROM ride_points WHERE ride_id = ?1 ORDER BY sequence ASC",
+        )?;
+        let mut rows = records.query(params_from_iter(pr_parameters.iter()))?;
+        while let Some(row) = rows.next()? {
+            let ride_id = row.get::<_, String>(0)?;
+            let distance_mm = non_negative_u64(row.get(1)?, "ride distance_mm")?;
+            // Speed is derived from GPS, not a stored ride column. Keep at most one
+            // route in memory and use the same clock and dropout rules as Ride Detail.
+            let max_speed_mm_per_s = if row.get::<_, i64>(4)? >= 2 {
+                let header = RideClockHeader {
+                    created_at_ms: non_negative_u64(row.get(2)?, "ride created_at_ms")?,
+                    monotonic_created_at_ms: optional_non_negative_u64(
+                        row.get(3)?,
+                        "ride monotonic_created_at_ms",
+                    )?,
+                };
+                let raw = load_raw_timeline_points(&mut points, &ride_id)?;
+                raw.split_first().and_then(|(&first, rest)| {
+                    let clock = select_timeline_clock(header, first, rest);
+                    timeline_samples(clock, &raw)
+                        .filter_map(|sample| sample.speed_mm_per_s)
+                        .max()
+                })
+            } else {
+                None
+            };
+            candidates.push(RideHistoryRecordCandidate {
+                ride_id,
+                vehicle_kind: None,
+                distance_mm,
+                max_speed_mm_per_s,
+                elevation_gain_mm: None,
+            });
+        }
+    }
+    tx.commit()?;
+
+    let weekly_buckets = compute_weekly_ride_series(now_wall_clock_ms, &weekly_items);
+    let personal_records = compute_ride_personal_records(&candidates, None);
+
+    Ok(RideHistoryAnalyticsSnapshot {
+        weekly_buckets,
+        personal_records,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -232,6 +448,7 @@ fn project_ride_detail_timeline(
         return Ok(ProjectedRideDetailTimeline {
             timeline: build_bounded_ride_detail_timeline(&[], max_points),
             origin_wall_clock_ms: 0,
+            aggregates: RideDetailTelemetryAggregates::default(),
         });
     };
 
@@ -249,7 +466,148 @@ fn project_ride_detail_timeline(
           WHERE ride_id = ?1
        ORDER BY sequence ASC",
     )?;
-    let mut rows = statement.query([&ride_key])?;
+    let raw_points = load_raw_timeline_points(&mut statement, &ride_key)?;
+    drop(statement);
+    tx.commit()?;
+
+    let Some((&first, rest)) = raw_points.split_first() else {
+        return Ok(ProjectedRideDetailTimeline {
+            timeline: build_bounded_ride_detail_timeline(&[], max_points),
+            origin_wall_clock_ms: ride.created_at_ms,
+            aggregates: RideDetailTelemetryAggregates::default(),
+        });
+    };
+
+    let clock = select_timeline_clock(ride, first, rest);
+    let samples: Vec<_> = timeline_samples(clock, &raw_points).collect();
+    let aggregate_samples: Vec<RideDetailAggregateSample> = samples
+        .iter()
+        .map(|sample| RideDetailAggregateSample {
+            elapsed_ms: sample.elapsed_ms,
+            speed_mm_per_s: sample.speed_mm_per_s,
+            pwm_permille: sample
+                .headroom_permille
+                .map(|headroom| 1_000_u16.saturating_sub(headroom)),
+            altitude_mm: None,
+            temperature_mc: None,
+            battery_percent: sample.battery_percent,
+            pitch_millidegrees: None,
+            accel_milli_g: None,
+            segment_id: sample.segment_id,
+        })
+        .collect();
+    let aggregates = compute_ride_detail_aggregates(&aggregate_samples);
+    let budget = if max_points == 0 {
+        DEFAULT_TIMELINE_MAX_POINTS
+    } else {
+        max_points
+    };
+
+    Ok(ProjectedRideDetailTimeline {
+        timeline: build_bounded_ride_detail_timeline(&samples, budget),
+        origin_wall_clock_ms: clock.wall_origin(),
+        aggregates,
+    })
+}
+
+fn project_route_thumbnails(
+    connection: &mut Connection,
+    ride_ids: &[RideId],
+    max_points_per_ride: u32,
+) -> Result<Vec<RideRouteThumbnail>, StorageError> {
+    if ride_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let max_points = if max_points_per_ride == 0 {
+        DEFAULT_THUMBNAIL_MAX_POINTS
+    } else {
+        max_points_per_ride
+    };
+    let tx = connection.transaction()?;
+    let mut header_stmt = tx.prepare(
+        "SELECT created_at_ms, monotonic_created_at_ms
+           FROM rides
+          WHERE id = ?1
+            AND state NOT IN ('draft', 'discarded')",
+    )?;
+    let mut points_stmt = tx.prepare(
+        "SELECT segment_id, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7
+           FROM ride_points
+          WHERE ride_id = ?1
+       ORDER BY sequence ASC",
+    )?;
+
+    let mut seen = HashSet::new();
+    let mut thumbnails = Vec::with_capacity(ride_ids.len().min(MAX_THUMBNAIL_BATCH_RIDES));
+    for &ride_id in ride_ids {
+        if thumbnails.len() >= MAX_THUMBNAIL_BATCH_RIDES {
+            break;
+        }
+        if !seen.insert(ride_id) {
+            continue;
+        }
+        let ride_key = ride_id.uuid().to_string();
+        let header = header_stmt
+            .query_row([&ride_key], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+            })
+            .optional()?;
+        let Some((created_at_raw, monotonic_created_raw)) = header else {
+            continue;
+        };
+        let ride = RideClockHeader {
+            created_at_ms: non_negative_u64(created_at_raw, "ride created_at_ms")?,
+            monotonic_created_at_ms: optional_non_negative_u64(
+                monotonic_created_raw,
+                "ride monotonic_created_at_ms",
+            )?,
+        };
+        let raw_points = load_raw_timeline_points(&mut points_stmt, &ride_key)?;
+        let Some((&first, rest)) = raw_points.split_first() else {
+            continue;
+        };
+        let clock = select_timeline_clock(ride, first, rest);
+        let samples: Vec<_> = timeline_samples(clock, &raw_points).collect();
+        let mut synthetic_segment_id = 0_u32;
+        let mut prev_elapsed_ms: Option<u64> = None;
+        let mut prev_stored_segment_id: Option<u32> = None;
+        let input_points: Vec<RouteThumbnailInputPoint> = samples
+            .iter()
+            .map(|sample| {
+                if let (Some(prev_elapsed), Some(prev_seg)) =
+                    (prev_elapsed_ms, prev_stored_segment_id)
+                    && (sample.segment_id != prev_seg
+                        || sample.elapsed_ms.saturating_sub(prev_elapsed)
+                            > RIDE_DETAIL_GAP_THRESHOLD_MS)
+                {
+                    synthetic_segment_id = synthetic_segment_id.saturating_add(1);
+                }
+                prev_elapsed_ms = Some(sample.elapsed_ms);
+                prev_stored_segment_id = Some(sample.segment_id);
+                RouteThumbnailInputPoint {
+                    latitude_e7: sample.latitude_e7,
+                    longitude_e7: sample.longitude_e7,
+                    speed_mm_per_s: sample.speed_mm_per_s,
+                    segment_id: synthetic_segment_id,
+                }
+            })
+            .collect();
+        let points = build_route_thumbnail_polyline(&input_points, max_points);
+        if !points.is_empty() {
+            thumbnails.push(RideRouteThumbnail { ride_id, points });
+        }
+    }
+    drop(points_stmt);
+    drop(header_stmt);
+    tx.commit()?;
+    Ok(thumbnails)
+}
+
+fn load_raw_timeline_points(
+    statement: &mut rusqlite::Statement<'_>,
+    ride_key: &str,
+) -> Result<Vec<RawTimelinePoint>, StorageError> {
+    let mut rows = statement.query([ride_key])?;
     let mut raw_points = Vec::new();
     while let Some(row) = rows.next()? {
         let segment_raw = non_negative_u64(row.get::<_, i64>(0)?, "route point segment_id")?;
@@ -278,29 +636,7 @@ fn project_ride_detail_timeline(
             longitude_e7,
         });
     }
-    drop(rows);
-    drop(statement);
-    tx.commit()?;
-
-    let Some((&first, rest)) = raw_points.split_first() else {
-        return Ok(ProjectedRideDetailTimeline {
-            timeline: build_bounded_ride_detail_timeline(&[], max_points),
-            origin_wall_clock_ms: ride.created_at_ms,
-        });
-    };
-
-    let clock = select_timeline_clock(ride, first, rest);
-    let samples = build_timeline_samples(clock, &raw_points);
-    let budget = if max_points == 0 {
-        DEFAULT_TIMELINE_MAX_POINTS
-    } else {
-        max_points
-    };
-
-    Ok(ProjectedRideDetailTimeline {
-        timeline: build_bounded_ride_detail_timeline(&samples, budget),
-        origin_wall_clock_ms: clock.wall_origin(),
-    })
+    Ok(raw_points)
 }
 
 fn select_timeline_clock(
@@ -374,15 +710,14 @@ fn select_timeline_clock(
     TimelineClockOrigin::WallClock { wall_origin }
 }
 
-fn build_timeline_samples(
+fn timeline_samples(
     clock: TimelineClockOrigin,
     raw_points: &[RawTimelinePoint],
-) -> Vec<RideDetailSampleInput> {
-    let mut samples = Vec::with_capacity(raw_points.len());
+) -> impl Iterator<Item = RideDetailSampleInput> + '_ {
     let mut previous: Option<(RawTimelinePoint, u64, u64)> = None;
     let mut last_elapsed_ms: Option<u64> = None;
 
-    for &point in raw_points {
+    raw_points.iter().map(move |&point| {
         let raw_clock_ms = clock.raw_clock_ms(point);
         let raw_elapsed_ms = clock.raw_elapsed_ms(point);
         let was_clamped = last_elapsed_ms.is_some_and(|prev| raw_elapsed_ms < prev);
@@ -402,7 +737,8 @@ fn build_timeline_samples(
             })
         };
 
-        samples.push(RideDetailSampleInput {
+        previous = Some((point, raw_clock_ms, elapsed_ms));
+        RideDetailSampleInput {
             elapsed_ms,
             latitude_e7: point.latitude_e7,
             longitude_e7: point.longitude_e7,
@@ -410,11 +746,8 @@ fn build_timeline_samples(
             headroom_permille: None,
             battery_percent: None,
             segment_id: point.segment_id,
-        });
-        previous = Some((point, raw_clock_ms, elapsed_ms));
-    }
-
-    samples
+        }
+    })
 }
 
 fn segment_speed_mm_per_s(

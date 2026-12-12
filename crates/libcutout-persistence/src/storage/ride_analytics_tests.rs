@@ -295,5 +295,262 @@ fn project_ride_detail_timeline_excludes_discarded_rides() {
     let projected = reopened.project_ride_detail_timeline(ride_id, 100).unwrap();
     assert_eq!(projected.timeline.points, Vec::new());
     assert_eq!(projected.origin_wall_clock_ms, 0);
+    assert_eq!(projected.aggregates.max_speed_mm_per_s, None);
+    reopened.shutdown().unwrap();
+}
+
+#[test]
+fn project_ride_detail_timeline_preserves_pre_thinning_peak_speed_on_long_ride() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("pre-thinning-aggregates.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+
+    let origin_wall = 1_750_000_000_000_u64;
+    let ride_id = db
+        .create_started_ride_with_monotonic_start(RideSource::Live, origin_wall, Some(1_000), None)
+        .unwrap();
+    db.shutdown().unwrap();
+
+    // Insert 1,200 1-Hz points directly inside one SQLite transaction: steady ~4.4 m/s except
+    // one brief interior spike at sequence 413 (~22.2 m/s, 2_000 e7 lat in 1 s) that thinning
+    // to 100 points will skip.
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        let ride_key = ride_id.uuid().to_string();
+        tx.execute(
+            "INSERT INTO ride_segments
+             (ride_id, segment_id, point_count, sequence, start_reason, source, started_monotonic_ms, started_wall_clock_ms)
+             VALUES (?1, 0, 1200, 0, 'initial', 'live', 1000, ?2)",
+            rusqlite::params![&ride_key, i64::try_from(origin_wall).unwrap()],
+        )
+        .unwrap();
+        let mut lat_e7 = 400_000_000_i64;
+        for seq in 0_i64..1_200 {
+            if seq == 413 {
+                lat_e7 += 2_000;
+            } else if seq > 0 {
+                lat_e7 += 400;
+            }
+            let mono_ms = 1_000 + seq * 1_000;
+            let wall_ms = i64::try_from(origin_wall).unwrap() + seq * 1_000;
+            tx.execute(
+                "INSERT INTO ride_points
+                 (ride_id, sequence, segment_id, telemetry_state, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7, source)
+                 VALUES (?1, ?2, 0, 0, ?3, ?4, ?5, -1050000000, 'live')",
+                rusqlite::params![&ride_key, seq, mono_ms, wall_ms, lat_e7],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "UPDATE rides SET state = 'saved', point_count = 1200, distance_mm = 5500000, completed_duration_ms = 1199000 WHERE id = ?1",
+            [&ride_key],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let projected = reopened.project_ride_detail_timeline(ride_id, 100).unwrap();
+    assert!(projected.timeline.points.len() <= 100);
+    // Verify the thinned timeline dropped sequence 413's ~22.2 m/s spike while pre-thinning
+    // aggregates preserved the exact ~22.2 m/s peak.
+    let thinned_max = projected
+        .timeline
+        .points
+        .iter()
+        .filter_map(|point| point.speed_mm_per_s)
+        .max()
+        .unwrap_or(0);
+    let exact_max = projected.aggregates.max_speed_mm_per_s.unwrap_or(0);
+    assert!(
+        exact_max >= 20_000,
+        "expected pre-thinning peak >= 20_000 mm/s, got {exact_max}"
+    );
+    assert!(
+        exact_max > thinned_max,
+        "expected pre-thinning max ({exact_max}) to exceed thinned max ({thinned_max})"
+    );
+    reopened.shutdown().unwrap();
+}
+
+#[test]
+fn ride_history_analytics_exceeds_thousand_ride_cap_and_projects_more_than_eight_thumbnails() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("analytics-scale.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    db.shutdown().unwrap();
+
+    let now = 1_800_000_000_000_u64;
+    let day = 24 * 60 * 60 * 1_000_u64;
+    let longest_id = RideId::from_uuid(Uuid::new_v4());
+    let mut thumb_ids = Vec::new();
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        // Insert 1,050 rides inside the 56-day window; place the longest ride at index 1,040
+        // (oldest beyond any 1,000-ride client pagination cap).
+        for idx in 0_u64..1_050 {
+            let ride_id = if idx == 1_040 {
+                longest_id
+            } else {
+                RideId::from_uuid(Uuid::new_v4())
+            };
+            if idx < 12 {
+                thumb_ids.push(ride_id);
+            }
+            let ride_key = ride_id.uuid().to_string();
+            let created_ms = now - (idx * 60_000) - day;
+            let distance_mm = if idx == 1_040 {
+                42_000_000_i64
+            } else {
+                1_000_000_i64
+            };
+            tx.execute(
+                "INSERT INTO rides (id, source, state, created_at_ms, updated_at_ms, point_count, distance_mm, completed_duration_ms)
+                 VALUES (?1, 'live', 'saved', ?2, ?2, ?3, ?4, 60000)",
+                rusqlite::params![
+                    &ride_key,
+                    i64::try_from(created_ms).unwrap(),
+                    if idx < 12 { 3_i64 } else { 0_i64 },
+                    distance_mm
+                ],
+            )
+            .unwrap();
+
+            if idx < 12 {
+                tx.execute(
+                    "INSERT INTO ride_segments
+                     (ride_id, segment_id, point_count, sequence, start_reason, source, started_monotonic_ms, started_wall_clock_ms)
+                     VALUES (?1, 0, 3, 0, 'initial', 'live', 1000, ?2)",
+                    rusqlite::params![&ride_key, i64::try_from(created_ms).unwrap()],
+                )
+                .unwrap();
+                for step in 0_i64..3 {
+                    tx.execute(
+                        "INSERT INTO ride_points
+                         (ride_id, sequence, segment_id, telemetry_state, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7, source)
+                         VALUES (?1, ?2, 0, 0, ?3, ?4, ?5, -1050000000, 'live')",
+                        rusqlite::params![
+                            &ride_key,
+                            step,
+                            1_000 + step * 1_000,
+                            i64::try_from(created_ms).unwrap() + step * 1_000,
+                            400_000_000 + step * 1_200,
+                        ],
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        tx.commit().unwrap();
+    }
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let analytics = reopened
+        .ride_history_analytics(now, RideHistoryQuery::default())
+        .unwrap();
+    assert_eq!(analytics.weekly_buckets.len(), 8);
+    let total_weekly_rides: u32 = analytics
+        .weekly_buckets
+        .iter()
+        .map(|bucket| bucket.ride_count)
+        .sum();
+    assert_eq!(total_weekly_rides, 1_050);
+    assert_eq!(
+        analytics.personal_records.longest_ride_id.as_deref(),
+        Some(longest_id.uuid().to_string().as_str())
+    );
+    assert_eq!(analytics.personal_records.longest_ride_mm, Some(42_000_000));
+
+    assert_eq!(
+        analytics.personal_records.fastest_ride_id,
+        Some(thumb_ids[0].uuid().to_string())
+    );
+    let exact_peak = reopened
+        .project_ride_detail_timeline(thumb_ids[0], 2)
+        .unwrap()
+        .aggregates
+        .max_speed_mm_per_s;
+    assert!(exact_peak.is_some());
+    assert_eq!(
+        analytics.personal_records.fastest_speed_mm_per_s,
+        exact_peak
+    );
+
+    let thumbnails = reopened.project_route_thumbnails(thumb_ids, 24).unwrap();
+    assert_eq!(thumbnails.len(), 12);
+    assert!(thumbnails.iter().all(|thumb| thumb.points.len() == 3));
+    reopened.shutdown().unwrap();
+}
+
+#[test]
+fn project_route_thumbnails_preserves_temporal_dropout_breaks_within_one_segment() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("thumbnail-dropout.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    db.shutdown().unwrap();
+
+    let ride_id = RideId::from_uuid(Uuid::new_v4());
+    let ride_key = ride_id.uuid().to_string();
+    let base_wall = 1_800_000_000_000_i64;
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        tx.execute(
+            "INSERT INTO rides (id, source, state, created_at_ms, updated_at_ms, point_count, distance_mm, completed_duration_ms)
+             VALUES (?1, 'live', 'saved', ?2, ?2, 4, 40000, 12000)",
+            rusqlite::params![&ride_key, base_wall],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO ride_segments
+             (ride_id, segment_id, point_count, sequence, start_reason, source, started_monotonic_ms, started_wall_clock_ms)
+             VALUES (?1, 0, 4, 0, 'initial', 'live', 1000, ?2)",
+            rusqlite::params![&ride_key, base_wall],
+        )
+        .unwrap();
+        // 10s gap between sequence 1 (2000ms) and sequence 2 (12000ms) inside the same stored segment 0.
+        for (seq, mono_ms, lat) in [
+            (0_i64, 1_000_i64, 400_000_000_i64),
+            (1_i64, 2_000_i64, 400_001_000_i64),
+            (2_i64, 12_000_i64, 400_010_000_i64),
+            (3_i64, 13_000_i64, 400_011_000_i64),
+        ] {
+            tx.execute(
+                "INSERT INTO ride_points
+                 (ride_id, sequence, segment_id, telemetry_state, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7, source)
+                 VALUES (?1, ?2, 0, 0, ?3, ?4, ?5, -1050000000, 'live')",
+                rusqlite::params![&ride_key, seq, mono_ms, base_wall + mono_ms, lat],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let peak = crate::storage::route_prefix_peak(&conn, ride_id, 1).unwrap();
+        assert!(peak.is_some_and(|speed| speed > 0));
+        assert_eq!(
+            crate::storage::route_prefix_peak(&conn, ride_id, 2).unwrap(),
+            peak
+        );
+    }
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let thumbnails = reopened
+        .project_route_thumbnails(vec![ride_id], 24)
+        .unwrap();
+    assert_eq!(thumbnails.len(), 1);
+    let pts = &thumbnails[0].points;
+    assert_eq!(pts.len(), 4);
+    assert!(!pts[0].connected_to_previous);
+    assert!(pts[1].connected_to_previous);
+    assert!(!pts[2].connected_to_previous);
+    assert!(pts[3].connected_to_previous);
     reopened.shutdown().unwrap();
 }

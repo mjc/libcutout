@@ -44,10 +44,12 @@ class RideMapRuntime internal constructor(context: Context, private val database
     private val observers = linkedSetOf<(RideMapPresentation) -> Unit>()
     private val lock = Any()
     private val requiredWorkLock = Any()
+    private val selectionLock = Any()
     private val databaseReady = CompletableFuture<RideDatabaseHandle>()
 
     @Volatile private var database: RideDatabaseHandle? = null
     @Volatile private var core: MobileRideMapCore? = null
+    @Volatile private var historySelection: MobileRideHistorySelection? = null
     @Volatile private var presentation = RideMapPresentation()
     @Volatile private var closed = false
     @Volatile private var stopAdmissionFence: RideMapStopAdmissionFence? = null
@@ -74,6 +76,11 @@ class RideMapRuntime internal constructor(context: Context, private val database
                     )
                     database = db
                     core = rideCore
+                    synchronized(selectionLock) {
+                        if (!closed) {
+                            historySelection = db.createHistorySelection()
+                        }
+                    }
                     databaseReady.complete(db)
                     restored
                 } catch (error: Exception) {
@@ -353,7 +360,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
         }, completed)
     }
 
-    private fun <T> enqueue(work: () -> T, completed: (Result<T>) -> Unit) {
+    private fun <T> enqueue(work: () -> T, completed: (Result<T>) -> Unit, publishErrors: Boolean = true) {
         if (closed) {
             main.post { completed(Result.failure(IllegalStateException("Ride map runtime is closed"))) }
             return
@@ -361,7 +368,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
         try {
             worker.execute {
                 val result = runCatching(work)
-                result.exceptionOrNull()?.let { error ->
+                if (publishErrors) result.exceptionOrNull()?.let { error ->
                     publishOnWorker(presentation.copy(error = error.message ?: error.toString()))
                 }
                 main.post { completed(result) }
@@ -440,6 +447,11 @@ class RideMapRuntime internal constructor(context: Context, private val database
         }
         try {
             worker.execute {
+                synchronized(selectionLock) {
+                    historySelection?.clearSelection()
+                    historySelection?.close()
+                    historySelection = null
+                }
                 core?.close()
                 database?.close()
                 core = null
@@ -449,6 +461,38 @@ class RideMapRuntime internal constructor(context: Context, private val database
         } catch (_: RejectedExecutionException) { }
         worker.shutdown()
         synchronized(lock) { observers.clear() }
+    }
+
+    internal val isClosed: Boolean
+        get() = closed
+
+    internal fun beginHistorySelection(rideId: MobileRideIdDto, current: () -> Boolean = { true }): ULong? =
+        synchronized(selectionLock) {
+            if (closed || !current()) null else historySelection?.beginSelection(rideId)
+        }
+
+    internal fun beginHistorySelectionByIdString(idString: String, current: () -> Boolean = { true }): ULong? =
+        synchronized(selectionLock) {
+            if (closed || !current()) null else historySelection?.beginSelectionByIdString(idString)
+        }
+
+    internal fun clearHistorySelection() {
+        synchronized(selectionLock) {
+            if (!closed) {
+                historySelection?.clearSelection()
+            }
+        }
+    }
+
+    internal fun isHistorySelectionTokenCurrent(token: ULong): Boolean =
+        synchronized(selectionLock) {
+            if (closed) false else historySelection?.isTokenCurrent(token) == true
+        }
+
+    // The serial worker owns load and close. Only the controller can tell whether
+    // the result (including a failure) still belongs to the current selection.
+    internal fun <T> withHistorySelection(work: (MobileRideHistorySelection) -> T, completed: (Result<T>) -> Unit) {
+        enqueue({ work(checkNotNull(historySelection) { "Ride history is not ready" }) }, completed, publishErrors = false)
     }
 
     private fun elapsedRealtimeMillis(): ULong = (SystemClock.elapsedRealtimeNanos() / 1_000_000L).toULong()

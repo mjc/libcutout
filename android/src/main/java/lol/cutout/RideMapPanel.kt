@@ -45,8 +45,19 @@ internal fun <T> routeSegmentsForStyle(
     segmentId: (T) -> ULong,
     reasons: Map<ULong, MobileRideSegmentStartReasonDto>,
     backgroundGap: Boolean,
-): List<List<T>> = points.groupBy(segmentId).values.filter { segment ->
-    isBackgroundGap(reasons[segmentId(segment.first())]) == backgroundGap
+    connectedToPrevious: (T) -> Boolean = { true },
+): List<List<T>> {
+    val runs = mutableListOf<MutableList<T>>()
+    var previousId: ULong? = null
+    for (point in points) {
+        val id = segmentId(point)
+        if (isBackgroundGap(reasons[id]) == backgroundGap) {
+            if (previousId != id || !connectedToPrevious(point)) runs.add(mutableListOf())
+            runs.last().add(point)
+        }
+        previousId = id
+    }
+    return runs
 }
 
 private fun segmentReasonString(reason: MobileRideSegmentStartReasonDto): Int = when (reason) {
@@ -69,9 +80,60 @@ internal fun buildSpeedColoredRouteSegments(
     projection: MobileRideMapRouteProjectionDto,
     timeline: MobileRideDetailTimelineDto?,
 ): List<SpeedColoredRouteSegment> {
+    if (projection.speedColoredSegments.isNotEmpty()) {
+        return projection.speedColoredSegments.map { segment ->
+            SpeedColoredRouteSegment(
+                points = segment.points.map { LatLng(it.latitudeDegrees, it.longitudeDegrees) },
+                intensity = segment.tier,
+                isBackgroundGap = segment.isBackgroundGap,
+            )
+        }
+    }
+
+    val reasons = projection.segments.associate { it.segmentId to it.startReason }
+    val projectedPoints = projection.points
+    if (projectedPoints.size >= 2 && projectedPoints.any { it.speedIntensity != MobileRideSpeedIntensityTierDto.UNKNOWN }) {
+        val segments = mutableListOf<SpeedColoredRouteSegment>()
+        var activePoints: MutableList<LatLng>? = null
+        var activeTier: MobileRideSpeedIntensityTierDto? = null
+        var activeGap = false
+
+        fun flush() {
+            val pts = activePoints
+            val tier = activeTier
+            if (pts != null && tier != null && pts.size >= 2) {
+                segments += SpeedColoredRouteSegment(pts, tier, activeGap)
+            }
+            activePoints = null
+            activeTier = null
+        }
+
+        for (i in 1 until projectedPoints.size) {
+            val prev = projectedPoints[i - 1]
+            val curr = projectedPoints[i]
+            if (!curr.connectedToPrevious || curr.segmentId != prev.segmentId) {
+                flush()
+                continue
+            }
+            val tier = curr.speedIntensity
+            val isGap = isBackgroundGap(reasons[curr.segmentId])
+            val prevLatLng = LatLng(prev.latitudeDegrees, prev.longitudeDegrees)
+            val currLatLng = LatLng(curr.latitudeDegrees, curr.longitudeDegrees)
+            if (activePoints == null || activeTier != tier || activeGap != isGap) {
+                flush()
+                activePoints = mutableListOf(prevLatLng, currLatLng)
+                activeTier = tier
+                activeGap = isGap
+            } else {
+                activePoints?.add(currLatLng)
+            }
+        }
+        flush()
+        if (segments.isNotEmpty()) return segments
+    }
+
     val points = timeline?.points.orEmpty()
     if (points.size < 2) return emptyList()
-    val reasons = projection.segments.associate { it.segmentId to it.startReason }
     val tiers = mobileClassifyRouteIntensityTiers(points.map { it.speedMmPerS })
     val segments = mutableListOf<SpeedColoredRouteSegment>()
 
@@ -646,7 +708,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private fun routeFeatureCollection(projection: MobileRideMapRouteProjectionDto, backgroundGap: Boolean): String {
         val reasons = projection.segments.associate { it.segmentId to it.startReason }
         val features = JSONArray()
-        routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, backgroundGap).forEach { segment ->
+        routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, backgroundGap) { it.connectedToPrevious }.forEach { segment ->
             if (segment.size < 2) return@forEach
             val coordinates = JSONArray()
             segment.forEach { coordinates.put(JSONArray().put(it.longitudeDegrees).put(it.latitudeDegrees)) }
@@ -660,9 +722,9 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private fun singletonFeatureCollection(projection: MobileRideMapRouteProjectionDto, gap: Boolean): String {
         val reasons = projection.segments.associate { it.segmentId to it.startReason }
         val features = JSONArray()
-        val groups = projection.points.groupBy { it.segmentId }.values
+        val groups = routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, gap) { it.connectedToPrevious }
         groups.forEach { segment ->
-            if (segment.size != 1 || isBackgroundGap(reasons[segment.first().segmentId]) != gap) return@forEach
+            if (segment.size != 1) return@forEach
             val point = segment.single()
             val geometry = JSONObject().put("type", "Point")
                 .put("coordinates", JSONArray().put(point.longitudeDegrees).put(point.latitudeDegrees))
