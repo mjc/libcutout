@@ -45,24 +45,26 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         } == true
         val snapshot = presentation.telemetry
         val now = android.os.SystemClock.elapsedRealtime().toULong()
-        val speedFresh = snapshot != null && telemetrySampleIsFresh(snapshot.speedObservedAtMs?.milliseconds, now)
+        val speed = snapshot?.speed
+        val speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds
+        val pwm = snapshot?.pwm
+        val pwmObservedAtMs = snapshot?.pwmObservedAtMs?.milliseconds
         val battery = snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated
         val batteryObservedAtMs = when {
-            snapshot?.batteryLevelReported != null ->
-                snapshot.batteryLevelReportedObservedAtMs?.milliseconds
-            snapshot?.batteryLevelEstimated != null ->
-                snapshot.batteryLevelEstimatedObservedAtMs?.milliseconds
+            snapshot?.batteryLevelReported != null -> snapshot.batteryLevelReportedObservedAtMs?.milliseconds
+            snapshot?.batteryLevelEstimated != null -> snapshot.batteryLevelEstimatedObservedAtMs?.milliseconds
             else -> null
         }
+        val speedFresh = telemetrySampleIsFresh(speedObservedAtMs, now)
         val batteryFresh = battery != null && telemetrySampleIsFresh(batteryObservedAtMs, now)
-        val pwmFresh = snapshot != null && telemetrySampleIsFresh(snapshot.pwmObservedAtMs?.milliseconds, now)
-        val hasSpeed = connected && speedFresh && snapshot?.speed != null
+        val pwmFresh = telemetrySampleIsFresh(pwmObservedAtMs, now)
+        val hasSpeed = connected && speedFresh && speed != null
         val hasBattery = connected && batteryFresh && battery != null
-        val hasPwm = connected && pwmFresh && snapshot?.pwm != null
+        val hasPwm = connected && pwmFresh && pwm != null
         val oldestIncludedSampleAtMs = listOfNotNull(
-            snapshot?.speed?.takeIf { hasSpeed }?.let { snapshot?.speedObservedAtMs?.milliseconds },
-            battery?.takeIf { hasBattery }?.let { batteryObservedAtMs },
-            snapshot?.pwm?.takeIf { hasPwm }?.let { snapshot?.pwmObservedAtMs?.milliseconds },
+            speedObservedAtMs?.takeIf { hasSpeed },
+            batteryObservedAtMs?.takeIf { hasBattery },
+            pwmObservedAtMs?.takeIf { hasPwm },
         ).minOrNull()
         val nowEpochMs = System.currentTimeMillis()
         val frameAgeMs = oldestIncludedSampleAtMs?.let { (now - it).toLong() } ?: 0L
@@ -76,9 +78,9 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             "publishedAtEpochMs" to (nowEpochMs - frameAgeMs),
             "publishedAtEpochSeconds" to ((nowEpochMs - frameAgeMs) / 1_000L),
         )
-        if (hasSpeed) snapshot?.speed?.let { message["speed"] = it.value.value / 1000.0 * 2.236936 }
-        if (hasBattery) battery?.let { message["battery"] = it.value.value.toInt() }
-        if (hasPwm) snapshot?.pwm?.let { message["duty"] = it.permille.toInt() / 10 }
+        speed?.takeIf { hasSpeed }?.let { message["speed"] = it.value.value / 1000.0 * 2.236936 }
+        battery?.takeIf { hasBattery }?.let { message["battery"] = it.value.value.toInt() }
+        pwm?.takeIf { hasPwm }?.let { message["duty"] = it.permille.toInt() / 10 }
         if (hasPwm && headroomPermille != null) message["headroom"] = headroomPermille / 10
         message["type"] = "ride"
         latestTelemetry = message.toMap()

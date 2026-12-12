@@ -51,28 +51,26 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             observedSnapshot = null
             observedToken = platformIdentifier.takeIf { connected }
         }
-        val speedFresh = snapshot?.let {
-            telemetrySampleIsFresh(it.speedObservedAtMs?.milliseconds, now)
-        } == true
+        val speed = snapshot?.speed
+        val speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds
+        val pwm = snapshot?.pwm
+        val pwmObservedAtMs = snapshot?.pwmObservedAtMs?.milliseconds
         val battery = snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated
         val batteryObservedAtMs = when {
-            snapshot?.batteryLevelReported != null ->
-                snapshot.batteryLevelReportedObservedAtMs?.milliseconds
-            snapshot?.batteryLevelEstimated != null ->
-                snapshot.batteryLevelEstimatedObservedAtMs?.milliseconds
+            snapshot?.batteryLevelReported != null -> snapshot.batteryLevelReportedObservedAtMs?.milliseconds
+            snapshot?.batteryLevelEstimated != null -> snapshot.batteryLevelEstimatedObservedAtMs?.milliseconds
             else -> null
         }
+        val speedFresh = telemetrySampleIsFresh(speedObservedAtMs, now)
         val batteryFresh = battery != null && telemetrySampleIsFresh(batteryObservedAtMs, now)
-        val pwmFresh = snapshot?.let {
-            telemetrySampleIsFresh(it.pwmObservedAtMs?.milliseconds, now)
-        } == true
-        val hasSpeed = connected && speedFresh && snapshot?.speed != null
+        val pwmFresh = telemetrySampleIsFresh(pwmObservedAtMs, now)
+        val hasSpeed = connected && speedFresh && speed != null
         val hasBattery = connected && batteryFresh && battery != null
-        val hasPwm = connected && pwmFresh && snapshot?.pwm != null
+        val hasPwm = connected && pwmFresh && pwm != null
         val oldestIncludedSampleAtMs = listOfNotNull(
-            snapshot?.speed?.takeIf { hasSpeed }?.let { snapshot?.speedObservedAtMs?.milliseconds },
-            battery?.takeIf { hasBattery }?.let { batteryObservedAtMs },
-            snapshot?.pwm?.takeIf { hasPwm }?.let { snapshot?.pwmObservedAtMs?.milliseconds },
+            speedObservedAtMs?.takeIf { hasSpeed },
+            batteryObservedAtMs?.takeIf { hasBattery },
+            pwmObservedAtMs?.takeIf { hasPwm },
         ).minOrNull()
         val nowEpochMs = System.currentTimeMillis()
         val validUntilEpochMs = oldestIncludedSampleAtMs?.let { observedAtMs ->
@@ -94,11 +92,11 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             putLong("publishedAtEpochMs", nowEpochMs)
             putLong("validUntilEpochMs", validUntilEpochMs)
             putBoolean("hasSpeed", hasSpeed)
-            snapshot?.speed?.let { putInt("speedMmPerSecond", it.value.value) }
+            speed?.takeIf { hasSpeed }?.let { putInt("speedMmPerSecond", it.value.value) }
             putBoolean("hasBattery", hasBattery)
-            battery?.let { putInt("batteryPercent", it.value.value.toInt()) }
+            battery?.takeIf { hasBattery }?.let { putInt("batteryPercent", it.value.value.toInt()) }
             putBoolean("hasPwm", hasPwm)
-            snapshot?.pwm?.let { putInt("dutyPermille", it.permille.toInt()) }
+            pwm?.takeIf { hasPwm }?.let { putInt("dutyPermille", it.permille.toInt()) }
             putBoolean("hasHeadroom", connected && headroom != null)
             headroom?.let { putInt("headroomPermille", it.toInt()) }
         }
