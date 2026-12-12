@@ -4154,8 +4154,11 @@ mod tests {
             controller_temperature: Some(Measured::reported(Temperature::from_millicelsius(
                 31_000,
             ))),
+            controller_temperature_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             motor_temperature: None,
+            motor_temperature_observed_at_ms: None,
             battery_temperature: None,
+            battery_temperature_observed_at_ms: None,
             pwm: Some(Measured::reported(DutyCycle::from_permille(250))),
             distance: Some(Measured::reported(Distance::from_millimetres(12_345))),
             trip_distance: Some(Measured::reported(Distance::from_millimetres(678))),
@@ -4175,6 +4178,9 @@ mod tests {
         let dto = TelemetrySnapshotDto::from(snapshot);
 
         assert_eq!(dto.at_ms, Some(ms(42)));
+        assert_eq!(dto.controller_temperature_observed_at_ms, Some(ms(42)));
+        assert_eq!(dto.motor_temperature_observed_at_ms, None);
+        assert_eq!(dto.battery_temperature_observed_at_ms, None);
         assert_eq!(dto.battery_level_reported_observed_at_ms, None);
         assert_eq!(dto.battery_level_estimated_observed_at_ms, Some(ms(42)));
         assert_eq!(dto.speed.expect("speed").value, 1_200);
