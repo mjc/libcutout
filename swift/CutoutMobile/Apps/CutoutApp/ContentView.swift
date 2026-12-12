@@ -23,7 +23,7 @@ struct ContentView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     private enum Sheet: Identifiable {
-        case setup, music, musicSettings
+        case garage, setup, music, musicSettings
         #if os(iOS)
             case watch
         #endif
@@ -66,6 +66,37 @@ struct ContentView: View {
             .background(PevColors.pageBackground.ignoresSafeArea())
             .sheet(item: $presentedSheet) { destination in
                 switch destination {
+                case .garage:
+                    NavigationStack {
+                        ScrollView {
+                            DevicePickerGarageSection(
+                                vehicles: model.garageVehicles,
+                                connectionState: model.device.connectionState,
+                                scanStatus: model.device.scanState?.status ?? .idle,
+                                lastAttemptedPlatformID: nil,
+                                onConnect: { vehicle in
+                                    presentedSheet = nil
+                                    connectGarageVehicle(vehicle)
+                                },
+                                onRename: { id, nickname in
+                                    model.renameGarageVehicle(platformIdentifier: id, nickname: nickname)
+                                },
+                                onRemove: { id in
+                                    model.removeGarageVehicle(platformIdentifier: id)
+                                }
+                            )
+                            .padding()
+                        }
+                        .background(PevColors.pageBackground)
+                        .onChange(of: model.garageVehicles.isEmpty) { _, empty in
+                            if empty { presentedSheet = nil }
+                        }
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(pevLocalizedText("music.done")) { presentedSheet = nil }
+                            }
+                        }
+                    }
                 case .setup:
                     AppSetupView(model: model) {
                         rideMapPresentation.charging.communityAccountDeletionCompleted()
@@ -494,6 +525,13 @@ struct ContentView: View {
         switch destination {
         case .more:
             List {
+                if !model.garageVehicles.isEmpty {
+                    Button(action: { presentedSheet = .garage }) {
+                        Label(localizedAppText("garage.section.title"), systemImage: "house")
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("more.garage")
+                }
                 ForEach(
                     destination.moreNavigationTabs(
                         for: model.device.selectedConnectionRoute,
@@ -530,6 +568,11 @@ struct ContentView: View {
                         }
                         .accessibilityIdentifier("more.apple-watch")
                     #endif
+                    Button(action: { presentedSheet = .setup }) {
+                        Label(localizedAppText("picker.section.setup"), systemImage: "gearshape")
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("more.setup")
                     Button(action: { presentedSheet = .musicSettings }) {
                         HStack(spacing: 12) {
                             Image(systemName: "music.note")

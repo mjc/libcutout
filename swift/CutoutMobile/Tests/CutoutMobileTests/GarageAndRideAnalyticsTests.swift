@@ -64,9 +64,11 @@ final class GarageAndRideAnalyticsTests: XCTestCase {
         ]
         for (index, kind) in kinds.enumerated() {
             let state: GarageVehicleConnectionActionState =
-                switch index % 3 {
+                switch index % 5 {
                 case 0: .connect
                 case 1: .connecting
+                case 2: .connected
+                case 3: .saved
                 default: .retry
                 }
             let vehicle = MobileGarageVehicleDto(

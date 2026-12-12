@@ -200,6 +200,10 @@ struct DevicePickerGarageSection: View {
     }
 
     func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
+        if case .connected(let selected) = connectionState {
+            return selected.platformIdentifier.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
+                ? .connected : .saved
+        }
         if connectionState.selection?.platformIdentifier == vehicle.platformIdentifier {
             switch connectionState {
             case .identified, .connecting, .retrying:

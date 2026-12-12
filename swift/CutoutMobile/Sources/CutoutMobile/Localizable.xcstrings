@@ -1748,6 +1748,18 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Garaje" } }
       }
     },
+    "garage.action.connected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connected" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Conectado" } }
+      }
+    },
+    "garage.action.saved" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Guardado" } }
+      }
+    },
     "garage.action.connect" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect" } },
