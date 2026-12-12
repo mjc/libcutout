@@ -36,6 +36,10 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     func start() {
         active = true
+        if frame == nil, var restored = pendingSnapshot, restored.sent <= Date().addingTimeInterval(1) {
+            restored.notice = nil
+            frame = restored
+        }
         let session = WCSession.default
         session.delegate = self
         if session.activationState == .activated {
@@ -68,7 +72,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     private func receive(_ data: Data) {
         let now = Date()
-        guard let next = WatchSnapshot.receive(data, after: frame ?? pendingSnapshot, at: now) else { return }
+        guard let next = WatchSnapshot.receive(data, after: frame, at: now) else { return }
         let previous = frame
         frame = next
         errorText = nil
@@ -176,7 +180,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
     ) {
         let message = error?.localizedDescription
         Task { @MainActor in
-            if let message { self.errorText = message } else { self.refresh() }
+            if let message {
+                self.errorText = message
+                self.servicePendingReload(at: Date())
+            } else {
+                self.refresh()
+            }
         }
     }
 
