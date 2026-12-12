@@ -59,7 +59,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         val batteryFresh = battery != null && telemetrySampleIsFresh(batteryObservedAtMs, now)
         val pwmFresh = telemetrySampleIsFresh(pwmObservedAtMs, now)
         val hasSpeed = connected && speedFresh && speed != null
-        val hasBattery = connected && batteryFresh && battery != null
+        val hasBattery = connected && batteryFresh
         val hasPwm = connected && pwmFresh && pwm != null
         val oldestIncludedSampleAtMs = listOfNotNull(
             speedObservedAtMs?.takeIf { hasSpeed },
