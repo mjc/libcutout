@@ -1,5 +1,5 @@
 plugins {
-    id("com.android.application") version "9.4.1"
+    id("com.android.application") version "9.5.3"
 }
 
 android {
@@ -24,8 +24,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core:1.19.1")
     implementation("androidx.wear:wear-phone-interactions:1.1.1")
-    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("androidx.wear.tiles:tiles:1.6.2")
-    implementation("androidx.wear.watchface:watchface-complications-data-source:1.2.1")
-    implementation("com.google.guava:guava:33.4.8-android")
+    implementation("androidx.wear.watchface:watchface-complications-data-source:1.3.0")
+    implementation("com.google.guava:guava:33.8.0-android")
 }

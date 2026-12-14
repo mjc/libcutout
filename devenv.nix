@@ -73,23 +73,23 @@ in
         let
           binaries = {
             aarch64-darwin = {
-              url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-universal-apple-darwin.tar.gz";
-              hash = "sha256-bCO3+0yoLFcfyN/turRb+nc9RZGPkzFwyF0hzX9LhSs=";
+              url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-universal-apple-darwin.tar.gz";
+              hash = "sha256-L631ffQkPmkfCI7jv/T0q5rxbaDJWh24S1yxaF4JinY=";
             };
             x86_64-linux = {
-              url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-x86_64-unknown-linux-gnu.tar.gz";
-              hash = "sha256-IjupNnFMyGGpze2tWo62ZN/dadb732zqaqgYT1IykNw=";
+              url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz";
+              hash = "sha256-0Dm0PD4JWEQbatCjnIiE0Biz0uj7mSjyCQdLEQC14Xo=";
             };
             aarch64-linux = {
-              url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-aarch64-unknown-linux-gnu.tar.gz";
-              hash = "sha256-gUaeuWPviD/VkOYBied9aro9kbQYWR0zkfUP4+lIDSs=";
+              url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-aarch64-unknown-linux-gnu.tar.gz";
+              hash = "sha256-yh+BpbhlM+tFq5fgBkqojpJeU6q5ppjKYzGnytH4Xwc=";
             };
           };
           binary = binaries.${prev.stdenv.hostPlatform.system};
         in
         prev.stdenvNoCC.mkDerivation {
           pname = "cargo-nextest";
-          version = "0.9.148";
+          version = "0.9.152";
           src = prev.fetchurl binary;
           sourceRoot = ".";
           dontBuild = true;
@@ -107,15 +107,15 @@ in
       # Kotlin and Java tooling share this Gradle/JDK selection.
       gradle =
         (prev.gradle-packages.mkGradle {
-          version = "9.8.2";
-          hash = "sha256-Ib1dot5JtkKQQHfzjA79x3eOkrPtCIk5LcphuX44lgc=";
+          version = "9.9.4";
+          hash = "sha256-sulIhJiiSV0S9JnVXJoW/Eixlh7wUdOE4TJ24zPen5s=";
           defaultJava = final.temurin-bin-27;
         }).wrapped;
       kotlin = (prev.kotlin.override { jre = final.temurin-bin-27; }).overrideAttrs (_: {
-        version = "2.4.21";
+        version = "2.5.0";
         src = prev.fetchurl {
-          url = "https://github.com/JetBrains/kotlin/releases/download/v2.4.21/kotlin-compiler-2.4.21.zip";
-          hash = "sha256-fMFA522vQWoEJKVVf5mv18qJ69Rj6hEBJh4+AcM+dc0=";
+          url = "https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip";
+          hash = "sha256-7tPgyZTXWI0n906AxWI6lxGABteO0sW7dWr5eQOBWic=";
         };
       });
     })

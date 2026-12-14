@@ -35,18 +35,18 @@ retina = { path = "vendor/retina" }
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.100.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/mjc/libcutout"
 
 [workspace.dependencies]
 async-trait = "0.1.92"
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 bitflags = "2.13.2"
-btleplug = "0.13.5"
-bytes = { version = "1.12.1", features = ["serde"] }
-clap = { version = "4.6.7", features = ["derive", "env"] }
-crc32fast = "1.5.5"
+btleplug = "0.13.6"
+bytes = { version = "1.12.2", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+crc32fast = "1.5.6"
 crc = { version = "3.4.0", default-features = false }
 futures-util = "0.3.34"
 hex = "0.4.3"
@@ -57,25 +57,25 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 retina = { version = "=0.4.21", default-features = false }
 proptest = "1.12.0"
 quick-xml = { version = "=0.42.0", default-features = false }
-rusqlite = { version = "0.42.0", default-features = false, features = ["bundled", "cache", "fallible_uint", "hooks", "limits"] }
-sha2 = "0.11.1"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "fallible_uint", "hooks", "limits"] }
+sha2 = "0.11.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 signal-hook = "0.4.6"
-smallvec = "1.16.5"
+smallvec = "1.16.6"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
-url = "2.5.8"
+tokio = { version = "1.54.2", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+url = "2.5.9"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 uniffi = "0.32.2"
-uuid = { version = "1.29.2", features = ["v4"] }
+uuid = { version = "1.29.3", features = ["v4"] }
 vesc = { version = "0.4.0", default-features = false }
-arrayvec = { version = "0.7.8", features = ["serde"] }
+arrayvec = { version = "0.7.9", features = ["serde"] }
 axum = "0.8.9"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 
 [workspace.lints.rust]

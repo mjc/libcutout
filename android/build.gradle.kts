@@ -9,12 +9,12 @@ buildscript {
     }
     dependencies {
         // AGP owns Kotlin application; this selects its compiler implementation.
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
     }
 }
 
 plugins {
-    id("com.android.application") version "9.4.1"
+    id("com.android.application") version "9.5.3"
 }
 
 val nativeAbi = providers.gradleProperty("cutout.android.abi").orElse("arm64-v8a").get()
@@ -120,16 +120,16 @@ configurations.configureEach {
 
 dependencies {
     implementation("androidx.core:core:1.19.1")
-    implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("com.garmin.connectiq:ciq-companion-app-sdk:2.4.0@aar")
     implementation("org.rustls:rustls-platform-verifier")
-    implementation("org.maplibre.gl:android-sdk-opengl:13.7.1")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.8.0")
     implementation("net.java.dev.jna:jna:${providers.environmentVariable("CUTOUT_JNA_VERSION").get()}@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("junit:junit:4.13.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.7.0")
-    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation(files(providers.environmentVariable("JNA_JAR").get()))
 }

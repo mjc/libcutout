@@ -32,11 +32,11 @@ uuid.workspace = true
 
 [dev-dependencies]
 divan = "=0.1.21"
-gungraun = "=0.20.0"
+gungraun = "=0.20.1"
 rusqlite = { workspace = true, features = ["backup"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gungraun = { version = "=0.20.0", features = ["act"] }
+gungraun = { version = "=0.20.1", features = ["act"] }
 
 [[bench]]
 name = "load_ride"

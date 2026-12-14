@@ -127,8 +127,8 @@ impl<'de> Deserialize<'de> for OperationId {
 }
 
 impl rusqlite::types::ToSql for OperationId {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(rusqlite::types::ToSqlOutput::from(self.0.as_str()))
+    fn to_sql(&self, a: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
+        self.0.as_str().to_sql(a)
     }
 }
 
