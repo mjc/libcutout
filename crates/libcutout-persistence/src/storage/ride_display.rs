@@ -1,7 +1,7 @@
 use super::{Reply, StorageError};
 use cutout_core::{
-    MAX_ALARM_HEADROOM_PERMILLE, MIN_ALARM_HEADROOM_PERMILLE, RideDisplayPreferences,
-    RideFaceStyle, RidePalette, VehicleKind,
+    HorizonScenePreferences, HorizonSeason, HorizonSkyTime, MAX_ALARM_HEADROOM_PERMILLE,
+    MIN_ALARM_HEADROOM_PERMILLE, RideDisplayPreferences, RideFaceStyle, RidePalette, VehicleKind,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
@@ -13,6 +13,11 @@ pub(super) const SCHEMA: &str = "
         tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
         show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
         alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
+    );
+    CREATE TABLE IF NOT EXISTS horizon_scene_preferences (
+        device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+        season TEXT NOT NULL CHECK (season IN ('spring', 'summer', 'autumn', 'winter')),
+        sky_time TEXT NOT NULL CHECK (sky_time IN ('dawn', 'sunrise', 'morning', 'noon', 'afternoon', 'sunset', 'dusk', 'night'))
     );";
 
 pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(), StorageError> {
@@ -99,6 +104,21 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
     }) {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
+    let scene_sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'horizon_scene_preferences'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if !scene_sql.is_some_and(|sql| {
+        sql.contains("'spring'")
+            && sql.contains("'winter'")
+            && sql.contains("'sunrise'")
+            && sql.contains("'night'")
+    }) {
+        return Err(StorageError::InvalidDatabaseIdentity);
+    }
     Ok(())
 }
 
@@ -112,6 +132,15 @@ pub(super) enum Command {
         device_identity: String,
         preferences: RideDisplayPreferences,
         reply: Reply<RideDisplayPreferences>,
+    },
+    LoadSceneForDevice {
+        device_identity: String,
+        reply: Reply<HorizonScenePreferences>,
+    },
+    SaveSceneForDevice {
+        device_identity: String,
+        preferences: HorizonScenePreferences,
+        reply: Reply<HorizonScenePreferences>,
     },
 }
 
@@ -131,6 +160,70 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
         } => {
             let _ = reply.send(save_for_device(connection, &device_identity, preferences));
         }
+        Command::LoadSceneForDevice {
+            device_identity,
+            reply,
+        } => {
+            let _ = reply.send(load_scene_for_device(connection, &device_identity));
+        }
+        Command::SaveSceneForDevice {
+            device_identity,
+            preferences,
+            reply,
+        } => {
+            let _ = reply.send(save_scene_for_device(
+                connection,
+                &device_identity,
+                preferences,
+            ));
+        }
+    }
+}
+
+fn load_scene_for_device(
+    connection: &Connection,
+    device_identity: &str,
+) -> Result<HorizonScenePreferences, StorageError> {
+    let stored: Option<(String, String)> = connection
+        .query_row(
+            "SELECT season, sky_time FROM horizon_scene_preferences WHERE device_identity = ?1",
+            [device_identity],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((season, sky_time)) = stored else {
+        return Ok(HorizonScenePreferences::default());
+    };
+    Ok(HorizonScenePreferences {
+        season: HorizonSeason::from_storage_key(&season).ok_or_else(|| {
+            StorageError::InvalidStoredValue {
+                field: "horizon season",
+                value: season,
+            }
+        })?,
+        sky_time: HorizonSkyTime::from_storage_key(&sky_time).ok_or_else(|| {
+            StorageError::InvalidStoredValue {
+                field: "horizon sky time",
+                value: sky_time,
+            }
+        })?,
+    })
+}
+
+fn save_scene_for_device(
+    connection: &Connection,
+    device_identity: &str,
+    preferences: HorizonScenePreferences,
+) -> Result<HorizonScenePreferences, StorageError> {
+    let affected = connection.execute(
+        "INSERT INTO horizon_scene_preferences (device_identity, season, sky_time) VALUES (?1, ?2, ?3)
+         ON CONFLICT(device_identity) DO UPDATE SET season = excluded.season, sky_time = excluded.sky_time",
+        rusqlite::params![device_identity, preferences.season.storage_key(), preferences.sky_time.storage_key()],
+    )?;
+    if affected == 1 {
+        Ok(preferences)
+    } else {
+        Err(StorageError::InvalidDatabaseIdentity)
     }
 }
 

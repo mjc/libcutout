@@ -1,0 +1,553 @@
+//! Portable Horizon Ride projections and scene preferences.
+
+use crate::{FootpadContactState, FootpadTelemetry, VehicleKind};
+
+/// The Horizon Balance presentation is used by self-balancing wheel vehicles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonRideMode {
+    /// Wheel balance instrument layout.
+    Balance,
+    /// Powered drive instrument layout.
+    Drive,
+}
+
+/// Signed electrical power display state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonPowerFlowState {
+    /// Positive electrical power while moving.
+    Draw,
+    /// Zero power while moving.
+    Coasting,
+    /// Negative electrical power while moving.
+    Regen,
+    /// External charging is active.
+    Charging,
+    /// No vehicle movement and no meaningful power flow.
+    Idle,
+    /// Power cannot be displayed safely.
+    Unavailable,
+}
+
+/// Power flow display projection with a center-zero illustrative scale.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HorizonPowerFlowProjection {
+    /// Signed electrical power in milliwatts; positive draws and negative regenerates.
+    pub power_milliwatts: Option<i64>,
+    /// Magnitude on the visual center-zero track (`0..=1000`).
+    pub normalized_magnitude_permille: u16,
+    /// Semantic state for the instrument.
+    pub state: HorizonPowerFlowState,
+}
+
+/// Footpad ridge projection mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonFootpadRidgeMode {
+    /// Vehicle has no footpad surface.
+    Hidden,
+    /// Footpad-capable vehicle has stale or absent sensor data.
+    Unavailable,
+    /// Contact inputs are known but there are no analog readings.
+    ContactOnly,
+    /// At least one analog reading is available.
+    Analog,
+}
+
+/// Compact decoded contact summary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonFootpadContactSummary {
+    /// Both pads are active.
+    BothActive,
+    /// Only the left pad is active.
+    LeftOnly,
+    /// Only the right pad is active.
+    RightOnly,
+    /// Neither pad is active.
+    NoContact,
+    /// Contact is not known.
+    Unavailable,
+}
+
+/// Contact and sample pressure visualization for two footpad ridges.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HorizonFootpadRidgeProjection {
+    /// Rendering mode.
+    pub mode: HorizonFootpadRidgeMode,
+    /// Summary of decoded contact bits.
+    pub contact_summary: HorizonFootpadContactSummary,
+    /// Left contact bit.
+    pub left_contact: bool,
+    /// Right contact bit.
+    pub right_contact: bool,
+    /// Left pressure signal on the sample ADC scale (`0..=1000`).
+    pub left_glow_permille: u16,
+    /// Right pressure signal on the sample ADC scale (`0..=1000`).
+    pub right_glow_permille: u16,
+}
+
+/// Rolling efficiency readiness.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RideEfficiencyStatus {
+    /// Less than the minimum useful distance has been accumulated.
+    Learning,
+    /// A fresh rolling estimate is available.
+    Ready,
+    /// Required telemetry is unavailable or stale.
+    Unavailable,
+}
+
+/// Efficiency and remaining range estimate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RideEfficiencyProjection {
+    /// Readiness state.
+    pub status: RideEfficiencyStatus,
+    /// Tenths of watt-hours per kilometre.
+    pub wh_per_km_tenths: Option<u32>,
+    /// Tenths of watt-hours per mile.
+    pub wh_per_mile_tenths: Option<u32>,
+    /// Estimated remaining range in metres.
+    pub estimated_range_meters: Option<u32>,
+}
+
+/// Stateful rolling electrical-energy and distance accumulator.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RideEfficiencyTracker {
+    energy_milliwatt_milliseconds: i128,
+    distance_millimetres: u64,
+    previous: Option<EfficiencySample>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct EfficiencySample {
+    timestamp_ms: u64,
+    power_mw: i64,
+    speed_mm_s: u32,
+    battery_percent: Option<u8>,
+    pack_capacity_wh: Option<u32>,
+}
+
+/// Minimum distance required before showing a rolling efficiency value.
+pub const RIDE_EFFICIENCY_MIN_DISTANCE_MM: u64 = 250_000;
+/// Gaps longer than this are ignored so reconnect silence is not counted as riding.
+pub const RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS: u64 = 5_000;
+
+impl RideEfficiencyTracker {
+    /// Creates an empty rolling tracker.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            energy_milliwatt_milliseconds: 0,
+            distance_millimetres: 0,
+            previous: None,
+        }
+    }
+
+    /// Clears accumulated energy, distance, and the prior sample.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Integrates one ordered sample. Invalid ordering and long gaps start a new segment.
+    pub fn record_sample(
+        &mut self,
+        timestamp_ms: u64,
+        power_mw: i64,
+        speed_mm_s: u32,
+        battery_percent: Option<u8>,
+        pack_capacity_wh: Option<u32>,
+    ) {
+        let current = EfficiencySample {
+            timestamp_ms,
+            power_mw,
+            speed_mm_s,
+            battery_percent: battery_percent.filter(|v| *v <= 100),
+            pack_capacity_wh: pack_capacity_wh.filter(|v| *v > 0),
+        };
+        let Some(previous) = self.previous else {
+            self.previous = Some(current);
+            return;
+        };
+        let Some(elapsed) = timestamp_ms.checked_sub(previous.timestamp_ms) else {
+            self.previous = Some(current);
+            return;
+        };
+        if elapsed == 0
+            || elapsed > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
+            || speed_mm_s > 100_000
+            || previous.speed_mm_s > 100_000
+        {
+            self.previous = Some(current);
+            return;
+        }
+        // Trapezoidal integration. Signed power includes regenerative contribution.
+        let mean_power = (i128::from(previous.power_mw) + i128::from(power_mw)) / 2;
+        self.energy_milliwatt_milliseconds = self
+            .energy_milliwatt_milliseconds
+            .saturating_add(mean_power.saturating_mul(i128::from(elapsed)));
+        let mean_speed = (u64::from(previous.speed_mm_s) + u64::from(speed_mm_s)) / 2;
+        self.distance_millimetres = self
+            .distance_millimetres
+            .saturating_add(mean_speed.saturating_mul(elapsed) / 1000);
+        self.previous = Some(current);
+    }
+
+    /// Returns the current efficiency projection, rejecting stale samples.
+    #[must_use]
+    pub fn projection(&self, now_ms: u64, is_stale: bool) -> RideEfficiencyProjection {
+        if is_stale
+            || self.previous.is_none_or(|sample| {
+                now_ms.saturating_sub(sample.timestamp_ms) > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
+            })
+        {
+            return unavailable_efficiency();
+        }
+        let energy_mwh = self.energy_milliwatt_milliseconds / 3_600_000;
+        if energy_mwh <= 0 || self.distance_millimetres < RIDE_EFFICIENCY_MIN_DISTANCE_MM {
+            return RideEfficiencyProjection {
+                status: RideEfficiencyStatus::Learning,
+                wh_per_km_tenths: None,
+                wh_per_mile_tenths: None,
+                estimated_range_meters: None,
+            };
+        }
+        let Some(sample) = self.previous else {
+            return unavailable_efficiency();
+        };
+        estimate_ride_efficiency(
+            energy_mwh.min(i128::from(u64::MAX)) as u64,
+            self.distance_millimetres,
+            sample.battery_percent,
+            sample.pack_capacity_wh,
+            false,
+        )
+    }
+}
+
+fn unavailable_efficiency() -> RideEfficiencyProjection {
+    RideEfficiencyProjection {
+        status: RideEfficiencyStatus::Unavailable,
+        wh_per_km_tenths: None,
+        wh_per_mile_tenths: None,
+        estimated_range_meters: None,
+    }
+}
+
+/// Projects a completed energy/distance interval and optionally estimates remaining range.
+#[must_use]
+pub fn estimate_ride_efficiency(
+    energy_milliwatt_hours: u64,
+    distance_millimetres: u64,
+    remaining_battery_percent: Option<u8>,
+    pack_capacity_wh: Option<u32>,
+    is_stale: bool,
+) -> RideEfficiencyProjection {
+    if is_stale {
+        return unavailable_efficiency();
+    }
+    if distance_millimetres < RIDE_EFFICIENCY_MIN_DISTANCE_MM || energy_milliwatt_hours == 0 {
+        return RideEfficiencyProjection {
+            status: RideEfficiencyStatus::Learning,
+            wh_per_km_tenths: None,
+            wh_per_mile_tenths: None,
+            estimated_range_meters: None,
+        };
+    }
+    let km_tenths = u128::from(energy_milliwatt_hours)
+        .saturating_mul(10_000)
+        .div_ceil(u128::from(distance_millimetres))
+        .min(u128::from(u32::MAX)) as u32;
+    let mile_tenths = u64::from(km_tenths)
+        .saturating_mul(1_609_344)
+        .div_ceil(1_000_000)
+        .min(u64::from(u32::MAX)) as u32;
+    let remaining_wh = match (
+        remaining_battery_percent.filter(|p| *p <= 100),
+        pack_capacity_wh.filter(|v| *v > 0),
+    ) {
+        (Some(percent), Some(capacity)) => Some(u64::from(capacity) * u64::from(percent) / 100),
+        _ => None,
+    };
+    let range = remaining_wh.filter(|wh| *wh > 0).map(|wh| {
+        (u128::from(wh) * 10_000 / u128::from(km_tenths)).min(u128::from(u32::MAX)) as u32
+    });
+    RideEfficiencyProjection {
+        status: RideEfficiencyStatus::Ready,
+        wh_per_km_tenths: Some(km_tenths),
+        wh_per_mile_tenths: Some(mile_tenths),
+        estimated_range_meters: range,
+    }
+}
+
+/// Persistable Horizon season selection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HorizonSeason {
+    /// Spring landscape palette.
+    Spring,
+    /// Summer landscape palette; the default.
+    #[default]
+    Summer,
+    /// Autumn landscape palette.
+    Autumn,
+    /// Winter landscape palette.
+    Winter,
+}
+
+impl HorizonSeason {
+    /// Stable storage key.
+    #[must_use]
+    pub const fn storage_key(self) -> &'static str {
+        match self {
+            Self::Spring => "spring",
+            Self::Summer => "summer",
+            Self::Autumn => "autumn",
+            Self::Winter => "winter",
+        }
+    }
+    /// Parses the stable storage key.
+    #[must_use]
+    pub fn from_storage_key(value: &str) -> Option<Self> {
+        match value {
+            "spring" => Some(Self::Spring),
+            "summer" => Some(Self::Summer),
+            "autumn" => Some(Self::Autumn),
+            "winter" => Some(Self::Winter),
+            _ => None,
+        }
+    }
+}
+
+/// Persistable Horizon time-of-day selection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HorizonSkyTime {
+    /// Pre-sunrise sky.
+    Dawn,
+    /// Sunrise sky.
+    Sunrise,
+    /// Morning daylight.
+    Morning,
+    /// Midday daylight.
+    Noon,
+    /// Afternoon daylight.
+    Afternoon,
+    /// Sunset sky; the default.
+    #[default]
+    Sunset,
+    /// Post-sunset twilight.
+    Dusk,
+    /// Night sky.
+    Night,
+}
+
+impl HorizonSkyTime {
+    /// Stable storage key.
+    #[must_use]
+    pub const fn storage_key(self) -> &'static str {
+        match self {
+            Self::Dawn => "dawn",
+            Self::Sunrise => "sunrise",
+            Self::Morning => "morning",
+            Self::Noon => "noon",
+            Self::Afternoon => "afternoon",
+            Self::Sunset => "sunset",
+            Self::Dusk => "dusk",
+            Self::Night => "night",
+        }
+    }
+    /// Parses the stable storage key.
+    #[must_use]
+    pub fn from_storage_key(value: &str) -> Option<Self> {
+        match value {
+            "dawn" => Some(Self::Dawn),
+            "sunrise" => Some(Self::Sunrise),
+            "morning" => Some(Self::Morning),
+            "noon" => Some(Self::Noon),
+            "afternoon" => Some(Self::Afternoon),
+            "sunset" => Some(Self::Sunset),
+            "dusk" => Some(Self::Dusk),
+            "night" => Some(Self::Night),
+            _ => None,
+        }
+    }
+}
+
+/// Saved Horizon landscape selections.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonScenePreferences {
+    /// Selected landscape season.
+    pub season: HorizonSeason,
+    /// Selected sky time.
+    pub sky_time: HorizonSkyTime,
+}
+
+/// Returns the Horizon layout for a vehicle class.
+#[must_use]
+pub const fn horizon_ride_mode(kind: VehicleKind) -> HorizonRideMode {
+    match kind {
+        VehicleKind::ElectricUnicycle | VehicleKind::Onewheel => HorizonRideMode::Balance,
+        _ => HorizonRideMode::Drive,
+    }
+}
+
+/// Projects signed power and operating conditions to the Horizon track.
+#[must_use]
+pub fn project_horizon_power_flow(
+    power_milliwatts: Option<i64>,
+    speed_mm_per_s: Option<u32>,
+    is_charging: bool,
+    is_stale: bool,
+) -> HorizonPowerFlowProjection {
+    let state = if is_stale {
+        HorizonPowerFlowState::Unavailable
+    } else if is_charging {
+        HorizonPowerFlowState::Charging
+    } else if let Some(power) = power_milliwatts {
+        if power < 0 {
+            HorizonPowerFlowState::Regen
+        } else if power > 0 && speed_mm_per_s == Some(0) {
+            HorizonPowerFlowState::Idle
+        } else if power > 0 {
+            HorizonPowerFlowState::Draw
+        } else if speed_mm_per_s.is_some_and(|speed| speed > 0) {
+            HorizonPowerFlowState::Coasting
+        } else if speed_mm_per_s == Some(0) {
+            HorizonPowerFlowState::Idle
+        } else {
+            HorizonPowerFlowState::Unavailable
+        }
+    } else {
+        HorizonPowerFlowState::Unavailable
+    };
+    let magnitude = if is_stale || is_charging {
+        0
+    } else {
+        power_milliwatts.unwrap_or(0).unsigned_abs()
+    };
+    // Match the mockup's square-root curve, with 5 kW as an illustrative visual reference.
+    let normalized = ((magnitude as f64 / 5_000_000.0).sqrt().min(1.0) * 1000.0).round() as u16;
+    HorizonPowerFlowProjection {
+        power_milliwatts: if is_stale || is_charging {
+            None
+        } else {
+            power_milliwatts
+        },
+        normalized_magnitude_permille: normalized,
+        state,
+    }
+}
+
+/// Projects footpad contact and sample-range ADC pressure for wheel vehicles.
+#[must_use]
+pub fn project_horizon_footpad_ridge(
+    kind: VehicleKind,
+    footpad: Option<FootpadTelemetry>,
+    is_stale: bool,
+) -> HorizonFootpadRidgeProjection {
+    let empty = |mode| HorizonFootpadRidgeProjection {
+        mode,
+        contact_summary: HorizonFootpadContactSummary::Unavailable,
+        left_contact: false,
+        right_contact: false,
+        left_glow_permille: 0,
+        right_glow_permille: 0,
+    };
+    if !matches!(kind, VehicleKind::ElectricUnicycle | VehicleKind::Onewheel) {
+        return empty(HorizonFootpadRidgeMode::Hidden);
+    }
+    if is_stale {
+        return empty(HorizonFootpadRidgeMode::Unavailable);
+    }
+    let Some(pad) = footpad else {
+        return empty(HorizonFootpadRidgeMode::Unavailable);
+    };
+    let (left, right) = match pad.contact_state {
+        Some(FootpadContactState::Both) => (true, true),
+        Some(FootpadContactState::Left) => (true, false),
+        Some(FootpadContactState::Right) => (false, true),
+        Some(FootpadContactState::None) => (false, false),
+        None => return empty(HorizonFootpadRidgeMode::Unavailable),
+    };
+    let summary = match (left, right) {
+        (true, true) => HorizonFootpadContactSummary::BothActive,
+        (true, false) => HorizonFootpadContactSummary::LeftOnly,
+        (false, true) => HorizonFootpadContactSummary::RightOnly,
+        (false, false) => HorizonFootpadContactSummary::NoContact,
+    };
+    let analog = pad.adc1_milliunits.is_some() || pad.adc2_milliunits.is_some();
+    let glow =
+        |value: Option<i32>| value.map_or(0, |v| (v.clamp(0, 3300) as u32 * 1000 / 3300) as u16);
+    HorizonFootpadRidgeProjection {
+        mode: if analog {
+            HorizonFootpadRidgeMode::Analog
+        } else {
+            HorizonFootpadRidgeMode::ContactOnly
+        },
+        contact_summary: summary,
+        left_contact: left,
+        right_contact: right,
+        left_glow_permille: glow(pad.adc1_milliunits),
+        right_glow_permille: glow(pad.adc2_milliunits),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn horizon_modes_cover_all_vehicle_kinds() {
+        assert_eq!(
+            horizon_ride_mode(VehicleKind::ElectricUnicycle),
+            HorizonRideMode::Balance
+        );
+        assert_eq!(
+            horizon_ride_mode(VehicleKind::Onewheel),
+            HorizonRideMode::Balance
+        );
+        for kind in [
+            VehicleKind::Eskate,
+            VehicleKind::Scooter,
+            VehicleKind::Ebike,
+            VehicleKind::Emoto,
+            VehicleKind::Unknown,
+        ] {
+            assert_eq!(horizon_ride_mode(kind), HorizonRideMode::Drive);
+        }
+    }
+
+    #[test]
+    fn efficiency_learning_ready_range_and_safety() {
+        assert_eq!(
+            estimate_ride_efficiency(5_000, 100_000, None, None, false).status,
+            RideEfficiencyStatus::Learning
+        );
+        let ready = estimate_ride_efficiency(50_000, 1_000_000, Some(50), Some(1_000), false);
+        assert_eq!(ready.wh_per_km_tenths, Some(500));
+        assert_eq!(ready.estimated_range_meters, Some(10_000));
+        assert_eq!(
+            estimate_ride_efficiency(50_000, 1_000_000, None, None, true).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        assert_eq!(
+            estimate_ride_efficiency(50_000, 0, None, None, false).status,
+            RideEfficiencyStatus::Learning
+        );
+    }
+
+    #[test]
+    fn scene_defaults_match_horizon_walkthrough() {
+        assert_eq!(
+            HorizonScenePreferences::default(),
+            HorizonScenePreferences {
+                season: HorizonSeason::Summer,
+                sky_time: HorizonSkyTime::Sunset
+            }
+        );
+        assert_eq!(
+            HorizonSeason::from_storage_key("winter"),
+            Some(HorizonSeason::Winter)
+        );
+        assert_eq!(
+            HorizonSkyTime::from_storage_key("dusk"),
+            Some(HorizonSkyTime::Dusk)
+        );
+    }
+}

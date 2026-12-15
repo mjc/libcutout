@@ -59,6 +59,8 @@ mod ride_analytics;
 pub use ride_analytics::*;
 mod ride_cockpit;
 pub use ride_cockpit::*;
+mod horizon;
+pub use horizon::*;
 mod demo_simulator;
 pub use demo_simulator::*;
 mod demo_device;

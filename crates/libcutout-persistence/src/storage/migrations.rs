@@ -2098,6 +2098,7 @@ fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
         "phone_drive_preferences",
         "phone_drive_evidence",
         "ride_display_preferences",
+        "horizon_scene_preferences",
         "garage_vehicles",
         "ride_recording_preferences",
         "diagnostic_recording_preferences",

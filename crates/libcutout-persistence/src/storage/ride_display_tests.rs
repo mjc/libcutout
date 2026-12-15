@@ -1,6 +1,7 @@
 use crate::RideDatabase;
 use cutout_core::{
-    RideDisplayPreferences, RideFaceStyle, RidePalette, RideTelemetryTileKind, VehicleKind,
+    HorizonScenePreferences, HorizonSeason, HorizonSkyTime, RideDisplayPreferences, RideFaceStyle,
+    RidePalette, RideTelemetryTileKind, VehicleKind,
 };
 use tempfile::tempdir;
 
@@ -53,6 +54,47 @@ fn ride_display_preferences_round_trip_per_device_and_reopen() {
             .ride_display_preferences("wheel-a", VehicleKind::ElectricUnicycle)
             .unwrap(),
         custom
+    );
+    reopened.shutdown().unwrap();
+}
+
+#[test]
+fn horizon_scene_preferences_default_and_round_trip_after_reopen() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("horizon-scene.sqlite");
+    let preferences = HorizonScenePreferences {
+        season: HorizonSeason::Winter,
+        sky_time: HorizonSkyTime::Dawn,
+    };
+    {
+        let db = RideDatabase::open(&db_path).unwrap();
+        assert_eq!(
+            db.horizon_scene_preferences("wheel-a").unwrap(),
+            HorizonScenePreferences::default()
+        );
+        assert_eq!(
+            HorizonScenePreferences::default(),
+            HorizonScenePreferences {
+                season: HorizonSeason::Summer,
+                sky_time: HorizonSkyTime::Sunset
+            }
+        );
+        assert_eq!(
+            db.save_horizon_scene_preferences("wheel-a", preferences)
+                .unwrap(),
+            preferences
+        );
+        db.shutdown().unwrap();
+    }
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    assert_eq!(
+        reopened.horizon_scene_preferences("wheel-a").unwrap(),
+        preferences
+    );
+    assert_eq!(
+        reopened.horizon_scene_preferences("other").unwrap(),
+        HorizonScenePreferences::default()
     );
     reopened.shutdown().unwrap();
 }

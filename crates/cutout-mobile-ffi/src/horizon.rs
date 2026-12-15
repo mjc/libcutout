@@ -1,0 +1,582 @@
+//! UniFFI surface for Horizon Ride projections and scene preferences.
+
+use std::sync::{Arc, Mutex};
+
+use cutout_core::{
+    FootpadContactState, FootpadTelemetry, HorizonFootpadContactSummary, HorizonFootpadRidgeMode,
+    HorizonPowerFlowState, HorizonRideMode, HorizonScenePreferences, HorizonSeason, HorizonSkyTime,
+    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker, VehicleKind,
+    estimate_ride_efficiency, horizon_ride_mode, project_horizon_footpad_ridge,
+    project_horizon_power_flow,
+};
+
+use crate::{
+    MobileFootpadTelemetryDto, MobileRideDatabaseError, MobileVehicleKindDto, RideDatabaseHandle,
+    map_ride_database_error,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonRideModeDto {
+    Balance,
+    Drive,
+}
+
+impl From<HorizonRideMode> for MobileHorizonRideModeDto {
+    fn from(v: HorizonRideMode) -> Self {
+        match v {
+            HorizonRideMode::Balance => Self::Balance,
+            HorizonRideMode::Drive => Self::Drive,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonPowerFlowStateDto {
+    Draw,
+    Coasting,
+    Regen,
+    Charging,
+    Idle,
+    Unavailable,
+}
+
+impl From<HorizonPowerFlowState> for MobileHorizonPowerFlowStateDto {
+    fn from(v: HorizonPowerFlowState) -> Self {
+        match v {
+            HorizonPowerFlowState::Draw => Self::Draw,
+            HorizonPowerFlowState::Coasting => Self::Coasting,
+            HorizonPowerFlowState::Regen => Self::Regen,
+            HorizonPowerFlowState::Charging => Self::Charging,
+            HorizonPowerFlowState::Idle => Self::Idle,
+            HorizonPowerFlowState::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonPowerFlowDto {
+    /// Signed electrical power: positive draws energy and negative indicates regeneration.
+    pub power_milliwatts: Option<i64>,
+    /// Square-root illustrative track magnitude, clamped to `0..=1000`.
+    pub normalized_magnitude_permille: u16,
+    /// Display state.
+    pub state: MobileHorizonPowerFlowStateDto,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonFootpadRidgeModeDto {
+    Hidden,
+    Unavailable,
+    ContactOnly,
+    Analog,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonFootpadContactSummaryDto {
+    BothActive,
+    LeftOnly,
+    RightOnly,
+    NoContact,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonFootpadRidgeDto {
+    pub mode: MobileHorizonFootpadRidgeModeDto,
+    pub contact_summary: MobileHorizonFootpadContactSummaryDto,
+    pub left_contact: bool,
+    pub right_contact: bool,
+    pub left_glow_permille: u16,
+    pub right_glow_permille: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileRideEfficiencyStatusDto {
+    Learning,
+    Ready,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideEfficiencyProjectionDto {
+    pub status: MobileRideEfficiencyStatusDto,
+    pub wh_per_km_tenths: Option<u32>,
+    pub wh_per_mile_tenths: Option<u32>,
+    pub estimated_range_meters: Option<u32>,
+}
+
+impl From<RideEfficiencyProjection> for MobileRideEfficiencyProjectionDto {
+    fn from(v: RideEfficiencyProjection) -> Self {
+        Self {
+            status: match v.status {
+                RideEfficiencyStatus::Learning => MobileRideEfficiencyStatusDto::Learning,
+                RideEfficiencyStatus::Ready => MobileRideEfficiencyStatusDto::Ready,
+                RideEfficiencyStatus::Unavailable => MobileRideEfficiencyStatusDto::Unavailable,
+            },
+            wh_per_km_tenths: v.wh_per_km_tenths,
+            wh_per_mile_tenths: v.wh_per_mile_tenths,
+            estimated_range_meters: v.estimated_range_meters,
+        }
+    }
+}
+
+#[derive(Debug, Default, uniffi::Object)]
+pub struct MobileRideEfficiencyTrackerHandle {
+    inner: Mutex<RideEfficiencyTracker>,
+}
+
+#[uniffi::export]
+impl MobileRideEfficiencyTrackerHandle {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Adds one live telemetry sample to the rolling energy and distance estimate.
+    pub fn record_sample(
+        &self,
+        timestamp_ms: u64,
+        power_mw: i64,
+        speed_mm_per_s: u32,
+        battery_percent: Option<u8>,
+        pack_capacity_wh: Option<u32>,
+    ) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.record_sample(
+            timestamp_ms,
+            power_mw,
+            speed_mm_per_s,
+            battery_percent,
+            pack_capacity_wh,
+        );
+    }
+
+    /// Returns the rolling projection at the supplied monotonic time.
+    pub fn projection(&self, now_ms: u64, is_stale: bool) -> MobileRideEfficiencyProjectionDto {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .projection(now_ms, is_stale)
+            .into()
+    }
+
+    /// Clears the rolling estimate for a new ride session.
+    pub fn reset(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonSeasonDto {
+    Spring,
+    Summer,
+    Autumn,
+    Winter,
+}
+
+impl From<HorizonSeason> for MobileHorizonSeasonDto {
+    fn from(v: HorizonSeason) -> Self {
+        match v {
+            HorizonSeason::Spring => Self::Spring,
+            HorizonSeason::Summer => Self::Summer,
+            HorizonSeason::Autumn => Self::Autumn,
+            HorizonSeason::Winter => Self::Winter,
+        }
+    }
+}
+impl From<MobileHorizonSeasonDto> for HorizonSeason {
+    fn from(v: MobileHorizonSeasonDto) -> Self {
+        match v {
+            MobileHorizonSeasonDto::Spring => Self::Spring,
+            MobileHorizonSeasonDto::Summer => Self::Summer,
+            MobileHorizonSeasonDto::Autumn => Self::Autumn,
+            MobileHorizonSeasonDto::Winter => Self::Winter,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonSkyTimeDto {
+    Dawn,
+    Sunrise,
+    Morning,
+    Noon,
+    Afternoon,
+    Sunset,
+    Dusk,
+    Night,
+}
+
+impl From<HorizonSkyTime> for MobileHorizonSkyTimeDto {
+    fn from(v: HorizonSkyTime) -> Self {
+        match v {
+            HorizonSkyTime::Dawn => Self::Dawn,
+            HorizonSkyTime::Sunrise => Self::Sunrise,
+            HorizonSkyTime::Morning => Self::Morning,
+            HorizonSkyTime::Noon => Self::Noon,
+            HorizonSkyTime::Afternoon => Self::Afternoon,
+            HorizonSkyTime::Sunset => Self::Sunset,
+            HorizonSkyTime::Dusk => Self::Dusk,
+            HorizonSkyTime::Night => Self::Night,
+        }
+    }
+}
+impl From<MobileHorizonSkyTimeDto> for HorizonSkyTime {
+    fn from(v: MobileHorizonSkyTimeDto) -> Self {
+        match v {
+            MobileHorizonSkyTimeDto::Dawn => Self::Dawn,
+            MobileHorizonSkyTimeDto::Sunrise => Self::Sunrise,
+            MobileHorizonSkyTimeDto::Morning => Self::Morning,
+            MobileHorizonSkyTimeDto::Noon => Self::Noon,
+            MobileHorizonSkyTimeDto::Afternoon => Self::Afternoon,
+            MobileHorizonSkyTimeDto::Sunset => Self::Sunset,
+            MobileHorizonSkyTimeDto::Dusk => Self::Dusk,
+            MobileHorizonSkyTimeDto::Night => Self::Night,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonScenePreferencesDto {
+    pub season: MobileHorizonSeasonDto,
+    pub sky_time: MobileHorizonSkyTimeDto,
+}
+
+impl Default for MobileHorizonScenePreferencesDto {
+    fn default() -> Self {
+        HorizonScenePreferences::default().into()
+    }
+}
+impl From<HorizonScenePreferences> for MobileHorizonScenePreferencesDto {
+    fn from(v: HorizonScenePreferences) -> Self {
+        Self {
+            season: v.season.into(),
+            sky_time: v.sky_time.into(),
+        }
+    }
+}
+impl From<MobileHorizonScenePreferencesDto> for HorizonScenePreferences {
+    fn from(v: MobileHorizonScenePreferencesDto) -> Self {
+        Self {
+            season: v.season.into(),
+            sky_time: v.sky_time.into(),
+        }
+    }
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_horizon_ride_mode(vehicle_kind: MobileVehicleKindDto) -> MobileHorizonRideModeDto {
+    horizon_ride_mode(VehicleKind::from(vehicle_kind)).into()
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_project_horizon_power_flow(
+    power_milliwatts: Option<i64>,
+    speed_mm_per_s: Option<u32>,
+    is_charging: bool,
+    is_stale: bool,
+) -> MobileHorizonPowerFlowDto {
+    let v = project_horizon_power_flow(power_milliwatts, speed_mm_per_s, is_charging, is_stale);
+    MobileHorizonPowerFlowDto {
+        power_milliwatts: v.power_milliwatts,
+        normalized_magnitude_permille: v.normalized_magnitude_permille,
+        state: v.state.into(),
+    }
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_project_horizon_footpad_ridge(
+    vehicle_kind: MobileVehicleKindDto,
+    footpad: Option<MobileFootpadTelemetryDto>,
+    is_stale: bool,
+) -> MobileHorizonFootpadRidgeDto {
+    let core_footpad = footpad.map(|v| FootpadTelemetry {
+        state: v.state,
+        contact_state: v.contact_state.map(|contact| match contact {
+            crate::MobileFootpadContactState::None => FootpadContactState::None,
+            crate::MobileFootpadContactState::Left => FootpadContactState::Left,
+            crate::MobileFootpadContactState::Right => FootpadContactState::Right,
+            crate::MobileFootpadContactState::Both => FootpadContactState::Both,
+        }),
+        adc1_milliunits: v.adc1_milliunits,
+        adc2_milliunits: v.adc2_milliunits,
+    });
+    let v = project_horizon_footpad_ridge(VehicleKind::from(vehicle_kind), core_footpad, is_stale);
+    MobileHorizonFootpadRidgeDto {
+        mode: match v.mode {
+            HorizonFootpadRidgeMode::Hidden => MobileHorizonFootpadRidgeModeDto::Hidden,
+            HorizonFootpadRidgeMode::Unavailable => MobileHorizonFootpadRidgeModeDto::Unavailable,
+            HorizonFootpadRidgeMode::ContactOnly => MobileHorizonFootpadRidgeModeDto::ContactOnly,
+            HorizonFootpadRidgeMode::Analog => MobileHorizonFootpadRidgeModeDto::Analog,
+        },
+        contact_summary: match v.contact_summary {
+            HorizonFootpadContactSummary::BothActive => {
+                MobileHorizonFootpadContactSummaryDto::BothActive
+            }
+            HorizonFootpadContactSummary::LeftOnly => {
+                MobileHorizonFootpadContactSummaryDto::LeftOnly
+            }
+            HorizonFootpadContactSummary::RightOnly => {
+                MobileHorizonFootpadContactSummaryDto::RightOnly
+            }
+            HorizonFootpadContactSummary::NoContact => {
+                MobileHorizonFootpadContactSummaryDto::NoContact
+            }
+            HorizonFootpadContactSummary::Unavailable => {
+                MobileHorizonFootpadContactSummaryDto::Unavailable
+            }
+        },
+        left_contact: v.left_contact,
+        right_contact: v.right_contact,
+        left_glow_permille: v.left_glow_permille,
+        right_glow_permille: v.right_glow_permille,
+    }
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_estimate_ride_efficiency(
+    energy_milliwatt_hours: u64,
+    distance_millimetres: u64,
+    remaining_battery_percent: Option<u8>,
+    pack_capacity_wh: Option<u32>,
+    is_stale: bool,
+) -> MobileRideEfficiencyProjectionDto {
+    estimate_ride_efficiency(
+        energy_milliwatt_hours,
+        distance_millimetres,
+        remaining_battery_percent,
+        pack_capacity_wh,
+        is_stale,
+    )
+    .into()
+}
+
+#[uniffi::export]
+impl RideDatabaseHandle {
+    /// Loads the per-device Horizon scene, defaulting to Summer at Sunset.
+    pub fn horizon_scene_preferences(
+        &self,
+        device_identity: String,
+    ) -> Result<MobileHorizonScenePreferencesDto, MobileRideDatabaseError> {
+        self.inner
+            .horizon_scene_preferences(&device_identity)
+            .map(Into::into)
+            .map_err(map_ride_database_error)
+    }
+
+    /// Saves the per-device Horizon scene selection.
+    pub fn save_horizon_scene_preferences(
+        &self,
+        device_identity: String,
+        preferences: MobileHorizonScenePreferencesDto,
+    ) -> Result<MobileHorizonScenePreferencesDto, MobileRideDatabaseError> {
+        self.inner
+            .save_horizon_scene_preferences(&device_identity, preferences.into())
+            .map(Into::into)
+            .map_err(map_ride_database_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ride_mode_selects_balance_and_drive_for_vehicle_catalog() {
+        for (kind, expected) in [
+            (
+                MobileVehicleKindDto::ElectricUnicycle,
+                MobileHorizonRideModeDto::Balance,
+            ),
+            (
+                MobileVehicleKindDto::Onewheel,
+                MobileHorizonRideModeDto::Balance,
+            ),
+            (
+                MobileVehicleKindDto::Eskate,
+                MobileHorizonRideModeDto::Drive,
+            ),
+            (
+                MobileVehicleKindDto::Scooter,
+                MobileHorizonRideModeDto::Drive,
+            ),
+            (MobileVehicleKindDto::Ebike, MobileHorizonRideModeDto::Drive),
+            (MobileVehicleKindDto::Emoto, MobileHorizonRideModeDto::Drive),
+        ] {
+            assert_eq!(mobile_horizon_ride_mode(kind), expected);
+        }
+    }
+
+    #[test]
+    fn power_flow_covers_every_state_and_scale() {
+        assert_eq!(
+            mobile_project_horizon_power_flow(Some(1_250_000), Some(5_000), false, false).state,
+            MobileHorizonPowerFlowStateDto::Draw
+        );
+        assert_eq!(
+            mobile_project_horizon_power_flow(Some(5), Some(5_000), false, false)
+                .normalized_magnitude_permille,
+            1
+        );
+        assert_eq!(
+            mobile_project_horizon_power_flow(Some(0), Some(5_000), false, false).state,
+            MobileHorizonPowerFlowStateDto::Coasting
+        );
+        assert_eq!(
+            mobile_project_horizon_power_flow(Some(-1_250_000), Some(5_000), false, false).state,
+            MobileHorizonPowerFlowStateDto::Regen
+        );
+        assert_eq!(
+            mobile_project_horizon_power_flow(Some(500_000), Some(0), true, false).state,
+            MobileHorizonPowerFlowStateDto::Charging
+        );
+        assert_eq!(
+            mobile_project_horizon_power_flow(Some(500_000), Some(0), false, false).state,
+            MobileHorizonPowerFlowStateDto::Idle
+        );
+        assert_eq!(
+            mobile_project_horizon_power_flow(Some(0), Some(0), false, false).state,
+            MobileHorizonPowerFlowStateDto::Idle
+        );
+        let stale = mobile_project_horizon_power_flow(Some(900_000), Some(5_000), false, true);
+        assert_eq!(stale.state, MobileHorizonPowerFlowStateDto::Unavailable);
+        assert_eq!(stale.power_milliwatts, None);
+    }
+
+    #[test]
+    fn footpad_projection_covers_hidden_unavailable_contact_and_analog() {
+        let hidden =
+            mobile_project_horizon_footpad_ridge(MobileVehicleKindDto::Eskate, None, false);
+        assert_eq!(hidden.mode, MobileHorizonFootpadRidgeModeDto::Hidden);
+        assert_eq!(
+            mobile_project_horizon_footpad_ridge(MobileVehicleKindDto::Onewheel, None, false).mode,
+            MobileHorizonFootpadRidgeModeDto::Unavailable
+        );
+        let contact = MobileFootpadTelemetryDto {
+            state: 0,
+            contact_state: Some(crate::MobileFootpadContactState::Both),
+            adc1_milliunits: None,
+            adc2_milliunits: None,
+        };
+        assert_eq!(
+            mobile_project_horizon_footpad_ridge(
+                MobileVehicleKindDto::Onewheel,
+                Some(contact),
+                false
+            )
+            .mode,
+            MobileHorizonFootpadRidgeModeDto::ContactOnly
+        );
+        let analog = MobileFootpadTelemetryDto {
+            adc1_milliunits: Some(3300),
+            adc2_milliunits: Some(1650),
+            ..contact
+        };
+        let projection = mobile_project_horizon_footpad_ridge(
+            MobileVehicleKindDto::Onewheel,
+            Some(analog),
+            false,
+        );
+        assert_eq!(projection.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(
+            (
+                projection.left_glow_permille,
+                projection.right_glow_permille
+            ),
+            (1000, 500)
+        );
+        assert_eq!(
+            mobile_project_horizon_footpad_ridge(
+                MobileVehicleKindDto::Onewheel,
+                Some(analog),
+                true
+            )
+            .mode,
+            MobileHorizonFootpadRidgeModeDto::Unavailable
+        );
+    }
+
+    #[test]
+    fn efficiency_tracker_learns_then_readies_and_resets() {
+        let tracker = MobileRideEfficiencyTrackerHandle::new();
+        tracker.record_sample(0, 1_000_000, 100_000, Some(50), Some(1_000));
+        assert_eq!(
+            tracker.projection(0, false).status,
+            MobileRideEfficiencyStatusDto::Learning
+        );
+        tracker.record_sample(5_000, 1_000_000, 100_000, Some(50), Some(1_000));
+        assert_eq!(
+            tracker.projection(5_000, false).status,
+            MobileRideEfficiencyStatusDto::Ready
+        );
+        assert_eq!(
+            tracker.projection(5_000, true).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        let projection =
+            mobile_estimate_ride_efficiency(50_000, 1_000_000, Some(50), Some(1_000), false);
+        assert_eq!(projection.status, MobileRideEfficiencyStatusDto::Ready);
+        assert_eq!(projection.estimated_range_meters, Some(10_000));
+        assert_eq!(
+            mobile_estimate_ride_efficiency(50_000, 1_000_000, None, None, true).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        tracker.reset();
+        assert_eq!(
+            tracker.projection(5_000, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+    }
+
+    #[test]
+    fn scene_defaults_and_conversion_are_stable() {
+        assert_eq!(
+            MobileHorizonScenePreferencesDto::default(),
+            MobileHorizonScenePreferencesDto {
+                season: MobileHorizonSeasonDto::Summer,
+                sky_time: MobileHorizonSkyTimeDto::Sunset
+            }
+        );
+    }
+
+    #[test]
+    fn scene_preferences_persist_through_database_handle() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!(
+            "cutout-horizon-scene-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(
+            db.horizon_scene_preferences("wheel-a".to_owned()).unwrap(),
+            MobileHorizonScenePreferencesDto::default()
+        );
+        let saved = MobileHorizonScenePreferencesDto {
+            season: MobileHorizonSeasonDto::Winter,
+            sky_time: MobileHorizonSkyTimeDto::Dawn,
+        };
+        assert_eq!(
+            db.save_horizon_scene_preferences("wheel-a".to_owned(), saved)
+                .unwrap(),
+            saved
+        );
+        assert_eq!(
+            db.horizon_scene_preferences("wheel-a".to_owned()).unwrap(),
+            saved
+        );
+        db.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+}

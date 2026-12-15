@@ -3860,6 +3860,36 @@ impl RideDatabase {
         })
     }
 
+    /// Loads saved Horizon scene preferences, defaulting to Summer at Sunset.
+    pub fn horizon_scene_preferences(
+        &self,
+        device_identity: &str,
+    ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::LoadSceneForDevice {
+                device_identity,
+                reply,
+            })
+        })
+    }
+
+    /// Persists Horizon season and sky-time preferences for one device identity.
+    pub fn save_horizon_scene_preferences(
+        &self,
+        device_identity: &str,
+        preferences: cutout_core::HorizonScenePreferences,
+    ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::SaveSceneForDevice {
+                device_identity,
+                preferences,
+                reply,
+            })
+        })
+    }
+
     /// Loads the saved phone-drive mode and limits for one stable device identity.
     ///
     /// A device with no explicit saved settings receives the disabled default. Legacy global

@@ -70,6 +70,8 @@ mod ride_analytics;
 pub use ride_analytics::*;
 mod ride_cockpit;
 pub use ride_cockpit::*;
+mod horizon;
+pub use horizon::*;
 mod ride_display;
 pub use ride_display::*;
 mod demo_simulator;
