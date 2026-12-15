@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -101,10 +103,14 @@ private class RideDial(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
         strokeCap = Paint.Cap.ROUND
     }
-    private val gold = Color.rgb(255, 218, 57)
-    private val mint = Color.rgb(98, 229, 184)
-    private val cyan = Color.rgb(100, 207, 255)
-    private val muted = Color.rgb(187, 193, 203)
+    private val canvasColor = Color.rgb(18, 16, 25)
+    private val ink = Color.rgb(255, 246, 236)
+    private val muted = Color.rgb(156, 143, 168)
+    private val peach = Color.rgb(255, 173, 131)
+    private val amber = Color.rgb(255, 194, 72)
+    private val coral = Color.rgb(255, 104, 89)
+    private val mint = Color.rgb(125, 226, 184)
+    private val track = Color.rgb(36, 29, 45)
     private var status = ""
     private var speed = ""
     private var margin = ""
@@ -113,7 +119,7 @@ private class RideDial(context: Context) : View(context) {
     private var liveRide: WearRideState? = null
 
     init {
-        setBackgroundColor(Color.BLACK)
+        setBackgroundColor(canvasColor)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
@@ -145,7 +151,7 @@ private class RideDial(context: Context) : View(context) {
         fraction = if (fresh) kotlin.math.abs((ride.speedMph ?: 0.0).toFloat() / 40f).coerceAtMost(1f) else 0f
         margin = if (fresh && ride.headroomPermille != null) "${ride.headroomPermille / 10}%" else absent
         battery = if (fresh && ride.batteryPercent != null) "${ride.batteryPercent}%" else absent
-        contentDescription = if (fresh) context.getString(R.string.readings, status, speed, margin, battery)
+        contentDescription = if (fresh) context.getString(R.string.readings, status, "$speed mph", margin, battery)
             else status + ". " + context.getString(R.string.open_phone)
     }
 
@@ -158,32 +164,72 @@ private class RideDial(context: Context) : View(context) {
         if (side <= 0f) return
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(side / 200f, side / 200f)
+        val headroomPercent = liveRide?.headroomPermille?.div(10f)?.coerceIn(0f, 100f)
+        val warningColor = when {
+            headroomPercent == null -> peach
+            headroomPercent < 10f -> coral
+            headroomPercent < 25f -> amber
+            else -> peach
+        }
+        if (headroomPercent != null && headroomPercent < 15f) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f
+            paint.color = warningColor
+            canvas.drawCircle(0f, 0f, 96f, paint)
+        }
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 7f
-        paint.color = if (live) Color.rgb(68, 58, 22) else Color.DKGRAY
+        paint.color = if (live) Color.rgb(70, 48, 41) else track
         canvas.drawArc(-89f, -89f, 89f, 89f, 146f, 248f, false, paint)
         if (fraction > 0f) {
-            paint.color = gold
+            paint.color = peach
             canvas.drawArc(-89f, -89f, 89f, 89f, 146f, 248f * fraction, false, paint)
         }
         paint.style = Paint.Style.FILL
-        label(canvas, status, 0f, -46f, 12f, 116f, if (live) mint else gold)
+        label(canvas, status, 0f, -74f, 11f, 130f, if (live) mint else amber)
         if (!live) {
-            label(canvas, speed, 0f, 11f, 50f, 110f, muted)
-            label(canvas, context.getString(R.string.open_phone), 0f, 39f, 13f, 139f, Color.WHITE)
+            label(canvas, speed, 0f, -4f, 46f, 130f, muted)
+            label(canvas, context.getString(R.string.open_phone), 0f, 24f, 12f, 139f, ink)
             return
         }
-        label(canvas, speed, 0f, 7f, 55f, 142f, Color.WHITE)
-        label(canvas, "mph", 0f, 26f, 14f, 60f, gold)
-        label(canvas, margin, -35f, 51f, 21f, 61f, cyan)
-        label(canvas, battery, 35f, 51f, 21f, 61f, mint)
-        label(canvas, context.getString(R.string.margin), -35f, 65f, 11f, 55f, muted)
-        label(canvas, context.getString(R.string.battery), 35f, 65f, 11f, 55f, muted)
+        label(canvas, speed, 0f, -3f, 55f, 142f, ink)
+        label(canvas, "mph", 0f, 13f, 12f, 60f, peach)
+        label(canvas, margin, 0f, 37f, 15f, 60f, warningColor)
+        label(canvas, context.getString(R.string.margin), 0f, 48f, 9f, 100f, muted)
+        val barLeft = -72f
+        val barRight = 72f
+        val barTop = 55f
+        val barBottom = 62f
+        paint.style = Paint.Style.FILL
+        paint.color = track
+        canvas.drawRoundRect(barLeft, barTop, barRight, barBottom, 4f, 4f, paint)
+        if (headroomPercent != null) {
+            paint.shader = LinearGradient(barLeft, 0f, barRight, 0f,
+                intArrayOf(coral, amber, peach), floatArrayOf(0f, 0.25f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(barLeft, barTop, barLeft + (barRight - barLeft) * headroomPercent / 100f,
+                barBottom, 4f, 4f, paint)
+            paint.shader = null
+            paint.color = ink
+            canvas.drawRect(barLeft + (barRight - barLeft) * 0.1f - 0.75f, barTop - 2f,
+                barLeft + (barRight - barLeft) * 0.1f + 0.75f, barBottom + 2f, paint)
+        }
+        label(canvas, context.getString(R.string.battery).uppercase(), -72f, 82f, 9f, 65f, muted, Paint.Align.LEFT)
+        label(canvas, battery, 72f, 82f, 15f, 60f, mint, Paint.Align.RIGHT)
+        val batteryPercent = liveRide?.batteryPercent
+        paint.color = track
+        canvas.drawRoundRect(-72f, 89f, 72f, 96f, 4f, 4f, paint)
+        if (batteryPercent != null) {
+            paint.color = mint
+            canvas.drawRoundRect(-72f, 89f, -72f + 144f * batteryPercent.coerceIn(0, 100) / 100f,
+                96f, 4f, 4f, paint)
+        }
     }
 
-    private fun label(canvas: Canvas, text: String, x: Float, baseline: Float, size: Float, maxWidth: Float, color: Int) {
+    private fun label(canvas: Canvas, text: String, x: Float, baseline: Float, size: Float, maxWidth: Float,
+        color: Int, alignment: Paint.Align = Paint.Align.CENTER) {
         paint.textSize = size
         paint.color = color
+        paint.textAlign = alignment
         val measured = paint.measureText(text)
         if (measured > maxWidth) paint.textSize *= maxWidth / measured
         canvas.drawText(text, x, baseline, paint)
