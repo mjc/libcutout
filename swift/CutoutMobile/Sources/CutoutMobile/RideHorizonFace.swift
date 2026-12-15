@@ -333,7 +333,9 @@ struct HorizonPortraitLayout: Sendable {
     let scenicHeight: CGFloat
 
     init(visibleHeight: CGFloat) {
-        compact = visibleHeight < 560
+        // Keep a compact metrics budget until the scene and lower readings can
+        // both fit without pushing the summary row behind the host tab bar.
+        compact = visibleHeight < 680
         scale = max(0.55, visibleHeight / Self.referenceContentHeight)
         scenicHeight = (Self.referenceScenicHeight * scale).rounded()
     }
@@ -1348,7 +1350,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(height: compact ? 49 : 53)
+        // 15pt label + 5pt gap + 28pt value line, with a little line-height room.
+        .frame(height: 53)
         .frame(maxWidth: .infinity, alignment: .leading)
         return Group {
             if hasExtraReadings {

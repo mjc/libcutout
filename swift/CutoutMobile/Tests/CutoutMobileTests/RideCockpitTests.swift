@@ -213,6 +213,14 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(reference.scenicHeight, 470, accuracy: 0.001)
         XCTAssertEqual((reference.scenicHeight * 240 / 470).rounded(), 240)
 
+        // The default cockpit, including its summary row, must retain a lower
+        // metrics budget before it reaches the host-owned tab region.
+        for height: CGFloat in [612, 560, 680, 740] {
+            let layout = HorizonPortraitLayout(visibleHeight: height)
+            XCTAssertGreaterThanOrEqual(height - layout.scenicHeight, 160, "height=\(height)")
+            XCTAssertEqual(layout.compact, height < 680, "height=\(height)")
+        }
+
         // The illustrated scene grows with the offered height on tall phones.
         let large = HorizonPortraitLayout(visibleHeight: 740)
         XCTAssertEqual(large.scenicHeight, 482, accuracy: 1)
@@ -226,7 +234,7 @@ final class RideCockpitTests: XCTestCase {
         // Short portrait regions scale the scene while retaining a usable minimum.
         let compact = HorizonPortraitLayout(visibleHeight: 390)
         XCTAssertTrue(compact.compact)
-        XCTAssertEqual(compact.scenicHeight, 254, accuracy: 1)
+        XCTAssertEqual(compact.scenicHeight, 259, accuracy: 1)
     }
 
     func testStaleTelemetryClearsHeadroomAndTilesTruthfully() throws {

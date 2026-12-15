@@ -3761,6 +3761,22 @@ final class CutoutAppUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["demo.strip"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.descendants(matching: .any)["demo.badge"].exists, app.debugDescription)
 
+        // The Horizon summary row must remain visible above the fixed Ride
+        // navigation button before dropout changes the telemetry state.
+        let rideTab = navigationTab("ride", title: "Ride")
+        XCTAssertTrue(rideTab.waitForExistence(timeout: 5), app.debugDescription)
+        for label in ["Trip", "Power", "Temp"] {
+            let metric = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(metric.exists, "Missing Horizon summary metric: \(label)\n\(app.debugDescription)")
+            XCTAssertGreaterThan(metric.frame.width, 0, "Metric has no usable frame: \(label)")
+            XCTAssertGreaterThan(metric.frame.height, 0, "Metric has no usable frame: \(label)")
+            XCTAssertLessThanOrEqual(
+                metric.frame.maxY, rideTab.frame.minY,
+                "Horizon summary metric \(label) is not fully above the Ride tab button.\n\(app.debugDescription)"
+            )
+        }
+
         let dropout = app.buttons["demo.dropout"]
         XCTAssertTrue(dropout.waitForExistence(timeout: 5), app.debugDescription)
         dropout.tap()
@@ -8223,7 +8239,9 @@ final class CutoutAppUITests: XCTestCase {
 
     private func navigationTab(_ id: String, title: String) -> XCUIElement {
         let tab = app.tabBars.buttons["dashboard.nav.\(id)"]
-        return tab.exists ? tab : app.tabBars.buttons[title]
+        if tab.exists { return tab }
+        let customTab = app.buttons["dashboard.nav.\(id)"]
+        return customTab.exists ? customTab : app.tabBars.buttons[title]
     }
 
     private func tapNavigationTab(_ id: String, title: String) {

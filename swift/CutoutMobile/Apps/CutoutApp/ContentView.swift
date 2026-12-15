@@ -408,18 +408,20 @@ struct ContentView: View {
                 }
             )
         #if os(iOS)
-            styledTabs
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if horizonTabActive && route == rootRoute {
-                        horizonRideTabBar
-                    }
+            VStack(spacing: 0) {
+                styledTabs
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if horizonTabActive && route == rootRoute {
+                    horizonRideTabBar
                 }
-                .overlay {
-                    if horizonTabActive {
-                        RideHorizonWarningEdgeOverlay(alert: horizonVisualAlert)
-                            .allowsHitTesting(false)
-                    }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if horizonTabActive {
+                    RideHorizonWarningEdgeOverlay(alert: horizonVisualAlert)
+                        .allowsHitTesting(false)
                 }
+            }
         #else
             styledTabs
                 .overlay {
