@@ -207,6 +207,11 @@ public struct DemoSessionHeaderStrip: View {
                         Spacer(minLength: 4)
                         controlsRow
                     }
+                    HStack(spacing: 4) {
+                        demoBadge
+                        Spacer(minLength: 2)
+                        compactControlsRow
+                    }
                     stackedLayout
                 }
             }
@@ -253,6 +258,14 @@ public struct DemoSessionHeaderStrip: View {
         }
     }
 
+    private var compactControlsRow: some View {
+        HStack(spacing: 4) {
+            parkedButton(horizontalPadding: 5)
+            dropoutButton(horizontalPadding: 5)
+            exitButton(horizontalPadding: 6)
+        }
+    }
+
     private var stackedLayout: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -266,6 +279,11 @@ public struct DemoSessionHeaderStrip: View {
 
     @ViewBuilder
     private var parkedButton: some View {
+        parkedButton(horizontalPadding: 10)
+    }
+
+    @ViewBuilder
+    private func parkedButton(horizontalPadding: CGFloat) -> some View {
         if let onToggleParked {
             Button(action: onToggleParked) {
                 Label(
@@ -276,7 +294,7 @@ public struct DemoSessionHeaderStrip: View {
                 .foregroundStyle(isParked ? RideHorizonTheme.bannerInk : RideHorizonTheme.ink)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, horizontalPadding)
                 .frame(minHeight: 34)
                 .background(Capsule().fill(isParked ? RideHorizonTheme.amber : Color.white.opacity(0.14)))
                 .contentShape(Rectangle())
@@ -288,6 +306,11 @@ public struct DemoSessionHeaderStrip: View {
 
     @ViewBuilder
     private var dropoutButton: some View {
+        dropoutButton(horizontalPadding: 10)
+    }
+
+    @ViewBuilder
+    private func dropoutButton(horizontalPadding: CGFloat) -> some View {
         if let onInjectDropout {
             Button(action: onInjectDropout) {
                 Label(pevLocalizedText("demo.dropout"), systemImage: "antenna.radiowaves.left.and.right.slash")
@@ -295,7 +318,7 @@ public struct DemoSessionHeaderStrip: View {
                     .foregroundStyle(RideHorizonTheme.ink)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, horizontalPadding)
                     .frame(minHeight: 34)
                     .background(Capsule().fill(Color.white.opacity(0.14)))
                     .contentShape(Rectangle())
@@ -306,13 +329,17 @@ public struct DemoSessionHeaderStrip: View {
     }
 
     private var exitButton: some View {
+        exitButton(horizontalPadding: 10)
+    }
+
+    private func exitButton(horizontalPadding: CGFloat) -> some View {
         Button(action: onExit) {
             Text(pevLocalizedText("demo.exit"))
                 .font(.caption.weight(.bold))
                 .foregroundStyle(RideHorizonTheme.bannerInk)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, horizontalPadding)
                 .frame(minHeight: 34)
                 .background(Capsule().fill(RideHorizonTheme.amber))
                 .contentShape(Rectangle())

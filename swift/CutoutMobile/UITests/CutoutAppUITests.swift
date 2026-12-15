@@ -3779,13 +3779,43 @@ final class CutoutAppUITests: XCTestCase {
 
         let dropout = app.buttons["demo.dropout"]
         XCTAssertTrue(dropout.waitForExistence(timeout: 5), app.debugDescription)
+        let parked = app.buttons["demo.parked"]
+        let exitDemo = app.buttons["demo.exit"]
+        func assertDemoControlsShareCompactRow() {
+            guard app.frame.width >= 393 else { return }
+            let controls = [parked, dropout, exitDemo]
+            XCTAssertTrue(controls.allSatisfy(\.isHittable), app.debugDescription)
+            let strip = app.descendants(matching: .any)["demo.strip"]
+            let stripFrame = strip.frame
+            let frames = controls.map(\.frame)
+            for frame in frames {
+                XCTAssertGreaterThan(frame.width, 0, app.debugDescription)
+                XCTAssertGreaterThan(frame.height, 0, app.debugDescription)
+                XCTAssertGreaterThanOrEqual(frame.minX, stripFrame.minX, app.debugDescription)
+                XCTAssertLessThanOrEqual(frame.maxX, stripFrame.maxX, app.debugDescription)
+                XCTAssertGreaterThanOrEqual(frame.minY, stripFrame.minY, app.debugDescription)
+                XCTAssertLessThanOrEqual(frame.maxY, stripFrame.maxY, app.debugDescription)
+            }
+            let midYs = frames.map(\.midY)
+            XCTAssertLessThanOrEqual(midYs.max()! - midYs.min()!, 3, app.debugDescription)
+            for first in 0..<frames.count {
+                for second in (first + 1)..<frames.count {
+                    XCTAssertFalse(frames[first].intersects(frames[second]), app.debugDescription)
+                }
+            }
+        }
+        assertDemoControlsShareCompactRow()
+        parked.tap()
+        XCTAssertTrue(parked.label.contains("Parked"), app.debugDescription)
+        assertDemoControlsShareCompactRow()
+        parked.tap()
+        XCTAssertTrue(parked.label.contains("Riding"), app.debugDescription)
         dropout.tap()
         XCTAssertTrue(rideScreen.exists, app.debugDescription)
 
         tapNavigationTab("tune", title: "Tune")
         XCTAssertTrue(app.descendants(matching: .any)["settings.screen.tune"].waitForExistence(timeout: 5))
 
-        let exitDemo = app.buttons["demo.exit"]
         XCTAssertTrue(exitDemo.waitForExistence(timeout: 5), app.debugDescription)
         exitDemo.tap()
         XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
