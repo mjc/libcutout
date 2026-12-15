@@ -10,6 +10,19 @@ The range selector shows sample mileage, a learning state, or the temperature fa
 
 See the [comparison image](horizon-apex-echo.png) and the four ride states for [Horizon](horizon-states.png), [Apex](apex-states.png) and [Echo](echo-states.png).
 
+### Horizon through the seasons
+
+Open [Horizon at sunset](horizon-apex-echo.html#horizon/cruise/sample/summer/sunset) and choose a season and time. **All times** shows the eight skies for that season. Choose a thumbnail to see the full instrument. **Play day** cycles through dawn, sunrise, morning, noon, afternoon, sunset, dusk and night in 28 seconds. **Stop day** holds the current time while the scenery keeps moving. **Pause scene** stops both. With Reduce Motion enabled, the landscape starts still.
+
+| Season | Interactive gallery | Still image |
+| --- | --- | --- |
+| Spring | [Drifting petals](horizon-apex-echo.html#horizon/cruise/sample/spring/sunrise/gallery) | [Spring](horizon-spring.png) |
+| Summer | [Fireflies](horizon-apex-echo.html#horizon/cruise/sample/summer/sunset/gallery) | [Summer](horizon-summer.png) |
+| Autumn | [Falling leaves](horizon-apex-echo.html#horizon/cruise/sample/autumn/afternoon/gallery) | [Autumn](horizon-autumn.png) |
+| Winter | [Snow and northern lights](horizon-apex-echo.html#horizon/cruise/sample/winter/night/gallery) | [Winter](horizon-winter.png) |
+
+The landscape and moving trail light are illustrations. Season and time are manual choices. They use no location, clock or weather data and have no effect on the ride readings.
+
 ## Earlier studies
 
 - [index.html](index.html) — interactive cockpit mockup covering all six headroom faces (`Fused`, `Trail Map`, `Envelope`, `Road Sign`, `Mechanical`, `Swept Arc`), `Trail Pine` and `Graphite Signal` palettes, Dark and Daylight modes, `EUC`, `VESC Riding`, and `VESC Idle (-- mph)`, plus `Garage`, `Map`, and `Detail` views.

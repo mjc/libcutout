@@ -220,11 +220,212 @@
         justify-content: space-around;
       }
     }
+    #scenery:not([hidden]) {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin: 0 0 14px;
+      font-size: 13px;
+    }
+    #scenery select,
+    #compare {
+      font: inherit;
+      color: inherit;
+      background: var(--secondary);
+      border: 1px solid #9293ab55;
+      border-radius: 9px;
+      min-height: 38px;
+      padding: 5px 10px;
+    }
+    #compare {
+      font-weight: 600;
+    }
+    #gallery:not([hidden]) {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px 10px;
+      margin-bottom: 19px;
+    }
+    #gallery svg {
+      display: block;
+      width: 100%;
+      border-radius: 15px;
+      box-shadow: 0 0 0 1px #8884;
+    }
+    #gallery span {
+      display: block;
+      font-size: 13px;
+      font-weight: 550;
+      margin-top: 7px;
+    }
+    #gallery button[aria-pressed="true"] svg,
+    #gallery button:hover svg {
+      outline: 2px solid var(--foreground);
+      outline-offset: 2px;
+    }
+    @media (max-width: 585px) {
+      #scenery:not([hidden]) {
+        gap: 5px;
+      }
+      #scenery strong {
+        display: none;
+      }
+      #scenery select,
+      #compare {
+        padding: 5px;
+        font-size: 12px;
+        flex: 1 0 auto;
+      }
+      #gallery:not([hidden]) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    #scenery button {
+      min-height: 38px;
+      border: 1px solid #9293ab55;
+      border-radius: 9px;
+      padding: 5px 10px;
+    }
+    #cycle[aria-pressed="true"] {
+      background: var(--foreground);
+      color: var(--background);
+    }
+    #gallery svg * {
+      animation-play-state: paused !important;
+    }
+    .face svg.outgoing {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .sky-drift {
+      animation: drift 14s ease-in-out infinite alternate;
+    }
+    .veil {
+      animation: shimmer 6s ease-in-out infinite alternate;
+    }
+    .starlight {
+      animation: twinkle 4s ease-in-out infinite alternate;
+    }
+    .traveler {
+      animation: ride 7s linear infinite;
+      stroke-dasharray: 5 95;
+      stroke-linecap: round;
+    }
+    .particle {
+      animation: fall linear infinite;
+    }
+    .firefly {
+      animation: flicker ease-in-out infinite;
+    }
+    @keyframes drift {
+      from {
+        transform: translateX(-15px);
+      }
+      to {
+        transform: translateX(20px);
+      }
+    }
+    @keyframes shimmer {
+      from {
+        transform: translate(-8px, -5px) skewY(-2deg);
+        opacity: 0.32;
+      }
+      to {
+        transform: translate(3px, 10px) skewY(2deg);
+        opacity: 0.87;
+      }
+    }
+    @keyframes twinkle {
+      from {
+        opacity: 0.39;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+    @keyframes ride {
+      from {
+        stroke-dashoffset: -95;
+        opacity: 0;
+      }
+      10%,
+      85% {
+        opacity: 0.92;
+      }
+      to {
+        stroke-dashoffset: 5;
+        opacity: 0;
+      }
+    }
+    @keyframes fall {
+      0% {
+        opacity: 0;
+        transform: translate(0, 0) rotate(0deg);
+      }
+      17% {
+        opacity: 0.95;
+      }
+      42% {
+        transform: translate(19px, 61px) rotate(145deg);
+      }
+      70% {
+        transform: translate(9px, 99px) rotate(247deg);
+        opacity: 0.83;
+      }
+      100% {
+        opacity: 0;
+        transform: translate(41px, 148px) rotate(385deg);
+      }
+    }
+    @keyframes flicker {
+      0%,
+      100% {
+        opacity: 0;
+        transform: translate(0, 0);
+      }
+      35% {
+        opacity: 1;
+        transform: translate(8px, -11px);
+      }
+      75% {
+        opacity: 0.44;
+        transform: translate(-7px, -25px);
+      }
+    }
+    body.still .face svg * {
+      animation-play-state: paused;
+    }
+    @media (max-width: 585px) {
+      #scenery:not([hidden]) {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        width: 100%;
+      }
+      #scenery select {
+        grid-column: span 3;
+      }
+      #scenery button {
+        padding: 5px 2px;
+        grid-column: span 2;
+        font-size: 12px;
+      }
+    }
   </style>
   <header>
     <nav id="pick" aria-label="View"></nav>
     <nav id="states" aria-label="Ride state"></nav>
   </header>
+  <section id="scenery" aria-label="Horizon landscape">
+    <strong>Horizon</strong>
+    <select id="season" aria-label="Season"></select>
+    <select id="time" aria-label="Time of day"></select>
+    <button id="compare" aria-controls="gallery">All times</button><button id="cycle">Play day</button
+    ><button id="ambient">Pause scene</button>
+  </section>
+  <div id="gallery" hidden></div>
   <div id="views"></div>
   <footer>
     <div class="rangeGroup">
@@ -311,13 +512,17 @@
       "/>";
     const dot = (x, y, r, c, ex = "") =>
       '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + c + '" ' + ex + "/>";
-    const grad = (id, colors, dir = 'x2="0" y2="1"') =>
+    const grad = (id, colors, dir = 'x2="0" y2="1"', offsets = []) =>
       '<linearGradient id="' +
       id +
       '" ' +
       dir +
       ">" +
-      colors.map((c, i) => '<stop offset="' + i / (colors.length - 1) + '" stop-color="' + c + '"/>').join("") +
+      colors
+        .map(
+          (c, i) => '<stop offset="' + (offsets[i] ?? i / (colors.length - 1)) + '" stop-color="' + c + '"/>',
+        )
+        .join("") +
       "</linearGradient>";
     const group = (transform, str) => '<g transform="' + transform + '">' + str + "</g>";
     const mono = 'class="tech"';
@@ -442,17 +647,351 @@
         '<svg viewBox="0 0 390 814" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' + inside + "</svg>"
       );
     }
-    function horizon() {
+    // Sky colors run from the status bar to the valley floor. The landscape
+    // is an illustration, independent of device location, clock and telemetry.
+    const seasons = ["Spring", "Summer", "Autumn", "Winter"];
+    const times = ["Dawn", "Sunrise", "Morning", "Noon", "Afternoon", "Sunset", "Dusk", "Night"];
+    const skies = {
+      Dawn: {
+        sky: ["#0e193c", "#253467", "#665494", "#e69ca7", "#ffdfab"],
+        hills: ["#b37798", "#755782", "#423d68", "#282744", "#1f1b36"],
+        stars: 84,
+        celestial: [82, 228, 17],
+      },
+      Sunrise: {
+        sky: ["#201936", "#5c385b", "#a0505f", "#ffac66", "#fff5ac"],
+        hills: ["#f09a62", "#b55857", "#773850", "#4a2748", "#2c1f35"],
+        stars: 18,
+        celestial: [113, 301, 49],
+      },
+      Morning: {
+        sky: ["#79b9e4", "#a9def1", "#f7eadb", "#fff6d6", "#fff2cf"],
+        hills: ["#a2b9b9", "#779b9c", "#466e80", "#2f485f", "#1b293e"],
+        stars: 0,
+        celestial: [61, 231, 32],
+      },
+      Noon: {
+        sky: ["#59b9f4", "#7dd4f9", "#a8e4f7", "#ccf6ff", "#e3f9ff"],
+        hills: ["#7bb3cf", "#528fae", "#376387", "#263f63", "#142038"],
+        stars: 0,
+        celestial: [211, 58, 20],
+      },
+      Afternoon: {
+        sky: ["#84becc", "#a5d0ce", "#ffdfa6", "#ffcd78", "#ffaf5b"],
+        hills: ["#db9e65", "#a27059", "#725055", "#44364b", "#251d34"],
+        stars: 0,
+        celestial: [327, 232, 37],
+      },
+      Sunset: {
+        sky: ["#161326", "#3c2e54", "#9b5873", "#ff966e", "#ffcc82"],
+        hills: ["#dc7565", "#a54f5e", "#733b56", "#452a47", "#261d34"],
+        stars: 61,
+        celestial: [270, 303, 57],
+      },
+      Dusk: {
+        sky: ["#0a0b29", "#262154", "#54347f", "#a2539c", "#ff906c"],
+        hills: ["#995897", "#663d80", "#392862", "#211c42", "#181630"],
+        stars: 112,
+        celestial: [314, 227, 21],
+      },
+      Night: {
+        sky: ["#030918", "#07122c", "#0d2050", "#214576", "#3d7399"],
+        hills: ["#34557e", "#243862", "#19254b", "#121932", "#101527"],
+        stars: 180,
+        celestial: [286, 242, 32],
+      },
+    };
+    const landscapes = {
+      Spring: {
+        accent: "#ffadca",
+        tint: "#ffafce",
+        hills: ["#ecc3d5", "#92657c", "#624052", "#3b2b46", "#26182e"],
+        leaves: ["#ffdfeb", "#f9a5c1", "#c45e88", "#963e69"],
+      },
+      Summer: {
+        accent: "#ffad83",
+        tint: "#ffdc89",
+        hills: ["#95cebf", "#429e8b", "#1d736c", "#115253", "#122e38"],
+      },
+      Autumn: {
+        accent: "#ffc066",
+        tint: "#ffb95d",
+        hills: ["#ffb946", "#d67022", "#993916", "#622021", "#301a27"],
+        leaves: ["#ffd876", "#ff972a", "#e84919", "#a32217"],
+      },
+      Winter: {
+        accent: "#a4e4ff",
+        tint: "#8bddff",
+        hills: ["#d0ebff", "#90b7de", "#537eaf", "#2b507e", "#172c51"],
+      },
+    };
+    let season = "Summer",
+      time = "Sunset";
+    function blend(a, b, amount) {
+      const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      const end = rgb(b);
+      return (
+        "#" +
+        rgb(a)
+          .map((v, i) =>
+            Math.round(v + (end[i] - v) * amount)
+              .toString(16)
+              .padStart(2, "0"),
+          )
+          .join("")
+      );
+    }
+    function sceneColors(season, time) {
+      const light = skies[time],
+        land = landscapes[season];
+      const day = light.stars === 0,
+        night = time === "Night",
+        original = season === "Summer" && time === "Sunset";
+      const weight = original ? 0 : night ? 0.24 : day ? 0.75 : time === "Dusk" ? 0.35 : 0.5;
+      const sky = light.sky.map((color, i) =>
+        blend(color, land.tint, original ? 0 : (i + 1) * (night ? 0.009 : 0.042)),
+      );
+      if (!day) sky[2] = blend(sky[2], "#191035", 0.24);
+      const hills = light.hills.map((color, i) => blend(color, land.hills[i], weight));
+      const ink = day ? "#102238" : "#fff5e8";
+      return { ...light, ...land, day, night, original, sky, hills, ink };
+    }
+    function lighting(time, season, p, rand) {
+      const [x, y, r] = p.celestial;
+      const crescent = time === "Dawn" || time === "Dusk";
+      const moon = crescent || p.night;
+      const haze = moon ? "#98c9ff" : p.day ? "#ffffed" : "#ffe997";
+      const halo =
+        '<radialGradient id="halo"><stop stop-color="' +
+        haze +
+        '" stop-opacity="' +
+        (moon ? 0.43 : 0.87) +
+        '"/><stop offset="1" stop-color="' +
+        (moon ? "#89a9ff" : p.day ? "#fffbe0" : "#ff9345") +
+        '" stop-opacity="0"/></radialGradient>';
+      const sun = grad(
+        "sun",
+        moon
+          ? ["#ffffff", "#d4edff", "#b5d6ff"]
+          : p.day
+            ? ["#ffffff", "#fffde5"]
+            : ["#fffecd", "#ffe5a1", "#ffa36a"],
+      );
+      let scene =
+        "<defs>" +
+        halo +
+        sun +
+        "</defs>" +
+        rect(0, 0, 390, 358, "url(#sky)") +
+        dot(x, y + (p.original ? 11 : 0), p.original ? 176 : r * 3.1, "url(#halo)");
+      if (p.night && season === "Winter") {
+        scene += "<defs>" + grad("aurora", ["#63ffee00", "#58ffd994", "#b2ffe393"]) + "</defs>";
+        scene += path(
+          "M-15 75 Q70 52 146 115 T404 38 L402 156 C310 172 267 218 194 205 S98 98 -15 164Z",
+          "url(#aurora)",
+          "none",
+          1,
+          'filter="url(#glow)" class="veil" opacity=".64"',
+        );
+        scene += path(
+          "M-10 114 C119 50 141 255 400 126 L400 194 Q279 267 154 208 T-10 213Z",
+          "url(#aurora)",
+          "none",
+          1,
+          'filter="url(#glow)" class="veil" style="animation-delay:-3s" opacity=".45"',
+        );
+      }
+      scene +=
+        '<g class="starlight">' +
+        seq(p.stars, () =>
+          dot(
+            rand() * 390,
+            rand() * (p.night ? 310 : 225),
+            0.35 + rand() * (p.night ? 1 : 0.66),
+            "white",
+            'opacity="' + (0.1 + rand() * (p.night ? 0.84 : 0.5)) + '"',
+          ),
+        ) +
+        "</g>";
+      if (crescent) {
+        scene += group(
+          "translate(" + x + " " + y + ") scale(" + (time === "Dawn" ? -1 : 1) + " 1)",
+          path(
+            "M0 -" +
+              r +
+              "a" +
+              r +
+              " " +
+              r +
+              " 0 1 1 -" +
+              r +
+              " " +
+              r +
+              "Q" +
+              r * 0.4 +
+              " " +
+              r * 0.15 +
+              " 0 -" +
+              r +
+              "Z",
+            "#fff7df",
+          ),
+        );
+      } else scene += dot(x, y, r, "url(#sun)");
+      if (p.day) {
+        const cloud = "M0 0Q6 -7 23 -6Q32 -19 43 -15Q54 -40 79 -22Q89 -23 97 -11Q118 -12 121 -6Q132 -6 144 0Z";
+        const shift = time === "Morning" ? 65 : time === "Afternoon" ? -80 : 0;
+        scene +=
+          '<g class="sky-drift">' +
+          seq(6, (i) =>
+            group(
+              "translate(" +
+                (-93 + i * 81 + shift) +
+                " " +
+                (235 + rand() * 55) +
+                ") scale(" +
+                (0.46 + rand() * 0.76) +
+                ")",
+              path(cloud, "#fffefa", "none", 1, 'opacity=".77"'),
+            ),
+          ) +
+          "</g>";
+        scene += seq(5, (i) =>
+          group(
+            "translate(" +
+              ((time === "Morning" ? 256 : 91) + i * 13) +
+              " " +
+              (245 + Math.abs(2 - i) * 5 + rand() * 5) +
+              ") scale(" +
+              (0.52 + rand() * 0.64) +
+              ")",
+            path("M-7 -2Q-2 -3 0 2Q3 -3 8 -2", "none", "#29415a", 1.4),
+          ),
+        );
+      } else if (!p.night)
+        scene +=
+          '<g class="sky-drift">' +
+          seq(13, () =>
+            rect(
+              rand() * 350,
+              236 + rand() * 81,
+              32 + rand() * 98,
+              0.45 + rand() * 1.4,
+              "#fff1be",
+              1,
+              'opacity=".28"',
+            ),
+          ) +
+          "</g>";
+      return scene;
+    }
+    function particlesForSeason(season, p, rand) {
+      const summer = season === "Summer";
+      const winter = season === "Winter";
+      const particles = seq(winter ? 56 : summer ? 18 : 23, (i) => {
+        const x = rand() * 420 - 35,
+          y = summer ? 365 + rand() * 84 : winter ? 276 + rand() * 40 : 300 + rand() * 17;
+        const style =
+          'class="' +
+          (summer ? "firefly" : "particle") +
+          '" style="animation-delay:-' +
+          (rand() * 12).toFixed(2) +
+          "s;animation-duration:" +
+          (4 + rand() * 6).toFixed(2) +
+          's"';
+        let shape;
+        if (winter) shape = dot(0, 0, 0.6 + rand() * 1.4, "#f6fcff");
+        else if (summer) shape = dot(0, 0, 4, "#ffe680", 'opacity=".2"') + dot(0, 0, 1.25, "#fff0a6");
+        else if (season === "Spring") shape = path("M-4 1Q0 -5 4 -2Q4 2 -4 1", "#ffcee6");
+        else shape = path("M-4 0L-3 -2L-1 -1L0 -5L2 -2L4 -3L3 0L5 1L0 3Z", p.leaves[i % 3]);
+        return group(
+          "translate(" + Math.round(x) + " " + Math.round(y) + ")",
+          "<g " + style + ">" + shape + "</g>",
+        );
+      });
+      return (
+        particles +
+        path(
+          "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
+          "none",
+          "#fffce8",
+          2.6,
+          'class="traveler" pathLength="100"',
+        )
+      );
+    }
+    function evergreens(snow, p, rand) {
+      const pine =
+        "M0 -104L-8 -82L-4 -83L-14 -64L-8 -66L-19 -48L-11 -50L-24 -31L-14 -34L-29 -10L-3 -15L-2 0H2L3 -15L29 -10L14 -34L24 -31L11 -50L19 -48L8 -66L14 -64L4 -83L8 -82Z";
+      const frost =
+        "M0 -104L-8 -82L-2 -87L2 -84L3 -89L8 -82Z M-5 -80L-14 -64L-3 -70L2 -67L4 -72L14 -64L8 -76L1 -77Z M-10 -62L-19 -48L-5 -54L0 -52L4 -56L19 -48L12 -58L4 -58Z M-14 -46L-24 -31L-5 -39L2 -36L7 -42L24 -31L16 -42L6 -43Z M-18 -28L-29 -10L-9 -20L-1 -17L9 -22L29 -10L18 -25L6 -26Z";
+      const tree = (x, y, scale, shade) =>
+        group(
+          "translate(" + x + " " + y + ") scale(" + scale + ")",
+          path(pine, shade) + (snow ? path(frost, p.night ? "#759bbb" : "#d9efff") : ""),
+        );
+      return seq(2, (i) =>
+        group(
+          i ? "translate(390 0) scale(-1 1)" : "",
+          seq(12, (j) => tree(j * 8, 377 + rand() * 15, 0.15 + rand() * 0.35, p.hills[3])) +
+            tree(49, 404, 0.68, p.hills[4]) +
+            tree(11, 426, i ? 1.24 : 1.04, "#111b28") +
+            tree(73, 399, 0.39, "#121625"),
+        ),
+      );
+    }
+    function canopy(season, p, rand) {
+      const spring = season === "Spring";
+      const leaves = p.leaves.map((c) => blend(c, p.hills[4], p.night ? 0.53 : 0.06));
+      const branch = path(
+        "M-8 453Q23 390 10 362L-5 350L-5 340L13 357Q15 336 34 312L23 342Q65 337 93 310Q76 335 47 343L54 344L84 347L39 347Q10 364 45 370L80 359L45 375L26 374L15 446Z",
+        "#21162a",
+      );
+      const cluster = (x, y, size) =>
+        group(
+          "translate(" + x + " " + y + ") scale(" + size + ")",
+          seq(45, (i) => {
+            const a = rand() * Math.PI * 2,
+              r = Math.sqrt(rand()),
+              u = r * Math.cos(a) * 23,
+              v = r * Math.sin(a) * 16;
+            const level = Math.max(0, Math.min(3, Math.floor((v + 16) / 10 + rand() * 0.8)));
+            return dot(u, v, (spring ? 3.4 : 4.5) + rand() * 3.8, leaves[level]);
+          }) + seq(20, () => dot(rand() * 46 - 23, rand() * 22 - 15, rand() * 1.5 + 0.8, leaves[0])),
+        );
+      return seq(2, (i) =>
+        group(
+          i ? "translate(390 0) scale(-.79 .9) translate(0 48)" : "",
+          branch +
+            cluster(10, 348, 1.25) +
+            cluster(33, 315, 1.1) +
+            cluster(68, 328, 0.77) +
+            cluster(89, 311, 0.56) +
+            cluster(53, 366, 0.69) +
+            cluster(80, 354, 0.44),
+        ),
+      );
+    }
+    function snowyPeaks(p) {
+      const highlights = p.night ? "#90b2da" : "#f4f8ff";
+      return (
+        path("M-8 325L89 245L125 283L145 268L208 333L300 272L321 290L361 244L405 292V360H-8Z", p.hills[0]) +
+        path("M89 245L120 326L173 329L145 268L125 283ZM300 272L334 340L389 317L361 244L321 290Z", p.hills[1]) +
+        path(
+          "M42 284L89 245L125 283L100 271L106 284L82 260L78 279L73 270ZM125 283L145 268L176 300L145 281L137 293L139 281ZM272 291L300 272L321 290L296 282L292 292L288 286ZM321 290L361 244L392 278L365 259L358 278L354 264Z",
+          highlights,
+        )
+      );
+    }
+    function landscape(season, time, p) {
+      const { hills, accent: c } = p;
       // Repeat the same landscape on each render.
       let seed = 177;
       const rand = () => {
         seed = (seed * 16807) % 2147483647;
         return seed / 2147483647;
       };
-      let c = "#ffad83",
-        ink = "#fff5e8",
-        dim = "#c9bdca",
-        accent = alertColor || c;
+
       const ridge = (pts, col, rough = 1) => {
         let d = "M-2 470";
         for (let j = 1; j < pts.length; j++) {
@@ -468,145 +1007,148 @@
         }
         return path(d + "  L392 405 L392 470Z", col);
       };
-      return art(
+      return (
         "<defs>" +
-          grad("sky", ["#161326", "#3c2e54", "#9b5873", "#ff966e", "#ffcc82"]) +
-          grad("sun", ["#fffecd", "#ffe5a1", "#ffa36a"]) +
-          grad("near", ["#261d34", "#121019"]) +
-          grad("trail", ["#fff1bf", "#ffad79", "#f76a58"]) +
-          '<radialGradient id="halo"><stop stop-color="#ffe997" stop-opacity=".87"/><stop offset="1" stop-color="#ff9345" stop-opacity="0"/></radialGradient><filter id="glow"><feGaussianBlur stdDeviation="5"/></filter></defs>' +
-          rect(0, 0, 390, 814, "#121019") +
-          rect(0, 0, 390, 358, "url(#sky)") +
-          dot(270, 314, 176, "url(#halo)") +
-          seq(61, () =>
-            dot(
-              rand() * 390,
-              rand() * 225,
-              0.35 + rand() * 0.66,
-              "white",
-              'opacity="' + (0.1 + rand() * 0.5) + '"',
-            ),
+        grad("sky", p.sky, undefined, p.day ? [] : [0, 0.25, 0.61, 0.82, 1]) +
+        grad("near", [hills[4], "#121019"]) +
+        grad(
+          "trail",
+          p.original ? ["#fff1bf", "#ffad79", "#f76a58"] : ["#fff6dc", c, blend(c, "#ffffff", 0.2)],
+        ) +
+        '<filter id="glow"><feGaussianBlur stdDeviation="5"/></filter></defs>' +
+        rect(0, 0, 390, 814, "#121019") +
+        lighting(time, season, p, rand) +
+        ridge(
+          [
+            [0, 297],
+            [26, 284],
+            [64, 305],
+            [110, 284],
+            [122, 288],
+            [145, 278],
+            [173, 296],
+            [189, 292],
+            [225, 314],
+            [248, 315],
+            [278, 309],
+            [300, 314],
+            [344, 289],
+            [364, 297],
+            [390, 285],
+          ],
+          hills[0],
+          1.3,
+        ) +
+        (season === "Winter" ? snowyPeaks(p) : "") +
+        ridge(
+          [
+            [0, 279],
+            [51, 299],
+            [74, 292],
+            [117, 314],
+            [145, 307],
+            [192, 326],
+            [224, 324],
+            [259, 339],
+            [322, 311],
+            [339, 313],
+            [390, 297],
+          ],
+          hills[1],
+          1.5,
+        ) +
+        ridge(
+          [
+            [0, 308],
+            [29, 314],
+            [55, 311],
+            [77, 324],
+            [103, 322],
+            [168, 345],
+            [212, 343],
+            [257, 352],
+            [309, 326],
+            [323, 331],
+            [370, 305],
+            [390, 302],
+          ],
+          hills[2],
+          1.8,
+        ) +
+        ridge(
+          [
+            [0, 325],
+            [28, 342],
+            [61, 343],
+            [106, 362],
+            [145, 355],
+            [173, 363],
+            [232, 355],
+            [250, 351],
+            [304, 342],
+            [332, 349],
+            [390, 322],
+          ],
+          hills[3],
+          1.1,
+        ) +
+        ridge(
+          [
+            [0, 346],
+            [26, 356],
+            [73, 363],
+            [139, 381],
+            [219, 370],
+            [306, 361],
+            [390, 337],
+          ],
+          "url(#near)",
+          1.1,
+        ) +
+        (!p.original ? (p.leaves ? canopy(season, p, rand) : evergreens(season === "Winter", p, rand)) : "") +
+        seq(p.day ? 0 : 55, (i) => {
+          let x = rand() * 390,
+            y = 360 + rand() * 15 - Math.abs(x - 180) * 0.095;
+          return dot(x, y, 0.35 + rand() * 0.85, "#ffc597", 'opacity="' + (0.32 + rand() * 0.64) + '"');
+        }) +
+        path(
+          "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
+          "none",
+          p.original ? "#ff805c" : c,
+          6,
+          'filter="url(#glow)" opacity=".65"',
+        ) +
+        path(
+          "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 94 448 L80 451 C310 410 215 398 158 393 S86 376 205 366 S191 357 248 347",
+          "url(#trail)",
+        ) +
+        dot(81, 448, 11, p.original ? "#fa7753" : c, 'opacity=".25"') +
+        dot(81, 448, 5, "#fff5e8") +
+        particlesForSeason(season, p, rand) +
+        rect(0, 469, 390, 32, "#121019")
+      );
+    }
+    function horizon(period = time) {
+      const p = sceneColors(season, period);
+      const c = p.accent,
+        ink = "#fff5e8",
+        dim = "#c9bdca",
+        accent = alertColor || c;
+      return art(
+        landscape(season, period, p) +
+          topBar(p.day ? p.ink : c, p.ink) +
+          txt(190, 195, speed, 149, p.ink, 610, "middle", -10) +
+          txt(
+            195,
+            225,
+            "mph",
+            23,
+            p.ink,
+            650,
+            "middle",
+            0.2,
+            p.day ? "" : 'style="filter:drop-shadow(0 1px 3px #161023cc)"',
           ) +
-          dot(270, 303, 57, "url(#sun)") +
-          seq(13, (i) =>
-            rect(
-              rand() * 350,
-              236 + rand() * 81,
-              32 + rand() * 98,
-              0.45 + rand() * 1.4,
-              "#fff1be",
-              1,
-              'opacity=".28"',
-            ),
-          ) +
-          ridge(
-            [
-              [0, 297],
-              [26, 284],
-              [64, 305],
-              [110, 284],
-              [122, 288],
-              [145, 278],
-              [173, 296],
-              [189, 292],
-              [225, 314],
-              [248, 315],
-              [278, 309],
-              [300, 314],
-              [344, 289],
-              [364, 297],
-              [390, 285],
-            ],
-            "#dc7565",
-            1.3,
-          ) +
-          ridge(
-            [
-              [0, 279],
-              [51, 299],
-              [74, 292],
-              [117, 314],
-              [145, 307],
-              [192, 326],
-              [224, 324],
-              [259, 339],
-              [322, 311],
-              [339, 313],
-              [390, 297],
-            ],
-            "#a54f5e",
-            1.5,
-          ) +
-          ridge(
-            [
-              [0, 308],
-              [29, 314],
-              [55, 311],
-              [77, 324],
-              [103, 322],
-              [168, 345],
-              [212, 343],
-              [257, 352],
-              [309, 326],
-              [323, 331],
-              [370, 305],
-              [390, 302],
-            ],
-            "#733b56",
-            1.8,
-          ) +
-          ridge(
-            [
-              [0, 325],
-              [28, 342],
-              [61, 343],
-              [106, 362],
-              [145, 355],
-              [173, 363],
-              [232, 355],
-              [250, 351],
-              [304, 342],
-              [332, 349],
-              [390, 322],
-            ],
-            "#452a47",
-            1.1,
-          ) +
-          ridge(
-            [
-              [0, 346],
-              [26, 356],
-              [73, 363],
-              [139, 381],
-              [219, 370],
-              [306, 361],
-              [390, 337],
-            ],
-            "url(#near)",
-            1.1,
-          ) +
-          seq(55, (i) => {
-            let x = rand() * 390,
-              y = 360 + rand() * 15 - Math.abs(x - 180) * 0.095;
-            return dot(x, y, 0.35 + rand() * 0.85, "#ffc597", 'opacity="' + (0.32 + rand() * 0.64) + '"');
-          }) +
-          path(
-            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
-            "none",
-            "#ff805c",
-            6,
-            'filter="url(#glow)" opacity=".65"',
-          ) +
-          path(
-            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 94 448 L80 451 C310 410 215 398 158 393 S86 376 205 366 S191 357 248 347",
-            "url(#trail)",
-          ) +
-          dot(81, 448, 11, "#fa7753", 'opacity=".25"') +
-          dot(81, 448, 5, ink) +
-          rect(0, 469, 390, 32, "#121019") +
-          topBar(c, ink) +
-          txt(190, 195, speed, 149, ink, 610, "middle", -10) +
-          txt(195, 225, "mph", 23, ink, 650, "middle", 0.2) +
           status(263) +
           txt(24, 498, "PWM headroom", 16, dim, 530) +
           txt(23, 555, val(room), 54, accent, 625, "start", -2.6) +
@@ -812,16 +1354,137 @@
         button.setAttribute("aria-pressed", String(index === i)),
       );
     }
+    let comparing = false;
+    let moving = !motionPreference.matches,
+      cycling = false,
+      dayTimer;
+    function updateDay() {
+      clearTimeout(dayTimer);
+      if (focusIndex > 0 || comparing) cycling = false;
+      document.body.classList.toggle("still", !moving || document.hidden);
+      $("ambient").textContent = moving ? "Pause scene" : "Animate scene";
+      $("cycle").textContent = cycling ? "Stop day" : "Play day";
+      $("cycle").setAttribute("aria-pressed", String(cycling));
+      if (cycling && !document.hidden) dayTimer = setTimeout(nextPeriod, 3500);
+    }
+    function scopeSvg(svg, prefix) {
+      return svg.replaceAll('id="', 'id="' + prefix).replaceAll("url(#", "url(#" + prefix);
+    }
+    function nextPeriod() {
+      const face = screens[0].button;
+      const previous = scopeSvg(face.firstElementChild.outerHTML, "prev-");
+      time = times[(times.indexOf(time) + 1) % times.length];
+      commitView();
+      face.insertAdjacentHTML("beforeend", previous);
+      const layer = face.lastElementChild;
+      layer.classList.add("outgoing");
+      // A wipe keeps the numerals legible when the sky changes between dark and light.
+      const frames =
+        time === "Morning" || time === "Sunset"
+          ? [{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 0 0 100%)" }]
+          : [{ opacity: 1 }, { opacity: 0 }];
+      const transition = layer.animate(frames, { duration: 950, easing: "ease-in-out" });
+      transition.onfinish = () => layer.remove();
+    }
+    $("ambient").onclick = () => {
+      moving = !moving;
+      if (!moving) {
+        cycling = false;
+        document.querySelector(".outgoing")?.remove();
+      }
+      updateDay();
+    };
+    $("cycle").onclick = () => {
+      cycling = !cycling;
+      if (cycling) {
+        moving = true;
+        comparing = false;
+        focusIndex = 0;
+        time = "Dawn";
+      }
+      commitView();
+    };
+    motionPreference.addEventListener("change", () => {
+      moving = !motionPreference.matches;
+      cycling = false;
+      updateDay();
+    });
+    document.addEventListener("visibilitychange", updateDay);
+
+    function horizonControls() {
+      updateDay();
+      $("scenery").hidden = focusIndex > 0;
+      $("season").value = season;
+      $("time").value = time;
+      $("compare").setAttribute("aria-expanded", String(comparing));
+      $("compare").textContent = comparing ? "Close gallery" : "All times";
+      $("gallery").hidden = !comparing;
+      if (!comparing) {
+        $("gallery").replaceChildren();
+        return;
+      }
+      // Scope gradient and filter IDs so every thumbnail retains its own sky.
+      $("gallery").replaceChildren(
+        ...times.map((period, index) => {
+          const node = document.createElement("button");
+          const svg = scopeSvg(horizon(period).replace("390 814", "390 468"), "t" + index + "-");
+          node.innerHTML = svg + "<span>" + period + "</span>";
+          node.setAttribute("aria-label", season + " " + period);
+          node.setAttribute("aria-pressed", String(time === period));
+          node.onclick = () => {
+            time = period;
+            comparing = false;
+            focusIndex = 0;
+            commitView();
+            $("time").focus();
+          };
+          return node;
+        }),
+      );
+    }
+    function selection(id, options, apply) {
+      const select = $(id);
+      options.forEach((label) => select.add(new Option(label, label)));
+      select.onchange = () => {
+        cycling = false;
+        apply(select.value);
+        commitView();
+      };
+    }
+    selection("season", seasons, (value) => (season = value));
+    selection("time", times, (value) => {
+      time = value;
+      comparing = false;
+      focusIndex = 0;
+    });
+    $("compare").onclick = () => {
+      comparing = !comparing;
+      commitView();
+    };
+    function choice(options, key, fallback) {
+      return options[keys(options).indexOf(key)] ?? fallback;
+    }
     function fromLink() {
-      const [face, ride, range] = location.hash.slice(1).toLowerCase().split("/");
+      cycling = false;
+      const [face, ride, range, seasonKey, period, layout] = location.hash.slice(1).toLowerCase().split("/");
+      season = choice(seasons, seasonKey, "Summer");
+      time = choice(times, period, "Sunset");
       const selected = keys(views).indexOf(face);
       focusIndex = selected < 0 ? (narrow.matches ? 0 : -1) : selected - 1;
+      comparing = focusIndex <= 0 && layout === "gallery";
       state = Math.max(0, keys(modes).indexOf(ride));
       rangeIndex = Math.max(0, keys(ranges).indexOf(range));
       draw();
     }
     function commitView() {
-      const hash = [keys(views)[focusIndex + 1], keys(modes)[state], keys(ranges)[rangeIndex]].join("/");
+      const hash = [
+        keys(views)[focusIndex + 1],
+        keys(modes)[state],
+        keys(ranges)[rangeIndex],
+        season.toLowerCase(),
+        time.toLowerCase(),
+        ...(comparing ? ["gallery"] : []),
+      ].join("/");
       // A sandboxed preview may prevent URL changes. Controls still work locally.
       try {
         history.replaceState(null, "", "#" + hash);
@@ -830,7 +1493,10 @@
       }
       draw();
     }
-    controls("pick", views, (i) => (focusIndex = i - 1));
+    controls("pick", views, (i) => {
+      focusIndex = i - 1;
+      comparing = false;
+    });
     controls("states", modes, (i) => (state = i));
     controls("range", ranges, (i) => (rangeIndex = i));
     const screens = [horizon, apex, echo].map((render, i) => {
@@ -841,6 +1507,7 @@
       label.className = "label";
       label.innerHTML = "<span>" + ["A", "B", "C"][i] + "</span>" + names[i];
       label.onclick = button.onclick = () => {
+        comparing = false;
         focusIndex = focusIndex === -1 ? i : -1;
         commitView();
         button.focus({ preventScroll: true });
@@ -854,6 +1521,7 @@
       lost = state === 3;
       alertColor = [null, "#ffc248", "#ff6859", "#c1c6c9"][state];
       document.body.classList.toggle("single", focusIndex !== -1);
+      horizonControls();
       mark("pick", focusIndex + 1);
       mark("states", state);
       mark("range", rangeIndex);
@@ -874,7 +1542,14 @@
             lastMetric().join(" ");
         button.setAttribute(
           "aria-label",
-          names[i] + ", " + modes[state] + ", " + reading + ". " + (focusIndex === -1 ? "Zoom in" : "Show all"),
+          names[i] +
+            (i === 0 ? " " + season + " " + time : "") +
+            ", " +
+            modes[state] +
+            ", " +
+            reading +
+            ". " +
+            (focusIndex === -1 ? "Zoom in" : "Show all"),
         );
         button.innerHTML = render();
       });
