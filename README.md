@@ -49,3 +49,7 @@ capture workflows. `devenv test` only checks Devenv's lightweight lifecycle;
 the project quality gate is the canonical non-device check. On Darwin it also
 runs Swift package tests and builds the iOS UI-test graph. The named Swift and
 Xcode tasks rebuild stale Rust FFI without a separate preparation run.
+
+## Website
+
+The public website mockup lives in [`docs/mockups/cutout-site/`](docs/mockups/cutout-site/). It follows the Horizon design system and describes the Ride, Map, Tune, and More app structure. Its screenshots are rendered from the local source mockups in `docs/mockups/cutout-site/assets/screenshots/en/mockup-source/`. See that directory’s README for preview and screenshot-rendering instructions.

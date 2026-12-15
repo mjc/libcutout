@@ -15,13 +15,13 @@
     "title": "Conoce",
     "accent": "tu recorrido.",
     "fullTitle": "Conoce tu recorrido",
-    "body": "Consulta los datos del recorrido, controla tus luces y tu cámara, y vuelve a ver la ruta y la música que acompañaron el día.",
-    "note": "VESC Onewheel + Refloat · EUC · Eskate · Scooter · Ebike · Emoto",
+    "body": "Consulta tu PEV, sigue un recorrido y revisa después la ruta y la música. Usa el modo Demo para explorar sin conectar hardware.",
+    "note": "Ride · Map · Tune · More · Onewheel VESC · EUC · Eskate · Scooter · Ebike · Emoto",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."
   },
   "preview": {
-    "label": "Captura próximamente",
+    "label": "Vista previa de Horizon",
     "dialogTag": "Alfa",
     "dialogTitle": "CutOut está en fase alfa.",
     "dialogBody": "La descarga pública aún no está disponible. Sigue el proyecto en GitHub para conocer las novedades.",
@@ -29,17 +29,17 @@
     "close": "Cerrar"
   },
   "screenshots": {
-    "live": "Pantalla de conducción de CutOut con datos en directo de un EUC NOSFET Aero.",
-    "musicHistory": "Detalles de un recorrido guardado en CutOut con su historial de música.",
-    "history": "Historial de recorridos de CutOut con el mapa y los recorridos guardados.",
-    "charging": "Mapa comunitario de carga de CutOut con puntos de carga cercanos.",
+    "live": "Cockpit Horizon Ride para una EUC NOSFET Aero, con batería, voltaje, temperatura y mapa de 84 celdas.",
+    "musicHistory": "Historial Horizon Ride con ruta guardada, detalles del recorrido y línea de tiempo musical.",
+    "history": "Horizon Live Map con ruta y lecturas del recorrido en directo.",
+    "charging": "Horizon Charging Map con puntos de la comunidad y estado de edición sin conexión.",
     "rgb": "Controles de efectos RGB de CutOut para un accesorio de iluminación MELK conectado.",
-    "tune": "Ajustes de EUC en CutOut para el faro, la pantalla, el avisador, los límites de velocidad y PWM, y la sensación de conducción."
+    "tune": "Ajustes Horizon Tune de luces, pantalla, límites de velocidad y sensación de conducción."
   },
   "vehicles": {
     "tag": "Tipos de vehículos",
-    "title": "Para todos los tipos de PEV.",
-    "body": "El desarrollador tiene Onewheels con VESC y Refloat, y EUCs. Para los demás tipos necesitamos capturas de datos de la comunidad. Las funciones dependen del modelo y del firmware.",
+    "title": "Seis tipos de vehículo. Una aplicación para tus recorridos.",
+    "body": "CutOut contempla seis tipos de vehículo: Onewheel con VESC y Refloat, EUC, eskate, scooter, ebike y emoto. Las funciones dependen del modelo y firmware.",
     "owned": "Hardware del desarrollador",
     "needed": "Necesitamos capturas de la comunidad",
     "items": [
@@ -83,20 +83,20 @@
     "link": "Ayuda a añadir soporte para tu PEV"
   },
   "featuresTag": "Durante todo el recorrido",
-  "featuresTitle": "Los detalles que necesitas, cuando los necesitas.",
-  "featuresBody": "Velocidad y batería mientras conduces. Rutas y detalles cuando terminas.",
+  "featuresTitle": "Ride, Map, Tune y More.",
+  "featuresBody": "Explora el cockpit, las rutas, los puntos de carga, los ajustes del vehículo y el historial en una sola aplicación.",
   "features": [
     {
-      "title": "Datos en directo",
-      "body": "Velocidad, batería, potencia, temperatura y margen PWM de un vistazo, con las lecturas de tu PEV."
+      "title": "Cockpit Horizon Ride",
+      "body": "Consulta velocidad, batería, potencia, temperatura y mapa de celdas mientras conduces. El modo Demo funciona sin hardware."
     },
     {
-      "title": "Historial de recorridos",
-      "body": "Vuelve a ver tu circuito favorito, sigue la ruta que hiciste y consulta la velocidad, la distancia y los detalles del recorrido."
+      "title": "Live Map y carga",
+      "body": "Sigue una ruta grabada, encuentra puntos de carga de la comunidad y edita sus datos sin conexión; se sincronizan al reconectarte."
     },
     {
-      "title": "Carga de la comunidad",
-      "body": "Encuentra puntos de carga compartidos por otros riders. Consulta enchufes, acceso y precios antes de ir, y añade los lugares que te han ayudado."
+      "title": "Ajusta tu PEV",
+      "body": "Configura las opciones disponibles para tu vehículo y firmware, desde luces y pantalla hasta límites y sensación de conducción."
     }
   ],
   "steps": [
@@ -123,17 +123,17 @@
   },
   "guide": {
     "title": "Un recorrido,\nde principio a fin.",
-    "body": "Conecta tu PEV, registra el recorrido y vuelve a los detalles después.",
+    "body": "Explora Ride, Map, Tune y More. Conecta un PEV o usa el modo Demo sin hardware.",
     "contents": "En esta página",
     "sections": [
       {
         "short": "Antes de salir",
         "title": "Empieza por tu dispositivo.",
-        "body": "Elige tu PEV entre los dispositivos Bluetooth cercanos. Consulta sus lecturas, comprueba la batería y cambia los ajustes disponibles para tu modelo.",
+        "body": "Elige tu PEV entre los dispositivos Bluetooth cercanos o abre el modo Demo para explorar la aplicación sin hardware.",
         "points": [
-          "Los Onewheels con VESC utilizan firmware Refloat.",
-          "Las funciones de los EUCs dependen del modelo y del firmware.",
-          "Los demás tipos necesitan capturas de la comunidad; consulta la lista.",
+          "Los Onewheels con VESC usan el firmware Refloat.",
+          "Las funciones de EUC dependen del modelo y firmware.",
+          "Eskates, scooters, ebikes y emotos son tipos contemplados; las funciones varían según el modelo y firmware.",
           "Configura las luces RGB externas y una cámara Wi-Fi compatible antes de salir."
         ],
         "preview": "Selección del dispositivo"
@@ -141,19 +141,19 @@
       {
         "short": "Durante el recorrido",
         "title": "Basta con una mirada.",
-        "body": "La pantalla de conducción reúne las lecturas en directo. Registra la ruta y los datos de la rueda, y consulta los puntos de carga cuando planees una parada.",
+        "body": "Usa el cockpit Horizon Ride para lecturas en directo, Map para rutas y puntos de carga, y Tune para los ajustes compatibles.",
         "points": [
-          "Velocidad, batería y otra telemetría disponible.",
-          "Registro de rutas e historial guardado.",
-          "Controla tu música y guarda qué escuchas por el camino.",
-          "Según tu equipo, también tienes ajustes del modelo, detalles de la batería e información del recorrido en la pantalla bloqueada."
+          "Consulta velocidad, batería, potencia, temperatura y lecturas de celdas disponibles.",
+          "Graba una ruta y revisa los recorridos guardados más tarde.",
+          "Encuentra puntos de carga de la comunidad; las ediciones sin conexión se sincronizan al reconectarte.",
+          "Ajusta las opciones compatibles del vehículo y usa la pestaña More para otras herramientas."
         ],
         "preview": "Pantalla de conducción"
       },
       {
         "short": "Al terminar",
         "title": "El recorrido sigue ahí.",
-        "body": "Abre un recorrido guardado para ver dónde estuviste, cómo fue la salida y qué estabas escuchando.",
+        "body": "Abre un recorrido guardado para ver la ruta, sus detalles y el historial musical si está activado.",
         "points": [
           "Explora el mapa y los recorridos guardados.",
           "Revisa los datos después de parar.",
@@ -381,7 +381,11 @@
     "title": "Sal a rodar con la alfa.",
     "accent": "Solicita una invitación.",
     "intro": "Estamos preparando CutOut para TestFlight. Solicita una invitación y te escribiremos una vez si seleccionamos tu solicitud y hay un lugar disponible. Apuntarte a la lista no te da acceso inmediato.",
-    "benefits": ["Datos del recorrido en directo y rutas guardadas", "Luces RGB externas y cámaras Wi-Fi", "La música que acompañó tu recorrido"],
+    "benefits": [
+      "Datos del recorrido en directo y rutas guardadas",
+      "Luces RGB externas y cámaras Wi-Fi",
+      "La música que acompañó tu recorrido"
+    ],
     "formTitle": "Cuéntanos qué conduces.",
     "formIntro": "El correo es obligatorio. Los datos del vehículo y los accesorios son opcionales.",
     "email": "Correo electrónico",
@@ -389,13 +393,34 @@
     "pev": "Tipo de PEV",
     "choose": "Elige un tipo (opcional)",
     "types": [
-      {"value":"vesc_onewheel_refloat","label":"Onewheel con VESC / Refloat"},
-      {"value":"euc","label":"EUC"},
-      {"value":"eskate","label":"Eskate"},
-      {"value":"scooter","label":"Scooter"},
-      {"value":"ebike","label":"Ebike"},
-      {"value":"emoto","label":"Emoto"},
-      {"value":"other","label":"Otro / no lo sé"}
+      {
+        "value": "vesc_onewheel_refloat",
+        "label": "Onewheel con VESC / Refloat"
+      },
+      {
+        "value": "euc",
+        "label": "EUC"
+      },
+      {
+        "value": "eskate",
+        "label": "Eskate"
+      },
+      {
+        "value": "scooter",
+        "label": "Scooter"
+      },
+      {
+        "value": "ebike",
+        "label": "Ebike"
+      },
+      {
+        "value": "emoto",
+        "label": "Emoto"
+      },
+      {
+        "value": "other",
+        "label": "Otro / no lo sé"
+      }
     ],
     "optional": "opcional",
     "model": "Marca y modelo del PEV",

@@ -45,3 +45,22 @@
 .document-note { border-top:1px solid var(--line); margin-top:20px; padding-top:22px; }
 @media(max-width:900px) { .signup-layout { gap:45px; } .signup-panel { padding:27px; } .intake-row { grid-template-columns:1fr 1fr; } }
 @media(max-width:600px) { .review-nav { gap:10px 18px; } .review-nav strong { flex-basis:100%; } .signup-layout { grid-template-columns:1fr; gap:35px; padding-block:40px 55px; } .signup-copy h1 { font-size:54px; margin-bottom:20px; } .signup-copy .lead { font-size:17px; } .signup-benefits { display:none; } .signup-panel { padding:25px; } .signup-panel.received h2 { font-size:34px; } .document { padding:23px; } .intake { padding-block:40px 55px; } .intake-row { gap:18px; } }
+
+/* Horizon signup prototype palette */
+:root { color-scheme:dark; --ink:#FFF5E8; --paper:#121019; --muted:#C9BDCA; --line:#382E3B; --yellow:#FFAD83; --dark:#121019; --light-ink:#FFF5E8; }
+body { background:#121019; color:#FFF5E8; }
+.review-nav a { color:#C9BDCA; }
+.review-nav a[aria-current=page] { color:#FFF5E8; text-decoration-color:#FFAD83; }
+.signup-copy .eyebrow { color:#FFC248; }
+.signup-benefits li { border-color:#382E3B; }
+.signup-benefits li::before { color:#FFC248; }
+.signup-panel,.document { background:#171320; border-color:#382E3B; color:#FFF5E8; }
+.signup-panel > p,.field-help,.optional,.signup-disclosure,.received-address small,.document p { color:#C9BDCA; }
+.field input,.field select,.field textarea { background:#1B1624; border-color:#625263; color:#FFF5E8; }
+.field input::placeholder,.field textarea::placeholder { color:#C9BDCA; opacity:1; }
+.field input[aria-invalid=true] { border-color:#ff9c88; }
+.field-error { color:#ffb2a2; }
+.received-mark { color:#110E10; background:#7BE4C3; }
+.received-address { border-color:#382E3B; }
+.intake-row,.document-note { border-color:#382E3B; }
+.intake-status { color:#7BE4C3; }

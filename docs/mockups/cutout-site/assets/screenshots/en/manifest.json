@@ -5,42 +5,60 @@
     {
       "scene": "euc-main",
       "file": "euc-main.png",
-      "caption": "Parked Ride with music",
-      "method": "native-ios-device-screenshot",
-      "label": "iPhone screenshot",
+      "caption": "Horizon Ride cockpit",
+      "method": "rendered-html-mockup",
+      "label": "Rendered mockup · synthetic data",
       "dimensionsPixels": {
         "width": 1290,
         "height": 2796
       },
-      "sha256": "2d1632fa78b7d1ea3293e4b524f3f1a959abb2275f8a7305f898d24da5571c03",
+      "sha256": "362e9330f0e8c7df64866e1e48c7c7a04cdbaf5a30ba61766d72b759ca91da7a",
       "provenance": {
-        "appBuildRevision": "4483781480bea7be0505b9ca315a9601c0d3061e",
-        "appVersion": "1.0 (2026.10.1902)",
-        "capturedAt": "2026-10-19T21:34:00-06:00",
-        "device": "iPhone 15 Pro Max",
-        "capture": "Device screenshot of the iPhone Mirroring display; cropped to the original 1290 × 2796 phone viewport, without resizing or changing its pixels."
+        "sourceFile": "mockup-source/index.html",
+        "rendererScript": "mockup-source/render.cjs",
+        "command": "node mockup-source/render.cjs euc-main",
+        "renderer": {
+          "method": "Playwright-rendered HTML mockup",
+          "viewportCssPixels": {
+            "width": 430,
+            "height": 932
+          },
+          "deviceScaleFactor": 3,
+          "headless": true
+        }
       },
-      "visibleState": "Parked Aero; 0.0 mph, 100% PWM headroom, 93% battery, 123.2 V, 0.00 kW and 32 °C; Spotify player visible."
+      "visibleState": "Parked NOSFET Aero EUC with status, battery, voltage, temperature, Demo mode entry, and synthetic 84-cell battery pack map.",
+      "syntheticData": "Parked NOSFET Aero EUC with status, battery, voltage, temperature, Demo mode entry, and synthetic 84-cell battery pack map.",
+      "renderedApproximation": true
     },
     {
       "scene": "ride-music-history",
       "file": "ride-music-history.png",
-      "caption": "Ride detail with music history",
-      "method": "native-ios-device-screenshot",
-      "label": "iPhone screenshot",
+      "caption": "Horizon Ride History and Music",
+      "method": "rendered-html-mockup",
+      "label": "Rendered mockup · synthetic data",
       "dimensionsPixels": {
         "width": 1290,
         "height": 2796
       },
-      "sha256": "0797bf33e1b1480497c3bba7db65543c30ca8c283798e04d921b4b56d214dd76",
-      "visibleState": "Existing saved parked session with ride summary and recorded Spotify music timeline; no identifiable route or location marker visible.",
+      "sha256": "527c7d28aef4efcf2b33e184954c0b7bdb1854f530f501479282cb50ba21addf",
+      "visibleState": "Illustrative saved route and ride summary with a fictional music timeline.",
       "provenance": {
-        "appBuildRevision": "4483781480bea7be0505b9ca315a9601c0d3061e",
-        "appVersion": "1.0 (2026.10.1902)",
-        "capturedAt": "2026-10-19T21:59:00-06:00",
-        "device": "iPhone 15 Pro Max",
-        "capture": "Device screenshot of the iPhone Mirroring display; cropped to the original 1290 × 2796 phone viewport, without resizing or changing its pixels."
-      }
+        "sourceFile": "mockup-source/index.html",
+        "rendererScript": "mockup-source/render.cjs",
+        "command": "node mockup-source/render.cjs ride-music-history",
+        "renderer": {
+          "method": "Playwright-rendered HTML mockup",
+          "viewportCssPixels": {
+            "width": 430,
+            "height": 932
+          },
+          "deviceScaleFactor": 3,
+          "headless": true
+        }
+      },
+      "syntheticData": "Illustrative saved route and ride summary with a fictional music timeline.",
+      "renderedApproximation": true
     },
     {
       "scene": "rgb",
@@ -62,7 +80,7 @@
     {
       "scene": "tune",
       "file": "tune.png",
-      "caption": "EUC Tune",
+      "caption": "Horizon Tune",
       "method": "rendered-html-mockup",
       "label": "Rendered mockup · synthetic data",
       "dimensionsPixels": {
@@ -70,20 +88,13 @@
         "height": 2796
       },
       "assetStatus": "reviewed",
-      "syntheticData": "Static mockup of synthetic EUC tuning values. Display values are not actual wheel readbacks or live settings readbacks.",
+      "syntheticData": "Illustrative EUC lights, display, limits, and ride feel settings; values are synthetic and are not wheel readbacks.",
       "provenance": {
-        "referenceUiRevision": "6049d5d03181454a5695ecff76e00d8da37a1a81",
-        "testOutcome": "not run; rendered mockup",
-        "vehicle": "EUC",
+        "sourceFile": "mockup-source/index.html",
+        "rendererScript": "mockup-source/render.cjs",
+        "command": "node mockup-source/render.cjs tune",
         "renderer": {
           "method": "Playwright-rendered HTML mockup",
-          "sourceFile": "mockup-source/index.html",
-          "rendererScript": "mockup-source/render.cjs",
-          "command": "node mockup-source/render.cjs",
-          "environment": [
-            "CUTOUT_BROWSER_EXECUTABLE",
-            "PLAYWRIGHT_MODULE"
-          ],
           "viewportCssPixels": {
             "width": 430,
             "height": 932
@@ -92,79 +103,68 @@
           "headless": true
         }
       },
-      "sha256": "d7b8b29a137ae20cc4ade691a1c4591027f5987ef6e307b1de2e11f1e43a84d1"
+      "sha256": "58208ae911ef7437fb42d4794520446455743f297cf77fc1fb37a84f9d5597f0",
+      "visibleState": "Illustrative EUC lights, display, limits, and ride feel settings; values are synthetic and are not wheel readbacks.",
+      "renderedApproximation": true
     },
     {
       "scene": "ride-tracking",
       "file": "ride-tracking.png",
-      "caption": "Ride History",
+      "caption": "Horizon Live Map",
       "method": "rendered-html-mockup",
       "label": "Rendered mockup · synthetic data",
       "dimensionsPixels": {
         "width": 1290,
         "height": 2796
       },
-      "syntheticData": "Rendered approximation of Ride History with a synthetic route, fictional recent rides, and display-only summary values: 0.6 mi, 4 min 20 sec elapsed, and 3 min 50 sec moving time. These are synthetic and are not actual ride readbacks.",
+      "syntheticData": "Illustrative live ride route with synthetic ride distance and battery readings.",
       "provenance": {
-        "referenceUiRevision": "070a862781280e85ed0a49a1bf4ba696244c26b8",
-        "testOutcome": "not run; rendered mockup",
+        "sourceFile": "mockup-source/index.html",
+        "rendererScript": "mockup-source/render.cjs",
+        "command": "node mockup-source/render.cjs ride-tracking",
         "renderer": {
           "method": "Playwright-rendered HTML mockup",
-          "sourceFile": "mockup-source/index.html",
-          "rendererScript": "mockup-source/render.cjs",
-          "command": "node mockup-source/render.cjs",
-          "environment": [
-            "CUTOUT_BROWSER_EXECUTABLE",
-            "PLAYWRIGHT_MODULE"
-          ],
           "viewportCssPixels": {
             "width": 430,
             "height": 932
           },
           "deviceScaleFactor": 3,
           "headless": true
-        },
-        "visibleElements": [
-          "CutOut app shell with Map navigation",
-          "ride mode controls",
-          "pinned search, date, and vehicle filters",
-          "cropped native map basemap with synthetic route and start/end markers",
-          "Recent rides list with first synthetic ride selected",
-          "synthetic ride summary values shown as display-only content"
-        ],
-        "basemapSource": {
-          "relativePathFromMockupSource": "../charging-map.png",
-          "sha256": "bf12c49126065f23886a3f3889cabf5f6f38bac6a198bb03aba4ecea19ff2712",
-          "use": "Native basemap only; clean CSS crop excludes charging markers."
-        },
-        "renderedApproximation": true
+        }
       },
       "assetStatus": "reviewed",
-      "sha256": "45695981098b4420ae1e43f6d341a3d806586ac339362c2de90378f0fb49081d"
+      "sha256": "734f9021b55e82a89fe1f451ed87ca2cca47c3b2e009797deaf7115542578413",
+      "visibleState": "Illustrative live ride route with synthetic ride distance and battery readings.",
+      "renderedApproximation": true
     },
     {
       "scene": "charging-map",
       "file": "charging-map.png",
-      "caption": "Charging map",
-      "method": "native-ios-simulator-xctest",
-      "label": "Native capture · synthetic data",
+      "caption": "Horizon Charging Map",
+      "method": "rendered-html-mockup",
+      "label": "Rendered mockup · synthetic data",
       "dimensionsPixels": {
         "width": 1290,
         "height": 2796
       },
-      "sha256": "bf12c49126065f23886a3f3889cabf5f6f38bac6a198bb03aba4ecea19ff2712",
-      "syntheticData": "Three fictional local charging spots; Apple Maps basemap.",
+      "sha256": "ec66235cb73c9f99f0106879971e27eb780d52920e45f24f3f370fdd01892863",
+      "syntheticData": "Fictional community charging spots, offline edit status, and illustrative map.",
       "provenance": {
-        "appBuildRevision": "f2d0bb1e0550eafcd3833d58de38b1be29075e99",
-        "testSourceRevision": "f2d0bb1e0550eafcd3833d58de38b1be29075e99",
-        "testIdentifier": "CutoutWebsiteScreenshotTests/testChargingMap()",
-        "testCaseOutcome": "passed",
-        "batchOutcome": "incomplete",
-        "resultBundleIncomplete": true,
-        "testDurationSeconds": 60.055,
-        "device": "iPhone 15 Pro Max",
-        "runtime": "iOS 27.0"
-      }
+        "sourceFile": "mockup-source/index.html",
+        "rendererScript": "mockup-source/render.cjs",
+        "command": "node mockup-source/render.cjs charging-map",
+        "renderer": {
+          "method": "Playwright-rendered HTML mockup",
+          "viewportCssPixels": {
+            "width": 430,
+            "height": 932
+          },
+          "deviceScaleFactor": 3,
+          "headless": true
+        }
+      },
+      "visibleState": "Fictional community charging spots, offline edit status, and illustrative map.",
+      "renderedApproximation": true
     }
   ]
 }

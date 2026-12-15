@@ -1,7 +1,7 @@
 (() => {
-  const validScenes = new Set(["tune", "ride-tracking"]);
-  const requested = new URLSearchParams(window.location.search).get("scene");
-  const scene = validScenes.has(requested) ? requested : "tune";
+  const requested = new URLSearchParams(location.search).get('scene');
+  const scene = ['euc-main','ride-tracking','tune','charging-map','ride-music-history'].includes(requested) ? requested : 'euc-main';
+  const tabs = scene === 'ride-tracking' || scene === 'charging-map' || scene === 'ride-music-history' ? 'map' : scene === 'tune' ? 'tune' : 'ride';
   document.body.dataset.scene = scene;
-  document.getElementById("navigation-title").textContent = scene === "tune" ? "Tune" : "Map";
+  document.querySelectorAll('.tab').forEach(tab => tab.classList.toggle('active', tab.dataset.tab === tabs));
 })();

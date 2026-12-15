@@ -15,13 +15,13 @@
     "title": "Know",
     "accent": "your ride.",
     "fullTitle": "Know your ride",
-    "body": "See your ride data, control your lights and camera, and look back at the route and music that made the day.",
-    "note": "VESC Onewheel + Refloat · EUC · Eskate · Scooter · Ebike · Emoto",
+    "body": "Check your PEV, follow a ride, and see its route and music later. Use Demo mode to explore without connecting hardware.",
+    "note": "Ride · Map · Tune · More · VESC Onewheel · EUC · Eskate · Scooter · Ebike · Emoto",
     "stampTitle": "Made by a rider.",
     "stampBody": "Built with the PEV community."
   },
   "preview": {
-    "label": "Screenshot coming soon",
+    "label": "Horizon app preview",
     "dialogTag": "Alpha",
     "dialogTitle": "CutOut is in alpha.",
     "dialogBody": "Public downloads are not available yet. Follow the project on GitHub for release updates.",
@@ -29,17 +29,17 @@
     "close": "Close"
   },
   "screenshots": {
-    "live": "CutOut live ride screen with telemetry for a NOSFET Aero EUC.",
-    "musicHistory": "CutOut saved ride details with its recorded music timeline.",
-    "history": "CutOut ride history showing the map and saved rides.",
-    "charging": "CutOut community charging map with nearby charging spots.",
+    "live": "Horizon Ride cockpit for a NOSFET Aero EUC, with battery, voltage, temperature, and an 84-cell pack map.",
+    "musicHistory": "Horizon Ride history with a saved route, ride details, and the music timeline.",
+    "history": "Horizon Live Map with a ride route and live ride readings.",
+    "charging": "Horizon Charging Map with community spots and offline edit status.",
     "rgb": "CutOut RGB effects controls for a connected MELK lighting accessory.",
-    "tune": "CutOut EUC settings for the headlight, display, beeper, speed and PWM limits, and ride feel."
+    "tune": "Horizon Tune settings for lights, display, speed limits, and ride feel."
   },
   "vehicles": {
     "tag": "PEV coverage",
-    "title": "Built for all PEV types.",
-    "body": "The developer owns VESC Onewheels running Refloat and EUCs. For the other types, community data captures will help bring support to life. Capabilities depend on the model and firmware.",
+    "title": "Six vehicle types. One ride companion.",
+    "body": "CutOut supports six vehicle types: VESC Onewheel with Refloat, EUC, eskate, scooter, ebike, and emoto. Available features depend on the model and firmware.",
     "owned": "Developer-owned hardware",
     "needed": "Community captures needed",
     "items": [
@@ -83,20 +83,20 @@
     "link": "Help add support for your PEV"
   },
   "featuresTag": "Along for the whole ride",
-  "featuresTitle": "The details you need. When you need them.",
-  "featuresBody": "Speed and battery while you ride. Routes and ride details when you’re done.",
+  "featuresTitle": "Ride, Map, Tune, and More.",
+  "featuresBody": "Explore the cockpit, routes, charging spots, vehicle settings, and ride history in one app.",
   "features": [
     {
-      "title": "Live ride data",
-      "body": "Speed, battery, power, temperature, and PWM headroom at a glance, with readings from your PEV."
+      "title": "Horizon Ride cockpit",
+      "body": "Check speed, battery, power, temperature, and the battery pack cell map while riding. Demo mode works without hardware."
     },
     {
-      "title": "Your ride history",
-      "body": "Revisit a favorite loop, follow the route you took, and look back at your speed, distance, and ride details."
+      "title": "Live Map and charging",
+      "body": "Follow a recorded route, find community charging spots, and edit spot details offline until you reconnect."
     },
     {
-      "title": "Community charging",
-      "body": "Find charging spots shared by other riders. Check plugs, access notes, and costs before you head over, then add the places that helped you out."
+      "title": "Tune your PEV",
+      "body": "Adjust the settings available for your vehicle and firmware, from lighting and display to limits and ride feel."
     }
   ],
   "steps": [
@@ -123,17 +123,17 @@
   },
   "guide": {
     "title": "A ride, from\nstart to finish.",
-    "body": "Connect your PEV, record the ride, and come back to the details later.",
+    "body": "Explore Ride, Map, Tune, and More. Connect a PEV or use Demo mode without hardware.",
     "contents": "On this page",
     "sections": [
       {
         "short": "Before the ride",
         "title": "Start with your device.",
-        "body": "Choose your PEV from the nearby Bluetooth devices. See its readings, check the battery and adjust the settings available for your model.",
+        "body": "Choose your PEV from nearby Bluetooth devices, or open Demo mode to explore the app without hardware.",
         "points": [
           "VESC Onewheels use Refloat firmware.",
           "EUC capabilities depend on the model and firmware.",
-          "Other PEV types need community captures; see the coverage list.",
+          "Eskates, scooters, ebikes, and emotos are supported vehicle types; capabilities vary by model and firmware.",
           "Set up your external RGB lights and a supported Wi-Fi camera before you head out."
         ],
         "preview": "Device selection"
@@ -141,19 +141,19 @@
       {
         "short": "During the ride",
         "title": "A quick look is enough.",
-        "body": "The ride screen puts live readings in one place. Record the route and wheel data, and use community charging details when you are planning a stop.",
+        "body": "Use the Horizon Ride cockpit for live readings, Map for routes and charging spots, and Tune for supported settings.",
         "points": [
-          "Speed, battery and other available telemetry.",
-          "Route recording and saved ride history.",
-          "Control your music and keep track of what you listen to along the way.",
-          "Model-specific settings, battery detail and Lock Screen ride information are there when your setup supports them."
+          "See available speed, battery, power, temperature, and battery cell readings.",
+          "Record a route and review saved rides later.",
+          "Find community charging spots; offline edits sync when you reconnect.",
+          "Tune supported vehicle settings and use the More tab for other app tools."
         ],
         "preview": "Ride screen"
       },
       {
         "short": "After the ride",
         "title": "The ride is still there.",
-        "body": "Open a saved ride to see where you went, how the ride went, and what you were listening to.",
+        "body": "Open a saved ride to see its route, ride details, and music history when enabled.",
         "points": [
           "Browse the map and your saved rides.",
           "Review recorded data after you stop.",
@@ -381,7 +381,11 @@
     "title": "Ride the alpha.",
     "accent": "Request an invite.",
     "intro": "CutOut is getting ready for TestFlight. Request an invitation and we’ll email you once if we select your request and a place is available. Joining the list does not provide immediate access.",
-    "benefits": ["Live ride data and saved routes", "External RGB lights and Wi-Fi cameras", "The songs that went with your ride"],
+    "benefits": [
+      "Live ride data and saved routes",
+      "External RGB lights and Wi-Fi cameras",
+      "The songs that went with your ride"
+    ],
     "formTitle": "Tell us what you ride.",
     "formIntro": "Email is required. The vehicle and accessory details are optional.",
     "email": "Email address",
@@ -389,13 +393,34 @@
     "pev": "PEV type",
     "choose": "Choose a type (optional)",
     "types": [
-      {"value":"vesc_onewheel_refloat","label":"VESC Onewheel / Refloat"},
-      {"value":"euc","label":"EUC"},
-      {"value":"eskate","label":"Eskate"},
-      {"value":"scooter","label":"Scooter"},
-      {"value":"ebike","label":"Ebike"},
-      {"value":"emoto","label":"Emoto"},
-      {"value":"other","label":"Other / not sure"}
+      {
+        "value": "vesc_onewheel_refloat",
+        "label": "VESC Onewheel / Refloat"
+      },
+      {
+        "value": "euc",
+        "label": "EUC"
+      },
+      {
+        "value": "eskate",
+        "label": "Eskate"
+      },
+      {
+        "value": "scooter",
+        "label": "Scooter"
+      },
+      {
+        "value": "ebike",
+        "label": "Ebike"
+      },
+      {
+        "value": "emoto",
+        "label": "Emoto"
+      },
+      {
+        "value": "other",
+        "label": "Other / not sure"
+      }
     ],
     "optional": "optional",
     "model": "PEV brand and model",

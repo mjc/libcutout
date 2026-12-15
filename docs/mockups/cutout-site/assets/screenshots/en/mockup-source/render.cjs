@@ -13,9 +13,9 @@ const playwrightPath = process.env.PLAYWRIGHT_MODULE || "playwright";
 const { chromium } = require(playwrightPath);
 const sourcePath = path.join(__dirname, "index.html");
 const outputDirectory = path.resolve(__dirname, "..");
-const availableScenes = ["tune", "ride-tracking"];
+const availableScenes = ["euc-main", "ride-tracking", "tune", "charging-map", "ride-music-history"];
 const requestedScenes = process.argv.slice(2);
-const scenes = requestedScenes.length === 0 ? ["tune", "ride-tracking"] : requestedScenes;
+const scenes = requestedScenes.length === 0 ? availableScenes : requestedScenes;
 for (const scene of scenes) {
   if (!availableScenes.includes(scene)) {
     throw new Error(`Unknown scene "${scene}". Choose: ${availableScenes.join(", ")}`);
@@ -46,7 +46,8 @@ async function main() {
           await Promise.all(Array.from(document.images, (image) => image.decode()));
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         });
-        const outputPath = path.join(outputDirectory, `${scene}.png`);
+        const outputName = scene === "euc-main" ? "euc-main.png" : scene === "charging-map" ? "charging-map.png" : scene === "ride-music-history" ? "ride-music-history.png" : `${scene}.png`;
+        const outputPath = path.join(outputDirectory, outputName);
         await page.screenshot({ path: outputPath, fullPage: false, type: "png" });
         process.stdout.write(`${scene}: ${path.relative(process.cwd(), outputPath)}\n`);
       } finally {

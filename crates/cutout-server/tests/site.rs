@@ -14,7 +14,7 @@ const SCREENSHOT_ASSETS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../../../docs/mockups/cutout-site/assets/screenshots/en/ride-tracking.png"),
     ),
     (
-        "/assets/screenshots/en/ride-music-history.png?v=20261019-history-music",
+        "/assets/screenshots/en/ride-music-history.png?v=20261215-horizon",
         "image/png",
         include_bytes!(
             "../../../docs/mockups/cutout-site/assets/screenshots/en/ride-music-history.png"
