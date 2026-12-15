@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -58,10 +60,14 @@ class MainActivity : Activity() {
     private var scanned = false
     private var resumed = false
     private var hostStarted = false
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var horizonWashDrawable: HorizonWarningWashDrawable
+    private lateinit var horizonWarningEdgeView: HorizonWarningEdgeView
     private lateinit var content: FrameLayout
     private lateinit var ride: RideDashboardView
     private lateinit var picker: DevicePickerPanel
     private lateinit var settings: SettingsPanel
+    private lateinit var bottomNavigationDivider: View
     private lateinit var bottomNavigation: LinearLayout
     private lateinit var nestedToolbar: LinearLayout
     private lateinit var nestedTitle: TextView
@@ -103,8 +109,10 @@ class MainActivity : Activity() {
         musicReturnPage = savedInstanceState?.getInt("music-return", R.string.more) ?: R.string.more
         soundCloudReturnPage = savedInstanceState?.getInt("soundcloud-return", R.string.music_settings) ?: R.string.music_settings
         musicHidden = preferences.getBoolean("music.hidden", false)
-        val root = ui.column().apply { setBackgroundColor(ui.background) }
-        root.setOnApplyWindowInsetsListener { view, insets ->
+        rootContainer = ui.column().apply { setBackgroundColor(ui.background) }
+        horizonWashDrawable = HorizonWarningWashDrawable(this)
+        horizonWarningEdgeView = HorizonWarningEdgeView(this)
+        rootContainer.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
             view.setPadding(bars.left, bars.top + ui.dp(8), bars.right, maxOf(bars.bottom, keyboard) + ui.dp(8))
@@ -119,14 +127,17 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, ui.dp(44)))
         nestedTitle = ui.text("", 17f, true).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         nestedToolbar.addView(nestedTitle, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
-        root.addView(nestedToolbar, LinearLayout.LayoutParams(-1, -2))
+        rootContainer.addView(nestedToolbar, LinearLayout.LayoutParams(-1, -2))
         content = FrameLayout(this)
-        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        rootContainer.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         ride = RideDashboardView(this, onDisconnect = {
             if (demoController.isActive) exitDemoMode() else client.disconnect()
         }, onChooseDevice = { showPage(R.string.devices) },
             onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind,
-            onOpenDisplaySettings = ::openRideDisplaySettings)
+            onOpenDisplaySettings = ::openRideDisplaySettings).apply {
+            hostOwnsWarningChrome = true
+            onHorizonChromeChanged = { updateNavigation() }
+        }
         demoController = DemoModeController(
             alarmHeadroomPermille = { ride.currentDisplayPreferences().alarmHeadroomPermille },
             onUpdate = ::onDemoStateChanged,
@@ -156,9 +167,19 @@ class MainActivity : Activity() {
         addPanel(R.string.configuration, settings)
         compactPlayer = MusicCompactPlayer(this, app.music,
             onOpenDetails = { musicReturnPage = page; showPage(R.string.music) })
-        root.addView(compactPlayer, LinearLayout.LayoutParams(-1, ui.dp(44)).apply {
+        rootContainer.addView(compactPlayer, LinearLayout.LayoutParams(-1, ui.dp(44)).apply {
             setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
         })
+        bottomNavigationDivider = View(this).apply {
+            setBackgroundColor(0x40C9BDCA)
+            visibility = View.GONE
+        }
+        rootContainer.addView(
+            bottomNavigationDivider,
+            LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1).coerceAtLeast(1)).apply {
+                setMargins(ui.dp(22), 0, ui.dp(22), 0)
+            },
+        )
         bottomNavigation = ui.row().apply {
             background = ui.rounded(44); setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5))
         }
@@ -169,10 +190,26 @@ class MainActivity : Activity() {
             navigation[id] = item
             bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        root.addView(bottomNavigation, LinearLayout.LayoutParams(-1, -2).apply {
+        rootContainer.addView(bottomNavigation, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
         })
-        setContentView(root)
+        val rootWrapper = FrameLayout(this).apply {
+            addView(
+                rootContainer,
+                FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            addView(
+                horizonWarningEdgeView,
+                FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        setContentView(rootWrapper)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         observations += app.rides.observe { value ->
             app.latestRide = value
@@ -506,6 +543,7 @@ class MainActivity : Activity() {
                     failedDisplayVehicle = null
                     loadedDisplayVehicle = activeTarget
                     ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.vehicleKind)
+                    updateNavigation()
                 }
             },
         )
@@ -731,16 +769,54 @@ class MainActivity : Activity() {
         compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page != R.string.music && page != R.string.music_settings && page != R.string.music_soundcloud_brand) View.VISIBLE else View.GONE
     }
     private fun updateNavigation() {
+        val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
+        val horizonAlert = if (horizonChrome) ride.horizonAlertLevel() else HorizonAlertLevel.NONE
+        horizonWashDrawable.setAlertLevel(horizonAlert)
+        horizonWarningEdgeView.setAlertLevel(horizonAlert)
+        if (horizonChrome) {
+            rootContainer.background = LayerDrawable(arrayOf(ColorDrawable(HorizonTokens.CANVAS), horizonWashDrawable))
+        } else {
+            rootContainer.setBackgroundColor(ui.background)
+        }
+        bottomNavigationDivider.visibility = if (horizonChrome) View.VISIBLE else View.GONE
+        val navParams = bottomNavigation.layoutParams as? LinearLayout.LayoutParams
+        if (horizonChrome) {
+            bottomNavigation.background = null
+            bottomNavigation.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
+            navParams?.setMargins(0, 0, 0, 0)
+        } else {
+            bottomNavigation.background = ui.rounded(44)
+            bottomNavigation.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5))
+            navParams?.setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
+        }
+        bottomNavigation.layoutParams = navParams
+
         val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
             else if (page in nestedPages || page == R.string.more ||
                 (page == R.string.devices && latest.session?.connection?.token != null)) R.string.more
             else page
+        val horizonSelectedTint = when (horizonAlert) {
+            HorizonAlertLevel.CAUTION -> HorizonTokens.AMBER
+            HorizonAlertLevel.ALARM -> HorizonTokens.CORAL
+            HorizonAlertLevel.STALE -> HorizonTokens.MUTED
+            HorizonAlertLevel.NONE -> HorizonTokens.PEACH
+        }
         navigation.forEach { (itemId, item) ->
             val selected = itemId == selectedId; item.isSelected = selected
-            item.background = RippleDrawable(ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
-                ui.rounded(36, if (selected) ui.background else Color.TRANSPARENT, false), null)
-            (item.getChildAt(0) as ImageView).setColorFilter(if (selected) ui.brand else ui.foreground)
-            (item.getChildAt(2) as TextView).setTextColor(if (selected) ui.brand else ui.foreground)
+            val rippleColor = if (horizonChrome) 0x18FFF5E8 else if (ui.dark) 0x22FFFFFF else 0x11000000
+            val itemFill = if (!horizonChrome && selected) ui.background else Color.TRANSPARENT
+            item.background = RippleDrawable(
+                ColorStateList.valueOf(rippleColor),
+                if (horizonChrome) null else ui.rounded(36, itemFill, false),
+                null,
+            )
+            val tint = if (horizonChrome) {
+                if (selected) horizonSelectedTint else HorizonTokens.MUTED
+            } else {
+                if (selected) ui.brand else ui.foreground
+            }
+            (item.getChildAt(0) as ImageView).setColorFilter(tint)
+            (item.getChildAt(2) as TextView).setTextColor(tint)
         }
     }
     private fun navigationItem(id: Int, symbol: CutoutSymbol) = ui.column().apply {

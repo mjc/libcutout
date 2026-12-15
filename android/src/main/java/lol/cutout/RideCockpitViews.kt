@@ -1,13 +1,22 @@
 package lol.cutout
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
+import android.graphics.ColorFilter
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -15,6 +24,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
@@ -23,13 +33,245 @@ import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
-import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
 import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** Screen-wide visual warning & telemetry-loss state for the Horizon cockpit surface. */
+internal enum class HorizonAlertLevel {
+    NONE,
+    CAUTION,
+    ALARM,
+    STALE,
+}
+
+/** Horizon sunset palette tokens matching the Horizon Ride cockpit specification. */
+internal object HorizonTokens {
+    const val CANVAS = 0xFF121019.toInt()
+    const val CARD = 0xFF1C1626.toInt()
+    const val DIVIDER = 0xFF382E3B.toInt()
+    const val TRACK = 0xFF413648.toInt()
+    const val INK = 0xFFFFF5E8.toInt()
+    const val MUTED = 0xFFC9BDCA.toInt()
+    const val PEACH = 0xFFFFAD83.toInt()
+    const val AMBER = 0xFFFFC248.toInt()
+    const val CORAL = 0xFFFF6859.toInt()
+    const val THRESHOLD_TICK = 0xFFFF6657.toInt()
+    const val STALE_BAND = 0xFFC1C6C9.toInt()
+    const val BAND_INK = 0xFF110E10.toInt()
+
+    val PALETTE = RideCockpitPalette(
+        canvas = CANVAS,
+        card = CARD,
+        stroke = DIVIDER,
+        ink = INK,
+        muted = MUTED,
+        accent = PEACH,
+        safe = PEACH,
+        caution = AMBER,
+        alert = CORAL,
+        dark = true,
+    )
+}
+
+/** Geometric peach CutOut mark matching the Horizon top bar logo (`27 x 26` reference box). */
+internal class HorizonLogoDrawable(color: Int = HorizonTokens.PEACH) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        this.color = color
+    }
+    private val logoPath = Path().apply {
+        // M27 1H12L0 13V25H15L22 18H8V15L15 8H21Z
+        moveTo(27f, 1f)
+        lineTo(12f, 1f)
+        lineTo(0f, 13f)
+        lineTo(0f, 25f)
+        lineTo(15f, 25f)
+        lineTo(22f, 18f)
+        lineTo(8f, 18f)
+        lineTo(8f, 15f)
+        lineTo(15f, 8f)
+        lineTo(21f, 8f)
+        close()
+        // M27 10L12 25H20L27 18Z
+        moveTo(27f, 10f)
+        lineTo(12f, 25f)
+        lineTo(20f, 25f)
+        lineTo(27f, 18f)
+        close()
+    }
+
+    override fun draw(canvas: Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        val save = canvas.save()
+        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        canvas.scale(w / 27f, h / 26f)
+        canvas.drawPath(logoPath, paint)
+        canvas.restoreToCount(save)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * Screen-wide soft amber/coral edge glow & wash matching the Horizon warning overlay spec,
+ * intended to render behind foreground text and controls.
+ */
+internal class HorizonWarningWashDrawable(
+    context: Context,
+    private val includeBottomEdge: Boolean = true,
+) : Drawable() {
+    private val density = context.resources.displayMetrics.density
+    private var level: HorizonAlertLevel = HorizonAlertLevel.NONE
+    private var cachedWidth: Int = 0
+    private var cachedHeight: Int = 0
+    private var cachedLevel: HorizonAlertLevel = HorizonAlertLevel.NONE
+    private var sideShader: LinearGradient? = null
+    private var endShader: LinearGradient? = null
+    private val fillPaint = Paint()
+
+    fun setAlertLevel(newLevel: HorizonAlertLevel) {
+        if (level != newLevel) {
+            level = newLevel
+            invalidateSelf()
+        }
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (level != HorizonAlertLevel.CAUTION && level != HorizonAlertLevel.ALARM) return
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        ensureShaders(w.roundToInt(), h.roundToInt())
+
+        val washAlpha = if (level == HorizonAlertLevel.ALARM) 0.105f else 0.055f
+        val tint = if (level == HorizonAlertLevel.ALARM) ALARM_TINT else CAUTION_TINT
+        canvas.save()
+        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        fillPaint.shader = null
+        fillPaint.color = cockpitColorWithAlpha(tint, washAlpha)
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+        sideShader?.let {
+            fillPaint.shader = it
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+        }
+        endShader?.let {
+            fillPaint.shader = it
+            canvas.drawRect(0f, 0f, w, h, fillPaint)
+        }
+        fillPaint.shader = null
+        canvas.restore()
+    }
+
+    override fun setAlpha(alpha: Int) {
+        fillPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        fillPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    private fun ensureShaders(width: Int, height: Int) {
+        if (cachedWidth == width && cachedHeight == height && cachedLevel == level) return
+        cachedWidth = width
+        cachedHeight = height
+        cachedLevel = level
+
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val tint = if (level == HorizonAlertLevel.ALARM) ALARM_TINT else CAUTION_TINT
+        val edgeAlpha = if (level == HorizonAlertLevel.ALARM) 0.52f else 0.38f
+        val midAlpha = 0.10f
+        val edgeColor = cockpitColorWithAlpha(tint, edgeAlpha)
+        val midColor = cockpitColorWithAlpha(tint, midAlpha)
+        val clearColor = cockpitColorWithAlpha(tint, 0f)
+        val colors = intArrayOf(edgeColor, midColor, clearColor, clearColor, midColor, edgeColor)
+
+        val xInner = (w * 0.08f).coerceAtMost(32f * density) / w.coerceAtLeast(1f)
+        val xOuter = (w * 0.24f).coerceAtMost(96f * density) / w.coerceAtLeast(1f)
+        sideShader = LinearGradient(
+            0f, 0f, w, 0f,
+            colors,
+            floatArrayOf(0f, xInner, xOuter, 1f - xOuter, 1f - xInner, 1f),
+            Shader.TileMode.CLAMP,
+        )
+
+        val yInner = (h * 0.05f).coerceAtMost(40f * density) / h.coerceAtLeast(1f)
+        val yOuter = (h * 0.17f).coerceAtMost(132f * density) / h.coerceAtLeast(1f)
+        val endBottomMid = if (includeBottomEdge) midColor else clearColor
+        val endBottomEdge = if (includeBottomEdge) edgeColor else clearColor
+        endShader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(edgeColor, midColor, clearColor, clearColor, endBottomMid, endBottomEdge),
+            floatArrayOf(0f, yInner, yOuter, 1f - yOuter, 1f - yInner, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+
+    private companion object {
+        const val CAUTION_TINT = 0xFFFF9F16.toInt()
+        const val ALARM_TINT = 0xFFFF3626.toInt()
+    }
+}
+
+/**
+ * Non-interactive full-screen warning outline for Horizon low-headroom (2.5dp amber)
+ * and alarm (5dp coral) states.
+ */
+internal class HorizonWarningEdgeView(context: Context) : View(context) {
+    private val density = context.resources.displayMetrics.density
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private var level: HorizonAlertLevel = HorizonAlertLevel.NONE
+
+    init {
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        visibility = GONE
+    }
+
+    fun setAlertLevel(newLevel: HorizonAlertLevel) {
+        if (level != newLevel) {
+            level = newLevel
+            visibility = if (newLevel == HorizonAlertLevel.CAUTION || newLevel == HorizonAlertLevel.ALARM) VISIBLE else GONE
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (level != HorizonAlertLevel.CAUTION && level != HorizonAlertLevel.ALARM) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val strokeDp = if (level == HorizonAlertLevel.ALARM) 5f else 2.5f
+        val strokePx = strokeDp * density
+        strokePaint.strokeWidth = strokePx
+        strokePaint.color = if (level == HorizonAlertLevel.ALARM) HorizonTokens.CORAL else HorizonTokens.AMBER
+        val inset = strokePx / 2f
+        canvas.drawRect(inset, inset, w - inset, h - inset, strokePaint)
+    }
+}
 
 /** Sculpted card background shared across Ride cockpit panels. */
 internal fun cockpitCardDrawable(
@@ -43,7 +285,9 @@ internal fun cockpitCardDrawable(
     return GradientDrawable().apply {
         setColor(fill)
         cornerRadius = radiusDp * density
-        setStroke((strokeDp * density).roundToInt().coerceAtLeast(1), stroke)
+        if (strokeDp > 0f) {
+            setStroke((strokeDp * density).roundToInt().coerceAtLeast(1), stroke)
+        }
     }
 }
 
@@ -98,83 +342,462 @@ internal fun cockpitTileLabel(
 }
 
 /**
- * Custom Canvas instrument rendering all six configurable headroom face styles,
- * explicit telemetry dropout gaps, and truthful stale/warning states.
+ * Deterministic Horizon sunset landscape cached in an offscreen [Bitmap] keyed by pixel dimensions.
+ * Steady-state draws only blit the cached bitmap with zero per-frame allocations.
+ */
+internal class HorizonBackdropDrawable(
+    context: Context? = null,
+    private val showWarningWash: Boolean = true,
+) : Drawable() {
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val staleFilter: ColorMatrixColorFilter by lazy {
+        val matrix = ColorMatrix().apply { setSaturation(0.18f) }
+        ColorMatrixColorFilter(matrix)
+    }
+    private val washDrawable: HorizonWarningWashDrawable? =
+        if (showWarningWash && context != null) HorizonWarningWashDrawable(context, includeBottomEdge = false) else null
+    private var alertLevel: HorizonAlertLevel = HorizonAlertLevel.NONE
+    private var cachedBitmap: Bitmap? = null
+    private var cachedWidth: Int = 0
+    private var cachedHeight: Int = 0
+
+    fun setAlertLevel(level: HorizonAlertLevel) {
+        if (alertLevel != level) {
+            alertLevel = level
+            bitmapPaint.colorFilter = if (level == HorizonAlertLevel.STALE) staleFilter else null
+            washDrawable?.setAlertLevel(level)
+            invalidateSelf()
+        }
+    }
+
+    override fun draw(canvas: Canvas) {
+        val width = bounds.width()
+        val height = bounds.height()
+        if (width <= 0 || height <= 0) return
+        val bitmap = ensureBitmap(width, height)
+        canvas.drawBitmap(bitmap, bounds.left.toFloat(), bounds.top.toFloat(), bitmapPaint)
+        washDrawable?.let { wash ->
+            wash.bounds = bounds
+            wash.draw(canvas)
+        }
+    }
+
+    fun release() {
+        cachedBitmap?.let { if (!it.isRecycled) it.recycle() }
+        cachedBitmap = null
+        cachedWidth = 0
+        cachedHeight = 0
+    }
+
+    override fun setAlpha(alpha: Int) {
+        bitmapPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        bitmapPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.OPAQUE
+
+    private fun ensureBitmap(width: Int, height: Int): Bitmap {
+        val existing = cachedBitmap
+        if (existing != null && !existing.isRecycled && cachedWidth == width && cachedHeight == height) {
+            return existing
+        }
+        existing?.let { if (!it.isRecycled) it.recycle() }
+        val created = renderSunsetBitmap(width, height)
+        cachedBitmap = created
+        cachedWidth = width
+        cachedHeight = height
+        return created
+    }
+
+    private fun renderSunsetBitmap(width: Int, height: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(HorizonTokens.CANVAS)
+
+        val sx = width / REF_W
+        val naturalH = REF_H * sx
+        val sy: Float
+        val offsetY: Float
+        if (height >= naturalH) {
+            sy = sx
+            offsetY = height - naturalH
+        } else {
+            sy = height / REF_H
+            offsetY = 0f
+        }
+        val circleScale = minOf(sx, sy)
+
+        fun px(x: Float): Float = x * sx
+        fun py(y: Float): Float = offsetY + y * sy
+        fun pr(r: Float): Float = r * circleScale
+
+        var seed = INITIAL_SEED
+        fun nextRand(): Double {
+            seed = (seed * PRNG_MULTIPLIER) % PRNG_MODULUS
+            return seed.toDouble() / PRNG_MODULUS.toDouble()
+        }
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        // 1. Sky gradient from top edge to horizon floor.
+        val skyBottom = py(358f).coerceAtLeast(1f)
+        fillPaint.shader = LinearGradient(
+            0f, 0f, 0f, skyBottom,
+            SKY_COLORS, SKY_STOPS,
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), skyBottom, fillPaint)
+        fillPaint.shader = null
+
+        // 2. Sun halo behind stars/sun/ridges.
+        val haloCx = px(270f)
+        val haloCy = py(314f)
+        val haloRadius = pr(176f).coerceAtLeast(1f)
+        fillPaint.shader = RadialGradient(
+            haloCx, haloCy, haloRadius,
+            intArrayOf(HALO_CENTER_COLOR, HALO_EDGE_COLOR),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawCircle(haloCx, haloCy, haloRadius, fillPaint)
+        fillPaint.shader = null
+
+        // 3. 61 deterministic stars in the upper sky.
+        val starSkyHeight = offsetY + 225f * sy
+        for (i in 0 until STAR_COUNT) {
+            val x = px((nextRand() * REF_W).toFloat())
+            val y = (nextRand() * starSkyHeight).toFloat()
+            val radius = pr((0.35 + nextRand() * 0.66).toFloat()).coerceAtLeast(0.6f)
+            val opacity = (0.1 + nextRand() * 0.5).toFloat()
+            fillPaint.color = cockpitColorWithAlpha(Color.WHITE, opacity)
+            canvas.drawCircle(x, y, radius, fillPaint)
+        }
+
+        // 4. Pale sun circle drawn behind the mountain ridges.
+        val sunCx = px(270f)
+        val sunCy = py(303f)
+        val sunR = pr(57f).coerceAtLeast(1f)
+        fillPaint.shader = LinearGradient(
+            sunCx, sunCy - sunR, sunCx, sunCy + sunR,
+            SUN_COLORS, SUN_STOPS,
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawCircle(sunCx, sunCy, sunR, fillPaint)
+        fillPaint.shader = null
+
+        // 5. 13 faint #fff1be cloud streaks.
+        fillPaint.color = CLOUD_STREAK_COLOR
+        val cloudRadius = pr(1f).coerceAtLeast(0.5f)
+        val rect = RectF()
+        for (i in 0 until CLOUD_COUNT) {
+            val cx = (nextRand() * 350.0).toFloat()
+            val cy = (236.0 + nextRand() * 81.0).toFloat()
+            val cw = (32.0 + nextRand() * 98.0).toFloat()
+            val ch = (0.45 + nextRand() * 1.4).toFloat()
+            rect.set(px(cx), py(cy), px(cx + cw), py(cy + ch))
+            canvas.drawRoundRect(rect, cloudRadius, cloudRadius, fillPaint)
+        }
+
+        // 6. Five deterministic mountain ridges occluding the lower sun.
+        val ridgePath = Path()
+        for (layer in RIDGE_LAYERS) {
+            ridgePath.reset()
+            ridgePath.moveTo(px(-2f), py(REF_H))
+            val pts = layer.points
+            for (j in 1 until pts.size) {
+                val (x, y) = pts[j - 1]
+                val (b, h) = pts[j]
+                var u = x
+                while (u < b) {
+                    val v = y + ((h - y) * (u - x)) / (b - x) +
+                        layer.rough * (sin(u / 6.0) + 0.45 * sin(u / 2.0) + nextRand() * 1.4).toFloat()
+                    ridgePath.lineTo(px(u), py(v))
+                    u += 1.5f
+                }
+            }
+            ridgePath.lineTo(px(392f), py(405f))
+            ridgePath.lineTo(px(392f), py(REF_H))
+            ridgePath.close()
+
+            val endColor = layer.bottomColor
+            if (endColor != null) {
+                fillPaint.shader = LinearGradient(
+                    0f, py(337f), 0f, py(REF_H),
+                    layer.topColor, endColor,
+                    Shader.TileMode.CLAMP,
+                )
+            } else {
+                fillPaint.shader = null
+                fillPaint.color = layer.topColor
+            }
+            canvas.drawPath(ridgePath, fillPaint)
+        }
+        fillPaint.shader = null
+
+        // 7. 55 foreground valley dots (#ffc597).
+        for (i in 0 until FOREGROUND_DOT_COUNT) {
+            val dx = (nextRand() * REF_W).toFloat()
+            val dy = 360f + (nextRand() * 15.0).toFloat() - abs(dx - 180f) * 0.095f
+            val dr = pr((0.35 + nextRand() * 0.85).toFloat()).coerceAtLeast(0.55f)
+            val opacity = (0.32 + nextRand() * 0.64).toFloat()
+            fillPaint.color = cockpitColorWithAlpha(FOREGROUND_DOT_COLOR, opacity)
+            canvas.drawCircle(px(dx), py(dy), dr, fillPaint)
+        }
+
+        // 7b. 18 deterministic summer fireflies scattered across the dark valley as subtle sparkles.
+        fillPaint.maskFilter = BlurMaskFilter(pr(1.6f).coerceAtLeast(0.8f), BlurMaskFilter.Blur.NORMAL)
+        fillPaint.color = FIREFLY_GLOW_COLOR
+        val glowR = pr(2.4f).coerceAtLeast(1.1f)
+        val coreR = pr(0.95f).coerceAtLeast(0.6f)
+        val fireflies = ArrayList<Pair<Float, Float>>(FIREFLY_COUNT)
+        for (i in 0 until FIREFLY_COUNT) {
+            val fx = (nextRand() * 420.0 - 35.0).toFloat()
+            val fy = (365.0 + nextRand() * 84.0).toFloat()
+            val cx = px(fx)
+            val cy = py(fy)
+            fireflies.add(cx to cy)
+            canvas.drawCircle(cx, cy, glowR, fillPaint)
+        }
+        fillPaint.maskFilter = null
+        fillPaint.color = FIREFLY_CORE_COLOR
+        for ((cx, cy) in fireflies) {
+            canvas.drawCircle(cx, cy, coreR, fillPaint)
+        }
+
+        // 8. Soft #ff805c glow under the S-shaped light trail.
+        val glowPath = Path().apply {
+            moveTo(px(248f), py(347f))
+            cubicTo(px(192f), py(357f), px(323f), py(357f), px(206f), py(367f))
+            cubicTo(px(89f), py(377f), px(85f), py(384f), px(164f), py(390f))
+            cubicTo(px(243f), py(396f), px(310f), py(408f), px(81f), py(446f))
+        }
+        strokePaint.color = TRAIL_GLOW_COLOR
+        strokePaint.strokeWidth = pr(6f).coerceAtLeast(1.5f)
+        strokePaint.maskFilter = BlurMaskFilter(pr(5f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+        canvas.drawPath(glowPath, strokePaint)
+        strokePaint.maskFilter = null
+
+        // 9. Tapered filled S-shaped trail (#fff1bf -> #ffad79 -> #f76a58).
+        val trailPath = Path().apply {
+            moveTo(px(248f), py(347f))
+            cubicTo(px(192f), py(357f), px(323f), py(357f), px(206f), py(367f))
+            cubicTo(px(89f), py(377f), px(85f), py(384f), px(164f), py(390f))
+            cubicTo(px(243f), py(396f), px(310f), py(408f), px(94f), py(448f))
+            lineTo(px(80f), py(451f))
+            cubicTo(px(310f), py(410f), px(215f), py(398f), px(158f), py(393f))
+            cubicTo(px(101f), py(388f), px(86f), py(376f), px(205f), py(366f))
+            cubicTo(px(324f), py(356f), px(191f), py(357f), px(248f), py(347f))
+            close()
+        }
+        fillPaint.shader = LinearGradient(
+            0f, py(347f), 0f, py(451f),
+            TRAIL_COLORS, TRAIL_STOPS,
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(trailPath, fillPaint)
+        fillPaint.shader = null
+
+        // 10. Glowing endpoint dot at (81/390, 448/470).
+        val dotX = px(81f)
+        val dotY = py(448f)
+        fillPaint.color = ENDPOINT_HALO_COLOR
+        canvas.drawCircle(dotX, dotY, pr(11f).coerceAtLeast(2f), fillPaint)
+        fillPaint.color = HorizonTokens.INK
+        canvas.drawCircle(dotX, dotY, pr(5f).coerceAtLeast(1f), fillPaint)
+
+        // 11. Bottom fade into #121019 canvas floor.
+        val fadeTop = py(456f)
+        val fadeBottom = height.toFloat()
+        if (fadeBottom > fadeTop) {
+            fillPaint.shader = LinearGradient(
+                0f, fadeTop, 0f, py(REF_H).coerceAtLeast(fadeTop + 1f),
+                0x00121019, HorizonTokens.CANVAS,
+                Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, fadeTop, width.toFloat(), fadeBottom, fillPaint)
+            fillPaint.shader = null
+        }
+
+        return bitmap
+    }
+
+    private data class RidgePoint(val x: Float, val y: Float)
+
+    private class RidgeLayer(
+        val points: List<RidgePoint>,
+        val topColor: Int,
+        val bottomColor: Int?,
+        val rough: Float,
+    )
+
+    private companion object {
+        const val REF_W = 390f
+        const val REF_H = 470f
+        const val INITIAL_SEED = 177L
+        const val PRNG_MULTIPLIER = 16807L
+        const val PRNG_MODULUS = 2147483647L
+        const val STAR_COUNT = 61
+        const val CLOUD_COUNT = 13
+        const val FOREGROUND_DOT_COUNT = 55
+        const val FIREFLY_COUNT = 18
+
+        val SKY_COLORS = intArrayOf(
+            0xFF161326.toInt(),
+            0xFF3C2E54.toInt(),
+            0xFF7C4764.toInt(),
+            0xFFFF966E.toInt(),
+            0xFFFFCC82.toInt(),
+        )
+        val SKY_STOPS = floatArrayOf(0f, 0.25f, 0.61f, 0.82f, 1f)
+        val SUN_COLORS = intArrayOf(
+            0xFFFFFECD.toInt(),
+            0xFFFFE5A1.toInt(),
+            0xFFFFA36A.toInt(),
+        )
+        val SUN_STOPS = floatArrayOf(0f, 0.5f, 1f)
+        val TRAIL_COLORS = intArrayOf(
+            0xFFFFF1BF.toInt(),
+            0xFFFFAD79.toInt(),
+            0xFFF76A58.toInt(),
+        )
+        val TRAIL_STOPS = floatArrayOf(0f, 0.5f, 1f)
+
+        const val HALO_CENTER_COLOR = 0xDEFFE997.toInt()
+        const val HALO_EDGE_COLOR = 0x00FF9345
+        const val CLOUD_STREAK_COLOR = 0x47FFF1BE
+        const val FOREGROUND_DOT_COLOR = 0xFFFFC597.toInt()
+        const val FIREFLY_GLOW_COLOR = 0x22FFE680
+        const val FIREFLY_CORE_COLOR = 0xCCFFF0A6.toInt()
+        const val TRAIL_GLOW_COLOR = 0xA6FF805C.toInt()
+        const val ENDPOINT_HALO_COLOR = 0x40FA7753
+
+        val RIDGE_LAYERS = listOf(
+            RidgeLayer(
+                points = listOf(
+                    RidgePoint(0f, 297f), RidgePoint(26f, 284f), RidgePoint(64f, 305f),
+                    RidgePoint(110f, 284f), RidgePoint(122f, 288f), RidgePoint(145f, 278f),
+                    RidgePoint(173f, 296f), RidgePoint(189f, 292f), RidgePoint(225f, 314f),
+                    RidgePoint(248f, 315f), RidgePoint(278f, 309f), RidgePoint(300f, 314f),
+                    RidgePoint(344f, 289f), RidgePoint(364f, 297f), RidgePoint(390f, 285f),
+                ),
+                topColor = 0xFFDC7565.toInt(),
+                bottomColor = null,
+                rough = 1.3f,
+            ),
+            RidgeLayer(
+                points = listOf(
+                    RidgePoint(0f, 279f), RidgePoint(51f, 299f), RidgePoint(74f, 292f),
+                    RidgePoint(117f, 314f), RidgePoint(145f, 307f), RidgePoint(192f, 326f),
+                    RidgePoint(224f, 324f), RidgePoint(259f, 339f), RidgePoint(322f, 311f),
+                    RidgePoint(339f, 313f), RidgePoint(390f, 297f),
+                ),
+                topColor = 0xFFA54F5E.toInt(),
+                bottomColor = null,
+                rough = 1.5f,
+            ),
+            RidgeLayer(
+                points = listOf(
+                    RidgePoint(0f, 308f), RidgePoint(29f, 314f), RidgePoint(55f, 311f),
+                    RidgePoint(77f, 324f), RidgePoint(103f, 322f), RidgePoint(168f, 345f),
+                    RidgePoint(212f, 343f), RidgePoint(257f, 352f), RidgePoint(309f, 326f),
+                    RidgePoint(323f, 331f), RidgePoint(370f, 305f), RidgePoint(390f, 302f),
+                ),
+                topColor = 0xFF733B56.toInt(),
+                bottomColor = null,
+                rough = 1.8f,
+            ),
+            RidgeLayer(
+                points = listOf(
+                    RidgePoint(0f, 325f), RidgePoint(28f, 342f), RidgePoint(61f, 343f),
+                    RidgePoint(106f, 362f), RidgePoint(145f, 355f), RidgePoint(173f, 363f),
+                    RidgePoint(232f, 355f), RidgePoint(250f, 351f), RidgePoint(304f, 342f),
+                    RidgePoint(332f, 349f), RidgePoint(390f, 322f),
+                ),
+                topColor = 0xFF452A47.toInt(),
+                bottomColor = null,
+                rough = 1.1f,
+            ),
+            RidgeLayer(
+                points = listOf(
+                    RidgePoint(0f, 346f), RidgePoint(26f, 356f), RidgePoint(73f, 363f),
+                    RidgePoint(139f, 381f), RidgePoint(219f, 370f), RidgePoint(306f, 361f),
+                    RidgePoint(390f, 337f),
+                ),
+                topColor = 0xFF261D34.toInt(),
+                bottomColor = HorizonTokens.CANVAS,
+                rough = 1.1f,
+            ),
+        )
+    }
+}
+
+internal fun cockpitSemiboldTypeface(): Typeface =
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        Typeface.create(Typeface.SANS_SERIF, 600, false)
+    } else {
+        Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+/**
+ * Custom Canvas instrument rendering the Horizon headroom gauge, alarm threshold tick,
+ * and truthful stale/warning states with zero per-frame allocations.
  */
 class HeadroomCockpitView(context: Context) : View(context) {
-    private var faceStyle: MobileRideFaceStyleDto = MobileRideFaceStyleDto.FUSED
-    private var palette: RideCockpitPalette = RideCockpitPalette.resolve(MobileRidePaletteDto.TRAIL_PINE, context)
+    private var faceStyle: MobileRideFaceStyleDto = MobileRideFaceStyleDto.HORIZON
     private var traceProjection: MobileHeadroomTraceProjectionDto? = null
     private var headroomValue: MobileRiderHeadroomValueDto? = null
     private var telemetryFresh: Boolean = false
-    private var showEnvelopeRibbon: Boolean = true
     private var alarmHeadroomPermille: UShort = 200u
     private var warningActive: Boolean = false
     private var integratedInHero: Boolean = false
+    private var headroomLabel: String = context.getString(R.string.pwm_headroom)
+
+    private val mediumBoldTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    private val semiboldTypeface: Typeface = cockpitSemiboldTypeface()
+    private val mediumNormalTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = mediumNormalTypeface }
+    private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = semiboldTypeface
+        fontFeatureSettings = "tnum"
+        letterSpacing = -0.045f
+    }
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = mediumBoldTypeface }
+
+    private val cardRect = RectF()
+    private val trackRect = RectF()
+    private val fillRect = RectF()
+    private val pillRect = RectF()
+    private val clipPath = Path()
+    private val standaloneBackdrop = HorizonBackdropDrawable(context, showWarningWash = false)
 
     fun setIntegratedInHero(integrated: Boolean) {
         if (this.integratedInHero != integrated) {
             this.integratedInHero = integrated
+            if (integrated) {
+                standaloneBackdrop.release()
+            }
             requestLayout()
             invalidate()
         }
     }
 
-    private val mediumBoldTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-    private val sansBoldTypeface: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
-    private val mediumNormalTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val alarmDashEffect: DashPathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(4f)), 0f)
-
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        pathEffect = alarmDashEffect
-    }
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = mediumBoldTypeface
-    }
-    private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = sansBoldTypeface
-        fontFeatureSettings = "tnum"
-    }
-    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = mediumNormalTypeface
-    }
-    private val tracePath = Path()
-    private val areaPath = Path()
-    private val clipPath = Path()
-    private val cardRect = RectF()
-    private val innerRect = RectF()
-    private val segRect = RectF()
-    private var cachedTraceShader: android.graphics.LinearGradient? = null
-    private var cachedTraceTop: Float = Float.NaN
-    private var cachedTraceBottom: Float = Float.NaN
-    private var cachedTraceColor: Int = 0
-    private var cachedTraceStale: Boolean = false
-
-    private fun resolveTraceShader(top: Float, bottom: Float, traceColor: Int, stale: Boolean): android.graphics.LinearGradient {
-        val existing = cachedTraceShader
-        if (
-            existing != null &&
-            cachedTraceTop == top &&
-            cachedTraceBottom == bottom &&
-            cachedTraceColor == traceColor &&
-            cachedTraceStale == stale
-        ) {
-            return existing
-        }
-        return android.graphics.LinearGradient(
-            0f, top, 0f, bottom,
-            cockpitColorWithAlpha(traceColor, if (stale) 0.10f else 0.28f),
-            cockpitColorWithAlpha(traceColor, if (stale) 0.02f else 0.04f),
-            android.graphics.Shader.TileMode.CLAMP,
-        ).also {
-            cachedTraceShader = it
-            cachedTraceTop = top
-            cachedTraceBottom = bottom
-            cachedTraceColor = traceColor
-            cachedTraceStale = stale
+    fun setHeadroomLabel(label: String) {
+        if (this.headroomLabel != label) {
+            this.headroomLabel = label
+            updateAccessibilityDescription()
+            invalidate()
         }
     }
 
@@ -183,61 +806,57 @@ class HeadroomCockpitView(context: Context) : View(context) {
 
     fun update(
         faceStyle: MobileRideFaceStyleDto,
-        palette: RideCockpitPalette,
         traceProjection: MobileHeadroomTraceProjectionDto?,
         headroomValue: MobileRiderHeadroomValueDto?,
         telemetryFresh: Boolean,
-        showEnvelopeRibbon: Boolean,
         alarmHeadroomPermille: UShort,
         warningActive: Boolean,
     ) {
-        val styleChanged = this.faceStyle != faceStyle || this.showEnvelopeRibbon != showEnvelopeRibbon
+        val styleChanged = this.faceStyle != faceStyle
         this.faceStyle = faceStyle
-        this.palette = palette
         this.traceProjection = traceProjection
         this.headroomValue = headroomValue
         this.telemetryFresh = telemetryFresh
-        this.showEnvelopeRibbon = showEnvelopeRibbon
         this.alarmHeadroomPermille = alarmHeadroomPermille
         this.warningActive = warningActive
 
-        val stale = isEffectivelyStale()
-        val livePermille = currentLivePermille(stale)
-        contentDescription = when {
-            stale -> "${context.getString(R.string.pwm_headroom)}: ${context.getString(R.string.ride_cockpit_telemetry_lost)}"
-            livePermille != null -> {
-                val pct = (livePermille / 10f).roundToInt()
-                val trend = traceProjection?.trend?.let { cockpitHeadroomTrendLabel(context, it) }
-                    ?: context.getString(R.string.ride_cockpit_nominal)
-                "${context.getString(R.string.pwm_headroom)} $pct%, $trend"
-            }
-            else -> "${context.getString(R.string.pwm_headroom)} ${context.getString(R.string.unavailable)}"
-        }
+        updateAccessibilityDescription()
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         if (styleChanged) requestLayout()
         invalidate()
     }
 
+    override fun onDetachedFromWindow() {
+        standaloneBackdrop.release()
+        super.onDetachedFromWindow()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredWidth = dp(320f).roundToInt()
+        val desiredIntegratedHeightDp = 114f
+        val desiredWidth = dp(if (integratedInHero) 160f else 320f).roundToInt()
         val desiredHeightDp = when (faceStyle) {
-            MobileRideFaceStyleDto.FUSED -> when {
-                integratedInHero && showEnvelopeRibbon -> 104f
-                integratedInHero -> 80f
-                showEnvelopeRibbon -> 148f
-                else -> 124f
-            }
-            MobileRideFaceStyleDto.TRAIL_MAP -> if (integratedInHero) 104f else 148f
-            MobileRideFaceStyleDto.ENVELOPE_RIBBON -> if (integratedInHero) 66f else 118f
-            MobileRideFaceStyleDto.ROAD_SIGN -> if (integratedInHero) 90f else 132f
-            MobileRideFaceStyleDto.MECHANICAL_COUNTER -> 82f
-            MobileRideFaceStyleDto.SWEPT_ARC -> if (integratedInHero) 130f else 170f
+            MobileRideFaceStyleDto.HORIZON -> if (integratedInHero) desiredIntegratedHeightDp else 156f
         }
         val desiredHeight = dp(desiredHeightDp).roundToInt()
         setMeasuredDimension(
             resolveSize(desiredWidth, widthMeasureSpec),
             resolveSize(desiredHeight, heightMeasureSpec),
         )
+    }
+
+    private fun updateAccessibilityDescription() {
+        val stale = isEffectivelyStale()
+        val livePermille = currentLivePermille(stale)
+        contentDescription = when {
+            stale -> "$headroomLabel: ${context.getString(R.string.ride_cockpit_telemetry_lost)}"
+            livePermille != null -> {
+                val pct = (livePermille / 10f).roundToInt()
+                val trend = traceProjection?.trend?.let { cockpitHeadroomTrendLabel(context, it) }
+                    ?: context.getString(R.string.ride_cockpit_nominal)
+                "$headroomLabel $pct%, $trend"
+            }
+            else -> "$headroomLabel ${context.getString(R.string.unavailable)}"
+        }
     }
 
     private fun isEffectivelyStale(): Boolean = !telemetryFresh || (traceProjection?.isStale == true)
@@ -254,14 +873,13 @@ class HeadroomCockpitView(context: Context) : View(context) {
     }
 
     private fun statusColor(livePermille: Int?, stale: Boolean): Int {
-        if (stale) return palette.caution
-        if (warningActive) return palette.alert
-        val permille = livePermille ?: return palette.muted
+        if (stale || livePermille == null) return HorizonTokens.MUTED
         val alarm = alarmHeadroomPermille.toInt()
+        val trend = traceProjection?.trend
         return when {
-            permille <= alarm -> palette.alert
-            permille <= alarm + 120 -> palette.caution
-            else -> palette.safe
+            warningActive || livePermille <= alarm || trend == MobileHeadroomTrendDto.NEAR_LIMIT -> HorizonTokens.CORAL
+            livePermille <= alarm + 120 || trend == MobileHeadroomTrendDto.DIPPING -> HorizonTokens.AMBER
+            else -> HorizonTokens.PEACH
         }
     }
 
@@ -269,124 +887,134 @@ class HeadroomCockpitView(context: Context) : View(context) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        if (w <= dp(16f) || h <= dp(16f)) return
+        if (w <= dp(12f) || h <= dp(12f)) return
 
         val stale = isEffectivelyStale()
         val livePermille = currentLivePermille(stale)
         val activeColor = statusColor(livePermille, stale)
-        val radius = if (faceStyle == MobileRideFaceStyleDto.MECHANICAL_COUNTER) dp(16f) else dp(16f)
-        val pad = if (integratedInHero) 0f else dp(1f)
-        cardRect.set(pad, pad, w - pad, h - pad)
-
-        if (!integratedInHero && faceStyle != MobileRideFaceStyleDto.MECHANICAL_COUNTER) {
-            fillPaint.color = palette.card
-            canvas.drawRoundRect(cardRect, radius, radius, fillPaint)
-            strokePaint.color = if (!stale && (warningActive || (livePermille != null && livePermille <= alarmHeadroomPermille.toInt()))) {
-                palette.alert
-            } else {
-                palette.stroke
-            }
-            strokePaint.strokeWidth = dp(1.2f)
-            canvas.drawRoundRect(cardRect, radius, radius, strokePaint)
-        }
 
         when (faceStyle) {
-            MobileRideFaceStyleDto.FUSED -> drawTraceFace(canvas, cardRect, stale, livePermille, activeColor, includeRibbon = showEnvelopeRibbon)
-            MobileRideFaceStyleDto.TRAIL_MAP -> drawTraceFace(canvas, cardRect, stale, livePermille, activeColor, includeRibbon = false)
-            MobileRideFaceStyleDto.ENVELOPE_RIBBON -> drawEnvelopeRibbonFace(canvas, cardRect, stale, livePermille, activeColor)
-            MobileRideFaceStyleDto.ROAD_SIGN -> drawRoadSignFace(canvas, cardRect, radius, stale, livePermille, activeColor)
-            MobileRideFaceStyleDto.MECHANICAL_COUNTER -> drawMechanicalCounterFace(canvas, cardRect, stale, livePermille, activeColor)
-            MobileRideFaceStyleDto.SWEPT_ARC -> drawSweptArcFace(canvas, cardRect, stale, livePermille, activeColor)
+            MobileRideFaceStyleDto.HORIZON -> drawHorizonFace(canvas, w, h, stale, livePermille, activeColor)
         }
     }
 
-    private fun drawTraceFace(
+    private fun drawHorizonFace(
         canvas: Canvas,
-        bounds: RectF,
+        w: Float,
+        h: Float,
         stale: Boolean,
         livePermille: Int?,
         activeColor: Int,
-        includeRibbon: Boolean,
     ) {
-        val insetX = if (integratedInHero) dp(2f) else dp(14f)
-        val topPad = if (integratedInHero) dp(2f) else dp(11f)
-        val headerHeight = if (integratedInHero) 0f else dp(26f)
-        val ribbonHeight = if (includeRibbon) dp(16f) else 0f
-        val ribbonGap = if (includeRibbon) dp(8f) else 0f
-        val bottomPad = if (integratedInHero) dp(4f) else dp(10f)
-
         if (!integratedInHero) {
-            drawCockpitHeaderRow(
-                canvas = canvas,
-                left = bounds.left + insetX,
-                right = bounds.right - insetX,
-                centerY = bounds.top + topPad + headerHeight * 0.5f,
-                stale = stale,
-                livePermille = livePermille,
-                activeColor = activeColor,
-            )
+            drawStandaloneHorizonFace(canvas, w, h, stale, livePermille, activeColor)
+            return
         }
 
-        val plotLeft = bounds.left + insetX
-        val plotRight = bounds.right - insetX
-        val plotTop = bounds.top + topPad + (if (integratedInHero) 0f else headerHeight + dp(6f))
-        val plotBottom = (bounds.bottom - bottomPad - ribbonHeight - ribbonGap).coerceAtLeast(plotTop + dp(20f))
+        val left = paddingLeft.toFloat()
+        val right = (w - paddingRight).coerceAtLeast(left + dp(20f))
+        val top = paddingTop.toFloat()
+        val bottom = (h - paddingBottom).coerceAtLeast(top + dp(40f))
+        val availW = right - left
 
-        drawRollingTracePlot(
-            canvas = canvas,
-            left = plotLeft,
-            top = plotTop,
-            right = plotRight,
-            bottom = plotBottom,
-            stale = stale,
-            livePermille = livePermille,
-            activeColor = activeColor,
-        )
+        // Caption ("PWM headroom" / "Duty headroom")
+        labelPaint.color = HorizonTokens.MUTED
+        labelPaint.textSize = sp(15.5f)
+        labelPaint.textAlign = Paint.Align.LEFT
+        val labelTop = top + dp(2f)
+        val labelBaseline = labelTop - labelPaint.fontMetrics.ascent
+        canvas.drawText(headroomLabel, left, labelBaseline, labelPaint)
 
-        if (includeRibbon) {
-            val ribbonTop = plotBottom + ribbonGap
-            val ribbonBottom = (bounds.bottom - bottomPad).coerceAtLeast(ribbonTop + dp(10f))
-            drawSegmentedLoadBar(
-                canvas = canvas,
-                left = plotLeft,
-                top = ribbonTop,
-                right = plotRight,
-                bottom = ribbonBottom,
-                stale = stale,
-                livePermille = livePermille,
-            )
+        // Track + alarm threshold tick anchored cleanly above the bottom edge.
+        val trackH = dp(6f)
+        val tickOverhang = dp(4f)
+        val trackBottom = bottom - tickOverhang
+        val trackTop = (trackBottom - trackH).coerceAtLeast(labelBaseline + dp(18f))
+        val trackRadius = trackH / 2f
+        trackRect.set(left, trackTop, right, trackBottom)
+
+        fillPaint.color = HorizonTokens.TRACK
+        canvas.drawRoundRect(trackRect, trackRadius, trackRadius, fillPaint)
+
+        if (!stale && livePermille != null && livePermille > 0) {
+            val frac = (livePermille / 1000f).coerceIn(0f, 1f)
+            val fillW = (availW * frac).coerceAtLeast(trackH)
+            fillRect.set(left, trackTop, (left + fillW).coerceAtMost(right), trackBottom)
+            fillPaint.color = activeColor
+            canvas.drawRoundRect(fillRect, trackRadius, trackRadius, fillPaint)
         }
+
+        val alarmFrac = (alarmHeadroomPermille.toFloat().coerceIn(50f, 500f) / 1000f)
+        val tickX = left + availW * alarmFrac
+        strokePaint.color = HorizonTokens.THRESHOLD_TICK
+        strokePaint.strokeWidth = dp(2f)
+        canvas.drawLine(tickX, trackTop - tickOverhang, tickX, trackBottom + tickOverhang, strokePaint)
+
+        // Large percentage value between caption and track.
+        val valueText = if (stale || livePermille == null) {
+            context.getString(R.string.unavailable)
+        } else {
+            "${(livePermille / 10f).roundToInt()}%"
+        }
+        val maxSize = sp(54f)
+        val minSize = sp(24f)
+        var targetSize = maxSize
+        valuePaint.textSize = targetSize
+        val measured = valuePaint.measureText(valueText)
+        if (measured > availW && measured > 0f) {
+            targetSize = (targetSize * (availW / measured)).coerceIn(minSize, maxSize)
+            valuePaint.textSize = targetSize
+        }
+        valuePaint.color = activeColor
+        valuePaint.textAlign = Paint.Align.LEFT
+        val valueTopLimit = labelBaseline + dp(4f)
+        val valueBottom = (trackTop - dp(8f)).coerceAtLeast(valueTopLimit + sp(18f))
+        val valueBaseline = valueBottom - valuePaint.fontMetrics.descent
+        canvas.drawText(valueText, left, valueBaseline, valuePaint)
     }
 
-    private fun drawCockpitHeaderRow(
+    private fun drawStandaloneHorizonFace(
         canvas: Canvas,
-        left: Float,
-        right: Float,
-        centerY: Float,
+        w: Float,
+        h: Float,
         stale: Boolean,
         livePermille: Int?,
         activeColor: Int,
     ) {
-        labelPaint.color = palette.muted
-        labelPaint.textSize = sp(11f)
+        val pad = dp(1f)
+        val radius = dp(16f)
+        cardRect.set(pad, pad, w - pad, h - pad)
+
+        clipPath.reset()
+        clipPath.addRoundRect(cardRect, radius, radius, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+
+        fillPaint.color = HorizonTokens.CANVAS
+        canvas.drawRect(cardRect, fillPaint)
+
+        val backdropBottom = (cardRect.top + cardRect.height() * 0.56f).roundToInt()
+        standaloneBackdrop.setBounds(
+            cardRect.left.roundToInt(),
+            cardRect.top.roundToInt(),
+            cardRect.right.roundToInt(),
+            backdropBottom,
+        )
+        standaloneBackdrop.draw(canvas)
+
+        val insetX = dp(14f)
+        val left = cardRect.left + insetX
+        val right = cardRect.right - insetX
+        val availW = (right - left).coerceAtLeast(dp(40f))
+
+        // Header row
+        val headerY = cardRect.top + dp(20f)
+        labelPaint.color = HorizonTokens.INK
+        labelPaint.textSize = sp(12f)
         labelPaint.textAlign = Paint.Align.LEFT
-        val title = context.getString(R.string.ride_cockpit_headroom).uppercase()
-        val titleWidth = labelPaint.measureText(title)
-        val titleBaseline = centerY - (labelPaint.fontMetrics.ascent + labelPaint.fontMetrics.descent) / 2f
-        canvas.drawText(title, left, titleBaseline, labelPaint)
+        val titleBaseline = headerY - (labelPaint.fontMetrics.ascent + labelPaint.fontMetrics.descent) / 2f
+        canvas.drawText(headroomLabel, left, titleBaseline, labelPaint)
 
-        val valueText = when {
-            stale -> context.getString(R.string.unavailable)
-            livePermille != null -> "${(livePermille / 10f).roundToInt()}%"
-            else -> context.getString(R.string.unavailable)
-        }
-        valuePaint.color = if (stale) palette.muted else activeColor
-        valuePaint.textSize = sp(20f)
-        valuePaint.textAlign = Paint.Align.LEFT
-        val valueBaseline = centerY - (valuePaint.fontMetrics.ascent + valuePaint.fontMetrics.descent) / 2f
-        canvas.drawText(valueText, left + titleWidth + dp(8f), valueBaseline, valuePaint)
-
-        // Trend / status pill on the right
         val trend = if (stale) MobileHeadroomTrendDto.UNAVAILABLE else (traceProjection?.trend ?: MobileHeadroomTrendDto.UNAVAILABLE)
         val pillText = when {
             stale -> context.getString(R.string.ride_cockpit_telemetry_lost)
@@ -394,671 +1022,182 @@ class HeadroomCockpitView(context: Context) : View(context) {
                 context.getString(R.string.ride_cockpit_standby)
             else -> cockpitHeadroomTrendLabel(context, trend)
         }
-        val pillColor = if (stale) palette.caution else activeColor
-        bodyPaint.textSize = sp(11f)
-        bodyPaint.typeface = mediumBoldTypeface
-        val textWidth = bodyPaint.measureText(pillText)
-        val glyphSpace = dp(13f)
-        val padH = dp(8f)
-        val pillW = textWidth + glyphSpace + padH * 2f
+        val pillColor = if (stale) HorizonTokens.STALE_BAND else activeColor
+        badgePaint.textSize = sp(11f)
+        val pillPadH = dp(8f)
+        val pillW = badgePaint.measureText(pillText) + pillPadH * 2f
         val pillH = dp(22f)
-        val pillLeft = (right - pillW).coerceAtLeast(left + titleWidth + dp(56f))
-        innerRect.set(pillLeft, centerY - pillH / 2f, right, centerY + pillH / 2f)
-
-        fillPaint.color = cockpitColorWithAlpha(pillColor, if (stale) 0.18f else 0.14f)
-        canvas.drawRoundRect(innerRect, pillH / 2f, pillH / 2f, fillPaint)
-        strokePaint.color = cockpitColorWithAlpha(pillColor, 0.55f)
+        pillRect.set(right - pillW, headerY - pillH / 2f, right, headerY + pillH / 2f)
+        fillPaint.color = cockpitColorWithAlpha(HorizonTokens.CANVAS, 0.72f)
+        canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, fillPaint)
+        strokePaint.color = cockpitColorWithAlpha(pillColor, 0.65f)
         strokePaint.strokeWidth = dp(1f)
-        canvas.drawRoundRect(innerRect, pillH / 2f, pillH / 2f, strokePaint)
+        canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, strokePaint)
+        badgePaint.color = pillColor
+        badgePaint.textAlign = Paint.Align.CENTER
+        val pillBaseline = headerY - (badgePaint.fontMetrics.ascent + badgePaint.fontMetrics.descent) / 2f
+        canvas.drawText(pillText, pillRect.centerX(), pillBaseline, badgePaint)
 
-        drawTrendGlyph(
-            canvas = canvas,
-            cx = innerRect.left + padH + dp(4f),
-            cy = centerY,
-            radius = dp(4f),
-            color = pillColor,
-            stale = stale,
-            trend = trend,
-        )
-        bodyPaint.color = pillColor
-        bodyPaint.textAlign = Paint.Align.RIGHT
-        val pillBaseline = centerY - (bodyPaint.fontMetrics.ascent + bodyPaint.fontMetrics.descent) / 2f
-        canvas.drawText(pillText, innerRect.right - padH, pillBaseline, bodyPaint)
-    }
+        // Large headroom % + bar track in the dark valley lower section
+        val trackH = dp(6f)
+        val tickOverhang = dp(4f)
+        val trackBottom = cardRect.bottom - dp(14f)
+        val trackTop = trackBottom - trackH
+        trackRect.set(left, trackTop, right, trackBottom)
 
-    private fun drawRollingTracePlot(
-        canvas: Canvas,
-        left: Float,
-        top: Float,
-        right: Float,
-        bottom: Float,
-        stale: Boolean,
-        livePermille: Int?,
-        activeColor: Int,
-    ) {
-        val plotW = (right - left).coerceAtLeast(1f)
-        val plotH = (bottom - top).coerceAtLeast(1f)
-        val alarm = (traceProjection?.alarmThresholdPermille ?: alarmHeadroomPermille).toInt().coerceIn(50, 500)
-        val alarmY = bottom - (alarm / 1000f) * plotH
-
-        // Subtle danger zone below alarm gate
-        fillPaint.color = cockpitColorWithAlpha(palette.alert, 0.08f)
-        canvas.drawRect(left, alarmY, right, bottom, fillPaint)
-
-        // Subtle mid grid line
-        strokePaint.color = cockpitColorWithAlpha(palette.stroke, 0.5f)
-        strokePaint.strokeWidth = dp(0.8f)
-        val midY = top + plotH * 0.5f
-        canvas.drawLine(left, midY, right, midY, strokePaint)
-
-        // Dashed alarm threshold line
-        dashPaint.color = cockpitColorWithAlpha(palette.alert, 0.72f)
-        dashPaint.strokeWidth = dp(1.2f)
-        canvas.drawLine(left, alarmY, right, alarmY, dashPaint)
-
-        bodyPaint.color = cockpitColorWithAlpha(palette.alert, 0.85f)
-        bodyPaint.textSize = sp(9.5f)
-        bodyPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(
-            context.getString(R.string.ride_cockpit_alarm_at, (alarm + 5) / 10),
-            left + dp(2f),
-            (alarmY - dp(3f)).coerceAtLeast(top + sp(10f)),
-            bodyPaint,
-        )
-
-        val projection = traceProjection
-        val windowMs = (projection?.windowMs?.toFloat() ?: 10_000f).coerceAtLeast(1f)
-        val trailingGap = projection?.trailingGapMs?.toFloat()
-        if (trailingGap != null && trailingGap > 0f) {
-            val gapFraction = (trailingGap / windowMs).coerceIn(0f, 1f)
-            val gapLeft = right - plotW * gapFraction
-            fillPaint.color = cockpitColorWithAlpha(palette.muted, 0.14f)
-            canvas.drawRect(gapLeft, top, right, bottom, fillPaint)
-            strokePaint.color = cockpitColorWithAlpha(palette.muted, 0.25f)
-            strokePaint.strokeWidth = dp(1f)
-            var hx = gapLeft
-            val step = dp(8f)
-            while (hx < right) {
-                canvas.drawLine(hx, bottom, (hx + step).coerceAtMost(right), top, strokePaint)
-                hx += step
-            }
-        }
-
-        val points = projection?.points.orEmpty()
-        if (points.isNotEmpty()) {
-            tracePath.reset()
-            areaPath.reset()
-            var segStarted = false
-            var segFirstX = 0f
-            var prevX = 0f
-            val liveRightEdgeFresh = !stale && trailingGap == null && livePermille != null
-
-            if (points.size == 1 && !stale) {
-                val p = points[0]
-                val endX = if (liveRightEdgeFresh) right else (left + (p.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW)
-                val y = bottom - ((livePermille ?: p.headroomPermille.toInt()).toFloat() / 1000f).coerceIn(0f, 1f) * plotH
-                val startX = (endX - dp(6f)).coerceAtLeast(left)
-                tracePath.moveTo(startX, y)
-                tracePath.lineTo(endX, y)
-                areaPath.moveTo(startX, y)
-                areaPath.lineTo(endX, y)
-                areaPath.lineTo(endX, bottom)
-                areaPath.lineTo(startX, bottom)
-                areaPath.close()
-            } else {
-                for (i in 0 until points.size) {
-                    val point = points[i]
-                    val x = left + (point.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW
-                    val y = bottom - (point.headroomPermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
-                    if (!point.connectedToPrevious || !segStarted) {
-                        if (segStarted) {
-                            areaPath.lineTo(prevX, bottom)
-                            areaPath.lineTo(segFirstX, bottom)
-                            areaPath.close()
-                        }
-                        tracePath.moveTo(x, y)
-                        areaPath.moveTo(x, y)
-                        segFirstX = x
-                        segStarted = true
-                    } else {
-                        tracePath.lineTo(x, y)
-                        areaPath.lineTo(x, y)
-                    }
-                    prevX = x
-                }
-                if (liveRightEdgeFresh && segStarted && prevX < right) {
-                    val liveY = bottom - (livePermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
-                    tracePath.lineTo(right, liveY)
-                    areaPath.lineTo(right, liveY)
-                    prevX = right
-                }
-                if (segStarted) {
-                    areaPath.lineTo(prevX, bottom)
-                    areaPath.lineTo(segFirstX, bottom)
-                    areaPath.close()
-                }
-            }
-
-            val traceColor = if (stale) palette.muted else activeColor
-            fillPaint.shader = resolveTraceShader(top, bottom, traceColor, stale)
-            canvas.drawPath(areaPath, fillPaint)
-            fillPaint.shader = null
-
-            strokePaint.color = traceColor
-            strokePaint.strokeWidth = dp(2.2f)
-            strokePaint.strokeCap = Paint.Cap.ROUND
-            strokePaint.strokeJoin = Paint.Join.ROUND
-            canvas.drawPath(tracePath, strokePaint)
-            strokePaint.strokeCap = Paint.Cap.BUTT
-            strokePaint.strokeJoin = Paint.Join.MITER
-
-            if (!stale && livePermille != null) {
-                val last = points[points.lastIndex]
-                val lx = if (liveRightEdgeFresh) right else (left + (last.offsetMs.toFloat() / windowMs).coerceIn(0f, 1f) * plotW)
-                val ly = bottom - (livePermille.toFloat() / 1000f).coerceIn(0f, 1f) * plotH
-                fillPaint.color = cockpitColorWithAlpha(activeColor, 0.28f)
-                canvas.drawCircle(lx, ly, dp(6.5f), fillPaint)
-                fillPaint.color = activeColor
-                canvas.drawCircle(lx, ly, dp(3.5f), fillPaint)
-            }
-        }
-
-        if (stale) {
-            drawStaleOverlay(canvas, left, top, right, bottom)
-        }
-    }
-
-    private fun drawStaleOverlay(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
-        val cx = (left + right) / 2f
-        val cy = (top + bottom) / 2f
-        bodyPaint.textSize = sp(14f)
-        bodyPaint.typeface = sansBoldTypeface
-        val message = context.getString(R.string.ride_cockpit_telemetry_lost)
-        val tw = bodyPaint.measureText(message)
-        val boxW = tw + dp(34f)
-        val boxH = dp(28f)
-        innerRect.set(cx - boxW / 2f, cy - boxH / 2f, cx + boxW / 2f, cy + boxH / 2f)
-        fillPaint.color = cockpitColorWithAlpha(palette.canvas, 0.90f)
-        canvas.drawRoundRect(innerRect, dp(8f), dp(8f), fillPaint)
-        strokePaint.color = palette.caution
-        strokePaint.strokeWidth = dp(1.2f)
-        canvas.drawRoundRect(innerRect, dp(8f), dp(8f), strokePaint)
-
-        drawTrendGlyph(canvas, innerRect.left + dp(13f), cy, dp(5f), palette.caution, stale = true, trend = MobileHeadroomTrendDto.UNAVAILABLE)
-        bodyPaint.color = palette.caution
-        bodyPaint.textAlign = Paint.Align.LEFT
-        val baseline = cy - (bodyPaint.fontMetrics.ascent + bodyPaint.fontMetrics.descent) / 2f
-        canvas.drawText(message, innerRect.left + dp(23f), baseline, bodyPaint)
-    }
-
-    private fun drawSegmentedLoadBar(
-        canvas: Canvas,
-        left: Float,
-        top: Float,
-        right: Float,
-        bottom: Float,
-        stale: Boolean,
-        livePermille: Int?,
-    ) {
-        val segments = 20
-        val gap = dp(3f)
-        val totalW = (right - left).coerceAtLeast(segments.toFloat())
-        val segW = ((totalW - gap * (segments - 1)) / segments).coerceAtLeast(dp(2f))
-        val corner = dp(3f)
-        val alarmLoad = (1000 - alarmHeadroomPermille.toInt()).coerceIn(500, 950)
-        val cautionLoad = (alarmLoad - 120).coerceAtLeast(350)
-        val midLoad = (cautionLoad * 0.72f).roundToInt()
-        val currentLoad = if (stale || livePermille == null) -1 else (1000 - livePermille).coerceIn(0, 1000)
-
-        val unlitWell = if (palette.dark) UNLIT_WELL_DARK else UNLIT_WELL_LIGHT
-
-        for (i in 0 until segments) {
-            val sx = left + i * (segW + gap)
-            segRect.set(sx, top, sx + segW, bottom)
-            val segMidLoad = ((i + 0.5f) / segments) * 1000f
-            val segUpperLoad = ((i + 1f) / segments) * 1000f
-            val active = currentLoad >= 0 && segMidLoad <= currentLoad
-            fillPaint.color = if (!active) {
-                if (stale) cockpitColorWithAlpha(unlitWell, 0.72f) else unlitWell
-            } else {
-                when {
-                    segUpperLoad >= alarmLoad && currentLoad >= alarmLoad -> palette.alert
-                    segMidLoad >= alarmLoad -> palette.alert
-                    segMidLoad >= cautionLoad -> palette.caution
-                    segMidLoad >= midLoad -> SIGNAL_YELLOW
-                    else -> palette.safe
-                }
-            }
-            canvas.drawRoundRect(segRect, corner, corner, fillPaint)
-        }
-
-        // Red alarm gate marker
-        val gateX = left + (alarmLoad / 1000f) * totalW
-        strokePaint.color = palette.alert
-        strokePaint.strokeWidth = dp(2.2f)
-        canvas.drawLine(gateX, top - dp(2.5f), gateX, bottom + dp(2.5f), strokePaint)
-    }
-
-    private fun drawEnvelopeRibbonFace(
-        canvas: Canvas,
-        bounds: RectF,
-        stale: Boolean,
-        livePermille: Int?,
-        activeColor: Int,
-    ) {
-        val insetX = if (integratedInHero) dp(2f) else dp(14f)
-        val left = bounds.left + insetX
-        val right = bounds.right - insetX
-        if (!integratedInHero) {
-            val headerY = bounds.top + dp(24f)
-            drawCockpitHeaderRow(canvas, left, right, headerY, stale, livePermille, activeColor)
-        }
-
-        val barTop = if (integratedInHero) bounds.top + dp(4f) else bounds.top + dp(46f)
-        val barBottom = (bounds.bottom - dp(32f)).coerceAtLeast(barTop + dp(18f))
-        drawSegmentedLoadBar(canvas, left, barTop, right, barBottom, stale, livePermille)
-
-        val axisY = barBottom + dp(12f)
-        val axisSpan = right - left
-        labelPaint.textSize = sp(8.5f)
-        labelPaint.color = palette.muted
-        labelPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_idle), left, axisY, labelPaint)
-        val alarmFrac = ((1000 - alarmHeadroomPermille.toInt()).coerceIn(500, 950) / 1000f).coerceIn(0.18f, 0.84f)
-        labelPaint.textAlign = Paint.Align.CENTER
-        if (kotlin.math.abs(alarmFrac - 0.50f) >= 0.16f) {
-            canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_mid), left + axisSpan * 0.50f, axisY, labelPaint)
-        }
-        labelPaint.color = palette.alert
-        canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_alarm), left + axisSpan * alarmFrac, axisY, labelPaint)
-        labelPaint.color = palette.muted
-        labelPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(context.getString(R.string.ride_cockpit_ribbon_cutout), right, axisY, labelPaint)
-
-        val footerY = bounds.bottom - dp(3f)
-        bodyPaint.textSize = sp(10.5f)
-        bodyPaint.typeface = mediumBoldTypeface
-        if (stale) {
-            bodyPaint.color = palette.caution
-            bodyPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(context.getString(R.string.ride_cockpit_telemetry_lost), left, footerY, bodyPaint)
-        } else {
-            val loadText = livePermille?.let {
-                val loadPct = ((1000 - it).coerceIn(0, 1000) / 10f).roundToInt()
-                "${context.getString(R.string.ride_cockpit_load)} $loadPct%"
-            } ?: "${context.getString(R.string.ride_cockpit_load)} ${context.getString(R.string.unavailable)}"
-            bodyPaint.color = palette.muted
-            bodyPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(loadText, left, footerY, bodyPaint)
-
-            val alarmPct = (alarmHeadroomPermille.toInt() + 5) / 10
-            bodyPaint.color = palette.alert
-            bodyPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(context.getString(R.string.ride_cockpit_alarm_at, alarmPct), right, footerY, bodyPaint)
-        }
-    }
-
-    private fun drawRoadSignFace(
-        canvas: Canvas,
-        bounds: RectF,
-        radius: Float,
-        stale: Boolean,
-        livePermille: Int?,
-        activeColor: Int,
-    ) {
-        val signBounds = if (integratedInHero) {
-            segRect.set(bounds.left, bounds.top + dp(2f), bounds.right, bounds.bottom - dp(2f))
-            segRect
-        } else {
-            bounds
-        }
-        val signRadius = if (integratedInHero) dp(14f) else radius
-        val usedFill = if (palette.dark) ROAD_SIGN_USED_DARK else ROAD_SIGN_USED_LIGHT
-        val rightFill = when {
-            stale || livePermille == null -> usedFill
-            warningActive || livePermille <= alarmHeadroomPermille.toInt() -> palette.alert
-            livePermille <= alarmHeadroomPermille.toInt() + 120 -> palette.caution
-            else -> SIGNAL_YELLOW
-        }
-
-        clipPath.reset()
-        clipPath.addRoundRect(signBounds, signRadius, signRadius, Path.Direction.CW)
-        val save = canvas.save()
-        canvas.clipPath(clipPath)
-
-        fillPaint.color = usedFill
-        canvas.drawRect(signBounds, fillPaint)
-
-        if (!stale && livePermille != null) {
-            val roomPct = (livePermille / 10f).coerceIn(0f, 100f)
-            val splitFrac = ((100f - roomPct) / 100f).coerceIn(0.12f, 0.88f)
-            val w = signBounds.width()
-            val topX = signBounds.left + w * splitFrac
-            val botX = signBounds.left + w * (splitFrac - 0.09f).coerceAtLeast(0.02f)
-
-            tracePath.reset()
-            tracePath.moveTo(topX, signBounds.top)
-            tracePath.lineTo(signBounds.right, signBounds.top)
-            tracePath.lineTo(signBounds.right, signBounds.bottom)
-            tracePath.lineTo(botX, signBounds.bottom)
-            tracePath.close()
-
-            fillPaint.color = rightFill
-            canvas.drawPath(tracePath, fillPaint)
-        }
-
-        if (stale) {
-            canvas.restoreToCount(save)
-            drawStaleOverlay(canvas, signBounds.left, signBounds.top, signBounds.right, signBounds.bottom)
-        } else {
-            val headroomStr = livePermille?.let { "${(it / 10f).roundToInt()}%" } ?: context.getString(R.string.unavailable)
-            val topRightTag = if (livePermille == null) context.getString(R.string.ride_cockpit_standby).uppercase() else "ROOM"
-            drawRoadSignText(canvas, signBounds, LIGHT_TEXT_ON_DARK, headroomStr, topRightTag)
-            if (livePermille != null) {
-                val polySave = canvas.save()
-                canvas.clipPath(tracePath)
-                drawRoadSignText(
-                    canvas,
-                    signBounds,
-                    cockpitContrastInk(rightFill, LIGHT_TEXT_ON_DARK, DARK_TEXT_ON_LIGHT),
-                    headroomStr,
-                    topRightTag,
-                )
-                canvas.restoreToCount(polySave)
-            }
-            canvas.restoreToCount(save)
-        }
-
-        strokePaint.color = if (stale) palette.caution else palette.stroke
-        strokePaint.strokeWidth = dp(1.5f)
-        canvas.drawRoundRect(signBounds, signRadius, signRadius, strokePaint)
-    }
-
-    private fun drawRoadSignText(
-        canvas: Canvas,
-        signBounds: RectF,
-        inkColor: Int,
-        headroomStr: String,
-        topRightTag: String,
-    ) {
-        val padX = dp(14f)
-        labelPaint.color = cockpitColorWithAlpha(inkColor, 0.82f)
-        labelPaint.textSize = sp(9.5f)
-        labelPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(
-            context.getString(R.string.ride_cockpit_headroom_remaining_title),
-            signBounds.left + padX,
-            signBounds.bottom - dp(42f),
-            labelPaint,
-        )
-        valuePaint.color = inkColor
-        valuePaint.textSize = sp(32f)
-        valuePaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(headroomStr, signBounds.left + padX, signBounds.bottom - dp(10f), valuePaint)
-
-        labelPaint.color = cockpitColorWithAlpha(inkColor, 0.85f)
-        labelPaint.textSize = sp(10f)
-        labelPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(topRightTag, signBounds.right - padX, signBounds.bottom - dp(26f), labelPaint)
-        canvas.drawText("PWM", signBounds.right - padX, signBounds.bottom - dp(11f), labelPaint)
-    }
-
-    private fun drawSweptArcFace(
-        canvas: Canvas,
-        bounds: RectF,
-        stale: Boolean,
-        livePermille: Int?,
-        activeColor: Int,
-    ) {
-        val insetX = if (integratedInHero) dp(4f) else dp(14f)
-        val left = bounds.left + insetX
-        val right = bounds.right - insetX
-        if (!integratedInHero) {
-            drawCockpitHeaderRow(canvas, left, right, bounds.top + dp(24f), stale, livePermille, activeColor)
-        }
-
-        val topY = if (integratedInHero) bounds.top + dp(6f) else bounds.top + dp(40f)
-        val footerY = bounds.bottom - dp(3f)
-        val availableH = (footerY - sp(12f) - topY).coerceAtLeast(dp(64f))
-        val availableW = (right - left).coerceAtLeast(dp(120f))
-        val strokeW = dp(13f)
-        val radius = minOf(availableW * 0.36f, availableH * 0.56f).coerceAtLeast(dp(30f))
-        val cx = (left + right) * 0.5f
-        val cy = topY + radius + strokeW * 0.65f
-        innerRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
-
-        val wellColor = if (palette.dark) UNLIT_WELL_DARK else UNLIT_WELL_LIGHT
-        val prevCap = strokePaint.strokeCap
-        strokePaint.strokeCap = Paint.Cap.ROUND
-        strokePaint.strokeWidth = strokeW
-        strokePaint.color = if (stale) cockpitColorWithAlpha(wellColor, 0.72f) else wellColor
-        canvas.drawArc(innerRect, 170f, 200f, false, strokePaint)
-
-        val frac = if (stale || livePermille == null) 0f else (livePermille / 1000f).coerceIn(0f, 1f)
-        if (frac > 0.005f) {
-            strokePaint.color = activeColor
-            canvas.drawArc(innerRect, 170f, 200f * frac, false, strokePaint)
-        }
-
-        // Radial 20% alarm tick mark.
-        val alarmFrac = (alarmHeadroomPermille.toFloat() / 1000f).coerceIn(0.05f, 0.50f)
-        val alarmRad = Math.toRadians((170.0 + 200.0 * alarmFrac))
-        val cosA = Math.cos(alarmRad).toFloat()
-        val sinA = Math.sin(alarmRad).toFloat()
-        strokePaint.strokeWidth = dp(2.4f)
-        strokePaint.color = palette.alert
-        canvas.drawLine(
-            cx + (radius - strokeW * 0.62f) * cosA,
-            cy + (radius - strokeW * 0.62f) * sinA,
-            cx + (radius + strokeW * 0.62f) * cosA,
-            cy + (radius + strokeW * 0.62f) * sinA,
-            strokePaint,
-        )
-        strokePaint.strokeCap = prevCap
-
-        val pctText = if (stale || livePermille == null) {
+        val valueText = if (stale || livePermille == null) {
             context.getString(R.string.unavailable)
         } else {
             "${(livePermille / 10f).roundToInt()}%"
         }
-        valuePaint.textSize = sp(32f)
-        valuePaint.textAlign = Paint.Align.CENTER
-        valuePaint.color = if (stale || livePermille == null) palette.muted else activeColor
-        canvas.drawText(pctText, cx, cy - radius * 0.06f, valuePaint)
+        valuePaint.textSize = sp(38f)
+        valuePaint.color = activeColor
+        valuePaint.textAlign = Paint.Align.LEFT
+        val valueBaseline = trackTop - dp(10f) - valuePaint.fontMetrics.descent
+        canvas.drawText(valueText, left, valueBaseline, valuePaint)
 
-        val trendText = when {
-            stale -> context.getString(R.string.ride_cockpit_telemetry_lost)
-            else -> traceProjection?.trend?.let { cockpitHeadroomTrendLabel(context, it) }
-                ?: context.getString(R.string.ride_cockpit_nominal)
-        }.uppercase()
-        labelPaint.textSize = sp(9f)
-        labelPaint.textAlign = Paint.Align.CENTER
-        labelPaint.color = palette.muted
-        canvas.drawText(trendText, cx, cy + dp(12f), labelPaint)
-
-        val endY = (cy + radius * Math.sin(Math.toRadians(170.0)).toFloat() + strokeW * 0.75f + dp(4f))
-            .coerceAtMost(footerY - sp(12f))
-        val zeroX = cx + radius * Math.cos(Math.toRadians(170.0)).toFloat()
-        val fullX = cx + radius * Math.cos(Math.toRadians(370.0)).toFloat()
-        canvas.drawText("0", zeroX, endY, labelPaint)
-        canvas.drawText("100", fullX, endY, labelPaint)
-
-        bodyPaint.textSize = sp(10f)
-        bodyPaint.typeface = mediumBoldTypeface
-        bodyPaint.color = palette.muted
-        bodyPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(context.getString(R.string.ride_cockpit_swept_dial), left, footerY, bodyPaint)
-        bodyPaint.textAlign = Paint.Align.RIGHT
-        val alarmPct = (alarmHeadroomPermille.toInt() + 5) / 10
-        canvas.drawText(context.getString(R.string.ride_cockpit_alarm_at, alarmPct), right, footerY, bodyPaint)
-    }
-
-    private fun drawMechanicalCounterFace(
-        canvas: Canvas,
-        bounds: RectF,
-        stale: Boolean,
-        livePermille: Int?,
-        activeColor: Int,
-    ) {
-        val alarm = alarmHeadroomPermille.toInt()
-        val nearLimit = livePermille != null && (warningActive || livePermille <= alarm)
-        val dipping = livePermille != null && !nearLimit && livePermille <= alarm + 120
-        val plateBg = when {
-            stale || livePermille == null -> if (palette.dark) MECH_STALE_BG_DARK else MECH_STALE_BG_LIGHT
-            nearLimit -> if (palette.dark) MECH_ALERT_BG_DARK else MECH_ALERT_BG_LIGHT
-            dipping -> if (palette.dark) MECH_CAUTION_BG_DARK else MECH_CAUTION_BG_LIGHT
-            else -> if (palette.dark) MECH_SAFE_BG_DARK else MECH_SAFE_BG_LIGHT
+        fillPaint.color = HorizonTokens.TRACK
+        canvas.drawRoundRect(trackRect, trackH / 2f, trackH / 2f, fillPaint)
+        if (!stale && livePermille != null && livePermille > 0) {
+            val frac = (livePermille / 1000f).coerceIn(0f, 1f)
+            val fillW = (availW * frac).coerceAtLeast(trackH)
+            fillRect.set(left, trackTop, (left + fillW).coerceAtMost(right), trackBottom)
+            fillPaint.color = activeColor
+            canvas.drawRoundRect(fillRect, trackH / 2f, trackH / 2f, fillPaint)
         }
-        val plateInk = when {
-            stale || livePermille == null -> if (palette.dark) MECH_STALE_INK_DARK else MECH_STALE_INK_LIGHT
-            nearLimit -> if (palette.dark) MECH_ALERT_INK_DARK else MECH_ALERT_INK_LIGHT
-            dipping -> if (palette.dark) MECH_CAUTION_INK_DARK else MECH_CAUTION_INK_LIGHT
-            else -> if (palette.dark) MECH_SAFE_INK_DARK else MECH_SAFE_INK_LIGHT
-        }
-
-        fillPaint.color = plateBg
-        canvas.drawRoundRect(bounds, dp(16f), dp(16f), fillPaint)
-        strokePaint.color = if (nearLimit) palette.alert else palette.stroke
-        strokePaint.strokeWidth = dp(1.5f)
-        canvas.drawRoundRect(bounds, dp(16f), dp(16f), strokePaint)
-
-        val stateText = when {
-            stale -> context.getString(R.string.ride_cockpit_telemetry_lost)
-            livePermille == null -> context.getString(R.string.ride_cockpit_standby)
-            nearLimit -> context.getString(R.string.ride_cockpit_near_limit)
-            else -> context.getString(R.string.ride_cockpit_nominal)
-        }
-
-        val leftX = bounds.left + dp(14f)
-        val cy = bounds.centerY()
-        drawMechanicalGlyph(canvas, leftX + dp(6f), cy - dp(10f), dp(5f), plateInk, stale, nearLimit)
-
-        labelPaint.color = plateInk
-        labelPaint.textSize = sp(11f)
-        labelPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(stateText.uppercase(), leftX + dp(16f), cy - dp(6f), labelPaint)
-
-        val trend = if (stale) MobileHeadroomTrendDto.UNAVAILABLE else (traceProjection?.trend ?: MobileHeadroomTrendDto.UNAVAILABLE)
-        bodyPaint.color = cockpitColorWithAlpha(plateInk, 0.84f)
-        bodyPaint.textSize = sp(12f)
-        bodyPaint.typeface = mediumBoldTypeface
-        bodyPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(
-            "${context.getString(R.string.ride_cockpit_headroom)} · ${cockpitHeadroomTrendLabel(context, trend)}",
-            leftX,
-            cy + dp(14f),
-            bodyPaint,
-        )
-
-        val numText = if (stale || livePermille == null) context.getString(R.string.unavailable) else "${(livePermille / 10f).roundToInt()}%"
-        valuePaint.color = plateInk
-        valuePaint.textSize = sp(32f)
-        valuePaint.textAlign = Paint.Align.RIGHT
-        val baseline = cy - (valuePaint.fontMetrics.ascent + valuePaint.fontMetrics.descent) / 2f
-        canvas.drawText(numText, bounds.right - dp(14f), baseline, valuePaint)
-    }
-
-    private fun drawTrendGlyph(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        radius: Float,
-        color: Int,
-        stale: Boolean,
-        trend: MobileHeadroomTrendDto,
-    ) {
-        strokePaint.color = color
-        strokePaint.strokeWidth = dp(1.6f)
-        strokePaint.strokeCap = Paint.Cap.ROUND
-        if (stale) {
-            canvas.drawCircle(cx, cy, radius, strokePaint)
-            canvas.drawLine(cx - radius * 0.7f, cy + radius * 0.7f, cx + radius * 0.7f, cy - radius * 0.7f, strokePaint)
-        } else when (trend) {
-            MobileHeadroomTrendDto.DIPPING -> {
-                canvas.drawLine(cx - radius, cy - radius * 0.6f, cx + radius, cy + radius * 0.6f, strokePaint)
-                canvas.drawLine(cx + radius * 0.1f, cy + radius * 0.6f, cx + radius, cy + radius * 0.6f, strokePaint)
-                canvas.drawLine(cx + radius, cy - radius * 0.2f, cx + radius, cy + radius * 0.6f, strokePaint)
-            }
-            MobileHeadroomTrendDto.RECOVERING -> {
-                canvas.drawLine(cx - radius, cy + radius * 0.6f, cx + radius, cy - radius * 0.6f, strokePaint)
-                canvas.drawLine(cx + radius * 0.1f, cy - radius * 0.6f, cx + radius, cy - radius * 0.6f, strokePaint)
-                canvas.drawLine(cx + radius, cy + radius * 0.2f, cx + radius, cy - radius * 0.6f, strokePaint)
-            }
-            MobileHeadroomTrendDto.NEAR_LIMIT -> {
-                tracePath.reset()
-                tracePath.moveTo(cx, cy - radius)
-                tracePath.lineTo(cx + radius, cy + radius * 0.85f)
-                tracePath.lineTo(cx - radius, cy + radius * 0.85f)
-                tracePath.close()
-                fillPaint.color = color
-                canvas.drawPath(tracePath, fillPaint)
-            }
-            MobileHeadroomTrendDto.STEADY -> {
-                canvas.drawLine(cx - radius, cy, cx + radius, cy, strokePaint)
-            }
-            MobileHeadroomTrendDto.UNAVAILABLE -> {
-                canvas.drawCircle(cx, cy, radius * 0.45f, strokePaint)
-            }
-        }
-        strokePaint.strokeCap = Paint.Cap.BUTT
-    }
-
-    private fun drawMechanicalGlyph(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        radius: Float,
-        color: Int,
-        stale: Boolean,
-        nearLimit: Boolean,
-    ) {
-        strokePaint.color = color
+        val alarmFrac = (alarmHeadroomPermille.toFloat().coerceIn(50f, 500f) / 1000f)
+        val tickX = left + availW * alarmFrac
+        strokePaint.color = HorizonTokens.THRESHOLD_TICK
         strokePaint.strokeWidth = dp(2f)
-        strokePaint.strokeCap = Paint.Cap.ROUND
-        if (stale) {
-            canvas.drawCircle(cx, cy, radius, strokePaint)
-            canvas.drawLine(cx - radius * 0.7f, cy + radius * 0.7f, cx + radius * 0.7f, cy - radius * 0.7f, strokePaint)
-        } else if (nearLimit) {
-            tracePath.reset()
-            tracePath.moveTo(cx, cy - radius)
-            tracePath.lineTo(cx + radius, cy + radius * 0.85f)
-            tracePath.lineTo(cx - radius, cy + radius * 0.85f)
-            tracePath.close()
-            canvas.drawPath(tracePath, strokePaint)
-            canvas.drawLine(cx, cy - radius * 0.35f, cx, cy + radius * 0.25f, strokePaint)
-            canvas.drawPoint(cx, cy + radius * 0.55f, strokePaint)
+        canvas.drawLine(tickX, trackTop - tickOverhang, tickX, trackBottom + tickOverhang, strokePaint)
+
+        canvas.restoreToCount(save)
+
+        strokePaint.color = if (!stale && (warningActive || (livePermille != null && livePermille <= alarmHeadroomPermille.toInt()))) {
+            HorizonTokens.CORAL
         } else {
-            canvas.drawRect(cx - radius, cy - radius, cx + radius, cy + radius, strokePaint)
-            canvas.drawLine(cx - radius * 0.5f, cy, cx - radius * 0.1f, cy + radius * 0.4f, strokePaint)
-            canvas.drawLine(cx - radius * 0.1f, cy + radius * 0.4f, cx + radius * 0.55f, cy - radius * 0.4f, strokePaint)
+            HorizonTokens.DIVIDER
         }
-        strokePaint.strokeCap = Paint.Cap.BUTT
+        strokePaint.strokeWidth = dp(1.2f)
+        canvas.drawRoundRect(cardRect, radius, radius, strokePaint)
+    }
+}
+
+/**
+ * Right-column Battery counterpart for Horizon, exposing `ride.readings.open` to open detailed readings
+ * while keeping the resting surface aligned to the Headroom gauge.
+ */
+internal class HorizonBatteryView(
+    context: Context,
+    onOpenDetails: () -> Unit,
+) : LinearLayout(context) {
+    private val ui = CutoutUi(context)
+    private val labelView = TextView(context).apply {
+        text = context.getString(R.string.battery)
+        textSize = 15.5f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(HorizonTokens.MUTED)
+        gravity = Gravity.END
+        includeFontPadding = false
+        maxLines = 1
+        setSingleLine(true)
+    }
+    private val percentView = TextView(context).apply {
+        text = context.getString(R.string.unavailable)
+        textSize = 54f
+        typeface = cockpitSemiboldTypeface()
+        letterSpacing = -0.048f
+        fontFeatureSettings = "tnum"
+        setTextColor(HorizonTokens.INK)
+        gravity = Gravity.END or Gravity.BOTTOM
+        includeFontPadding = false
+        maxLines = 1
+        setSingleLine(true)
+        setAutoSizeTextTypeUniformWithConfiguration(24, 54, 1, TypedValue.COMPLEX_UNIT_SP)
+    }
+    private val trackView = BatteryTrackView(context)
+
+    init {
+        orientation = VERTICAL
+        gravity = Gravity.END
+        setPadding(0, ui.dp(2), 0, ui.dp(4))
+        tag = "ride.readings.open"
+        isClickable = true
+        isFocusable = true
+        minimumHeight = ui.dp(48)
+        setOnClickListener { onOpenDetails() }
+        accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+
+        addView(labelView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(
+            percentView,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = 0
+                bottomMargin = ui.dp(2)
+            },
+        )
+        addView(
+            trackView,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(6)).apply {
+                topMargin = ui.dp(6)
+            },
+        )
     }
 
-    private companion object {
-        const val UNLIT_WELL_DARK = 0xFF080D0A.toInt()
-        const val UNLIT_WELL_LIGHT = 0xFFE4E7DC.toInt()
-        const val SIGNAL_YELLOW = 0xFFFFDF58.toInt()
-        const val ROAD_SIGN_USED_DARK = 0xFF232B26.toInt()
-        const val ROAD_SIGN_USED_LIGHT = 0xFF181C1A.toInt()
-        const val DARK_TEXT_ON_LIGHT = 0xFF111312.toInt()
-        const val LIGHT_TEXT_ON_DARK = 0xFFF7F5EE.toInt()
-        const val MECH_STALE_BG_DARK = 0xFF262927.toInt()
-        const val MECH_STALE_BG_LIGHT = 0xFFE5E5E0.toInt()
-        const val MECH_ALERT_BG_DARK = 0xFF451A03.toInt()
-        const val MECH_ALERT_BG_LIGHT = 0xFFFEE2E2.toInt()
-        const val MECH_CAUTION_BG_DARK = 0xFF451A03.toInt()
-        const val MECH_CAUTION_BG_LIGHT = 0xFFFFEDD5.toInt()
-        const val MECH_SAFE_BG_DARK = 0xFF203127.toInt()
-        const val MECH_SAFE_BG_LIGHT = 0xFFDCFCE7.toInt()
-        const val MECH_STALE_INK_DARK = 0xFFD6DAD7.toInt()
-        const val MECH_STALE_INK_LIGHT = 0xFF292524.toInt()
-        const val MECH_ALERT_INK_DARK = 0xFFFCA5A5.toInt()
-        const val MECH_ALERT_INK_LIGHT = 0xFF991B1B.toInt()
-        const val MECH_CAUTION_INK_DARK = 0xFFFDBA74.toInt()
-        const val MECH_CAUTION_INK_LIGHT = 0xFF9A3412.toInt()
-        const val MECH_SAFE_INK_DARK = 0xFF86EFAC.toInt()
-        const val MECH_SAFE_INK_LIGHT = 0xFF14532D.toInt()
+    fun update(
+        batteryPercent: Int?,
+        batteryEstimated: Boolean,
+        voltageText: String,
+        cellSpreadMv: Int?,
+    ) {
+        val unavailable = context.getString(R.string.unavailable)
+        val pctString = batteryPercent?.let { "${if (batteryEstimated) "≈" else ""}$it%" } ?: unavailable
+        percentView.text = pctString
+        percentView.setTextColor(HorizonTokens.INK)
+        trackView.update(batteryPercent, HorizonTokens.INK, HorizonTokens.TRACK)
+        contentDescription = buildString {
+            append("${context.getString(R.string.battery)} $pctString, $voltageText")
+            if (cellSpreadMv != null) {
+                append(", ${context.getString(R.string.ride_cockpit_cell_spread_value, cellSpreadMv)}")
+            }
+        }
+    }
+
+    private class BatteryTrackView(context: Context) : View(context) {
+        private var percent: Int? = null
+        private var fillColor = HorizonTokens.INK
+        private var trackColor = HorizonTokens.TRACK
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rect = RectF()
+
+        fun update(percent: Int?, fillColor: Int, trackColor: Int) {
+            this.percent = percent
+            this.fillColor = fillColor
+            this.trackColor = trackColor
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val radius = h / 2f
+            rect.set(0f, 0f, w, h)
+            paint.color = trackColor
+            canvas.drawRoundRect(rect, radius, radius, paint)
+            val pct = percent ?: return
+            val frac = (pct / 100f).coerceIn(0f, 1f)
+            if (frac <= 0f) return
+            rect.set(0f, 0f, (w * frac).coerceAtLeast(h), h)
+            paint.color = fillColor
+            canvas.drawRoundRect(rect, radius, radius, paint)
+        }
     }
 }
 
@@ -1073,6 +1212,7 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
+    private var horizonMode = false
 
     init {
         orientation = HORIZONTAL
@@ -1091,10 +1231,36 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
             contentDescription = null
             return
         }
+        if (horizonMode) {
+            horizonMode = false
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+            textView.layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
         val ink = cockpitContrastInk(palette.alert)
         background = cockpitCardDrawable(context, palette.alert, ink, radiusDp = 12f, strokeDp = 1.5f)
-        glyphView.setTint(ink)
+        glyphView.setTint(ink, palette.alert)
         textView.setTextColor(ink)
+        textView.text = message
+        contentDescription = message
+        visibility = VISIBLE
+    }
+
+    fun updateHorizon(message: String?, backgroundColor: Int) {
+        if (message.isNullOrBlank()) {
+            visibility = GONE
+            contentDescription = null
+            return
+        }
+        if (!horizonMode) {
+            horizonMode = true
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(16), ui.dp(7), ui.dp(16), ui.dp(7))
+            textView.layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        setBackgroundColor(backgroundColor)
+        glyphView.setTint(HorizonTokens.BAND_INK, backgroundColor)
+        textView.setTextColor(HorizonTokens.BAND_INK)
         textView.text = message
         contentDescription = message
         visibility = VISIBLE
@@ -1102,13 +1268,18 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
 
     private class WarningGlyphView(context: Context) : View(context) {
         private var tint = Color.WHITE
+        private var cutout = Color.BLACK
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
         private val path = Path()
 
-        fun setTint(color: Int) {
-            if (tint != color) {
+        fun setTint(color: Int, cutoutColor: Int) {
+            if (tint != color || cutout != cutoutColor) {
                 tint = color
+                cutout = cutoutColor
                 invalidate()
             }
         }
@@ -1127,8 +1298,7 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
             fillPaint.color = tint
             canvas.drawPath(path, fillPaint)
 
-            val cutColor = if (tint == Color.WHITE) Color.BLACK else Color.WHITE
-            cutPaint.color = cutColor
+            cutPaint.color = cutout
             cutPaint.strokeWidth = (w * 0.11f).coerceAtLeast(2f)
             canvas.drawLine(cx, h * 0.36f, cx, h * 0.62f, cutPaint)
             canvas.drawPoint(cx, h * 0.76f, cutPaint)
@@ -1189,7 +1359,7 @@ class CockpitBatteryBarView(
         accessibilityDelegate = object : AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = android.widget.Button::class.java.name
+                info.className = Button::class.java.name
             }
         }
 
@@ -1437,7 +1607,7 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
         } ?: unavailable
         val usedText = peaks.batteryUsedPercent?.let { "$it%" } ?: unavailable
 
-        val peakHighlight = if (palette.dark) Color.parseColor("#FFDF58") else palette.caution
+        val peakHighlight = if (palette.dark) HorizonTokens.AMBER else palette.caution
         val nextValues = listOf(rideDistanceText, maxSpeedText, peakPwmText, usedText)
         labels.forEach { it.setTextColor(palette.muted) }
         values.forEachIndexed { idx, view ->

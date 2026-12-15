@@ -2,9 +2,14 @@ package lol.cutout
 
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Outline
 import android.graphics.Typeface
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
@@ -22,7 +27,7 @@ import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
 
 /**
  * Native dialog for configuring per-vehicle Ride cockpit face style, palette,
- * alarm headroom threshold, session strip, envelope ribbon, and telemetry tile order.
+ * alarm headroom threshold, session strip, and telemetry tile order.
  */
 object RideDisplaySettingsDialog {
     fun show(
@@ -42,6 +47,38 @@ object RideDisplaySettingsDialog {
             onPreferencesSaved = onPreferencesSaved,
         )
         return session.show()
+    }
+
+    private class FaceRowBinding(
+        val container: LinearLayout,
+        val titleView: TextView,
+        val descriptionView: TextView,
+    )
+
+    private class HorizonPreviewSwatch(context: Context) : View(context) {
+        private val backdrop = HorizonBackdropDrawable()
+        private val cornerPx = 8f * context.resources.displayMetrics.density
+
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                }
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            backdrop.setBounds(0, 0, width, height)
+            backdrop.draw(canvas)
+        }
+
+        override fun onDetachedFromWindow() {
+            backdrop.release()
+            super.onDetachedFromWindow()
+        }
     }
 
     private class DialogSession(
@@ -69,12 +106,11 @@ object RideDisplaySettingsDialog {
             visibility = View.GONE
             setPadding(0, 0, 0, ui.dp(8))
         }
-        private val faceButtons = linkedMapOf<MobileRideFaceStyleDto, Button>()
+        private val faceRows = linkedMapOf<MobileRideFaceStyleDto, FaceRowBinding>()
         private val paletteButtons = linkedMapOf<MobileRidePaletteDto, Button>()
         private val alarmValueLabel: TextView
         private val alarmSeekBar: SeekBar
         private val sessionStripSwitch: Switch
-        private val envelopeRibbonSwitch: Switch
         private val tilesContainer = ui.column()
         private val retryButton: Button
         private val resetButton: Button
@@ -86,19 +122,47 @@ object RideDisplaySettingsDialog {
             root.addView(ui.text(context.getString(R.string.ride_display_face_style), 14f, true, ui.muted))
             root.addView(ui.space(6))
             MobileRideFaceStyleDto.entries.forEach { face ->
-                val btn = ui.action(faceLabel(face), false) {
-                    if (!readyToEdit || saving) return@action
-                    draft = draft.copy(faceStyle = face)
-                    refreshUi()
-                }.apply {
-                    tag = "ride.display.face.${face.name.lowercase()}"
-                    textSize = 14f
-                    minHeight = ui.dp(42)
-                    minimumHeight = ui.dp(42)
+                val label = faceLabel(face)
+                val description = faceDescription(face)
+                val swatch = HorizonPreviewSwatch(context)
+                val titleView = ui.text(label, 15f, true, ui.foreground)
+                val descriptionView = ui.text(description, 12.5f, false, ui.muted).apply {
+                    maxLines = 2
                 }
-                faceButtons[face] = btn
+                val textCol = ui.column().apply {
+                    addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                    addView(
+                        descriptionView,
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = ui.dp(2)
+                        },
+                    )
+                }
+                val row = ui.row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(ui.dp(10), ui.dp(8), ui.dp(12), ui.dp(8))
+                    minimumHeight = ui.dp(56)
+                    tag = "ride.display.face.${face.name.lowercase()}"
+                    contentDescription = "$label, $description"
+                    isClickable = true
+                    isFocusable = true
+                    accessibilityDelegate = object : View.AccessibilityDelegate() {
+                        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            info.className = Button::class.java.name
+                        }
+                    }
+                    setOnClickListener {
+                        if (!readyToEdit || saving) return@setOnClickListener
+                        draft = draft.copy(faceStyle = face)
+                        refreshUi()
+                    }
+                    addView(swatch, LinearLayout.LayoutParams(ui.dp(52), ui.dp(40)).apply { marginEnd = ui.dp(12) })
+                    addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                faceRows[face] = FaceRowBinding(row, titleView, descriptionView)
                 root.addView(
-                    btn,
+                    row,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = ui.dp(6)
                     },
@@ -127,6 +191,12 @@ object RideDisplaySettingsDialog {
                     },
                 )
             }
+            root.addView(
+                ui.text(context.getString(R.string.ride_display_palette_horizon_note), 12.5f, false, ui.muted),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = ui.dp(4)
+                },
+            )
 
             root.addView(ui.space(8))
             val alarmHeader = ui.row()
@@ -173,23 +243,6 @@ object RideDisplaySettingsDialog {
             }
             root.addView(
                 sessionStripSwitch,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-
-            envelopeRibbonSwitch = Switch(context).apply {
-                text = context.getString(R.string.ride_display_envelope_ribbon)
-                textSize = 15f
-                setTextColor(ui.foreground)
-                minHeight = ui.dp(44)
-                tag = "ride.display.envelope_ribbon"
-                setOnCheckedChangeListener { _, checked ->
-                    if (!binding && readyToEdit && !saving) {
-                        draft = draft.copy(showEnvelopeRibbon = checked)
-                    }
-                }
-            }
-            root.addView(
-                envelopeRibbonSwitch,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
 
@@ -313,13 +366,16 @@ object RideDisplaySettingsDialog {
         private fun refreshUi() {
             binding = true
             val interactive = readyToEdit && !saving
-            faceButtons.forEach { (face, button) ->
+            faceRows.forEach { (face, row) ->
                 val selected = face == draft.faceStyle
-                button.isSelected = selected
-                button.isEnabled = interactive
-                button.alpha = if (interactive) 1f else 0.45f
-                button.background = ui.rounded(12, if (selected) ui.brand else ui.card, !selected)
-                button.setTextColor(if (selected) cockpitContrastInk(ui.brand) else ui.foreground)
+                row.container.isSelected = selected
+                row.container.isEnabled = interactive
+                row.container.alpha = if (interactive) 1f else 0.45f
+                row.container.background = ui.rounded(12, if (selected) ui.brand else ui.card, !selected)
+                val titleInk = if (selected) cockpitContrastInk(ui.brand) else ui.foreground
+                val detailInk = if (selected) cockpitColorWithAlpha(titleInk, 0.8f) else ui.muted
+                row.titleView.setTextColor(titleInk)
+                row.descriptionView.setTextColor(detailInk)
             }
             paletteButtons.forEach { (palette, button) ->
                 val selected = palette == draft.palette
@@ -335,10 +391,6 @@ object RideDisplaySettingsDialog {
             alarmSeekBar.isEnabled = interactive
             sessionStripSwitch.isChecked = draft.showSessionStrip
             sessionStripSwitch.isEnabled = interactive
-            envelopeRibbonSwitch.isChecked = draft.showEnvelopeRibbon
-            val ribbonInteractive = interactive && draft.faceStyle == MobileRideFaceStyleDto.FUSED
-            envelopeRibbonSwitch.isEnabled = ribbonInteractive
-            envelopeRibbonSwitch.alpha = if (ribbonInteractive) 1f else 0.45f
             saveButton?.isEnabled = interactive
             resetButton.isEnabled = !saving && (readyToEdit || loadFailed)
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE
@@ -412,12 +464,11 @@ object RideDisplaySettingsDialog {
         }
 
         private fun faceLabel(face: MobileRideFaceStyleDto): String = when (face) {
-            MobileRideFaceStyleDto.FUSED -> context.getString(R.string.ride_face_fused)
-            MobileRideFaceStyleDto.TRAIL_MAP -> context.getString(R.string.ride_face_trail_map)
-            MobileRideFaceStyleDto.ENVELOPE_RIBBON -> context.getString(R.string.ride_face_envelope_ribbon)
-            MobileRideFaceStyleDto.ROAD_SIGN -> context.getString(R.string.ride_face_road_sign)
-            MobileRideFaceStyleDto.MECHANICAL_COUNTER -> context.getString(R.string.ride_face_mechanical_counter)
-            MobileRideFaceStyleDto.SWEPT_ARC -> context.getString(R.string.ride_face_swept_arc)
+            MobileRideFaceStyleDto.HORIZON -> context.getString(R.string.ride_face_horizon)
+        }
+
+        private fun faceDescription(face: MobileRideFaceStyleDto): String = when (face) {
+            MobileRideFaceStyleDto.HORIZON -> context.getString(R.string.ride_face_horizon_description)
         }
 
         private fun paletteLabel(palette: MobileRidePaletteDto): String = when (palette) {
