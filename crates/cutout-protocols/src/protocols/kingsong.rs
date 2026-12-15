@@ -339,6 +339,16 @@ impl KingSongCodec {
 }
 
 impl ReadOnlyProtocolCodec for KingSongCodec {
+    fn identified_pack_energy(&self, series_cells: Option<u16>) -> Option<cutout_core::Energy> {
+        crate::stock_pack_capacity_wh_for_identity(
+            "KingSong",
+            self.last_banner()?,
+            series_cells,
+            None,
+        )
+        .map(cutout_core::Energy::from_watt_hours)
+    }
+
     fn protocol_id(&self) -> &'static str {
         "kingsong"
     }
@@ -603,6 +613,10 @@ mod tests {
             );
         }
         assert_eq!(codec.last_banner(), Some("KS-S22Pro"));
+        assert_eq!(
+            codec.identified_pack_energy(None),
+            Some(cutout_core::Energy::from_watt_hours(2_220))
+        );
         assert_eq!(codec.last_serial().map(|s| s.region_byte), Some(b'A'));
         assert_eq!(
             codec.last_alarms(),

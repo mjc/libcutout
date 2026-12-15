@@ -201,6 +201,22 @@ impl OnewheelFmCodec {
 }
 
 impl ReadOnlyProtocolCodec for OnewheelFmCodec {
+    fn identified_pack_energy(&self, series_cells: Option<u16>) -> Option<cutout_core::Energy> {
+        if self.access_state() != OnewheelAccessState::Unlocked {
+            return None;
+        }
+        let model = match self.generation()? {
+            OnewheelGeneration::OriginalLfp => "Onewheel Original",
+            OnewheelGeneration::PlusLfp => "Onewheel+",
+            OnewheelGeneration::XrNmc => "Onewheel+ XR",
+            OnewheelGeneration::PintNmc
+            | OnewheelGeneration::GtNmc
+            | OnewheelGeneration::Unknown(_) => return None,
+        };
+        crate::stock_pack_capacity_wh_for_identity("Future Motion", model, series_cells, None)
+            .map(cutout_core::Energy::from_watt_hours)
+    }
+
     fn protocol_id(&self) -> &'static str {
         "onewheel-fm-legacy"
     }
@@ -413,6 +429,7 @@ mod tests {
         );
         assert_eq!(codec.generation(), Some(OnewheelGeneration::XrNmc));
         assert_eq!(codec.access_state(), OnewheelAccessState::Unknown);
+        assert_eq!(codec.identified_pack_energy(None), None);
 
         // Voltage 61.8 V -> 618 (0.1 V)
         codec.ingest_notification(
@@ -439,6 +456,10 @@ mod tests {
             &mut out,
         );
         assert_eq!(codec.access_state(), OnewheelAccessState::Unlocked);
+        assert_eq!(
+            codec.identified_pack_energy(None),
+            Some(cutout_core::Energy::from_watt_hours(324))
+        );
         assert_eq!(out.len(), 3);
 
         // Verify read-only session refuses write/control commands.

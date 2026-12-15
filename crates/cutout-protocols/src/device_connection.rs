@@ -912,7 +912,7 @@ impl DeviceConnectionSession {
         {
             crate::veteran_stock_pack_capacity_wh(id.model_id, series, None)
         } else {
-            None
+            return self.device.as_ref()?.catalog_pack_energy(series);
         };
         wh.map(cutout_core::Energy::from_watt_hours)
     }

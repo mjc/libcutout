@@ -368,6 +368,18 @@ impl InMotionV2Codec {
 }
 
 impl ReadOnlyProtocolCodec for InMotionV2Codec {
+    fn identified_pack_energy(&self, series_cells: Option<u16>) -> Option<cutout_core::Energy> {
+        let model_id = match self.last_model()? {
+            InMotionV2Model::V11 { .. } => 6,
+            InMotionV2Model::V12 { .. } => 7,
+            InMotionV2Model::V13 { .. } => 8,
+            InMotionV2Model::V14 { .. } => 9,
+            InMotionV2Model::Unknown { .. } => return None,
+        };
+        crate::inmotion_v2_stock_pack_capacity_wh(model_id, series_cells, None)
+            .map(cutout_core::Energy::from_watt_hours)
+    }
+
     fn protocol_id(&self) -> &'static str {
         "inmotion-v2"
     }
@@ -546,6 +558,10 @@ mod tests {
             codec.last_model(),
             Some(InMotionV2Model::V14 { variant: 2 })
         );
+        assert_eq!(
+            codec.identified_pack_energy(None),
+            Some(cutout_core::Energy::from_watt_hours(2_400))
+        );
 
         codec.ingest_notification(
             INMOTION_V2_NOTIFY_CHANNEL,
@@ -561,6 +577,7 @@ mod tests {
                 variant: 1
             })
         );
+        assert_eq!(codec.identified_pack_energy(None), None);
 
         codec.ingest_notification(
             INMOTION_V2_NOTIFY_CHANNEL,

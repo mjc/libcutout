@@ -120,6 +120,12 @@ pub trait ReadOnlyProtocolCodec: fmt::Debug + Send {
         None
     }
 
+    /// Rated energy when this codec has identified the stock pack from wire evidence.
+    /// A generic protocol or a standalone accessory has no default vehicle battery.
+    fn identified_pack_energy(&self, _series_cells: Option<u16>) -> Option<cutout_core::Energy> {
+        None
+    }
+
     /// Read-only commands supported by this codec.
     fn capabilities(&self) -> Capabilities;
 
@@ -230,6 +236,13 @@ impl<C: ReadOnlyProtocolCodec> GenericReadOnlySession<C> {
     #[must_use]
     pub fn notification_buffer_state(&self) -> NotificationBufferState {
         self.codec.notification_buffer_state()
+    }
+
+    pub(crate) fn identified_pack_energy(
+        &self,
+        series_cells: Option<u16>,
+    ) -> Option<cutout_core::Energy> {
+        self.host.session().0.identified_pack_energy(series_cells)
     }
 
     /// Returns the next host polling tick timestamp requested by the active codec, if any.
@@ -353,6 +366,7 @@ pub(crate) trait CatalogSessionBackend: ProtocolSession + fmt::Debug + Send {
     fn is_corroborated(&self) -> bool;
     fn silent_detection_evidence_count(&self) -> u64;
     fn next_tick_at(&self) -> Option<MonotonicTimestamp>;
+    fn identified_pack_energy(&self, series_cells: Option<u16>) -> Option<cutout_core::Energy>;
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend>;
 }
 
@@ -373,6 +387,10 @@ impl<C: ReadOnlyProtocolCodec + Clone + 'static> CatalogSessionBackend
 
     fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
         Self::next_tick_at(self)
+    }
+
+    fn identified_pack_energy(&self, series_cells: Option<u16>) -> Option<cutout_core::Energy> {
+        self.codec.identified_pack_energy(series_cells)
     }
 
     fn clone_box(&self) -> Box<dyn CatalogSessionBackend> {

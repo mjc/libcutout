@@ -192,6 +192,16 @@ impl DeviceSession {
         }
     }
 
+    pub(crate) fn catalog_pack_energy(
+        &self,
+        series_cells: Option<u16>,
+    ) -> Option<cutout_core::Energy> {
+        if let DeviceSessionEngine::ReadOnly(session) = &self.engine {
+            return session.identified_pack_energy(series_cells);
+        }
+        None
+    }
+
     /// Returns the catalog protocol identifier when this session is backed by [`crate::CatalogProtocolSession`].
     #[must_use]
     pub fn catalog_protocol_id(&self) -> Option<crate::ProtocolId> {
