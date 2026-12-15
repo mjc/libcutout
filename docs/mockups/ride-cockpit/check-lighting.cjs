@@ -29,12 +29,22 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright"),
           .first()
           .click();
     await go("lights");
+    const assertStripColor = async (hex) => {
+      const expected = "rgb(" + [...Buffer.from(hex.slice(1), "hex")].join(", ") + ")";
+      const colors = await phone
+        .locator(".ledOutput circle")
+        .evaluateAll((dots) => Array.from(new Set(dots.map((dot) => getComputedStyle(dot).fill))));
+      assert.deepEqual(colors, [expected], "Every LED should render the selected RGB channels");
+    };
     for (const hex of ["#ff8e53", "#ff9ebb", "#c19eff", "#87ceff", "#86e8c6", "#fff3c9", "#ffffff"]) {
       await phone.locator('[data-color="' + hex + '"]').click();
       assert.equal(await led("color").inputValue(), hex);
-      assert.equal(await phone.locator(".ledOutput").evaluate((e) => e.style.getPropertyValue("--led")), hex);
+      await assertStripColor(hex);
     }
-    await led("color").fill("#32def0");
+    for (const hex of ["#ff0000", "#00ff00", "#0000ff", "#32def0"]) {
+      await led("color").fill(hex);
+      await assertStripColor(hex);
+    }
     await led("power").uncheck();
     assert.equal(await phone.locator(".ledOutput svg").evaluate((e) => e.style.opacity), "0");
     await led("brightness").fill("45");
@@ -83,6 +93,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright"),
     await led("sensitivity").fill("20");
     await go("led-stop");
     assert.equal(await led("color").inputValue(), "#32def0");
+    await assertStripColor("#32def0");
     await go("lightPresets");
     await go("led-apply");
     assert.equal(await led("speed").inputValue(), "255");
