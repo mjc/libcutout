@@ -221,9 +221,12 @@ class LocalLightingPanelTest {
             panel.render(
                 LightingPresentation(
                     MobileMelkLightingSessionSnapshotDto(MobileMelkLightingSessionStateDto.Ready, "melk-1", "LED strip", 0u, true),
-                    emptyList(), "melk-1", "LED strip", null, true, state, state, emptyList(), false,
+                    emptyList(), "melk-1", "LED strip", null, true, state, state, emptyList(),
+                    permissionMissing = false,
                 ),
             )
+            assertNull(panel.findViewWithTag<View>("lighting.effect.selector"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.swatches"))
             assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.mode.selector")).performClick())
             val modeDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             assertEquals(3, modeDialog.listView.adapter.count)
@@ -234,6 +237,10 @@ class LocalLightingPanelTest {
             )
             assertEquals(CutoutUi(activity).label("lighting.page.music"),
                 panel.findViewWithTag<TextView>("lighting.mode.current")?.text?.toString())
+            assertEquals(
+                activity.getString(R.string.lighting_preview_unavailable),
+                panel.findViewWithTag<View>("lighting.sample_strip")?.contentDescription,
+            )
             assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.music.selector")).performClick())
             val musicDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             assertEquals(8, musicDialog.listView.adapter.count)

@@ -21,7 +21,7 @@
     <string name="lighting_find_led_strip">Find LED strip</string>
     <string name="lighting_reconnect">Reconnect</string>
     <string name="lighting_sample_strip_description">Illustrative sample of the selected lighting color</string>
-    <string name="lighting_preview_unavailable">Effect colors are not previewed because the accessory palette is unknown.</string>
+    <string name="lighting_preview_unavailable">No color preview is available in this mode.</string>
     <string name="lighting_effect_family">Effect family</string>
     <string name="lighting_all_patterns">All patterns</string>
     <string name="lighting_pattern_label">Pattern</string>

@@ -173,8 +173,24 @@ open class LightingPanelTest {
                     check(power.isChecked && power.isEnabled)
                     check(panel.findViewWithTag<View>("lighting.swatches") != null)
                     check(panel.findViewWithTag<View>("lighting.brightness") != null)
-                    check(panel.findViewWithTag<View>("lighting.effect.selector") != null)
+                    check(panel.findViewWithTag<View>("lighting.mode.selector") != null)
+                    check(panel.findViewWithTag<View>("lighting.effect.selector") == null) {
+                        "Initial solid-color mode must not show effect controls"
+                    }
                     check(panel.findViewWithTag<View>("lighting.schedule.row") != null)
+
+                    val effect = MobileMelkLightingRestoreStateDto(
+                        true, 255u, 138u, 80u, 85u, MobileLightingPlaybackDto.Effect(1u, 0u),
+                    )
+                    panel.render(snapshot.copy(requested = effect, confirmed = effect))
+                    check(panel.findViewWithTag<View>("lighting.effect.selector") != null) {
+                        "Effect controls must appear when the requested playback is an effect"
+                    }
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.1") != null)
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.16") != null)
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.22") != null)
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.75") != null)
+                    check(panel.findViewWithTag<View>("lighting.effect.speed") != null)
 
                     panel.render(snapshot.copy(alias = "Updated accessory"))
                     check(panel.findViewWithTag<TextView>("lighting.accessory.name")?.text?.toString() == "Updated accessory")

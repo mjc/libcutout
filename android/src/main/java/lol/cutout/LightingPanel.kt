@@ -79,6 +79,7 @@ class LightingPanel(
     private var active = false
     private var current: LightingPresentation? = null
     private var selectedMode: LightingMode? = null
+    private var lastRenderedPlayback: MobileLightingPlaybackDto? = null
     private var showCustomColorWheel = false
     private var showScheduleEditor = false
     private var scheduleDraft = ScheduleDraft()
@@ -141,6 +142,11 @@ class LightingPanel(
     }
 
     fun render(value: LightingPresentation) {
+        val nextPlayback = value.requested?.playback ?: value.confirmed?.playback
+        if (lastRenderedPlayback != null && nextPlayback != lastRenderedPlayback) {
+            selectedMode = null
+        }
+        lastRenderedPlayback = nextPlayback
         current = value
         if (Looper.myLooper() != Looper.getMainLooper()) {
             post { render(value) }
@@ -306,7 +312,9 @@ class LightingPanel(
         mainCard.addView(ui.divider())
         mainCard.addView(ui.space(20))
 
-        val solidPlayback = state.playback == null || state.playback == MobileLightingPlaybackDto.Solid
+        val mode = selectedMode ?: modeFor(state.playback)
+        val solidPlayback = mode == LightingMode.COLOR &&
+            (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid)
 
         mainCard.addView(
             ColorStripSampleView(
@@ -327,7 +335,6 @@ class LightingPanel(
         )
         mainCard.addView(ui.space(18))
 
-        val mode = selectedMode ?: modeFor(state.playback)
         val effectPending = isFieldPending(commandStatus, confirmed) { it.playback == state.playback }
         mainCard.addView(modePicker(mode, effectPending))
         mainCard.addView(ui.space(12))
