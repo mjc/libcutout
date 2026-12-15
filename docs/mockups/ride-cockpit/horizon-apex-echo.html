@@ -1694,6 +1694,91 @@
     .phone [data-screen="reputation"] .row {
       min-height: 12.6cqw;
     }
+    .phone .inviteArt,
+    .phone .agenda {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      background: #211c2c;
+      display: flex;
+      gap: 3.5cqw;
+      padding: 4cqw;
+      border-radius: 4cqw;
+      align-items: center;
+      overflow-wrap: anywhere;
+    }
+    .phone .inviteArt {
+      min-height: 41cqw;
+      align-items: flex-end;
+      padding-top: 17cqw;
+      border: 1px solid #ffe4d32e;
+    }
+    .phone .inviteArt .sky:after {
+      background: linear-gradient(transparent 15%, #100d2060 44%, #100d20ed);
+    }
+    .phone .inviteArt .badgeArt {
+      margin: 0;
+      width: 15cqw;
+      flex: none;
+    }
+    .phone .inviteArt small {
+      color: #f4e9ec;
+    }
+    .phone .dateTag {
+      border-radius: 3cqw;
+      padding: 1.4cqw 2.2cqw;
+      line-height: 1.1;
+      text-align: center;
+      font-size: 3cqw;
+      font-weight: 650;
+      background: #ffcca6;
+      color: #27182a;
+    }
+    .phone .dateTag b {
+      display: block;
+      font-size: 6.3cqw;
+    }
+    .phone .sendChoices {
+      display: flex;
+      gap: 1.8cqw;
+      margin: 2cqw 0;
+    }
+    .phone .sendChoices button {
+      flex: 1;
+      font-weight: 550;
+      display: grid;
+      gap: 1.8cqw;
+      justify-items: center;
+      border-radius: 3cqw;
+      font-size: 3.6cqw;
+      background: #292333;
+      padding: 2.8cqw 0;
+    }
+    .phone .sendChoices .ic,
+    .phone .inviteArt > .ic,
+    .phone .agenda > .ic {
+      color: var(--accent);
+      width: 6cqw;
+      height: 6cqw;
+    }
+    .phone .sendChoices [aria-pressed="true"] {
+      background: #ffcca6;
+      color: #21172a;
+    }
+    .phone .sendChoices [aria-pressed="true"] .ic {
+      color: inherit;
+    }
+    .phone .inviteHint {
+      padding-top: 1.5cqw;
+      min-height: 12cqw;
+    }
+    .phone [data-screen="reviewRide"] label:not(.pair),
+    .phone [data-screen="importRide"] label {
+      display: block;
+      color: var(--dim);
+      font-size: 3.7cqw;
+      margin-top: 3cqw;
+    }
   </style>
   <main id="app"></main>
   <!-- prettier-ignore -->
@@ -3158,6 +3243,8 @@
       const communitySets = {
         Contribute: ["trailAccess", "newSpot", "reputation"],
         Reviews: ["spotUpdate", "myReports", "caseStatus"],
+        Invites: ["shareRide", "shareClub", "publicInvite"],
+        Calendar: ["importRide", "reviewRide", "calendarSave"],
         Social: ["community", "together", "club"],
         Progress: ["areas", "journey", "patches"],
         Quests: ["quests", "weekGoal", "standings"],
@@ -3192,7 +3279,16 @@
         myReports: "My contributions",
         caseStatus: "Contribution status",
       };
+      const invitationTitles = {
+        shareRide: "Share planned ride",
+        shareClub: "Share club",
+        publicInvite: "Invitation preview",
+        importRide: "Import event",
+        reviewRide: "Review imported ride",
+        calendarSave: "Add to calendar",
+      };
       const communityTitles = {
+        ...invitationTitles,
         ...contributionTitles,
         ...progressTitles,
         community: "Community",
@@ -3320,6 +3416,7 @@
         receivedBug: "Report received",
       };
       const glyphs = {
+        link: "M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2",
         medal: "M8 11 3 2h6l3 6 3-6h6l-5 9M18 16a6 6 0 1 1-12 0 6 6 0 1 1 12 0M12 14v4m-2-2h4",
         people: "M2 21v-2a7 6 0 0 1 14 0v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7M18 14q4 1 4 7",
         chat: "M4 18a10 9 0 1 1 5 2l-6 2zM8 11h8M8 14h5",
@@ -4885,7 +4982,311 @@
         }
       }
 
+      function invitationModel(id) {
+        const fresh = () => ({ limited: false, revoked: false, response: "", requested: false });
+        return {
+          kind: id === "shareClub" ? "club" : "ride",
+          club: fresh(),
+          ride: fresh(),
+          importMode: "start",
+          source: "Phone calendar",
+          saved: false,
+          editor: false,
+        };
+      }
+      function invitationScreen(s) {
+        const m = s.invitation,
+          id = s.id;
+        if (id === "shareClub" || id === "shareRide") m.kind = id === "shareClub" ? "club" : "ride";
+        const club = m.kind === "club",
+          link = m[m.kind],
+          generic = link.limited;
+        const title = generic ? "CutOut invitation" : club ? "Foothills riders" : "Saturday ride";
+        const detail = generic
+          ? "Sign in to request access"
+          : club
+            ? "Boulder · All wheels welcome"
+            : "Boulder · Sat, Jun 12 · 9 AM MDT";
+        const cover = `<div class="inviteArt">${sky(108, 372)}${generic ? ic("shield") : club ? clubMark() : '<div class="dateTag">JUN<b>12</b></div>'}<div><h2>${title}</h2><small>${detail}</small></div></div>`;
+        if (id === "shareRide" || id === "shareClub") {
+          const message = {
+            facebook: "Choose a group or your feed in Facebook. Check who can see it before posting.",
+            reddit: "Choose a community that allows links. Add a title and review the rules before posting.",
+            copy: "Link copied in this demo. Paste it into a post or message.",
+            reset: "New link ready. The old link stays off.",
+          };
+          return page(
+            club ? "Share club" : "Share ride",
+            "Link preview · Organizer",
+            link.revoked
+              ? note("Link turned off. Old posts and cached previews can still be visible.") +
+                  cta("invite-preview", "Try the old link", true) +
+                  cta("invite-reset", "Create a new link")
+              : segment(
+                  [
+                    ["invite-public", "Public details"],
+                    ["invite-private", "Request only"],
+                  ],
+                  generic ? "invite-private" : "invite-public",
+                ) +
+                  cover +
+                  row(
+                    "invite-preview",
+                    "screen",
+                    "Open as a visitor",
+                    generic ? "Name and area hidden" : "No list of riders or exact location",
+                  ) +
+                  "<h3>Share via</h3>" +
+                  `<div class="sendChoices">${["facebook", "reddit", "copy"].map((key, i) => btn("invite-" + key, ic(["people", "chat", "link"][i]) + ["Facebook", "Reddit", "Copy link"][i], "", `aria-pressed="${link.response === key}"`)).join("")}</div>` +
+                  `<p class="inviteHint" role="status">${message[link.response] || "Simulated sharing. Other apps may keep previews after you turn off a link."}</p>` +
+                  cta("invite-revoke", "Turn off link", true),
+          );
+        }
+        if (id === "publicInvite") {
+          return page(
+            "Invitation",
+            "Visitor preview · CutOut web",
+            link.revoked
+              ? note("This invitation is unavailable. Ask the organizer for a new link.") + cta("back", "Go back")
+              : cover +
+                  (link.requested
+                    ? note("Request sent. The organizer will review it before sharing details.")
+                    : generic
+                      ? note("Only the organizer can approve your request.") +
+                        cta("invite-request", "Sign in and request access")
+                      : (club
+                          ? note("Meet local riders for easy weekend loops around Boulder.")
+                          : pair("Distance", "14.8 mi") +
+                            pair("Pace", "Easy") +
+                            note("Join the ride in CutOut to see the meeting point.")) +
+                        cta(club ? "club" : "meet", club ? "View club in CutOut" : "View ride in CutOut") +
+                        (club ? "" : cta("calendarSave", "Add to calendar", true))),
+          );
+        }
+        if (id === "calendarSave") {
+          return page(
+            "Add to calendar",
+            "Saturday ride · One event",
+            `<div class="agenda"><div class="dateTag">JUN<b>12</b></div><div><h2>Saturday ride</h2><small>9 – 11 AM · Mountain time</small></div></div>` +
+              pair("Area", "Boulder") +
+              pair("Includes", "Ride link") +
+              note(
+                "The meeting point and rider list stay in CutOut. Open the ride before you leave to check for changes.",
+              ) +
+              (m.editor
+                ? pair("Calendar", "Personal") +
+                  cta("invite-save", "Save event") +
+                  cta("invite-skip", "Cancel", true)
+                : m.saved
+                  ? note("Saved to your sample calendar.") + cta("meet", "Check ride details")
+                  : cta("invite-editor", "Open calendar editor") +
+                    cta("invite-fileout", "Save an .ics file", true)) +
+              (m.fileout ? '<p role="status">Sample file ready. No download in this demo.</p>' : ""),
+          );
+        }
+        if (id === "importRide") {
+          const choices = {
+            start: row("invite-ask", "date", "Phone calendar", "Choose one event on this device"),
+            ask:
+              note(
+                "Allow calendar access to browse events on this phone? Only the event you choose goes into a draft.",
+              ) +
+              cta("invite-allow", "Allow in demo") +
+              cta("invite-deny", "Don’t allow", true),
+            denied:
+              note("Calendar access is off. Open a file or use a link instead.") +
+              cta("invite-ask", "Try calendar again", true),
+            list:
+              "<h3>Saturday, June 12</h3>" +
+              row("invite-cal", "date", "Creek loop", "Personal · 9 AM · Saved from Facebook") +
+              row("invite-later", "date", "Lakeside roll", "Weekend rides · 4 PM · Repeats weekly"),
+            file:
+              "<h3>On this phone</h3>" +
+              row("invite-ics", "date", "creek-loop.ics", "One event · Saturday, June 12") +
+              row("invite-cancelled", "history", "creek-update.ics", "Cancellation · Same event"),
+            cancelled:
+              note("This file cancels Creek loop. Your existing ride has not changed.") +
+              cta("invite-file", "Pick another file", true),
+            link:
+              `<label>Facebook event or Reddit post<input data-pref="sourceLink" type="url" placeholder="Paste a link" maxlength="500"></label>` +
+              segment(
+                [
+                  ["invite-fb", "Facebook example"],
+                  ["invite-rd", "Reddit example"],
+                ],
+                m.sample,
+              ) +
+              `<small>Keep this link on your phone. Enter the ride details yourself.</small>` +
+              cta("invite-manual", "Start a draft") +
+              '<p role="alert" class="hot"></p>',
+          };
+          return page(
+            "Import event",
+            "One occurrence · Private until you share",
+            choices[m.importMode] +
+              (m.importMode !== "file"
+                ? row("invite-file", "date", "Open an .ics file", "No calendar access needed")
+                : "") +
+              (m.importMode !== "link"
+                ? row("invite-link", "link", "Paste a link", "Facebook event or Reddit post")
+                : "") +
+              (m.importMode === "start"
+                ? note("Already saved a Facebook event to your calendar? Pick it from there.")
+                : cta("invite-start", "All import options", true)),
+          );
+        }
+        const manual = ["Facebook", "Reddit"].includes(m.source);
+        const summary = () =>
+          `<div class="agenda">${ic("date")}<div><h2>${escapeText(s.prefs["Ride title"] ?? "Creek loop")}</h2><small>${escapeText(s.prefs["Date and time"] ?? "Jun 12 · 9 – 11 AM MDT")}</small></div></div>`;
+        const audience = s.prefs["Ride audience"] || "Private draft";
+        if (m.published)
+          return page(
+            "Ride planned",
+            audience,
+            summary() + note("No guests were imported or invited.") + cta("importRide", "Import another event"),
+          );
+        if (m.confirm)
+          return page(
+            "Review ride",
+            m.source + " · One occurrence",
+            summary() +
+              pair("Audience", audience) +
+              note("No meeting point, guest list, notes or source link will be shared.") +
+              cta("invite-publish", "Publish ride") +
+              cta("invite-edit", "Edit draft", true),
+          );
+        return page(
+          "Ride draft",
+          m.source + " · Only you",
+          (m.match
+            ? note("You’ve already imported this event. The original ride stays as it is.") +
+              cta("invite-distinct", "Create a separate draft", true)
+            : field("Ride title", manual ? "" : "Creek loop") +
+              field("Date and time", manual ? "" : "Jun 12 · 9 – 11 AM MDT") +
+              `<label>Ride audience<select data-pref="Ride audience"><option>Private draft</option><option>Friends</option><option>Foothills club</option></select></label>` +
+              check("I can organize this ride") +
+              cta("invite-review", "Review before publishing") +
+              '<p role="alert" class="hot"></p>') + cta("invite-discard", "Discard draft", true),
+        );
+      }
+      function invitationAction(s, key, phone) {
+        const m = s.invitation,
+          l = m[m.kind],
+          p = s.prefs;
+        const error = (msg) => {
+          phone.querySelector('[role="alert"]').textContent = msg;
+          return false;
+        };
+        function clearDraft() {
+          for (const k of ["Ride title", "Date and time", "Ride audience", "I can organize this ride"]) delete p[k];
+          m.confirm = m.published = m.match = false;
+        }
+        switch (key) {
+          case "public":
+          case "private":
+            l.limited = key === "private";
+            l.response = "";
+            l.requested = false;
+            break;
+          case "revoke":
+            l.revoked = true;
+            break;
+          case "reset":
+            Object.assign(l, { revoked: false, requested: false, response: "reset" });
+            break;
+          case "preview":
+            return "publicInvite";
+          case "request":
+            l.requested = true;
+            break;
+          case "copy":
+          case "facebook":
+          case "reddit":
+            l.response = key;
+            break;
+          case "editor":
+          case "skip":
+          case "save":
+            m.editor = key === "editor";
+            m.saved = key === "save";
+            m.fileout = false;
+            break;
+          case "fileout":
+            m.fileout = true;
+            break;
+          case "fb":
+          case "rd":
+            m.sample = "invite-" + key;
+            p.sourceLink =
+              key === "fb"
+                ? "https://www.facebook.com/events/123456/"
+                : "https://www.reddit.com/r/example/comments/demo/";
+            break;
+          case "manual":
+          case "cal":
+          case "later":
+          case "ics": {
+            let source = key === "ics" ? "iCalendar file" : "Phone calendar";
+            if (key === "manual") {
+              const u = String(p.sourceLink || "");
+              if (/^https:\/\/(?:www\.|m\.)?facebook\.com\/events\/\d+\/?(?:[?#].*)?$/i.test(u))
+                source = "Facebook";
+              else if (
+                /^https:\/\/(?:(?:www\.)?reddit\.com\/r\/[\w]+\/comments\/[\w]+|redd\.it\/[\w]+)(?:\/.*)?$/i.test(u)
+              )
+                source = "Reddit";
+              else return error("Use a Facebook event or Reddit post link.");
+            }
+            clearDraft();
+            m.source = source;
+            if (key === "later") {
+              p["Ride title"] = "Lakeside roll";
+              p["Date and time"] = "Jun 12 · 4 – 6 PM MDT";
+            }
+            m.occurrence =
+              key === "manual"
+                ? p.sourceLink.split(/[?#]/)[0].replace(/\/$/, "")
+                : key === "later"
+                  ? "lake"
+                  : "creek";
+            m.match = m.completed?.has(m.occurrence);
+            return "reviewRide";
+          }
+          case "distinct":
+            m.match = false;
+            break;
+          case "review":
+            if (
+              !["Ride title", "Date and time"].every((k) => phone.querySelector(`[data-pref="${k}"]`).value.trim())
+            )
+              return error("Add a title, date, time and time zone.");
+            if (!p["Ride audience"] || p["Ride audience"] === "Private draft" || !p["I can organize this ride"])
+              return error("Choose an audience and confirm you can organize this ride.");
+            m.confirm = true;
+            break;
+          case "edit":
+            m.confirm = false;
+            break;
+          case "publish":
+            m.published = true;
+            (m.completed ??= new Set()).add(m.occurrence ?? "creek");
+            m.importMode = "start";
+            m.sample = null;
+            delete p.sourceLink;
+            break;
+          case "discard":
+            clearDraft();
+            delete p.sourceLink;
+            m.sample = m.occurrence = null;
+            m.importMode = "start";
+            return "importRide";
+          default:
+            m.importMode = { allow: "list", deny: "denied" }[key] || key;
+        }
+      }
+
       function socialScreen(s, search) {
+        if (Object.hasOwn(invitationTitles, s.id)) return invitationScreen(s);
         if (Object.hasOwn(contributionTitles, s.id)) return contributorScreen(s);
         if (Object.hasOwn(progressTitles, s.id)) return progressScreen(s);
         const a = s.social,
@@ -4996,6 +5397,7 @@
               "<h3>Invitations</h3>" +
                 ((a.blocked ? blocked : meetup + people()) + (a.checked || a.lost ? liveRow : "")) +
                 (a.hosting ? row("planRide", "date", "Sunday roll", "Hosting · 10 AM") : "") +
+                row("importRide", "date", "Import event", "Calendar, file or link") +
                 cta("planRide", a.hosting ? "Manage Sunday roll" : "Plan a ride") +
                 clubLink +
                 row("compose", "plus", "Share a ride"),
@@ -5136,7 +5538,9 @@
                           "Easy pace · 14.8 mi on paved paths. Join to see the meeting point. Location sharing is optional.",
                         ) +
                         cta("social-join", "Join ride") +
-                        clubLink),
+                        clubLink) +
+                    row("shareRide", "send", "Share ride", "Facebook, Reddit or copy link") +
+                    row("calendarSave", "date", "Add to calendar"),
             );
           case "together":
             if (!a.checked)
@@ -5239,6 +5643,7 @@
                 (a.blocked ? "" : "<h3>Next ride</h3>") +
                 meetup +
                 people() +
+                row("shareClub", "send", "Share club", "Facebook, Reddit or copy link") +
                 row("membership", "people", "Members", a.member ? "Manage membership" : "Club details") +
                 row("territory", "target", "Territory", "Explore this week’s tiles") +
                 row("planRide", "plus", "Plan a ride"),
@@ -6304,6 +6709,7 @@
         const example = ["reviewBug", "pendingBug"].includes(id);
         return {
           id,
+          invitation: invitationModel(id),
           contributor: contributorModel(id),
           social: socialModel(id),
           files,
@@ -6457,6 +6863,14 @@
           if (!button) return;
           let to = button.dataset.to;
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (to?.startsWith("invite-")) {
+            const target = invitationAction(s, to.slice(7), phone);
+            if (target === false) return;
+            if (target) return open(target);
+            render(top);
+            phone.querySelector(`[data-to="${to}"]`)?.focus({ preventScroll: true });
+            return;
+          }
           if (to?.startsWith("trust-")) {
             const target = contributorAction(s, to.slice(6), phone);
             if (target === false) return;
