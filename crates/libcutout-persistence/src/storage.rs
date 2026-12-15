@@ -3861,13 +3861,17 @@ impl RideDatabase {
     }
 
     /// Loads saved Horizon scene preferences, defaulting to Summer at Sunset.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid, the database is closed, or stored
+    /// values cannot be decoded.
     pub fn horizon_scene_preferences(
         &self,
         device_identity: &str,
     ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
         let device_identity = normalize_stored_text(device_identity, "device identity")?;
         self.request(|reply| {
-            Command::RideDisplay(ride_display::Command::LoadSceneForDevice {
+            Command::RideDisplay(ride_display::Command::LoadScene {
                 device_identity,
                 reply,
             })
@@ -3875,6 +3879,10 @@ impl RideDatabase {
     }
 
     /// Persists Horizon season and sky-time preferences for one device identity.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid, the database is closed, or SQLite
+    /// cannot persist the preference row.
     pub fn save_horizon_scene_preferences(
         &self,
         device_identity: &str,
@@ -3882,7 +3890,7 @@ impl RideDatabase {
     ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
         let device_identity = normalize_stored_text(device_identity, "device identity")?;
         self.request(|reply| {
-            Command::RideDisplay(ride_display::Command::SaveSceneForDevice {
+            Command::RideDisplay(ride_display::Command::SaveScene {
                 device_identity,
                 preferences,
                 reply,

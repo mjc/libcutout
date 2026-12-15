@@ -133,11 +133,11 @@ pub(super) enum Command {
         preferences: RideDisplayPreferences,
         reply: Reply<RideDisplayPreferences>,
     },
-    LoadSceneForDevice {
+    LoadScene {
         device_identity: String,
         reply: Reply<HorizonScenePreferences>,
     },
-    SaveSceneForDevice {
+    SaveScene {
         device_identity: String,
         preferences: HorizonScenePreferences,
         reply: Reply<HorizonScenePreferences>,
@@ -160,13 +160,13 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
         } => {
             let _ = reply.send(save_for_device(connection, &device_identity, preferences));
         }
-        Command::LoadSceneForDevice {
+        Command::LoadScene {
             device_identity,
             reply,
         } => {
             let _ = reply.send(load_scene_for_device(connection, &device_identity));
         }
-        Command::SaveSceneForDevice {
+        Command::SaveScene {
             device_identity,
             preferences,
             reply,

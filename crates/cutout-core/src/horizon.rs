@@ -179,11 +179,11 @@ impl RideEfficiencyTracker {
             return;
         }
         // Trapezoidal integration. Signed power includes regenerative contribution.
-        let mean_power = (i128::from(previous.power_mw) + i128::from(power_mw)) / 2;
+        let mean_power = i128::midpoint(i128::from(previous.power_mw), i128::from(power_mw));
         self.energy_milliwatt_milliseconds = self
             .energy_milliwatt_milliseconds
             .saturating_add(mean_power.saturating_mul(i128::from(elapsed)));
-        let mean_speed = (u64::from(previous.speed_mm_s) + u64::from(speed_mm_s)) / 2;
+        let mean_speed = u64::midpoint(u64::from(previous.speed_mm_s), u64::from(speed_mm_s));
         self.distance_millimetres = self
             .distance_millimetres
             .saturating_add(mean_speed.saturating_mul(elapsed) / 1000);
@@ -213,7 +213,7 @@ impl RideEfficiencyTracker {
             return unavailable_efficiency();
         };
         estimate_ride_efficiency(
-            energy_mwh.min(i128::from(u64::MAX)) as u64,
+            u64::try_from(energy_mwh).unwrap_or(u64::MAX),
             self.distance_millimetres,
             sample.battery_percent,
             sample.pack_capacity_wh,
@@ -251,14 +251,18 @@ pub fn estimate_ride_efficiency(
             estimated_range_meters: None,
         };
     }
-    let km_tenths = u128::from(energy_milliwatt_hours)
-        .saturating_mul(10_000)
-        .div_ceil(u128::from(distance_millimetres))
-        .min(u128::from(u32::MAX)) as u32;
-    let mile_tenths = u64::from(km_tenths)
-        .saturating_mul(1_609_344)
-        .div_ceil(1_000_000)
-        .min(u64::from(u32::MAX)) as u32;
+    let km_tenths = u32::try_from(
+        u128::from(energy_milliwatt_hours)
+            .saturating_mul(10_000)
+            .div_ceil(u128::from(distance_millimetres)),
+    )
+    .unwrap_or(u32::MAX);
+    let mile_tenths = u32::try_from(
+        u64::from(km_tenths)
+            .saturating_mul(1_609_344)
+            .div_ceil(1_000_000),
+    )
+    .unwrap_or(u32::MAX);
     let remaining_wh = match (
         remaining_battery_percent.filter(|p| *p <= 100),
         pack_capacity_wh.filter(|v| *v > 0),
@@ -267,7 +271,7 @@ pub fn estimate_ride_efficiency(
         _ => None,
     };
     let range = remaining_wh.filter(|wh| *wh > 0).map(|wh| {
-        (u128::from(wh) * 10_000 / u128::from(km_tenths)).min(u128::from(u32::MAX)) as u32
+        u32::try_from(u128::from(wh) * 10_000 / u128::from(km_tenths)).unwrap_or(u32::MAX)
     });
     RideEfficiencyProjection {
         status: RideEfficiencyStatus::Ready,
@@ -422,7 +426,9 @@ pub fn project_horizon_power_flow(
         power_milliwatts.unwrap_or(0).unsigned_abs()
     };
     // Match the mockup's square-root curve, with 5 kW as an illustrative visual reference.
-    let normalized = ((magnitude as f64 / 5_000_000.0).sqrt().min(1.0) * 1000.0).round() as u16;
+    // sqrt(magnitude / 5_000_000) * 1000 == sqrt(magnitude / 5).
+    let clamped_mw = u32::try_from(magnitude.min(5_000_000)).unwrap_or(5_000_000);
+    let normalized = u16::try_from((u64::from(clamped_mw) / 5).isqrt()).unwrap_or(1000);
     HorizonPowerFlowProjection {
         power_milliwatts: if is_stale || is_charging {
             None
@@ -449,8 +455,9 @@ pub fn project_horizon_footpad_ridge(
         left_glow_permille: 0,
         right_glow_permille: 0,
     };
-    if !matches!(kind, VehicleKind::ElectricUnicycle | VehicleKind::Onewheel) {
-        return empty(HorizonFootpadRidgeMode::Hidden);
+    match kind {
+        VehicleKind::ElectricUnicycle | VehicleKind::Onewheel => {}
+        _ => return empty(HorizonFootpadRidgeMode::Hidden),
     }
     if is_stale {
         return empty(HorizonFootpadRidgeMode::Unavailable);
@@ -472,8 +479,11 @@ pub fn project_horizon_footpad_ridge(
         (false, false) => HorizonFootpadContactSummary::NoContact,
     };
     let analog = pad.adc1_milliunits.is_some() || pad.adc2_milliunits.is_some();
-    let glow =
-        |value: Option<i32>| value.map_or(0, |v| (v.clamp(0, 3300) as u32 * 1000 / 3300) as u16);
+    let glow = |value: Option<i32>| {
+        value.map_or(0, |v| {
+            u16::try_from(v.clamp(0, 3300).cast_unsigned() * 1000 / 3300).unwrap_or(1000)
+        })
+    };
     HorizonFootpadRidgeProjection {
         mode: if analog {
             HorizonFootpadRidgeMode::Analog

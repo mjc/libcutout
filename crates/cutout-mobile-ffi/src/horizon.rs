@@ -1,4 +1,4 @@
-//! UniFFI surface for Horizon Ride projections and scene preferences.
+//! `UniFFI` surface for Horizon Ride projections and scene preferences.
 
 use std::sync::{Arc, Mutex};
 
@@ -128,6 +128,7 @@ pub struct MobileRideEfficiencyTrackerHandle {
 #[uniffi::export]
 impl MobileRideEfficiencyTrackerHandle {
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
@@ -364,6 +365,14 @@ pub fn mobile_estimate_ride_efficiency(
 #[uniffi::export]
 impl RideDatabaseHandle {
     /// Loads the per-device Horizon scene, defaulting to Summer at Sunset.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError`] when the device identity is invalid, the database is
+    /// closed, or stored scene values cannot be decoded.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exported methods take owned String parameters"
+    )]
     pub fn horizon_scene_preferences(
         &self,
         device_identity: String,
@@ -375,6 +384,14 @@ impl RideDatabaseHandle {
     }
 
     /// Saves the per-device Horizon scene selection.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError`] when the device identity is invalid, the database is
+    /// closed, or SQLite cannot persist the preference row.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI exported methods take owned String parameters"
+    )]
     pub fn save_horizon_scene_preferences(
         &self,
         device_identity: String,
