@@ -1132,7 +1132,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         compact: Bool,
         includesTopBar: Bool
     ) -> some View {
-        let horizonReserve = (scenicHeight * 0.40).rounded()
+        let bannerTop = (scenicHeight * (240.0 / 470.0)).rounded()
         return ZStack(alignment: .top) {
             ZStack {
                 RideHorizonBackdrop(isStale: effectivelyStale)
@@ -1151,21 +1151,19 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
                 speedHeroReadout(pointSize: speedPointSize, compact: compact)
 
-                Spacer(minLength: 8)
-
-                if let banner = statusState.bannerSpec {
-                    RideHorizonStatusBanner(
-                        text: banner.text,
-                        fill: banner.fill,
-                        compact: compact
-                    )
-                    .accessibilityIdentifier(banner.identifier)
-                    .padding(.bottom, max(12, horizonReserve - (compact ? 28 : 36)))
-                } else {
-                    Spacer(minLength: horizonReserve)
-                }
+                Spacer(minLength: 0)
             }
-            .frame(height: scenicHeight, alignment: .top)
+            .frame(height: max(120, bannerTop - (compact ? 4 : 6)), alignment: .top)
+
+            if let banner = statusState.bannerSpec {
+                RideHorizonStatusBanner(
+                    text: banner.text,
+                    fill: banner.fill,
+                    compact: compact
+                )
+                .accessibilityIdentifier(banner.identifier)
+                .padding(.top, bannerTop)
+            }
         }
         .frame(height: scenicHeight)
         .clipped()
