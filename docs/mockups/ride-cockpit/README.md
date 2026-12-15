@@ -2,6 +2,22 @@
 
 Interactive HTML mockups and PNG renders for the cross-PEV Ride cockpit, multi-vehicle Garage, Map, and synced Ride Detail screens. All readings are simulated.
 
+## Horizon Social
+
+Open [Social](horizon-apex-echo.html#app/social) or [download the offline walkthrough and seven screen sheets](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**. The [social roadmap](https://lific.mjc.lol/LIBCU/pages/307) connects these examples to the delivery plans.
+
+The phones are independent examples. Stay on one phone to follow a task. Use the screen menu to reset that phone or jump to any of the 26 Community screens. Changing groups resets all examples. On narrow displays, use the screen menu in place of the group buttons.
+
+- [Social](horizon-apex-echo.html#app/social) opens the feed, a live ride and a club. Tap the heart, add a comment, save the route or use **+** to share your own ride.
+- [People](horizon-apex-echo.html#app/people) starts with Kai. Open Alex’s profile, invite Alex and choose **View as Alex** to accept. Send a message and open the ride invitation in the conversation.
+- [Meetups](horizon-apex-echo.html#app/meetups) shows the meeting point after you join. Simulate a route change, confirm it and check in. Open **Share my location** to opt in for this ride. Try **Simulate signal loss → Stop sharing → Reconnect**.
+- [Sharing](horizon-apex-echo.html#app/sharing) lets you compare a distance-only post with ride stats. Publish to friends, then remove the post. The saved ride stays on the phone.
+- [Clubs](horizon-apex-echo.html#app/clubs) separates membership, distance challenges and territory contributions. Leave the club through **Members** to end both activities.
+- [Discover](horizon-apex-echo.html#app/discover) lets you save a route, preview guidance, inspect a segment or bookmark a build and its read-only tune.
+- [Privacy](horizon-apex-echo.html#app/privacy) covers profile visibility, notification choices, muting, reporting and blocking. Try blocking Alex from the shield on the live ride.
+
+Riders, messages, positions and network changes are simulated. The walkthrough runs locally. It never sends messages, requests GPS or changes a vehicle.
+
 ## Horizon Ride by vehicle type
 
 Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and eight screen sheets](horizon-drive.zip). This study updates the Ride instrument in the earlier app walkthrough. Select a phone to enlarge it. Select it again to return to the comparison.
@@ -19,7 +35,7 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 24 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
 
-**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. On a phone, use the screen menu to jump to any of the 71 views. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
+**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. The original app archive has 71 views. The HTML source and Social archive include those views and 26 Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
 
 - On [Devices](horizon-apex-echo.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
 - In [Garage](horizon-apex-echo.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.
