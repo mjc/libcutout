@@ -6,14 +6,15 @@ use cutout_core::{DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile
 use cutout_protocols::{VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
 
 use crate::{
-    CutoutSessionStateHandle, MobileConnectionAttemptTokenDto, MobileDemoTelemetryFrameDto,
-    MobileDemoVehicleProfileDto, MobileDeviceActionIdDto, MobileDeviceActionStepDto,
-    MobileDeviceSessionStepDto, MobileGattFingerprintDto, MobileGattRoleDto,
-    MobileHeadroomTraceProjectionDto, MobileMonotonicMillisDto, MobileRideSessionPeaksDto,
-    MobileSessionInputDto, MobileSessionInputKindDto, MobileSessionOutputKindDto,
-    MobileSettingIdDto, MobileSettingStatusDto, MobileSettingTransportStatusDto,
-    MobileSettingValueDto, MobileVehicleKindDto, MobileVerificationStatusDto,
-    MobileVescDrivetrainDraft,
+    BatteryCurrent, BatteryCurrentReading, CutoutSessionStateHandle,
+    MobileConnectionAttemptTokenDto, MobileDemoTelemetryFrameDto, MobileDemoVehicleProfileDto,
+    MobileDeviceActionIdDto, MobileDeviceActionStepDto, MobileDeviceSessionStepDto,
+    MobileGattFingerprintDto, MobileGattRoleDto, MobileHeadroomTraceProjectionDto,
+    MobileMonotonicMillisDto, MobileRideSessionPeaksDto, MobileSessionInputDto,
+    MobileSessionInputKindDto, MobileSessionOutputKindDto, MobileSettingIdDto,
+    MobileSettingStatusDto, MobileSettingTransportStatusDto, MobileSettingValueDto,
+    MobileValueQualityDto, MobileValueSourceDto, MobileVehicleKindDto, MobileVerificationStatusDto,
+    MobileVescDrivetrainDraft, Power, PowerFlowDirection, PowerReading,
 };
 
 const REFLOAT_DEFAULT_CONFIG: &[u8] = include_bytes!(
@@ -333,7 +334,53 @@ impl MobileFakeDemoDevice {
             return tick_session(&self.session_state, &inner.token, monotonic_ms);
         }
 
-        ingest_telemetry_for_frame(&self.session_state, &inner, &frame, monotonic_ms, false)
+        let mut step =
+            ingest_telemetry_for_frame(&self.session_state, &inner, &frame, monotonic_ms, false);
+        if inner.profile == DemoVehicleProfile::ElectricUnicycle && step.result.error.is_none() {
+            // Veteran reports current magnitude without a reliable polarity. The simulator
+            // owns the signed direction, so use it for this successfully ingested demo sample.
+            let at = MobileMonotonicMillisDto {
+                milliseconds: monotonic_ms,
+            };
+            let milliamps = frame.battery_current_milliamps;
+            let value = if milliamps > 0 {
+                BatteryCurrent::CurrentOut {
+                    milliamps: milliamps.unsigned_abs(),
+                }
+            } else if milliamps < 0 {
+                BatteryCurrent::CurrentIn {
+                    milliamps: milliamps.unsigned_abs(),
+                }
+            } else {
+                BatteryCurrent::Zero
+            };
+            step.telemetry.battery_current = Some(BatteryCurrentReading {
+                value,
+                source: MobileValueSourceDto::Reported,
+                quality: MobileValueQualityDto::Known,
+                verification: MobileVerificationStatusDto::Unverified,
+            });
+            step.telemetry.battery_current_observed_at_ms = Some(at);
+            step.telemetry.power = Some(PowerReading {
+                value: Power {
+                    value: i64::from(frame.power_milliwatts),
+                },
+                source: MobileValueSourceDto::Reported,
+                quality: MobileValueQualityDto::Known,
+                verification: MobileVerificationStatusDto::Unverified,
+            });
+            step.telemetry.power_observed_at_ms = Some(at);
+            step.telemetry.power_flow = Some(if milliamps > 0 {
+                PowerFlowDirection::Discharge
+            } else if milliamps < 0 && frame.speed_mm_per_s > 0 {
+                PowerFlowDirection::Regeneration
+            } else if milliamps < 0 {
+                PowerFlowDirection::Charging
+            } else {
+                PowerFlowDirection::Zero
+            });
+        }
+        step
     }
 
     /// Schedules a telemetry dropout window covering `[start_ms, start_ms + duration_ms)`.
@@ -1574,6 +1621,15 @@ mod tests {
                     step.telemetry.battery_current.is_some(),
                     "first moving EUC step should ingest selector 0 pack current"
                 );
+                assert_eq!(
+                    step.telemetry.power.map(|power| power.value.value),
+                    Some(i64::from(frame.power_milliwatts)),
+                    "returned telemetry power should follow the moving simulator frame"
+                );
+                assert_eq!(
+                    step.telemetry.power_observed_at_ms,
+                    step.telemetry.battery_current_observed_at_ms
+                );
             }
         }
     }
@@ -1749,8 +1805,21 @@ mod tests {
     #[test]
     fn dropout_causes_staleness_then_recovers_and_reset_clears_peaks() {
         let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let moving = device.step(1_500, 200);
+        assert_eq!(
+            moving.telemetry.power.map(|power| power.value.value),
+            Some(i64::from(device.latest_frame().power_milliwatts))
+        );
         device.inject_dropout(2_000, 3_000);
-        for t in (0..=4_500).step_by(500) {
+        let dropout_step = device.step(2_000, 200);
+        assert_ne!(
+            dropout_step.telemetry.power_observed_at_ms,
+            Some(MobileMonotonicMillisDto {
+                milliseconds: device.monotonic_ms(),
+            }),
+            "a tick during dropout must not refresh the power observation clock"
+        );
+        for t in (2_500..=4_500).step_by(500) {
             let _ = device.step(t, 200);
         }
         let stale = device.headroom_trace(4_500, 2_000, 200);
@@ -1770,6 +1839,13 @@ mod tests {
                 .any(|point| !point.connected_to_previous)
         );
         assert!(device.session_peaks().max_speed_mm_per_s.is_some());
+
+        device.set_parked(true);
+        let parked = device.step(6_250, 200);
+        assert_eq!(
+            parked.telemetry.power.map(|power| power.value.value),
+            Some(i64::from(device.latest_frame().power_milliwatts))
+        );
 
         device.reset();
         assert_eq!(device.headroom_trace(6_000, 2_000, 200).points.len(), 0);
