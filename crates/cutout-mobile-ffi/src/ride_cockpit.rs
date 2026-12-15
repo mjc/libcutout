@@ -613,6 +613,7 @@ mod tests {
 
     fn empty_snapshot() -> MobileTelemetrySnapshotDto {
         MobileTelemetrySnapshotDto {
+            pack_capacity_wh: None,
             at_ms: None,
             speed_observed_at_ms: None,
             battery_current_observed_at_ms: None,

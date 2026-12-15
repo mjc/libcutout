@@ -141,7 +141,14 @@ impl MobileRideEfficiencyTrackerHandle {
         speed_mm_per_s: u32,
         battery_percent: Option<u8>,
         pack_capacity_wh: Option<u32>,
+        battery_observed_at_ms: Option<u64>,
     ) {
+        // A late speed packet must not refresh an old battery reading.
+        let battery_percent = battery_percent.filter(|_| {
+            battery_observed_at_ms
+                .and_then(|at| timestamp_ms.checked_sub(at))
+                .is_some_and(|age| age <= cutout_core::RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS)
+        });
         let mut inner = self
             .inner
             .lock()
@@ -556,12 +563,12 @@ mod tests {
     #[test]
     fn efficiency_tracker_learns_then_readies_and_resets() {
         let tracker = MobileRideEfficiencyTrackerHandle::new();
-        tracker.record_sample(0, 1_000_000, 100_000, Some(50), Some(1_000));
+        tracker.record_sample(0, 1_000_000, 100_000, Some(50), Some(1_000), Some(0));
         assert_eq!(
             tracker.projection(0, false).status,
             MobileRideEfficiencyStatusDto::Learning
         );
-        tracker.record_sample(5_000, 1_000_000, 100_000, Some(50), Some(1_000));
+        tracker.record_sample(5_000, 1_000_000, 100_000, Some(50), Some(1_000), Some(0));
         assert_eq!(
             tracker.projection(5_000, false).status,
             MobileRideEfficiencyStatusDto::Ready
@@ -570,6 +577,16 @@ mod tests {
             tracker.projection(5_000, true).status,
             MobileRideEfficiencyStatusDto::Unavailable
         );
+        assert!(
+            tracker
+                .projection(5_000, false)
+                .estimated_range_meters
+                .is_some()
+        );
+        tracker.record_sample(5_001, 1_000_000, 100_000, Some(50), Some(1_000), Some(0));
+        let stale_battery = tracker.projection(5_001, false);
+        assert!(stale_battery.wh_per_km_tenths.is_some());
+        assert_eq!(stale_battery.estimated_range_meters, None);
         let projection =
             mobile_estimate_ride_efficiency(50_000, 1_000_000, Some(50), Some(1_000), false);
         assert_eq!(projection.status, MobileRideEfficiencyStatusDto::Ready);

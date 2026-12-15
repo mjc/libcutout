@@ -1431,6 +1431,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let balanceAngle: Angle?
     public let roll: Angle?
     public let footpad: FootpadTelemetry?
+    public let packCapacityWh: UInt32?
     public let batteryLevelReported: BatteryLevel?
     public let batteryLevelReportedObservedAt: MonotonicMilliseconds?
     public let batteryLevelEstimated: BatteryLevel?
@@ -1473,6 +1474,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         balanceAngle: Angle? = nil,
         roll: Angle? = nil,
         footpad: FootpadTelemetry? = nil,
+        packCapacityWh: UInt32? = nil,
         batteryLevelReported: BatteryLevel? = nil,
         batteryLevelReportedObservedAt: MonotonicMilliseconds? = nil,
         batteryLevelEstimated: BatteryLevel? = nil,
@@ -1514,6 +1516,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.balanceAngle = balanceAngle
         self.roll = roll
         self.footpad = footpad
+        self.packCapacityWh = packCapacityWh
         self.batteryLevelReported = batteryLevelReported
         self.batteryLevelReportedObservedAt = batteryLevelReportedObservedAt
         self.batteryLevelEstimated = batteryLevelEstimated
@@ -1595,6 +1598,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             balanceAngle: dto.balanceAngle?.value,
             roll: dto.roll?.value,
             footpad: dto.footpad.map(FootpadTelemetry.init),
+            packCapacityWh: dto.packCapacityWh,
             batteryLevelReported: dto.batteryLevelReported?.value,
             batteryLevelReportedObservedAt: dto.batteryLevelReportedObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)

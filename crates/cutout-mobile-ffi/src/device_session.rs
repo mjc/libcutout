@@ -516,6 +516,7 @@ impl From<DeviceConnectionStep> for MobileDeviceSessionStepDto {
             .zip(value.session.connection.token.as_ref())
             .map(|(profile, token)| MobileVescDrivetrainContextDto::from_profile(profile, token));
         let mut telemetry: MobileTelemetrySnapshotDto = value.telemetry.into();
+        telemetry.pack_capacity_wh = value.pack_energy.map(cutout_core::Energy::as_watt_hours);
         telemetry.vesc_drivetrain_context = context;
         telemetry.configured_vesc_drivetrains = value
             .session
@@ -529,9 +530,23 @@ impl From<DeviceConnectionStep> for MobileDeviceSessionStepDto {
                     .map(|profile| MobileVescDrivetrainContextDto::from_profile(*profile, token))
                     .collect()
             });
+        let mut result = MobileSessionStepResultDto::from(
+            cutout_protocols::ConcreteSessionStepResultDto::from(value.result),
+        );
+        if let Some(series) = value.reported_series_cells {
+            for bms in result
+                .outputs
+                .iter_mut()
+                .filter_map(|output| output.bms_snapshot.as_mut())
+            {
+                if bms.availability == crate::MobileReadbackAvailabilityDto::Available {
+                    bms.topology.series_group_count = Some(u16::from(series.get()));
+                }
+            }
+        }
         Self {
             session: value.session.into(),
-            result: cutout_protocols::ConcreteSessionStepResultDto::from(value.result).into(),
+            result,
             telemetry,
             diagnostics: value.diagnostics.into(),
             capture_notification_evidence: MobileCaptureNotificationEvidenceDto::Unclassified,
@@ -763,6 +778,9 @@ impl CutoutSessionStateHandle {
             return None;
         }
         let mut snapshot: MobileTelemetrySnapshotDto = inner.telemetry_snapshot()?.into();
+        snapshot.pack_capacity_wh = inner
+            .ride_pack_energy()
+            .map(cutout_core::Energy::as_watt_hours);
         snapshot.configured_vesc_drivetrains = inner
             .configured_vesc_drivetrains(&token)
             .iter()
@@ -2301,6 +2319,34 @@ mod tests {
             .expect("resolved decoder receives native link-up before notifications");
         assert!(linked.result.error.is_none());
         (handle, token, frame)
+    }
+
+    #[test]
+    fn rated_capacity_reaches_live_and_reloaded_telemetry_only_for_the_same_attempt() {
+        let (handle, token, frame) = connected_capture_session();
+        let step = handle
+            .ingest_device_session(
+                token.clone(),
+                MobileSessionInputDto {
+                    service: Vec::new(),
+                    kind: crate::MobileSessionInputKindDto::Notification,
+                    monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: 100 },
+                    max_write_len: None,
+                    channel: cutout_protocols::VETERAN_DATA_CHANNEL.as_bytes().to_vec(),
+                    bytes: frame,
+                },
+            )
+            .unwrap();
+        assert_eq!(step.telemetry.pack_capacity_wh, Some(1_110));
+        assert_eq!(
+            handle
+                .connection_telemetry_snapshot(token.clone())
+                .unwrap()
+                .pack_capacity_wh,
+            Some(1_110)
+        );
+        let _ = handle.begin_connection_attempt("another-device".into(), 101);
+        assert!(handle.connection_telemetry_snapshot(token).is_none());
     }
 
     #[test]

@@ -5878,6 +5878,11 @@ pub struct MobileChargeEstimateInputDto {
 /// Mobile telemetry snapshot DTO.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record, serde::Serialize)]
 pub struct MobileTelemetrySnapshotDto {
+    /// Rated energy for ordinary distance estimates, resolved for this attempt only.
+    #[uniffi(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack_capacity_wh: Option<u32>,
+
     /// Snapshot timestamp.
     pub at_ms: Option<MobileMonotonicMillisDto>,
 
@@ -17052,6 +17057,7 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
         );
         let operating_state = mobile_ride_operating_state(core_operating_state);
         Self {
+            pack_capacity_wh: None,
             at_ms: snapshot
                 .at_ms
                 .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
@@ -17751,6 +17757,23 @@ impl From<VescBoardProfile> for CoreVescBoardProfile {
                 charge.charge_flow_verification.into(),
             )
         });
+        if profile.battery_type == VescBatteryType::LiIon
+            && profile.battery_cell_model == VescBatteryCellModel::SonyVtc6
+            && let Some(charge) = core_profile.charge_profile
+            && charge.usable_capacity.verification.is_trusted()
+            && charge.usable_capacity.source != cutout_core::CapacitySource::Estimated
+        {
+            // Murata US18650VTC6 datasheet, nominal 3.6 V per series group.
+            // The configured charge capacity already covers all parallel strings.
+            let wh = u64::from(charge.usable_capacity.as_milliamp_hours())
+                * u64::from(profile.battery_cells)
+                * 3_600
+                / 1_000_000;
+            core_profile.configured_pack_energy = u32::try_from(wh)
+                .ok()
+                .filter(|wh| *wh > 0)
+                .map(cutout_core::Energy::from_watt_hours);
+        }
         core_profile
     }
 }
@@ -23024,6 +23047,29 @@ mod tests {
             reports_battery_current: true,
         };
 
+        let energy = |profile| CoreVescBoardProfile::from(profile).configured_pack_energy;
+        assert_eq!(
+            energy(board_profile),
+            Some(cutout_core::Energy::from_watt_hours(324))
+        );
+        assert_eq!(
+            energy(VescBoardProfile {
+                charge_profile: None,
+                ..board_profile
+            }),
+            None
+        );
+        assert_eq!(
+            energy(VescBoardProfile {
+                battery_cell_model: VescBatteryCellModel::Unknown,
+                ..board_profile
+            }),
+            None
+        );
+        let mut unverified = board_profile;
+        unverified.charge_profile.as_mut().unwrap().verification =
+            MobileVerificationStatusDto::Unverified;
+        assert_eq!(energy(unverified), None);
         estimator.configure_vesc_board_profile(board_profile);
         let state = estimator.update(MobileChargeEstimateInputDto {
             at: MobileMonotonicMillisDto { milliseconds: 0 },
@@ -24645,6 +24691,7 @@ mod tests {
         power_flow: PowerFlowDirection,
     ) -> MobileTelemetrySnapshotDto {
         MobileTelemetrySnapshotDto {
+            pack_capacity_wh: None,
             at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
             vesc_drivetrain_context: None,
             configured_vesc_drivetrains: Vec::new(),

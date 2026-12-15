@@ -879,7 +879,10 @@ final class CutoutAppModel {
                 batteryPercent: (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated).map {
                     UInt8(clamping: $0.value)
                 },
-                packCapacityWh: nil
+                packCapacityWh: telemetry.packCapacityWh,
+                batteryObservedAtMs: (telemetry.batteryLevelReported == nil
+                    ? telemetry.batteryLevelEstimatedObservedAt
+                    : telemetry.batteryLevelReportedObservedAt)?.rawValue
             )
         }
         if !isDemoActive { maybePersistGarageSnapshot(from: displayState, force: false) }
