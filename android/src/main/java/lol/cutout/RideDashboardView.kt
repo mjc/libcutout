@@ -550,11 +550,11 @@ class RideDashboardView(
                     MobileVescRideStopReasonDto.SWITCH_HALF,
                     MobileVescRideStopReasonDto.SWITCH_FULL,
                 )
-            val shouldShowFootpadStop = mobileRideShowsFootpadStop(
-                liveSnapshot.operatingState,
-                liveSnapshot.speed?.value?.value,
-            )
-            vescWarningTitle(liveSnapshot).takeUnless { isFootpadStop && !shouldShowFootpadStop }
+            if (isFootpadStop && !mobileRideShowsFootpadStop(
+                    liveSnapshot.operatingState,
+                    liveSnapshot.speed?.value?.value,
+                )
+            ) null else vescWarningTitle(liveSnapshot)
         } else null
         warningStatus = activeVescWarning != null || isStaleTelemetry ||
             (activeDemo != null && !activeDemo.inDropout && activeDemo.frame.warningActive)
@@ -698,14 +698,13 @@ class RideDashboardView(
                 }
                 choice?.let { add(RideDetailReading(ui.label("vesc.configuration.mc.si_battery_type"), it)) }
             }
-            if (vescMotorConfiguration?.configuredCapacityMah != null || vescMotorConfiguration?.ratedPackEnergyWh != null) {
-                val capacityText = vescMotorConfiguration?.configuredCapacityMah?.let { preciseFormat(it / 1000.0) + " Ah" }
-                val energyText = vescMotorConfiguration?.ratedPackEnergyWh?.let { "$it Wh" }
-                val value = listOfNotNull(capacityText, energyText).joinToString(" · ")
-                add(RideDetailReading(ui.label("vesc.configuration.mc.si_battery_ah"), value))
+            vescMotorConfiguration?.configuredCapacityMah?.let { capacity ->
+                val capacityText = preciseFormat(capacity.toDouble() / 1000.0) + " Ah"
+                val energyText = vescMotorConfiguration.ratedPackEnergyWh?.let { " · $it Wh" }.orEmpty()
+                add(RideDetailReading(ui.label("vesc.configuration.mc.si_battery_ah"), capacityText + energyText))
             }
             vescMotorConfiguration?.wheelDiameterMicrometres?.let { diameter ->
-                add(RideDetailReading(ui.label("vesc.drivetrain.wheel_diameter"), preciseFormat(diameter / 1000.0) + " mm"))
+                add(RideDetailReading(ui.label("vesc.drivetrain.wheel_diameter"), preciseFormat(diameter.toDouble() / 1000.0) + " mm"))
             }
             if (showsBoardDistances()) {
                 add(RideDetailReading(ui.label("vesc.metric.trip"), boardDistanceText(liveSnapshot?.tripDistance)))
