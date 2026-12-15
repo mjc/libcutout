@@ -417,7 +417,576 @@
       opacity: 0.5;
       cursor: default;
     }
+    body.appMode > :not(#app),
+    body:not(.appMode) #app {
+      display: none !important;
+    }
+    #app {
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    }
+    #app .toolbar,
+    #app .tools {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      margin: 0 auto 13px;
+    }
+    #app select,
+    #app .tools button {
+      color: inherit;
+      background: var(--secondary);
+      font: inherit;
+      font-size: 14px;
+      border: 1px solid #8885;
+      border-radius: 10px;
+      padding: 8px;
+      min-height: 38px;
+      max-width: 100%;
+    }
+    #app .toolbar button {
+      border-radius: 9px;
+      font-size: 14px;
+      padding: 10px 12px;
+      font-weight: 550;
+    }
+    #app .toolbar [aria-pressed="true"] {
+      background: var(--foreground);
+      color: var(--background);
+    }
+    #app .stage {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    #app .slot {
+      container-type: inline-size;
+      min-width: 0;
+    }
+    #app .chooser {
+      display: block;
+      margin: 0 auto 11px;
+      width: 100%;
+      font-weight: 550;
+    }
+    #app .hint {
+      font-size: 13px;
+      line-height: 1.5;
+      text-align: center;
+      color: var(--muted-foreground);
+      margin: 12px auto;
+    }
+    @media (max-width: 600px) {
+      #app .stage {
+        grid-template-columns: 1fr;
+        max-width: 405px;
+        margin: auto;
+      }
+      #app .slot:not(:first-child) {
+        display: none;
+      }
+      #app .toolbar {
+        gap: 2px;
+      }
+      #app .toolbar button {
+        flex: auto;
+        padding: 9px 6px;
+        font-size: 13px;
+      }
+    }
+    .phone {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      aspect-ratio: 390/814;
+      border-radius: 7.4cqw;
+      box-shadow: 0 0 0 1px #8885;
+      background: #121019;
+      color: #fff5e8;
+      --dim: #c2b9cf;
+      --hair: #ffecd621;
+      --surface: #211d2c;
+      --mint: #94e2d0;
+      font-size: 4.15cqw;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.04cqw;
+      line-height: 1.27;
+      color-scheme: dark;
+    }
+    .phone button {
+      text-align: inherit;
+      letter-spacing: inherit;
+    }
+    .phone button:active {
+      opacity: 0.74;
+    }
+    .phone button:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: -2px;
+    }
+    .phone .scroll {
+      height: 88.7%;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #ffffff34 transparent;
+      overscroll-behavior: contain;
+      padding-bottom: 6cqw;
+    }
+    .phone .bar {
+      display: flex;
+      align-items: center;
+      gap: 2cqw;
+      padding: 3cqw 3cqw 0;
+      position: relative;
+      z-index: 2;
+      min-height: 15cqw;
+    }
+    .phone .bar b {
+      font-weight: 580;
+      font-size: 4.2cqw;
+      flex: 1;
+    }
+    .phone .ic {
+      width: 5.8cqw;
+      height: 5.8cqw;
+      flex: none;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .phone .round {
+      display: grid;
+      place-items: center;
+      width: 11.4cqw;
+      height: 11.4cqw;
+      border-radius: 50%;
+      background: #14111d94;
+    }
+    .phone .hero {
+      isolation: isolate;
+      position: relative;
+      min-height: 51cqw;
+      display: flow-root;
+    }
+    .phone .sky {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      z-index: -1;
+      mask-image: linear-gradient(#000 75%, transparent);
+    }
+    .phone .sky svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .phone .sky:after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(105deg, #100d20ba, transparent 90%),
+        linear-gradient(#12101966, transparent 52%, #12101933);
+    }
+    .phone h1 {
+      font-size: 9.6cqw;
+      line-height: 1.05;
+      letter-spacing: -0.52cqw;
+      margin: 3cqw 5.6cqw 2cqw;
+      font-weight: 650;
+      text-shadow: 0 1px 12px #1410216b;
+      text-wrap: balance;
+    }
+    .phone h2,
+    .phone p,
+    .phone h3 {
+      margin: 0;
+    }
+    .phone h2 {
+      font-size: 5.7cqw;
+      letter-spacing: -0.18cqw;
+      font-weight: 620;
+      line-height: 1.12;
+    }
+    .phone h3 {
+      font-size: 3.5cqw;
+      color: var(--accent);
+      font-weight: 610;
+      letter-spacing: 0.03cqw;
+      margin: 5cqw 0 1cqw;
+    }
+    .phone p,
+    .phone small {
+      font-size: 3.65cqw;
+      font-weight: 440;
+      color: var(--dim);
+      line-height: 1.36;
+    }
+    .phone small {
+      display: block;
+      margin-top: 0.55cqw;
+    }
+    .phone .sub {
+      margin: 0 5.6cqw;
+      font-size: 3.8cqw;
+      color: #fff0e6;
+    }
+    .phone .pad {
+      padding: 0 5.6cqw;
+    }
+    .phone .row,
+    .phone .pair {
+      display: flex;
+      align-items: center;
+      gap: 3cqw;
+      width: 100%;
+      min-height: 13.8cqw;
+      border-bottom: 1px solid var(--hair);
+      padding: 2.7cqw 0;
+    }
+    .phone .row {
+      font-weight: 550;
+      text-align: left;
+    }
+    .phone .row > span:first-of-type,
+    .phone .pair > span:first-child {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .phone .row > .ic:first-child {
+      color: var(--accent);
+    }
+    .phone .row > .ic:last-child {
+      color: #9d95ae;
+      width: 4.3cqw;
+    }
+    .phone .pair {
+      justify-content: space-between;
+    }
+    .phone .pair strong {
+      font-weight: 540;
+      text-align: right;
+      color: var(--accent);
+    }
+    .phone .big {
+      font-size: 11cqw;
+      line-height: 1.12;
+      letter-spacing: -0.55cqw;
+      font-weight: 590;
+    }
+    .phone .stats {
+      display: flex;
+      justify-content: space-between;
+      gap: 1cqw;
+      padding: 4.3cqw 0 4.6cqw;
+      border-bottom: 1px solid var(--hair);
+    }
+    .phone .stats b {
+      font-size: 6.2cqw;
+      letter-spacing: -0.29cqw;
+      font-weight: 550;
+      display: block;
+      margin-top: 0.6cqw;
+    }
+    .phone .stats small {
+      font-size: 3.45cqw;
+    }
+    .phone .stats span:last-child {
+      text-align: right;
+    }
+    .phone .stats span:first-child b,
+    .phone .hot {
+      color: var(--accent);
+    }
+    .phone .cta,
+    .phone .minor {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 2cqw;
+      width: 100%;
+      background: var(--accent);
+      color: #18121b;
+      border-radius: 4cqw;
+      min-height: 12.5cqw;
+      font-weight: 640;
+      margin: 4cqw 0;
+      padding: 2cqw;
+      text-align: center;
+    }
+    .phone .minor {
+      background: var(--surface);
+      color: #fff5e8;
+    }
+    .phone .dock {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 11.3%;
+      background: #121019;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-around;
+      border-top: 1px solid var(--hair);
+      padding: 3.2cqw 2cqw 0;
+    }
+    .phone .dock:after {
+      content: "";
+      position: absolute;
+      bottom: 2cqw;
+      left: 35%;
+      width: 30%;
+      height: 1cqw;
+      background: #ffffff70;
+      border-radius: 1cqw;
+    }
+    .phone .dock button {
+      display: grid;
+      justify-items: center;
+      gap: 1cqw;
+      color: var(--dim);
+      font-size: 3.35cqw;
+      font-weight: 550;
+      flex: 1;
+      min-height: 12cqw;
+    }
+    .phone .dock button[aria-current] {
+      color: var(--accent);
+    }
+    .phone .seg {
+      display: flex;
+      padding: 1cqw;
+      gap: 1cqw;
+      background: #201d2a;
+      border-radius: 3.4cqw;
+      margin: 3cqw 0;
+    }
+    .phone .seg button {
+      flex: 1;
+      text-align: center;
+      border-radius: 2.7cqw;
+      font-weight: 550;
+      font-size: 3.65cqw;
+      padding: 2.1cqw 1cqw;
+      min-height: 9.7cqw;
+    }
+    .phone .seg button[aria-pressed="true"] {
+      background: #483849;
+      color: #fff1dd;
+    }
+    .phone .rideArt > svg,
+    .phone .graphic {
+      width: 100%;
+      display: block;
+      height: auto;
+    }
+    .phone .rideArt .hit {
+      position: absolute;
+      top: 1%;
+      height: 7%;
+      width: 12%;
+    }
+    .phone .rideArt .dock {
+      background: transparent;
+      border: 0;
+    }
+    .phone .rideArt .dock:after,
+    .phone .rideArt .dock button {
+      opacity: 0;
+    }
+    .phone .rideArt .dock button:focus-visible,
+    .phone .rideArt .hit:focus-visible {
+      opacity: 1;
+      background: #191424;
+    }
+    .phone .map {
+      position: relative;
+      overflow: hidden;
+    }
+    .phone .map .mapbar {
+      position: absolute;
+      top: 0;
+      width: 100%;
+      padding: 2cqw 5cqw;
+      background: linear-gradient(#121019de, transparent);
+    }
+    .phone .map .mapbar .seg {
+      box-shadow: 0 1cqw 4cqw #0005;
+    }
+    .phone .drawer {
+      position: relative;
+      background: #121019;
+      margin-top: -6cqw;
+      border-radius: 6cqw 6cqw 0 0;
+      padding-top: 4cqw;
+      box-shadow: 0 -1cqw 5cqw #09071277;
+    }
+    .phone .inline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2cqw;
+    }
+    .phone .sheet {
+      background: var(--surface);
+      padding: 4cqw;
+      border-radius: 4cqw;
+      margin: 3cqw 0;
+    }
+    .phone .badge {
+      color: var(--mint);
+      font-size: 3.55cqw;
+      display: flex;
+      align-items: center;
+      gap: 1.6cqw;
+    }
+    .phone .badge:before {
+      content: "";
+      height: 1.65cqw;
+      width: 1.65cqw;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .phone input:not([type="checkbox"]),
+    .phone select {
+      width: 100%;
+      padding: 2.8cqw;
+      margin: 1.7cqw 0 3cqw;
+      color: #fff5e8;
+      background: #282331;
+      border: 1px solid #ffffff26;
+      border-radius: 3cqw;
+      font: inherit;
+      min-width: 0;
+      min-height: 11cqw;
+    }
+    .phone input[type="range"] {
+      padding: 0;
+      border: 0;
+      background: none;
+      accent-color: var(--accent);
+      margin: 0;
+      cursor: pointer;
+    }
+    .phone input[type="checkbox"] {
+      appearance: none;
+      position: relative;
+      width: 11cqw;
+      height: 6.7cqw;
+      background: #50495c;
+      border-radius: 4cqw;
+      margin: 0;
+      flex: none;
+      cursor: pointer;
+    }
+    .phone input[type="checkbox"]:checked {
+      background: var(--accent);
+    }
+    .phone input[type="checkbox"]:after {
+      content: "";
+      position: absolute;
+      width: 5cqw;
+      height: 5cqw;
+      border-radius: 50%;
+      background: white;
+      left: 0.85cqw;
+      top: 0.85cqw;
+      box-shadow: 0 1px 4px #0004;
+    }
+    .phone input[type="checkbox"]:checked:after {
+      left: 5.15cqw;
+      background: #221826;
+    }
+    .phone .grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 1.3cqw;
+      margin: 4cqw 0;
+    }
+    .phone .grid button {
+      background: #282535;
+      min-height: 11.4cqw;
+      text-align: center;
+      font-size: 3.5cqw;
+      border-radius: 2cqw;
+      position: relative;
+      overflow: hidden;
+    }
+    .phone .grid button:before {
+      content: "";
+      display: block;
+      position: absolute;
+      bottom: 0;
+      height: 1cqw;
+      left: 0;
+      width: var(--v);
+      background: var(--c);
+    }
+    .phone .grid button small {
+      font-size: 2.85cqw;
+    }
+    .phone .switcher {
+      display: flex;
+      width: 100%;
+      gap: 2cqw;
+    }
+    .phone .switcher > * {
+      flex: 1;
+    }
+    .phone .scroll:focus {
+      outline: none;
+    }
+    .phone .locator {
+      animation: locate 2.8s ease-out infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    @keyframes locate {
+      0% {
+        opacity: 0.55;
+      }
+      100% {
+        transform: scale(2.4);
+        opacity: 0;
+      }
+    }
+    #app.paused *,
+    .still #app * {
+      animation-play-state: paused !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app * {
+        animation: none !important;
+      }
+    }
+    .phone [hidden] {
+      display: none !important;
+    }
+    .phone .rideArt .dock {
+      height: 11.3%;
+    }
+    .phone .rideArt .dock button {
+      cursor: pointer;
+    }
+    .phone .rideArt .dock button:focus-visible {
+      background: #121019;
+    }
+    .phone .rideArt .hit {
+      color: transparent;
+    }
+    #app .phone select {
+      font-size: 4cqw;
+    }
+    #app .phone .bar > .ic:first-child {
+      margin-left: 2.5cqw;
+    }
+    #app .phone .hero .bar > b {
+      padding-left: 1cqw;
+    }
   </style>
+  <main id="app"></main>
   <header>
     <nav id="pick" aria-label="View"></nav>
     <nav id="states" aria-label="Ride state"></nav>
@@ -439,6 +1008,7 @@
     <button id="motion"></button>
   </footer>
   <p id="note" role="status"></p>
+  <div style="text-align: center"><a href="#app" style="color: inherit">Explore the Horizon app</a></div>
   <script>
     const names = ["Horizon", "Apex", "Echo"],
       modes = ["Cruise", "Push", "Alarm", "Signal lost"];
@@ -553,7 +1123,8 @@
           let x = 56 + i * 93,
             ink = i === 0 ? c : dim;
           return (
-            icon(i, x - 12, 741, ink) + txt(x, 784, ["Ride", "Map", "Tune", "More"][i], 13, ink, 600, "middle")
+            icon(i, x - 12, 741, ink) +
+            txt(x, 784, ["Ride", "Map", "Tune", "More"][i], 13, ink, 600, "middle")
           );
         }) +
         rect(137, 803, 116, 4, dim, 2, 'opacity=".54"')
@@ -893,7 +1464,8 @@
         );
       } else scene += dot(x, y, r, "url(#sun)");
       if (p.day) {
-        const cloud = "M0 0Q6 -7 23 -6Q32 -19 43 -15Q54 -40 79 -22Q89 -23 97 -11Q118 -12 121 -6Q132 -6 144 0Z";
+        const cloud =
+          "M0 0Q6 -7 23 -6Q32 -19 43 -15Q54 -40 79 -22Q89 -23 97 -11Q118 -12 121 -6Q132 -6 144 0Z";
         const shift = time === "Morning" ? 65 : time === "Afternoon" ? -80 : 0;
         scene +=
           '<g class="sky-drift">' +
@@ -1030,7 +1602,10 @@
       const highlights = p.night ? "#90b2da" : "#f4f8ff";
       return (
         path("M-8 325L89 245L125 283L145 268L208 333L300 272L321 290L361 244L405 292V360H-8Z", p.hills[0]) +
-        path("M89 245L120 326L173 329L145 268L125 283ZM300 272L334 340L389 317L361 244L321 290Z", p.hills[1]) +
+        path(
+          "M89 245L120 326L173 329L145 268L125 283ZM300 272L334 340L389 317L361 244L321 290Z",
+          p.hills[1],
+        ) +
         path(
           "M42 284L89 245L125 283L100 271L106 284L82 260L78 279L73 270ZM125 283L145 268L176 300L145 281L137 293L139 281ZM272 291L300 272L321 290L296 282L292 292L288 286ZM321 290L361 244L392 278L365 259L358 278L354 264Z",
           highlights,
@@ -1366,7 +1941,9 @@
           topBar(alertColor || c, ink) +
           txt(192, 211, speed, 156, ink, 350, "middle", -11) +
           txt(195, 249, "mph", 23, dim, 500, "middle", 1) +
-          seq(36, (i) => line(15 + i * 10.25, 458, 15 + i * 10.25, 458 - (i % 5 === 0 ? 9 : 4), "#638096", 1)) +
+          seq(36, (i) =>
+            line(15 + i * 10.25, 458, 15 + i * 10.25, 458 - (i % 5 === 0 ? 9 : 4), "#638096", 1),
+          ) +
           '<g id="ribbon" transform="' +
           (state ? "translate(0 127) scale(1 .72)" : "translate(0 12)") +
           '">' +
@@ -1521,6 +2098,18 @@
       return options[keys(options).indexOf(key)] ?? fallback;
     }
     function fromLink() {
+      const [mode, section] = location.hash.slice(1).toLowerCase().split("/");
+      document.body.classList.toggle("appMode", mode === "app");
+      if (mode === "app") {
+        cycling = false;
+        comparing = false;
+        focusIndex = 0;
+        state = 0;
+        rangeIndex = 0;
+        draw();
+        horizonApp(section);
+        return;
+      }
       cycling = false;
       const [face, ride, range, seasonKey, period, layout] = location.hash.slice(1).toLowerCase().split("/");
       season = choice(seasons, seasonKey, "Summer");
@@ -1654,6 +2243,1051 @@
     narrow.addEventListener("change", () => {
       if (!location.hash) fromLink();
     });
+    // Horizon app study. Each column is a separate simulated navigation stack.
+    const horizonApp = (() => {
+      const app = $("app");
+      const sets = {
+        Explore: ["garage", "map", "detail"],
+        Connect: ["devices", "garage", "vehicle"],
+        Map: ["map", "history", "detail"],
+        Charging: ["charging", "spot", "editor"],
+        Vehicle: ["tune", "pack", "cells"],
+        Board: ["board", "drive", "debug"],
+        More: ["more", "lights", "camera"],
+        Media: ["player", "music", "watch"],
+        Setup: ["setup", "display", "alarms"],
+        Captures: ["captures", "record", "evidence"],
+        Recovery: ["permission", "unknown", "sync"],
+      };
+      const titles = {
+        devices: "Devices",
+        garage: "Garage",
+        vehicle: "Saved vehicle",
+        permission: "Bluetooth access",
+        scan: "Scanning",
+        demo: "Demo",
+        ride: "Ride",
+        map: "Live map",
+        history: "Ride history",
+        detail: "Ride detail",
+        empty: "Empty history",
+        gps: "Location access",
+        charging: "Charging map",
+        spot: "Charging spot",
+        editor: "Edit spot",
+        report: "Report a spot",
+        sync: "Sync issues",
+        account: "Community account",
+        tune: "Tune",
+        alarms: "Phone alarms",
+        pack: "Pack",
+        cells: "Cell map",
+        cell: "Cell detail",
+        unknown: "Unknown topology",
+        nodata: "No pack data",
+        board: "Board settings",
+        drive: "Drivetrain",
+        kind: "Vehicle type",
+        remote: "Phone control",
+        debug: "VESC debug",
+        more: "More",
+        lights: "Lighting",
+        camera: "Camera",
+        media: "Camera media",
+        player: "Now playing",
+        music: "Music settings",
+        watch: "Watches",
+        setup: "Setup",
+        display: "Ride display",
+        access: "Permissions",
+        captures: "Bluetooth captures",
+        choose: "Choose device",
+        record: "Record capture",
+        worksheet: "Record settings",
+        evidence: "Saved capture",
+        send: "Send capture",
+      };
+      const glyphs = {
+        ride: icons[0],
+        map: icons[1],
+        tune: icons[2],
+        more: icons[3],
+        setup: icons[4],
+        x: icons[5],
+        back: "M15 5l-7 7 7 7",
+        next: "M9 5l7 7-7 7",
+        plus: "M4 12h16M12 4v16",
+        devices: "M5 6l14 12-7 4V2l7 4L5 18",
+        garage: "M2 20V9l10-6 10 6v11H2zm4 0V10h12v10M6 14h12m-12 3h12",
+        pack: "M2 6h18v12H2zM22 10v4M6 10v4m4-4v4m4-4v4",
+        bolt: "M14 2L4 14h7l-1 8 10-13h-7z",
+        camera: "M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+        lights: "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4",
+        watch: "M7 5l1-3h8l1 3M7 19l1 3h8l1-3M5 8q0-3 3-3h8q3 0 3 3v8q0 3-3 3H8q-3 0-3-3zM12 8v4l3 1",
+        music:
+          "M9 17V5l11-2v12M9 9l11-2M9 17a3.5 2.6 0 1 1-7 0 3.5 2.6 0 1 1 7 0M20 15a3.5 2.6 0 1 1-7 0 3.5 2.6 0 1 1 7 0",
+        signal: "M2 12h4l3-8 4 16 3-10 2 2h4",
+        bell: "M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0",
+        screen: "M5 3h14v18H5zM10 18h4",
+        pin: "M12 22S4 14 4 9a8 8 0 0 1 16 0c0 5-8 13-8 13M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+        play: "M6 3v18l14-9z",
+        pause: "M8 4h1v16H8zm7 0h1v16h-1z",
+        check: "M4 13l5 5L20 6",
+        history: "M3 12a9 9 0 1 1 3 7M3 5v7h6M12 7v5l4 2",
+        edit: "M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4",
+      };
+      const ic = (k) =>
+        `<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="${glyphs[k]}"/></svg>`;
+      const svg = (w, h, inside) =>
+        `<svg class="graphic" aria-hidden="true" viewBox="0 0 ${w} ${h}">${inside}</svg>`;
+      const btn = (id, body, cls = "", extra = "") =>
+        `<button class="${cls}" data-to="${id}" ${extra}>${body}</button>`;
+      const round = (id, i, label) => btn(id, ic(i), "round", `aria-label="${label}"`);
+      const row = (id, i, label = titles[id], sub = "") =>
+        btn(id, ic(i) + `<span>${label}${sub ? `<small>${sub}</small>` : ""}</span>` + ic("next"), "row");
+      const pair = (name, value) => `<div class="pair"><span>${name}</span><strong>${value}</strong></div>`;
+      const check = (label, on = false) =>
+        `<label class="pair"><span>${label}</span><input type="checkbox" data-pref="${label}" ${on ? "checked" : ""}></label>`;
+      const cta = (id, label, minor = false) => btn(id, label, minor ? "minor" : "cta");
+      const stats = (...items) =>
+        '<div class="stats">' +
+        items.map(([key, value]) => `<span><small>${key}</small><b>${value}</b></span>`).join("") +
+        "</div>";
+      const segment = (items, key) =>
+        '<div class="seg">' +
+        items.map(([id, label]) => btn(id, label, "", `aria-pressed="${id === key}"`)).join("") +
+        "</div>";
+      const note = (t) => `<div class="sheet"><p>${t}</p></div>`;
+      const field = (label, value) => `<label>${label}<input data-pref="${label}" value="${value}"></label>`;
+      const sky = (y = 175, height = 270) =>
+        `<div class="sky"><svg aria-hidden="true" viewBox="0 ${y} 390 ${height}" preserveAspectRatio="none">${landscape(season, time, sceneColors(season, time))}</svg></div>`;
+      const logoMark = () => `<svg class="ic" viewBox="0 0 27 26">${logo(0, 0, "var(--accent)")}</svg>`;
+      function header(title, sub = "", action = "", root = false) {
+        return `<div class="hero">${sky()}<div class="bar">${root ? logoMark() : round("back", "back", "Back")}<b>${root ? "Cutout" : ""}</b>${action}</div><h1>${title}</h1><div class="sub">${sub}</div></div>`;
+      }
+      const page = (title, sub, content, action = "", root = false) =>
+        header(title, sub, action, root) + `<div class="pad">${content}</div>`;
+      function dock(s) {
+        const tabs = s.offline ? ["devices", "map", "more"] : ["ride", "map", "tune", "more"];
+        const active = [
+          "map",
+          "history",
+          "detail",
+          "charging",
+          "spot",
+          "editor",
+          "sync",
+          "report",
+          "gps",
+          "empty",
+        ].includes(s.id)
+          ? "map"
+          : ["tune", "board", "kind", "drive", "alarms"].includes(s.id)
+            ? "tune"
+            : ["devices", "ride", "scan", "permission"].includes(s.id)
+              ? s.offline
+                ? "devices"
+                : "ride"
+              : "more";
+        return (
+          '<div class="dock">' +
+          tabs
+            .map((id) =>
+              btn(
+                id === "tune" && s.board ? "board" : id,
+                ic(id) + (id === "map" ? "Map" : titles[id]),
+                "",
+                id === active ? 'aria-current="page"' : "",
+              ),
+            )
+            .join("") +
+          "</div>"
+        );
+      }
+      // Original side profiles for the saved vehicle list.
+      function vehicle(kind, c) {
+        const wheel = (x, y, r) =>
+          dot(x, y, r, "#090911", 'stroke="#484455" stroke-width="2"') +
+          dot(x, y, r * 0.71, "#282534") +
+          dot(x, y, r * 0.45, "#0f1019") +
+          dot(x, y, r * 0.21, c);
+        return svg(
+          100,
+          82,
+          kind === 0
+            ? wheel(50, 47, 32) +
+                path(
+                  "M16 43L21 22 31 9H66L79 20 84 50 74 49 68 35 40 32 30 53 16 49Z",
+                  "#272534",
+                  "#706e81",
+                  1.6,
+                ) +
+                path("M28 18L37 10H65L77 23 56 23 51 47 37 49 44 22Z", c) +
+                rect(33, 48, 37, 6, "#a9a6b5", 3) +
+                rect(26, 26, 7, 11, "#fff2ca", 2) +
+                rect(70, 28, 7, 10, "#ff6f5f", 2)
+            : kind === 1
+              ? wheel(50, 48, 23) +
+                path("M3 39L23 45H77L97 39V47L75 54H25L3 47Z", c) +
+                path("M28 44Q49 3 72 44Z", "#353443", "#aaa5bd", 2) +
+                rect(7, 39, 17, 3, "#fff7cd", 1)
+              : wheel(20, 59, 11) +
+                wheel(80, 59, 11) +
+                path("M2 35Q50 54 98 35L92 45Q50 58 8 45Z", c) +
+                rect(28, 48, 44, 7, "#494859", 2),
+        );
+      }
+      const vehicles = ["NOSFET Aero", "Trail board", "City deck"];
+      const vehicleRow = (j, sub, id = "vehicle") =>
+        btn(
+          id,
+          `<div style="width:19cqw">${vehicle(j, ["var(--accent)", "#95e5d9", "#c39afd"][j])}</div><span>${vehicles[j]}<small>${sub}</small></span>${ic("next")}`,
+          "row",
+          `data-vehicle="${j}"`,
+        );
+      const mapModes = [
+        ["map", "Live"],
+        ["history", "History"],
+        ["charging", "Charging"],
+      ];
+      const route =
+        "M60 343C32 304 112 298 102 253S50 195 98 160L161 122Q187 108 194 147L200 181Q206 201 230 185L305 124Q344 101 339 156L314 248Q312 264 290 263L253 261Q228 257 207 287L184 327Q171 347 197 361L252 382";
+      function atlas(mode) {
+        const spots = mode === "charging",
+          detail = mode === "detail",
+          c = "var(--accent)";
+        const streets = seq(
+          22,
+          (i) =>
+            line(12 + i * 26, -50, 12 + i * 26, 550, "#444055", i % 5 === 1 ? 3 : 1.2) +
+            line(-30, i * 23, 600, i * 23, "#464359", i % 6 === 2 ? 3 : 1.2),
+        );
+        const contour = seq(17, (i) =>
+          path(
+            `M-40 ${50 + i * 16} Q${180 - i * 7} ${50 + i * 9} ${138 - i * 6} ${222 + i * 13}T115 557`,
+            "none",
+            "#555766",
+            0.95,
+          ),
+        );
+        const river = "M362 -10Q261 60 278 102T258 188Q193 232 144 220T96 303Q132 349 57 376T31 520";
+        const map =
+          rect(0, 0, 390, 490, "#282636") +
+          group("rotate(-17 100 200) translate(-60 -40)", streets) +
+          path("M0 0H142Q89 77 144 172L72 242 99 332 0 400Z", "#24393e") +
+          contour +
+          path(river, "none", "#233f4e", 42) +
+          path(river, "none", "#497489", 12) +
+          path("M-10 401L393 75M-10 38Q130 147 150 234T405 379", "none", "#756683", 4) +
+          path("M367 0L260 500", "none", "#625a73", 3) +
+          txt(22, 101, "FOOTHILLS", 10, "#adcac2", 600, "start", 1.3) +
+          txt(242, 325, "WEST END", 11, "#b6aec6", 600, "start", 1.6) +
+          txt(25, 206, "Canyon", 13, "#d7cedc", 500) +
+          txt(217, 99, "Pearl St", 12, "#d4c9dc", 500) +
+          txt(112, 397, "Creek Path", 12, "#bcd9df", 500);
+        const marker = (x, y) =>
+          dot(x, y, 20, c) + group(`translate(${x - 12} ${y - 12})`, path(glyphs.bolt, "#211b2b"));
+        const track =
+          path(route, "none", "#121019", 9) +
+          path(route, "none", c, 5, 'id="course" stroke-linecap="round"') +
+          dot(60, 343, 7, "#121019", 'stroke="white" stroke-width="3"') +
+          dot(252, 382, 13, c, 'class="locator"') +
+          dot(252, 382, 9, c, 'stroke="white" stroke-width="3"') +
+          (detail ? dot(0, 0, 10, "#121019", 'class="cursor" stroke="white" stroke-width="4"') : "");
+        return `<div class="map"><svg class="graphic" aria-hidden="true" viewBox="0 ${detail ? 77 : 0} 390 ${detail ? 334 : 454}">${map}${spots ? marker(173, 215) + marker(305, 141) + marker(77, 344) : track}</svg>${detail ? "" : `<div class="mapbar">${segment(mapModes, mode)}</div>`}${spots ? btn("spot", "", "", 'style="position:absolute;inset:38% 48% 45% 35%" aria-label="Open Creekside plaza"') : ""}</div>`;
+      }
+      function trace(seed = 0) {
+        return Array.from({ length: 61 }, (_, i) =>
+          Math.max(
+            0,
+            Math.round(
+              16 +
+                7 * Math.sin(i / 4 + seed) +
+                4 * Math.sin(i / 2) +
+                3 * Math.sin(i * 5) -
+                12 * (i === 0 || i === 60),
+            ),
+          ),
+        );
+      }
+      function chart(seed = 0) {
+        const points = trace(seed)
+          .map((v, i) => i * 5.75 + " " + (88 - v * 2.6))
+          .join(" L");
+        return svg(
+          345,
+          99,
+          grad("shade", ["var(--accent)", "#211c32"]) +
+            line(0, 45, 345, 45, "#393243") +
+            path("M" + points + "V95H0Z", "url(#shade)", "none", 1, 'opacity=".36"') +
+            path("M" + points, "none", "var(--accent)", 2.5) +
+            line(0, 0, 0, 96, "white", 2, 'class="needle"'),
+        );
+      }
+      function miniRoute(i) {
+        const d = [
+          route,
+          "M40 183L145 202 215 84 313 146 294 289 185 345 110 270 40 183",
+          "M14 300Q66 127 165 191T345 104L302 249 190 290 168 209 68 309",
+        ][i];
+        return svg(
+          390,
+          425,
+          rect(0, 0, 390, 425, "#272334", 66) +
+            seq(
+              10,
+              (j) =>
+                line(j * 57 - 80, 0, j * 57 + 40, 423, "#3d374b", 3) +
+                line(0, j * 56, 390, j * 56 - 100, "#443a52", 3),
+            ) +
+            path(
+              d,
+              "none",
+              ["var(--accent)", "#91decd", "#c2a4ff"][i],
+              17,
+              'stroke-linecap="round" stroke-linejoin="round"',
+            ),
+        );
+      }
+      const cellValues = Array.from({ length: 40 }, (_, i) => 3968 + ((i * 7) % 17));
+      function content(s) {
+        const { id, vehicleIndex: j } = s,
+          name = vehicles[j],
+          c = "var(--accent)";
+        const settings = round("setup", "setup", "Setup");
+        const spots = row("spot", "bolt", "Creekside plaza", "2 outlets · 0.4 mi");
+        const intro = (text) => `<h3>${text}</h3>`;
+        switch (id) {
+          case "devices":
+          case "scan":
+            return page(
+              "Devices",
+              id === "scan" ? "Scanning nearby…" : "Bluetooth on",
+              intro("Saved") +
+                vehicleRow(0, "Electric unicycle · Nearby", "ride") +
+                row("garage", "garage", "Garage", "3 saved vehicles") +
+                intro("Nearby") +
+                (id === "scan"
+                  ? note("Looking for vehicles. Keep yours awake and nearby.")
+                  : vehicleRow(1, "VESC · One wheel", "ride")) +
+                cta(id === "scan" ? "devices" : "scan", id === "scan" ? "Stop scan" : "Scan again") +
+                row("demo", "play", "Try a demo"),
+              settings,
+              true,
+            );
+          case "permission":
+            return page(
+              "Bluetooth",
+              "Access needed",
+              note("Allow Bluetooth access in Settings to find nearby vehicles.") +
+                cta("access", "Review permissions") +
+                row("demo", "play", "Try a demo") +
+                row("map", "map", "Open Map"),
+            );
+          case "demo":
+            return page(
+              "Demo",
+              "Simulated vehicles",
+              vehicles
+                .map((_, i) =>
+                  vehicleRow(i, ["Electric unicycle", "One wheel", "Electric skateboard"][i], "ride"),
+                )
+                .join(""),
+            );
+          case "garage":
+            return page(
+              "Garage",
+              "3 saved vehicles",
+              intro("Last ride") +
+                vehicleRow(0, "Electric unicycle · Today") +
+                stats(["Distance", "14.8 mi"], ["Time", "42:18"], ["Battery", "78%"]) +
+                cta("ride", "Connect to Aero") +
+                intro("Other vehicles") +
+                vehicleRow(1, "VESC · Yesterday") +
+                vehicleRow(2, "E-skate · Dec 8") +
+                row("devices", "plus", "Find a vehicle"),
+              settings,
+            );
+          case "vehicle":
+            return page(
+              name,
+              "Saved vehicle",
+              `<div style="width:46cqw;margin:0 auto">${vehicle(j, c)}</div>` +
+                field("Nickname", name) +
+                pair("Type", ["EUC", "One wheel", "E-skate"][j]) +
+                cta("ride", "Connect") +
+                cta("garage", "Back to Garage", true),
+            );
+          case "ride":
+            return `<div class="rideArt">${horizon()
+              .replace("NOSFET Aero", name)
+              .replace(
+                "PWM headroom",
+                s.board ? "Headroom" : "PWM headroom",
+              )}${btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}</div>`;
+          case "map":
+            return (
+              atlas(id) +
+              `<div class="pad drawer"><div class="inline"><span class="badge">Recording</span><b>42:18</b></div>${stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"])}${row("player", "music", "Afterglow", "Juniper Radio")}${cta("history", "View ride history", true)}</div>`
+            );
+          case "gps":
+            return page(
+              "Live map",
+              "Location is off",
+              segment(mapModes, "map") +
+                note("Allow location access to draw your route. You can still browse saved rides.") +
+                cta("access", "Review permissions") +
+                row("history", "history", "Ride history"),
+            );
+          case "history":
+            return `<div class="pad">${segment(mapModes, id)}<h2>Last 8 weeks</h2>${stats(["Distance", "182 mi"], ["Rides", "16"], ["Avg speed", "19 mph"])}${svg(345, 106, [18, 24, 11, 28, 19, 35, 26, 21].map((n, i) => rect(i * 44, 93 - n * 2.35, 31, n * 2.35, i === 7 ? c : "#59465b", 5)).join(""))}<input type="search" aria-label="Search rides" placeholder="Search rides">${["Creek Path", "North Loop", "Mesa Trail"].map((t, i) => btn("detail", `<div style="width:16cqw">${miniRoute(i)}</div><span>${t}<small>${["Today · 42:18", "Dec 10 · 35:02", "Dec 8 · 1:06:48"][i]}</small></span><b>${["14.8", "10.6", "22.4"][i]} mi</b>`, "row rideRow", `data-trip="${i}"`)).join("")}<p class="noMatch" hidden>No matching rides. Try another name.</p></div>`;
+          case "empty":
+            return page(
+              "Ride history",
+              "No rides yet",
+              segment(mapModes, "history") +
+                note("Saved rides appear here after you finish recording.") +
+                cta("map", "Open live map"),
+            );
+          case "detail":
+            return `<div class="pad"><div class="bar" style="padding-inline:0">${round("history", "back", "Ride history")}<b>${["Creek Path", "North Loop", "Mesa Trail"][s.trip]}</b>${ic("history")}</div></div>${atlas(id)}<div class="pad">${stats(["Distance", ["14.8 mi", "10.6 mi", "22.4 mi"][s.trip]], ["Time", ["42:18", "35:02", "1:06:48"][s.trip]], ["Climb", ["612 ft", "409 ft", "961 ft"][s.trip]])}<div class="inline" style="margin:4cqw 0 1cqw"><h2 class="speed"></h2><b class="elapsed hot"></b></div>${chart(s.trip)}<input aria-label="Ride time" data-scrub type="range" max="60" value="${s.scrub}"><p>Drag to follow the ride.</p></div>`;
+          case "charging":
+            return (
+              atlas(id) +
+              `<div class="drawer pad"><div class="inline"><h2>Charging spots</h2>${round("editor", "plus", "Add a spot")}</div>${spots}${row("sync", "signal", "Sync issues", "1 edit needs review")}${row("account", "setup", "Community account")}</div>`
+            );
+          case "spot":
+            return page(
+              "Creekside plaza",
+              "0.4 mi · Community spot",
+              stats(["Outlets", "2"], ["Supply", "120 V"], ["Access", "Free"]) +
+                intro("Finding the outlets") +
+                note("Under the west picnic shelter, beside the drinking fountain.") +
+                pair("Connector", "NEMA 5-15") +
+                pair("Last report", "Dec 8") +
+                cta("editor", "Edit spot") +
+                row("report", "bell", "Report a problem"),
+            );
+          case "editor":
+            return page(
+              s.add ? "Add spot" : "Edit spot",
+              "Community map",
+              field("Name", s.add ? "" : "Creekside plaza") +
+                field("Connector", "NEMA 5-15") +
+                field("Outlets", "2") +
+                field("Directions", "West picnic shelter") +
+                cta("sync", "Review offline edit"),
+            );
+          case "report":
+            return page(
+              "Report spot",
+              "Creekside plaza",
+              check("Outlet unavailable") +
+                check("Wrong location") +
+                field("Notes", "") +
+                note("Reports go to the community moderators.") +
+                cta("spot", "Cancel", true),
+            );
+          case "sync":
+            return page(
+              "Sync issues",
+              "1 saved edit",
+              intro("Creekside plaza") +
+                note("The spot changed while you were offline. Review your edit before trying again.") +
+                pair("Your edit", "2 outlets") +
+                pair("Community", "1 outlet") +
+                cta("editor", "Review edit") +
+                row("account", "setup", "Community account"),
+            );
+          case "account":
+            return page(
+              "Community",
+              "Charging spots",
+              pair("Account", "Active") +
+                row("sync", "signal", "Review sync issues") +
+                note("Account deletion is pending. Check the request before trying again.") +
+                cta("setup", "Return to Setup", true),
+            );
+
+          case "tune":
+            return page(
+              "Tune",
+              name,
+              intro("Ride alerts") +
+                row("alarms", "bell", "Phone alarms", "PWM duty · 80%") +
+                row("display", "screen", "Ride display", "Horizon · 20% headroom") +
+                intro("Wheel") +
+                note("This wheel hasn’t reported editable settings. You can still adjust phone alerts.") +
+                row("pack", "pack", "Battery pack", "View cell groups") +
+                row("lights", "lights", "Lighting", "Accessory controls"),
+              round("garage", "garage", "Switch vehicle"),
+              true,
+            );
+          case "alarms":
+            return page(
+              "Phone alarms",
+              name,
+              check("Phone-generated alarms", true) +
+                intro("PWM alarm threshold") +
+                `<div class="big"><output>${s.duty}%</output></div><input data-duty aria-label="PWM duty" type="range" min="1" max="100" value="${s.duty}"><p class="equivalent">${100 - s.duty}% headroom remaining</p>` +
+                note("The phone uses ride data. Your wheel can warn or tilt back at different thresholds.") +
+                row("access", "bell", "Notifications", "Alerts and sound allowed") +
+                cta("ride", "Preview alarm"),
+            );
+          case "pack":
+            return page(
+              "Battery pack",
+              "40 series groups",
+              `<div class="big">78%</div>` +
+                svg(
+                  345,
+                  48,
+                  seq(40, (i) => rect(i * 8.65, 6, 6.2, 35, i < 31 ? c : "#3e3441", 2)),
+                ) +
+                stats(["Voltage", "159.0 V"], ["Spread", "16 mV"], ["Temp", "32°C"]) +
+                intro("Group voltage") +
+                svg(
+                  345,
+                  97,
+                  seq(40, (i) =>
+                    rect(
+                      i * 8.65,
+                      74 - (cellValues[i] - 3968) * 4,
+                      5,
+                      20 + (cellValues[i] - 3968) * 4,
+                      cellValues[i] === 3968 ? c : "#95d8cb",
+                      2,
+                    ),
+                  ),
+                ) +
+                pair("Lowest · Group 1", "3.968 V") +
+                pair("Highest · Group 13", "3.984 V") +
+                cta("cells", "Explore cell map"),
+            );
+          case "cells":
+            return page(
+              "Cell map",
+              "Tap a group to inspect its voltage.",
+              segment(
+                [
+                  ["six", "6S"],
+                  ["forty", "40S"],
+                ],
+                s.count === 6 ? "six" : "forty",
+              ) +
+                `<div class="grid">${seq(s.count, (i) => btn("cell", `${i + 1}<small>${(cellValues[i] / 1000).toFixed(3)}</small>`, "", `data-cell="${i}" style="--v:${(cellValues[i] - 3950) * 2.8}%;--c:${cellValues[i] === 3968 ? c : "#99dccc"}"`))}</div>` +
+                `<p>Group number · Volts</p>` +
+                pair("Spread", s.count === 6 ? "14 mV" : "16 mV"),
+            );
+          case "cell":
+            return page(
+              "Group " + (s.cell + 1),
+              s.count + "S · Cell map",
+              `<div class="big">${(cellValues[s.cell] / 1000).toFixed(3)} V</div>` +
+                pair("Above lowest", cellValues[s.cell] - 3968 + " mV") +
+                pair("Pack spread", s.count === 6 ? "14 mV" : "16 mV") +
+                `<div class="switcher">${cta("previous", "Previous", true) + cta("next", "Next", true)}</div>` +
+                cta("cells", "See all groups"),
+            );
+          case "unknown":
+          case "nodata":
+            return page(
+              "Battery pack",
+              "Controller readings",
+              stats(["Battery", "78%"], ["Voltage", "159.0 V"]) +
+                intro(id === "unknown" ? "Layout unknown" : "Waiting for pack data") +
+                note(
+                  id === "unknown"
+                    ? "12 groups reported. The pack layout is unknown, so there’s no cell map."
+                    : "The controller is connected. Cell voltages haven’t arrived yet.",
+                ) +
+                cta("ride", "Return to Ride"),
+            );
+          case "board":
+            return page(
+              "Tune",
+              name,
+              intro("Board") +
+                row("kind", "edit", "Vehicle type", j === 2 ? "E-skate" : "One wheel") +
+                row("drive", "tune", "Drivetrain", "Wheel size and gearing") +
+                row("remote", "screen", "Phone control", "Unavailable while moving") +
+                intro("Ride") +
+                row("display", "ride") +
+                row("alarms", "bell") +
+                row("debug", "signal", "VESC debug", "Controller and footpad readings"),
+              round("garage", "garage", "Garage"),
+              true,
+            );
+          case "drive":
+            return page(
+              "Drivetrain",
+              "Board profile",
+              field("Wheel diameter (mm)", "280") +
+                field("Motor pole pairs", "15") +
+                field("Motor to wheel ratio", "1.0") +
+                note("These values affect the speed and distance shown for this board.") +
+                cta("review", "Review changes") +
+                cta("board", "Cancel", true),
+            );
+          case "kind":
+            return page(
+              "Vehicle type",
+              name,
+              intro("Current profile") +
+                pair("Type", j === 2 ? "E-skate" : "One wheel") +
+                note("Check the vehicle before switching profiles.") +
+                row("garage", "garage", "Choose a saved vehicle") +
+                cta("board", "Keep current type"),
+            );
+          case "remote":
+            return page(
+              "Phone control",
+              name,
+              note("Controls are unavailable while the board is moving.") +
+                pair("Drive", "Disarmed") +
+                pair("Input", "Inactive") +
+                cta("ride", "Return to Ride"),
+            );
+          case "debug":
+            return page(
+              "VESC debug",
+              "Live readings",
+              stats(["Duty", "42%"], ["Current", "16.2 A"], ["Motor", "46°C"]) +
+                intro("Controller") +
+                pair("Voltage", "88.1 V") +
+                pair("MOSFET", "39°C") +
+                pair("Footpad left", "Active") +
+                pair("Footpad right", "Active") +
+                pair("Faults", "None reported") +
+                row("captures", "signal", "Bluetooth captures"),
+            );
+          case "more":
+            return page(
+              "More",
+              name,
+              row("garage", "garage", "Garage", "Switch or manage vehicles") +
+                intro("On this ride") +
+                (s.board
+                  ? row("debug", "signal")
+                  : row("pack", "pack", "Battery pack", "78% · Group voltages")) +
+                row("lights", "lights") +
+                row("camera", "camera") +
+                row("player", "music", "Music", "Afterglow · Juniper Radio") +
+                row("watch", "watch") +
+                intro("App") +
+                row("setup", "setup") +
+                row("captures", "signal"),
+              settings,
+              true,
+            );
+          case "lights":
+            return page(
+              "Lighting",
+              "LED strip · Connected",
+              check("Power", true) +
+                `<div class="lightArt">${svg(345, 152, grad("wash", ["#15111c", s.color, "#15111c"], 'x2="1" y2="0"') + rect(0, 40, 345, 75, "url(#wash)", 30, 'opacity=".16"') + seq(30, (i) => dot(i * 11.3 + 8, 76 + Math.sin((i - 3) / 4) * 26, 4.4, s.color)))}</div><div class="inline">${["#ff915d", "#ffa9bf", "#cfa7ff", "#89d5ff", "#8ee6cd", "#fff3ce"].map((color, i) => btn("color", "", "round", `data-color="${color}" aria-label="${["Amber", "Pink", "Lilac", "Blue", "Mint", "Ivory"][i]}" aria-pressed="${s.color === color}" style="background:${color};box-shadow:inset 0 0 0 1cqw #121019,0 0 0 .45cqw ${s.color === color ? "white" : "transparent"}"`)).join("")}</div>` +
+                intro("Brightness") +
+                `<input aria-label="Brightness" data-bright type="range" value="${s.bright}">` +
+                check("Schedule") +
+                note("Preview only. The accessory hasn’t received these changes."),
+            );
+          case "camera":
+            return page(
+              "Camera",
+              "Action camera · Connected",
+              `<div style="position:relative;isolation:isolate;height:50cqw;border-radius:4cqw;overflow:hidden">${sky(188, 276)}<div style="padding:3cqw">Preview</div></div>` +
+                stats(["Mode", "Video"], ["Resolution", "4K"], ["Frame rate", "30 fps"]) +
+                cta("film", s.film ? "Stop preview recording" : "Record preview") +
+                row("media", "camera", "Camera media", "2 clips on camera"),
+            );
+          case "media":
+            return page(
+              "Camera media",
+              "2 clips on camera",
+              [1, 2]
+                .map(
+                  (i) =>
+                    `<div class="pair"><div style="width:30cqw;height:22cqw;position:relative;isolation:isolate">${sky(156 + i * 30, 249)}</div><span>Clip 0${i}<small>${i === 1 ? "01:23 · On camera" : "00:46 · Download paused"}</small></span></div>`,
+                )
+                .join("") + cta("camera", "Return to camera", true),
+            );
+          case "player":
+            return page(
+              "Now playing",
+              "Live player · Apple Music",
+              `<div style="position:relative;isolation:isolate;margin:0 auto 5cqw;width:60cqw;height:57cqw;overflow:hidden;border-radius:4cqw">${sky(56, 372)}<div style="font-size:7cqw;letter-spacing:-.38cqw;padding:3cqw">Juniper<br>Radio</div></div><h2>${s.song ? "Long Way Home" : "Afterglow"}</h2><small>Juniper Radio</small><div class="inline" style="margin:4cqw auto;width:57cqw">${round("song", "back", "Previous track") + round("play", s.play ? "pause" : "play", s.play ? "Pause" : "Play") + round("song", "next", "Next track")}</div>` +
+                row("music", "setup", "Music settings"),
+            );
+          case "music":
+            return page(
+              "Music",
+              "Live player",
+              row("player", "music", "Apple Music", "Connected · Open player") +
+                pair("Spotify", "Disconnected") +
+                pair("SoundCloud", "Disconnected") +
+                intro("Privacy") +
+                check("Ride listening history") +
+                note(
+                  "Save song titles, artists and play times privately on this phone during rides. No audio is recorded.",
+                ) +
+                cta("player", "Open player", true),
+            );
+          case "watch":
+            return page(
+              "Watches",
+              "Companion devices",
+              svg(
+                345,
+                175,
+                rect(133, 0, 79, 175, "#433945", 14) +
+                  rect(105, 20, 135, 135, "#0b0a12", 34, 'stroke="#6e6177" stroke-width="5"') +
+                  txt(172, 82, "28.4", 42, "#fff5e8", 600, "middle", -2) +
+                  txt(172, 103, "mph", 14, "#ddd1d0", 500, "middle") +
+                  txt(172, 130, "58% free", 16, c, 600, "middle"),
+              ) +
+                pair("Apple Watch", "Connected") +
+                pair("Wrist alerts", "Allowed") +
+                note("On Android, check Wear OS or Garmin Connect IQ from Watches.") +
+                cta("refresh", "Check connections"),
+            );
+          case "setup":
+            return page(
+              "Setup",
+              "App preferences",
+              intro("Riding") +
+                check("Start recording on connect", true) +
+                row("display", "screen") +
+                row("music", "music") +
+                row("watch", "watch") +
+                intro("Data and access") +
+                row("access", "bell") +
+                row("captures", "signal") +
+                row("account", "bolt") +
+                row("help", "more", "Privacy and support"),
+            );
+          case "display":
+            return page(
+              "Ride display",
+              "Horizon",
+              `<div style="height:38cqw;position:relative;isolation:isolate;overflow:hidden;border-radius:4cqw">${sky()}<div class="big" style="padding:3cqw">28.4 mph</div></div>` +
+                check("Show session strip", true) +
+                check("Estimated range", true) +
+                intro("Headroom indicator") +
+                `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">` +
+                row("alarms", "bell", "Phone alarms", "Adjust notifications separately") +
+                cta("ride", "Preview Ride"),
+            );
+          case "access":
+            return page(
+              "Permissions",
+              "On this phone",
+              pair("Bluetooth", "Allowed") +
+                pair("Location", "Off") +
+                pair("Notifications", "Allowed") +
+                note("Location is used to draw the route while recording. You can view history without it.") +
+                cta("map", "Continue to Map"),
+            );
+          case "captures":
+            return page(
+              "Bluetooth captures",
+              "Device diagnostics",
+              cta("choose", "New capture") +
+                intro("Saved on this phone") +
+                row("evidence", "signal", "NOSFET Aero", "Today · 01:16 · 482 KB") +
+                note(
+                  "Capture files contain Bluetooth traffic and may include locations and device settings. Review each file before sharing.",
+                ),
+            );
+          case "choose":
+            return page(
+              "Choose device",
+              "Record Bluetooth traffic",
+              vehicleRow(0, "Connected", "record") +
+                vehicleRow(1, "Available", "record") +
+                note("Choose a vehicle to review capture options before recording."),
+            );
+          case "record":
+            return page(
+              s.capturing ? "Recording" : "New capture",
+              name,
+              stats(
+                [["Status"][0], s.capturing ? "Active" : "Ready"],
+                ["Time", s.capturing ? "01:16" : "00:00"],
+              ) +
+                row("worksheet", "edit", "Record settings", "Add an observation") +
+                note("This diagnostic capture stays on your phone until you choose to share it.") +
+                cta(s.capturing ? "finish" : "start", s.capturing ? "Stop and review" : "Start capture"),
+            );
+          case "worksheet":
+            return page(
+              "Record settings",
+              name,
+              field("Setting", "Ride mode") +
+                field("Observed value", "") +
+                field("Notes", "") +
+                cta("record", "Return to capture"),
+            );
+          case "evidence":
+            return page(
+              "Saved capture",
+              name,
+              stats(["Duration", "01:16"], ["Size", "482 KB"]) +
+                pair("Format", "PEVCAP 1.5") +
+                pair("Bluetooth traffic", "Included") +
+                pair("Location", "Included") +
+                row("worksheet", "edit", "Settings observations") +
+                cta("send", "Review before sending") +
+                cta("captures", "Keep on this phone", true),
+            );
+          case "send":
+            return page(
+              "Send capture",
+              name,
+              note("This file includes Bluetooth traffic and location. Review the contents before sharing.") +
+                pair("Transfer", "Paused") +
+                pair("Uploaded", "172 of 482 KB") +
+                cta("retry", "Retry preview") +
+                cta("evidence", "Back to capture", true),
+            );
+        }
+      }
+
+      const parents = {
+        ride: "devices",
+        detail: "history",
+        charging: "map",
+        spot: "charging",
+        editor: "spot",
+        report: "spot",
+        sync: "charging",
+        cell: "cells",
+        cells: "pack",
+        vehicle: "garage",
+        pack: "more",
+        alarms: "tune",
+        worksheet: "record",
+        evidence: "captures",
+        send: "evidence",
+        choose: "captures",
+        record: "choose",
+        drive: "board",
+        kind: "board",
+        remote: "board",
+        display: "setup",
+        media: "camera",
+        account: "setup",
+        access: "setup",
+        permission: "devices",
+        demo: "devices",
+      };
+      function model(id) {
+        const board = ["board", "drive", "kind", "remote", "debug"].includes(id);
+        return {
+          id,
+          board,
+          vehicleIndex: board ? 1 : 0,
+          offline: ["devices", "scan", "demo", "permission"].includes(id),
+          stack: [],
+          prefs: {},
+          trip: 0,
+          count: 40,
+          cell: 0,
+          duty: 80,
+          bright: 80,
+          color: "#ff915d",
+          play: true,
+          song: false,
+          scrub: 27,
+        };
+      }
+      function scrub(phone, s) {
+        const x = s.scrub / 60;
+        const curve = phone.querySelector('[id$="course"]');
+        const p = curve.getPointAtLength(curve.getTotalLength() * x);
+        phone.querySelector(".cursor").setAttribute("transform", `translate(${p.x} ${p.y})`);
+        phone.querySelector(".needle").setAttribute("transform", `translate(${345 * x} 0)`);
+        const sec = Math.round(x * [2538, 2102, 4008][s.trip]);
+        const stamp = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+        const mph = trace(s.trip)[s.scrub] + " mph";
+        phone.querySelector(".speed").textContent = mph;
+        phone.querySelector(".elapsed").textContent = stamp;
+        phone.querySelector("[data-scrub]").setAttribute("aria-valuetext", stamp + ", " + mph);
+      }
+      function setupSlot(slot, index, id) {
+        const chooser = slot.querySelector("select"),
+          phone = slot.querySelector(".phone");
+        let s = model(id);
+        function render(restore = 0) {
+          chooser.value = s.id;
+          const ride = s.id === "ride";
+          phone.innerHTML = scopeSvg(
+            ride
+              ? `<div class="rideArt">${content(s)}${dock(s)}</div>`
+              : `<div class="scroll" tabindex="-1">${content(s)}</div>${dock(s)}`,
+            "pane" + index + "-",
+          );
+          const scroll = phone.querySelector(".scroll");
+          if (scroll) scroll.scrollTop = restore;
+          phone.querySelectorAll("[data-pref]").forEach((el) => {
+            const key = el.dataset.pref;
+            if (Object.hasOwn(s.prefs, key)) el[el.type === "checkbox" ? "checked" : "value"] = s.prefs[key];
+          });
+          if (s.id === "detail") scrub(phone, s);
+          if (s.id === "lights") phone.querySelector(".lightArt").style.opacity = s.bright / 100;
+          if (ride) {
+            phone.querySelector("svg").setAttribute("aria-hidden", "false");
+            phone
+              .querySelector("svg")
+              .setAttribute(
+                "aria-label",
+                `${vehicles[s.vehicleIndex]}, ${speed} miles per hour, ${room} percent headroom, ${bat} percent battery`,
+              );
+          }
+        }
+        function open(target, top = 0) {
+          if (target === "back") {
+            const last = s.stack.pop();
+            s.id = last?.id || parents[s.id] || "more";
+            top = last?.top || 0;
+          } else {
+            if (s.id !== target)
+              s.stack.push({ id: s.id, top: phone.querySelector(".scroll")?.scrollTop || 0 });
+            if (target === "editor") s.add = s.id === "charging";
+            if (target === "devices") s.offline = true;
+            if (target === "ride") s.offline = false;
+            s.id = target;
+          }
+          render(top);
+          phone.querySelector(".scroll")?.focus({ preventScroll: true });
+        }
+        phone.onclick = (e) => {
+          const button = e.target.closest("button");
+          if (!button) return;
+          let to = button.dataset.to;
+          const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (button.dataset.vehicle) {
+            s.vehicleIndex = Number(button.dataset.vehicle);
+            s.board = s.vehicleIndex !== 0;
+          }
+          if (button.dataset.cell) s.cell = Number(button.dataset.cell);
+          if (button.dataset.trip) {
+            s.trip = Number(button.dataset.trip);
+            s.scrub = 27;
+          }
+          if (to === "ride" && s.id === "garage") {
+            s.vehicleIndex = 0;
+            s.board = false;
+          }
+          const actions = {
+            six: () => (s.count = 6),
+            forty: () => (s.count = 40),
+            next: () => (s.cell = (s.cell + 1) % s.count),
+            previous: () => (s.cell = (s.cell + s.count - 1) % s.count),
+            color: () => (s.color = button.dataset.color),
+            film: () => (s.film = !s.film),
+            song: () => (s.song = !s.song),
+            play: () => (s.play = !s.play),
+            start: () => (s.capturing = true),
+          };
+          if (actions[to]) {
+            actions[to]();
+            render(top);
+            phone
+              .querySelector(`[data-to="${to}"]${to === "color" ? "[aria-pressed=true]" : ""}`)
+              ?.focus({ preventScroll: true });
+            return;
+          }
+          if (to === "finish") {
+            s.capturing = false;
+            to = "evidence";
+          }
+          if (to === "ride" && s.id === "alarms") {
+            state = 2;
+            draw();
+          }
+          if (to === "help" || to === "refresh" || to === "retry" || to === "review") {
+            button.textContent = {
+              help: "cutout.lol · Privacy policy and support",
+              refresh: "Apple Watch connected",
+              retry: "Offline · Transfer paused",
+              review: "Preview only · No device write",
+            }[to];
+            return;
+          }
+          open(to);
+        };
+        phone.oninput = ({ target: el }) => {
+          if (el.dataset.pref) s.prefs[el.dataset.pref] = el.type === "checkbox" ? el.checked : el.value;
+          if (el.matches("[data-scrub]")) {
+            s.scrub = Number(el.value);
+            scrub(phone, s);
+          }
+          if (el.matches("[data-duty]")) {
+            s.duty = Number(el.value);
+            phone.querySelector("output").textContent = s.duty + "%";
+            phone.querySelector(".equivalent").textContent = 100 - s.duty + "% headroom remaining";
+          }
+          if (el.matches("[data-bright]")) {
+            s.bright = el.value;
+            phone.querySelector(".lightArt").style.opacity = s.bright / 100;
+          }
+          if (el.type === "search") {
+            const rows = [...phone.querySelectorAll(".rideRow")];
+            rows.forEach(
+              (row) => (row.hidden = !row.textContent.toLowerCase().includes(el.value.trim().toLowerCase())),
+            );
+            phone.querySelector(".noMatch").hidden = rows.some((row) => !row.hidden);
+          }
+        };
+        chooser.onchange = () => {
+          s = model(chooser.value);
+          render();
+        };
+        render();
+        return () => render(phone.querySelector(".scroll")?.scrollTop || 0);
+      }
+      let refresh = [];
+      function start(key) {
+        const group = Object.keys(sets).find((k) => k.toLowerCase() === key) || "Explore";
+        let ids = sets[group];
+        if (Object.hasOwn(titles, key)) ids = [key, ...ids.filter((x) => x !== key)].slice(0, 3);
+        const options = Object.entries(titles)
+          .map(([id, t]) => `<option value="${id}">${t}</option>`)
+          .join("");
+        app.innerHTML = `<div class="toolbar">${Object.keys(sets)
+          .map((k) => btn(k, k, "", `aria-pressed="${k === group}"`))
+          .join(
+            "",
+          )}</div><div class="tools"><select aria-label="Season">${seasons.map((k) => `<option>${k}</option>`).join("")}</select><select aria-label="Time of day">${times.map((k) => `<option>${k}</option>`).join("")}</select><button>${moving ? "Pause motion" : "Play motion"}</button></div><div class="stage">${seq(3, (i) => `<div class="slot"><select class="chooser" aria-label="Screen ${i + 1}">${options}</select><div class="phone"></div></div>`)}</div><div class="hint">Simulated data · Choose a screen or tap through the app. Changes stay in this preview.</div>`;
+        app.style.setProperty("--accent", sceneColors(season, time).accent);
+        refresh = Array.from(app.querySelectorAll(".slot"), (slot, i) => setupSlot(slot, i, ids[i]));
+        const [a, b] = app.querySelectorAll(".tools select");
+        a.value = season;
+        b.value = time;
+        a.onchange = b.onchange = () => {
+          season = a.value;
+          time = b.value;
+          app.style.setProperty("--accent", sceneColors(season, time).accent);
+          refresh.forEach((fn) => fn());
+        };
+        app.querySelector(".tools button").onclick = (e) => {
+          moving = !moving;
+          updateDay();
+          e.target.textContent = moving ? "Pause motion" : "Play motion";
+        };
+        app.querySelector(".toolbar").onclick = (e) => {
+          const k = e.target.dataset.to;
+          if (k) {
+            try {
+              history.replaceState(null, "", "#app/" + k.toLowerCase());
+            } catch {}
+            start(k.toLowerCase());
+          }
+        };
+      }
+      return start;
+    })();
+
     fromLink();
   </script>
 </html>
