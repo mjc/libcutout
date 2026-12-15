@@ -61,6 +61,8 @@ mod ride_cockpit;
 pub use ride_cockpit::*;
 mod demo_simulator;
 pub use demo_simulator::*;
+mod demo_device;
+pub use demo_device::*;
 mod capture_start;
 pub use capture_start::*;
 mod diagnostic_consent;
@@ -2081,9 +2083,22 @@ pub struct CutoutSessionStateHandle {
     capture_identity_owner_id: Uuid,
     configuration_updates: Mutex<()>,
     diagnostic_database: Option<persistence::RideDatabase>,
+    demo_in_memory: Option<Mutex<DemoInMemoryPersistence>>,
+    latest_bms_snapshot: Mutex<Option<MobileBmsSnapshotDto>>,
     phone_drive_evidence: Arc<PhoneDriveEvidenceOutbox>,
     phone_alarm: Mutex<MobilePhoneAlarmState>,
     novatek_session: Mutex<NovatekCameraSessionState>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct DemoInMemoryPersistence {
+    pub(crate) vehicle_kinds: std::collections::BTreeMap<String, cutout_core::VehicleKind>,
+    pub(crate) vesc_drivetrains: std::collections::BTreeMap<
+        (String, cutout_core::VescDrivetrainTarget),
+        cutout_core::VescDrivetrainProfile,
+    >,
+    pub(crate) phone_drive_preferences:
+        std::collections::BTreeMap<String, persistence::PhoneDriveSettingsRecord>,
 }
 
 type MobileSessionState = cutout_application::session::ApplicationDeviceSession;
@@ -2526,6 +2541,42 @@ impl From<CoreDiscoveryCandidateSupport> for DiscoveryCandidateSupport {
 }
 
 impl CutoutSessionStateHandle {
+    pub(crate) fn new_demo_in_memory() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(MobileSessionState::default()),
+            capture_identity_owner_id: Uuid::new_v4(),
+            configuration_updates: Mutex::new(()),
+            diagnostic_database: None,
+            demo_in_memory: Some(Mutex::new(DemoInMemoryPersistence::default())),
+            latest_bms_snapshot: Mutex::new(None),
+            phone_drive_evidence: Arc::new(PhoneDriveEvidenceOutbox::new()),
+            phone_alarm: Mutex::new(MobilePhoneAlarmState::default()),
+            novatek_session: Mutex::new(NovatekCameraSessionState::default()),
+        })
+    }
+
+    pub(crate) fn record_bms_snapshot_from_step(&self, step: &MobileDeviceSessionStepDto) {
+        if let Some(snapshot) = step
+            .result
+            .outputs
+            .iter()
+            .rev()
+            .find_map(|output| output.bms_snapshot.as_ref())
+        {
+            *self
+                .latest_bms_snapshot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(snapshot.clone());
+        }
+    }
+
+    pub(crate) fn clear_bms_snapshot(&self) {
+        *self
+            .latest_bms_snapshot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     fn retain_novatek_snapshot(
         &self,
         origin: &MobileNovatekHttpOriginDto,
@@ -2804,6 +2855,8 @@ impl CutoutSessionStateHandle {
             capture_identity_owner_id: Uuid::new_v4(),
             configuration_updates: Mutex::new(()),
             diagnostic_database: None,
+            demo_in_memory: None,
+            latest_bms_snapshot: Mutex::new(None),
             phone_drive_evidence: Arc::new(PhoneDriveEvidenceOutbox::new()),
             phone_alarm: Mutex::new(MobilePhoneAlarmState::default()),
             novatek_session: Mutex::new(NovatekCameraSessionState::default()),
@@ -2823,6 +2876,8 @@ impl CutoutSessionStateHandle {
             capture_identity_owner_id: Uuid::new_v4(),
             configuration_updates: Mutex::new(()),
             diagnostic_database: Some(database.inner.clone()),
+            demo_in_memory: None,
+            latest_bms_snapshot: Mutex::new(None),
             phone_drive_evidence: Arc::new(PhoneDriveEvidenceOutbox::new()),
             phone_alarm: Mutex::new(MobilePhoneAlarmState {
                 database: Some(database.inner.clone()),
@@ -2830,6 +2885,15 @@ impl CutoutSessionStateHandle {
             }),
             novatek_session: Mutex::new(NovatekCameraSessionState::default()),
         })
+    }
+
+    /// Returns the latest retained BMS snapshot for the active connection, if any.
+    #[must_use]
+    pub fn bms_snapshot(&self) -> Option<MobileBmsSnapshotDto> {
+        self.latest_bms_snapshot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Observes one mobile discovery advertisement.
@@ -18160,13 +18224,11 @@ mod tests {
 
         let actions = state.deactivate_phone_alarm_device();
 
-        assert!(actions.schedule.is_empty());
+        assert_eq!(actions.schedule.len(), 0);
         assert_eq!(actions.cancel_request_ids, vec![42]);
-        assert!(
-            state
-                .drain_phone_alarm_actions()
-                .cancel_request_ids
-                .is_empty()
+        assert_eq!(
+            state.drain_phone_alarm_actions().cancel_request_ids.len(),
+            0
         );
     }
 

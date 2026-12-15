@@ -294,50 +294,48 @@ final class EucRideInstrumentTests: XCTestCase {
     }
 
     #if os(macOS)
-        func testDashboardClusterStaysUnderTheGaugeAsTheViewportGrows() throws {
-            let shorter = try XCTUnwrap(renderedDashboard(height: 600, playerFrame: nil))
-            let taller = try XCTUnwrap(renderedDashboard(height: 700, playerFrame: nil))
-            let shorterBounds = try instrumentBounds(in: shorter)
-            let tallerBounds = try instrumentBounds(in: taller)
-            for index in shorterBounds.indices {
-                XCTAssertEqual(tallerBounds[index].origin.y, shorterBounds[index].origin.y, accuracy: 1)
-                XCTAssertEqual(tallerBounds[index].height, shorterBounds[index].height, accuracy: 1)
+        func testDashboardClusterUsesExtraHeightAndKeepsSummaryVisible() throws {
+            var boundsByHeight: [[CGRect]] = []
+            for height: CGFloat in [560, 600, 612, 650, 680, 700, 740] {
+                let image = try XCTUnwrap(renderedDashboard(height: height, playerFrame: nil))
+                let bounds = try instrumentBounds(in: image)
+                let bottom = try foregroundBottom(in: image)
+                XCTAssertLessThan(
+                    bottom, Int((height - 30) * 2),
+                    "Summary readings must fit at a \(Int(height))pt viewport")
+                XCTAssertGreaterThan(bounds[0].minY, 20, "Speed stays inside the viewport")
+                XCTAssertLessThan(bounds[1].maxY, CGFloat(image.height - 24), "Gauge stays inside the viewport")
+                boundsByHeight.append(bounds)
+                _ = pngArtifactPath(for: image, name: "cutout-ride-cluster-\(Int(height)).png")
             }
-            let shorterBottom = try foregroundBottom(in: shorter)
-            let tallerBottom = try foregroundBottom(in: taller)
-            XCTAssertEqual(
-                tallerBottom, shorterBottom, accuracy: 2,
-                "A taller screen must not drop the voltage row toward the tab bar")
-            XCTAssertLessThan(
-                shorterBottom, Int((600 - 30) * 2),
-                "Voltage, power, and temperature stay above the bottom of a 600pt viewport")
-            _ = pngArtifactPath(for: shorter, name: "cutout-ride-cluster-600.png")
-            _ = pngArtifactPath(for: taller, name: "cutout-ride-cluster-700.png")
+            XCTAssertGreaterThan(
+                boundsByHeight.last![0].minY, boundsByHeight.first![0].minY,
+                "The hero speed uses the extra room on taller screens")
+            XCTAssertGreaterThan(
+                boundsByHeight.last![0].height, boundsByHeight.first![0].height,
+                "The hero speed scales with the available height")
         }
 
-        func testDashboardClusterDoesNotMoveForAPlayerBelowIt() throws {
-            let playerFrame = CGRect(x: 0, y: 620, width: 393, height: 64)
-            let parked = try XCTUnwrap(renderedDashboard(height: 700, playerFrame: nil))
-            let playing = try XCTUnwrap(renderedDashboard(height: 700, playerFrame: playerFrame))
-            let parkedBounds = try instrumentBounds(in: parked)
-            let playingBounds = try instrumentBounds(in: playing)
-            for index in parkedBounds.indices {
-                XCTAssertEqual(playingBounds[index].origin.y, parkedBounds[index].origin.y, accuracy: 1)
-                XCTAssertEqual(playingBounds[index].height, parkedBounds[index].height, accuracy: 1)
+        func testDashboardPixelsAreStableForTheSameEffectiveViewport() throws {
+            for height: CGFloat in [560, 600, 612, 650, 680, 700, 740] {
+                let parked = try XCTUnwrap(renderedDashboard(height: height, playerFrame: nil))
+                let playerBelow = try XCTUnwrap(
+                    renderedDashboard(
+                        height: height, playerFrame: CGRect(x: 0, y: height + 20, width: 393, height: 64)))
+                let region = CGRect(x: 0, y: 0, width: parked.width, height: parked.height)
+                XCTAssertTrue(
+                    pixelsMatchWithinOneChannelStep(
+                        try normalizedPixels(in: parked, region: region),
+                        try normalizedPixels(in: playerBelow, region: region)))
             }
-            let parkedBottom = try foregroundBottom(in: parked)
-            let playingBottom = try foregroundBottom(in: playing)
-            XCTAssertEqual(playingBottom, parkedBottom, accuracy: 2)
-            XCTAssertLessThan(
-                playingBottom, Int(playerFrame.minY * 2),
-                "The dashboard must end before the compact player begins at \(playerFrame.minY)pt"
-            )
-            _ = pngArtifactPath(for: playing, name: "cutout-ride-cluster-with-music.png")
         }
 
         func testConstrainedDashboardKeepsReadingsAboveThePlayer() throws {
             let playerFrame = CGRect(x: 0, y: 510, width: 393, height: 74)
             let image = try XCTUnwrap(renderedDashboard(height: 600, playerFrame: playerFrame))
+            let bounds = try instrumentBounds(in: image)
+            XCTAssertLessThan(bounds[0].maxY, CGFloat(playerFrame.minY * 2))
+            XCTAssertLessThan(bounds[1].maxY, CGFloat(playerFrame.minY * 2))
             let bottom = try foregroundBottom(in: image)
             XCTAssertLessThan(bottom, Int((playerFrame.minY - 12) * 2))
             XCTAssertGreaterThan(bottom, Int(120 * 2), "The scaled readings must remain on screen")
@@ -345,40 +343,21 @@ final class EucRideInstrumentTests: XCTestCase {
         }
 
         func testDashboardInstrumentLayoutIsStableAcrossPlayerFramesAndViewportHeights() throws {
-            let viewportHeights: [CGFloat] = [600, 650, 700]
-            let baseline = try XCTUnwrap(renderedDashboard(height: 600, playerFrame: nil))
-            let baselineBounds = try instrumentBounds(in: baseline)
-            let commonDashboardRegion = CGRect(x: 0, y: 0, width: baseline.width, height: 100)
-            let baselinePixels = try normalizedPixels(in: baseline, region: commonDashboardRegion)
-            let baselinePath = pngArtifactPath(for: baseline, name: "cutout-ride-layout-baseline.png")
-
-            for height in viewportHeights {
-                let playerFrames: [CGRect?] = [
-                    nil,
-                    CGRect(x: 0, y: max(612, height - 90), width: 393, height: 74),
-                    CGRect(x: 0, y: max(622, height - 80), width: 393, height: 64),
-                    CGRect(x: 500, y: 300, width: 393, height: 74),
-                ]
-                for (frameIndex, playerFrame) in playerFrames.enumerated() {
-                    let image = try XCTUnwrap(renderedDashboard(height: height, playerFrame: playerFrame))
-                    let bounds = try instrumentBounds(in: image)
-                    for index in baselineBounds.indices {
-                        XCTAssertEqual(bounds[index].origin.y, baselineBounds[index].origin.y, accuracy: 1)
-                        XCTAssertEqual(bounds[index].width, baselineBounds[index].width, accuracy: 1)
-                        XCTAssertEqual(bounds[index].height, baselineBounds[index].height, accuracy: 1)
-                    }
-                    let pixels = try normalizedPixels(in: image, region: commonDashboardRegion)
-                    guard !pixelsMatchWithinOneChannelStep(baselinePixels, pixels) else { continue }
-                    let imagePath = pngArtifactPath(
-                        for: image, name: "cutout-ride-layout-\(Int(height))-frame-\(frameIndex).png"
-                    )
-                    XCTFail(
-                        "Ride layout pixels differ at \(height)pt with player frame \(String(describing: playerFrame)): "
-                            + pixelDifference(baselinePixels, pixels, width: Int(commonDashboardRegion.width))
-                            + "; baseline=\(baselinePath ?? "unavailable"), actual=\(imagePath ?? "unavailable")"
-                    )
-                }
+            for height: CGFloat in [560, 600, 612, 650, 680, 700, 740] {
+                let image = try XCTUnwrap(renderedDashboard(height: height, playerFrame: nil))
+                let bounds = try instrumentBounds(in: image)
+                XCTAssertGreaterThan(bounds[0].minY, 20)
+                XCTAssertLessThan(bounds[0].maxY, CGFloat(image.height - 24))
+                XCTAssertGreaterThan(bounds[1].minY, 20)
+                XCTAssertLessThan(bounds[1].maxY, CGFloat(image.height - 24))
             }
+            let shorter = try XCTUnwrap(renderedDashboard(height: 600, playerFrame: nil))
+            let taller = try XCTUnwrap(renderedDashboard(height: 740, playerFrame: nil))
+            let shorterBounds = try instrumentBounds(in: shorter)
+            let tallerBounds = try instrumentBounds(in: taller)
+            XCTAssertGreaterThan(
+                tallerBounds[0].height, shorterBounds[0].height,
+                "Speed uses the extra height on taller viewports")
         }
 
         func testRenderedPixelComparisonAllowsOnlySamePixelOneStepRounding() {
@@ -477,10 +456,15 @@ final class EucRideInstrumentTests: XCTestCase {
             var gauge = CGRect.null
             var whiteRun = CGRect.null
             var hero: CGRect?
-            for y in 0..<height {
+            // Inset inside the screen-wide warning border so instrument geometry checks isolate the readings.
+            let scanMinX = min(12, width / 4)
+            let scanMaxX = max(scanMinX, width - scanMinX)
+            let scanMinY = min(12, height / 4)
+            let scanMaxY = max(scanMinY, height - scanMinY)
+            for y in scanMinY..<scanMaxY {
                 var whiteRow = CGRect.null
                 let rowStart = y * width * 4
-                for x in 0..<width {
+                for x in scanMinX..<scanMaxX {
                     let offset = rowStart + x * 4
                     // Neither the yellow gauge nor white speed text can match a dark red channel.
                     guard pixels[offset] > 120 else { continue }
@@ -488,8 +472,12 @@ final class EucRideInstrumentTests: XCTestCase {
                     let green = Int(pixels[offset + 1])
                     let blue = Int(pixels[offset + 2])
                     let point = CGRect(x: x, y: y, width: 1, height: 1)
-                    if red > 180 && green > 130 && blue < 100 { gauge = gauge.union(point) }
-                    if abs(red - green) < 10 && abs(green - blue) < 10 {
+                    // Horizon headroom peach (#ffad83) or amber (#ffc248) strictly below the sunset band.
+                    if y > (width * 95) / 100 && red > 220 && green > 150 && blue < 160 {
+                        gauge = gauge.union(point)
+                    }
+                    // Horizon warm-white hero speed (#fff5e8).
+                    if red > 220 && green > 215 && blue > 200 {
                         whiteRow = whiteRow.union(point)
                     }
                 }
@@ -513,15 +501,24 @@ final class EucRideInstrumentTests: XCTestCase {
         private func lastForegroundRow(in pixels: Data, width: Int, height: Int) -> Int? {
             pixels.withUnsafeBytes { buffer in
                 guard let bytes = buffer.bindMemory(to: UInt8.self).baseAddress else { return nil }
-                let backgroundOffset = 0
-                let background = (bytes[backgroundOffset], bytes[backgroundOffset + 1], bytes[backgroundOffset + 2])
-                for y in stride(from: height - 1, through: 0, by: -1) {
-                    for x in 0..<width {
+                let inset = min(12, min(width, height) / 4)
+                let sampleY = max(0, height - 1 - inset)
+                let compareOffsetY = min(4, max(1, sampleY - inset))
+                let backgroundBlue = Int(bytes[(sampleY * width + inset) * 4 + 2])
+                for y in stride(from: sampleY, through: inset, by: -1) {
+                    let refY = min(sampleY, y + compareOffsetY)
+                    for x in inset..<(width - inset) {
                         let offset = (y * width + x) * 4
-                        if abs(Int(bytes[offset]) - Int(background.0)) > 10
-                            || abs(Int(bytes[offset + 1]) - Int(background.1)) > 10
-                            || abs(Int(bytes[offset + 2]) - Int(background.2)) > 10
-                        {
+                        let refOffset = (refY * width + x) * 4
+                        let blueDelta = abs(Int(bytes[offset + 2]) - backgroundBlue)
+                        let stepDelta = max(
+                            abs(Int(bytes[offset]) - Int(bytes[refOffset])),
+                            max(
+                                abs(Int(bytes[offset + 1]) - Int(bytes[refOffset + 1])),
+                                abs(Int(bytes[offset + 2]) - Int(bytes[refOffset + 2]))
+                            )
+                        )
+                        if blueDelta > 20 || stepDelta > 16 {
                             return y
                         }
                     }

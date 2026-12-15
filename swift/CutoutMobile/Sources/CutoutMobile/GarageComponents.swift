@@ -219,6 +219,7 @@ public struct GarageVehicleCard: View {
     public let onConnect: () -> Void
     public let onRename: (String?) -> Void
     public let onRemove: () -> Void
+    public let onEdit: (() -> Void)?
 
     @State private var isRenameAlertPresented = false
     @State private var draftNickname = ""
@@ -231,7 +232,8 @@ public struct GarageVehicleCard: View {
         isPrimary: Bool = false,
         onConnect: @escaping () -> Void,
         onRename: @escaping (String?) -> Void,
-        onRemove: @escaping () -> Void
+        onRemove: @escaping () -> Void,
+        onEdit: (() -> Void)? = nil
     ) {
         self.vehicle = vehicle
         self.actionState = actionState
@@ -241,6 +243,7 @@ public struct GarageVehicleCard: View {
         self.onConnect = onConnect
         self.onRename = onRename
         self.onRemove = onRemove
+        self.onEdit = onEdit
     }
 
     private var palette: RideCockpitPaletteTokens {
@@ -289,29 +292,55 @@ public struct GarageVehicleCard: View {
     public var body: some View {
         let resolvedPalette = palette
 
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center, spacing: 12) {
-                        GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
-                            .frame(width: 44, height: 44)
-                        identityTextBlock(palette: resolvedPalette)
-                        optionsMenu
+        HStack(alignment: .center, spacing: 8) {
+            Button(action: onConnect) {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .center, spacing: 12) {
+                                GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
+                                    .frame(width: 44, height: 44)
+                                identityTextBlock(palette: resolvedPalette)
+                            }
+                            trailingStatusBadge(palette: resolvedPalette)
+                        }
+                    } else {
+                        HStack(alignment: .center, spacing: 12) {
+                            GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
+                                .frame(width: 44, height: 44)
+                            identityTextBlock(palette: resolvedPalette)
+                            trailingStatusBadge(palette: resolvedPalette)
+                        }
                     }
-                    trailingActionSlot(palette: resolvedPalette)
                 }
+                .padding(.vertical, 12)
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!actionState.isActionable)
+            .accessibilityLabel("\(actionState.title), \(primaryTitle)")
+            .accessibilityIdentifier("garage.connect.\(vehicle.platformIdentifier)")
+
+            if let onEdit {
+                Button(action: onEdit) {
+                    Image(systemName: "pencil")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(resolvedPalette.mutedInk)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pevLocalizedText("garage.action.edit", primaryTitle))
+                .accessibilityIdentifier("garage.edit.\(vehicle.platformIdentifier)")
+                .padding(.trailing, 8)
             } else {
-                HStack(alignment: .center, spacing: 10) {
-                    GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
-                        .frame(width: 44, height: 44)
-                    identityTextBlock(palette: resolvedPalette)
-                    optionsMenu
-                    trailingActionSlot(palette: resolvedPalette)
-                }
+                optionsMenu
+                    .padding(.trailing, 8)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -385,59 +414,42 @@ public struct GarageVehicleCard: View {
         }
     }
 
-    /// Fixed-width, 56pt-tall trailing action slot so row text never jumps or reflows
-    /// across Connect / Connecting / Retry transitions.
-    private func trailingActionSlot(palette: RideCockpitPaletteTokens) -> some View {
-        let fg: Color
-        let bg: Color
-        let stroke: Color
-        let strokeWidth: CGFloat
+    @ViewBuilder
+    private func trailingStatusBadge(palette: RideCockpitPaletteTokens) -> some View {
         switch actionState {
         case .connect:
-            fg = palette.accentInk
-            bg = palette.accent
-            stroke = .clear
-            strokeWidth = 0
-        case .connecting, .connected, .saved:
-            fg = palette.ink
-            bg = palette.elevatedCard
-            stroke = palette.border
-            strokeWidth = max(1, palette.borderWidth)
-        case .retry:
-            fg = palette.staleInk
-            bg = palette.staleFill
-            stroke = palette.alert
-            strokeWidth = 1.5
-        }
-
-        return Button(action: onConnect) {
-            HStack(spacing: 5) {
-                if actionState == .connecting {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(fg)
-                        .accessibilityHidden(true)
-                }
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(palette.mutedInk)
+                .accessibilityHidden(true)
+        case .connecting:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(palette.ink)
+                    .accessibilityHidden(true)
                 Text(actionState.title)
-                    .font(.caption.weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.ink)
             }
             .padding(.horizontal, 10)
-            .foregroundStyle(fg)
-            .frame(width: 118, height: 56)
-            .background(bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(stroke, lineWidth: strokeWidth)
-            )
-            .contentShape(Rectangle())
+            .padding(.vertical, 6)
+            .background(palette.elevatedCard, in: Capsule())
+        case .connected, .saved:
+            Text(actionState.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(actionState == .connected ? palette.accent : palette.mutedInk)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(palette.elevatedCard, in: Capsule())
+        case .retry:
+            Text(actionState.title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.staleInk)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(palette.staleFill, in: Capsule())
         }
-        .buttonStyle(.plain)
-        .disabled(!actionState.isActionable)
-        .frame(width: 118, height: 56)
-        .accessibilityLabel("\(actionState.title), \(primaryTitle)")
-        .accessibilityIdentifier("garage.connect.\(vehicle.platformIdentifier)")
     }
 
     private var optionsMenu: some View {

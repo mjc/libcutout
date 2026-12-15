@@ -494,6 +494,7 @@ final class CutoutAppModelTests: XCTestCase {
         model.liveRide.setSceneActive(true)
         driver.onBmsSnapshotChange?(
             BmsSnapshot(
+                availability: .available,
                 topology: BmsTopology(
                     layoutLabel: "20S1P",
                     seriesGroupCount: 20,
@@ -501,7 +502,8 @@ final class CutoutAppModelTests: XCTestCase {
                     packCount: 1,
                     bmsCount: 1,
                     confidence: .verified
-                )
+                ),
+                voltage: Voltage(value: 72_000)
             )
         )
         let route = EucPackRouteView(
@@ -3480,6 +3482,7 @@ final class CutoutAppModelTests: XCTestCase {
             liveActivityManager: manager
         )
         model.start()
+        model.liveRide.setSceneActive(true)
         XCTAssertTrue(model.pair(platformIdentifier: fixture.candidate.platformIdentifier))
         driver.onDisplayStateChange?(
             RideDisplayState(
@@ -5034,11 +5037,10 @@ extension CutoutAppModelTests {
         model1.start()
 
         let customized = MobileRideDisplayPreferencesDto(
-            faceStyle: .roadSign,
+            faceStyle: .horizon,
             palette: .trailPine,
             tiles: [.power, .packVoltage, .batteryCurrent, .controllerTemperature],
             showSessionStrip: false,
-            showEnvelopeRibbon: true,
             alarmHeadroomPermille: 200
         )
         model1.saveRideDisplayPreferences(customized)
@@ -5081,11 +5083,10 @@ extension CutoutAppModelTests {
         XCTAssertEqual(model3.rideDisplayPreferences, customized)
 
         let updatedForDevice = MobileRideDisplayPreferencesDto(
-            faceStyle: .fused,
+            faceStyle: .horizon,
             palette: .graphiteSignal,
             tiles: [.packVoltage, .batteryCurrent, .motorCurrent, .controllerTemperature],
             showSessionStrip: true,
-            showEnvelopeRibbon: false,
             alarmHeadroomPermille: 250
         )
         model3.saveRideDisplayPreferences(updatedForDevice)
@@ -5118,15 +5119,17 @@ extension CutoutAppModelTests {
         model.start()
 
         model.startDemoSession(profile: .electricUnicycle)
-        XCTAssertNotNil(model.activeDemoSession)
+        XCTAssertTrue(model.isDemoActive)
+        XCTAssertEqual(model.device.phase, .live)
+        XCTAssertEqual(model.device.selectedConnectionRoute, .electricUnicycle)
 
         XCTAssertTrue(model.pair(platformIdentifier: fixture.candidate.platformIdentifier))
-        XCTAssertNil(model.activeDemoSession)
+        XCTAssertFalse(model.isDemoActive)
 
         model.startDemoSession(profile: .vescBalanceBoard)
-        XCTAssertNotNil(model.activeDemoSession)
+        XCTAssertTrue(model.isDemoActive)
         driver.emitPhase(.discoveringServices)
-        XCTAssertNil(model.activeDemoSession)
+        XCTAssertFalse(model.isDemoActive)
 
         XCTAssertTrue(
             RideMapHistoryContentView.hasActiveFilters(
@@ -5137,5 +5140,88 @@ extension CutoutAppModelTests {
                 hasSelectedWeek: true
             )
         )
+    }
+
+    @MainActor
+    func testFakeRustDeviceDemoDrivesProductionAppModelAcrossAllProfilesWithoutDatabaseWrites() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let mapState = MobileRideMapState(database: database)
+        let garageCountBefore = try database.listGarageVehicles().count
+        let historyCountBefore = try mapState.storedSummaries(limit: 50).count
+
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver, garageDatabase: database)
+        model.start()
+
+        // 1. EUC demo: live BMS, headroom, settings readback while parked/riding, dropout & exit
+        model.startDemoSession(profile: .electricUnicycle, baseMonotonicMs: 50_000)
+        XCTAssertTrue(model.isDemoActive)
+        XCTAssertEqual(model.device.phase, .live)
+        XCTAssertEqual(model.device.selectedConnectionRoute, .electricUnicycle)
+        XCTAssertNotNil(model.bmsSnapshot)
+        XCTAssertNotNil(model.device.settings)
+
+        model.demoStep(toMs: 24_000)
+        XCTAssertNotNil(model.cockpitHeadroomProjection(at: model.currentMonotonicTime).latestHeadroomPermille)
+        XCTAssertNotNil(model.cockpitSessionPeaks.maxSpeedMmPerS)
+        XCTAssertFalse(model.isDemoTelemetryLost)
+
+        let token = try XCTUnwrap(model.device.deviceSessionSnapshot?.connection.token)
+        model.setDemoParked(true)
+        XCTAssertTrue(model.isDemoParked)
+        try model.submitDeviceSetting(token: token, id: .pedalHardness, value: .number(value: 88))
+        XCTAssertEqual(
+            model.device.settings?.setting(for: .pedalHardness)?.current,
+            .number(value: 88)
+        )
+        XCTAssertEqual(model.device.settings?.setting(for: .pedalHardness)?.status, .confirmed)
+
+        model.setDemoParked(false)
+        try model.submitDeviceSetting(token: token, id: .highBeam, value: .boolean(value: true))
+        XCTAssertEqual(
+            model.device.settings?.setting(for: .highBeam)?.requested,
+            .boolean(value: true)
+        )
+
+        model.demoInjectDropout(durationMs: 3_500)
+        XCTAssertTrue(model.isDemoTelemetryLost)
+        model.demoStep(toMs: 28_000)
+        XCTAssertFalse(model.isDemoTelemetryLost)
+
+        let disconnected = await model.disconnectTransport()
+        XCTAssertTrue(disconnected)
+        XCTAssertFalse(model.isDemoActive)
+        XCTAssertEqual(model.device.connectionState, .picker)
+        XCTAssertNil(model.device.settings)
+        XCTAssertNil(model.bmsSnapshot)
+
+        // 2. VESC Float, E-Skate, Scooter, E-Bike, E-Moto profiles bind cleanly
+        for profile in [
+            MobileDemoVehicleProfileDto.vescBalanceBoard,
+            .electricSkateboard,
+            .electricScooter,
+            .electricBike,
+            .electricMotorcycle,
+        ] {
+            model.startDemoSession(profile: profile)
+            XCTAssertTrue(model.isDemoActive)
+            XCTAssertEqual(model.device.phase, .live)
+            XCTAssertEqual(model.currentCockpitVehicleKind, DemoVehicleProfileCatalog.vehicleKind(for: profile))
+            XCTAssertTrue(
+                opensBoardRideShell(route: model.selectedConnectionRoute, protocolFamily: model.selectedProtocolFamily))
+
+            if profile == .electricSkateboard {
+                let editor = try XCTUnwrap(model.makeVescDrivetrainEditor())
+                await editor.load()
+                XCTAssertEqual(editor.wheelDiameterMm, "90")
+            }
+
+            model.exitDemoSession()
+            XCTAssertFalse(model.isDemoActive)
+        }
+
+        // Strict isolation: zero writes to garage_vehicles or ride history
+        XCTAssertEqual(try database.listGarageVehicles().count, garageCountBefore)
+        XCTAssertEqual(try mapState.storedSummaries(limit: 50).count, historyCountBefore)
     }
 }

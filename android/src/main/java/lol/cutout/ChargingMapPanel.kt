@@ -9,7 +9,10 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.location.Geocoder
+import android.location.Location
+import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,8 +23,37 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
+import android.widget.TextView
 import org.maplibre.android.geometry.LatLng
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileChargingBlockReasonDto
+import uniffi.cutout_mobile_ffi.MobileChargingConnectorDto
+import uniffi.cutout_mobile_ffi.MobileChargingCostDto
+import uniffi.cutout_mobile_ffi.MobileChargingException
+import uniffi.cutout_mobile_ffi.MobileChargingInputDto
+import uniffi.cutout_mobile_ffi.MobileChargingPendingActionDto
+import uniffi.cutout_mobile_ffi.MobileChargingPriceDto
+import uniffi.cutout_mobile_ffi.MobileChargingResolutionDto
+import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
+import uniffi.cutout_mobile_ffi.MobileChargingStatusDto
+import uniffi.cutout_mobile_ffi.MobileChargingSupplyDto
+import uniffi.cutout_mobile_ffi.MobileChargingSyncConflictDto
+import uniffi.cutout_mobile_ffi.MobileChargingSyncCredentialState
+import uniffi.cutout_mobile_ffi.MobileChargingSyncOutcome
+import uniffi.cutout_mobile_ffi.MobileChargingSyncResult
+import uniffi.cutout_mobile_ffi.MobileChargingTermsDto
+import uniffi.cutout_mobile_ffi.MobileChargingVenueDto
+import uniffi.cutout_mobile_ffi.MobileChargingVoteDto
+import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileMapCoordinateDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
+import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
+import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
+import uniffi.cutout_mobile_ffi.mobileChargingConnectorChoices
+import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Charging directory UI. All spot facts and mutations come from the Rust-backed local database. */
 class ChargingMapPanel(
@@ -32,7 +64,37 @@ class ChargingMapPanel(
     private val onJumpToLiveMap: () -> Unit = {},
 ) : ScrollView(context) {
     private enum class Mode { MAP, LIST, DETAILS, EDITOR, REVIEW }
+    private data class ListSignature(
+        val spotsKey: List<String>,
+        val selectedId: String?,
+        val reviewCount: Int,
+        val hasMore: Boolean,
+        val limitReached: Boolean,
+        val originBucket: String?,
+    )
+    private data class EditorSessionMeta(
+        val spotId: String?,
+        val blockedOperationId: String?,
+        val coordinate: MobileMapCoordinateDto,
+        val returnMode: Mode,
+    )
+    private class MaxHeightScrollView(context: Context, private val maxHeightPx: Int) : ScrollView(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val mode = MeasureSpec.getMode(heightMeasureSpec)
+            val size = MeasureSpec.getSize(heightMeasureSpec)
+            val bounded = if (mode == MeasureSpec.UNSPECIFIED) {
+                MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
+            } else {
+                MeasureSpec.makeMeasureSpec(minOf(size, maxHeightPx), MeasureSpec.AT_MOST)
+            }
+            super.onMeasure(widthMeasureSpec, bounded)
+        }
+    }
+
     private val ui = CutoutUi(context)
+    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotInk = HorizonTokens.CANVAS
+    private val apricotBorder = 0xFFE07D58.toInt()
     private var centerWhenFixArrives = false
     private val locationClient = AndroidMapLocationClient(context, onFix = { fix ->
         if (active) {
@@ -42,6 +104,7 @@ class ChargingMapPanel(
                 mapView.recenter()
             }
             updateAddButtonEnabled()
+            render()
         }
     }, onUnavailable = {
         centerWhenFixArrives = false
@@ -75,17 +138,33 @@ class ChargingMapPanel(
     private var lastViewport: MobileGeoBoundsDto? = null
     private var editorReturnMode = Mode.MAP
     private var editor: ChargingSpotEditorPanel? = null
+    private var editorMeta: EditorSessionMeta? = null
+    private val cachedEditorDrafts = linkedMapOf<String, Bundle>()
     private var modalDialog: Dialog? = null
     private var modalBodyContainer: FrameLayout? = null
-    private var modalFeedback: android.widget.TextView? = null
+    private var modalFeedback: TextView? = null
     private var modalMode: Mode? = null
     private var modalSpotID: String? = null
     private var modalSpotSnapshot: MobileChargingSpotDto? = null
-    private var modalTitle: android.widget.TextView? = null
-    private var modalCostBadge: android.widget.TextView? = null
+    private var modalTitle: TextView? = null
+    private var modalSubtitle: TextView? = null
+    private var modalCostBadge: TextView? = null
     private var editorStatus: String? = null
+    private var detailFeedback: String? = null
+    private var detailFeedbackIsError = false
     private var syncRequestedOnActivation = false
     private var syncMessage: String? = null
+    private var lastSelectedSpotId: String? = null
+    private var pendingCenterSpotId: String? = null
+    private var savedListScrollY = 0
+    private var savedDrawerScrollY = 0
+    private var pendingRestoreListScrollY: Int? = null
+    private var pendingRestoreDrawerScrollY: Int? = null
+    private var pendingFocusSpotId: String? = null
+    private var lastDirectorySignature: ListSignature? = null
+    private var lastDrawerSignature: ListSignature? = null
+    private val directoryRowsById = mutableMapOf<String, View>()
+    private val drawerRowsById = mutableMapOf<String, View>()
     private var connectorChoices: List<MobileChargingConnectorDto> = mobileChargingConnectorChoices(null)
     private val status = ui.text("", 14f, false, ui.muted)
     private val communityActions = ui.row().apply { visibility = View.GONE }
@@ -137,6 +216,17 @@ class ChargingMapPanel(
         tag = "charging_drawer_filter"
     }
     private val drawerActions = ui.row()
+    private val drawerHeaderRow = ui.row()
+    private val drawerTitle = ui.text(context.getString(R.string.charging_spots_title), 18f, true).apply {
+        isAccessibilityHeading = true
+    }
+    private val drawerSpotsList = ui.column().apply { tag = "charging_drawer_spots_list" }
+    private val drawerListScroll = MaxHeightScrollView(context, ui.dp(200)).apply {
+        tag = "charging_drawer_list_scroll"
+        isFillViewport = false
+        clipToPadding = false
+        addView(drawerSpotsList, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
     private val standaloneRecenterButton = ImageButton(context).apply {
         tag = "charging_recenter"
         contentDescription = context.getString(R.string.charging_location_center)
@@ -193,6 +283,10 @@ class ChargingMapPanel(
                 if (stacked) topMargin = ui.dp(12) else leftMargin = ui.dp(14)
             },
         )
+        bottomDrawer.addView(drawerHeaderRow.apply {
+            addView(drawerTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(6) })
+        bottomDrawer.addView(drawerListScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(8) })
         bottomDrawer.addView(statusSection, LinearLayout.LayoutParams(-1, -2))
         bottomDrawer.addView(drawerActions, LinearLayout.LayoutParams(-1, -2))
         content.addView(standaloneRecenterButton, LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)).apply {
@@ -208,7 +302,7 @@ class ChargingMapPanel(
             if (active && directoryMode == Mode.MAP) controller.load(bounds)
         }
         mapView.onChargingSpotSelected = { id ->
-            if (active && directoryMode == Mode.MAP) controller.select(id)
+            if (active && directoryMode == Mode.MAP) openSpotDetails(id)
         }
         controller.loadBlockedOperations()
         render()
@@ -324,12 +418,125 @@ class ChargingMapPanel(
 
     fun handleBack(): Boolean = when (mode) {
         Mode.DETAILS -> { closeSheet(Mode.DETAILS); true }
-        Mode.EDITOR -> { closeSheet(Mode.EDITOR); true }
+        Mode.EDITOR -> { cancelActiveEditor(); true }
         Mode.REVIEW -> { closeSheet(Mode.REVIEW); true }
         else -> if (directoryMode == Mode.MAP && controller.state.selected != null) {
             controller.select(null)
+            lastSelectedSpotId = null
             true
         } else false
+    }
+
+    fun saveUiState(): Bundle = Bundle().apply {
+        putInt(STATE_VERSION_KEY, STATE_VERSION)
+        putString(STATE_DIRECTORY_MODE, directoryMode.name)
+        putString(STATE_MODE, mode.name)
+        (lastSelectedSpotId ?: controller.state.selected?.id)?.let { putString(STATE_SELECTED_SPOT_ID, it) }
+        putInt(STATE_LIST_SCROLL_Y, if (directoryMode == Mode.LIST && mode == Mode.LIST) scrollY else savedListScrollY)
+        putInt(STATE_DRAWER_SCROLL_Y, if (directoryMode == Mode.MAP && mode == Mode.MAP) drawerListScroll.scrollY else savedDrawerScrollY)
+        val draftsBundle = Bundle()
+        cachedEditorDrafts.forEach { (key, draft) -> draftsBundle.putBundle(key, draft) }
+        val activeEditor = editor
+        val activeMeta = editorMeta
+        if (activeEditor != null && activeMeta != null) {
+            val activeKey = draftKey(activeMeta.spotId, activeMeta.blockedOperationId)
+            val activeDraft = activeEditor.saveDraftState()
+            draftsBundle.putBundle(activeKey, activeDraft)
+            putString(STATE_EDITOR_RETURN_MODE, activeMeta.returnMode.name)
+            activeMeta.spotId?.let { putString(STATE_EDITOR_SPOT_ID, it) }
+            activeMeta.blockedOperationId?.let { putString(STATE_EDITOR_BLOCKED_ID, it) }
+            putDouble(STATE_EDITOR_LAT, activeMeta.coordinate.latitudeDegrees)
+            putDouble(STATE_EDITOR_LON, activeMeta.coordinate.longitudeDegrees)
+        }
+        putBundle(STATE_CACHED_DRAFTS, draftsBundle)
+    }
+
+    fun restoreUiState(saved: Bundle?) {
+        if (saved == null || saved.getInt(STATE_VERSION_KEY, 0) != STATE_VERSION) return
+        directoryMode = saved.getString(STATE_DIRECTORY_MODE)?.let { name ->
+            Mode.entries.firstOrNull { it.name == name }
+        }?.takeIf { it == Mode.MAP || it == Mode.LIST } ?: Mode.MAP
+        val restoredMode = saved.getString(STATE_MODE)?.let { name ->
+            Mode.entries.firstOrNull { it.name == name }
+        } ?: directoryMode
+        lastSelectedSpotId = saved.getString(STATE_SELECTED_SPOT_ID)
+        savedListScrollY = saved.getInt(STATE_LIST_SCROLL_Y, 0).coerceAtLeast(0)
+        savedDrawerScrollY = saved.getInt(STATE_DRAWER_SCROLL_Y, 0).coerceAtLeast(0)
+        pendingRestoreListScrollY = savedListScrollY
+        pendingRestoreDrawerScrollY = savedDrawerScrollY
+        pendingFocusSpotId = lastSelectedSpotId
+
+        cachedEditorDrafts.clear()
+        saved.getBundle(STATE_CACHED_DRAFTS)?.let { drafts ->
+            drafts.keySet().forEach { key ->
+                drafts.getBundle(key)?.let { cachedEditorDrafts[key] = it }
+            }
+        }
+
+        val activeSpotId = lastSelectedSpotId
+        if (!activeSpotId.isNullOrBlank()) {
+            controller.select(activeSpotId)
+        }
+
+        when (restoredMode) {
+            Mode.DETAILS -> {
+                mode = if (!activeSpotId.isNullOrBlank()) Mode.DETAILS else directoryMode
+            }
+            Mode.REVIEW -> {
+                mode = Mode.REVIEW
+                controller.loadBlockedOperations()
+            }
+            Mode.EDITOR -> {
+                val returnMode = saved.getString(STATE_EDITOR_RETURN_MODE)?.let { name ->
+                    Mode.entries.firstOrNull { it.name == name }
+                } ?: directoryMode
+                val editorSpotId = saved.getString(STATE_EDITOR_SPOT_ID)
+                val editorBlockedId = saved.getString(STATE_EDITOR_BLOCKED_ID)
+                val lat = saved.getDouble(STATE_EDITOR_LAT, Double.NaN)
+                val lon = saved.getDouble(STATE_EDITOR_LON, Double.NaN)
+                if (lat.isFinite() && lon.isFinite()) {
+                    val coord = MobileMapCoordinateDto(lat, lon)
+                    val matchingSpot = editorSpotId?.let { id ->
+                        controller.state.spots.firstOrNull { it.id == id } ?: controller.state.selected?.takeIf { it.id == id }
+                    }
+                    if (editorBlockedId != null) {
+                        val conflict = controller.state.blockedOperations.firstOrNull { it.operationId == editorBlockedId }
+                        if (conflict != null) {
+                            openBlockedEditor(conflict)
+                        } else {
+                            mode = Mode.REVIEW
+                            controller.loadBlockedOperations()
+                        }
+                    } else {
+                        openEditor(matchingSpot, coord, overrideReturnMode = returnMode)
+                    }
+                } else {
+                    mode = directoryMode
+                }
+            }
+            Mode.MAP, Mode.LIST -> mode = restoredMode
+        }
+        render()
+    }
+
+    private fun openSpotDetails(spotId: String) {
+        findViewWithTag<View>("charging_spot_row_$spotId")?.isSelected = true
+        if (directoryMode == Mode.LIST && mode == Mode.LIST) {
+            savedListScrollY = scrollY
+        } else if (directoryMode == Mode.MAP && mode == Mode.MAP) {
+            savedDrawerScrollY = drawerListScroll.scrollY
+        }
+        lastSelectedSpotId = spotId
+        pendingCenterSpotId = spotId
+        detailFeedback = null
+        detailFeedbackIsError = false
+        controller.state.spots.firstOrNull { it.id == spotId }?.input?.coordinate?.let { coord ->
+            mapView.centerOn(coord.latitudeDegrees, coord.longitudeDegrees)
+            pendingCenterSpotId = null
+        }
+        controller.select(spotId)
+        mode = Mode.DETAILS
+        render()
     }
 
     private fun setMode(value: Mode) {
@@ -350,19 +557,24 @@ class ChargingMapPanel(
         if ((mode == Mode.MAP || mode == Mode.LIST) && modalDialog != null) clearSheet()
         updateAddButtonEnabled()
         modeSelector.selectMap(directoryMode == Mode.MAP)
-        page.removeAllViews()
         val showMapContent = active && directoryMode == Mode.MAP
+        val activeSelected = controller.state.selected
+        val activeSelectedId = activeSelected?.id ?: lastSelectedSpotId
+        if (pendingCenterSpotId != null && activeSelected != null && activeSelected.id == pendingCenterSpotId) {
+            activeSelected.input?.coordinate?.let { coord ->
+                mapView.centerOn(coord.latitudeDegrees, coord.longitudeDegrees)
+                pendingCenterSpotId = null
+            }
+        }
         mapView.showChargingSpots(
             if (showMapContent) controller.state.spots else emptyList(),
-            if (showMapContent) controller.state.selected?.id else null,
+            if (showMapContent) activeSelectedId else null,
         )
-        mapView.showChargingPopup(
-            controller.state.selected?.takeIf { showMapContent && mode == Mode.MAP }?.let(::chargingPopup),
-        )
+        mapView.showChargingPopup(null)
+        val reviewCount = maxOf(client.status.pendingCount.toInt(), controller.state.blockedOperations.size)
         status.text = listOfNotNull(
             controller.state.error,
             syncMessage,
-            controller.state.blockedOperations.size.takeIf { it > 0 }?.let { context.getString(R.string.charging_review_pending, it) },
             controller.state.loading.takeIf { it }?.let { context.getString(R.string.charging_loading) },
         ).joinToString("\n")
         emptyAction.visibility = if (controller.state.spots.isEmpty() && !controller.state.loading &&
@@ -377,7 +589,7 @@ class ChargingMapPanel(
                 MobileChargingSyncResult.THROTTLED,
                 MobileChargingSyncResult.STORAGE_UNAVAILABLE,
             )
-        val reviewNeedsAttention = controller.state.blockedOperations.isNotEmpty() || controller.state.error != null
+        val reviewNeedsAttention = reviewCount > 0 || controller.state.error != null
         communityActions.removeAllViews()
         if (syncNeedsAttention || reviewNeedsAttention) {
             communityActions.visibility = View.VISIBLE
@@ -390,7 +602,7 @@ class ChargingMapPanel(
                     borderColor = ui.drawerBorder,
                 ) {
                     synchronize(client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED)
-                }, LinearLayout.LayoutParams(0, -2, 1f),
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
             if (reviewNeedsAttention) communityActions.addView(
                 ui.gloveButton(
@@ -402,7 +614,7 @@ class ChargingMapPanel(
                     mode = Mode.REVIEW
                     controller.loadBlockedOperations()
                     render()
-                }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (communityActions.childCount > 0) leftMargin = ui.dp(12)
                 },
             )
@@ -418,36 +630,72 @@ class ChargingMapPanel(
             attachStatusSection(content, content.indexOfChild(page))
             standaloneRecenterButton.visibility = View.GONE
             bottomDrawer.visibility = View.GONE
+            drawerListScroll.visibility = View.GONE
+            lastDrawerSignature = null
+            renderDirectory(reviewCount)
         } else {
+            page.removeAllViews()
+            lastDirectorySignature = null
+            directoryRowsById.clear()
             attachStatusSection(bottomDrawer, bottomDrawer.indexOfChild(drawerActions).coerceAtLeast(1))
             if (!hostedMapOverlay && bottomDrawer.parent == null) {
-                content.addView(bottomDrawer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+                content.addView(bottomDrawer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) })
             }
             standaloneRecenterButton.visibility = if (hostedMapOverlay) View.GONE else View.VISIBLE
             bottomDrawer.visibility = View.VISIBLE
+            renderDrawerSpots(reviewCount)
         }
         when (mode) {
             Mode.MAP -> Unit
-            Mode.LIST -> renderDirectory()
-            Mode.DETAILS -> controller.state.selected?.let { spot ->
-                if (directoryMode == Mode.LIST) renderDirectory()
-                if (modalMode != Mode.DETAILS || modalSpotID != spot.id) {
-                    showChargingSheet(Mode.DETAILS, spot.id, spot.input?.name ?: context.getString(R.string.charging_unknown),
-                        detailContent(spot), spot.input?.cost)
-                } else updateDetailSheet(spot)
-            } ?: closeSheet(Mode.DETAILS)
+            Mode.LIST -> Unit
+            Mode.DETAILS -> {
+                val spot = controller.state.selected
+                when {
+                    spot != null -> {
+                        val distancePrefix = spotDistanceLabel(spot)
+                        val originLabel = context.getString(if (spot.remoteId != null) R.string.charging_community_spot else R.string.charging_pending_spot)
+                        val subtitleText = listOfNotNull(distancePrefix, originLabel).joinToString(" · ")
+                        if (modalMode != Mode.DETAILS || modalSpotID != spot.id) {
+                            showChargingSheet(
+                                Mode.DETAILS,
+                                spot.id,
+                                spot.input?.name?.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_unknown),
+                                detailContent(spot),
+                                spot.input?.cost,
+                                subtitle = subtitleText,
+                            )
+                        } else {
+                            updateDetailSheet(spot, subtitleText)
+                        }
+                    }
+                    controller.state.loadingSelectionId != null -> Unit
+                    else -> closeSheet(Mode.DETAILS)
+                }
+            }
             Mode.EDITOR -> editor?.let { panel ->
-                if (directoryMode == Mode.LIST) renderDirectory()
                 if (modalMode != Mode.EDITOR) showChargingSheet(
                     Mode.EDITOR, null, context.getString(if (editorReturnMode == Mode.REVIEW)
                         R.string.charging_review_edit else R.string.charging_edit), panel,
                 ) else updateEditorFeedback()
             } ?: closeSheet(Mode.EDITOR)
             Mode.REVIEW -> {
-                if (directoryMode == Mode.LIST) renderDirectory()
+                val pendingCount = client.status.pendingCount.toInt()
+                val reviewSubtitle = if (pendingCount > 0) {
+                    resources.getQuantityString(R.plurals.charging_saved_edits_count, pendingCount, pendingCount)
+                } else null
                 if (modalMode != Mode.REVIEW) showChargingSheet(
-                    Mode.REVIEW, null, context.getString(R.string.charging_review_changes), reviewContent(),
-                ) else updateChargingSheetBody(reviewContent())
+                    Mode.REVIEW,
+                    null,
+                    context.getString(R.string.charging_sync_issues_title),
+                    reviewContent(),
+                    subtitle = reviewSubtitle,
+                ) else {
+                    modalSubtitle?.apply {
+                        text = reviewSubtitle.orEmpty()
+                        visibility = if (reviewSubtitle.isNullOrBlank()) View.GONE else View.VISIBLE
+                    }
+                    updateChargingSheetBody(reviewContent())
+                }
             }
         }
         val mapMode = directoryMode == Mode.MAP
@@ -475,7 +723,7 @@ class ChargingMapPanel(
                 R.string.charging_retry_sync else R.string.charging_sync)).setOnMenuItemClickListener {
                 synchronize(client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED); true
             }
-            val hasReview = controller.state.blockedOperations.isNotEmpty() ||
+            val hasReview = reviewCountForUi() > 0 ||
                 controller.state.loadingBlockedOperations || controller.state.error != null
             if (hasReview) menu.add(context.getString(R.string.charging_review_changes)).setOnMenuItemClickListener {
                 mode = Mode.REVIEW
@@ -493,6 +741,7 @@ class ChargingMapPanel(
         title: String,
         body: View,
         cost: MobileChargingCostDto? = null,
+        subtitle: String? = null,
     ) {
         modalDialog?.setOnDismissListener(null)
         modalDialog?.dismiss()
@@ -506,28 +755,37 @@ class ChargingMapPanel(
             setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(20))
         }
         val header = ui.row()
+        val titleStack = ui.column()
         val titleArea = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         modalTitle = ui.text(title, 22f, true)
-        titleArea.addView(modalTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        titleArea.addView(modalTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         modalCostBadge = ui.text("", 12f, true).apply { visibility = View.GONE }
-        titleArea.addView(modalCostBadge, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ui.dp(8) })
+        titleArea.addView(modalCostBadge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.dp(8) })
         updateCostBadge(cost)
-        header.addView(titleArea, LinearLayout.LayoutParams(0, ui.dp(48), 1f))
-        header.addView(ui.action("×") { closeSheet(sheetMode) }.apply {
+        titleStack.addView(titleArea, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        modalSubtitle = ui.text(subtitle.orEmpty(), 13f, false, ui.muted).apply {
+            visibility = if (subtitle.isNullOrBlank()) View.GONE else View.VISIBLE
+        }
+        titleStack.addView(modalSubtitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
+        header.addView(titleStack, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(ui.action("×") {
+            if (sheetMode == Mode.EDITOR) cancelActiveEditor() else closeSheet(sheetMode)
+        }.apply {
             contentDescription = context.getString(R.string.charging_close)
             tag = "charging_sheet_close"
         }, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
         sheet.addView(header)
         val feedback = ui.text("", 14f, false, ui.red).apply { visibility = View.GONE }
         modalFeedback = feedback
-        sheet.addView(feedback, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        sheet.addView(feedback, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
         val bodyContainer = FrameLayout(context)
         modalBodyContainer = bodyContainer
-        bodyContainer.addView(body, FrameLayout.LayoutParams(-1, -1))
-        sheet.addView(bodyContainer, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = ui.dp(8) })
+        bodyContainer.addView(body, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        sheet.addView(bodyContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = ui.dp(8) })
         dialog.setContentView(sheet)
         dialog.setOnDismissListener {
             if (modalDialog === dialog) {
+                val dismissedSpotId = modalSpotID ?: controller.state.selected?.id ?: lastSelectedSpotId
                 modalDialog = null
                 modalBodyContainer = null
                 modalFeedback = null
@@ -535,15 +793,24 @@ class ChargingMapPanel(
                 modalSpotID = null
                 modalSpotSnapshot = null
                 modalTitle = null
+                modalSubtitle = null
                 modalCostBadge = null
                 if (mode == sheetMode) {
+                    if (sheetMode == Mode.EDITOR) {
+                        persistCurrentEditorDraft()
+                        releaseEditor()
+                    }
+                    if (sheetMode == Mode.DETAILS) {
+                        lastSelectedSpotId = dismissedSpotId
+                        pendingRestoreListScrollY = savedListScrollY
+                        pendingRestoreDrawerScrollY = savedDrawerScrollY
+                        pendingFocusSpotId = dismissedSpotId
+                    }
                     mode = when (sheetMode) {
                         Mode.EDITOR -> editorReturnMode
                         else -> directoryMode
                     }
                     if (mode == Mode.MAP || mode == Mode.LIST) directoryMode = mode
-                    if (sheetMode == Mode.EDITOR) releaseEditor()
-                    if (sheetMode == Mode.DETAILS) controller.select(null)
                     render()
                 }
             }
@@ -563,13 +830,22 @@ class ChargingMapPanel(
 
     private fun closeSheet(expected: Mode) {
         if (mode != expected) return
+        val closedSpotId = modalSpotID ?: controller.state.selected?.id ?: lastSelectedSpotId
         mode = when (expected) {
             Mode.EDITOR -> editorReturnMode
             else -> directoryMode
         }
         if (mode == Mode.MAP || mode == Mode.LIST) directoryMode = mode
-        if (expected == Mode.EDITOR) releaseEditor()
-        if (expected == Mode.DETAILS) controller.select(null)
+        if (expected == Mode.EDITOR) {
+            persistCurrentEditorDraft()
+            releaseEditor()
+        }
+        if (expected == Mode.DETAILS) {
+            lastSelectedSpotId = closedSpotId
+            pendingRestoreListScrollY = savedListScrollY
+            pendingRestoreDrawerScrollY = savedDrawerScrollY
+            pendingFocusSpotId = closedSpotId
+        }
         val dialog = modalDialog
         modalDialog = null
         modalBodyContainer = null
@@ -578,6 +854,7 @@ class ChargingMapPanel(
         modalSpotID = null
         modalSpotSnapshot = null
         modalTitle = null
+        modalSubtitle = null
         modalCostBadge = null
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
@@ -593,6 +870,7 @@ class ChargingMapPanel(
         modalSpotID = null
         modalSpotSnapshot = null
         modalTitle = null
+        modalSubtitle = null
         modalCostBadge = null
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
@@ -601,13 +879,21 @@ class ChargingMapPanel(
     private fun updateChargingSheetBody(body: View) {
         val container = modalBodyContainer ?: return
         container.removeAllViews()
-        container.addView(body, FrameLayout.LayoutParams(-1, -1))
+        container.addView(body, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
-    private fun updateDetailSheet(spot: MobileChargingSpotDto) {
-        if (modalSpotSnapshot == spot) return
+    private fun updateDetailSheet(spot: MobileChargingSpotDto, subtitle: String? = null) {
+        val computedSubtitle = subtitle ?: listOfNotNull(
+            spotDistanceLabel(spot),
+            context.getString(if (spot.remoteId != null) R.string.charging_community_spot else R.string.charging_pending_spot),
+        ).joinToString(" · ")
+        modalSubtitle?.apply {
+            text = computedSubtitle
+            visibility = if (computedSubtitle.isBlank()) View.GONE else View.VISIBLE
+        }
+        if (modalSpotSnapshot == spot && detailFeedback == null) return
         modalSpotSnapshot = spot
-        modalTitle?.text = spot.input?.name ?: context.getString(R.string.charging_unknown)
+        modalTitle?.text = spot.input?.name?.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_unknown)
         updateCostBadge(spot.input?.cost)
         updateChargingSheetBody(detailContent(spot))
     }
@@ -633,51 +919,128 @@ class ChargingMapPanel(
         }
     }
 
+    private fun reviewCountForUi(): Int =
+        maxOf(client.status.pendingCount.toInt(), controller.state.blockedOperations.size)
+
     private fun renderBlockedOperations(target: LinearLayout) {
+        val pendingCount = client.status.pendingCount.toInt()
+        if (pendingCount > 0) {
+            target.addView(
+                ui.text(context.getString(R.string.charging_sync_pending, pendingCount), 14f, true, HorizonTokens.PEACH),
+                spaced(),
+            )
+        }
         target.addView(ui.text(context.getString(R.string.charging_review_explanation), 15f, false, ui.muted), spaced())
         if (controller.state.loadingBlockedOperations) {
             target.addView(ui.text(context.getString(R.string.charging_loading), 14f, false, ui.muted), spaced())
         }
         if (!controller.state.loadingBlockedOperations && controller.state.blockedOperations.isEmpty()) {
-            target.addView(ui.text(context.getString(R.string.charging_no_review), 15f, false, ui.muted), spaced())
+            if (pendingCount > 0) {
+                target.addView(
+                    ui.gloveButton(
+                        title = context.getString(R.string.charging_sync),
+                        fill = apricotFill,
+                        textColor = apricotInk,
+                        borderColor = apricotBorder,
+                        minHeightDp = 56,
+                    ) {
+                        synchronize(client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED)
+                    }.apply { tag = "charging_review_sync_pending" },
+                    spaced(12),
+                )
+            } else {
+                target.addView(ui.text(context.getString(R.string.charging_no_review), 15f, false, ui.muted), spaced())
+            }
         }
         controller.state.blockedOperations.forEach { conflict ->
             val card = ui.column().apply {
+                tag = "charging_conflict_card_${conflict.operationId}"
                 background = ui.rounded(16)
                 setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
             }
             val title = conflict.input?.name?.takeIf(String::isNotBlank)
+                ?: conflict.remoteInput?.name?.takeIf(String::isNotBlank)
                 ?: context.getString(R.string.charging_unknown)
-            card.addView(ui.text(title, 18f, true))
+            card.addView(ui.text(title, 18f, true, HorizonTokens.PEACH))
             val reason = if (conflict.reason == MobileChargingBlockReasonDto.CONFLICT)
                 R.string.charging_review_conflict else R.string.charging_review_rejected
-            card.addView(ui.text(context.getString(reason), 14f, false, ui.orange), spaced())
-            card.addView(ui.text(actionDescription(conflict.action), 14f, false, ui.muted), spaced())
-            conflict.input?.let { card.addView(ui.text(inputDescription(it), 14f, false), spaced()) }
-            conflict.remoteInput?.let {
-                card.addView(ui.text(context.getString(R.string.charging_review_server_version), 14f, true), spaced())
-                card.addView(ui.text(inputDescription(it), 14f, false, ui.muted), spaced())
-            } ?: conflict.remoteStatus?.let { card.addView(ui.text(context.getString(statusString(it)), 14f, false, ui.muted), spaced()) }
-            if (conflict.action == MobileChargingPendingActionDto.Create || conflict.action is MobileChargingPendingActionDto.Edit) {
-                if (conflict.reason == MobileChargingBlockReasonDto.INVALID && conflict.input != null) {
-                    card.addView(ui.action(context.getString(R.string.charging_review_edit)) {
-                        openBlockedEditor(conflict)
-                    }, spaced())
-                }
-                if (conflict.canRebase) card.addView(ui.action(context.getString(R.string.charging_review_keep)) {
+            val explanationCard = ui.column().apply {
+                background = ui.rounded(12, ui.background, outlined = true)
+                setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                addView(ui.text(context.getString(reason), 14f, false, ui.foreground))
+                addView(ui.text(actionDescription(conflict.action), 13f, false, ui.muted), spaced(4))
+            }
+            card.addView(explanationCard, spaced(8))
+
+            conflict.input?.let { localInput ->
+                addConflictComparisonRow(card, context.getString(R.string.charging_your_edit), compactConflictSummary(localInput), highlight = true)
+            }
+            val communityText = conflict.remoteInput?.let(::compactConflictSummary)
+                ?: conflict.remoteStatus?.let { context.getString(statusString(it)) }
+            if (!communityText.isNullOrBlank()) {
+                addConflictComparisonRow(card, context.getString(R.string.charging_community_label), communityText, highlight = false)
+            }
+
+            if ((conflict.action == MobileChargingPendingActionDto.Create || conflict.action is MobileChargingPendingActionDto.Edit) &&
+                conflict.input != null
+            ) {
+                card.addView(
+                    ui.gloveButton(
+                        title = context.getString(R.string.charging_review_edit_button),
+                        fill = apricotFill,
+                        textColor = apricotInk,
+                        borderColor = apricotBorder,
+                        minHeightDp = 56,
+                    ) { openBlockedEditor(conflict) }.apply { tag = "charging_review_edit_${conflict.operationId}" },
+                    spaced(12),
+                )
+            }
+            if (conflict.canRebase && (conflict.action == MobileChargingPendingActionDto.Create || conflict.action is MobileChargingPendingActionDto.Edit)) {
+                card.addView(ui.action(context.getString(R.string.charging_review_keep)) {
                     resolveBlocked(conflict, MobileChargingResolutionDto.REBASE_KEEPING_LOCAL)
                 }, spaced())
             }
-            card.addView(ui.action(
-                context.getString(if (conflict.remoteStatus == null) R.string.charging_review_discard else R.string.charging_review_use_server),
-            ) { confirmResolve(conflict, MobileChargingResolutionDto.ACCEPT_SERVER) }, spaced())
             if (conflict.reason == MobileChargingBlockReasonDto.CONFLICT) {
                 card.addView(ui.action(context.getString(R.string.charging_review_retry)) {
                     confirmResolve(conflict, MobileChargingResolutionDto.RETRY)
                 }, spaced())
             }
-            target.addView(card, spaced())
+            card.addView(ui.action(
+                context.getString(if (conflict.remoteStatus == null) R.string.charging_review_discard else R.string.charging_review_use_server),
+            ) { confirmResolve(conflict, MobileChargingResolutionDto.ACCEPT_SERVER) }, spaced())
+            target.addView(card, spaced(10))
         }
+    }
+
+    private fun addConflictComparisonRow(parent: LinearLayout, label: String, value: String, highlight: Boolean) {
+        val row = ui.row().apply {
+            setPadding(0, ui.dp(8), 0, ui.dp(8))
+        }
+        row.addView(
+            ui.text(label, 13f, false, ui.muted),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        row.addView(
+            ui.text(value, 14f, true, if (highlight) HorizonTokens.PEACH else ui.foreground).apply {
+                gravity = Gravity.END
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply { marginStart = ui.dp(10) },
+        )
+        parent.addView(row, spaced(4))
+        parent.addView(ui.divider())
+    }
+
+    private fun compactConflictSummary(input: MobileChargingInputDto): String {
+        val outlets = totalOutletCount(input)
+        val outletLabel = outlets?.let {
+            if (it == 1) context.getString(R.string.charging_outlet_one)
+            else context.getString(R.string.charging_outlet_many, it)
+        }
+        val power = input.supplies.joinToString(" · ") { supplyText(it) }.takeIf(String::isNotBlank)
+        val costLabel = context.getString(if (input.cost == MobileChargingCostDto.FREE) R.string.charging_cost_free else R.string.charging_cost_paid)
+        return listOfNotNull(outletLabel ?: power, input.accessNote.takeIf(String::isNotBlank), costLabel)
+            .distinct()
+            .joinToString(" · ")
     }
 
     private fun actionDescription(action: MobileChargingPendingActionDto): String = when (action) {
@@ -687,16 +1050,6 @@ class ChargingMapPanel(
         MobileChargingPendingActionDto.Verify -> context.getString(R.string.charging_review_verify_action)
         is MobileChargingPendingActionDto.Vote -> context.getString(R.string.charging_review_vote_action)
     }
-
-    private fun inputDescription(input: MobileChargingInputDto): String = listOfNotNull(
-        input.accessNote,
-        context.getString(if (input.cost == MobileChargingCostDto.FREE) R.string.charging_cost_free else R.string.charging_cost_paid),
-        input.hours,
-        input.venue?.let { context.getString(venueString(it)) },
-        input.terms?.let { context.getString(termsString(it)) },
-        input.price?.let(::priceSummary),
-        input.supplies.joinToString(" · ") { supplyText(it) }.takeIf(String::isNotBlank),
-    ).joinToString("\n")
 
     private fun statusString(value: MobileChargingStatusDto) = when (value) {
         MobileChargingStatusDto.QUEUED -> R.string.charging_status_queued
@@ -711,19 +1064,30 @@ class ChargingMapPanel(
         editorStatus = null
         editorReturnMode = Mode.REVIEW
         releaseEditor()
+        val key = draftKey(null, conflict.operationId)
         val panel = ChargingSpotEditorPanel(context, null, input.coordinate,
-            onCancel = { releaseEditor(); mode = Mode.REVIEW; render() },
+            onCancel = { cancelActiveEditor() },
             onSave = { updated ->
                 controller.replaceBlocked(conflict, updated) { result ->
                     result.fold(
-                        onSuccess = { releaseEditor(); mode = Mode.REVIEW; render() },
+                        onSuccess = {
+                            cachedEditorDrafts.remove(key)
+                            releaseEditor()
+                            mode = Mode.REVIEW
+                            render()
+                        },
                         onFailure = { editorStatus = it.message ?: context.getString(R.string.charging_validation); render() },
                     )
                 }
             },
             initialInput = input,
         )
+        cachedEditorDrafts[key]?.let { draft ->
+            panel.restoreDraftState(draft)
+            panel.setDraftRestoredNotice(true)
+        }
         editor = panel
+        editorMeta = EditorSessionMeta(null, conflict.operationId, input.coordinate, Mode.REVIEW)
         resolveEditorPower(panel)
         mode = Mode.EDITOR
         render()
@@ -746,127 +1110,388 @@ class ChargingMapPanel(
         }
     }
 
-    private fun renderDirectory() {
-        controller.state.spots.forEach { spot ->
-            val input = spot.input
-            val card = ui.column().apply {
-                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-                background = ui.rounded(16)
-                minimumHeight = ui.dp(72)
-                isClickable = true
-                isFocusable = true
-                contentDescription = listOfNotNull(input?.name, input?.accessNote).joinToString(". ")
+    private fun originBucketKey(): String? {
+        val fix = locationClient.freshFix() ?: return null
+        return "%.4f,%.4f".format(Locale.ROOT, fix.latitudeDegrees, fix.longitudeDegrees)
+    }
+
+    private fun buildListSignature(reviewCount: Int): ListSignature {
+        val selectedId = controller.state.selected?.id ?: lastSelectedSpotId
+        return ListSignature(
+            spotsKey = controller.state.spots.map { "${it.id}:${it.localRevision}:${it.pendingOperations}:${it.vote?.name}" },
+            selectedId = selectedId,
+            reviewCount = reviewCount,
+            hasMore = controller.state.cursor != null,
+            limitReached = controller.state.limitReached,
+            originBucket = originBucketKey(),
+        )
+    }
+
+    private fun renderDrawerSpots(reviewCount: Int) {
+        val hasRows = controller.state.spots.isNotEmpty() || reviewCount > 0
+        drawerListScroll.visibility = if (hasRows) View.VISIBLE else View.GONE
+        val signature = buildListSignature(reviewCount)
+        if (lastDrawerSignature != signature) {
+            lastDrawerSignature = signature
+            drawerRowsById.clear()
+            drawerSpotsList.removeAllViews()
+            controller.state.spots.forEachIndexed { index, spot ->
+                val row = buildSpotRow(spot, selected = spot.id == signature.selectedId)
+                drawerRowsById[spot.id] = row
+                drawerSpotsList.addView(
+                    row,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (index > 0) topMargin = ui.dp(6)
+                    },
+                )
             }
-            card.addView(ui.text(input?.name?.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_unknown), 17f, true))
-            card.addView(ui.text(input?.accessNote.orEmpty(), 14f, false, ui.muted),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(5) })
-            card.addView(ui.text(supplySummary(input), 13f, false, ui.muted),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(5) })
-            card.setOnClickListener { controller.select(spot.id); mode = Mode.DETAILS }
-            page.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
+            if (reviewCount > 0) {
+                drawerSpotsList.addView(
+                    buildReviewNeededRow(reviewCount),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (controller.state.spots.isNotEmpty()) topMargin = ui.dp(8)
+                    },
+                )
+            }
         }
-        if (controller.state.cursor != null && !controller.state.limitReached) {
-            page.addView(ui.action(context.getString(R.string.charging_load_more)) { currentBounds()?.let { controller.load(it, true) } },
-                LinearLayout.LayoutParams(-1, ui.dp(48)))
+        val targetScrollY = pendingRestoreDrawerScrollY
+        val focusId = pendingFocusSpotId
+        if (mode == Mode.MAP && (targetScrollY != null || focusId != null)) {
+            pendingRestoreDrawerScrollY = null
+            pendingFocusSpotId = null
+            val y = targetScrollY ?: 0
+            drawerListScroll.scrollTo(0, y)
+            drawerListScroll.post {
+                if (mode == Mode.MAP) {
+                    drawerListScroll.scrollTo(0, y)
+                    focusId?.let { drawerRowsById[it]?.requestFocus() }
+                }
+            }
         }
+    }
+
+    private fun renderDirectory(reviewCount: Int) {
+        val signature = buildListSignature(reviewCount)
+        if (lastDirectorySignature != signature) {
+            lastDirectorySignature = signature
+            directoryRowsById.clear()
+            page.removeAllViews()
+            controller.state.spots.forEachIndexed { index, spot ->
+                val card = buildSpotRow(spot, selected = spot.id == signature.selectedId)
+                directoryRowsById[spot.id] = card
+                page.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (index > 0) topMargin = ui.dp(8)
+                })
+            }
+            if (reviewCount > 0) {
+                page.addView(
+                    buildReviewNeededRow(reviewCount),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (controller.state.spots.isNotEmpty()) topMargin = ui.dp(8)
+                    },
+                )
+            }
+            if (controller.state.cursor != null && !controller.state.limitReached) {
+                page.addView(ui.action(context.getString(R.string.charging_load_more)) { currentBounds()?.let { controller.load(it, true) } },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
+            }
+        }
+        val targetScrollY = pendingRestoreListScrollY
+        val focusId = pendingFocusSpotId
+        if (mode == Mode.LIST && (targetScrollY != null || focusId != null)) {
+            pendingRestoreListScrollY = null
+            pendingFocusSpotId = null
+            val y = targetScrollY ?: 0
+            scrollTo(0, y)
+            post {
+                if (mode == Mode.LIST) {
+                    scrollTo(0, y)
+                    focusId?.let { directoryRowsById[it]?.requestFocus() }
+                }
+            }
+        }
+    }
+
+    private fun buildSpotRow(spot: MobileChargingSpotDto, selected: Boolean): LinearLayout {
+        val input = spot.input
+        val title = input?.name?.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_unknown)
+        val subtitle = formatSpotRowSubtitle(spot)
+        val row = ui.row().apply {
+            tag = "charging_spot_row_${spot.id}"
+            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+            background = ui.rounded(14, ui.card, outlined = true).apply {
+                if (selected) setStroke(ui.dp(2).coerceAtLeast(2), apricotFill)
+            }
+            minimumHeight = ui.dp(60)
+            isClickable = true
+            isFocusable = true
+            isSelected = selected
+            contentDescription = listOfNotNull(title, subtitle).joinToString(". ")
+            setOnClickListener {
+                isSelected = true
+                openSpotDetails(spot.id)
+            }
+        }
+        val connector = input?.supplies?.firstNotNullOfOrNull(::firstKnownConnector)
+        val icon = android.widget.ImageView(context).apply {
+            if (connector != null) {
+                setImageResource(ChargingConnectorArtwork.drawable(connector))
+            } else {
+                setImageDrawable(CutoutIcon(CutoutSymbol.SIGNAL, HorizonTokens.PEACH))
+            }
+            imageTintList = ColorStateList.valueOf(HorizonTokens.PEACH)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        row.addView(icon, LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)).apply { marginEnd = ui.dp(12) })
+        val textColumn = ui.column().apply {
+            addView(ui.text(title, 16f, true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            if (subtitle.isNotBlank()) {
+                addView(ui.text(subtitle, 13f, false, ui.muted).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(3)
+                })
+            }
+        }
+        row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)).apply {
+            marginStart = ui.dp(8)
+        })
+        return row
+    }
+
+    private fun buildReviewNeededRow(reviewCount: Int): LinearLayout {
+        val label = resources.getQuantityString(R.plurals.charging_edits_need_review, reviewCount, reviewCount)
+        return ui.row().apply {
+            tag = "charging_review_row"
+            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+            background = ui.rounded(14, ui.card, outlined = true).apply {
+                setStroke(ui.dp(1).coerceAtLeast(1), HorizonTokens.PEACH)
+            }
+            minimumHeight = ui.dp(52)
+            isClickable = true
+            isFocusable = true
+            contentDescription = label
+            setOnClickListener {
+                mode = Mode.REVIEW
+                controller.loadBlockedOperations()
+                render()
+            }
+            addView(ui.icon(CutoutSymbol.SIGNAL, HorizonTokens.PEACH, 20), LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply {
+                marginEnd = ui.dp(12)
+            })
+            addView(ui.text(label, 15f, true, ui.foreground), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)).apply {
+                marginStart = ui.dp(8)
+            })
+        }
+    }
+
+    private fun formatSpotRowSubtitle(spot: MobileChargingSpotDto): String {
+        val input = spot.input ?: return context.getString(R.string.charging_unknown)
+        val outlets = totalOutletCount(input)?.let { count ->
+            if (count == 1) context.getString(R.string.charging_outlet_one)
+            else context.getString(R.string.charging_outlet_many, count)
+        }
+        val distance = spotDistanceLabel(spot)
+        val combined = listOfNotNull(outlets, distance).joinToString(" · ")
+        if (combined.isNotBlank()) return combined
+        return supplySummary(input)
+    }
+
+    private fun totalOutletCount(input: MobileChargingInputDto?): Int? {
+        val counts = input?.supplies.orEmpty().mapNotNull { it.outletCount?.toInt() }
+        if (counts.isEmpty()) return null
+        val total = counts.sum()
+        return total.takeIf { it > 0 }
+    }
+
+    private fun spotDistanceLabel(spot: MobileChargingSpotDto): String? {
+        val origin = locationClient.freshFix() ?: return null
+        val target = spot.input?.coordinate ?: return null
+        if (!target.latitudeDegrees.isFinite() || !target.longitudeDegrees.isFinite()) return null
+        val results = FloatArray(1)
+        Location.distanceBetween(
+            origin.latitudeDegrees,
+            origin.longitudeDegrees,
+            target.latitudeDegrees,
+            target.longitudeDegrees,
+            results,
+        )
+        val meters = results[0].toDouble()
+        if (!meters.isFinite() || meters < 0.0) return null
+        return RideMetricFormatting.distance(context, meters)
     }
 
     private fun detailContent(spot: MobileChargingSpotDto): ScrollView {
         val scroll = ScrollView(context)
-        val body = ui.column().apply { setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(16)) }
-        scroll.addView(body, FrameLayout.LayoutParams(-1, -2))
+        val body = ui.column().apply { setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(16)) }
+        scroll.addView(body, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val input = spot.input
-        input?.let { value ->
-            body.addView(ui.text(value.accessNote, 20f, false), spaced(16))
-            value.supplies.forEach { supply ->
-                val supplyRow = ui.row()
-                firstKnownConnector(supply)?.let { connector ->
-                    val icon = android.widget.ImageView(context).apply {
-                        setImageResource(ChargingConnectorArtwork.drawable(connector))
-                        imageTintList = ColorStateList.valueOf(ui.brand)
-                        background = ui.rounded(14, Color.argb(26, 255, 204, 0), false)
-                        setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
-                        contentDescription = null
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }
-                    supplyRow.addView(icon, LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)).apply {
-                        marginEnd = ui.dp(14)
-                    })
+        val unavailable = context.getString(R.string.unavailable)
+        if (input != null) {
+            val outletsText = totalOutletCount(input)?.toString() ?: unavailable
+            val voltagesText = input.supplies.mapNotNull { it.voltageVolts }.distinct()
+                .joinToString(" / ") { "$it V" }.ifBlank { unavailable }
+            val accessText = context.getString(if (input.cost == MobileChargingCostDto.FREE) R.string.charging_cost_free else R.string.charging_cost_paid)
+
+            val metricsRow = ui.row()
+            listOf(
+                Triple(R.string.charging_outlets_label, outletsText, true),
+                Triple(R.string.charging_supply_label, voltagesText, false),
+                Triple(R.string.charging_access_label, accessText, false),
+            ).forEach { (labelRes, valueText, highlight) ->
+                val cell = ui.column().apply {
+                    addView(ui.text(context.getString(labelRes), 12f, false, ui.muted))
+                    addView(
+                        ui.text(valueText, 19f, true, if (highlight && valueText != unavailable) HorizonTokens.PEACH else ui.foreground).apply {
+                            fontFeatureSettings = "tnum"
+                        },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) },
+                    )
                 }
-                supplyRow.addView(ui.text(supplyText(supply), 16f, true).apply {
-                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                    contentDescription = supplyText(supply)
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                body.addView(supplyRow, spaced(16))
+                metricsRow.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
-            value.venue?.takeIf { it != MobileChargingVenueDto.OTHER }?.let {
-                addDetailLine(body, context.getString(venueString(it)), 12)
+            body.addView(metricsRow, spaced(4))
+            body.addView(ui.divider(), spaced(12))
+
+            body.addView(ui.text(context.getString(R.string.charging_finding_outlets), 14f, true, HorizonTokens.PEACH), spaced(14))
+            val directionsCard = ui.column().apply {
+                background = ui.rounded(14, ui.card, outlined = true)
+                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+                val notes = input.accessNote.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_no_directions)
+                addView(ui.text(notes, 15f, false, ui.foreground))
             }
-            value.hours?.takeIf(String::isNotBlank)?.let {
-                addDetailLine(body, it, 12)
+            body.addView(directionsCard, spaced(8))
+
+            val connectorNames = input.supplies
+                .flatMap { it.connectors }
+                .distinct()
+                .joinToString(", ") { ChargingConnectorArtwork.label(ui, it) }
+                .ifBlank { context.getString(R.string.charging_last_report_unknown) }
+            addDetailKeyValueRow(body, context.getString(R.string.charging_connector), connectorNames, accentValue = true)
+            val verifiedAt = spot.verifiedAtMs
+            addDetailKeyValueRow(body, context.getString(R.string.charging_last_report), formatLastReport(verifiedAt), accentValue = verifiedAt != null && verifiedAt > 0uL)
+
+            input.venue?.takeIf { it != MobileChargingVenueDto.OTHER }?.let {
+                addDetailKeyValueRow(body, context.getString(R.string.charging_venue), context.getString(venueString(it)))
             }
-            value.terms?.let { addLabeledDetail(body, R.string.charging_terms, context.getString(termsString(it))) }
-            value.price?.let { addLabeledDetail(body, R.string.charging_price, priceSummary(it)) }
+            input.hours?.takeIf(String::isNotBlank)?.let {
+                addDetailKeyValueRow(body, context.getString(R.string.charging_hours), it)
+            }
+            input.terms?.let {
+                addDetailKeyValueRow(body, context.getString(R.string.charging_terms), context.getString(termsString(it)))
+            }
+            input.price?.let {
+                addDetailKeyValueRow(body, context.getString(R.string.charging_price), priceSummary(it))
+            }
+        }
+
+        val votes = ui.row()
+        votes.addView(voteButton(spot, MobileChargingVoteDto.UP), LinearLayout.LayoutParams(0, ui.dp(44), 1f))
+        votes.addView(voteButton(spot, MobileChargingVoteDto.DOWN), LinearLayout.LayoutParams(0, ui.dp(44), 1f).apply { leftMargin = ui.dp(8) })
+        body.addView(votes, spaced(14))
+
+        detailFeedback?.let { feedback ->
+            body.addView(
+                ui.text(feedback, 14f, false, if (detailFeedbackIsError) ui.red else HorizonTokens.PEACH),
+                spaced(10),
+            )
         }
         controller.state.error?.let { body.addView(ui.text(it, 14f, false, ui.red), spaced(10)) }
         if (spot.pendingVote || controller.state.busySpotId == spot.id) {
-            body.addView(ui.text(context.getString(R.string.charging_vote_queued), 14f, false, ui.muted), spaced(12))
+            body.addView(ui.text(context.getString(R.string.charging_vote_queued), 14f, false, ui.muted), spaced(10))
         }
+
         if (spot.owned && (spot.status == MobileChargingStatusDto.QUEUED || spot.status == MobileChargingStatusDto.PUBLISHED)) {
-            val actions = ui.row()
-            actions.addView(ui.action(context.getString(R.string.charging_edit), true) { openEditor(spot) },
-                LinearLayout.LayoutParams(0, ui.dp(48), 1f))
-            actions.addView(ui.action(context.getString(R.string.charging_delete)) { confirmDelete(spot) },
-                LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply { leftMargin = ui.dp(10) })
-            body.addView(actions, spaced(20))
+            body.addView(
+                ui.gloveButton(
+                    title = context.getString(R.string.charging_edit_spot),
+                    fill = apricotFill,
+                    textColor = apricotInk,
+                    borderColor = apricotBorder,
+                    minHeightDp = 56,
+                ) { openEditor(spot) }.apply { tag = "charging_detail_edit" },
+                spaced(16),
+            )
+            body.addView(
+                ui.gloveButton(
+                    title = context.getString(R.string.charging_delete),
+                    fill = ui.card,
+                    textColor = ui.highContrastRed,
+                    borderColor = ui.drawerBorder,
+                    minHeightDp = 56,
+                ) { confirmDelete(spot) }.apply { tag = "charging_detail_delete" },
+                spaced(10),
+            )
         }
         if (spot.remoteId != null && spot.status == MobileChargingStatusDto.PUBLISHED) {
-            body.addView(ui.action(context.getString(R.string.charging_report)) { promptReport(spot) }, spaced(12))
+            body.addView(
+                ui.gloveButton(
+                    title = context.getString(R.string.charging_verify_access),
+                    fill = ui.card,
+                    textColor = ui.foreground,
+                    borderColor = ui.drawerBorder,
+                    minHeightDp = 56,
+                ) {
+                    controller.verifyAccess(spot) { result ->
+                        result.fold(
+                            onSuccess = {
+                                detailFeedback = context.getString(R.string.charging_verified)
+                                detailFeedbackIsError = false
+                                modalSpotSnapshot = null
+                                render()
+                            },
+                            onFailure = { error ->
+                                detailFeedback = error.message ?: context.getString(R.string.charging_conflict)
+                                detailFeedbackIsError = true
+                                modalSpotSnapshot = null
+                                render()
+                            },
+                        )
+                    }
+                }.apply {
+                    tag = "charging_detail_verify"
+                    isEnabled = controller.state.busySpotId != spot.id
+                },
+                spaced(12),
+            )
+            body.addView(
+                ui.gloveButton(
+                    title = context.getString(R.string.charging_report_problem),
+                    fill = ui.card,
+                    textColor = ui.foreground,
+                    borderColor = ui.drawerBorder,
+                    minHeightDp = 56,
+                ) { promptReport(spot) }.apply { tag = "charging_detail_report" },
+                spaced(10),
+            )
         }
         return scroll
     }
 
-    private fun chargingPopup(spot: MobileChargingSpotDto): View {
-        val popup = ui.column().apply {
-            tag = "charging_selected_popup"
-            background = ui.rounded(16, ui.card, outlined = false)
-            elevation = ui.dp(5).toFloat()
-            setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(8))
-        }
-        val heading = ui.row()
-        val note = ui.text(spot.input?.accessNote?.takeIf(String::isNotBlank).orEmpty(), 13f, color = ui.muted).apply {
-            tag = "charging_selected_access_note"
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        heading.addView(note, LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(ui.action("×") { controller.select(null) }.apply {
-            tag = "charging_selected_close"
-            contentDescription = context.getString(R.string.charging_close)
-            minWidth = ui.dp(44)
-            minimumHeight = ui.dp(44)
-        }, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-        popup.addView(heading)
+    private fun addDetailKeyValueRow(parent: LinearLayout, label: String, value: String, accentValue: Boolean = false) {
+        val row = ui.row().apply { setPadding(0, ui.dp(10), 0, ui.dp(10)) }
+        row.addView(ui.text(label, 14f, false, ui.muted), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(
+            ui.text(value, 14f, true, if (accentValue) HorizonTokens.PEACH else ui.foreground).apply {
+                gravity = Gravity.END
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginStart = ui.dp(12) },
+        )
+        parent.addView(row, spaced(2))
+        parent.addView(ui.divider())
+    }
 
-        val votes = ui.row()
-        votes.addView(voteButton(spot, MobileChargingVoteDto.UP),
-            LinearLayout.LayoutParams(0, ui.dp(44), 1f))
-        votes.addView(voteButton(spot, MobileChargingVoteDto.DOWN),
-            LinearLayout.LayoutParams(0, ui.dp(44), 1f).apply { leftMargin = ui.dp(8) })
-        popup.addView(votes, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
-        if (spot.pendingVote || controller.state.busySpotId == spot.id) {
-            popup.addView(ui.text(context.getString(R.string.charging_vote_queued), 12f, false, ui.muted).apply {
-                tag = "charging_pending_vote"
-            }, LinearLayout.LayoutParams(-1, ui.dp(36)))
+    private fun formatLastReport(verifiedAtMs: ULong?): String {
+        if (verifiedAtMs == null || verifiedAtMs == 0uL) {
+            return context.getString(R.string.charging_last_report_unknown)
         }
-        popup.addView(ui.action(context.getString(R.string.charging_details)) {
-            mode = Mode.DETAILS
-            render()
-        }.apply {
-            tag = "charging_details_open"
-            contentDescription = context.getString(R.string.charging_details)
-        }, LinearLayout.LayoutParams(-1, ui.dp(44)).apply { topMargin = ui.dp(4) })
-        return popup
+        return SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(verifiedAtMs.toLong()))
     }
 
     private fun voteButton(spot: MobileChargingSpotDto, vote: MobileChargingVoteDto): View {
@@ -889,17 +1514,6 @@ class ChargingMapPanel(
         }
     }
 
-    private fun addDetailLine(parent: LinearLayout, value: String, top: Int) {
-        parent.addView(ui.text(value, 14f, false, ui.muted), spaced(top))
-    }
-
-    private fun addLabeledDetail(parent: LinearLayout, label: Int, value: String) {
-        val column = ui.column()
-        column.addView(ui.text(context.getString(label), 12f, false, ui.muted))
-        column.addView(ui.text(value, 14f, false), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
-        parent.addView(column, spaced(12))
-    }
-
     private fun spaced(top: Int = 8) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(top) }
 
     private fun firstKnownConnector(supply: MobileChargingSupplyDto): MobileChargingConnectorDto? =
@@ -916,31 +1530,54 @@ class ChargingMapPanel(
         openEditor(null, MobileMapCoordinateDto(center.latitude, center.longitude))
     }
 
-    private fun openEditor(spot: MobileChargingSpotDto?, coordinate: MobileMapCoordinateDto? = null) {
+    private fun draftKey(spotId: String?, blockedOperationId: String?): String = when {
+        blockedOperationId != null -> "blocked:$blockedOperationId"
+        spotId != null -> "spot:$spotId"
+        else -> NEW_SPOT_DRAFT_KEY
+    }
+
+    private fun persistCurrentEditorDraft() {
+        val current = editor ?: return
+        val meta = editorMeta ?: return
+        cachedEditorDrafts[draftKey(meta.spotId, meta.blockedOperationId)] = current.saveDraftState()
+    }
+
+    private fun cancelActiveEditor() {
+        if (mode != Mode.EDITOR) return
+        persistCurrentEditorDraft()
+        closeSheet(Mode.EDITOR)
+    }
+
+    private fun openEditor(
+        spot: MobileChargingSpotDto?,
+        coordinate: MobileMapCoordinateDto? = null,
+        overrideReturnMode: Mode? = null,
+    ) {
         if (disposed) return
         val actual = coordinate ?: spot?.input?.coordinate ?: return
         editorStatus = null
-        editorReturnMode = if (spot == null) directoryMode else Mode.DETAILS
+        editorReturnMode = overrideReturnMode ?: if (spot == null) directoryMode else Mode.DETAILS
         releaseEditor()
+        val key = draftKey(spot?.id, null)
         val panel = ChargingSpotEditorPanel(
             context = context,
             spot = spot,
             initialCoordinate = actual,
-            onCancel = {
-                releaseEditor()
-                mode = if (spot == null) editorReturnMode else Mode.DETAILS
-                directoryMode = if (mode == Mode.MAP || mode == Mode.LIST) mode else directoryMode
-                render()
-            },
+            onCancel = { cancelActiveEditor() },
             onSave = { input ->
                 controller.save(spot, input) { result ->
                     result.fold(
                         onSuccess = { saved ->
+                            cachedEditorDrafts.remove(key)
                             releaseEditor()
                             if (saved == null) {
                                 mode = editorReturnMode
                                 syncMessage = context.getString(R.string.charging_saved_queued)
-                            } else { mode = Mode.DETAILS; controller.select(saved.id) }
+                            } else {
+                                lastSelectedSpotId = saved.id
+                                mode = Mode.DETAILS
+                                controller.select(saved.id)
+                            }
                             render()
                         },
                         onFailure = { error ->
@@ -952,7 +1589,12 @@ class ChargingMapPanel(
                 }
             },
         )
+        cachedEditorDrafts[key]?.let { draft ->
+            panel.restoreDraftState(draft)
+            panel.setDraftRestoredNotice(true)
+        }
         editor = panel
+        editorMeta = EditorSessionMeta(spot?.id, null, actual, editorReturnMode)
         resolveEditorPower(panel)
         mode = Mode.EDITOR
         render()
@@ -961,6 +1603,7 @@ class ChargingMapPanel(
     private fun releaseEditor() {
         val current = editor ?: return
         editor = null
+        editorMeta = null
         current.close()
     }
 
@@ -1026,6 +1669,7 @@ class ChargingMapPanel(
                         mode = directoryMode
                         clearSheet()
                         controller.select(null)
+                        lastSelectedSpotId = null
                         render()
                     }
                     result.onFailure { syncMessage = it.message; render() }
@@ -1258,4 +1902,21 @@ class ChargingMapPanel(
         val country: String?,
         val choices: List<MobileChargingConnectorDto>,
     )
+
+    private companion object {
+        const val STATE_VERSION = 1
+        const val STATE_VERSION_KEY = "charging_ui.v"
+        const val STATE_DIRECTORY_MODE = "charging_ui.directory_mode"
+        const val STATE_MODE = "charging_ui.mode"
+        const val STATE_SELECTED_SPOT_ID = "charging_ui.selected_spot_id"
+        const val STATE_LIST_SCROLL_Y = "charging_ui.list_scroll_y"
+        const val STATE_DRAWER_SCROLL_Y = "charging_ui.drawer_scroll_y"
+        const val STATE_CACHED_DRAFTS = "charging_ui.cached_drafts"
+        const val STATE_EDITOR_RETURN_MODE = "charging_ui.editor_return_mode"
+        const val STATE_EDITOR_SPOT_ID = "charging_ui.editor_spot_id"
+        const val STATE_EDITOR_BLOCKED_ID = "charging_ui.editor_blocked_id"
+        const val STATE_EDITOR_LAT = "charging_ui.editor_lat"
+        const val STATE_EDITOR_LON = "charging_ui.editor_lon"
+        const val NEW_SPOT_DRAFT_KEY = "__new__"
+    }
 }

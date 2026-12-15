@@ -21,22 +21,28 @@ class LocalGarageNavigationTest {
     @Test
     fun watchAlarmSettingsReturnThroughTheOpeningPage() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<CutoutApplication>()
-        for ((origin, shortcut) in listOf(R.string.more to "more.watches", R.string.setup to "setup.watches")) {
-            val host = Robolectric.buildActivity(MainActivity::class.java,
-                Intent(context, MainActivity::class.java).putExtra("page", origin)).setup().visible()
-            try {
-                val decor = host.get().window.decorView
-                fun visible(tag: Any) = checkNotNull(decor.findViewWithTag<View>(tag)).also { assertTrue(it.isShown) }
-                assertTrue(visible(shortcut).performClick())
-                visible(R.string.watches_title)
-                assertTrue(visible("watches.alarms").performClick())
-                visible(R.string.phone_alarm_title)
-                assertTrue(visible("nested.back").performClick())
-                visible("watches.alarms")
-                assertTrue(visible("nested.back").performClick())
-                visible(shortcut)
-            } finally { host.pause().stop().destroy() }
-        }
+        val host = Robolectric.buildActivity(MainActivity::class.java,
+            Intent(context, MainActivity::class.java).putExtra("page", R.string.more)).setup().visible()
+        try {
+            val decor = host.get().window.decorView
+            fun visible(tag: Any) = checkNotNull(decor.findViewWithTag<View>(tag)).also { assertTrue(it.isShown) }
+            assertTrue(visible("more.watches").performClick())
+            assertTrue(visibleText(host.get(), host.get().getString(R.string.watches_title)))
+            assertTrue(visible("watches.alarms").performClick())
+            assertTrue(visibleText(host.get(), host.get().getString(R.string.phone_alarm_title)))
+            assertTrue(visible("nested.back").performClick())
+            visible("watches.alarms")
+            assertTrue(visible("nested.back").performClick())
+            visible("more.watches")
+        } finally { host.pause().stop().destroy() }
+    }
+
+    private fun visibleText(activity: MainActivity, value: String): Boolean =
+        descendants(activity.window.decorView).any { it.isShown && it is android.widget.TextView && it.text == value }
+
+    private fun descendants(root: View): List<View> = buildList {
+        add(root)
+        if (root is android.view.ViewGroup) for (index in 0 until root.childCount) addAll(descendants(root.getChildAt(index)))
     }
 
     @Test

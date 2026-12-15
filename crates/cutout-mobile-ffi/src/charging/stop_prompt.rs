@@ -227,14 +227,14 @@ fn charging_observation(
             session.telemetry_snapshot()?,
         )
     };
-    observation_for_connection(ride, &platform_identifier, generation, telemetry, context)
+    observation_for_connection(ride, &platform_identifier, generation, &telemetry, context)
 }
 
 fn observation_for_connection(
     ride: &MobileRideMapCore,
     platform_identifier: &str,
     generation: u64,
-    telemetry: cutout_core::TelemetrySnapshotDto,
+    telemetry: &cutout_core::TelemetrySnapshotDto,
     context: MobileChargingStopContextDto,
 ) -> Option<ride_maps::ChargingStopObservation> {
     let state = ride.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -249,7 +249,7 @@ fn observation_for_connection(
     observation_for_ride(
         &state,
         ride_maps::ChargingStopEvidence::from_wheel(
-            telemetry,
+            *telemetry,
             ride_maps::MonotonicMilliseconds::new(context.now_ms),
         ),
         context,
@@ -339,10 +339,10 @@ mod tests {
             can_present: true,
             phone_connected_to_power: false,
         };
-        assert!(observation_for_connection(&ride, "other-wheel", 3, telemetry, context).is_none());
-        assert!(observation_for_connection(&ride, "wheel", 2, telemetry, context).is_none());
+        assert!(observation_for_connection(&ride, "other-wheel", 3, &telemetry, context).is_none());
+        assert!(observation_for_connection(&ride, "wheel", 2, &telemetry, context).is_none());
         let observation =
-            observation_for_connection(&ride, "wheel", 3, telemetry, context).unwrap();
+            observation_for_connection(&ride, "wheel", 3, &telemetry, context).unwrap();
         let mut state = ride_maps::ChargingStopPrompts::default();
         assert!(matches!(
             state.observe(Some(observation), true),

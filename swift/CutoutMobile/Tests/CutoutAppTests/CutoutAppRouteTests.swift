@@ -24,8 +24,7 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertEqual(CutoutAppRoute.route(for: .eucRide), .eucRide)
         XCTAssertEqual(CutoutAppRoute.route(for: .vescRide), .vescRide)
         XCTAssertEqual(CutoutAppRoute.route(for: .bmsOverview), .eucPack(.bmsOverview))
-        XCTAssertEqual(CutoutAppRoute.route(for: .bmsCellMap6S), .eucPack(.bmsCellMap6S))
-        XCTAssertEqual(CutoutAppRoute.route(for: .bmsCellMap40S), .eucPack(.bmsCellMap40S))
+        XCTAssertEqual(CutoutAppRoute.route(for: .bmsCellMap), .eucPack(.bmsCellMap))
         XCTAssertEqual(CutoutAppRoute.route(for: .bmsCellDetail), .eucPack(.bmsCellDetail(nil)))
         XCTAssertEqual(CutoutAppRoute.route(for: .bmsUnknownTopology), .eucPack(.bmsUnknownTopology))
         XCTAssertEqual(CutoutAppRoute.route(for: .bmsNoData), .eucPack(.bmsNoData))
@@ -255,8 +254,7 @@ final class CutoutAppRouteTests: XCTestCase {
             .eucRide,
             .tune,
             .eucPack(.bmsOverview),
-            .eucPack(.bmsCellMap6S),
-            .eucPack(.bmsCellMap40S),
+            .eucPack(.bmsCellMap),
             .eucPack(.bmsCellDetail(nil)),
             .eucPack(.bmsUnknownTopology),
             .eucPack(.bmsNoData),
@@ -267,7 +265,7 @@ final class CutoutAppRouteTests: XCTestCase {
             .camera,
         ]
 
-        XCTAssertEqual(routes.count, 14)
+        XCTAssertEqual(routes.count, 13)
     }
 
     func testBmsDetailRouteStaysSelectedOnlyWhileItsGroupExists() {
@@ -292,8 +290,8 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertEqual(CutoutAppRoute.navigationPath(for: .devicePicker), [])
         XCTAssertEqual(CutoutAppRoute.navigationPath(for: .eucRide), [.eucRide])
         XCTAssertEqual(CutoutAppRoute.navigationPath(for: .tune), [.tune])
-        XCTAssertEqual(CutoutAppRoute.navigationPath(for: .eucPack(.bmsOverview)), [.more, .eucPack(.bmsOverview)])
-        XCTAssertEqual(CutoutAppRoute.navigationPath(for: .vescDebug), [.more, .vescDebug])
+        XCTAssertEqual(CutoutAppRoute.navigationPath(for: .eucPack(.bmsOverview)), [.tune, .eucPack(.bmsOverview)])
+        XCTAssertEqual(CutoutAppRoute.navigationPath(for: .vescDebug), [.tune, .vescDebug])
         XCTAssertEqual(CutoutAppRoute.navigationPath(for: .capture), [.capture])
         XCTAssertEqual(CutoutAppRoute.navigationPath(for: .camera), [.more, .camera])
     }
@@ -349,34 +347,30 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertTrue(CutoutAppRoute.capture.navigationTabs(for: nil).isEmpty)
         XCTAssertEqual(
             CutoutAppRoute.eucRide.navigationTabs(for: .electricUnicycle).map(\.id),
-            [.ride, .lighting, .pack, .camera, .map, .tune]
+            [.ride, .lighting, .camera, .map, .tune]
         )
         XCTAssertEqual(
             CutoutAppRoute.vescRide.navigationTabs(for: nil, protocolFamily: .vesc).map(\.id),
-            [.ride, .lighting, .debug, .camera, .map, .tune, .logs]
+            [.ride, .lighting, .camera, .map, .tune, .logs]
         )
         let vescTabs = CutoutAppRoute.vescRide.availableNavigationTabs(for: nil, protocolFamily: .vesc)
         let tuneTab = try XCTUnwrap(vescTabs.first(where: { $0.id == .tune }))
-        let diagnosticsTab = try XCTUnwrap(vescTabs.first(where: { $0.id == .debug }))
         XCTAssertEqual(
             CutoutAppRoute.vescRide.destination(for: tuneTab, connectionRoute: nil, protocolFamily: .vesc), .tune)
-        XCTAssertEqual(
-            CutoutAppRoute.vescRide.destination(for: diagnosticsTab, connectionRoute: nil, protocolFamily: .vesc),
-            .vescDebug)
         XCTAssertTrue(
             CutoutAppRoute.eucPack(.bmsOverview)
                 .navigationTabs(for: .electricUnicycle)
-                .first(where: { $0.id == .pack })?.isSelected == true
+                .first(where: { $0.id == .tune })?.isSelected == true
         )
         XCTAssertTrue(
             CutoutAppRoute.eucPack(.root)
                 .navigationTabs(for: .electricUnicycle)
-                .first(where: { $0.id == .pack })?.isSelected == true
+                .first(where: { $0.id == .tune })?.isSelected == true
         )
         XCTAssertTrue(
             CutoutAppRoute.vescDebug
                 .navigationTabs(for: nil, protocolFamily: .vesc)
-                .first(where: { $0.id == .debug })?.isSelected == true
+                .first(where: { $0.id == .tune })?.isSelected == true
         )
         XCTAssertEqual(
             CutoutAppRoute.tune.navigationTabs(for: .electricUnicycle).filter(\.isSelected).map(\.id),
@@ -385,11 +379,6 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertEqual(
             CutoutAppRoute.tune.navigationTabs(for: nil, protocolFamily: .vesc).filter(\.isSelected).map(\.id),
             [.tune]
-        )
-        XCTAssertEqual(
-            CutoutAppRoute.tune.navigationTabs(for: nil, protocolFamily: .vesc).first(where: { $0.id == .debug })?
-                .isSelected,
-            false
         )
         XCTAssertEqual(CutoutAppRoute.route(forNavigationTarget: .vescRide), .vescRide)
         XCTAssertEqual(CutoutAppRoute.route(forNavigationTarget: .screen(.bmsOverview)), .eucPack(.bmsOverview))
@@ -423,11 +412,11 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertEqual(CutoutAppRoute.camera.primaryNavigationTabs(for: nil).map(\.id), [.devices, .map, .more])
         XCTAssertEqual(
             CutoutAppRoute.more.moreNavigationTabs(for: .electricUnicycle).map(\.id),
-            [.lighting, .pack, .camera]
+            [.lighting, .camera]
         )
         XCTAssertEqual(
             CutoutAppRoute.more.moreNavigationTabs(for: nil, protocolFamily: .vesc).map(\.id),
-            [.lighting, .debug, .camera]
+            [.lighting, .camera]
         )
         XCTAssertEqual(CutoutAppRoute.more.moreNavigationTabs(for: nil).map(\.id), [.camera, .lighting])
         XCTAssertEqual(
@@ -528,8 +517,8 @@ final class CutoutAppRouteTests: XCTestCase {
         let vescTabs = CutoutAppRoute.rideMapDetail(rideID: "ride-1")
             .availableNavigationTabs(for: nil, protocolFamily: .vesc)
 
-        XCTAssertEqual(eucTabs.map(\.id), [.ride, .lighting, .pack, .camera, .map, .tune])
-        XCTAssertEqual(vescTabs.map(\.id), [.ride, .lighting, .debug, .camera, .map, .tune])
+        XCTAssertEqual(eucTabs.map(\.id), [.ride, .lighting, .camera, .map, .tune])
+        XCTAssertEqual(vescTabs.map(\.id), [.ride, .lighting, .camera, .map, .tune])
         XCTAssertEqual(eucTabs.first(where: { $0.isSelected })?.id, .map)
         XCTAssertEqual(vescTabs.first(where: { $0.isSelected })?.id, .map)
     }
@@ -539,21 +528,19 @@ final class CutoutAppRouteTests: XCTestCase {
         let tabs = nestedPackRoute.availableNavigationTabs(for: .electricUnicycle)
 
         let rideTab = try XCTUnwrap(tabs.first(where: { $0.id == .ride }))
-        let packTab = try XCTUnwrap(tabs.first(where: { $0.id == .pack }))
         let cameraTab = try XCTUnwrap(tabs.first(where: { $0.id == .camera }))
         let mapTab = try XCTUnwrap(tabs.first(where: { $0.id == .map }))
         let tuneTab = try XCTUnwrap(tabs.first(where: { $0.id == .tune }))
         XCTAssertEqual(nestedPackRoute.destination(for: rideTab), .eucRide)
-        XCTAssertEqual(nestedPackRoute.destination(for: packTab), nestedPackRoute)
         XCTAssertEqual(nestedPackRoute.destination(for: cameraTab), .camera)
         XCTAssertEqual(nestedPackRoute.destination(for: mapTab), .rideMap)
-        XCTAssertEqual(nestedPackRoute.destination(for: tuneTab), .tune)
-        let debugTab = try XCTUnwrap(
+        XCTAssertEqual(nestedPackRoute.destination(for: tuneTab), nestedPackRoute)
+        let vescTuneTab = try XCTUnwrap(
             CutoutAppRoute.vescDebug.availableNavigationTabs(for: nil, protocolFamily: .vesc)
-                .first(where: { $0.id == .debug })
+                .first(where: { $0.id == .tune })
         )
         XCTAssertEqual(
-            CutoutAppRoute.vescDebug.destination(for: debugTab),
+            CutoutAppRoute.vescDebug.destination(for: vescTuneTab),
             .vescDebug
         )
     }

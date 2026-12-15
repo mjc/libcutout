@@ -8,11 +8,10 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS ride_display_preferences (
         device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
-        face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc')),
+        face_style TEXT NOT NULL CHECK (face_style IN ('horizon')),
         palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
         tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
         show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
-        show_envelope_ribbon INTEGER NOT NULL CHECK (show_envelope_ribbon IN (0, 1)),
         alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
     );";
 
@@ -25,21 +24,24 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
             |row| row.get(0),
         )
         .optional()?;
-    if table_sql.is_some_and(|sql| !sql.contains("'swept_arc'")) {
+    if table_sql.is_some_and(|sql| {
+        !sql.contains("'horizon'")
+            || sql.contains("'fused'")
+            || sql.contains("show_envelope_ribbon")
+    }) {
         connection.execute_batch(
             "DROP TABLE IF EXISTS ride_display_preferences_migrated;
              CREATE TABLE ride_display_preferences_migrated (
                  device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
-                 face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc')),
+                 face_style TEXT NOT NULL CHECK (face_style IN ('horizon')),
                  palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
                  tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
                  show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
-                 show_envelope_ribbon INTEGER NOT NULL CHECK (show_envelope_ribbon IN (0, 1)),
                  alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
              );
              INSERT INTO ride_display_preferences_migrated
-                 (device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille)
-             SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille
+                 (device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille)
+             SELECT device_identity, 'horizon', palette, tiles_csv, show_session_strip, alarm_headroom_permille
                FROM ride_display_preferences;
              DROP TABLE ride_display_preferences;
              ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;",
@@ -74,12 +76,6 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
         ("tiles_csv".to_owned(), "TEXT".to_owned(), 1, 0),
         ("show_session_strip".to_owned(), "INTEGER".to_owned(), 1, 0),
         (
-            "show_envelope_ribbon".to_owned(),
-            "INTEGER".to_owned(),
-            1,
-            0,
-        ),
-        (
             "alarm_headroom_permille".to_owned(),
             "INTEGER".to_owned(),
             1,
@@ -96,7 +92,11 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
             |row| row.get(0),
         )
         .optional()?;
-    if !table_sql.is_some_and(|sql| sql.contains("'swept_arc'")) {
+    if !table_sql.is_some_and(|sql| {
+        sql.contains("'horizon'")
+            && !sql.contains("'fused'")
+            && !sql.contains("show_envelope_ribbon")
+    }) {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
     Ok(())
@@ -142,7 +142,6 @@ struct StoredRideDisplayRow {
     palette: String,
     tiles_csv: String,
     show_session_strip: i64,
-    show_envelope_ribbon: i64,
     alarm_headroom_permille: i64,
 }
 
@@ -152,8 +151,7 @@ fn query_device_row(
 ) -> Result<Option<StoredRideDisplayRow>, StorageError> {
     connection
         .query_row(
-            "SELECT face_style, palette, tiles_csv, show_session_strip,
-                    show_envelope_ribbon, alarm_headroom_permille
+            "SELECT face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille
                FROM ride_display_preferences
               WHERE device_identity = ?1",
             [device_identity],
@@ -163,8 +161,7 @@ fn query_device_row(
                     palette: row.get(1)?,
                     tiles_csv: row.get(2)?,
                     show_session_strip: row.get(3)?,
-                    show_envelope_ribbon: row.get(4)?,
-                    alarm_headroom_permille: row.get(5)?,
+                    alarm_headroom_permille: row.get(4)?,
                 })
             },
         )
@@ -206,10 +203,6 @@ fn load_for_device(
     })?;
     let show_session_strip =
         decode_flag("ride display show_session_strip", row.show_session_strip)?;
-    let show_envelope_ribbon = decode_flag(
-        "ride display show_envelope_ribbon",
-        row.show_envelope_ribbon,
-    )?;
     let alarm_headroom_permille = u16::try_from(row.alarm_headroom_permille).map_err(|_| {
         StorageError::InvalidStoredValue {
             field: "ride display alarm headroom",
@@ -230,7 +223,6 @@ fn load_for_device(
         palette,
         tiles,
         show_session_strip,
-        show_envelope_ribbon,
         alarm_headroom_permille,
     })
 }
@@ -245,14 +237,13 @@ fn save_for_device(
     let affected_rows = connection.execute(
         "INSERT INTO ride_display_preferences
              (device_identity, face_style, palette, tiles_csv,
-              show_session_strip, show_envelope_ribbon, alarm_headroom_permille)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+              show_session_strip, alarm_headroom_permille)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(device_identity) DO UPDATE SET
              face_style = excluded.face_style,
              palette = excluded.palette,
              tiles_csv = excluded.tiles_csv,
              show_session_strip = excluded.show_session_strip,
-             show_envelope_ribbon = excluded.show_envelope_ribbon,
              alarm_headroom_permille = excluded.alarm_headroom_permille",
         rusqlite::params![
             device_identity,
@@ -260,7 +251,6 @@ fn save_for_device(
             normalized.palette.storage_key(),
             tiles_csv,
             i64::from(normalized.show_session_strip),
-            i64::from(normalized.show_envelope_ribbon),
             i64::from(normalized.alarm_headroom_permille),
         ],
     )?;

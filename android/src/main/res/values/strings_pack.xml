@@ -32,4 +32,21 @@
     <string name="pack_resistance">Resistance</string>
     <string name="pack_previous">Previous</string>
     <string name="pack_next">Next</string>
+    <string name="pack_horizon_title">Battery pack</string>
+    <string name="pack_waiting_for_data_detail">Waiting for pack data. The controller is connected. Cell voltages haven’t arrived yet.</string>
+    <string name="pack_unknown_topology_reported_detail">%1$d groups reported. The pack layout is unknown, so there’s no cell map.</string>
+    <string name="pack_group_voltage_title">Group voltage</string>
+    <string name="pack_spread_label">Spread</string>
+    <string name="pack_temp_short">Temp</string>
+    <string name="pack_explore_cell_map">Explore cell map</string>
+    <string name="pack_cell_map_subtitle">Tap a group to inspect its voltage.</string>
+    <string name="pack_cell_map_legend">Group number · Volts</string>
+    <string name="pack_cell_missing_marker">Missing</string>
+    <string name="pack_cell_lowest_marker">↓ Low</string>
+    <string name="pack_cell_highest_marker">↑ High</string>
+    <string name="pack_detail_group_unavailable">Group %1$d is no longer reported in the current pack readback.</string>
+    <string name="pack_detail_above_lowest">Above lowest</string>
+    <string name="pack_detail_pack_spread">Pack spread</string>
+    <string name="pack_see_all_groups">See all groups</string>
+    <string name="pack_return_to_ride">Return to Ride</string>
 </resources>

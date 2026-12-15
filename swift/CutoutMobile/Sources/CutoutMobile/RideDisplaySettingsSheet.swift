@@ -4,12 +4,7 @@ import SwiftUI
 /// Helper metadata for Ride cockpit face styles, palettes, and tiles.
 public enum RideDisplayPreferencesCatalog {
     public static let allFaceStyles: [MobileRideFaceStyleDto] = [
-        .fused,
-        .trailMap,
-        .envelopeRibbon,
-        .roadSign,
-        .mechanicalCounter,
-        .sweptArc,
+        .horizon
     ]
 
     public static let allPalettes: [MobileRidePaletteDto] = [
@@ -20,23 +15,13 @@ public enum RideDisplayPreferencesCatalog {
 
     public static func title(for faceStyle: MobileRideFaceStyleDto) -> String {
         switch faceStyle {
-        case .fused: pevLocalizedText("ride.display.face.fused.title")
-        case .trailMap: pevLocalizedText("ride.display.face.trail_map.title")
-        case .envelopeRibbon: pevLocalizedText("ride.display.face.envelope_ribbon.title")
-        case .roadSign: pevLocalizedText("ride.display.face.road_sign.title")
-        case .mechanicalCounter: pevLocalizedText("ride.display.face.mechanical_counter.title")
-        case .sweptArc: pevLocalizedText("ride.display.face.swept_arc.title")
+        case .horizon: pevLocalizedText("ride.display.face.horizon.title")
         }
     }
 
     public static func description(for faceStyle: MobileRideFaceStyleDto) -> String {
         switch faceStyle {
-        case .fused: pevLocalizedText("ride.display.face.fused.description")
-        case .trailMap: pevLocalizedText("ride.display.face.trail_map.description")
-        case .envelopeRibbon: pevLocalizedText("ride.display.face.envelope_ribbon.description")
-        case .roadSign: pevLocalizedText("ride.display.face.road_sign.description")
-        case .mechanicalCounter: pevLocalizedText("ride.display.face.mechanical_counter.description")
-        case .sweptArc: pevLocalizedText("ride.display.face.swept_arc.description")
+        case .horizon: pevLocalizedText("ride.display.face.horizon.description")
         }
     }
 
@@ -137,7 +122,8 @@ public struct RideDisplaySettingsView: View {
                         Button {
                             update { $0.faceStyle = style }
                         } label: {
-                            HStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .center, spacing: 12) {
+                                RideHorizonPreviewThumbnail()
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(RideDisplayPreferencesCatalog.title(for: style))
                                         .font(.body.weight(.semibold))
@@ -161,7 +147,7 @@ public struct RideDisplaySettingsView: View {
                     }
                 }
 
-                Section(pevLocalizedText("ride.display.section.palette")) {
+                Section {
                     ForEach(RideDisplayPreferencesCatalog.allPalettes, id: \.self) { palette in
                         let previewTokens = RideCockpitPaletteTokens.resolve(
                             palette: palette,
@@ -207,6 +193,10 @@ public struct RideDisplaySettingsView: View {
                         .accessibilityAddTraits(preferences.palette == palette ? .isSelected : [])
                         .accessibilityIdentifier("ride.display.palette.\(palette)")
                     }
+                } header: {
+                    Text(pevLocalizedText("ride.display.section.palette"))
+                } footer: {
+                    Text(pevLocalizedText("ride.display.palette.horizon_note"))
                 }
 
                 Section {
@@ -253,19 +243,6 @@ public struct RideDisplaySettingsView: View {
                         )
                     )
                     .accessibilityIdentifier("ride.display.session-strip")
-
-                    if preferences.faceStyle == .fused {
-                        Toggle(
-                            pevLocalizedText("ride.display.envelope_ribbon"),
-                            isOn: Binding(
-                                get: { preferences.showEnvelopeRibbon },
-                                set: { enabled in
-                                    update { $0.showEnvelopeRibbon = enabled }
-                                }
-                            )
-                        )
-                        .accessibilityIdentifier("ride.display.envelope-ribbon")
-                    }
                 } header: {
                     Text(pevLocalizedText("ride.display.section.instruments"))
                 }

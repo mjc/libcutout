@@ -63,6 +63,64 @@ class NativeProductionSurfaceScreenshotTest {
             }
             check(tune.performClick())
             NativeSurfaceCapture.save(activity.window.decorView, "app-settings-dark")
+
+            check(navigation.performClick())
+            val replay = productionReplayPresentation()
+            val session = checkNotNull(replay.session)
+            val telemetry = checkNotNull(replay.telemetry)
+            val nowMs = android.os.SystemClock.elapsedRealtime().toULong()
+            activity.render(
+                replay.copy(
+                    session = session.copy(
+                        connection = session.connection.copy(
+                            readiness = uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto.VERIFIED,
+                        ),
+                    ),
+                    telemetry = telemetry.copy(
+                        atMs = uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto(nowMs),
+                        speedObservedAtMs = uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto(nowMs),
+                        pwm = uniffi.cutout_mobile_ffi.DutyCycle(740),
+                        operatingState = uniffi.cutout_mobile_ffi.RideOperatingState.RIDING,
+                    ),
+                ),
+            )
+            NativeSurfaceCapture.save(activity.window.decorView, "app-ride-push")
+            activity.render(
+                replay.copy(
+                    session = session.copy(
+                        connection = session.connection.copy(
+                            readiness = uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto.VERIFIED,
+                        ),
+                    ),
+                    telemetry = telemetry.copy(
+                        atMs = uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto(nowMs),
+                        speedObservedAtMs = uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto(nowMs),
+                        pwm = uniffi.cutout_mobile_ffi.DutyCycle(890),
+                        operatingState = uniffi.cutout_mobile_ffi.RideOperatingState.RIDING,
+                    ),
+                ),
+            )
+            NativeSurfaceCapture.save(activity.window.decorView, "app-ride-alarm")
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(3_500))
+            val oldTs = uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto(
+                (android.os.SystemClock.elapsedRealtime() - 3_500L).toULong(),
+            )
+            activity.render(
+                replay.copy(
+                    session = session.copy(
+                        connection = session.connection.copy(
+                            readiness = uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto.VERIFIED,
+                        ),
+                    ),
+                    telemetry = telemetry.copy(
+                        atMs = oldTs,
+                        speedObservedAtMs = oldTs,
+                        pwm = uniffi.cutout_mobile_ffi.DutyCycle(890),
+                        operatingState = uniffi.cutout_mobile_ffi.RideOperatingState.RIDING,
+                    ),
+                ),
+            )
+            NativeSurfaceCapture.save(activity.window.decorView, "app-ride-stale")
         } finally {
             controller.pause().stop().destroy()
         }
@@ -119,7 +177,8 @@ class NativeProductionSurfaceScreenshotTest {
             }.performClick()
             check(open(R.string.more))
             NativeSurfaceCapture.save(activity.window.decorView, "app-more-dark")
-            check(open(R.string.pack))
+            check(open(R.string.configuration))
+            check(checkNotNull(activity.window.decorView.findViewWithTag<View>("settings.open-pack")).performClick())
             val tag = "pack.metric.${activity.getString(R.string.voltage)}"
             val voltage = checkNotNull(activity.window.decorView.findViewWithTag<android.widget.TextView>(tag))
             val text = voltage.text.toString()

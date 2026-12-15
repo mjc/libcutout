@@ -7,49 +7,241 @@ import SwiftUI
 /// attempt-scoped row; reported and requested values remain Rust snapshots.
 struct DeviceControlsForm<AdditionalContent: View>: View {
     let snapshot: DeviceSettings
+    let vehicleName: String?
+    let vehicleKind: MobileVehicleKindDto?
+    let showsHeaderTitle: Bool
+    let reviewBeforeSubmit: Bool
     let submitSetting: (ConnectionAttemptToken, DeviceSettingID, DeviceSettingValue) throws -> Void
     let submitAction: (ConnectionAttemptToken, DeviceActionID) throws -> Void
 
     @ViewBuilder let additionalContent: () -> AdditionalContent
+
+    @State private var searchQuery = ""
+    @State private var scrollPosition = ScrollPosition(idType: String.self)
+    @State private var pendingReview: PendingSettingReview?
+    @FocusState private var searchFocused: Bool
+
+    init(
+        snapshot: DeviceSettings,
+        vehicleName: String? = nil,
+        vehicleKind: MobileVehicleKindDto? = nil,
+        showsHeaderTitle: Bool = true,
+        reviewBeforeSubmit: Bool = false,
+        submitSetting: @escaping (ConnectionAttemptToken, DeviceSettingID, DeviceSettingValue) throws -> Void,
+        submitAction: @escaping (ConnectionAttemptToken, DeviceActionID) throws -> Void,
+        @ViewBuilder additionalContent: @escaping () -> AdditionalContent
+    ) {
+        self.snapshot = snapshot
+        self.vehicleName = vehicleName
+        self.vehicleKind = vehicleKind
+        self.showsHeaderTitle = showsHeaderTitle
+        self.reviewBeforeSubmit = reviewBeforeSubmit
+        self.submitSetting = submitSetting
+        self.submitAction = submitAction
+        self.additionalContent = additionalContent
+    }
 
     private var canInteract: Bool {
         snapshot.connection.readiness == .verified
             && snapshot.connection.transport == .connected
     }
 
+    private var hasOrdinarySettings: Bool {
+        DeviceControlPresentation.hasOrdinarySettings(snapshot.settingDescriptors)
+    }
+
+    private var visibleActions: [DeviceActionDescriptor] {
+        DeviceControlPresentation.actions(snapshot.actionDescriptors, matching: searchQuery)
+    }
+
+    private var filteredGroupEntries: [(group: DeviceSettingGroup, descriptors: [DeviceSettingDescriptor])] {
+        DeviceControlPresentation.groups.compactMap { group in
+            let descriptors = DeviceControlPresentation.settings(
+                snapshot.settingDescriptors,
+                in: group,
+                matching: searchQuery
+            )
+            return descriptors.isEmpty ? nil : (group, descriptors)
+        }
+    }
+
+    private var vehicleContextSubtitle: String? {
+        DeviceControlPresentation.vehicleContextSubtitle(name: vehicleName, kind: vehicleKind)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text(localizedAppText("controls.tune.title")).font(.largeTitle.bold())
-                if !DeviceControlPresentation.hasOrdinarySettings(snapshot.settingDescriptors)
-                    && !snapshot.actionDescriptors.contains(where: { $0.access == .available })
-                {
-                    Text(localizedAppText("controls.empty"))
-                        .foregroundStyle(PevColors.muted)
-                        .accessibilityIdentifier("settings.empty")
-                }
-                ForEach(DeviceControlPresentation.groups, id: \.self) { group in
-                    let descriptors = DeviceControlPresentation.settings(snapshot.settingDescriptors, in: group)
-                    if !descriptors.isEmpty {
-                        controlsCard(title: DeviceControlPresentation.groupTitle(group)) {
-                            settingRows(descriptors)
+                if showsHeaderTitle || vehicleContextSubtitle != nil {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if showsHeaderTitle {
+                            Text(localizedAppText("controls.tune.title"))
+                                .font(.largeTitle.bold())
+                                .accessibilityHeading(.h1)
+                        }
+                        if let vehicleContextSubtitle {
+                            Text(vehicleContextSubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(PevColors.muted)
+                                .accessibilityIdentifier("settings.vehicle.subtitle")
                         }
                     }
+                    .id("header")
                 }
-                additionalContent()
-                let actions = snapshot.actionDescriptors.filter { $0.access != .unverified }
-                if !actions.isEmpty {
-                    controlsCard(title: localizedAppText("controls.actions")) {
-                        actionRows(actions)
+
+                if hasOrdinarySettings {
+                    searchBar
+                        .id("search")
+                }
+
+                VStack(alignment: .leading, spacing: 20) {
+                    if !hasOrdinarySettings
+                        && !snapshot.actionDescriptors.contains(where: { $0.access == .available })
+                    {
+                        emptyControllerCard
+                            .id("empty-controller")
+                    } else if hasOrdinarySettings
+                        && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && filteredGroupEntries.isEmpty
+                        && visibleActions.isEmpty
+                    {
+                        noSearchMatchCard
+                            .id("no-match")
+                    } else {
+                        ForEach(filteredGroupEntries, id: \.group) { entry in
+                            controlsCard(title: DeviceControlPresentation.groupTitle(entry.group)) {
+                                settingRows(entry.descriptors)
+                            }
+                            .id("group.\(entry.group)")
+                        }
+                    }
+
+                    additionalContent()
+                        .id("additional-content")
+
+                    if !visibleActions.isEmpty {
+                        controlsCard(title: localizedAppText("controls.actions")) {
+                            actionRows(visibleActions)
+                        }
+                        .id("actions")
                     }
                 }
+                .id(snapshot.connection.generation)
             }
+            .scrollTargetLayout()
             .padding(24)
         }
+        .scrollPosition($scrollPosition)
         .background(PevColors.pageBackground)
         .foregroundStyle(PevColors.primaryText)
         .tint(PevColors.yellow)
-        .id(snapshot.connection.generation)
+        .sheet(item: $pendingReview) { review in
+            DeviceSettingReviewSheet(
+                review: review,
+                vehicleContextSubtitle: vehicleContextSubtitle,
+                canConfirm: canInteract && snapshot.connection.token == review.token,
+                onConfirm: {
+                    guard canInteract, let token = snapshot.connection.token, token == review.token else {
+                        throw DeviceSettingSubmissionError.ConnectionUnavailable
+                    }
+                    try submitSetting(token, review.descriptor.id, review.value)
+                    review.onComplete(.success(()))
+                    pendingReview = nil
+                },
+                onEdit: {
+                    pendingReview = nil
+                },
+                onDiscard: {
+                    review.onDiscard()
+                    pendingReview = nil
+                }
+            )
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(PevColors.muted)
+                .accessibilityHidden(true)
+            TextField(
+                controlsLocalizedFallback("controls.search.placeholder", fallback: "Search settings"),
+                text: $searchQuery
+            )
+            .focused($searchFocused)
+            .autocorrectionDisabled()
+            #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+            #endif
+            .onSubmit { searchFocused = false }
+            .accessibilityIdentifier("settings.search")
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(PevColors.muted)
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search"))
+                .accessibilityIdentifier("settings.search.inline-clear")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .background(PevDashboardCardBackground(cornerRadius: 14))
+    }
+
+    private var emptyControllerCard: some View {
+        Text(
+            controlsLocalizedFallback(
+                "controls.empty.explanation",
+                fallback: "No controller settings available. You can still change phone alarms and the Ride display."
+            )
+        )
+        .font(.subheadline)
+        .foregroundStyle(PevColors.muted)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PevDashboardCardBackground(cornerRadius: 18))
+        .accessibilityIdentifier("settings.empty")
+    }
+
+    private var noSearchMatchCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(controlsLocalizedFallback("controls.search.no_match.title", fallback: "No matching settings"))
+                .font(.headline)
+            Text(
+                controlsLocalizedFallback(
+                    "controls.search.no_match.body",
+                    fallback: "No settings or groups matched \"%@\".",
+                    searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            )
+            .font(.subheadline)
+            .foregroundStyle(PevColors.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            Button {
+                searchQuery = ""
+                searchFocused = false
+            } label: {
+                Text(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search"))
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.search.clear")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PevDashboardCardBackground(cornerRadius: 22))
+        .accessibilityIdentifier("settings.search.empty")
     }
 
     private func controlsCard(title: String, @ViewBuilder content: () -> some View) -> some View {
@@ -68,7 +260,23 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
                 DeviceSettingRow(
                     descriptor: descriptor,
                     state: snapshot.setting(for: descriptor.id),
-                    isEnabled: canInteract
+                    isEnabled: canInteract,
+                    reviewHandler: reviewBeforeSubmit
+                        ? { value, currentValue, onComplete, onDiscard in
+                            guard let token = snapshot.connection.token else {
+                                throw DeviceSettingSubmissionError.ConnectionUnavailable
+                            }
+                            pendingReview = PendingSettingReview(
+                                descriptor: descriptor,
+                                groupTitle: DeviceControlPresentation.groupTitle(descriptor.group),
+                                token: token,
+                                value: value,
+                                currentValue: currentValue,
+                                onComplete: onComplete,
+                                onDiscard: onDiscard
+                            )
+                        }
+                        : nil
                 ) { value in
                     guard let token = snapshot.connection.token else {
                         throw DeviceSettingSubmissionError.ConnectionUnavailable
@@ -82,25 +290,187 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
 
     private func actionRows(_ descriptors: [DeviceActionDescriptor]) -> some View {
         ForEach(descriptors, id: \.id) { descriptor in
-            DeviceActionRow(
-                descriptor: descriptor,
-                state: snapshot.actions.first { $0.id == descriptor.id },
-                isEnabled: canInteract
-            ) {
-                guard let token = snapshot.connection.token else {
-                    throw DeviceActionSubmissionError.ConnectionUnavailable
+            VStack(spacing: 0) {
+                if descriptor.id != descriptors.first?.id { Divider() }
+                DeviceActionRow(
+                    descriptor: descriptor,
+                    state: snapshot.actions.first { $0.id == descriptor.id },
+                    isEnabled: canInteract
+                ) {
+                    guard let token = snapshot.connection.token else {
+                        throw DeviceActionSubmissionError.ConnectionUnavailable
+                    }
+                    try submitAction(token, descriptor.id)
                 }
-                try submitAction(token, descriptor.id)
+                .padding(.vertical, 12)
             }
-            .padding(.vertical, 12)
         }
     }
+}
+
+private struct PendingSettingReview: Identifiable {
+    let id = UUID()
+    let descriptor: DeviceSettingDescriptor
+    let groupTitle: String
+    let token: ConnectionAttemptToken
+    let value: DeviceSettingValue
+    let currentValue: DeviceSettingValue?
+    let onComplete: (Result<Void, Error>) -> Void
+    let onDiscard: () -> Void
+}
+
+private struct DeviceSettingReviewSheet: View {
+    let review: PendingSettingReview
+    let vehicleContextSubtitle: String?
+    let canConfirm: Bool
+    let onConfirm: () throws -> Void
+    let onEdit: () -> Void
+    let onDiscard: () -> Void
+
+    @State private var submissionError: String?
+
+    private var subtitleText: String {
+        if let vehicleContextSubtitle {
+            return "\(vehicleContextSubtitle) · \(review.groupTitle)"
+        }
+        return review.groupTitle
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(controlsLocalizedFallback("controls.review.title", fallback: "Review change"))
+                            .font(.largeTitle.bold())
+                            .accessibilityHeading(.h1)
+                        Text(subtitleText)
+                            .font(.subheadline)
+                            .foregroundStyle(PevColors.muted)
+                    }
+
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text(localizedAppText(review.descriptor.labelKey))
+                                .font(.body.weight(.semibold))
+                            Spacer(minLength: 12)
+                            Text(DeviceControlPresentation.value(review.value, control: review.descriptor.control))
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(PevColors.yellow)
+                                .monospacedDigit()
+                        }
+                        .padding(.vertical, 14)
+
+                        if let currentValue = review.currentValue {
+                            Divider()
+                            HStack {
+                                Text(controlsLocalizedFallback("controls.review.current", fallback: "Current value"))
+                                    .font(.subheadline)
+                                    .foregroundStyle(PevColors.muted)
+                                Spacer(minLength: 12)
+                                Text(DeviceControlPresentation.value(currentValue, control: review.descriptor.control))
+                                    .font(.subheadline)
+                                    .foregroundStyle(PevColors.muted)
+                                    .monospacedDigit()
+                            }
+                            .padding(.vertical, 12)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .background(PevDashboardCardBackground(cornerRadius: 18))
+
+                    if let effect = DeviceControlPresentation.applyEffectLabel(review.descriptor.applyEffect) {
+                        Text(effect)
+                            .font(.footnote)
+                            .foregroundStyle(PevColors.muted)
+                    }
+
+                    Text(
+                        controlsLocalizedFallback(
+                            "controls.review.preview_notice",
+                            fallback: "Preview only. No command has been sent."
+                        )
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(PevColors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(PevDashboardCardBackground(cornerRadius: 16))
+                    .accessibilityIdentifier("settings.review.notice")
+
+                    if let submissionError {
+                        Text(submissionError)
+                            .font(.footnote)
+                            .foregroundStyle(PevColors.red)
+                            .accessibilityIdentifier("settings.review.error")
+                    }
+
+                    VStack(spacing: 12) {
+                        Button {
+                            do {
+                                submissionError = nil
+                                try onConfirm()
+                            } catch {
+                                submissionError = DeviceControlPresentation.error(error)
+                                review.onComplete(.failure(error))
+                            }
+                        } label: {
+                            Text(controlsLocalizedFallback("controls.review.confirm", fallback: "Send change"))
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canConfirm)
+                        .opacity(canConfirm ? 1 : 0.5)
+                        .accessibilityIdentifier("settings.review.confirm")
+
+                        Button(action: onEdit) {
+                            Text(controlsLocalizedFallback("controls.review.edit", fallback: "Edit value"))
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(PevDashboardCardBackground(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings.review.edit")
+
+                        Button(role: .destructive, action: onDiscard) {
+                            Text(controlsLocalizedFallback("controls.review.discard", fallback: "Discard draft"))
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(PevColors.red)
+                        .accessibilityIdentifier("settings.review.discard")
+                    }
+                }
+                .padding(24)
+            }
+            .background(PevColors.pageBackground)
+            .foregroundStyle(PevColors.primaryText)
+        }
+    }
+}
+
+private func controlsLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
+    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
+    if resolved == key {
+        return String(format: fallback, locale: .current, arguments: arguments)
+    }
+    return resolved
 }
 
 private struct DeviceSettingRow: View {
     let descriptor: DeviceSettingDescriptor
     let state: DeviceSettingSnapshot?
     let isEnabled: Bool
+    var reviewHandler:
+        (
+            (DeviceSettingValue, DeviceSettingValue?, @escaping (Result<Void, Error>) -> Void, @escaping () -> Void)
+                throws -> Void
+        )? = nil
     let submit: (DeviceSettingValue) throws -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editing = DeviceSettingDraft()
@@ -350,7 +720,12 @@ private struct DeviceSettingRow: View {
                 guard let draft else { return }
                 send(draft)
             } label: {
-                Text(localizedAppText("controls.apply")).frame(minWidth: 44, minHeight: 44)
+                Text(
+                    reviewHandler == nil
+                        ? localizedAppText("controls.apply")
+                        : controlsLocalizedFallback("controls.review.cta", fallback: "Review change")
+                )
+                .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(
@@ -362,6 +737,29 @@ private struct DeviceSettingRow: View {
     }
 
     private func send(_ value: DeviceSettingValue) {
+        if let reviewHandler {
+            do {
+                try reviewHandler(
+                    value,
+                    state?.current,
+                    { result in
+                        switch result {
+                        case .success:
+                            editing.recordSuccess(for: value)
+                            editing.reconcile(state)
+                        case .failure(let error):
+                            editing.recordFailure(error, for: value)
+                        }
+                    },
+                    {
+                        editing.edit(nil)
+                    }
+                )
+            } catch {
+                editing.recordFailure(error, for: value)
+            }
+            return
+        }
         editing.send(value, submit: submit)
         editing.reconcile(state)
     }
@@ -388,14 +786,22 @@ struct DeviceSettingDraft {
     mutating func send(_ value: DeviceSettingValue, submit: (DeviceSettingValue) throws -> Void) {
         do {
             try submit(value)
-            submittedValue = value
-            submissionError = nil
-            failedValue = nil
+            recordSuccess(for: value)
         } catch {
-            submittedValue = nil
-            submissionError = DeviceControlPresentation.error(error)
-            failedValue = value
+            recordFailure(error, for: value)
         }
+    }
+
+    mutating func recordSuccess(for value: DeviceSettingValue) {
+        submittedValue = value
+        submissionError = nil
+        failedValue = nil
+    }
+
+    mutating func recordFailure(_ error: Error, for value: DeviceSettingValue) {
+        submittedValue = nil
+        submissionError = DeviceControlPresentation.error(error)
+        failedValue = value
     }
 
     mutating func reconcile(_ state: DeviceSettingSnapshot?) {
@@ -510,6 +916,56 @@ enum DeviceControlPresentation {
         guard group != .diagnostics else { return [] }
         return descriptors.filter { $0.group == group && $0.access != .unverified }
             .sorted { $0.order < $1.order }
+    }
+
+    static func settings(
+        _ descriptors: [DeviceSettingDescriptor],
+        in group: DeviceSettingGroup,
+        matching query: String
+    ) -> [DeviceSettingDescriptor] {
+        let groupSettings = settings(descriptors, in: group)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return groupSettings }
+        if groupTitle(group).localizedCaseInsensitiveContains(trimmed) {
+            return groupSettings
+        }
+        return groupSettings.filter { descriptor in
+            localizedAppText(descriptor.labelKey).localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    static func actions(_ descriptors: [DeviceActionDescriptor], matching query: String) -> [DeviceActionDescriptor] {
+        let visible = descriptors.filter { $0.access != .unverified }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return visible }
+        if localizedAppText("controls.actions").localizedCaseInsensitiveContains(trimmed) {
+            return visible
+        }
+        return visible.filter { descriptor in
+            localizedAppText(descriptor.labelKey).localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    static func vehicleContextSubtitle(name: String?, kind: MobileVehicleKindDto?) -> String? {
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyName = (trimmedName?.isEmpty == false) ? trimmedName : nil
+        let kindText: String? =
+            switch kind {
+            case .some(let kind) where kind != .unknown:
+                vescVehicleKindText(kind)
+            default:
+                nil
+            }
+        switch (nonEmptyName, kindText) {
+        case (let name?, let kind?) where name != kind:
+            return "\(name) · \(kind)"
+        case (let name?, _):
+            return name
+        case (nil, let kind?):
+            return kind
+        case (nil, nil):
+            return nil
+        }
     }
 
     static func hasOrdinarySettings(_ descriptors: [DeviceSettingDescriptor]) -> Bool {

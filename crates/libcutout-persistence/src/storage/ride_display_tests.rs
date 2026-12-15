@@ -11,7 +11,7 @@ fn ride_display_preferences_round_trip_per_device_and_reopen() {
     let db_path = dir.path().join("ride.sqlite");
 
     let custom = RideDisplayPreferences {
-        face_style: RideFaceStyle::TrailMap,
+        face_style: RideFaceStyle::Horizon,
         palette: RidePalette::GraphiteSignal,
         tiles: vec![
             RideTelemetryTileKind::Power,
@@ -20,7 +20,6 @@ fn ride_display_preferences_round_trip_per_device_and_reopen() {
             RideTelemetryTileKind::GpsSpeed,
         ],
         show_session_strip: false,
-        show_envelope_ribbon: false,
         alarm_headroom_permille: 250,
     };
 
@@ -68,7 +67,7 @@ fn ride_display_preferences_normalizes_duplicates_and_clamps_threshold_on_save()
     db.save_ride_display_preferences(
         "wheel-a",
         RideDisplayPreferences {
-            face_style: RideFaceStyle::RoadSign,
+            face_style: RideFaceStyle::Horizon,
             palette: RidePalette::SystemAdaptive,
             tiles: vec![
                 RideTelemetryTileKind::PackVoltage,
@@ -76,7 +75,6 @@ fn ride_display_preferences_normalizes_duplicates_and_clamps_threshold_on_save()
                 RideTelemetryTileKind::Roll,
             ],
             show_session_strip: true,
-            show_envelope_ribbon: true,
             alarm_headroom_permille: 10,
         },
     )
@@ -85,7 +83,7 @@ fn ride_display_preferences_normalizes_duplicates_and_clamps_threshold_on_save()
     let loaded = db
         .ride_display_preferences("wheel-a", VehicleKind::ElectricUnicycle)
         .unwrap();
-    assert_eq!(loaded.face_style, RideFaceStyle::RoadSign);
+    assert_eq!(loaded.face_style, RideFaceStyle::Horizon);
     assert_eq!(loaded.palette, RidePalette::SystemAdaptive);
     assert_eq!(
         loaded.tiles,
@@ -109,14 +107,13 @@ fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults(
     let db = RideDatabase::open(&db_path).unwrap();
 
     let setup_default = RideDisplayPreferences {
-        face_style: RideFaceStyle::RoadSign,
+        face_style: RideFaceStyle::Horizon,
         palette: RidePalette::GraphiteSignal,
         tiles: vec![
             RideTelemetryTileKind::Power,
             RideTelemetryTileKind::PackVoltage,
         ],
         show_session_strip: false,
-        show_envelope_ribbon: true,
         alarm_headroom_permille: 220,
     };
 
@@ -132,11 +129,10 @@ fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults(
 
     // Explicit per-device row overrides the shared "default" row.
     let device_specific = RideDisplayPreferences {
-        face_style: RideFaceStyle::TrailMap,
+        face_style: RideFaceStyle::Horizon,
         palette: RidePalette::TrailPine,
         tiles: vec![RideTelemetryTileKind::ControllerTemperature],
         show_session_strip: true,
-        show_envelope_ribbon: false,
         alarm_headroom_permille: 180,
     };
     db.save_ride_display_preferences("new-wheel", device_specific.clone())
@@ -147,77 +143,82 @@ fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults(
         device_specific
     );
 
-    let swept = RideDisplayPreferences {
-        face_style: RideFaceStyle::SweptArc,
-        ..device_specific
-    };
-    db.save_ride_display_preferences("new-wheel", swept.clone())
-        .unwrap();
-    assert_eq!(
-        db.ride_display_preferences("new-wheel", VehicleKind::ElectricUnicycle)
-            .unwrap(),
-        swept
-    );
-
     db.shutdown().unwrap();
 }
 
 #[test]
-fn ride_display_preferences_upgrades_existing_table_check_constraint_for_swept_arc() {
-    let _guard = super::test_guard();
-    let dir = tempdir().unwrap();
-    let db_path = dir.path().join("ride-upgrade-swept-arc.sqlite");
-    {
+fn ride_display_preferences_upgrades_five_and_six_face_tables_to_horizon() {
+    for (name, old_check, old_value) in [
+        (
+            "five-face",
+            "'fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter'",
+            "trail_map",
+        ),
+        (
+            "six-face",
+            "'fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc'",
+            "swept_arc",
+        ),
+    ] {
+        let _guard = super::test_guard();
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join(format!("ride-upgrade-{name}.sqlite"));
+        let seed_prefs = RideDisplayPreferences {
+            face_style: RideFaceStyle::Horizon,
+            palette: RidePalette::GraphiteSignal,
+            tiles: vec![
+                RideTelemetryTileKind::Power,
+                RideTelemetryTileKind::TripDistance,
+            ],
+            show_session_strip: false,
+            alarm_headroom_permille: 270,
+        };
+        {
+            let db = RideDatabase::open(&db_path).unwrap();
+            db.save_ride_display_preferences("wheel-legacy", seed_prefs.clone())
+                .unwrap();
+            db.shutdown().unwrap();
+        }
+
+        // Replace table with the legacy CHECK constraint and row value to verify schema upgrade on open.
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE ride_display_preferences RENAME TO ride_display_preferences_old;
+                 CREATE TABLE ride_display_preferences (
+                     device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+                     face_style TEXT NOT NULL CHECK (face_style IN ({old_check})),
+                     palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
+                     tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
+                     show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
+                     show_envelope_ribbon INTEGER NOT NULL DEFAULT 1 CHECK (show_envelope_ribbon IN (0, 1)),
+                     alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
+                 );
+                 INSERT INTO ride_display_preferences
+                     (device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille)
+                 SELECT device_identity, '{old_value}', palette, tiles_csv, show_session_strip, 1, alarm_headroom_permille
+                   FROM ride_display_preferences_old;
+                 DROP TABLE ride_display_preferences_old;
+                 COMMIT;"
+            ))
+            .unwrap();
+        }
+
         let db = RideDatabase::open(&db_path).unwrap();
-        db.save_ride_display_preferences(
-            "wheel-legacy",
-            RideDisplayPreferences {
-                face_style: RideFaceStyle::TrailMap,
-                ..RideDisplayPreferences::default_for_vehicle(VehicleKind::ElectricUnicycle)
-            },
-        )
-        .unwrap();
+        let migrated = db
+            .ride_display_preferences("wheel-legacy", VehicleKind::ElectricUnicycle)
+            .unwrap();
+        assert_eq!(migrated, seed_prefs);
         db.shutdown().unwrap();
+
+        let reopened = RideDatabase::open(&db_path).unwrap();
+        assert_eq!(
+            reopened
+                .ride_display_preferences("wheel-legacy", VehicleKind::ElectricUnicycle)
+                .unwrap(),
+            seed_prefs
+        );
+        reopened.shutdown().unwrap();
     }
-
-    // Replace table with the pre-swept-arc CHECK constraint to verify schema upgrade on open.
-    {
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute_batch(
-            "BEGIN IMMEDIATE;
-             ALTER TABLE ride_display_preferences RENAME TO ride_display_preferences_old;
-             CREATE TABLE ride_display_preferences (
-                 device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
-                 face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter')),
-                 palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
-                 tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
-                 show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
-                 show_envelope_ribbon INTEGER NOT NULL CHECK (show_envelope_ribbon IN (0, 1)),
-                 alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
-             );
-             INSERT INTO ride_display_preferences SELECT * FROM ride_display_preferences_old;
-             DROP TABLE ride_display_preferences_old;
-             COMMIT;",
-        )
-        .unwrap();
-    }
-
-    let db = RideDatabase::open(&db_path).unwrap();
-    let legacy = db
-        .ride_display_preferences("wheel-legacy", VehicleKind::ElectricUnicycle)
-        .unwrap();
-    assert_eq!(legacy.face_style, RideFaceStyle::TrailMap);
-
-    let swept = RideDisplayPreferences {
-        face_style: RideFaceStyle::SweptArc,
-        ..legacy
-    };
-    db.save_ride_display_preferences("wheel-legacy", swept.clone())
-        .unwrap();
-    assert_eq!(
-        db.ride_display_preferences("wheel-legacy", VehicleKind::ElectricUnicycle)
-            .unwrap(),
-        swept
-    );
-    db.shutdown().unwrap();
 }

@@ -16,4 +16,19 @@
     <string name="live_map_location_settings">Location settings</string>
     <string name="live_map_route_interrupted">The route has gaps where location was unavailable.</string>
     <string name="live_map_discard_confirm">Discard this ride?</string>
+    <string name="live_map_finish_title">Finish ride?</string>
+    <string name="live_map_finish_action">Finish ride</string>
+    <string name="live_map_back_to_map">Back to Map</string>
+    <string name="live_map_climb">Climb</string>
+    <string name="live_map_discard_message">This removes the route and readings for this ride from your phone.</string>
+    <string name="live_map_keep_ride">Keep ride</string>
+    <string name="live_map_discard_confirm_action">Discard this ride</string>
+    <string name="live_map_save_failed_title">Ride not saved</string>
+    <string name="live_map_save_failed_fallback">Could not save this ride. Free space on your phone, then try saving again.</string>
+    <string name="live_map_retry_save">Retry save</string>
+    <string name="live_map_keep_ride_open">Keep ride open</string>
+    <string name="live_map_location_off_title">Location is off</string>
+    <string name="live_map_location_off_body">Allow location access to draw your route. You can still browse saved rides.</string>
+    <string name="live_map_review_permissions">Review permissions</string>
+    <string name="live_map_open_history">Ride history</string>
 </resources>

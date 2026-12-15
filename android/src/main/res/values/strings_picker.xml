@@ -31,4 +31,16 @@
     <string name="picker_advertised_name">Advertised name</string>
     <string name="picker_signal">Signal</string>
     <string name="picker_done">Done</string>
+    <string name="picker_last_connected">Last connected</string>
+    <string name="picker_nearby_status">Nearby</string>
+    <string name="picker_out_of_reach_status">Out of reach</string>
+    <string name="picker_record_on_connect">Record on connect</string>
+    <string name="picker_last_saved_ride">Last saved ride</string>
+    <string name="picker_manage_saved_vehicles">Manage saved vehicles</string>
+    <string name="picker_find_another_vehicle">Find another vehicle</string>
+    <string name="picker_remove_vehicle_title">Remove vehicle?</string>
+    <string name="picker_remove_vehicle_message">Remove %1$s from your garage? Saved ride history stays on this phone.</string>
+    <string name="demo_profile_scooter">Demo E-Scooter</string>
+    <string name="demo_profile_ebike">Demo E-Bike</string>
+    <string name="demo_profile_emoto">Demo E-Moto</string>
 </resources>

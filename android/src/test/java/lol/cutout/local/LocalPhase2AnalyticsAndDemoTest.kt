@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import lol.cutout.CutoutApplication
@@ -57,6 +58,9 @@ import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoordinateDto
+import uniffi.cutout_mobile_ffi.MobileSettingIdDto
+import uniffi.cutout_mobile_ffi.MobileSettingStatusDto
+import uniffi.cutout_mobile_ffi.MobileSettingValueDto
 import uniffi.cutout_mobile_ffi.MobileSpeedColoredRouteSegmentDto
 import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
@@ -503,7 +507,7 @@ class LocalPhase2AnalyticsAndDemoTest {
     }
 
     @Test
-    fun demoModeDrivesAllThreeProfilesWithDropoutAndStrictSqliteIsolation() {
+    fun demoModeDrivesAllSixProfilesRealPanelsAndStrictSqliteIsolation() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         controller.visible()
@@ -529,8 +533,28 @@ class LocalPhase2AnalyticsAndDemoTest {
             val root = activity.window.decorView
             layoutAtPhoneSize(activity, root)
             val ui = CutoutUi(activity)
+            val demoCtrl = activity.demoControllerForTest()
 
-            // 1. EUC Demo profile: headroom, tiles, session strip, 56dp lower-third glove buttons, warning plate, dropout.
+            fun navItemWithDescription(descRes: Int): View = children(root).first {
+                it.isClickable && it.contentDescription?.toString() == activity.getString(descRes)
+            }
+
+            fun profileButtonTag(profile: MobileDemoVehicleProfileDto): String = when (profile) {
+                MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE -> "demo_profile_euc"
+                MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD -> "demo_profile_vesc"
+                MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD -> "demo_profile_eskate"
+                MobileDemoVehicleProfileDto.ELECTRIC_SCOOTER -> "demo_profile_scooter"
+                MobileDemoVehicleProfileDto.ELECTRIC_BIKE -> "demo_profile_ebike"
+                MobileDemoVehicleProfileDto.ELECTRIC_MOTORCYCLE -> "demo_profile_emoto"
+            }
+
+            assertEquals(6, MobileDemoVehicleProfileDto.entries.size)
+            MobileDemoVehicleProfileDto.entries.forEach { profile ->
+                assertNotNull(findTag(root, profileButtonTag(profile)))
+            }
+
+            // 1. EUC Demo profile: Horizon cockpit, Tune + pack readings with unverified topology,
+            // in-memory settings write, dropout, exit.
             assertTrue(tagged<Button>(root, "demo_profile_euc").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
@@ -540,13 +564,51 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertNotNull(findTag(root, "ride.cockpit.tile_deck"))
             assertNotNull(findTag(root, "ride.cockpit.session_strip"))
 
+            val rideNav = navItemWithDescription(R.string.ride)
+            val tuneNav = navItemWithDescription(R.string.configuration)
+            assertEquals(View.VISIBLE, rideNav.visibility)
+            assertEquals(View.VISIBLE, tuneNav.visibility)
+
             val dropoutBtn = tagged<Button>(root, "demo_trigger_dropout")
             val exitBtn = tagged<Button>(root, "demo_exit_button")
             assertTrue("Expected >= 56dp glove target for dropout button", dropoutBtn.height >= ui.dp(56))
             assertTrue("Expected >= 56dp glove target for exit button", exitBtn.height >= ui.dp(56))
 
-            // Advance deterministically to t = 24_000 ms (high-load surge -> Reduce acceleration warning).
-            val demoCtrl = activity.demoControllerForTest()
+            // Open Tune -> Battery pack while EUC demo is active. The fake currently reports 45
+            // groups with no verified series count, so Pack must preserve readings and avoid
+            // inventing cell positions.
+            assertTrue(tuneNav.performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutAtPhoneSize(activity, root)
+            val openPack = tagged<View>(root, "settings.open-pack")
+            assertTrue(openPack.isShown)
+            assertTrue(openPack.performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutAtPhoneSize(activity, root)
+            assertTrue(children(root).any { it is TextView && it.text == activity.getString(R.string.pack_unknown_topology) })
+            assertNotNull(tagged<View>(root, "pack.return-to-ride"))
+            assertNull(findTag(root, "pack.explore-cell-map"))
+            assertTrue(tagged<View>(root, "nested.back").performClick())
+            shadowOf(activity.mainLooper).idle()
+
+            // Stationary setting write completes in-memory against CutoutSessionStateHandle.
+            demoCtrl.setParked(true)
+            val eucToken = requireNotNull(demoCtrl.currentState()?.presentation?.session?.connection?.token)
+            demoCtrl.submitSetting(
+                eucToken,
+                MobileSettingIdDto.PEDAL_HARDNESS,
+                MobileSettingValueDto.Number(88),
+            )
+            requireNotNull(demoCtrl.sessionState()).use { eucSession ->
+                val updatedHardness = eucSession.settings().settings.first { it.id == MobileSettingIdDto.PEDAL_HARDNESS }
+                assertEquals(MobileSettingValueDto.Number(88), updatedHardness.current)
+                assertEquals(MobileSettingStatusDto.CONFIRMED, updatedHardness.status)
+            }
+            demoCtrl.setParked(false)
+
+            // Return to Ride, advance to t = 24_000 ms (high-load surge -> Reduce acceleration warning).
+            assertTrue(rideNav.performClick())
+            shadowOf(activity.mainLooper).idle()
             demoCtrl.stepTo(24_000uL)
             layoutAtPhoneSize(activity, root)
             val warningBanner = tagged<View>(root, "ride.cockpit.warning")
@@ -573,29 +635,81 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertFalse(demoCtrl.isActive)
             assertEquals(View.VISIBLE, tagged<View>(root, "picker_demo_section").visibility)
 
-            // 2. VESC Demo profile: headroom + session strip + exit.
+            // 2. VESC Refloat Demo profile: headroom + Tune + VESC debug + exit.
             assertTrue(tagged<Button>(root, "demo_profile_vesc").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
             assertNotNull(findTag(root, "demo_mode_banner"))
             assertNotNull(findTag(root, "euc.ride.headroom"))
+            assertEquals(View.VISIBLE, tuneNav.visibility)
+            assertTrue(tuneNav.performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutAtPhoneSize(activity, root)
+            val openDebug = tagged<View>(root, "settings.open-vesc-debug")
+            assertTrue(openDebug.isShown)
+            assertTrue(openDebug.performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutAtPhoneSize(activity, root)
+            assertTrue(tagged<TextView>(root, "vesc.debug.row.protocol").isShown)
+            assertEquals("VESC", tagged<TextView>(root, "vesc.debug.row.protocol").text.toString())
+            assertTrue(rideNav.performClick())
+            shadowOf(activity.mainLooper).idle()
             assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()
 
-            // 3. E-Skate Demo profile: truthfully omits headroom, supports dropout + exit.
+            // 3. E-Skate Demo profile: Standard VESC (no headroom), inline Drivetrain + Vehicle type in Tune, dropout + exit.
             assertTrue(tagged<Button>(root, "demo_profile_eskate").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
             assertNotNull(findTag(root, "demo_mode_banner"))
             assertNull("E-Skate must omit headroom gauge truthfully", findTag(root, "euc.ride.headroom"))
             assertNotNull(findTag(root, "ride.cockpit.tile_deck"))
+
+            assertTrue(tuneNav.performClick())
+            shadowOf(activity.mainLooper).idle()
+            layoutAtPhoneSize(activity, root)
+            assertTrue(tagged<View>(root, "settings.choose-vehicle-kind").isShown)
+            assertTrue(tagged<View>(root, "vesc.drivetrain.editor").isShown)
+            assertEquals("90", tagged<EditText>(root, "vesc.drivetrain.wheel-diameter").text.toString())
+            tagged<EditText>(root, "vesc.drivetrain.wheel-diameter").setText("105")
+            assertTrue(tagged<Button>(root, "vesc.drivetrain.review").performClick())
+            assertTrue(tagged<Button>(root, "vesc.drivetrain.save").performClick())
+            assertEquals("105", demoCtrl.currentState()?.drivetrainDraft?.wheelDiameterMm)
+
+            assertTrue(rideNav.performClick())
+            shadowOf(activity.mainLooper).idle()
             assertTrue(tagged<Button>(root, "demo_trigger_dropout").performClick())
             assertEquals(ui.label("ride.hero.value.unavailable"), tagged<TextView>(root, "ride.hero.speed").text.toString())
             assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()
             assertFalse(demoCtrl.isActive)
 
-            // 4. Verify ZERO records written to SQLite garage or rides.
+            // 4. Scooter, E-Bike, and E-Moto Demo profiles connect and render their real Tune panels cleanly.
+            for (tagName in listOf("demo_profile_scooter", "demo_profile_ebike", "demo_profile_emoto")) {
+                assertTrue(tagged<Button>(root, tagName).performClick())
+                shadowOf(activity.mainLooper).idle()
+                layoutAtPhoneSize(activity, root)
+                assertNotNull(findTag(root, "demo_mode_banner"))
+                assertEquals(View.VISIBLE, tuneNav.visibility)
+                assertTrue(tuneNav.performClick())
+                shadowOf(activity.mainLooper).idle()
+                layoutAtPhoneSize(activity, root)
+                if (tagName == "demo_profile_ebike") {
+                    assertTrue(tagged<View>(root, "settings.empty-controller-card").isShown)
+                    assertTrue(tagged<View>(root, "settings.open-alarms").isShown)
+                    assertTrue(tagged<View>(root, "settings.open-ride-display").isShown)
+                } else {
+                    assertTrue(tagged<View>(root, "vesc.drivetrain.editor").isShown)
+                    assertTrue(tagged<View>(root, "settings.open-vesc-debug").isShown)
+                }
+                assertTrue(rideNav.performClick())
+                shadowOf(activity.mainLooper).idle()
+                assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
+                shadowOf(activity.mainLooper).idle()
+                assertFalse(demoCtrl.isActive)
+            }
+
+            // 5. Verify ZERO records written to SQLite garage or rides.
             val garageAfter = await<List<MobileGarageVehicleDto>> { done ->
                 app.rides.withDatabase({ it.listGarageVehicles() }, done)
             }

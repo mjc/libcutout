@@ -397,8 +397,8 @@ fn vesc_host_controller_change_without_voltage_retires_battery_estimate() {
 }
 
 fn assert_vesc_battery_projection(
-    snapshot: cutout_core::TelemetrySnapshot,
-    before: cutout_core::TelemetrySnapshot,
+    snapshot: &cutout_core::TelemetrySnapshot,
+    before: &cutout_core::TelemetrySnapshot,
     voltage_at: u64,
     speed_at: u64,
 ) {
@@ -413,7 +413,7 @@ fn assert_vesc_battery_projection(
         before.battery_level_reported
     );
     assert_eq!(
-        cutout_core::TelemetrySnapshotDto::from(snapshot).battery_level_estimated,
+        cutout_core::TelemetrySnapshotDto::from(*snapshot).battery_level_estimated,
         snapshot.battery_level_estimated.map(Into::into)
     );
 }
@@ -438,7 +438,7 @@ fn vesc_host_masked_values_preserve_estimate_and_unknown_voltage_clears_it() {
             snapshot.battery_level_estimated,
             before.battery_level_estimated
         );
-        assert_vesc_battery_projection(snapshot, before, 2, 3);
+        assert_vesc_battery_projection(&snapshot, &before, 2, 3);
         let delta = telemetry_events(&host.drain_outputs())[0];
         assert_eq!(
             delta.battery_level_estimated,
@@ -459,7 +459,7 @@ fn vesc_host_masked_values_preserve_estimate_and_unknown_voltage_clears_it() {
             host.ingest_notification_owned(VESC_NOTIFY_CHANNEL, bytes, ms(at));
             let snapshot = host.current_snapshot();
             assert_eq!(snapshot.battery_level_estimated, None);
-            assert_vesc_battery_projection(snapshot, before, voltage_at, speed_at);
+            assert_vesc_battery_projection(&snapshot, &before, voltage_at, speed_at);
         }
         let invalidated = host.current_snapshot();
         assert_eq!(
@@ -470,7 +470,7 @@ fn vesc_host_masked_values_preserve_estimate_and_unknown_voltage_clears_it() {
         let restored = host.current_snapshot();
         assert!(restored.battery_level_estimated.is_some());
         assert_eq!(restored.voltage, invalidated.voltage);
-        assert_vesc_battery_projection(restored, before, 8, 5);
+        assert_vesc_battery_projection(&restored, &before, 8, 5);
 
         host.ingest_notification_owned(VESC_NOTIFY_CHANNEL, omitted_voltage.clone(), ms(9));
         let after = host.current_snapshot();
@@ -479,7 +479,7 @@ fn vesc_host_masked_values_preserve_estimate_and_unknown_voltage_clears_it() {
             restored.battery_level_estimated
         );
         assert_eq!(after.voltage, restored.voltage);
-        assert_vesc_battery_projection(after, before, 8, 9);
+        assert_vesc_battery_projection(&after, &before, 8, 9);
     }
 }
 

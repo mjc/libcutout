@@ -1,12 +1,204 @@
 package lol.cutout.local
 
+import android.app.Activity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import lol.cutout.BlePresentation
+import lol.cutout.CutoutUi
+import lol.cutout.SettingsPanel
 import lol.cutout.ffitest.SettingsPanelTest
+import lol.cutout.ffitest.productionReplayPresentation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.math.BigDecimal
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveAvailabilityDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveUnavailableReasonDto
+import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileSettingAccessDto
+import uniffi.cutout_mobile_ffi.MobileSettingControlDto
+import uniffi.cutout_mobile_ffi.MobileSettingGroupDto
+import uniffi.cutout_mobile_ffi.MobileSettingIdDto
+import uniffi.cutout_mobile_ffi.MobileSettingValueDto
+import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
+import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class LocalSettingsPanelTest : SettingsPanelTest()
+class LocalSettingsPanelTest : SettingsPanelTest() {
+    @Test
+    fun tuneRendersVehicleKindShortcutsOnThisPhoneSectionAndEligibilityGates() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            var packOpened = 0
+            var rideDisplayOpened = 0
+            var phoneControlOpened = 0
+            var vescDebugOpened = 0
+            val panel = SettingsPanel(
+                activity,
+                "horizon-tune-test",
+                onOpenPack = { packOpened++ },
+                onOpenRideDisplay = { rideDisplayOpened++ },
+                onOpenVescDebug = { vescDebugOpened++ },
+                onOpenPhoneControl = { phoneControlOpened++ },
+                submit = { _, _, _, _ -> },
+            )
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val settings = requireNotNull(replay.settings)
+            panel.render(settings)
+            panel.renderTuneContext(
+                presentation = replay,
+                vehicleNickname = "Trail Wheel",
+                phoneAlarmPreferences = MobilePhoneAlarmPreferencesDto("id", true, 80u.toUByte(), 20u.toUByte()),
+                rideDisplaySummary = "Horizon · 20% marker",
+                phoneControlAvailability = MobilePhoneDriveAvailabilityDto.Unavailable(
+                    MobilePhoneDriveUnavailableReasonDto.VEHICLE_UNSUPPORTED,
+                ),
+            )
+
+            assertEquals("Trail Wheel · EUC", panel.findViewWithTag<TextView>("settings.vehicle-subtitle").text.toString())
+            assertTrue(panel.findViewWithTag<View>("settings.open-pack").isShown)
+            assertFalse(panel.findViewWithTag<View>("settings.open-phone-control").isShown)
+            assertFalse(panel.findViewWithTag<View>("settings.open-vesc-debug").isShown)
+            assertTrue(panel.findViewWithTag<View>("settings.open-alarms").isShown)
+            assertTrue(panel.findViewWithTag<View>("settings.open-ride-display").isShown)
+            assertEquals("80% duty · 20% headroom", panel.findViewWithTag<TextView>("settings.open-alarms.subtitle").text.toString())
+            assertEquals("Horizon · 20% marker", panel.findViewWithTag<TextView>("settings.open-ride-display.subtitle").text.toString())
+
+            assertTrue(panel.findViewWithTag<View>("settings.open-pack").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.open-ride-display").performClick())
+            assertEquals(1, packOpened)
+            assertEquals(1, rideDisplayOpened)
+
+            val skateIdentity = requireNotNull(replay.session?.identity).copy(
+                protocol = MobileProtocolFamilyDto.VESC,
+                vehicleKind = MobileVehicleKindDto.ESKATE,
+                classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+                classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            )
+            val skatePresentation = replay.copy(session = replay.session?.copy(identity = skateIdentity))
+            panel.renderTuneContext(
+                presentation = skatePresentation,
+                phoneControlAvailability = MobilePhoneDriveAvailabilityDto.Ready,
+            )
+            assertTrue(panel.findViewWithTag<View>("settings.open-phone-control").isShown)
+            assertTrue(panel.findViewWithTag<View>("settings.open-vesc-debug").isShown)
+            assertTrue(panel.findViewWithTag<View>("settings.open-phone-control").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.open-vesc-debug").performClick())
+            assertEquals(1, phoneControlOpened)
+            assertEquals(1, vescDebugOpened)
+
+            // E-bike with no editable settings shows the single concise card while keeping On this phone visible.
+            val ebikeIdentity = skateIdentity.copy(vehicleKind = MobileVehicleKindDto.EBIKE)
+            panel.render(settings.copy(settingDescriptors = emptyList(), actionDescriptors = emptyList()))
+            panel.renderTuneContext(
+                presentation = skatePresentation.copy(session = skatePresentation.session?.copy(identity = ebikeIdentity), bms = null),
+                phoneControlAvailability = MobilePhoneDriveAvailabilityDto.Unavailable(
+                    MobilePhoneDriveUnavailableReasonDto.VEHICLE_UNSUPPORTED,
+                ),
+            )
+            assertTrue(panel.findViewWithTag<View>("settings.empty-controller-card").isShown)
+            assertTrue(panel.findViewWithTag<View>("settings.open-alarms").isShown)
+            assertTrue(panel.findViewWithTag<View>("settings.open-ride-display").isShown)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun searchFiltersByLabelAndClearSearchRestoresAllAndDrillDownReviewValidatesAttempt() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            data class SubmittedSetting(
+                val token: MobileConnectionAttemptTokenDto,
+                val id: MobileSettingIdDto,
+                val value: MobileSettingValueDto,
+            )
+            val submitted = mutableListOf<SubmittedSetting>()
+            val panel = SettingsPanel(activity, "horizon-search-review") { token, id, value, _ ->
+                submitted += SubmittedSetting(token, id, value)
+            }
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val settings = requireNotNull(replay.settings)
+            val numericDescriptor = settings.settingDescriptors.first {
+                it.access == MobileSettingAccessDto.WRITABLE &&
+                    it.control is MobileSettingControlDto.Number &&
+                    it.group != MobileSettingGroupDto.DIAGNOSTICS
+            }
+            val numericLabel = CutoutUi(activity).label(numericDescriptor.labelKey)
+            val shape = numericDescriptor.control as MobileSettingControlDto.Number
+            val targetValue = if (shape.minimum + shape.step <= shape.maximum) shape.minimum + shape.step else shape.minimum
+            val targetText = BigDecimal.valueOf(targetValue.toLong(), shape.precision.toInt()).toPlainString()
+
+            panel.render(settings)
+            panel.renderVehicleSetup(replay)
+
+            val search = panel.findViewWithTag<EditText>("settings.search")
+            search.setText("zzzz-no-such-setting")
+            assertTrue(panel.findViewWithTag<View>("settings.search.empty").isShown)
+            assertTrue(panel.findViewWithTag<Button>("settings.search.clear").performClick())
+            assertEquals("", search.text.toString())
+
+            search.setText(numericLabel)
+            assertTrue(descendants(panel).first { it.tag == numericDescriptor.id }.isShown)
+
+            val openDetail = panel.findViewWithTag<Button>("settings.open-detail.${numericDescriptor.id}")
+            assertTrue(openDetail.performClick())
+            val detailEditor = panel.findViewWithTag<EditText>("settings.detail.editor")
+            detailEditor.setText(targetText)
+            assertTrue(panel.findViewWithTag<Button>("settings.detail.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.review.proposed-value").isShown)
+
+            // Pressing Back from Review -> Edit -> Root preserves the search query.
+            assertTrue(panel.handleBack())
+            assertTrue(panel.handleBack())
+            assertEquals(numericLabel, search.text.toString())
+
+            // Re-enter Edit -> Review -> Send change.
+            assertTrue(panel.findViewWithTag<Button>("settings.open-detail.${numericDescriptor.id}").performClick())
+            panel.findViewWithTag<EditText>("settings.detail.editor").setText(targetText)
+            assertTrue(panel.findViewWithTag<Button>("settings.detail.review").performClick())
+            assertTrue(panel.findViewWithTag<Button>("settings.review.confirm").performClick())
+            assertEquals(1, submitted.size)
+            assertEquals(numericDescriptor.id, submitted.single().id)
+
+            // Switching vehicles invalidates an open Review screen without sending.
+            assertTrue(panel.findViewWithTag<Button>("settings.open-detail.${numericDescriptor.id}").performClick())
+            panel.findViewWithTag<EditText>("settings.detail.editor").setText(targetText)
+            assertTrue(panel.findViewWithTag<Button>("settings.detail.review").performClick())
+            val nextToken = requireNotNull(settings.connection.token).copy(
+                generation = settings.connection.generation + 1UL,
+                platformIdentifier = "other-vehicle",
+            )
+            panel.render(settings.copy(connection = settings.connection.copy(generation = nextToken.generation, token = nextToken)))
+            assertFalse(panel.handleBack())
+            assertEquals(1, submitted.size)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
+    }
+}

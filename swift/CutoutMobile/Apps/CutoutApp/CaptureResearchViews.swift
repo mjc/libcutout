@@ -213,13 +213,24 @@ enum CaptureResearchPresentation {
 
 struct CaptureSettingsWorksheet: View {
     @Bindable var draft: CaptureResearchDraft
-    let save: (MobileCaptureSettingsDraftDto) async throws -> Void
+    let save: ((MobileCaptureSettingsDraftDto) async throws -> Void)?
+    let showsCancelToolbar: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var isSaving = false
     @State private var search = ""
     @FocusState private var focusedField: String?
     private let profiles = captureResearchCatalogs()
     private let groups: [MobileSettingGroupDto] = [.limits, .interface, .riding, .modes, .diagnostics]
+
+    init(
+        draft: CaptureResearchDraft,
+        save: ((MobileCaptureSettingsDraftDto) async throws -> Void)? = nil,
+        showsCancelToolbar: Bool = true
+    ) {
+        self.draft = draft
+        self.save = save
+        self.showsCancelToolbar = showsCancelToolbar
+    }
 
     var body: some View {
         Form {
@@ -287,33 +298,32 @@ struct CaptureSettingsWorksheet: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Record settings")
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(isSaving) }
+            if showsCancelToolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(isSaving) }
+            }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Done") { focusedField = nil }
+                    .accessibilityLabel(localizedAppText("capture.settings.keyboard_done"))
                     .accessibilityIdentifier("capture.settings.keyboard.done")
             }
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 Button {
-                    focusedField = nil
-                    guard !isSaving else { return }
-                    isSaving = true
-                    Task { @MainActor in
-                        defer { isSaving = false }
-                        do {
-                            try await save(draft.observation())
-                            draft.error = nil
-                            dismiss()
-                        } catch { draft.error = CaptureResearchPresentation.error(error) }
-                    }
+                    saveOrReturn()
                 } label: {
-                    Text("Save values")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    Text(
+                        save == nil
+                            ? localizedAppText("capture.settings.return_to_capture")
+                            : "Save values"
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(isSaving)
-                .buttonStyle(.borderedProminent).tint(PevColors.yellow).foregroundStyle(.black)
+                .buttonStyle(.borderedProminent).tint(RideHorizonTheme.peach).foregroundStyle(
+                    RideHorizonTheme.bannerInk
+                )
                 .accessibilityIdentifier("capture.settings.save")
             }
             .padding()
@@ -321,6 +331,43 @@ struct CaptureSettingsWorksheet: View {
         }
         .tint(PevColors.yellow)
         .interactiveDismissDisabled(isSaving)
+    }
+
+    private func saveOrReturn() {
+        guard let save else {
+            draft.error = nil
+            focusedField = nil
+            dismiss()
+            return
+        }
+        guard !isSaving else { return }
+        let previousFocus = focusedField
+        let observation: MobileCaptureSettingsDraftDto
+        do {
+            observation = try draft.observation()
+        } catch {
+            draft.error = CaptureResearchPresentation.error(error)
+            if let draftError = error as? CaptureResearchDraft.DraftError, draftError == .time {
+                focusedField = "observation-time"
+            } else {
+                focusedField = previousFocus
+            }
+            return
+        }
+
+        isSaving = true
+        Task { @MainActor in
+            defer { isSaving = false }
+            do {
+                try await save(observation)
+                draft.error = nil
+                focusedField = nil
+                dismiss()
+            } catch {
+                draft.error = CaptureResearchPresentation.error(error)
+                focusedField = previousFocus
+            }
+        }
     }
 
     private func matches(_ field: MobileCaptureResearchFieldDto) -> Bool {

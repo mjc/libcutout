@@ -41,10 +41,12 @@ struct BluetoothCapturesView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(PevColors.yellow)
-                .foregroundStyle(.black)
+                .tint(RideHorizonTheme.peach)
+                .foregroundStyle(RideHorizonTheme.bannerInk)
                 .disabled(!model.capture.lifecycle.canStart)
                 .accessibilityIdentifier("captures.new")
+            } header: {
+                Text(localizedAppText("captures.subtitle"))
             }
 
             Section {
@@ -82,7 +84,9 @@ struct BluetoothCapturesView: View {
                     Button("Retry") { Task { await library.refresh() } }
                 }
             } header: {
-                Text(localizedAppText("captures.recent"))
+                Text(localizedAppText("captures.saved_on_phone"))
+            } footer: {
+                Text(localizedAppText("captures.home.privacy_note"))
             }
             // Session failures and file-only recordings have no durable database row.
             let local = model.capture.completed.filter { artifact in
@@ -113,11 +117,18 @@ struct BluetoothCapturesView: View {
         .onChange(of: model.capture.completed.count) {
             Task { await library.refresh() }
         }
-        .sheet(isPresented: $isNewCapturePresented, onDismiss: openStartedCapture) {
+        .navigationDestination(isPresented: $isNewCapturePresented) {
             CaptureDeviceSelectionView(
                 sections: (model.device.scanState ?? DevicePickerScanState(status: .idle, rows: [])).sections,
+                researchDraft: model.capture.researchDraft,
+                embedsInNavigationStack: false,
                 start: start
             )
+        }
+        .onChange(of: isNewCapturePresented) { _, isPresented in
+            if !isPresented {
+                openStartedCapture()
+            }
         }
         .sheet(isPresented: $showsBatchReview) {
             if let batchModel = model.captureSubmissionBatch {
@@ -138,8 +149,11 @@ struct BluetoothCapturesView: View {
 
     private func openStartedCapture() {
         if didStartCapture {
-            showsRecording = true
             didStartCapture = false
+            Task { @MainActor in
+                await Task.yield()
+                showsRecording = true
+            }
         }
     }
 
@@ -899,15 +913,57 @@ final class CaptureSubmissionBatchModel: Identifiable {
     }
 }
 
+private func captureResolvedDeviceLabels(
+    primary: String?,
+    secondary: String?,
+    fallbackIdentifier: String? = nil
+) -> (title: String, subtitle: String?) {
+    let fallback = localizedAppText("captures.untitled")
+    let clean: (String?) -> String? = { value in
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+    let cleanPrimary = clean(primary)
+    let cleanSecondary = clean(secondary)
+    let cleanFallbackID = clean(fallbackIdentifier)
+
+    let title = cleanPrimary ?? cleanSecondary ?? cleanFallbackID ?? fallback
+    let subtitleCandidate: String?
+    if let cleanSecondary,
+        cleanSecondary.caseInsensitiveCompare(title) != .orderedSame,
+        cleanSecondary.caseInsensitiveCompare(fallback) != .orderedSame
+    {
+        subtitleCandidate = cleanSecondary
+    } else if cleanPrimary == nil,
+        let cleanFallbackID,
+        cleanFallbackID.caseInsensitiveCompare(title) != .orderedSame,
+        cleanFallbackID.caseInsensitiveCompare(fallback) != .orderedSame
+    {
+        subtitleCandidate = cleanFallbackID
+    } else {
+        subtitleCandidate = nil
+    }
+    return (title: title, subtitle: subtitleCandidate)
+}
+
 private struct CaptureArtifactRow: View {
     let artifact: CaptureArtifact
 
+    private var labels: (title: String, subtitle: String?) {
+        captureResolvedDeviceLabels(
+            primary: artifact.device?.title,
+            secondary: artifact.device?.advertisedName,
+            fallbackIdentifier: artifact.device?.platformIdentifier
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(artifact.device?.title ?? localizedAppText("captures.untitled"))
+            Text(labels.title)
                 .font(.headline)
-            if let name = artifact.device?.advertisedName {
-                Text(name).font(.subheadline).foregroundStyle(.secondary)
+            if let subtitle = labels.subtitle {
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }
             Text(artifact.startedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -934,8 +990,10 @@ private struct CaptureArtifactRow: View {
 
 struct CaptureArtifactDetailView: View {
     let artifact: CaptureArtifact
+    @Environment(\.dismiss) private var dismiss
     @State private var export = CaptureExportModel()
     @State private var localPayloadState: MobileCaptureSubmissionLocalPayloadStateDto?
+    @State private var submissionStatus: MobileCaptureSubmissionStatusDto?
 
     private var fileExists: Bool {
         artifact.fileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
@@ -954,19 +1012,49 @@ struct CaptureArtifactDetailView: View {
         recordedArtifactID != nil || fileExists
     }
 
+    private var localStateText: String {
+        switch localPayloadState {
+        case .removed: localizedAppText("capture.history.local_deleted")
+        case .removalPending: localizedAppText("capture.batch.pending_cleanup")
+        case .retained, .none: localizedAppText("captures.detail.saved_locally")
+        }
+    }
+
+    private var locationStatusText: String {
+        guard let categories = submissionStatus?.categories else {
+            return localizedAppText("captures.detail.checked_on_review")
+        }
+        return localizedAppText(
+            categories.location ? "captures.detail.included" : "captures.detail.not_included"
+        )
+    }
+
     var body: some View {
         List {
             Section {
                 CaptureArtifactRow(artifact: artifact)
+                if let progress = artifact.progress {
+                    LabeledContent(
+                        localizedAppText("capture.detail.elapsed"),
+                        value: progress.elapsedMetricValue.displayText
+                    )
+                    LabeledContent(
+                        localizedAppText("capture.detail.file_size"),
+                        value: progress.fileSizeMetricValue.displayText
+                    )
+                }
+                LabeledContent(localizedAppText("captures.detail.format"), value: "PEVCAP 1.5")
+                LabeledContent(
+                    localizedAppText("captures.detail.bluetooth_traffic"),
+                    value: localizedAppText("captures.detail.included")
+                )
+                LabeledContent(localizedAppText("captures.detail.location"), value: locationStatusText)
+                LabeledContent(localizedAppText("captures.detail.local_state"), value: localStateText)
                 LabeledContent(
                     localizedAppText("captures.source"),
                     value: localizedAppText(
                         artifact.isUserInitiated ? "captures.manual" : "captures.automatic"
                     ))
-                if let progress = artifact.progress {
-                    LabeledContent(
-                        localizedAppText("capture.detail.elapsed"), value: progress.elapsedMetricValue.displayText)
-                }
             }
             Section {
                 if !localPayloadAvailable {
@@ -1011,13 +1099,28 @@ struct CaptureArtifactDetailView: View {
             }
             if let source = artifact.submissionSource {
                 CaptureSavedSettingsSection(source: source)
-                CaptureSubmissionSection(source: source) { state in
-                    localPayloadState = state
-                    if state == .removalPending || state == .removed {
-                        export.invalidate()
+                CaptureSubmissionSection(
+                    source: source,
+                    onLocalPayloadStateChange: { state in
+                        localPayloadState = state
+                        if state == .removalPending || state == .removed {
+                            export.invalidate()
+                        }
+                    },
+                    onStatusChange: { status in
+                        submissionStatus = status
                     }
-                }
+                )
                 .id(artifact.id)
+            }
+            if localPayloadAvailable {
+                Section {
+                    Button(localizedAppText("captures.detail.keep_local")) {
+                        dismiss()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("captures.detail.keep-local")
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -1047,9 +1150,20 @@ struct CaptureArtifactDetailView: View {
 private struct DatabaseCaptureRow: View {
     let capture: MobileLiveCaptureHistoryEntryDto
     private var startedAt: Date { Date(timeIntervalSince1970: Double(capture.startedAtMilliseconds) / 1_000) }
+    private var labels: (title: String, subtitle: String?) {
+        captureResolvedDeviceLabels(
+            primary: capture.recording?.model?.value,
+            secondary: capture.recording?.advertisedName,
+            fallbackIdentifier: capture.platformIdentifier
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(capture.recording?.advertisedName ?? capture.platformIdentifier).font(.headline)
+            Text(labels.title).font(.headline)
+            if let subtitle = labels.subtitle {
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            }
             Text(startedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                 .font(.subheadline).foregroundStyle(.secondary)
             if capture.interrupted {
@@ -1082,20 +1196,60 @@ private struct DatabaseCaptureRow: View {
 private struct DatabaseCaptureDetailView: View {
     let capture: MobileLiveCaptureHistoryEntryDto
     let onSubmissionUpdated: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var export = CaptureExportModel()
     @State private var localPayloadState: MobileCaptureSubmissionLocalPayloadStateDto?
+    @State private var submissionStatus: MobileCaptureSubmissionStatusDto?
 
     private var localPayloadAvailable: Bool {
         localPayloadState != .removalPending && localPayloadState != .removed
+    }
+
+    private var formattedDuration: String? {
+        guard let finished = capture.finishedAtMilliseconds,
+            finished >= capture.startedAtMilliseconds
+        else { return nil }
+        return CaptureResearchPresentation.time(finished - capture.startedAtMilliseconds)
+    }
+
+    private var localStateText: String {
+        switch localPayloadState {
+        case .removed: localizedAppText("capture.history.local_deleted")
+        case .removalPending: localizedAppText("capture.batch.pending_cleanup")
+        case .retained, .none: localizedAppText("captures.detail.saved_locally")
+        }
+    }
+
+    private var locationStatusText: String {
+        guard let categories = submissionStatus?.categories ?? capture.submission.status?.categories else {
+            return localizedAppText("captures.detail.checked_on_review")
+        }
+        return localizedAppText(
+            categories.location ? "captures.detail.included" : "captures.detail.not_included"
+        )
     }
 
     var body: some View {
         List {
             Section { DatabaseCaptureRow(capture: capture) }
             Section {
+                if let formattedDuration {
+                    LabeledContent(localizedAppText("capture.detail.elapsed"), value: formattedDuration)
+                }
+                LabeledContent(
+                    "Stored bytes",
+                    value: ByteCountFormatter.string(
+                        fromByteCount: Int64(clamping: capture.storedBytes), countStyle: .file)
+                )
                 LabeledContent("Events", value: capture.eventCount.formatted())
-                LabeledContent("Stored bytes", value: capture.storedBytes.formatted())
                 if let model = capture.recording?.model { LabeledContent("Model", value: model.value) }
+                LabeledContent(localizedAppText("captures.detail.format"), value: "PEVCAP 1.5")
+                LabeledContent(
+                    localizedAppText("captures.detail.bluetooth_traffic"),
+                    value: localizedAppText("captures.detail.included")
+                )
+                LabeledContent(localizedAppText("captures.detail.location"), value: locationStatusText)
+                LabeledContent(localizedAppText("captures.detail.local_state"), value: localStateText)
             }
             Section {
                 if !localPayloadAvailable {
@@ -1130,12 +1284,22 @@ private struct DatabaseCaptureDetailView: View {
                     }
                 },
                 onStatusChange: { status in
+                    submissionStatus = status
                     if status?.receipt != nil { onSubmissionUpdated() }
                 }
             )
             .id(capture.liveCaptureId)
+            if localPayloadAvailable {
+                Section {
+                    Button(localizedAppText("captures.detail.keep_local")) {
+                        dismiss()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("captures.detail.keep-local")
+                }
+            }
         }
-        .navigationTitle("Recording")
+        .navigationTitle(localizedAppText("captures.saved"))
         .scrollContentBackground(.hidden)
         .background(PevColors.pageBackground)
         .tint(PevColors.yellow)

@@ -220,11 +220,1232 @@
         justify-content: space-around;
       }
     }
+    #scenery:not([hidden]) {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin: 0 0 14px;
+      font-size: 13px;
+    }
+    #scenery select,
+    #compare {
+      font: inherit;
+      color: inherit;
+      background: var(--secondary);
+      border: 1px solid #9293ab55;
+      border-radius: 9px;
+      min-height: 38px;
+      padding: 5px 10px;
+    }
+    #compare {
+      font-weight: 600;
+    }
+    #gallery:not([hidden]) {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px 10px;
+      margin-bottom: 19px;
+    }
+    #gallery svg {
+      display: block;
+      width: 100%;
+      border-radius: 15px;
+      box-shadow: 0 0 0 1px #8884;
+    }
+    #gallery span {
+      display: block;
+      font-size: 13px;
+      font-weight: 550;
+      margin-top: 7px;
+    }
+    #gallery button[aria-pressed="true"] svg,
+    #gallery button:hover svg {
+      outline: 2px solid var(--foreground);
+      outline-offset: 2px;
+    }
+    @media (max-width: 585px) {
+      #scenery:not([hidden]) {
+        gap: 5px;
+      }
+      #scenery strong {
+        display: none;
+      }
+      #scenery select,
+      #compare {
+        padding: 5px;
+        font-size: 12px;
+        flex: 1 0 auto;
+      }
+      #gallery:not([hidden]) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    #scenery button {
+      min-height: 38px;
+      border: 1px solid #9293ab55;
+      border-radius: 9px;
+      padding: 5px 10px;
+    }
+    #cycle[aria-pressed="true"] {
+      background: var(--foreground);
+      color: var(--background);
+    }
+    #gallery svg * {
+      animation-play-state: paused !important;
+    }
+    .face svg.outgoing {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .sky-drift {
+      animation: drift 14s ease-in-out infinite alternate;
+    }
+    .veil {
+      animation: shimmer 6s ease-in-out infinite alternate;
+    }
+    .starlight {
+      animation: twinkle 4s ease-in-out infinite alternate;
+    }
+    .traveler {
+      animation: ride 7s linear infinite;
+      stroke-dasharray: 5 95;
+      stroke-linecap: round;
+    }
+    .particle {
+      animation: fall linear infinite;
+    }
+    .firefly {
+      animation: flicker ease-in-out infinite;
+    }
+    @keyframes drift {
+      from {
+        transform: translateX(-15px);
+      }
+      to {
+        transform: translateX(20px);
+      }
+    }
+    @keyframes shimmer {
+      from {
+        transform: translate(-8px, -5px) skewY(-2deg);
+        opacity: 0.32;
+      }
+      to {
+        transform: translate(3px, 10px) skewY(2deg);
+        opacity: 0.87;
+      }
+    }
+    @keyframes twinkle {
+      from {
+        opacity: 0.39;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+    @keyframes ride {
+      from {
+        stroke-dashoffset: -95;
+        opacity: 0;
+      }
+      10%,
+      85% {
+        opacity: 0.92;
+      }
+      to {
+        stroke-dashoffset: 5;
+        opacity: 0;
+      }
+    }
+    @keyframes fall {
+      0% {
+        opacity: 0;
+        transform: translate(0, 0) rotate(0deg);
+      }
+      17% {
+        opacity: 0.95;
+      }
+      42% {
+        transform: translate(19px, 61px) rotate(145deg);
+      }
+      70% {
+        transform: translate(9px, 99px) rotate(247deg);
+        opacity: 0.83;
+      }
+      100% {
+        opacity: 0;
+        transform: translate(41px, 148px) rotate(385deg);
+      }
+    }
+    @keyframes flicker {
+      0%,
+      100% {
+        opacity: 0;
+        transform: translate(0, 0);
+      }
+      35% {
+        opacity: 1;
+        transform: translate(8px, -11px);
+      }
+      75% {
+        opacity: 0.44;
+        transform: translate(-7px, -25px);
+      }
+    }
+    body.still .face svg * {
+      animation-play-state: paused;
+    }
+    @media (max-width: 585px) {
+      #scenery:not([hidden]) {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        width: 100%;
+      }
+      #scenery select {
+        grid-column: span 3;
+      }
+      #scenery button {
+        padding: 5px 2px;
+        grid-column: span 2;
+        font-size: 12px;
+      }
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    body.appMode > :not(#app),
+    body:not(.appMode) #app {
+      display: none !important;
+    }
+    #app {
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    }
+    #app .toolbar,
+    #app .tools {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      margin: 0 auto 13px;
+    }
+    #app select,
+    #app .tools button {
+      color: inherit;
+      background: var(--secondary);
+      font: inherit;
+      font-size: 14px;
+      border: 1px solid #8885;
+      border-radius: 10px;
+      padding: 8px;
+      min-height: 38px;
+      max-width: 100%;
+    }
+    #app .toolbar button {
+      border-radius: 9px;
+      font-size: 14px;
+      padding: 10px 12px;
+      font-weight: 550;
+    }
+    #app .toolbar [aria-pressed="true"] {
+      background: var(--foreground);
+      color: var(--background);
+    }
+    #app .stage {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px 12px;
+    }
+    #app .slot {
+      container-type: inline-size;
+      min-width: 0;
+    }
+    #app .chooser {
+      display: block;
+      margin: 0 auto 11px;
+      width: 100%;
+      font-weight: 550;
+    }
+    #app .hint {
+      font-size: 13px;
+      line-height: 1.5;
+      text-align: center;
+      color: var(--muted-foreground);
+      margin: 12px auto;
+    }
+    @media (max-width: 600px) {
+      #app .stage {
+        grid-template-columns: 1fr;
+        max-width: 405px;
+        margin: auto;
+      }
+      #app .slot:not(:first-child) {
+        display: none;
+      }
+      #app .toolbar {
+        gap: 2px;
+      }
+      #app .toolbar button {
+        flex: auto;
+        padding: 9px 6px;
+        font-size: 13px;
+      }
+    }
+    .phone {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      aspect-ratio: 390/814;
+      border-radius: 7.4cqw;
+      box-shadow: 0 0 0 1px #8885;
+      background: #121019;
+      color: #fff5e8;
+      --dim: #c2b9cf;
+      --hair: #ffecd621;
+      --surface: #211d2c;
+      --mint: #94e2d0;
+      font-size: 4.15cqw;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.04cqw;
+      line-height: 1.27;
+      color-scheme: dark;
+    }
+    .phone button {
+      text-align: inherit;
+      letter-spacing: inherit;
+    }
+    .phone button:active {
+      opacity: 0.74;
+    }
+    .phone button:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: -2px;
+    }
+    .phone .scroll {
+      height: 88.7%;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #ffffff34 transparent;
+      overscroll-behavior: contain;
+      padding-bottom: 6cqw;
+    }
+    .phone .bar {
+      display: flex;
+      align-items: center;
+      gap: 2cqw;
+      padding: 3cqw 3cqw 0;
+      position: relative;
+      z-index: 2;
+      min-height: 15cqw;
+    }
+    .phone .bar b {
+      font-weight: 580;
+      font-size: 4.2cqw;
+      flex: 1;
+    }
+    .phone .ic {
+      width: 5.8cqw;
+      height: 5.8cqw;
+      flex: none;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .phone .round {
+      display: grid;
+      place-items: center;
+      width: 11.4cqw;
+      height: 11.4cqw;
+      border-radius: 50%;
+      background: #14111d94;
+    }
+    .phone .hero {
+      isolation: isolate;
+      position: relative;
+      min-height: 51cqw;
+      display: flow-root;
+    }
+    .phone .sky {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      z-index: -1;
+      mask-image: linear-gradient(#000 75%, transparent);
+    }
+    .phone .sky svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .phone .sky:after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(105deg, #100d20ba, transparent 90%),
+        linear-gradient(#12101966, transparent 52%, #12101933);
+    }
+    .phone h1 {
+      font-size: 9.6cqw;
+      line-height: 1.05;
+      letter-spacing: -0.52cqw;
+      margin: 3cqw 5.6cqw 2cqw;
+      font-weight: 650;
+      text-shadow: 0 1px 12px #1410216b;
+      text-wrap: balance;
+    }
+    .phone h2,
+    .phone p,
+    .phone h3 {
+      margin: 0;
+    }
+    .phone h2 {
+      font-size: 5.7cqw;
+      letter-spacing: -0.18cqw;
+      font-weight: 620;
+      line-height: 1.12;
+    }
+    .phone h3 {
+      font-size: 3.5cqw;
+      color: var(--accent);
+      font-weight: 610;
+      letter-spacing: 0.03cqw;
+      margin: 5cqw 0 1cqw;
+    }
+    .phone p,
+    .phone small {
+      font-size: 3.65cqw;
+      font-weight: 440;
+      color: var(--dim);
+      line-height: 1.36;
+    }
+    .phone small {
+      display: block;
+      margin-top: 0.55cqw;
+    }
+    .phone .sub {
+      margin: 0 5.6cqw;
+      font-size: 3.8cqw;
+      color: #fff0e6;
+    }
+    .phone .pad {
+      padding: 0 5.6cqw;
+    }
+    .phone .row,
+    .phone .pair {
+      display: flex;
+      align-items: center;
+      gap: 3cqw;
+      width: 100%;
+      min-height: 13.8cqw;
+      border-bottom: 1px solid var(--hair);
+      padding: 2.7cqw 0;
+    }
+    .phone .row {
+      font-weight: 550;
+      text-align: left;
+    }
+    .phone .row > span:first-of-type,
+    .phone .pair > span:first-child {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .phone .row > .ic:first-child {
+      color: var(--accent);
+    }
+    .phone .row > .ic:last-child {
+      color: #9d95ae;
+      width: 4.3cqw;
+    }
+    .phone .pair {
+      justify-content: space-between;
+    }
+    .phone .pair strong {
+      font-weight: 540;
+      text-align: right;
+      color: var(--accent);
+    }
+    .phone .big {
+      font-size: 11cqw;
+      line-height: 1.12;
+      letter-spacing: -0.55cqw;
+      font-weight: 590;
+    }
+    .phone .stats {
+      display: flex;
+      justify-content: space-between;
+      gap: 1cqw;
+      padding: 4.3cqw 0 4.6cqw;
+      border-bottom: 1px solid var(--hair);
+    }
+    .phone .stats b {
+      font-size: 6.2cqw;
+      letter-spacing: -0.29cqw;
+      font-weight: 550;
+      display: block;
+      margin-top: 0.6cqw;
+    }
+    .phone .stats small {
+      font-size: 3.45cqw;
+    }
+    .phone .stats span:last-child {
+      text-align: right;
+    }
+    .phone .stats span:first-child b,
+    .phone .hot {
+      color: var(--accent);
+    }
+    .phone .cta,
+    .phone .minor {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 2cqw;
+      width: 100%;
+      background: var(--accent);
+      color: #18121b;
+      border-radius: 4cqw;
+      min-height: 12.5cqw;
+      font-weight: 640;
+      margin: 4cqw 0;
+      padding: 2cqw;
+      text-align: center;
+    }
+    .phone .minor {
+      background: var(--surface);
+      color: #fff5e8;
+    }
+    .phone .dock {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 11.3%;
+      background: #121019;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-around;
+      border-top: 1px solid var(--hair);
+      padding: 3.2cqw 2cqw 0;
+    }
+    .phone .dock:after {
+      content: "";
+      position: absolute;
+      bottom: 2cqw;
+      left: 35%;
+      width: 30%;
+      height: 1cqw;
+      background: #ffffff70;
+      border-radius: 1cqw;
+    }
+    .phone .dock button {
+      display: grid;
+      justify-items: center;
+      gap: 1cqw;
+      color: var(--dim);
+      font-size: 3.35cqw;
+      font-weight: 550;
+      flex: 1;
+      min-height: 12cqw;
+    }
+    .phone .dock button[aria-current] {
+      color: var(--accent);
+    }
+    .phone .seg {
+      display: flex;
+      padding: 1cqw;
+      gap: 1cqw;
+      background: #201d2a;
+      border-radius: 3.4cqw;
+      margin: 3cqw 0;
+    }
+    .phone .seg button {
+      flex: 1;
+      text-align: center;
+      border-radius: 2.7cqw;
+      font-weight: 550;
+      font-size: 3.65cqw;
+      padding: 2.1cqw 1cqw;
+      min-height: 9.7cqw;
+    }
+    .phone .seg button[aria-pressed="true"] {
+      background: #483849;
+      color: #fff1dd;
+    }
+    .phone .rideArt > svg,
+    .phone .graphic {
+      width: 100%;
+      display: block;
+      height: auto;
+    }
+    .phone .rideArt .hit {
+      position: absolute;
+      top: 1%;
+      height: 7%;
+      width: 12%;
+    }
+    .phone .rideArt .dock {
+      background: transparent;
+      border: 0;
+    }
+    .phone .rideArt .dock:after,
+    .phone .rideArt .dock button {
+      opacity: 0;
+    }
+    .phone .rideArt .dock button:focus-visible,
+    .phone .rideArt .hit:focus-visible {
+      opacity: 1;
+      background: #191424;
+    }
+    .phone .map {
+      position: relative;
+      overflow: hidden;
+    }
+    .phone .map .mapbar {
+      position: absolute;
+      top: 0;
+      width: 100%;
+      padding: 2cqw 5cqw;
+      background: linear-gradient(#121019de, transparent);
+    }
+    .phone .map .mapbar .seg {
+      box-shadow: 0 1cqw 4cqw #0005;
+    }
+    .phone .drawer {
+      position: relative;
+      background: #121019;
+      margin-top: -6cqw;
+      border-radius: 6cqw 6cqw 0 0;
+      padding-top: 4cqw;
+      box-shadow: 0 -1cqw 5cqw #09071277;
+    }
+    .phone .inline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2cqw;
+    }
+    .phone .sheet {
+      background: var(--surface);
+      padding: 4cqw;
+      border-radius: 4cqw;
+      margin: 3cqw 0;
+    }
+    .phone .badge {
+      color: var(--mint);
+      font-size: 3.55cqw;
+      display: flex;
+      align-items: center;
+      gap: 1.6cqw;
+    }
+    .phone .badge:before {
+      content: "";
+      height: 1.65cqw;
+      width: 1.65cqw;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .phone input:not([type="checkbox"]),
+    .phone select {
+      width: 100%;
+      padding: 2.8cqw;
+      margin: 1.7cqw 0 3cqw;
+      color: #fff5e8;
+      background: #282331;
+      border: 1px solid #ffffff26;
+      border-radius: 3cqw;
+      font: inherit;
+      min-width: 0;
+      min-height: 11cqw;
+    }
+    .phone input[type="range"] {
+      padding: 0;
+      border: 0;
+      background: none;
+      accent-color: var(--accent);
+      margin: 0;
+      cursor: pointer;
+    }
+    .phone input[type="checkbox"] {
+      appearance: none;
+      position: relative;
+      width: 11cqw;
+      height: 6.7cqw;
+      background: #50495c;
+      border-radius: 4cqw;
+      margin: 0;
+      flex: none;
+      cursor: pointer;
+    }
+    .phone input[type="checkbox"]:checked {
+      background: var(--accent);
+    }
+    .phone input[type="checkbox"]:after {
+      content: "";
+      position: absolute;
+      width: 5cqw;
+      height: 5cqw;
+      border-radius: 50%;
+      background: white;
+      left: 0.85cqw;
+      top: 0.85cqw;
+      box-shadow: 0 1px 4px #0004;
+    }
+    .phone input[type="checkbox"]:checked:after {
+      left: 5.15cqw;
+      background: #221826;
+    }
+    .phone .grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 1.3cqw;
+      margin: 4cqw 0;
+    }
+    .phone .grid button {
+      background: #282535;
+      min-height: 11.4cqw;
+      text-align: center;
+      font-size: 3.5cqw;
+      border-radius: 2cqw;
+      position: relative;
+      overflow: hidden;
+    }
+    .phone .grid button:before {
+      content: "";
+      display: block;
+      position: absolute;
+      bottom: 0;
+      height: 1cqw;
+      left: 0;
+      width: var(--v);
+      background: var(--c);
+    }
+    .phone .grid button small {
+      font-size: 2.85cqw;
+    }
+    .phone .switcher {
+      display: flex;
+      width: 100%;
+      gap: 2cqw;
+    }
+    .phone .switcher > * {
+      flex: 1;
+    }
+    .phone .scroll:focus {
+      outline: none;
+    }
+    .phone .locator {
+      animation: locate 2.8s ease-out infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    @keyframes locate {
+      0% {
+        opacity: 0.55;
+      }
+      100% {
+        transform: scale(2.4);
+        opacity: 0;
+      }
+    }
+    #app.paused *,
+    .still #app * {
+      animation-play-state: paused !important;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #app * {
+        animation: none !important;
+      }
+    }
+    .phone [hidden] {
+      display: none !important;
+    }
+    .phone .rideArt .dock {
+      height: 11.3%;
+    }
+    .phone .rideArt .dock button {
+      cursor: pointer;
+    }
+    .phone .rideArt .dock button:focus-visible {
+      background: #121019;
+    }
+    .phone .rideArt .hit {
+      color: transparent;
+    }
+    #app .phone select {
+      font-size: 4cqw;
+    }
+    #app .phone .bar > .ic:first-child {
+      margin-left: 2.5cqw;
+    }
+    #app .phone .hero .bar > b {
+      padding-left: 1cqw;
+    }
+    .phone .hero.compact {
+      min-height: 35cqw;
+      padding-bottom: 4cqw;
+    }
+    .phone .compact .sky {
+      opacity: 0.72;
+      mask-image: linear-gradient(100deg, #0004, #000), linear-gradient(#000, transparent);
+      mask-composite: intersect;
+    }
+    .phone .compact h1 {
+      font-size: 7.6cqw;
+      letter-spacing: -0.34cqw;
+      margin: 1.5cqw 5.6cqw;
+    }
+    .phone .mapTarget {
+      position: absolute;
+      width: 13cqw;
+      height: 13cqw;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+    }
+    .phone .vehicleLead {
+      margin-top: -3cqw;
+    }
+    .phone .vehicleLead h2 {
+      font-size: 6.8cqw;
+      letter-spacing: -0.28cqw;
+      margin: 1cqw 0;
+      overflow-wrap: anywhere;
+    }
+    .phone .vehicleLead h3 {
+      margin-top: 0;
+    }
+    .phone .vehicleLead > div:last-child,
+    .phone .round {
+      flex: none;
+    }
+    .phone .inline .row {
+      min-width: 0;
+    }
+    .phone a {
+      color: var(--accent);
+    }
+    .phone .pair strong,
+    .phone .sheet,
+    .phone h1 {
+      overflow-wrap: anywhere;
+    }
+    .phone .pair strong {
+      max-width: 55%;
+    }
+    .phone input[type="checkbox"] {
+      min-width: 11cqw;
+    }
+    .phone .drawer .stats {
+      padding-block: 2.5cqw;
+    }
+    .phone .drawer .switcher .cta,
+    .phone .drawer .switcher .minor {
+      margin: 3cqw 0 1cqw;
+    }
+    .phone .drawer .row {
+      min-height: 12cqw;
+    }
+    #app .phone .row:has(.graphic) > div {
+      flex: none;
+    }
+    .phone .quick {
+      display: flex;
+      gap: 2cqw;
+      margin-bottom: 2cqw;
+    }
+    .phone .quick .shortcut {
+      flex: 1;
+      display: grid;
+      justify-items: center;
+      gap: 1.5cqw;
+      background: var(--surface);
+      border-radius: 3cqw;
+      padding: 2.6cqw 0;
+      font-size: 3.6cqw;
+    }
+    .phone .shortcut .ic {
+      color: var(--accent);
+    }
+    .phone [data-screen="devices"] .hero,
+    .phone [data-screen="more"] .hero {
+      min-height: 46cqw;
+    }
+    .phone [data-screen="devices"],
+    .phone [data-screen="more"] {
+      padding-bottom: 1cqw;
+    }
+    .phone [data-screen="devices"] .row {
+      padding-block: 2cqw;
+      min-height: 12.8cqw;
+    }
+    .phone [data-screen="devices"] .vehicleLead {
+      margin-top: 0;
+    }
+    .phone [data-screen="charging"] .drawer .row {
+      padding-block: 2cqw;
+    }
+    .phone [data-screen="charging"] .drawer {
+      margin-top: -3cqw;
+    }
+    .phone [data-screen="charging"] {
+      padding-bottom: 1cqw;
+    }
+    .phone [data-screen="deck"] .hero,
+    .phone [data-screen="board"] .hero,
+    .phone [data-screen="scooter"] .hero,
+    .phone [data-screen="emoto"] .hero,
+    .phone [data-screen="tune"] .hero,
+    .phone [data-screen="alternate"] .hero {
+      min-height: 46cqw;
+    }
+    .phone .lamp .minor {
+      width: 16cqw;
+      margin: 0;
+      min-height: 12cqw;
+    }
+    .phone .lamp .ic {
+      color: var(--accent);
+      margin-right: 1.5cqw;
+    }
+    .phone .lamp {
+      padding: 1cqw 0;
+    }
+    .phone .returnPreview {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 11.3%;
+      background: #171423;
+      color: var(--accent);
+      text-align: center;
+      font-weight: 600;
+    }
+    .phone [data-screen="more"] .row,
+    .phone [data-screen="tune"] .row,
+    .phone [data-screen="alternate"] .row,
+    .phone [data-screen="board"] .row,
+    .phone [data-screen="deck"] .row,
+    .phone [data-screen="scooter"] .row,
+    .phone [data-screen="emoto"] .row {
+      padding-block: 1.8cqw;
+    }
+    .phone [data-screen="deck"] {
+      padding-bottom: 1cqw;
+    }
+    .phone [data-screen="deck"] .row,
+    .phone [data-screen="more"] .row {
+      min-height: 12.5cqw;
+    }
+    .phone input::placeholder {
+      color: #b7aec1;
+    }
+    #app .slotBar {
+      display: flex;
+      gap: 5px;
+      margin: 0 auto 11px;
+    }
+    #app .chooser {
+      margin: 0;
+      min-width: 0;
+    }
+    #app .zoom {
+      width: 38px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      border: 1px solid #8885;
+      border-radius: 10px;
+    }
+    #app .zoom svg {
+      width: 18px;
+      height: 18px;
+    }
+    #app .stage.zoomed {
+      grid-template-columns: 1fr;
+      max-width: 405px;
+      margin: auto;
+    }
+    #app .zoomed .slot:not(.large) {
+      display: none;
+    }
+    @media (max-width: 600px) {
+      #app .slotBar {
+        margin-bottom: 7px;
+      }
+      #app .zoom,
+      #app .toolbar {
+        display: none;
+      }
+      #app .tools {
+        gap: 4px;
+        margin: 0 auto 7px;
+      }
+      #app .tools select,
+      #app .tools button {
+        font-size: 13px;
+        min-width: 0;
+        padding: 5px;
+        flex: auto;
+      }
+      #app .zoomed .slot.large {
+        display: block;
+      }
+      body.appMode {
+        padding: 5px;
+      }
+    }
+    @media (min-width: 601px) and (max-width: 850px) {
+      #app .toolbar {
+        gap: 1px;
+      }
+      #app .toolbar button {
+        padding: 9px 7px;
+        font-size: 13px;
+      }
+    }
+    .phone .recenter {
+      position: absolute;
+      right: 4cqw;
+      bottom: 10%;
+      background: #15111d;
+      box-shadow: 0 0.5cqw 3cqw #0006;
+      width: 14.4cqw;
+      height: 14.4cqw;
+    }
+    .phone [data-screen="devices"] .cta,
+    .phone [data-screen="map"] .cta,
+    .phone [data-screen="map"] .minor,
+    .phone [data-screen="retryConnect"] .cta {
+      min-height: 14.4cqw;
+    }
+    .phone .drawer .badge {
+      font-weight: 520;
+    }
+    .phone [data-screen="devices"] .cta {
+      margin-block: 3cqw;
+    }
+    .phone [data-screen="devices"] .row {
+      min-height: 12cqw;
+    }
   </style>
+  <main id="app"></main>
+  <!-- prettier-ignore -->
+  <script type="application/json" id="settings-data">{
+    "aero": [
+      {"id":"HighBeam","label":"Headlight","group":"Interface","submissionOnly":true},
+      {"id":"TiltbackSpeed","label":"Tilt-back speed","group":"Limits","minimum":100,"maximum":2000,"step":10,"precision":1,"editor_step":10,"unit":"KilometresPerHour"},
+      {"id":"PwmTiltback","label":"PWM duty tilt-back","group":"Limits","minimum":30,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"PwmDutyPercent","off":true},
+      {"id":"PedalHardness","label":"Pedal hardness","group":"Riding","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"DisplayBrightness","label":"Display brightness","group":"Interface","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"DisplayUnits","label":"Display units","group":"Interface","choices":[["Metric",true],["Imperial",true]]},
+      {"id":"BeeperVolumePercent","label":"Beeper volume","group":"Interface","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"DynamicAssist","label":"Dynamic assist","group":"Riding","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"PedalDipCompensation","label":"Pedal-dip compensation","group":"Riding","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"LateralTiltLimit","label":"Lateral tilt limit","group":"Limits","minimum":35,"maximum":75,"step":1,"precision":0,"editor_step":1,"unit":"Degrees"},
+      {"id":"VoltageCorrection","label":"Voltage correction","group":"Modes","minimum":-15,"maximum":15,"step":1,"precision":1,"editor_step":1,"unit":"Percent"},
+      {"id":"SpeedAlarmThreshold","label":"Speed alarm threshold","group":"Limits","minimum":100,"maximum":2000,"step":10,"precision":1,"editor_step":10,"unit":"KilometresPerHour"},
+      {"id":"PedalAngle","label":"Pedal angle","group":"Riding","submissionOnly":true,"minimum":-80,"maximum":80,"step":1,"precision":1,"editor_step":1,"unit":"Degrees"},
+      {"id":"BrakeOverpressureAlarm","label":"Brake alarm","group":"Limits","minimum":90,"maximum":125,"step":1,"precision":0,"editor_step":1,"unit":"Percent"}
+    ],
+    "falcon": [
+      {"id":"Headlight","label":"Headlight","group":"Interface","submissionOnly":true},
+      {"id":"PedalMode","label":"Pedal mode","group":"Riding","choices":[["Hard",true],["Medium",true],["Soft",true]]},
+      {"id":"RollAngleMode","label":"Roll angle","group":"Riding","choices":[["Low",true],["Medium",true],["High",true]]},
+      {"id":"SpeedAlarmMode","label":"Speed alarm behavior","group":"Limits","choices":[["Both alarm stages",true],["First alarm stage",true],["Off",false],["PWM duty tilt-back",false]]},
+      {"id":"MaximumSpeed","label":"Maximum speed","group":"Limits","minimum":0,"maximum":990,"step":10,"precision":1,"editor_step":10,"unit":"KilometresPerHour"},
+      {"id":"BeeperVolumeLevel","label":"Beeper level","group":"Interface","minimum":1,"maximum":9,"step":1,"precision":0,"editor_step":1,"unit":"Level"},
+      {"id":"LightingPattern","label":"Lighting pattern","group":"Interface","readOnly":true,"submissionOnly":true,"choices":[["Device pattern 0",false],["Device pattern 1",false],["Device pattern 2",false],["Device pattern 3",false],["Device pattern 4",false],["Device pattern 5",false],["Device pattern 6",false],["Device pattern 7",false],["Device pattern 8",false],["Device pattern 9",false]]},
+      {"id":"PowerOffDelay","label":"Power-off delay","group":"Modes","readOnly":true,"submissionOnly":true,"minimum":0,"maximum":255,"step":1,"precision":0,"editor_step":1,"unit":"Minutes"}
+    ],
+    "refloat": [
+      {"id":"TiltbackSpeed","label":"Speed Threshold","group":"Limits","minimum":50,"maximum":1000,"step":10,"precision":1,"editor_step":50,"unit":"KilometresPerHour","off":true},
+      {"id":"PwmTiltback","label":"Duty Cycle Threshold","group":"Limits","minimum":0,"maximum":99,"step":1,"precision":0,"editor_step":1,"unit":"PwmDutyPercent","off":true},
+      {"id":"PushbackDutyAngle","label":"Duty · Pushback Angle","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":100,"unit":"Degrees"},
+      {"id":"PushbackDutySpeed","label":"Duty · Pushback Speed","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"PushbackReturnSpeed","label":"Return To Level Speed","group":"Limits","minimum":0,"maximum":1000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"PushbackDutyBeepEnabled","label":"Duty · Beep on Duty Pushback","group":"Limits"},
+      {"id":"PushbackPersistentFatalError","label":"Persistent Fatal Error","group":"Limits"},
+      {"id":"PushbackHighVoltageAngle","label":"High voltage · Pushback Angle","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":100,"unit":"Degrees"},
+      {"id":"PushbackHighVoltageSpeed","label":"High voltage · Speed","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"PushbackLowVoltageAngle","label":"Low voltage · Pushback Angle","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":100,"unit":"Degrees"},
+      {"id":"PushbackLowVoltageSpeed","label":"Low voltage · Speed","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"HapticsDutyFrequency","label":"Warning Audible Frequency","group":"Haptics","minimum":300,"maximum":1000,"step":1,"precision":0,"editor_step":20,"unit":"Hertz"},
+      {"id":"HapticsDutyStrength","label":"Warning Audible Strength","group":"Haptics","minimum":0,"maximum":120,"step":1,"precision":1,"editor_step":5,"unit":"Volts"},
+      {"id":"HapticsErrorFrequency","label":"Error Audible Frequency","group":"Haptics","minimum":300,"maximum":1000,"step":1,"precision":0,"editor_step":20,"unit":"Hertz"},
+      {"id":"HapticsErrorStrength","label":"Error Audible Strength","group":"Haptics","minimum":0,"maximum":120,"step":1,"precision":1,"editor_step":5,"unit":"Volts"},
+      {"id":"HapticsVibrateFrequency","label":"Vibrate Frequency","group":"Haptics","minimum":10,"maximum":200,"step":1,"precision":0,"editor_step":5,"unit":"Hertz"},
+      {"id":"HapticsVibrateStrength","label":"Vibrate Strength","group":"Haptics","minimum":0,"maximum":250,"step":1,"precision":1,"editor_step":20,"unit":"Amperes"},
+      {"id":"HapticsDutySolidOffset","label":"Duty Cycle Solid Offset","group":"Haptics","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":100,"unit":"Percent"},
+      {"id":"HapticsCurrentThreshold","label":"Current Threshold","group":"Haptics","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"HapticsMinStrength","label":"Minimum Strength","group":"Haptics","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"HapticsMaxStrengthSpeed","label":"Maximum Strength Speed","group":"Haptics","minimum":10,"maximum":100,"step":1,"precision":0,"editor_step":5,"unit":"KilometresPerHour"},
+      {"id":"HapticsStrengthCurvature","label":"Strength Curvature","group":"Haptics","minimum":0,"maximum":1000,"step":1,"precision":3,"editor_step":100,"unit":"Scalar"},
+      {"id":"RemoteReceiverType","label":"Remote Type","group":"Remote","restart":true,"choices":[["None",true],["UART",true],["PPM",true]]},
+      {"id":"RemoteInputDeadband","label":"Input Deadband","group":"Remote","minimum":0,"maximum":5000,"step":1,"precision":2,"editor_step":100,"unit":"Percent"},
+      {"id":"LightingOn","label":"Lighting enabled at startup","group":"Lighting"},
+      {"id":"LightingHeadlightsOn","label":"Headlights enabled at startup","group":"Lighting"},
+      {"id":"LightingHeadlightsTransition","label":"Headlights Transition","group":"Lighting","choices":[["Fade",true],["Fade Out Fade In",true],["Cipher",true],["Mono Cipher",true]]},
+      {"id":"LightingDirectionTransition","label":"Direction Transition","group":"Lighting","choices":[["Fade",true],["Fade Out Fade In",true],["Cipher",true],["Mono Cipher",true]]},
+      {"id":"LightingLightsOffWhenLifted","label":"Lights Off When Lifted","group":"Lighting"},
+      {"id":"LightingStatusOnFrontWhenLifted","label":"Status On Front When Lifted","group":"Lighting"},
+      {"id":"LightingFrontMode","label":"Front Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingFrontBrightness","label":"Front Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingFrontColor1","label":"Front Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingFrontColor2","label":"Front Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingFrontSpeed","label":"Front Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingRearMode","label":"Rear Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingRearBrightness","label":"Rear Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingRearColor1","label":"Rear Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingRearColor2","label":"Rear Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingRearSpeed","label":"Rear Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingHeadlightsMode","label":"Headlights Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingHeadlightsBrightness","label":"Headlights Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingHeadlightsColor1","label":"Headlights Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingHeadlightsColor2","label":"Headlights Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingHeadlightsSpeed","label":"Headlights Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingTaillightsMode","label":"Taillights Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingTaillightsBrightness","label":"Taillights Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingTaillightsColor1","label":"Taillights Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingTaillightsColor2","label":"Taillights Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingTaillightsSpeed","label":"Taillights Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingStatusBrightnessHeadlightsOff","label":"Status Brightness (Headlights Off)","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusBrightnessHeadlightsOn","label":"Status Brightness (Headlights On)","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusShowSensorsWhileRunning","label":"Show Sensor Indicators While Running","group":"Lighting"},
+      {"id":"LightingStatusMotorUtilizationThreshold","label":"Motor Utilization Threshold","group":"Lighting","minimum":1500,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusRedBarPercentage","label":"Red Color Bar Percentage","group":"Lighting","minimum":0,"maximum":5000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusIdleTimeout","label":"Status Idle Timeout","group":"Lighting","minimum":0,"maximum":300,"step":1,"precision":0,"editor_step":10,"unit":"Scalar"},
+      {"id":"LightingStatusIdleMode","label":"Status Idle Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingStatusIdleBrightness","label":"Status Idle Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusIdleColor1","label":"Status Idle Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingStatusIdleColor2","label":"Status Idle Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingStatusIdleSpeed","label":"Status Idle Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"PackageDisabled","label":"Disable Package","group":"Hardware","readOnly":true},
+      {"id":"PushbackHv","label":"High Voltage Threshold","group":"Limits","readOnly":true,"minimum":0,"maximum":15000,"step":1,"precision":2,"editor_step":5,"unit":"Volts"},
+      {"id":"PushbackLv","label":"Low Voltage Threshold","group":"Limits","readOnly":true,"minimum":0,"maximum":15000,"step":1,"precision":2,"editor_step":5,"unit":"Volts"},
+      {"id":"SensorsAdcchannel1","label":"ADC1 Switch Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":3300,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"SensorsAdcchannel2","label":"ADC2 Switch Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":3300,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"SensorsSwapFootpadAdcs","label":"Swap Footpad ADCs","group":"Hardware","readOnly":true},
+      {"id":"SensorsFootFaultBeepEnabled","label":"Beep on Sensor Fault","group":"Hardware"},
+      {"id":"HardwareBeeperEnabled","label":"Enable Beeper on Servo/PPM","group":"Hardware"},
+      {"id":"LightingHardwareMode","label":"LED Mode","group":"Hardware","readOnly":true,"restart":true,"choices":[["Off",false],["Internal",false],["External",false],["Internal and External",false]]},
+      {"id":"LightingHardwarePin","label":"LED Pin","group":"Hardware","readOnly":true,"restart":true,"choices":[["PPM/Servo pin",false],["Dedicated LED pin",false],["JetFleet F6 v1 pin",false]]},
+      {"id":"LightingHardwarePinConfig","label":"LED Pin Configuration","group":"Hardware","readOnly":true,"restart":true,"choices":[["Pullup to 5V",false],["No Pullup",false]]},
+      {"id":"LightingHardwareStatusOrder","label":"Status LED Strip Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["Not Present",false],["1st",false],["2nd",false],["3rd",false]]},
+      {"id":"LightingHardwareStatusCount","label":"Status LED Strip Length","group":"Hardware","readOnly":true,"restart":true,"minimum":0,"maximum":30,"step":1,"precision":0,"editor_step":1,"unit":"Scalar"},
+      {"id":"LightingHardwareStatusColorOrder","label":"Status LED Color Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["GRB",false],["GRBW",false],["RGB",false],["WRGB",false]]},
+      {"id":"LightingHardwareStatusReverse","label":"Reverse Status LED Direction","group":"Hardware","readOnly":true,"restart":true},
+      {"id":"LightingHardwareFrontOrder","label":"Front LED Strip Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["Not Present",false],["1st",false],["2nd",false],["3rd",false]]},
+      {"id":"LightingHardwareFrontCount","label":"Front LED Strip Length","group":"Hardware","readOnly":true,"restart":true,"minimum":0,"maximum":30,"step":1,"precision":0,"editor_step":1,"unit":"Scalar"},
+      {"id":"LightingHardwareFrontColorOrder","label":"Front LED Color Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["GRB",false],["GRBW",false],["RGB",false],["WRGB",false]]},
+      {"id":"LightingHardwareFrontReverse","label":"Reverse Front LED Direction","group":"Hardware","readOnly":true,"restart":true},
+      {"id":"LightingHardwareRearOrder","label":"Rear LED Strip Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["Not Present",false],["1st",false],["2nd",false],["3rd",false]]},
+      {"id":"LightingHardwareRearCount","label":"Rear LED Strip Length","group":"Hardware","readOnly":true,"restart":true,"minimum":0,"maximum":30,"step":1,"precision":0,"editor_step":1,"unit":"Scalar"},
+      {"id":"LightingHardwareRearColorOrder","label":"Rear LED Color Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["GRB",false],["GRBW",false],["RGB",false],["WRGB",false]]},
+      {"id":"LightingHardwareRearReverse","label":"Reverse Rear LED Direction","group":"Hardware","readOnly":true,"restart":true},
+      {"id":"BmsEnabled","label":"Enable BMS Integration","group":"Battery","restart":true},
+      {"id":"BmsCellLvThreshold","label":"Cell Low Voltage Threshold","group":"Battery","minimum":2500,"maximum":4500,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"BmsCellHvThreshold","label":"Cell High Voltage Threshold","group":"Battery","minimum":2500,"maximum":4500,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"BmsCellBalanceThreshold","label":"Cell Balance Threshold","group":"Battery","minimum":10,"maximum":1000,"step":1,"precision":3,"editor_step":50,"unit":"Volts"},
+      {"id":"BmsCellHtThreshold","label":"Cell High Temp Threshold","group":"Battery","minimum":0,"maximum":60,"step":1,"precision":0,"editor_step":5,"unit":"Celsius"},
+      {"id":"BmsCellLtThreshold","label":"Cell Low Temp Threshold","group":"Battery","minimum":-20,"maximum":20,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"BmsBmsHtThreshold","label":"BMS High Temp Threshold","group":"Battery","minimum":0,"maximum":80,"step":1,"precision":0,"editor_step":5,"unit":"Celsius"}
+    ],
+    "motor": [
+      {"id":"MotorDriveCurrentLimit","label":"Motor Current Max","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"MotorBrakingCurrentLimit","label":"Motor Current Max Brake","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"BatteryCurrentOutLimit","label":"Battery Current Max","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"BatteryCurrentInLimit","label":"Battery Current Max Regen","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"AbsoluteMotorCurrentLimit","label":"Absolute Maximum Current","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"InputVoltageMinimum","label":"Minimum Input Voltage","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"InputVoltageMaximum","label":"Maximum Input Voltage","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"BatteryCutbackStart","label":"Battery Voltage Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"BatteryCutbackEnd","label":"Battery Voltage Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"RegenerativeBatteryCutbackStart","label":"Battery Voltage Regen Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"RegenerativeBatteryCutbackEnd","label":"Battery Voltage Regen Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"FetTemperatureCutbackStart","label":"MOSFET Temp Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"FetTemperatureCutbackEnd","label":"MOSFET Temp Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"MotorTemperatureCutbackStart","label":"Motor Temp Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"MotorTemperatureCutbackEnd","label":"Motor Temp Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"MotorPowerOutLimit","label":"Maximum Wattage","group":"Limits","readOnly":true,"minimum":0,"maximum":20000000,"step":1,"precision":1,"editor_step":10,"unit":"Watts"},
+      {"id":"RegenerativeMotorPowerLimit","label":"Maximum Braking Wattage","group":"Limits","readOnly":true,"minimum":0,"maximum":20000000,"step":1,"precision":1,"editor_step":10,"unit":"Watts"},
+      {"id":"MotorDriveCurrentLimitScale","label":"Max Current Scale","group":"Limits","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":5,"unit":"Scalar"},
+      {"id":"MotorBrakingCurrentLimitScale","label":"Min Current Scale","group":"Limits","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":5,"unit":"Scalar"},
+      {"id":"MotorPoleCount","label":"Motor Poles","group":"Hardware","readOnly":true,"minimum":2,"maximum":254,"step":2,"precision":0,"editor_step":2,"unit":"Raw"},
+      {"id":"MotorGearRatio","label":"Gear Ratio","group":"Hardware","readOnly":true,"minimum":100,"maximum":9999000,"step":1,"precision":3,"editor_step":100,"unit":"Scalar"},
+      {"id":"WheelDiameter","label":"Wheel Diameter","group":"Hardware","readOnly":true,"minimum":100,"maximum":999900000,"step":1,"precision":2,"editor_step":100,"unit":"Millimetres"},
+      {"id":"BatteryChemistry","label":"Battery Type","group":"Battery","readOnly":true,"choices":[["Lithium-ion",true],["Lithium iron phosphate",true],["Lead-acid",true]]},
+      {"id":"BatterySeriesCellCount","label":"Battery Cells Series","group":"Battery","readOnly":true,"minimum":1,"maximum":255,"step":1,"precision":0,"editor_step":1,"unit":"Raw"},
+      {"id":"BatteryCapacity","label":"Battery Capacity","group":"Battery","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":3,"editor_step":100,"unit":"AmpHours"},
+      {"id":"BmsType","label":"BMS Type","group":"Battery","readOnly":true,"choices":[["None",true],["VESC BMS",true]]},
+      {"id":"BmsTemperatureLimitingEnabled","label":"BMS temperature limiting","group":"Battery","readOnly":true},
+      {"id":"BmsSocLimitingEnabled","label":"BMS state-of-charge limiting","group":"Battery","readOnly":true},
+      {"id":"BmsMinimumCellVoltageLimitingEnabled","label":"BMS minimum-cell-voltage limiting","group":"Battery","readOnly":true},
+      {"id":"BmsMaximumCellVoltageLimitingEnabled","label":"BMS maximum-cell-voltage limiting","group":"Battery","readOnly":true},
+      {"id":"BmsTemperatureLimitStart","label":"Temperature Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":99,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"BmsTemperatureLimitEnd","label":"Temperature Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":99,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"BmsSocLimitStart","label":"SOC Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":1,"unit":"Scalar"},
+      {"id":"BmsSocLimitEnd","label":"SOC Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":1,"unit":"Scalar"},
+      {"id":"BmsCellMinimumVoltageLimitStart","label":"VCell Min Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCellMinimumVoltageLimitEnd","label":"VCell Min Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCellMaximumVoltageLimitStart","label":"VCell Max Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCellMaximumVoltageLimitEnd","label":"VCell Max Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCanForwardMode","label":"Forward CAN to Local","group":"Battery","readOnly":true,"choices":[["Disabled",false],["USB Only",false],["Any Interface",false]]}
+    ],
+    "app": [
+      {"id":"ControllerId","label":"VESC ID","group":"Hardware","readOnly":true,"minimum":0,"maximum":255,"step":1,"precision":0,"editor_step":1,"unit":"Raw"},
+      {"id":"CommandTimeout","label":"Timeout","group":"Limits","readOnly":true,"minimum":0,"maximum":30000000,"step":1,"precision":0,"editor_step":1,"unit":"Milliseconds"},
+      {"id":"CommandTimeoutBrakeCurrent","label":"Timeout Brake Current","group":"Limits","readOnly":true,"minimum":0,"maximum":50000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"CanStatusRate1","label":"Can Status Rate 1","group":"Hardware","readOnly":true,"minimum":0,"maximum":10000,"step":1,"precision":0,"editor_step":1,"unit":"Hertz"},
+      {"id":"CanStatusRate2","label":"Can Status Rate 2","group":"Hardware","readOnly":true,"minimum":0,"maximum":10000,"step":1,"precision":0,"editor_step":1,"unit":"Hertz"},
+      {"id":"CanBaudRate","label":"CAN Baud Rate","group":"Hardware","readOnly":true,"choices":[["CAN_BAUD_125K",false],["CAN_BAUD_250K",false],["CAN_BAUD_500K",false],["CAN_BAUD_1M",false],["CAN_BAUD_10K",false],["CAN_BAUD_20K",false],["CAN_BAUD_50K",false],["CAN_BAUD_75K",false],["CAN_BAUD_100K",false]]},
+      {"id":"CanMode","label":"CAN Mode","group":"Hardware","readOnly":true,"choices":[["VESC",false],["UAVCAN",false],["Comm Bridge",false],["Unused",false],["UAVCAN and VESC",false]]},
+      {"id":"ApplicationToUse","label":"APP to Use","group":"Hardware","readOnly":true,"choices":[["No App",false],["PPM",false],["ADC",false],["UART",false],["PPM and UART",false],["ADC and UART",false],["Nunchuk (I2C, Nyko Kama)",false],["NRF",false],["Custom User App",false],["PAS",false],["ADC and PAS",false]]},
+      {"id":"KillSwitchMode","label":"Kill Switch Mode","group":"Hardware","readOnly":true,"choices":[["Disabled",false],["PPM Low",false],["PPM High",false],["ADC2 Low",false],["ADC2 High",false]]},
+      {"id":"PpmControlMode","label":"PPM · Control Type","group":"Hardware","readOnly":true,"choices":[["Off",false],["Current",false],["Current No Reverse",false],["Current No Reverse With Brake",false],["Duty Cycle",false],["Duty Cycle No Reverse",false],["PID Speed Control",false],["PID Speed Control No Reverse",false],["Current Hyst Reverse With Brake",false],["Current Smart Reverse",false],["PID Position Control: 180°",false],["PID Position Control: 360°",false]]},
+      {"id":"PpmHysteresis","label":"PPM · Input Deadband","group":"Hardware","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"PpmPulseStart","label":"PPM · Pulselength Start","group":"Hardware","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":4,"editor_step":1000,"unit":"Milliseconds"},
+      {"id":"PpmPulseEnd","label":"PPM · Pulselength End","group":"Hardware","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":4,"editor_step":1000,"unit":"Milliseconds"},
+      {"id":"PpmPulseCenter","label":"PPM · Pulselength Center","group":"Hardware","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":4,"editor_step":1000,"unit":"Milliseconds"},
+      {"id":"PpmSafeStart","label":"PPM · Safe Start","group":"Hardware","readOnly":true,"choices":[["Disabled",true],["Regular",true],["No Fault",true]]},
+      {"id":"PpmRampTimePositive","label":"PPM · Positive Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"PpmRampTimeNegative","label":"PPM · Negative Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"AdcControlMode","label":"ADC · Control Type","group":"Hardware","readOnly":true,"choices":[["Off",false],["Current",false],["Current Reverse Center",false],["Current Reverse Button",false],["Current Reverse ADC2 Brake Button",false],["Current Reverse Button Brake Center",false],["Current No Reverse Brake Center",false],["Current No Reverse Brake Button",false],["Current No Reverse Brake ADC2",false],["Duty Cycle",false],["Duty Cycle Reverse Center",false],["Duty Cycle Reverse Button",false],["PID Speed",false],["PID Speed Reverse Center",false],["PID Speed Reverse Button",false]]},
+      {"id":"AdcHysteresis","label":"ADC · Input Deadband","group":"Hardware","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"AdcVoltageStart","label":"ADC · ADC1 Start Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":330,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcVoltageEnd","label":"ADC · ADC1 End Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":330,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcVoltageMinimum","label":"ADC · ADC1 Abs Min Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":330,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcVoltageMaximum","label":"ADC · ADC1 Abs Max Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":360,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcSafeStart","label":"ADC · Safe Start","group":"Hardware","readOnly":true,"choices":[["Disabled",true],["Regular",true],["No Fault",true]]},
+      {"id":"AdcRampTimePositive","label":"ADC · Positive Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"AdcRampTimeNegative","label":"ADC · Negative Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"NunchukControlMode","label":"Nunchuk · Control Type","group":"Hardware","readOnly":true,"choices":[["Off",false],["Current",false],["Current No Reverse",false],["Current Bidirectional",false]]},
+      {"id":"NunchukHysteresis","label":"Nunchuk · Input Deadband","group":"Hardware","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"NunchukRampTimePositive","label":"Nunchuk · Positive Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"NunchukRampTimeNegative","label":"Nunchuk · Negative Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"ImuType","label":"IMU · IMU Type","group":"Hardware","readOnly":true,"choices":[["IMU_TYPE_OFF",false],["IMU_TYPE_INTERNAL",false],["IMU_TYPE_EXTERNAL_MPU9X50",false],["IMU_TYPE_EXTERNAL_ICM20948",false],["IMU_TYPE_EXTERNAL_BMI160",false],["IMU_TYPE_EXTERNAL_LSM6DS3",false]]},
+      {"id":"ImuMode","label":"IMU · IMU AHRS Mode","group":"Hardware","readOnly":true,"choices":[["AHRS_MODE_MADGWICK",true],["AHRS_MODE_MAHONY",true],["AHRS_MODE_MADGWICK_FUSION",true]]},
+      {"id":"ImuFilter","label":"IMU · Accel/Gyro Filter","group":"Hardware","readOnly":true,"choices":[["IMU_FILTER_LOW",true],["IMU_FILTER_MEDIUM",true],["IMU_FILTER_HIGH",true]]},
+      {"id":"ImuSampleRate","label":"IMU · Sample Rate","group":"Hardware","readOnly":true,"minimum":1,"maximum":10000,"step":1,"precision":0,"editor_step":10,"unit":"Hertz"},
+      {"id":"ImuUseMagnetometer","label":"IMU · Use magnetometer","group":"Hardware","readOnly":true}
+    ]
+  }</script>
   <header>
     <nav id="pick" aria-label="View"></nav>
     <nav id="states" aria-label="Ride state"></nav>
   </header>
+  <section id="scenery" aria-label="Horizon landscape">
+    <strong>Horizon</strong>
+    <select id="season" aria-label="Season"></select>
+    <select id="time" aria-label="Time of day"></select>
+    <button id="compare" aria-controls="gallery">All times</button><button id="cycle">Play day</button
+    ><button id="ambient">Pause scene</button>
+  </section>
+  <div id="gallery" hidden></div>
   <div id="views"></div>
   <footer>
     <div class="rangeGroup">
@@ -234,6 +1455,7 @@
     <button id="motion"></button>
   </footer>
   <p id="note" role="status"></p>
+  <div style="text-align: center"><a href="#app" style="color: inherit">Explore the Horizon app</a></div>
   <script>
     const names = ["Horizon", "Apex", "Echo"],
       modes = ["Cruise", "Push", "Alarm", "Signal lost"];
@@ -253,6 +1475,8 @@
       { speed: "—", room: null, bat: null, trip: "16.9", power: "—", temp: "—", range: null },
     ];
     let speed, room, bat, trip, power, temp, lost, alertColor;
+    const warningLabels = ["", "Low headroom", "Headroom alarm", "Telemetry lost"];
+    const tabAccent = (normal) => (state === 2 ? "#ffb5a9" : alertColor || normal);
     function lastMetric() {
       if (!lost && rangeIndex === 0) return ["Est. range", data[state].range, "mi"];
       if (!lost && rangeIndex === 1) return ["Est. range", "Learning", ""];
@@ -311,13 +1535,17 @@
       "/>";
     const dot = (x, y, r, c, ex = "") =>
       '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + c + '" ' + ex + "/>";
-    const grad = (id, colors, dir = 'x2="0" y2="1"') =>
+    const grad = (id, colors, dir = 'x2="0" y2="1"', offsets = []) =>
       '<linearGradient id="' +
       id +
       '" ' +
       dir +
       ">" +
-      colors.map((c, i) => '<stop offset="' + i / (colors.length - 1) + '" stop-color="' + c + '"/>').join("") +
+      colors
+        .map(
+          (c, i) => '<stop offset="' + (offsets[i] ?? i / (colors.length - 1)) + '" stop-color="' + c + '"/>',
+        )
+        .join("") +
       "</linearGradient>";
     const group = (transform, str) => '<g transform="' + transform + '">' + str + "</g>";
     const mono = 'class="tech"';
@@ -342,7 +1570,8 @@
           let x = 56 + i * 93,
             ink = i === 0 ? c : dim;
           return (
-            icon(i, x - 12, 741, ink) + txt(x, 784, ["Ride", "Map", "Tune", "More"][i], 13, ink, 600, "middle")
+            icon(i, x - 12, 741, ink) +
+            txt(x, 784, ["Ride", "Map", "Tune", "More"][i], 13, ink, 600, "middle")
           );
         }) +
         rect(137, 803, 116, 4, dim, 2, 'opacity=".54"')
@@ -374,7 +1603,7 @@
     }
     function status(y) {
       if (!state) return "";
-      let str = ["", "Low headroom", "Headroom alarm", "Telemetry lost"][state];
+      let str = warningLabels[state];
       return (
         rect(0, y - 23, 390, 34, alertColor) + txt(195, y, "⚠  " + str, 16, "#110e10", 750, "middle", 0.05)
       );
@@ -437,22 +1666,408 @@
     function val(n) {
       return n === null ? "—" : n + "%";
     }
-    function art(inside) {
+    // Keep the tint below the instrument text and the edge above the artwork.
+    // Each SVG needs its own paint servers, including in the time gallery.
+    function warningLight(id) {
+      if (!state || lost) return "";
+      const tint = state === 2 ? "#ff3626" : "#ff9f16";
+      const strength = state === 2 ? 0.52 : 0.38;
+      const falloff = [strength, 0.1, 0, 0, 0.1, strength];
+      function light(axis, dir, positions) {
+        const name = id + axis;
+        const stops = falloff
+          .map(
+            (alpha, i) =>
+              '<stop offset="' + positions[i] + '" stop-color="' + tint + '" stop-opacity="' + alpha + '"/>',
+          )
+          .join("");
+        return (
+          '<defs><linearGradient id="' +
+          name +
+          '" ' +
+          dir +
+          ">" +
+          stops +
+          "</linearGradient></defs>" +
+          rect(0, 0, 390, 814, "url(#" + name + ")")
+        );
+      }
       return (
-        '<svg viewBox="0 0 390 814" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' + inside + "</svg>"
+        rect(0, 0, 390, 814, tint, 0, 'opacity="' + (state === 2 ? 0.105 : 0.055) + '"') +
+        light("sides", 'x2="1" y2="0"', [0, 0.08, 0.24, 0.76, 0.92, 1]) +
+        light("ends", 'x2="0" y2="1"', [0, 0.05, 0.17, 0.83, 0.95, 1])
       );
     }
-    function horizon() {
+    function warningEdge() {
+      if (!state || lost) return "";
+      const width = state === 2 ? 5 : 2.5;
+      return rect(
+        width / 2,
+        width / 2,
+        390 - width,
+        814 - width,
+        "none",
+        29 - width / 2,
+        'stroke="' + alertColor + '" stroke-width="' + width + '" pointer-events="none"',
+      );
+    }
+    function art(inside) {
+      return (
+        '<svg viewBox="0 0 390 814" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+        inside +
+        warningEdge() +
+        "</svg>"
+      );
+    }
+    // Sky colors run from the status bar to the valley floor. The landscape
+    // is an illustration, independent of device location, clock and telemetry.
+    const seasons = ["Spring", "Summer", "Autumn", "Winter"];
+    const times = ["Dawn", "Sunrise", "Morning", "Noon", "Afternoon", "Sunset", "Dusk", "Night"];
+    const skies = {
+      Dawn: {
+        sky: ["#0e193c", "#253467", "#665494", "#e69ca7", "#ffdfab"],
+        hills: ["#b37798", "#755782", "#423d68", "#282744", "#1f1b36"],
+        stars: 84,
+        celestial: [82, 228, 17],
+      },
+      Sunrise: {
+        sky: ["#201936", "#5c385b", "#a0505f", "#ffac66", "#fff5ac"],
+        hills: ["#f09a62", "#b55857", "#773850", "#4a2748", "#2c1f35"],
+        stars: 18,
+        celestial: [113, 301, 49],
+      },
+      Morning: {
+        sky: ["#79b9e4", "#a9def1", "#f7eadb", "#fff6d6", "#fff2cf"],
+        hills: ["#a2b9b9", "#779b9c", "#466e80", "#2f485f", "#1b293e"],
+        stars: 0,
+        celestial: [61, 231, 32],
+      },
+      Noon: {
+        sky: ["#59b9f4", "#7dd4f9", "#a8e4f7", "#ccf6ff", "#e3f9ff"],
+        hills: ["#7bb3cf", "#528fae", "#376387", "#263f63", "#142038"],
+        stars: 0,
+        celestial: [211, 58, 20],
+      },
+      Afternoon: {
+        sky: ["#84becc", "#a5d0ce", "#ffdfa6", "#ffcd78", "#ffaf5b"],
+        hills: ["#db9e65", "#a27059", "#725055", "#44364b", "#251d34"],
+        stars: 0,
+        celestial: [327, 232, 37],
+      },
+      Sunset: {
+        sky: ["#161326", "#3c2e54", "#9b5873", "#ff966e", "#ffcc82"],
+        hills: ["#dc7565", "#a54f5e", "#733b56", "#452a47", "#261d34"],
+        stars: 61,
+        celestial: [270, 303, 57],
+      },
+      Dusk: {
+        sky: ["#0a0b29", "#262154", "#54347f", "#a2539c", "#ff906c"],
+        hills: ["#995897", "#663d80", "#392862", "#211c42", "#181630"],
+        stars: 112,
+        celestial: [314, 227, 21],
+      },
+      Night: {
+        sky: ["#030918", "#07122c", "#0d2050", "#214576", "#3d7399"],
+        hills: ["#34557e", "#243862", "#19254b", "#121932", "#101527"],
+        stars: 180,
+        celestial: [286, 242, 32],
+      },
+    };
+    const landscapes = {
+      Spring: {
+        accent: "#ffadca",
+        tint: "#ffafce",
+        hills: ["#ecc3d5", "#92657c", "#624052", "#3b2b46", "#26182e"],
+        leaves: ["#ffdfeb", "#f9a5c1", "#c45e88", "#963e69"],
+      },
+      Summer: {
+        accent: "#ffad83",
+        tint: "#ffdc89",
+        hills: ["#95cebf", "#429e8b", "#1d736c", "#115253", "#122e38"],
+      },
+      Autumn: {
+        accent: "#ffc066",
+        tint: "#ffb95d",
+        hills: ["#ffb946", "#d67022", "#993916", "#622021", "#301a27"],
+        leaves: ["#ffd876", "#ff972a", "#e84919", "#a32217"],
+      },
+      Winter: {
+        accent: "#a4e4ff",
+        tint: "#8bddff",
+        hills: ["#d0ebff", "#90b7de", "#537eaf", "#2b507e", "#172c51"],
+      },
+    };
+    let season = "Summer",
+      time = "Sunset";
+    function blend(a, b, amount) {
+      const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      const end = rgb(b);
+      return (
+        "#" +
+        rgb(a)
+          .map((v, i) =>
+            Math.round(v + (end[i] - v) * amount)
+              .toString(16)
+              .padStart(2, "0"),
+          )
+          .join("")
+      );
+    }
+    function sceneColors(season, time) {
+      const light = skies[time],
+        land = landscapes[season];
+      const day = light.stars === 0,
+        night = time === "Night",
+        original = season === "Summer" && time === "Sunset";
+      const weight = original ? 0 : night ? 0.24 : day ? 0.75 : time === "Dusk" ? 0.35 : 0.5;
+      const sky = light.sky.map((color, i) =>
+        blend(color, land.tint, original ? 0 : (i + 1) * (night ? 0.009 : 0.042)),
+      );
+      if (!day) sky[2] = blend(sky[2], "#191035", 0.24);
+      const hills = light.hills.map((color, i) => blend(color, land.hills[i], weight));
+      const ink = day ? "#102238" : "#fff5e8";
+      return { ...light, ...land, day, night, original, sky, hills, ink };
+    }
+    function lighting(time, season, p, rand) {
+      const [x, y, r] = p.celestial;
+      const crescent = time === "Dawn" || time === "Dusk";
+      const moon = crescent || p.night;
+      const haze = moon ? "#98c9ff" : p.day ? "#ffffed" : "#ffe997";
+      const halo =
+        '<radialGradient id="halo"><stop stop-color="' +
+        haze +
+        '" stop-opacity="' +
+        (moon ? 0.43 : 0.87) +
+        '"/><stop offset="1" stop-color="' +
+        (moon ? "#89a9ff" : p.day ? "#fffbe0" : "#ff9345") +
+        '" stop-opacity="0"/></radialGradient>';
+      const sun = grad(
+        "sun",
+        moon
+          ? ["#ffffff", "#d4edff", "#b5d6ff"]
+          : p.day
+            ? ["#ffffff", "#fffde5"]
+            : ["#fffecd", "#ffe5a1", "#ffa36a"],
+      );
+      let scene =
+        "<defs>" +
+        halo +
+        sun +
+        "</defs>" +
+        rect(0, 0, 390, 358, "url(#sky)") +
+        dot(x, y + (p.original ? 11 : 0), p.original ? 176 : r * 3.1, "url(#halo)");
+      if (p.night && season === "Winter") {
+        scene += "<defs>" + grad("aurora", ["#63ffee00", "#58ffd994", "#b2ffe393"]) + "</defs>";
+        scene += path(
+          "M-15 75 Q70 52 146 115 T404 38 L402 156 C310 172 267 218 194 205 S98 98 -15 164Z",
+          "url(#aurora)",
+          "none",
+          1,
+          'filter="url(#glow)" class="veil" opacity=".64"',
+        );
+        scene += path(
+          "M-10 114 C119 50 141 255 400 126 L400 194 Q279 267 154 208 T-10 213Z",
+          "url(#aurora)",
+          "none",
+          1,
+          'filter="url(#glow)" class="veil" style="animation-delay:-3s" opacity=".45"',
+        );
+      }
+      scene +=
+        '<g class="starlight">' +
+        seq(p.stars, () =>
+          dot(
+            rand() * 390,
+            rand() * (p.night ? 310 : 225),
+            0.35 + rand() * (p.night ? 1 : 0.66),
+            "white",
+            'opacity="' + (0.1 + rand() * (p.night ? 0.84 : 0.5)) + '"',
+          ),
+        ) +
+        "</g>";
+      if (crescent) {
+        scene += group(
+          "translate(" + x + " " + y + ") scale(" + (time === "Dawn" ? -1 : 1) + " 1)",
+          path(
+            "M0 -" +
+              r +
+              "a" +
+              r +
+              " " +
+              r +
+              " 0 1 1 -" +
+              r +
+              " " +
+              r +
+              "Q" +
+              r * 0.4 +
+              " " +
+              r * 0.15 +
+              " 0 -" +
+              r +
+              "Z",
+            "#fff7df",
+          ),
+        );
+      } else scene += dot(x, y, r, "url(#sun)");
+      if (p.day) {
+        const cloud =
+          "M0 0Q6 -7 23 -6Q32 -19 43 -15Q54 -40 79 -22Q89 -23 97 -11Q118 -12 121 -6Q132 -6 144 0Z";
+        const shift = time === "Morning" ? 65 : time === "Afternoon" ? -80 : 0;
+        scene +=
+          '<g class="sky-drift">' +
+          seq(6, (i) =>
+            group(
+              "translate(" +
+                (-93 + i * 81 + shift) +
+                " " +
+                (235 + rand() * 55) +
+                ") scale(" +
+                (0.46 + rand() * 0.76) +
+                ")",
+              path(cloud, "#fffefa", "none", 1, 'opacity=".77"'),
+            ),
+          ) +
+          "</g>";
+        scene += seq(5, (i) =>
+          group(
+            "translate(" +
+              ((time === "Morning" ? 256 : 91) + i * 13) +
+              " " +
+              (245 + Math.abs(2 - i) * 5 + rand() * 5) +
+              ") scale(" +
+              (0.52 + rand() * 0.64) +
+              ")",
+            path("M-7 -2Q-2 -3 0 2Q3 -3 8 -2", "none", "#29415a", 1.4),
+          ),
+        );
+      } else if (!p.night)
+        scene +=
+          '<g class="sky-drift">' +
+          seq(13, () =>
+            rect(
+              rand() * 350,
+              236 + rand() * 81,
+              32 + rand() * 98,
+              0.45 + rand() * 1.4,
+              "#fff1be",
+              1,
+              'opacity=".28"',
+            ),
+          ) +
+          "</g>";
+      return scene;
+    }
+    function particlesForSeason(season, p, rand) {
+      const summer = season === "Summer";
+      const winter = season === "Winter";
+      const particles = seq(winter ? 56 : summer ? 18 : 23, (i) => {
+        const x = rand() * 420 - 35,
+          y = summer ? 365 + rand() * 84 : winter ? 276 + rand() * 40 : 300 + rand() * 17;
+        const style =
+          'class="' +
+          (summer ? "firefly" : "particle") +
+          '" style="animation-delay:-' +
+          (rand() * 12).toFixed(2) +
+          "s;animation-duration:" +
+          (4 + rand() * 6).toFixed(2) +
+          's"';
+        let shape;
+        if (winter) shape = dot(0, 0, 0.6 + rand() * 1.4, "#f6fcff");
+        else if (summer) shape = dot(0, 0, 4, "#ffe680", 'opacity=".2"') + dot(0, 0, 1.25, "#fff0a6");
+        else if (season === "Spring") shape = path("M-4 1Q0 -5 4 -2Q4 2 -4 1", "#ffcee6");
+        else shape = path("M-4 0L-3 -2L-1 -1L0 -5L2 -2L4 -3L3 0L5 1L0 3Z", p.leaves[i % 3]);
+        return group(
+          "translate(" + Math.round(x) + " " + Math.round(y) + ")",
+          "<g " + style + ">" + shape + "</g>",
+        );
+      });
+      return (
+        particles +
+        path(
+          "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
+          "none",
+          "#fffce8",
+          2.6,
+          'class="traveler" pathLength="100"',
+        )
+      );
+    }
+    function evergreens(snow, p, rand) {
+      const pine =
+        "M0 -104L-8 -82L-4 -83L-14 -64L-8 -66L-19 -48L-11 -50L-24 -31L-14 -34L-29 -10L-3 -15L-2 0H2L3 -15L29 -10L14 -34L24 -31L11 -50L19 -48L8 -66L14 -64L4 -83L8 -82Z";
+      const frost =
+        "M0 -104L-8 -82L-2 -87L2 -84L3 -89L8 -82Z M-5 -80L-14 -64L-3 -70L2 -67L4 -72L14 -64L8 -76L1 -77Z M-10 -62L-19 -48L-5 -54L0 -52L4 -56L19 -48L12 -58L4 -58Z M-14 -46L-24 -31L-5 -39L2 -36L7 -42L24 -31L16 -42L6 -43Z M-18 -28L-29 -10L-9 -20L-1 -17L9 -22L29 -10L18 -25L6 -26Z";
+      const tree = (x, y, scale, shade) =>
+        group(
+          "translate(" + x + " " + y + ") scale(" + scale + ")",
+          path(pine, shade) + (snow ? path(frost, p.night ? "#759bbb" : "#d9efff") : ""),
+        );
+      return seq(2, (i) =>
+        group(
+          i ? "translate(390 0) scale(-1 1)" : "",
+          seq(12, (j) => tree(j * 8, 377 + rand() * 15, 0.15 + rand() * 0.35, p.hills[3])) +
+            tree(49, 404, 0.68, p.hills[4]) +
+            tree(11, 426, i ? 1.24 : 1.04, "#111b28") +
+            tree(73, 399, 0.39, "#121625"),
+        ),
+      );
+    }
+    function canopy(season, p, rand) {
+      const spring = season === "Spring";
+      const leaves = p.leaves.map((c) => blend(c, p.hills[4], p.night ? 0.53 : 0.06));
+      const branch = path(
+        "M-8 453Q23 390 10 362L-5 350L-5 340L13 357Q15 336 34 312L23 342Q65 337 93 310Q76 335 47 343L54 344L84 347L39 347Q10 364 45 370L80 359L45 375L26 374L15 446Z",
+        "#21162a",
+      );
+      const cluster = (x, y, size) =>
+        group(
+          "translate(" + x + " " + y + ") scale(" + size + ")",
+          seq(45, (i) => {
+            const a = rand() * Math.PI * 2,
+              r = Math.sqrt(rand()),
+              u = r * Math.cos(a) * 23,
+              v = r * Math.sin(a) * 16;
+            const level = Math.max(0, Math.min(3, Math.floor((v + 16) / 10 + rand() * 0.8)));
+            return dot(u, v, (spring ? 3.4 : 4.5) + rand() * 3.8, leaves[level]);
+          }) + seq(20, () => dot(rand() * 46 - 23, rand() * 22 - 15, rand() * 1.5 + 0.8, leaves[0])),
+        );
+      return seq(2, (i) =>
+        group(
+          i ? "translate(390 0) scale(-.79 .9) translate(0 48)" : "",
+          branch +
+            cluster(10, 348, 1.25) +
+            cluster(33, 315, 1.1) +
+            cluster(68, 328, 0.77) +
+            cluster(89, 311, 0.56) +
+            cluster(53, 366, 0.69) +
+            cluster(80, 354, 0.44),
+        ),
+      );
+    }
+    function snowyPeaks(p) {
+      const highlights = p.night ? "#90b2da" : "#f4f8ff";
+      return (
+        path("M-8 325L89 245L125 283L145 268L208 333L300 272L321 290L361 244L405 292V360H-8Z", p.hills[0]) +
+        path(
+          "M89 245L120 326L173 329L145 268L125 283ZM300 272L334 340L389 317L361 244L321 290Z",
+          p.hills[1],
+        ) +
+        path(
+          "M42 284L89 245L125 283L100 271L106 284L82 260L78 279L73 270ZM125 283L145 268L176 300L145 281L137 293L139 281ZM272 291L300 272L321 290L296 282L292 292L288 286ZM321 290L361 244L392 278L365 259L358 278L354 264Z",
+          highlights,
+        )
+      );
+    }
+    function landscape(season, time, p) {
+      const { hills, accent: c } = p;
       // Repeat the same landscape on each render.
       let seed = 177;
       const rand = () => {
         seed = (seed * 16807) % 2147483647;
         return seed / 2147483647;
       };
-      let c = "#ffad83",
-        ink = "#fff5e8",
-        dim = "#c9bdca",
-        accent = alertColor || c;
+
       const ridge = (pts, col, rough = 1) => {
         let d = "M-2 470";
         for (let j = 1; j < pts.length; j++) {
@@ -468,145 +2083,153 @@
         }
         return path(d + "  L392 405 L392 470Z", col);
       };
-      return art(
+      return (
         "<defs>" +
-          grad("sky", ["#161326", "#3c2e54", "#9b5873", "#ff966e", "#ffcc82"]) +
-          grad("sun", ["#fffecd", "#ffe5a1", "#ffa36a"]) +
-          grad("near", ["#261d34", "#121019"]) +
-          grad("trail", ["#fff1bf", "#ffad79", "#f76a58"]) +
-          '<radialGradient id="halo"><stop stop-color="#ffe997" stop-opacity=".87"/><stop offset="1" stop-color="#ff9345" stop-opacity="0"/></radialGradient><filter id="glow"><feGaussianBlur stdDeviation="5"/></filter></defs>' +
-          rect(0, 0, 390, 814, "#121019") +
-          rect(0, 0, 390, 358, "url(#sky)") +
-          dot(270, 314, 176, "url(#halo)") +
-          seq(61, () =>
-            dot(
-              rand() * 390,
-              rand() * 225,
-              0.35 + rand() * 0.66,
-              "white",
-              'opacity="' + (0.1 + rand() * 0.5) + '"',
-            ),
+        grad("sky", p.sky, undefined, p.day ? [] : [0, 0.25, 0.61, 0.82, 1]) +
+        grad("near", [hills[4], "#121019"]) +
+        grad(
+          "trail",
+          p.original ? ["#fff1bf", "#ffad79", "#f76a58"] : ["#fff6dc", c, blend(c, "#ffffff", 0.2)],
+        ) +
+        '<filter id="glow"><feGaussianBlur stdDeviation="5"/></filter></defs>' +
+        rect(0, 0, 390, 814, "#121019") +
+        lighting(time, season, p, rand) +
+        ridge(
+          [
+            [0, 297],
+            [26, 284],
+            [64, 305],
+            [110, 284],
+            [122, 288],
+            [145, 278],
+            [173, 296],
+            [189, 292],
+            [225, 314],
+            [248, 315],
+            [278, 309],
+            [300, 314],
+            [344, 289],
+            [364, 297],
+            [390, 285],
+          ],
+          hills[0],
+          1.3,
+        ) +
+        (season === "Winter" ? snowyPeaks(p) : "") +
+        ridge(
+          [
+            [0, 279],
+            [51, 299],
+            [74, 292],
+            [117, 314],
+            [145, 307],
+            [192, 326],
+            [224, 324],
+            [259, 339],
+            [322, 311],
+            [339, 313],
+            [390, 297],
+          ],
+          hills[1],
+          1.5,
+        ) +
+        ridge(
+          [
+            [0, 308],
+            [29, 314],
+            [55, 311],
+            [77, 324],
+            [103, 322],
+            [168, 345],
+            [212, 343],
+            [257, 352],
+            [309, 326],
+            [323, 331],
+            [370, 305],
+            [390, 302],
+          ],
+          hills[2],
+          1.8,
+        ) +
+        ridge(
+          [
+            [0, 325],
+            [28, 342],
+            [61, 343],
+            [106, 362],
+            [145, 355],
+            [173, 363],
+            [232, 355],
+            [250, 351],
+            [304, 342],
+            [332, 349],
+            [390, 322],
+          ],
+          hills[3],
+          1.1,
+        ) +
+        ridge(
+          [
+            [0, 346],
+            [26, 356],
+            [73, 363],
+            [139, 381],
+            [219, 370],
+            [306, 361],
+            [390, 337],
+          ],
+          "url(#near)",
+          1.1,
+        ) +
+        (!p.original ? (p.leaves ? canopy(season, p, rand) : evergreens(season === "Winter", p, rand)) : "") +
+        seq(p.day ? 0 : 55, (i) => {
+          let x = rand() * 390,
+            y = 360 + rand() * 15 - Math.abs(x - 180) * 0.095;
+          return dot(x, y, 0.35 + rand() * 0.85, "#ffc597", 'opacity="' + (0.32 + rand() * 0.64) + '"');
+        }) +
+        path(
+          "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
+          "none",
+          p.original ? "#ff805c" : c,
+          6,
+          'filter="url(#glow)" opacity=".65"',
+        ) +
+        path(
+          "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 94 448 L80 451 C310 410 215 398 158 393 S86 376 205 366 S191 357 248 347",
+          "url(#trail)",
+        ) +
+        dot(81, 448, 11, p.original ? "#fa7753" : c, 'opacity=".25"') +
+        dot(81, 448, 5, "#fff5e8") +
+        particlesForSeason(season, p, rand) +
+        rect(0, 469, 390, 32, "#121019")
+      );
+    }
+    function horizon(period = time, marker = 20) {
+      const p = sceneColors(season, period);
+      const c = p.accent,
+        ink = "#fff5e8",
+        dim = "#c9bdca",
+        accent = alertColor || c;
+      return art(
+        '<g class="scenery-art"' +
+          (lost ? ' style="filter:saturate(.18)"' : "") +
+          ">" +
+          landscape(season, period, p) +
+          "</g>" +
+          warningLight("horizon") +
+          topBar(p.day ? p.ink : c, p.ink) +
+          txt(190, 195, speed, 149, p.ink, 610, "middle", -10) +
+          txt(
+            195,
+            225,
+            "mph",
+            23,
+            p.ink,
+            650,
+            "middle",
+            0.2,
+            p.day ? "" : 'style="filter:drop-shadow(0 1px 3px #161023cc)"',
           ) +
-          dot(270, 303, 57, "url(#sun)") +
-          seq(13, (i) =>
-            rect(
-              rand() * 350,
-              236 + rand() * 81,
-              32 + rand() * 98,
-              0.45 + rand() * 1.4,
-              "#fff1be",
-              1,
-              'opacity=".28"',
-            ),
-          ) +
-          ridge(
-            [
-              [0, 297],
-              [26, 284],
-              [64, 305],
-              [110, 284],
-              [122, 288],
-              [145, 278],
-              [173, 296],
-              [189, 292],
-              [225, 314],
-              [248, 315],
-              [278, 309],
-              [300, 314],
-              [344, 289],
-              [364, 297],
-              [390, 285],
-            ],
-            "#dc7565",
-            1.3,
-          ) +
-          ridge(
-            [
-              [0, 279],
-              [51, 299],
-              [74, 292],
-              [117, 314],
-              [145, 307],
-              [192, 326],
-              [224, 324],
-              [259, 339],
-              [322, 311],
-              [339, 313],
-              [390, 297],
-            ],
-            "#a54f5e",
-            1.5,
-          ) +
-          ridge(
-            [
-              [0, 308],
-              [29, 314],
-              [55, 311],
-              [77, 324],
-              [103, 322],
-              [168, 345],
-              [212, 343],
-              [257, 352],
-              [309, 326],
-              [323, 331],
-              [370, 305],
-              [390, 302],
-            ],
-            "#733b56",
-            1.8,
-          ) +
-          ridge(
-            [
-              [0, 325],
-              [28, 342],
-              [61, 343],
-              [106, 362],
-              [145, 355],
-              [173, 363],
-              [232, 355],
-              [250, 351],
-              [304, 342],
-              [332, 349],
-              [390, 322],
-            ],
-            "#452a47",
-            1.1,
-          ) +
-          ridge(
-            [
-              [0, 346],
-              [26, 356],
-              [73, 363],
-              [139, 381],
-              [219, 370],
-              [306, 361],
-              [390, 337],
-            ],
-            "url(#near)",
-            1.1,
-          ) +
-          seq(55, (i) => {
-            let x = rand() * 390,
-              y = 360 + rand() * 15 - Math.abs(x - 180) * 0.095;
-            return dot(x, y, 0.35 + rand() * 0.85, "#ffc597", 'opacity="' + (0.32 + rand() * 0.64) + '"');
-          }) +
-          path(
-            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
-            "none",
-            "#ff805c",
-            6,
-            'filter="url(#glow)" opacity=".65"',
-          ) +
-          path(
-            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 94 448 L80 451 C310 410 215 398 158 393 S86 376 205 366 S191 357 248 347",
-            "url(#trail)",
-          ) +
-          dot(81, 448, 11, "#fa7753", 'opacity=".25"') +
-          dot(81, 448, 5, ink) +
-          rect(0, 469, 390, 32, "#121019") +
-          topBar(c, ink) +
-          txt(190, 195, speed, 149, ink, 610, "middle", -10) +
-          txt(195, 225, "mph", 23, ink, 650, "middle", 0.2) +
           status(263) +
           txt(24, 498, "PWM headroom", 16, dim, 530) +
           txt(23, 555, val(room), 54, accent, 625, "start", -2.6) +
@@ -614,7 +2237,7 @@
           txt(367, 555, val(bat), 54, ink, 600, "end", -2.6) +
           rect(24, 572, 150, 6, "#413648", 3) +
           rect(24, 572, (room || 0) * 1.5, 6, accent, 3) +
-          line(54, 568, 54, 582, "#ff6657", 2) +
+          line(24 + 1.5 * marker, 568, 24 + 1.5 * marker, 582, "#ff6657", 2) +
           rect(215, 572, 151, 6, "#413648", 3) +
           rect(215, 572, (bat || 0) * 1.51, 6, ink, 3) +
           line(24, 612, 366, 612, "#382e3b") +
@@ -623,7 +2246,7 @@
             ["Power", power, lost ? "" : "kW"],
             lastMetric(),
           ]) +
-          tabs(c, dim),
+          tabs(tabAccent(c), dim),
       );
     }
     function apex() {
@@ -654,6 +2277,7 @@
           rect(0, 0, 390, 814, blk) +
           path("M0 0H390V319H286L248 356H0Z", color) +
           path("M0 56H390V96H229L177 150H0Z", "url(#mesh)") +
+          warningLight("apex") +
           topBar(blk, blk, true) +
           line(22, 68, 368, 68, blk, 1.4) +
           txt(24, 105, "MPH", 22, blk, 800, "start", -0.8, 'font-style="italic"') +
@@ -661,14 +2285,7 @@
           group("translate(48 127) skewX(-10) scale(1.32 1.51)", number) +
           (!state
             ? seq(12, (i) => path("M" + (22 + i * 13) + " 331l10 -22h7l-10 22Z", blk))
-            : txt(
-                23,
-                335,
-                "⚠ " + ["", "Low headroom", "Headroom alarm", "Telemetry lost"][state],
-                19,
-                blk,
-                800,
-              )) +
+            : txt(23, 335, "⚠ " + warningLabels[state], 19, blk, 800)) +
           txt(23, 404, "PWM HEADROOM", 15, dim, 600, "start", 1, mono) +
           txt(20, 470, val(room), 74, color, 830, "start", -4, 'font-style="italic"') +
           seq(32, (i) => {
@@ -705,7 +2322,7 @@
             ["Power", power, lost ? "" : "kW"],
             lastMetric(),
           ]) +
-          tabs("#dcff31", dim),
+          tabs(tabAccent("#dcff31"), dim),
       );
     }
     // Decorative motion. Only the right endpoint uses the current headroom fixture.
@@ -767,10 +2384,13 @@
           '<radialGradient id="ocean"><stop stop-color="#183444"/><stop offset="1" stop-color="#06090e"/></radialGradient><filter id="haze" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="6"/></filter></defs>' +
           rect(0, 0, 390, 814, "#06090e") +
           '<ellipse cx="239" cy="344" rx="285" ry="275" fill="url(#ocean)"/>' +
-          topBar(c, ink) +
+          warningLight("echo") +
+          topBar(alertColor || c, ink) +
           txt(192, 211, speed, 156, ink, 350, "middle", -11) +
           txt(195, 249, "mph", 23, dim, 500, "middle", 1) +
-          seq(36, (i) => line(15 + i * 10.25, 458, 15 + i * 10.25, 458 - (i % 5 === 0 ? 9 : 4), "#638096", 1)) +
+          seq(36, (i) =>
+            line(15 + i * 10.25, 458, 15 + i * 10.25, 458 - (i % 5 === 0 ? 9 : 4), "#638096", 1),
+          ) +
           '<g id="ribbon" transform="' +
           (state ? "translate(0 127) scale(1 .72)" : "translate(0 12)") +
           '">' +
@@ -789,7 +2409,7 @@
           ]) +
           rect(28, 687, 94, 4, "#323f48", 2) +
           rect(28, 687, 0.94 * (bat || 0), 4, c, 2) +
-          tabs(c, dim),
+          tabs(tabAccent(c), dim),
       );
     }
     const views = ["All", ...names],
@@ -812,16 +2432,151 @@
         button.setAttribute("aria-pressed", String(index === i)),
       );
     }
+    let comparing = false;
+    let moving = !motionPreference.matches,
+      cycling = false,
+      dayTimer;
+    function updateDay() {
+      clearTimeout(dayTimer);
+      if (focusIndex > 0 || comparing || lost) cycling = false;
+      $("cycle").disabled = lost;
+      $("ambient").disabled = lost;
+      document.body.classList.toggle("still", !moving || document.hidden || lost);
+      $("ambient").textContent = moving ? "Pause scene" : "Animate scene";
+      $("cycle").textContent = cycling ? "Stop day" : "Play day";
+      $("cycle").setAttribute("aria-pressed", String(cycling));
+      if (cycling && !document.hidden) dayTimer = setTimeout(nextPeriod, 3500);
+    }
+    function scopeSvg(svg, prefix) {
+      return svg.replaceAll('id="', 'id="' + prefix).replaceAll("url(#", "url(#" + prefix);
+    }
+    function nextPeriod() {
+      const face = screens[0].button;
+      const previous = scopeSvg(face.firstElementChild.outerHTML, "prev-");
+      time = times[(times.indexOf(time) + 1) % times.length];
+      commitView();
+      face.insertAdjacentHTML("beforeend", previous);
+      const layer = face.lastElementChild;
+      layer.classList.add("outgoing");
+      // A wipe keeps the numerals legible when the sky changes between dark and light.
+      const frames =
+        time === "Morning" || time === "Sunset"
+          ? [{ clipPath: "inset(0 0 0 0)" }, { clipPath: "inset(0 0 0 100%)" }]
+          : [{ opacity: 1 }, { opacity: 0 }];
+      const transition = layer.animate(frames, { duration: 950, easing: "ease-in-out" });
+      transition.onfinish = () => layer.remove();
+    }
+    $("ambient").onclick = () => {
+      moving = !moving;
+      if (!moving) {
+        cycling = false;
+        document.querySelector(".outgoing")?.remove();
+      }
+      updateDay();
+    };
+    $("cycle").onclick = () => {
+      cycling = !cycling;
+      if (cycling) {
+        moving = true;
+        comparing = false;
+        focusIndex = 0;
+        time = "Dawn";
+      }
+      commitView();
+    };
+    motionPreference.addEventListener("change", () => {
+      moving = !motionPreference.matches;
+      cycling = false;
+      updateDay();
+    });
+    document.addEventListener("visibilitychange", updateDay);
+
+    function horizonControls() {
+      updateDay();
+      $("scenery").hidden = focusIndex > 0;
+      $("season").value = season;
+      $("time").value = time;
+      $("compare").setAttribute("aria-expanded", String(comparing));
+      $("compare").textContent = comparing ? "Close gallery" : "All times";
+      $("gallery").hidden = !comparing;
+      if (!comparing) {
+        $("gallery").replaceChildren();
+        return;
+      }
+      // Scope gradient and filter IDs so every thumbnail retains its own sky.
+      $("gallery").replaceChildren(
+        ...times.map((period, index) => {
+          const node = document.createElement("button");
+          const svg = scopeSvg(horizon(period).replace("390 814", "390 468"), "t" + index + "-");
+          node.innerHTML = svg + "<span>" + period + "</span>";
+          node.setAttribute("aria-label", season + " " + period);
+          node.setAttribute("aria-pressed", String(time === period));
+          node.onclick = () => {
+            time = period;
+            comparing = false;
+            focusIndex = 0;
+            commitView();
+            $("time").focus();
+          };
+          return node;
+        }),
+      );
+    }
+    function selection(id, options, apply) {
+      const select = $(id);
+      options.forEach((label) => select.add(new Option(label, label)));
+      select.onchange = () => {
+        cycling = false;
+        apply(select.value);
+        commitView();
+      };
+    }
+    selection("season", seasons, (value) => (season = value));
+    selection("time", times, (value) => {
+      time = value;
+      comparing = false;
+      focusIndex = 0;
+    });
+    $("compare").onclick = () => {
+      comparing = !comparing;
+      commitView();
+    };
+    function choice(options, key, fallback) {
+      return options[keys(options).indexOf(key)] ?? fallback;
+    }
     function fromLink() {
-      const [face, ride, range] = location.hash.slice(1).toLowerCase().split("/");
+      const [mode, section] = location.hash.slice(1).toLowerCase().split("/");
+      document.body.classList.toggle("appMode", mode === "app");
+      if (mode === "app") {
+        cycling = false;
+        comparing = false;
+        focusIndex = 0;
+        state = 0;
+        rangeIndex = 0;
+        draw();
+        horizonApp(section);
+        return;
+      }
+      cycling = false;
+      const [face, ride, range, seasonKey, period, layout] = location.hash.slice(1).toLowerCase().split("/");
+      season = choice(seasons, seasonKey, "Summer");
+      time = choice(times, period, "Sunset");
       const selected = keys(views).indexOf(face);
       focusIndex = selected < 0 ? (narrow.matches ? 0 : -1) : selected - 1;
+      comparing = focusIndex <= 0 && layout === "gallery";
       state = Math.max(0, keys(modes).indexOf(ride));
       rangeIndex = Math.max(0, keys(ranges).indexOf(range));
       draw();
     }
     function commitView() {
-      const hash = [keys(views)[focusIndex + 1], keys(modes)[state], keys(ranges)[rangeIndex]].join("/");
+      const hash = [
+        keys(views)[focusIndex + 1],
+        keys(modes)[state],
+        keys(ranges)[rangeIndex],
+        season.toLowerCase(),
+        time.toLowerCase(),
+        ...(comparing ? ["gallery"] : []),
+      ].join("/");
       // A sandboxed preview may prevent URL changes. Controls still work locally.
       try {
         history.replaceState(null, "", "#" + hash);
@@ -830,7 +2585,10 @@
       }
       draw();
     }
-    controls("pick", views, (i) => (focusIndex = i - 1));
+    controls("pick", views, (i) => {
+      focusIndex = i - 1;
+      comparing = false;
+    });
     controls("states", modes, (i) => (state = i));
     controls("range", ranges, (i) => (rangeIndex = i));
     const screens = [horizon, apex, echo].map((render, i) => {
@@ -841,6 +2599,7 @@
       label.className = "label";
       label.innerHTML = "<span>" + ["A", "B", "C"][i] + "</span>" + names[i];
       label.onclick = button.onclick = () => {
+        comparing = false;
         focusIndex = focusIndex === -1 ? i : -1;
         commitView();
         button.focus({ preventScroll: true });
@@ -854,6 +2613,7 @@
       lost = state === 3;
       alertColor = [null, "#ffc248", "#ff6859", "#c1c6c9"][state];
       document.body.classList.toggle("single", focusIndex !== -1);
+      horizonControls();
       mark("pick", focusIndex + 1);
       mark("states", state);
       mark("range", rangeIndex);
@@ -874,7 +2634,14 @@
             lastMetric().join(" ");
         button.setAttribute(
           "aria-label",
-          names[i] + ", " + modes[state] + ", " + reading + ". " + (focusIndex === -1 ? "Zoom in" : "Show all"),
+          names[i] +
+            (i === 0 ? " " + season + " " + time : "") +
+            ", " +
+            (warningLabels[state] || modes[state]) +
+            ", " +
+            reading +
+            ". " +
+            (focusIndex === -1 ? "Zoom in" : "Show all"),
         );
         button.innerHTML = render();
       });
@@ -923,6 +2690,1686 @@
     narrow.addEventListener("change", () => {
       if (!location.hash) fromLink();
     });
+    // Horizon app study. Each column is a separate simulated navigation stack.
+    const horizonApp = (() => {
+      const app = $("app");
+      const sets = {
+        Explore: ["devices", "map", "history", "tune", "pack", "more"],
+        Connect: ["garage", "vehicle", "scan"],
+        Map: ["map", "history", "detail"],
+        Charging: ["charging", "spot", "editor"],
+        Tune: ["tune", "deck", "board", "scooter", "ebike", "emoto"],
+        Pack: ["pack", "cells", "cell"],
+        Drivetrain: ["drive", "kind", "review"],
+        Controls: ["alternate", "catalog", "editSetting"],
+        More: ["more", "lights", "camera"],
+        Media: ["player", "music", "watch"],
+        Phone: ["alarms", "display", "access"],
+        Captures: ["captures", "record", "evidence"],
+        Recovery: ["permission", "unknown", "sync"],
+      };
+      const spotsData = [
+        ["Creekside plaza", "0.4 mi", "2", "Under the west picnic shelter, beside the drinking fountain."],
+        ["Pearl Street", "0.7 mi", "1", "On the north wall of the parking structure."],
+        ["Canyon Park", "1.1 mi", "3", "Inside the pavilion, near the benches."],
+      ];
+      const titles = {
+        retryConnect: "Connection failed",
+        pairLights: "Pair lighting",
+        cameraOffline: "Camera offline",
+        unsaved: "Ride save failed",
+        accessory: "Watch connections",
+        alternate: "EUC · alternate controls",
+        deck: "Skateboard",
+        scooter: "Scooter",
+        ebike: "E-bike",
+        emoto: "E-moto",
+        catalog: "Vehicle settings",
+        editSetting: "Edit setting",
+        settingReview: "Review setting",
+        reportReview: "Review report",
+        finishRide: "Finish ride",
+        discard: "Discard ride",
+        share: "Share ride",
+        review: "Review drivetrain",
+        remove: "Remove vehicle",
+        help: "Privacy and support",
+        devices: "Devices",
+        garage: "Garage",
+        vehicle: "Saved vehicle",
+        permission: "Bluetooth access",
+        scan: "Scanning",
+        demo: "Demo",
+        ride: "Ride",
+        map: "Live map",
+        history: "Ride history",
+        detail: "Ride detail",
+        empty: "Empty history",
+        gps: "Location access",
+        charging: "Charging map",
+        spot: "Charging spot",
+        editor: "Edit spot",
+        report: "Report a spot",
+        sync: "Sync issues",
+        account: "Community account",
+        tune: "EUC",
+        alarms: "Phone alarms",
+        pack: "Pack",
+        cells: "Cell map",
+        cell: "Cell detail",
+        unknown: "Unknown topology",
+        nodata: "No pack data",
+        board: "Onewheel / Refloat",
+        drive: "Drivetrain",
+        kind: "Vehicle type",
+        remote: "Phone control",
+        debug: "VESC debug",
+        more: "More",
+        lights: "Lighting",
+        camera: "Camera",
+        media: "Camera media",
+        player: "Now playing",
+        music: "Music settings",
+        watch: "Watches",
+        display: "Ride display",
+        access: "Permissions",
+        captures: "Bluetooth captures",
+        choose: "Choose device",
+        record: "Record capture",
+        worksheet: "Record settings",
+        evidence: "Saved capture",
+        send: "Send capture",
+      };
+      const glyphs = {
+        target:
+          "M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+        expand: "M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6",
+        ride: icons[0],
+        map: icons[1],
+        tune: icons[2],
+        more: icons[3],
+        gear: icons[4],
+        x: icons[5],
+        back: "M15 5l-7 7 7 7",
+        next: "M9 5l7 7-7 7",
+        plus: "M4 12h16M12 4v16",
+        devices: "M5 6l14 12-7 4V2l7 4L5 18",
+        garage: "M2 20V9l10-6 10 6v11H2zm4 0V10h12v10M6 14h12m-12 3h12",
+        pack: "M2 6h18v12H2zM22 10v4M6 10v4m4-4v4m4-4v4",
+        bolt: "M14 2L4 14h7l-1 8 10-13h-7z",
+        camera: "M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+        lights: "M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4",
+        watch: "M7 5l1-3h8l1 3M7 19l1 3h8l1-3M5 8q0-3 3-3h8q3 0 3 3v8q0 3-3 3H8q-3 0-3-3zM12 8v4l3 1",
+        music:
+          "M9 17V5l11-2v12M9 9l11-2M9 17a3.5 2.6 0 1 1-7 0 3.5 2.6 0 1 1 7 0M20 15a3.5 2.6 0 1 1-7 0 3.5 2.6 0 1 1 7 0",
+        signal: "M2 12h4l3-8 4 16 3-10 2 2h4",
+        bell: "M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0",
+        screen: "M5 3h14v18H5zM10 18h4",
+        pin: "M12 22S4 14 4 9a8 8 0 0 1 16 0c0 5-8 13-8 13M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+        play: "M6 3v18l14-9z",
+        pause: "M8 4h1v16H8zm7 0h1v16h-1z",
+        check: "M4 13l5 5L20 6",
+        history: "M3 12a9 9 0 1 1 3 7M3 5v7h6M12 7v5l4 2",
+        edit: "M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4",
+      };
+      const ic = (k) =>
+        `<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="${glyphs[k]}"/></svg>`;
+      const svg = (w, h, inside) =>
+        `<svg class="graphic" aria-hidden="true" viewBox="0 0 ${w} ${h}">${inside}</svg>`;
+      const btn = (id, body, cls = "", extra = "") =>
+        `<button class="${cls}" data-to="${id}" ${extra}>${body}</button>`;
+      const round = (id, i, label) => btn(id, ic(i), "round", `aria-label="${label}"`);
+      const row = (id, i, label = titles[id], sub = "") =>
+        btn(id, ic(i) + `<span>${label}${sub ? `<small>${sub}</small>` : ""}</span>` + ic("next"), "row");
+      const pair = (name, value) => `<div class="pair"><span>${name}</span><strong>${value}</strong></div>`;
+      const check = (label, on = false) =>
+        `<label class="pair"><span>${label}</span><input type="checkbox" data-pref="${label}" ${on ? "checked" : ""}></label>`;
+      const cta = (id, label, minor = false) => btn(id, label, minor ? "minor" : "cta");
+      const stats = (...items) =>
+        '<div class="stats">' +
+        items.map(([key, value]) => `<span><small>${key}</small><b>${value}</b></span>`).join("") +
+        "</div>";
+      const segment = (items, key) =>
+        '<div class="seg">' +
+        items.map(([id, label]) => btn(id, label, "", `aria-pressed="${id === key}"`)).join("") +
+        "</div>";
+      const note = (t) => `<div class="sheet"><p>${t}</p></div>`;
+      const field = (label, value) => `<label>${label}<input data-pref="${label}" value="${value}"></label>`;
+      let artSerial = 0;
+      const sky = (y = 175, height = 270) =>
+        scopeSvg(
+          `<div class="sky"><svg aria-hidden="true" viewBox="0 ${y} 390 ${height}" preserveAspectRatio="none">${landscape(season, time, sceneColors(season, time))}</svg></div>`,
+          "art" + artSerial++ + "-",
+        );
+      const logoMark = () => `<svg class="ic" viewBox="0 0 27 26">${logo(0, 0, "var(--accent)")}</svg>`;
+      function header(title, sub = "", action = "", root = false) {
+        return `<div class="hero${root ? "" : " compact"}">${sky()}<div class="bar">${root ? logoMark() : round("back", "back", "Back")}<b>${root ? "Cutout" : ""}</b>${action}</div><h1>${title}</h1><div class="sub">${sub}</div></div>`;
+      }
+      const page = (title, sub, content, action = "", root = false) =>
+        header(title, sub, action, root) + `<div class="pad">${content}</div>`;
+      function dock(s) {
+        if (s.preview) return btn("back", "Close preview", "returnPreview");
+        const tabs = s.offline ? ["devices", "map", "more"] : ["ride", "map", "tune", "more"];
+        const active = [
+          "map",
+          "history",
+          "detail",
+          "charging",
+          "spot",
+          "editor",
+          "sync",
+          "report",
+          "gps",
+          "empty",
+          "finishRide",
+          "share",
+          "discard",
+        ].includes(s.id)
+          ? "map"
+          : [
+                ...tunePages,
+                "kind",
+                "drive",
+                "alarms",
+                "catalog",
+                "editSetting",
+                "settingReview",
+                "pack",
+                "cells",
+                "cell",
+                "remote",
+                "debug",
+                "review",
+                "display",
+              ].includes(s.id) && !s.offline
+            ? "tune"
+            : ["devices", "ride", "scan", "permission"].includes(s.id)
+              ? s.offline
+                ? "devices"
+                : "ride"
+              : "more";
+        return (
+          '<div class="dock">' +
+          tabs
+            .map((id) =>
+              btn(
+                id === "tune" ? tunePages[s.vehicleIndex] : id,
+                ic(id) + (id === "map" ? "Map" : id === "tune" ? "Tune" : titles[id]),
+                "",
+                id === active ? 'aria-current="page"' : "",
+              ),
+            )
+            .join("") +
+          "</div>"
+        );
+      }
+      // Original side profiles for the saved vehicle list.
+      function vehicle(kind, c) {
+        const wheel = (x, y, r) =>
+          dot(x, y, r, "#090911", 'stroke="#484455" stroke-width="2"') +
+          dot(x, y, r * 0.71, "#282534") +
+          dot(x, y, r * 0.45, "#0f1019") +
+          dot(x, y, r * 0.21, c);
+        if (kind >= 4) {
+          const outline =
+            kind === 4
+              ? "M15 60H65L76 46L72 12H59M72 12L84 60"
+              : "M18 57L35 31L48 57H18M35 31H70L48 57M84 57L65 16H78M35 31L29 19M22 19H38";
+          return svg(
+            100,
+            82,
+            wheel(17, 58, kind === 4 ? 10 : 14) +
+              wheel(83, 58, kind === 4 ? 10 : 14) +
+              path(outline, "none", c, 4, 'stroke-linejoin="round" stroke-linecap="round"') +
+              (kind === 6 ? path("M22 23L47 28L65 19L70 35L51 50L36 45Z", c) : ""),
+          );
+        }
+        return svg(
+          100,
+          82,
+          kind === 0 || kind === 3
+            ? wheel(50, 47, 32) +
+                path(
+                  "M16 43L21 22 31 9H66L79 20 84 50 74 49 68 35 40 32 30 53 16 49Z",
+                  "#272534",
+                  "#706e81",
+                  1.6,
+                ) +
+                path("M28 18L37 10H65L77 23 56 23 51 47 37 49 44 22Z", c) +
+                rect(33, 48, 37, 6, "#a9a6b5", 3) +
+                rect(26, 26, 7, 11, "#fff2ca", 2) +
+                rect(70, 28, 7, 10, "#ff6f5f", 2)
+            : kind === 1
+              ? wheel(50, 48, 23) +
+                path("M3 39L23 45H77L97 39V47L75 54H25L3 47Z", c) +
+                path("M28 44Q49 3 72 44Z", "#353443", "#aaa5bd", 2) +
+                rect(7, 39, 17, 3, "#fff7cd", 1)
+              : wheel(20, 59, 11) +
+                wheel(80, 59, 11) +
+                path("M2 35Q50 54 98 35L92 45Q50 58 8 45Z", c) +
+                rect(28, 48, 44, 7, "#494859", 2),
+        );
+      }
+      const vehicles = ["EUC", "Onewheel", "Skateboard", "EUC", "Scooter", "E-bike", "E-moto"];
+      const vehicleRow = (j, sub, id = "vehicle", title = vehicles[j]) =>
+        btn(
+          id,
+          `<div style="width:19cqw">${vehicle(j, ["var(--accent)", "#95e5d9", "#c39afd"][j % 3])}</div><span>${escapeText(title)}<small>${sub}</small></span>${ic("next")}`,
+          "row",
+          `data-vehicle="${j}"`,
+        );
+      const mapModes = [
+        ["map", "Live"],
+        ["history", "History"],
+        ["charging", "Charging"],
+      ];
+      const route =
+        "M60 343C32 304 112 298 102 253S50 195 98 160L161 122Q187 108 194 147L200 181Q206 201 230 185L305 124Q344 101 339 156L314 248Q312 264 290 263L253 261Q228 257 207 287L184 327Q171 347 197 361L252 382";
+      function atlas(mode, trip = 0, active = true, follow = false) {
+        const course = routes[trip];
+        const spots = mode === "charging",
+          detail = mode === "detail",
+          c = "var(--accent)";
+        const streets = seq(
+          22,
+          (i) =>
+            line(12 + i * 26, -50, 12 + i * 26, 550, "#444055", i % 5 === 1 ? 3 : 1.2) +
+            line(-30, i * 23, 600, i * 23, "#464359", i % 6 === 2 ? 3 : 1.2),
+        );
+        const contour = seq(17, (i) =>
+          path(
+            `M-40 ${50 + i * 16} Q${180 - i * 7} ${50 + i * 9} ${138 - i * 6} ${222 + i * 13}T115 557`,
+            "none",
+            "#555766",
+            0.95,
+          ),
+        );
+        const river = "M362 -10Q261 60 278 102T258 188Q193 232 144 220T96 303Q132 349 57 376T31 520";
+        const map =
+          rect(0, 0, 390, 490, "#282636") +
+          group("rotate(-17 100 200) translate(-60 -40)", streets) +
+          path("M0 0H142Q89 77 144 172L72 242 99 332 0 400Z", "#24393e") +
+          contour +
+          path(river, "none", "#233f4e", 42) +
+          path(river, "none", "#497489", 12) +
+          path("M-10 401L393 75M-10 38Q130 147 150 234T405 379", "none", "#756683", 4) +
+          path("M367 0L260 500", "none", "#625a73", 3) +
+          txt(22, 101, "FOOTHILLS", 10, "#adcac2", 600, "start", 1.3) +
+          txt(242, 325, "WEST END", 11, "#b6aec6", 600, "start", 1.6) +
+          txt(25, 206, "Canyon", 13, "#d7cedc", 500) +
+          txt(217, 99, "Pearl St", 12, "#d4c9dc", 500) +
+          txt(112, 397, "Creek Path", 12, "#bcd9df", 500);
+        const marker = (x, y) =>
+          dot(x, y, 20, c) + group(`translate(${x - 12} ${y - 12})`, path(glyphs.bolt, "#211b2b"));
+        const track =
+          path(course, "none", "#121019", 9) +
+          path(course, "none", c, 5, 'id="course" stroke-linecap="round"') +
+          dot([60, 40, 14][trip], [343, 183, 300][trip], 7, "#121019", 'stroke="white" stroke-width="3"') +
+          dot(
+            [252, 40, 68][trip],
+            [382, 183, 309][trip],
+            13,
+            c,
+            detail ? 'opacity=".2"' : 'class="locator"',
+          ) +
+          dot([252, 40, 68][trip], [382, 183, 309][trip], 9, c, 'stroke="white" stroke-width="3"') +
+          (detail ? dot(0, 0, 10, "#121019", 'class="cursor" stroke="white" stroke-width="4"') : "");
+        return `<div class="map"><svg class="graphic" aria-hidden="true" viewBox="${follow ? "122 231 260 302.67" : "0 " + (detail ? 77 : 0) + " 390 " + (detail ? 334 : spots ? 384 : 454)}">${map}${spots ? marker(173, 215) + marker(305, 141) + marker(77, 344) : active ? track : ""}</svg>${detail ? "" : `<div class="mapbar">${segment(mapModes, mode)}</div>`}${mode === "map" && active ? btn("follow", ic(follow ? "map" : "target"), "round recenter", `aria-label="${follow ? "Show full route" : "Recenter map"}"`) : ""}${
+          spots
+            ? [
+                [173, 215],
+                [305, 141],
+                [77, 344],
+              ]
+                .map(([x, y], i) =>
+                  btn(
+                    "spot",
+                    "",
+                    "mapTarget",
+                    `data-spot="${i}" style="top:${y / 3.84}%;left:${x / 3.9}%" aria-label="Open ${spotsData[i][0]}"`,
+                  ),
+                )
+                .join("")
+            : ""
+        }</div>`;
+      }
+      function trace(seed = 0) {
+        return Array.from({ length: 61 }, (_, i) =>
+          Math.max(
+            0,
+            Math.round(
+              16 +
+                7 * Math.sin(i / 4 + seed) +
+                4 * Math.sin(i / 2) +
+                3 * Math.sin(i * 5) -
+                12 * (i === 0 || i === 60),
+            ),
+          ),
+        );
+      }
+      function chart(seed = 0) {
+        const points = trace(seed)
+          .map((v, i) => i * 5.75 + " " + (88 - v * 2.6))
+          .join(" L");
+        return svg(
+          345,
+          99,
+          grad("shade", ["var(--accent)", "#211c32"]) +
+            line(0, 45, 345, 45, "#393243") +
+            path("M" + points + "V95H0Z", "url(#shade)", "none", 1, 'opacity=".36"') +
+            path("M" + points, "none", "var(--accent)", 2.5) +
+            line(0, 0, 0, 96, "white", 2, 'class="needle"'),
+        );
+      }
+      const routes = [
+        route,
+        "M40 183L145 202 215 84 313 146 294 289 185 345 110 270 40 183",
+        "M14 300Q66 127 165 191T345 104L302 249 190 290 168 209 68 309",
+      ];
+      function miniRoute(i) {
+        const d = routes[i];
+        return svg(
+          390,
+          425,
+          rect(0, 0, 390, 425, "#272334", 66) +
+            seq(
+              10,
+              (j) =>
+                line(j * 57 - 80, 0, j * 57 + 40, 423, "#3d374b", 3) +
+                line(0, j * 56, 390, j * 56 - 100, "#443a52", 3),
+            ) +
+            path(
+              d,
+              "none",
+              ["var(--accent)", "#91decd", "#c2a4ff"][i],
+              17,
+              'stroke-linecap="round" stroke-linejoin="round"',
+            ),
+        );
+      }
+      const cellValues = Array.from({ length: 40 }, (_, i) => 3968 + ((i * 7) % 17));
+      function escapeText(text) {
+        const span = document.createElement("span");
+        span.textContent = text;
+        return span.innerHTML;
+      }
+      const miniShare = (i) =>
+        stats(["Distance", ["14.8 mi", "10.6 mi", "22.4 mi"][i]], ["Time", ["42:18", "35:02", "1:06:48"][i]]);
+      // Snapshot of the Rust mobile-visible descriptors. See the walkthrough README.
+      const catalogs = JSON.parse(document.getElementById("settings-data").textContent);
+      const sources = [["aero"], ["refloat"], ["motor", "app"], ["falcon"], ["motor"], [], ["app"]];
+      const tunePages = ["tune", "board", "deck", "alternate", "scooter", "ebike", "emoto"];
+      const kinds = [
+        "Electric unicycle",
+        "Refloat",
+        "Electric skateboard",
+        "Electric unicycle",
+        "Electric scooter",
+        "Electric bicycle",
+        "Electric motorcycle",
+      ];
+      const sections = {
+        Interface: "Lights, sound and display",
+        Riding: "Pedals",
+        Limits: "Limits and alarms",
+        Modes: "Other settings",
+        Haptics: "Haptics",
+        Remote: "Remote",
+        Hardware: "Hardware",
+        Battery: "Battery",
+        Lighting: "Lighting",
+      };
+      const units = {
+        Percent: "%",
+        PwmDutyPercent: "% duty",
+        Degrees: "°",
+        KilometresPerHour: " km/h",
+        Seconds: " s",
+        Minutes: " min",
+        Volts: " V",
+        Amperes: " A",
+        Hertz: " Hz",
+        DegreesPerSecond: "°/s",
+        Celsius: "°C",
+        Watts: " W",
+        Milliseconds: " ms",
+        Millimetres: " mm",
+        AmpHours: " Ah",
+      };
+      const unitOf = (d) => units[d.unit] || "";
+      const scaled = (d, x) => x / 10 ** d.precision;
+      const sourceName = {
+        aero: "Wheel",
+        falcon: "Wheel",
+        refloat: "Refloat",
+        motor: "Motor controller",
+        app: "VESC app",
+      };
+      const settingsFor = (s) =>
+        sources[s.vehicleIndex].flatMap((source) => catalogs[source].map((d) => ({ ...d, source })));
+      const selectedSetting = (s) => settingsFor(s).find((d) => d.id === s.setting);
+      function settingEditor(s, name) {
+        const d = selectedSetting(s);
+        const title = escapeText(d.label);
+        const footer = d.restart ? note("This setting requires a restart.") : "";
+        const header = name + " · " + sourceName[d.source];
+        if (s.id === "settingReview")
+          return page(
+            "Review change",
+            header,
+            pair(title, escapeText(s.draft)) +
+              note("Preview only. No command has been sent.") +
+              (d.submissionOnly ? note("This control has no matching readback.") : "") +
+              footer +
+              cta("back", "Edit value") +
+              cta("cancelSetting", "Discard draft", true),
+          );
+        if (d.readOnly)
+          return page(
+            title,
+            header,
+            pair("Access", "Read only") +
+              note(
+                ["motor", "app"].includes(d.source)
+                  ? "The controller hasn’t reported a parked, disengaged state."
+                  : "This field is read only for this configuration.",
+              ) +
+              cta("back", "Back", true),
+          );
+        const choice = (label, editable) =>
+          btn("draftSetting", escapeText(label), "minor", editable ? "" : "disabled");
+        const numeric = d.minimum !== undefined;
+        const editor = numeric
+          ? `<label>New value${unitOf(d) ? " (" + unitOf(d).trim() + ")" : ""}<input data-number type="number" inputmode="decimal" required min="${scaled(d, d.minimum)}" max="${scaled(d, d.maximum)}" step="${scaled(d, d.step)}" value="${s.number ?? ""}"></label>` +
+            "<p>" +
+            scaled(d, d.minimum) +
+            " – " +
+            scaled(d, d.maximum) +
+            unitOf(d) +
+            "</p>" +
+            cta("draftSetting", "Review change") +
+            (d.off ? choice("Off", true) : "")
+          : (
+              d.choices || [
+                ["Off", true],
+                ["On", true],
+              ]
+            )
+              .map(([label, w]) => choice(label, w))
+              .join("");
+        return page(
+          title,
+          header,
+          pair("Current value", d.submissionOnly ? "No readback" : "Waiting for data") +
+            editor +
+            footer +
+            cta("cancelSetting", "Cancel", true),
+        );
+      }
+      function settingsIndex(s, name, search) {
+        const rows = settingsFor(s).filter((d) => !s.section || d.group === s.section);
+        const item = (d) =>
+          btn(
+            "editSetting",
+            "<span>" +
+              escapeText(d.label) +
+              "<small>" +
+              sourceName[d.source] +
+              " · " +
+              (d.readOnly ? "Read only" : sections[d.group]) +
+              "</small></span>" +
+              ic("next"),
+            "row",
+            `data-setting="${d.id}"`,
+          );
+        return page(
+          s.section ? sections[s.section] : "All settings",
+          name,
+          search("settings") + rows.map(item).join(""),
+        );
+      }
+      function tune(s, name, intro) {
+        const j = s.vehicleIndex;
+        const descriptors = settingsFor(s);
+        const headlight = descriptors.find((d) => d.id === "HighBeam" || d.id === "Headlight");
+        const group = (key, icon, label = sections[key]) =>
+          btn(
+            "catalog",
+            ic(icon) + "<span>" + label + "</span>" + ic("next"),
+            "row",
+            `data-section="${key}"`,
+          );
+        const lamp = headlight
+          ? `<div class="pair lamp"><span>${ic("lights")} Headlight</span>${["Off", "On"].map((v) => btn("lamp", v, "minor", `data-setting="${headlight.id}"`)).join("")}</div><p role="status">${s.lamp || ""}</p>`
+          : "";
+        const standard = [2, 4, 6].includes(j);
+        const tools = standard
+          ? row("drive", "tune", "Drivetrain") +
+            row("kind", "edit", "Vehicle type") +
+            (descriptors.some((d) => d.group === "Battery") ? group("Battery", "pack") : "") +
+            group("Limits", "bell") +
+            (j === 2 && s.profile.kind === "Skateboard" ? row("remote", "screen") : "")
+          : j === 5
+            ? note(
+                "No controller settings available. You can still change phone alarms and the Ride display.",
+              )
+            : j === 1
+              ? group("Haptics", "signal") +
+                group("Limits", "bell") +
+                group("Lighting", "lights") +
+                group("Remote", "screen")
+              : lamp +
+                (j === 0 ? row("pack", "pack", "Battery pack", "78% · Group voltages") : "") +
+                group("Riding", "tune") +
+                group("Limits", "bell", "Wheel limits and alarms");
+        return page(
+          "Tune",
+          name + (j === 1 ? " · Refloat" : "") + (s.demo ? " · Demo" : ""),
+          tools +
+            (descriptors.length
+              ? row(
+                  "catalog",
+                  "more",
+                  j === 1 ? "All Refloat settings" : standard ? "Controller settings" : "All wheel settings",
+                )
+              : "") +
+            (s.board ? row("debug", "signal", "VESC debug") : "") +
+            intro("On this phone") +
+            row(
+              "alarms",
+              "bell",
+              "Phone alarms",
+              s.profile["Phone-generated alarms"] === false
+                ? "Off"
+                : s.profile.duty + "% duty · " + (100 - s.profile.duty) + "% headroom",
+            ) +
+            row("display", "screen", "Ride display", "Horizon · " + (s.profile.Indicator || 20) + "% marker"),
+          round("garage", "garage", "Switch vehicle"),
+          true,
+        );
+      }
+
+      function content(s) {
+        const { id } = s,
+          j = ["vehicle", "remove"].includes(id) ? s.managed : s.vehicleIndex,
+          name = escapeText(s.nicknames[j] === vehicles[j] ? s.profiles[j].kind : s.nicknames[j]),
+          c = "var(--accent)";
+
+        const [place, distance, outlets, directions] = spotsData[s.spot];
+        const spots = spotsData
+          .map(([t, d, n], i) =>
+            btn(
+              "spot",
+              ic("bolt") +
+                `<span>${t}<small>${n} outlet${n === "1" ? "" : "s"} · ${d}</small></span>` +
+                ic("next"),
+              "row",
+              `data-spot="${i}"`,
+            ),
+          )
+          .join("");
+        const search = (what) =>
+          `<input type="search" aria-label="Search ${what}" placeholder="Search ${what}"><div class="noMatch" hidden>${note("No matches. Try another name.") + cta("clear", "Clear search", true)}</div>`;
+        const list = (ids) =>
+          ids.map(([id, icon, label, subtitle]) => row(id, icon, label, subtitle)).join("");
+        const intro = (text) => `<h3>${text}</h3>`;
+        switch (id) {
+          case "retryConnect":
+            return page(
+              "Devices",
+              "Bluetooth on",
+              vehicleRow(0, "Out of reach · Last connected", "ride") +
+                note("Couldn’t connect to your EUC. Check that it’s awake and nearby.") +
+                cta("ride", "Retry") +
+                row("garage", "garage", "Choose another vehicle") +
+                row("map", "map", "Continue with GPS"),
+              "",
+              true,
+            );
+          case "pairLights":
+            return page(
+              "Lighting",
+              "No accessory connected",
+              note("Power on your lights and keep them close to the phone.") +
+                cta("lights", "Find LED strip") +
+                cta("back", "Cancel", true),
+            );
+          case "cameraOffline":
+            return page(
+              "Camera",
+              "Connection lost",
+              note("The preview stopped. Check recording on the camera while it reconnects.") +
+                cta("camera", "Reconnect camera") +
+                row("media", "camera", "Camera media", "Last known clips"),
+            );
+          case "unsaved":
+            return page(
+              "Ride not saved",
+              "Creek Path",
+              miniShare(0) +
+                note("Storage is full. Free space on your phone, then try saving again.") +
+                cta("saveRide", "Retry save") +
+                cta("back", "Keep ride open", true),
+            );
+          case "accessory":
+            return page(
+              "Watches",
+              "Android",
+              pair("Wear OS", "Connected") +
+                pair("Garmin Connect IQ", "Not connected") +
+                note("Pair in Garmin Connect, then open Cutout on your watch.") +
+                cta("refresh", "Check connections"),
+            );
+          case "devices": {
+            const last = s.removed.includes(s.last) ? -1 : s.last;
+            return page(
+              "Devices",
+              "Bluetooth on",
+              (last < 0
+                ? ""
+                : `<div class="inline vehicleLead"><div>${intro("Last connected")}<h2>${escapeText(s.nicknames[last])}</h2><div class="badge">Nearby</div></div><div style="width:29cqw">${vehicle(last, c)}</div></div>` +
+                  btn("ride", "Connect", "cta", `data-vehicle="${last}"`) +
+                  check("Record on connect", true)) +
+                row("garage", "garage", "Garage", "Manage saved vehicles") +
+                row("scan", "devices", "Find another vehicle") +
+                intro("Last ride") +
+                btn(
+                  "detail",
+                  `<div style="width:14cqw">${miniRoute(0)}</div><span>Creek Path<small>14.8 mi · 42:18</small></span>${ic("next")}`,
+                  "row",
+                  'data-trip="0"',
+                ) +
+                row("demo", "play", "Try a demo"),
+              "",
+              true,
+            );
+          }
+          case "scan":
+            return page(
+              "Nearby",
+              "Scanning for vehicles…",
+              vehicles
+                .slice(0, 3)
+                .map((_, i) => vehicleRow(i, "Tap to connect", "ride"))
+                .join("") +
+                cta("devices", "Stop scan", true) +
+                row("permission", "devices", "Can’t find a vehicle?"),
+            );
+          case "permission":
+            return page(
+              "Bluetooth",
+              "Access needed",
+              note("Allow Bluetooth access in Settings to find nearby vehicles.") +
+                cta("access", "Review permissions") +
+                row("demo", "play", "Try a demo") +
+                row("map", "map", "Open Map"),
+            );
+          case "demo":
+            return page(
+              "Demo",
+              "Simulated vehicles",
+              [0, 2, 1, 4, 5, 6].map((i) => vehicleRow(i, kinds[i], "ride")).join(""),
+            );
+          case "garage": {
+            const saved = [0, 1, 2].filter((i) => !s.removed.includes(i));
+            return page(
+              "Garage",
+              saved.length + " saved " + (saved.length === 1 ? "vehicle" : "vehicles"),
+              saved
+                .map(
+                  (i) =>
+                    `<div class="inline">${vehicleRow(i, kinds[i], "ride", s.nicknames[i])}${btn("vehicle", ic("edit"), "round", `data-vehicle="${i}" aria-label="Manage ${vehicles[i]}"`)}</div>`,
+                )
+                .join("") +
+                (saved.length
+                  ? "<small>Tap a vehicle to connect.</small>"
+                  : note("Find your first vehicle or try the demo.")) +
+                cta("scan", "Find another vehicle") +
+                row("demo", "play", "Try a demo"),
+            );
+          }
+          case "vehicle":
+            return page(
+              name,
+              "Saved vehicle",
+              `<div style="width:36cqw;margin:0 auto">${vehicle(j, c)}</div>` +
+                field("Nickname", vehicles[j]) +
+                pair("Type", s.profiles[j].kind) +
+                cta("ride", "Connect") +
+                cta("rename", "Save nickname", true) +
+                row("remove", "x", "Remove from Garage") +
+                '<p role="status"></p>',
+            );
+          case "remove":
+            return page(
+              "Remove vehicle?",
+              name,
+              note("This removes the saved connection. Your ride history stays on this phone.") +
+                cta("back", "Keep vehicle") +
+                cta("forget", "Remove from Garage", true),
+            );
+          case "ride":
+            return `${horizon(time, s.profile.Indicator || 20)
+              .replace("NOSFET Aero", () => name)
+              .replace(
+                "PWM headroom",
+                s.board ? "Headroom" : "PWM headroom",
+              )}${s.preview ? "" : btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${s.preview ? "" : btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}`;
+          case "map": {
+            const live = s.recording === "Recording",
+              idle = s.recording === "Ready";
+            return (
+              atlas(id, 0, !idle, s.follow && !idle) +
+              `<div class="pad drawer"><div class="inline"><span class="badge">${s.recording} · ${s.offline ? "GPS" : name}</span><b>${idle ? "00:00" : "42:18"}</b></div>${idle ? cta("resumeRide", "Start ride") + btn("detail", ic("history") + " Last ride · Creek Path", "row", 'data-trip="0"') : stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"]) + `<div class="switcher">${cta(live ? "pauseRide" : "resumeRide", live ? "Pause" : "Resume") + cta("finishRide", "Stop", true)}</div>`}${`<div class="inline">${row("player", "music", s.song ? "Long Way Home" : "Afterglow", "Juniper Radio")}${round("play", s.play ? "pause" : "play", s.play ? "Pause music" : "Play music")}</div>`}</div>`
+            );
+          }
+          case "finishRide":
+            return page(
+              "Finish ride?",
+              "Creek Path",
+              stats(["Distance", "14.8 mi"], ["Time", "42:18"], ["Climb", "612 ft"]) +
+                cta("saveRide", "Save ride") +
+                cta("back", "Back to Map", true) +
+                row("discard", "x", "Discard ride"),
+            );
+          case "discard":
+            return page(
+              "Discard ride?",
+              "Creek Path",
+              note("This removes the route and readings for this ride from your phone.") +
+                cta("back", "Keep ride") +
+                cta("dropRide", "Discard this ride", true),
+            );
+          case "share":
+            return page(
+              "Share ride",
+              "Check what others will see.",
+              miniShare(s.trip) +
+                check("Include route", false) +
+                note("Routes can reveal where you live or work. Listening history stays private.") +
+                cta("back", "Return to ride", true),
+            );
+          case "gps":
+            return page(
+              "Live map",
+              "Location is off",
+              segment(mapModes, "map") +
+                note("Allow location access to draw your route. You can still browse saved rides.") +
+                cta("access", "Review permissions") +
+                row("history", "history", "Ride history"),
+            );
+          case "history":
+            return `<div class="pad">${segment(mapModes, id)}<h2>Last 8 weeks</h2>${stats(["Distance", "182 mi"], ["Rides", "16"], ["Avg speed", "19 mph"])}${svg(345, 106, [18, 24, 11, 28, 19, 35, 26, 21].map((n, i) => rect(i * 44, 93 - n * 2.35, 31, n * 2.35, i === 7 ? c : "#59465b", 5)).join(""))}${search("rides")}${["Creek Path", "North Loop", "Mesa Trail"].map((t, i) => btn("detail", `<div style="width:16cqw">${miniRoute(i)}</div><span>${t}<small>${["Today · 42:18", "Dec 10 · 35:02", "Dec 8 · 1:06:48"][i]}</small></span><b>${["14.8", "10.6", "22.4"][i]} mi</b>`, "row rideRow", `data-trip="${i}"`)).join("")}</div>`;
+          case "empty":
+            return page(
+              "Ride history",
+              "No rides yet",
+              segment(mapModes, "history") +
+                note("Saved rides appear here after you finish recording.") +
+                cta("map", "Open live map"),
+            );
+          case "detail":
+            return `<div class="pad"><div class="bar" style="padding-inline:0">${round("back", "back", "Ride history")}<b>${["Creek Path", "North Loop", "Mesa Trail"][s.trip]}</b>${round("share", "more", "Share ride")}</div></div>${atlas(id, s.trip)}<div class="pad">${stats(["Distance", ["14.8 mi", "10.6 mi", "22.4 mi"][s.trip]], ["Time", ["42:18", "35:02", "1:06:48"][s.trip]], ["Climb", ["612 ft", "409 ft", "961 ft"][s.trip]])}<div class="inline" style="margin:4cqw 0 1cqw"><h2 class="speed"></h2><b class="elapsed hot"></b></div>${chart(s.trip)}<input aria-label="Ride time" data-scrub type="range" max="60" value="${s.scrub}"><p>Drag to follow the ride.</p></div>`;
+          case "charging":
+            return (
+              atlas(id) +
+              `<div class="drawer pad"><div class="inline"><h2>Charging spots</h2>${round("editor", "plus", "Add a spot")}</div>${spots}${row("sync", "signal", "1 edit needs review")}</div>`
+            );
+          case "spot":
+            return page(
+              place,
+              distance + " · Community spot",
+              stats(["Outlets", outlets], ["Supply", "120 V"], ["Access", "Free"]) +
+                intro("Finding the outlets") +
+                note(directions) +
+                pair("Connector", "NEMA 5-15") +
+                pair("Last report", "Dec 8") +
+                cta("editor", "Edit spot") +
+                row("report", "bell", "Report a problem"),
+            );
+          case "editor":
+            return page(
+              s.add ? "Add spot" : "Edit spot",
+              "Community map",
+              field("Name", s.add ? "" : place) +
+                field("Connector", "NEMA 5-15") +
+                field("Outlets", s.add ? "" : outlets) +
+                field("Directions", s.add ? "" : directions) +
+                cta("previewSpot", "Review offline edit") +
+                '<p role="status"></p>',
+            );
+          case "report":
+            return page(
+              "Report spot",
+              place,
+              check("Outlet unavailable") +
+                check("Wrong location") +
+                field("Notes", "") +
+                note("Reports go to the community moderators.") +
+                cta("previewReport", "Review report") +
+                cta("back", "Cancel", true),
+            );
+          case "sync":
+            return page(
+              "Sync issues",
+              "1 saved edit",
+              intro(escapeText(s.prefs.Name || place)) +
+                note("The spot changed while you were offline. Review your edit before trying again.") +
+                pair("Your edit", escapeText(s.prefs.Outlets || outlets) + " outlets") +
+                pair("Community", "1 outlet") +
+                cta("editor", "Review edit") +
+                row("account", "bolt", "Community account"),
+            );
+          case "account":
+            return page(
+              "Community",
+              "Charging spots",
+              pair("Account", "Deletion pending") +
+                row("sync", "signal", "Review sync issues") +
+                note("Account deletion is pending. Check the request before trying again.") +
+                cta("back", "Back", true),
+            );
+
+          case "tune":
+          case "alternate":
+          case "scooter":
+          case "ebike":
+          case "emoto":
+          case "deck":
+          case "board":
+            return tune(s, name, intro);
+          case "catalog":
+            return settingsIndex(s, name, search);
+          case "editSetting":
+          case "settingReview":
+            return settingEditor(s, name);
+          case "alarms":
+            return page(
+              "Phone alarms",
+              name,
+              check("Phone-generated alarms", true) +
+                intro("PWM alarm threshold") +
+                `<div class="big"><output>${s.profile.duty}%</output></div><input data-duty aria-label="PWM duty" type="range" min="1" max="100" value="${s.profile.duty}"><p class="equivalent">${100 - s.profile.duty}% headroom remaining</p>` +
+                note("The phone uses ride data. Vehicle warnings are configured separately.") +
+                row("access", "bell", "Notifications", "Alerts and sound allowed") +
+                cta("ride", "Preview alarm"),
+            );
+          case "pack":
+            return page(
+              "Battery pack",
+              "40 series groups",
+              `<div class="big">78%</div>` +
+                svg(
+                  345,
+                  48,
+                  seq(40, (i) => rect(i * 8.65, 6, 6.2, 35, i < 31 ? c : "#3e3441", 2)),
+                ) +
+                stats(["Voltage", "159.0 V"], ["Spread", "16 mV"], ["Temp", "32°C"]) +
+                intro("Group voltage") +
+                svg(
+                  345,
+                  97,
+                  seq(40, (i) =>
+                    rect(
+                      i * 8.65,
+                      74 - (cellValues[i] - 3968) * 4,
+                      5,
+                      20 + (cellValues[i] - 3968) * 4,
+                      cellValues[i] === 3968 ? c : "#95d8cb",
+                      2,
+                    ),
+                  ),
+                ) +
+                pair("Lowest · Group 1", "3.968 V") +
+                pair("Highest · Group 13", "3.984 V") +
+                cta("cells", "Explore cell map"),
+            );
+          case "cells":
+            return page(
+              "Cell map",
+              "Tap a group to inspect its voltage.",
+              segment(
+                [
+                  ["six", "6S"],
+                  ["forty", "40S"],
+                ],
+                s.count === 6 ? "six" : "forty",
+              ) +
+                `<div class="grid">${seq(s.count, (i) => btn("cell", `${i + 1}<small>${(cellValues[i] / 1000).toFixed(3)}</small>`, "", `data-cell="${i}" style="--v:${(cellValues[i] - 3950) * 2.8}%;--c:${cellValues[i] === 3968 ? c : "#99dccc"}"`))}</div>` +
+                `<p>Group number · Volts</p>` +
+                pair("Spread", s.count === 6 ? "14 mV" : "16 mV"),
+            );
+          case "cell":
+            return page(
+              "Group " + (s.cell + 1),
+              s.count + "S · Cell map",
+              `<div class="big">${(cellValues[s.cell] / 1000).toFixed(3)} V</div>` +
+                pair("Above lowest", cellValues[s.cell] - 3968 + " mV") +
+                pair("Pack spread", s.count === 6 ? "14 mV" : "16 mV") +
+                `<div class="switcher">${cta("previous", "Previous", true) + cta("next", "Next", true)}</div>` +
+                cta("cells", "See all groups"),
+            );
+          case "unknown":
+          case "nodata":
+            return page(
+              "Battery pack",
+              "Controller readings",
+              stats(["Battery", "78%"], ["Voltage", "159.0 V"]) +
+                intro(id === "unknown" ? "Layout unknown" : "Waiting for pack data") +
+                note(
+                  id === "unknown"
+                    ? "12 groups reported. The pack layout is unknown, so there’s no cell map."
+                    : "The controller is connected. Cell voltages haven’t arrived yet.",
+                ) +
+                cta("ride", "Return to Ride"),
+            );
+          case "drive":
+            return page(
+              "Drivetrain",
+              name + " · Local profile",
+              field("Wheel diameter (mm)", "90") +
+                field("Motor pole pairs", "7") +
+                field("Motor to wheel ratio", "2.5") +
+                note("These values affect speed and distance on this phone.") +
+                cta("review", "Review changes") +
+                cta("cancelDrive", "Cancel", true),
+            );
+          case "review":
+            return page(
+              "Review changes",
+              "Drivetrain",
+              Object.entries({
+                "Wheel diameter (mm)": "90",
+                "Motor pole pairs": "7",
+                "Motor to wheel ratio": "2.5",
+              })
+                .map(([field, initial]) => pair(field, escapeText(s.profile[field] || initial)))
+                .join("") +
+                note("Preview only. This profile changes how the phone calculates speed and distance.") +
+                cta("back", "Edit values"),
+            );
+          case "reportReview":
+            return page(
+              "Review report",
+              place,
+              pair("Outlet unavailable", s.prefs["Outlet unavailable"] ? "Yes" : "No") +
+                pair("Wrong location", s.prefs["Wrong location"] ? "Yes" : "No") +
+                note(escapeText(s.prefs.Notes || "No notes")) +
+                cta("back", "Edit report") +
+                cta("spot", "Cancel", true),
+            );
+          case "kind":
+            return page(
+              "Vehicle type",
+              name,
+              intro("What do you ride?") +
+                ["EUC", "Skateboard", "Onewheel", "Scooter", "E-bike", "E-moto"]
+                  .map((kind) =>
+                    btn(
+                      "classify",
+                      ic("ride") + "<span>" + kind + "</span>" + (kind === s.profile.kind ? ic("check") : ""),
+                      "row",
+                      `data-kind="${kind}"`,
+                    ),
+                  )
+                  .join("") +
+                note("This choice stays with this vehicle. It does not change the controller."),
+            );
+          case "remote":
+            return page(
+              "Phone control",
+              name,
+              note("Controls are unavailable while the board is moving.") +
+                pair("Drive", "Disarmed") +
+                pair("Input", "Inactive") +
+                cta("ride", "Return to Ride"),
+            );
+          case "debug":
+            return page(
+              "VESC debug",
+              "Live readings",
+              stats(["Duty", "42%"], ["Current", "16.2 A"], ["Motor", "46°C"]) +
+                intro("Controller") +
+                pair("Voltage", "88.1 V") +
+                pair("MOSFET", "39°C") +
+                pair("Footpad left", "Active") +
+                pair("Footpad right", "Active") +
+                pair("Faults", "None reported") +
+                row("captures", "signal", "Bluetooth captures"),
+            );
+          case "more":
+            return page(
+              "More",
+              s.offline ? "No vehicle connected" : name,
+              search("tools") +
+                `<div class="quick">${[
+                  ["lights", "lights"],
+                  ["camera", "camera"],
+                  ["watch", "watch"],
+                ]
+                  .map(([id, i]) => btn(id, ic(i) + titles[id], "shortcut"))
+                  .join("")}</div>` +
+                list([
+                  ["garage", "garage", "Garage", "Switch or manage vehicles"],
+                  ["player", "music", "Music", s.song ? "Long Way Home" : "Afterglow"],
+                  ["captures", "signal"],
+                  ["access", "bell"],
+                  ["account", "bolt"],
+                  ["help", "more"],
+                ]),
+              "",
+              true,
+            );
+          case "lights":
+            return page(
+              "Lighting",
+              "LED strip · Connected",
+              check("Power", true) +
+                `<div class="lightArt">${svg(345, 152, grad("wash", ["#15111c", s.color, "#15111c"], 'x2="1" y2="0"') + rect(0, 40, 345, 75, "url(#wash)", 30, 'opacity=".16"') + seq(30, (i) => dot(i * 11.3 + 8, 76 + Math.sin((i - 3) / 4) * 26, 4.4, s.color)))}</div><div class="inline">${["#ff915d", "#ffa9bf", "#cfa7ff", "#89d5ff", "#8ee6cd", "#fff3ce"].map((color, i) => btn("color", "", "round", `data-color="${color}" aria-label="${["Amber", "Pink", "Lilac", "Blue", "Mint", "Ivory"][i]}" aria-pressed="${s.color === color}" style="background:${color};box-shadow:inset 0 0 0 1cqw #121019,0 0 0 .45cqw ${s.color === color ? "white" : "transparent"}"`)).join("")}</div>` +
+                intro("Brightness") +
+                `<input aria-label="Brightness" data-bright type="range" value="${s.bright}">` +
+                check("Schedule") +
+                note("Preview only. The accessory hasn’t received these changes."),
+            );
+          case "camera":
+            return page(
+              "Camera",
+              "Action camera · Connected",
+              `<div style="position:relative;isolation:isolate;height:50cqw;border-radius:4cqw;overflow:hidden">${sky(188, 276)}<div style="padding:3cqw">Preview</div></div>` +
+                stats(["Mode", "Video"], ["Resolution", "4K"], ["Frame rate", "30 fps"]) +
+                cta("film", s.film ? "Stop camera recording" : "Record on camera") +
+                row("media", "camera", "Camera media", "2 clips on camera"),
+            );
+          case "media":
+            return page(
+              "Camera media",
+              "2 clips on camera",
+              [1, 2]
+                .map(
+                  (i) =>
+                    `<div class="pair"><div style="width:30cqw;height:22cqw;position:relative;isolation:isolate">${sky(156 + i * 30, 249)}</div><span>Clip 0${i}<small>${i === 1 ? "01:23 · On camera" : "00:46 · Download paused"}</small></span></div>`,
+                )
+                .join("") + cta("camera", "Return to camera", true),
+            );
+          case "player":
+            return page(
+              "Now playing",
+              "Live player · Apple Music",
+              `<div style="position:relative;isolation:isolate;margin:0 auto 5cqw;width:60cqw;height:57cqw;overflow:hidden;border-radius:4cqw">${sky(56, 372)}<div style="font-size:7cqw;letter-spacing:-.38cqw;padding:3cqw">Juniper<br>Radio</div></div><h2>${s.song ? "Long Way Home" : "Afterglow"}</h2><small>Juniper Radio</small><div class="inline" style="margin:4cqw auto;width:57cqw">${round("song", "back", "Previous track") + round("play", s.play ? "pause" : "play", s.play ? "Pause" : "Play") + round("song", "next", "Next track")}</div>` +
+                row("music", "gear", "Music settings"),
+            );
+          case "music":
+            return page(
+              "Music",
+              "Live player",
+              row("player", "music", "Apple Music", "Connected · Open player") +
+                pair("Spotify", "Disconnected") +
+                pair("SoundCloud", "Disconnected") +
+                intro("Privacy") +
+                check("Ride listening history") +
+                note(
+                  "Save song titles, artists and play times privately on this phone during rides. No audio is recorded.",
+                ) +
+                cta("player", "Open player", true),
+            );
+          case "watch":
+            return page(
+              "Watches",
+              "Companion devices",
+              svg(
+                345,
+                175,
+                rect(133, 0, 79, 175, "#433945", 14) +
+                  rect(105, 20, 135, 135, "#0b0a12", 34, 'stroke="#6e6177" stroke-width="5"') +
+                  txt(172, 82, "28.4", 42, "#fff5e8", 600, "middle", -2) +
+                  txt(172, 103, "mph", 14, "#ddd1d0", 500, "middle") +
+                  txt(172, 130, "58% headroom", 16, c, 600, "middle"),
+              ) +
+                pair("Apple Watch", "Connected") +
+                pair("Wrist alerts", "Allowed") +
+                row("accessory", "watch", "Android preview", "Wear OS and Garmin Connect IQ") +
+                cta("refresh", "Check connections"),
+            );
+          case "help":
+            return page(
+              "Help",
+              "Cutout",
+              `<a class="row" href="https://cutout.lol/privacy-policy" target="_blank" rel="noopener">Privacy policy ${ic("next")}</a><a class="row" href="https://cutout.lol/support" target="_blank" rel="noopener">Support ${ic("next")}</a>`,
+            );
+          case "display":
+            return page(
+              "Ride display",
+              name + " · Horizon",
+              `<div style="height:38cqw;position:relative;isolation:isolate;overflow:hidden;border-radius:4cqw">${sky()}<div class="big" style="padding:3cqw">28.4 mph</div></div>` +
+                check("Show session strip", true) +
+                intro("Headroom indicator · <output>" + (s.profile.Indicator || 20) + "%</output>") +
+                `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">` +
+                cta("ride", "Preview Ride"),
+            );
+          case "access":
+            return page(
+              "Permissions",
+              "On this phone",
+              pair("Bluetooth", s.stack.at(-1)?.id === "permission" ? "Off" : "Allowed") +
+                pair("Location", "Off") +
+                pair("Notifications", "Allowed") +
+                note("Location is used to draw the route while recording. You can view history without it.") +
+                cta("map", "Continue to Map"),
+            );
+          case "captures":
+            return page(
+              "Bluetooth captures",
+              "Device diagnostics",
+              cta("choose", "New capture") +
+                intro("Saved on this phone") +
+                row("evidence", "signal", "EUC", "Today · 01:16 · 482 KB") +
+                note(
+                  "Capture files contain Bluetooth traffic and may include locations and device settings. Review each file before sharing.",
+                ),
+            );
+          case "choose":
+            return page(
+              "Choose device",
+              "Record Bluetooth traffic",
+              vehicleRow(0, "Connected", "record") +
+                vehicleRow(1, "Available", "record") +
+                note("Choose a vehicle to review capture options before recording."),
+            );
+          case "record":
+            return page(
+              s.capturing ? "Recording" : "New capture",
+              name,
+              stats(["Status", s.capturing ? "Active" : "Ready"], ["Time", s.capturing ? "01:16" : "00:00"]) +
+                row("worksheet", "edit", "Record settings", "Add an observation") +
+                note("This diagnostic capture stays on your phone until you choose to share it.") +
+                cta(s.capturing ? "finish" : "start", s.capturing ? "Stop and review" : "Start capture"),
+            );
+          case "worksheet":
+            return page(
+              "Record settings",
+              name,
+              field("Setting", "Ride mode") +
+                field("Observed value", "") +
+                field("Notes", "") +
+                cta("record", "Return to capture"),
+            );
+          case "evidence":
+            return page(
+              "Saved capture",
+              name,
+              stats(["Duration", "01:16"], ["Size", "482 KB"]) +
+                pair("Format", "PEVCAP 1.5") +
+                pair("Bluetooth traffic", "Included") +
+                pair("Location", "Included") +
+                row("worksheet", "edit", "Settings observations") +
+                cta("send", "Review before sending") +
+                cta("captures", "Keep on this phone", true),
+            );
+          case "send":
+            return page(
+              "Send capture",
+              name,
+              note("This file includes Bluetooth traffic and location. Review the contents before sharing.") +
+                pair("Transfer", "Paused") +
+                pair("Uploaded", "172 of 482 KB") +
+                cta("retry", "Retry preview") +
+                cta("evidence", "Back to capture", true),
+            );
+        }
+      }
+
+      const parents = {
+        retryConnect: "devices",
+        pairLights: "more",
+        cameraOffline: "more",
+        unsaved: "map",
+        accessory: "more",
+        catalog: "tune",
+        editSetting: "catalog",
+        settingReview: "editSetting",
+        reportReview: "report",
+        finishRide: "map",
+        discard: "finishRide",
+        share: "detail",
+        review: "drive",
+        remove: "vehicle",
+        help: "more",
+        ride: "devices",
+        detail: "history",
+        charging: "map",
+        spot: "charging",
+        editor: "spot",
+        report: "spot",
+        sync: "charging",
+        cell: "cells",
+        cells: "pack",
+        vehicle: "garage",
+        pack: "tune",
+        alarms: "tune",
+        worksheet: "record",
+        evidence: "captures",
+        send: "evidence",
+        choose: "captures",
+        record: "choose",
+        drive: "deck",
+        kind: "deck",
+        remote: "deck",
+        display: "tune",
+        media: "camera",
+        account: "more",
+        access: "more",
+        permission: "devices",
+        demo: "devices",
+      };
+      function model(id) {
+        const index = ["review", "drive", "kind", "remote"].includes(id)
+          ? 2
+          : id === "debug"
+            ? 1
+            : Math.max(0, tunePages.indexOf(id));
+        return {
+          id,
+          managed: index,
+          vehicleIndex: index,
+          last: index,
+          get board() {
+            return [1, 2, 4, 6].includes(this.vehicleIndex);
+          },
+          profiles: vehicles.map((kind) => ({ kind, duty: 80 })),
+          get profile() {
+            return this.profiles[this.vehicleIndex];
+          },
+          setting: "PedalHardness",
+          draft: id === "settingReview" ? "50%" : "",
+          number: id === "settingReview" ? 50 : null,
+          section: id === "catalog" ? "Riding" : null,
+          offline: ["devices", "scan", "demo", "permission", "retryConnect"].includes(id),
+          stack: [],
+          prefs: {},
+          nicknames: [...vehicles],
+          removed: [],
+          searches: {},
+          spot: 0,
+          recording: id === "devices" ? "Ready" : "Recording",
+          trip: 0,
+          count: 40,
+          cell: 0,
+          bright: 80,
+          color: "#ff915d",
+          play: true,
+          song: false,
+          scrub: 27,
+        };
+      }
+      function scrub(phone, s) {
+        const x = s.scrub / 60;
+        const curve = phone.querySelector('[id$="course"]');
+        const p = curve.getPointAtLength(curve.getTotalLength() * x);
+        phone.querySelector(".cursor").setAttribute("transform", `translate(${p.x} ${p.y})`);
+        phone.querySelector(".needle").setAttribute("transform", `translate(${345 * x} 0)`);
+        const sec = Math.round(x * [2538, 2102, 4008][s.trip]);
+        const stamp = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+        const mph = trace(s.trip)[s.scrub] + " mph";
+        phone.querySelector(".speed").textContent = mph;
+        phone.querySelector(".elapsed").textContent = stamp;
+        phone.querySelector("[data-scrub]").setAttribute("aria-valuetext", stamp + ", " + mph);
+      }
+      function setupSlot(slot, index, id) {
+        const chooser = slot.querySelector("select"),
+          phone = slot.querySelector(".phone");
+        let s = model(id);
+        function render(restore = 0) {
+          chooser.value = s.id;
+          const ride = s.id === "ride";
+          if (ride) {
+            state = s.alarm ? 2 : 0;
+            rangeIndex = 3;
+            draw();
+          }
+          phone.innerHTML = scopeSvg(
+            ride
+              ? `<div class="rideArt">${content(s)}${dock(s)}</div>`
+              : `<div class="scroll" data-screen="${s.id}" tabindex="-1" aria-label="${titles[s.id]}">${content(s)}</div>${dock(s)}`,
+            "pane" + index + "-",
+          );
+          const scroll = phone.querySelector(".scroll");
+          if (scroll) scroll.scrollTop = restore;
+          phone.querySelectorAll("[data-pref]").forEach((el) => {
+            const key = el.dataset.pref;
+            if (key === "Nickname") {
+              el.value = s.nicknames[s.managed];
+              return;
+            }
+            const storage = ["display", "alarms", "drive"].includes(s.id) ? s.profile : s.prefs;
+            if (Object.hasOwn(storage, key)) el[el.type === "checkbox" ? "checked" : "value"] = storage[key];
+          });
+          const search = phone.querySelector("input[type=search]");
+          if (search && s.searches[s.id]) {
+            search.value = s.searches[s.id];
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+            scroll.scrollTop = restore;
+          }
+          if (s.id === "detail") scrub(phone, s);
+          if (s.id === "lights")
+            phone.querySelector(".lightArt").style.opacity = s.prefs.Power === false ? 0 : s.bright / 100;
+          if (ride) {
+            phone.querySelector("svg").setAttribute("aria-hidden", "false");
+            phone
+              .querySelector("svg")
+              .setAttribute(
+                "aria-label",
+                `${vehicles[s.vehicleIndex]}, ${speed} miles per hour, ${room} percent headroom, ${bat} percent battery`,
+              );
+          }
+        }
+        function open(target, top = 0) {
+          if (target === "back") {
+            s.preview = false;
+            const last = s.stack.pop();
+            s.id =
+              last?.id ||
+              (["display", "alarms", "catalog", "debug", "pack", "kind", "drive"].includes(s.id)
+                ? tunePages[s.vehicleIndex]
+                : parents[s.id]) ||
+              "more";
+            top = last?.top || 0;
+          } else {
+            if (
+              s.id !== target &&
+              (s.preview || ![...tunePages, "more", "devices", "map", "ride"].includes(target))
+            )
+              s.stack.push({ id: s.id, top: phone.querySelector(".scroll")?.scrollTop || 0 });
+            if (target === "editor" && s.id !== "sync") s.add = s.id === "charging";
+            if (target === "devices") {
+              s.demo = false;
+              s.offline = true;
+              s.lamp = "";
+              s.stack = [];
+            }
+            if (target === "ride" && !s.preview && !s.demo) {
+              if (
+                (s.offline || ["garage", "vehicle", "demo", "scan"].includes(s.id)) &&
+                s.recording === "Ready" &&
+                s.prefs["Record on connect"] !== false
+              )
+                s.recording = "Recording";
+              s.offline = false;
+              s.last = s.vehicleIndex;
+            }
+            s.id = target;
+          }
+          render(top);
+          phone.querySelector(".scroll")?.focus({ preventScroll: true });
+        }
+        phone.onclick = (e) => {
+          const button = e.target.closest("button");
+          if (!button) return;
+          let to = button.dataset.to;
+          const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (button.dataset.spot && s.spot !== Number(button.dataset.spot)) {
+            s.spot = Number(button.dataset.spot);
+            for (const key of ["Name", "Connector", "Directions", "Outlets"]) delete s.prefs[key];
+          }
+          if (button.closest(".dock")) s.stack = [];
+          if (to === "vehicle") s.managed = Number(button.dataset.vehicle);
+          if (to === "ride" && (button.dataset.vehicle || s.id === "vehicle")) {
+            const next = Number(button.dataset.vehicle ?? s.managed);
+            s.vehicleIndex = next;
+            s.demo = s.id === "demo";
+            if (s.demo) s.offline = false;
+            s.lamp = "";
+            s.stack = [];
+            s.searches.catalog = "";
+            s.number = null;
+          }
+          if (to === "catalog") {
+            s.section = button.dataset.section || null;
+            s.searches.catalog = "";
+          }
+          if (to === "editSetting") {
+            s.setting = button.dataset.setting;
+            s.number = null;
+          }
+          if (to === "lamp") {
+            s.lamp = button.textContent + " · Preview only";
+            phone.querySelector("[role=status]").textContent = s.lamp;
+            return;
+          }
+          if (to === "draftSetting") {
+            const d = selectedSetting(s);
+            if (d.readOnly) return;
+            const input = phone.querySelector("[data-number]");
+            if (input && button.textContent !== "Off") {
+              if (!input.reportValidity()) return;
+              s.number = input.valueAsNumber;
+              s.draft = input.value + unitOf(d);
+            } else s.draft = button.textContent;
+            to = "settingReview";
+          }
+          if (to === "cancelSetting") {
+            if (s.id === "settingReview") {
+              s.stack.pop();
+              s.id = "editSetting";
+            }
+            s.number = null;
+            to = "back";
+          }
+          if (to === "classify") {
+            if (s.nicknames[s.vehicleIndex] === s.profile.kind)
+              s.nicknames[s.vehicleIndex] = button.dataset.kind;
+            s.profile.kind = button.dataset.kind;
+            to = "back";
+          }
+          if (to === "cancelDrive") {
+            for (const key of ["Wheel diameter (mm)", "Motor pole pairs", "Motor to wheel ratio"])
+              delete s.profile[key];
+            to = "back";
+          }
+          if (button.dataset.cell) s.cell = Number(button.dataset.cell);
+          if (button.dataset.trip) {
+            s.trip = Number(button.dataset.trip);
+            s.scrub = 27;
+          }
+          if (to === "rename") {
+            const value = phone.querySelector("input").value.trim();
+            if (!value || value.length > 28) {
+              phone.querySelector("[role=status]").textContent = "Enter a nickname of 1 to 28 characters.";
+              return;
+            }
+            s.nicknames[s.managed] = value;
+            to = "back";
+          }
+          if (to === "forget") {
+            s.removed.push(s.managed);
+            if (s.managed === s.vehicleIndex) s.offline = true;
+            s.lamp = "";
+            s.stack = [];
+            s.id = "garage";
+            to = "garage";
+          }
+          if (to === "previewSpot") {
+            const [label, connector, count] = [...phone.querySelectorAll("input")].map((el) =>
+              el.value.trim(),
+            );
+            if (!label || !connector || !/^\d+$/.test(count) || Number(count) < 1) {
+              phone.querySelector("[role=status]").textContent =
+                "Enter a name, connector and number of outlets.";
+              return;
+            }
+            to = "sync";
+          }
+          if (to === "previewReport") to = "reportReview";
+          if (to === "review") {
+            const fields = [...phone.querySelectorAll("input")];
+            const bad = fields.find(
+              (el, i) =>
+                !Number.isFinite(Number(el.value)) ||
+                Number(el.value) <= 0 ||
+                (i === 1 && !Number.isInteger(Number(el.value))),
+            );
+            if (bad) {
+              bad.setCustomValidity("Enter a positive value. Pole pairs must be whole numbers.");
+              bad.reportValidity();
+              return;
+            }
+          }
+          if (to === "clear") {
+            const input = phone.querySelector("input[type=search]");
+            input.value = "";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.focus();
+            return;
+          }
+          if (to === "saveRide" || to === "dropRide") {
+            s.recording = "Ready";
+            s.stack = [];
+            s.trip = 0;
+            to = to === "saveRide" ? "detail" : "map";
+          }
+          const actions = {
+            follow: () => (s.follow = !s.follow),
+            pauseRide: () => (s.recording = "Paused"),
+            resumeRide: () => (s.recording = "Recording"),
+            six: () => (s.count = 6),
+            forty: () => (s.count = 40),
+            next: () => (s.cell = (s.cell + 1) % s.count),
+            previous: () => (s.cell = (s.cell + s.count - 1) % s.count),
+            color: () => (s.color = button.dataset.color),
+            film: () => (s.film = !s.film),
+            song: () => (s.song = !s.song),
+            play: () => (s.play = !s.play),
+            start: () => (s.capturing = true),
+          };
+          if (actions[to]) {
+            actions[to]();
+            render(top);
+            phone
+              .querySelector(`[data-to="${to}"]${to === "color" ? "[aria-pressed=true]" : ""}`)
+              ?.focus({ preventScroll: true });
+            return;
+          }
+          if (to === "finish") {
+            s.capturing = false;
+            to = "evidence";
+          }
+          if (to === "ride") {
+            s.preview = ["alarms", "display"].includes(s.id);
+            s.alarm = s.id === "alarms";
+          }
+          if (to === "refresh" || to === "retry") {
+            button.textContent = {
+              refresh: s.id === "accessory" ? "Wear OS connected" : "Apple Watch connected",
+              retry: "Offline · Transfer paused",
+            }[to];
+            return;
+          }
+          open(to);
+        };
+        phone.oninput = ({ target: el }) => {
+          if (el.dataset.pref === "Indicator") phone.querySelector("output").textContent = el.value + "%";
+          if (el.dataset.pref === "Power")
+            phone.querySelector(".lightArt").style.opacity = el.checked ? s.bright / 100 : 0;
+          if (el.dataset.pref) el.setCustomValidity("");
+          if (el.dataset.pref)
+            (["display", "alarms", "drive"].includes(s.id) ? s.profile : s.prefs)[el.dataset.pref] =
+              el.type === "checkbox" ? el.checked : el.value;
+          if (el.matches("[data-scrub]")) {
+            s.scrub = Number(el.value);
+            scrub(phone, s);
+          }
+          if (el.matches("[data-duty]")) {
+            s.profile.duty = Number(el.value);
+            phone.querySelector("output").textContent = s.profile.duty + "%";
+            phone.querySelector(".equivalent").textContent = 100 - s.profile.duty + "% headroom remaining";
+          }
+          if (el.matches("[data-bright]")) {
+            s.bright = el.value;
+            phone.querySelector(".lightArt").style.opacity = s.prefs.Power === false ? 0 : s.bright / 100;
+          }
+          if (el.type === "search") {
+            s.searches[s.id] = el.value;
+            const rows = [...phone.querySelectorAll(".row, .shortcut, label.pair")];
+            const aliases = {
+              access: "notifications location bluetooth",
+              lights: "lights LED",
+              captures: "diagnostics",
+              watch: "wearable",
+              player: "playback",
+              help: "privacy support",
+            };
+            rows.forEach(
+              (row) =>
+                (row.hidden = !(row.textContent + " " + (aliases[row.dataset.to] || ""))
+                  .toLowerCase()
+                  .includes(el.value.trim().toLowerCase())),
+            );
+            phone.querySelector(".noMatch").hidden = rows.some((row) => !row.hidden);
+          }
+        };
+        const zoom = slot.querySelector(".zoom");
+        zoom.onclick = () => {
+          const large = slot.classList.toggle("large");
+          slot.parentElement.classList.toggle("zoomed", large);
+          zoom.setAttribute("aria-pressed", String(large));
+          zoom.setAttribute("aria-label", large ? "Compare all screens" : "Enlarge screen " + (index + 1));
+          zoom.innerHTML = ic(large ? "x" : "expand");
+        };
+        chooser.onchange = () => {
+          s = model(chooser.value);
+          render();
+        };
+        render();
+        return () => render(phone.querySelector(".scroll")?.scrollTop || 0);
+      }
+      let refresh = [];
+      function start(key) {
+        if (["setup", "screen-setup"].includes(key)) key = "more";
+        if (["auto", "screen-auto"].includes(key)) key = "devices";
+        if (key === "vehicle") key = "pack";
+        const group = Object.keys(sets).find((k) => k.toLowerCase() === key) || "Explore";
+        let ids = sets[group];
+        // Direct screen links also support mixed-case keys such as retryConnect.
+        const screenKey = key?.replace(/^screen-/, "");
+        const screen = Object.keys(titles).find((id) => id.toLowerCase() === screenKey);
+        if (screen && group === "Explore") ids = [screen, ...ids.filter((x) => x !== screen)].slice(0, 3);
+        const options = Object.entries(titles)
+          .sort((a, b) => a[1].localeCompare(b[1]))
+          .map(([id, t]) => `<option value="${id}">${t}</option>`)
+          .join("");
+        app.innerHTML = `<div class="toolbar">${Object.keys(sets)
+          .map((k) => btn(k, k, "", `aria-pressed="${k === group}"`))
+          .join(
+            "",
+          )}</div><div class="tools"><select aria-label="Season">${seasons.map((k) => `<option>${k}</option>`).join("")}</select><select aria-label="Time of day">${times.map((k) => `<option>${k}</option>`).join("")}</select><button>${moving ? "Pause motion" : "Play motion"}</button></div><div class="stage">${seq(ids.length, (i) => `<div class="slot"><div class="slotBar"><select class="chooser" aria-label="Screen ${i + 1}">${options}</select><button class="zoom" aria-label="Enlarge screen ${i + 1}" aria-pressed="false">${ic("expand")}</button></div><div class="phone"></div></div>`)}</div><div class="hint">Simulated data · Choose a screen or tap through the app. Changes stay in this preview.</div>`;
+        app.style.setProperty("--accent", sceneColors(season, time).accent);
+        refresh = Array.from(app.querySelectorAll(".slot"), (slot, i) => setupSlot(slot, i, ids[i]));
+        const [a, b] = app.querySelectorAll(".tools select");
+        a.value = season;
+        b.value = time;
+        a.onchange = b.onchange = () => {
+          season = a.value;
+          time = b.value;
+          app.style.setProperty("--accent", sceneColors(season, time).accent);
+          refresh.forEach((fn) => fn());
+        };
+        app.querySelector(".tools button").onclick = (e) => {
+          moving = !moving;
+          updateDay();
+          e.target.textContent = moving ? "Pause motion" : "Play motion";
+        };
+        app.querySelector(".toolbar").onclick = (e) => {
+          const k = e.target.dataset.to;
+          if (k) {
+            try {
+              history.replaceState(null, "", "#app/" + k.toLowerCase());
+            } catch {}
+            start(k.toLowerCase());
+          }
+        };
+      }
+      return start;
+    })();
+
     fromLink();
   </script>
 </html>

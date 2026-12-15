@@ -43,6 +43,7 @@ data class PhoneAlarmPresentation(
     val authorization: AndroidPhoneAlarmAuthorization = AndroidPhoneAlarmAuthorization.UNAVAILABLE,
     val error: String? = null,
     val permissionRequestAvailable: Boolean = false,
+    val connected: Boolean = false,
 ) {
     val canSchedule: Boolean
         get() = authorization == AndroidPhoneAlarmAuthorization.ALERTS_AND_SOUND ||
@@ -65,6 +66,9 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     @Volatile private var presentation = PhoneAlarmPresentation()
     private var activeIdentity: String? = null
     private var activeState: CutoutSessionStateHandle? = null
+    private var activeSessionLive = false
+    private var savedDeviceIdentity: String? = null
+    private var savedDeviceLabel: String? = null
     private var activatedThisAttempt = false
     private var pendingEnableIdentity: String? = null
 
@@ -95,6 +99,28 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     fun onSessionObservation(value: BlePresentation, state: CutoutSessionStateHandle) {
         pendingObservation.set(value to state)
         onSessionObservationReschedule()
+    }
+
+    /** Selects a saved or confirmed vehicle so its phone alarms can be configured while disconnected. */
+    fun selectSavedDevice(
+        deviceIdentity: String?,
+        deviceLabel: String?,
+        state: CutoutSessionStateHandle,
+    ) = owner.post {
+        safely("Could not select saved phone alarm device") {
+            activeState = state
+            savedDeviceIdentity = deviceIdentity?.takeIf(String::isNotBlank)
+            savedDeviceLabel = deviceLabel?.takeIf(String::isNotBlank)
+            if (!activeSessionLive) {
+                syncTargetDevice(
+                    targetIdentity = savedDeviceIdentity,
+                    session = null,
+                    fallbackLabel = savedDeviceLabel,
+                    state = state,
+                    liveConnected = false,
+                )
+            }
+        }
     }
 
     /** Refreshes capability after returning from the platform permission request or settings. */
@@ -179,12 +205,48 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private fun processObservation(value: BlePresentation, state: CutoutSessionStateHandle) {
         activeState = state
         val session = value.session
-        val identity = session?.takeIf {
+        val connectedIdentity = session?.takeIf {
             it.connection.readiness == MobileConnectionReadinessDto.VERIFIED &&
                 it.connection.transport == MobileConnectionTransportStateDto.CONNECTED
         }?.connection?.token?.platformIdentifier
+        val liveConnected = connectedIdentity != null
+        val targetIdentity = connectedIdentity
+            ?: value.selectedVehicleIdentifier?.takeIf(String::isNotBlank)
+            ?: savedDeviceIdentity
 
-        if (identity == null) {
+        if (activeSessionLive && !liveConnected) {
+            pendingEnableIdentity = null
+            if (activeIdentity != null) {
+                try { execute(state.deactivatePhoneAlarmDevice(), state) }
+                catch (error: Exception) { Log.w(TAG, "Could not deactivate live phone alarms", error) }
+            }
+            activeIdentity = null
+            activatedThisAttempt = false
+        }
+        activeSessionLive = liveConnected
+
+        val fallbackLabel = when {
+            liveConnected && session != null -> deviceLabel(session)
+            targetIdentity != null -> {
+                savedDeviceLabel?.takeIf { targetIdentity == savedDeviceIdentity }
+                    ?: value.devices.firstOrNull { it.id == targetIdentity }?.name?.takeIf(String::isNotBlank)
+                    ?: presentation.deviceLabel?.takeIf { activeIdentity == targetIdentity }
+                    ?: appContext.getString(R.string.phone_alarm_connected_device)
+            }
+            else -> null
+        }
+
+        syncTargetDevice(targetIdentity, session, fallbackLabel, state, liveConnected)
+    }
+
+    private fun syncTargetDevice(
+        targetIdentity: String?,
+        session: MobileDeviceSessionSnapshotDto?,
+        fallbackLabel: String?,
+        state: CutoutSessionStateHandle,
+        liveConnected: Boolean,
+    ) {
+        if (targetIdentity == null) {
             pendingEnableIdentity = null
             if (activeIdentity != null) {
                 try { execute(state.deactivatePhoneAlarmDevice(), state) }
@@ -193,34 +255,38 @@ class AndroidPhoneAlarmClient(private val context: Context) {
             activeIdentity = null
             activatedThisAttempt = false
             updateCapability(state)
-            refreshPresentation(state)
-            publish(presentation.copy(deviceLabel = null, error = null))
+            refreshPresentation(state, connected = false)
+            publish(presentation.copy(deviceLabel = null, error = null, connected = false))
             return
         }
 
-        if (activeIdentity != identity) {
+        if (activeIdentity != targetIdentity) {
             pendingEnableIdentity = null
             if (activeIdentity != null) {
                 try { execute(state.deactivatePhoneAlarmDevice(), state) }
                 catch (error: Exception) { Log.w(TAG, "Could not retire previous phone alarms", error) }
             }
-            activeIdentity = identity
+            activeIdentity = targetIdentity
             activatedThisAttempt = false
         }
         updateCapability(state)
         if (!activatedThisAttempt) {
             try {
-                state.activatePhoneAlarmDevice(identity)
+                state.activatePhoneAlarmDevice(targetIdentity)
                 activatedThisAttempt = true
                 publish(presentation.copy(error = null))
-            }
-            catch (error: Exception) {
+            } catch (error: Exception) {
                 Log.w(TAG, "Could not load phone alarm preferences", error)
-                publish(presentation.copy(preferences = null, deviceLabel = deviceLabel(session), error = errorText(error)))
+                publish(presentation.copy(
+                    preferences = null,
+                    deviceLabel = fallbackLabel ?: session?.let(::deviceLabel),
+                    error = errorText(error),
+                    connected = liveConnected,
+                ))
             }
         }
         drain(state)
-        refreshPresentation(state, session)
+        refreshPresentation(state, session, fallbackLabel, liveConnected)
     }
 
     private fun updateCapability(state: CutoutSessionStateHandle) {
@@ -294,17 +360,23 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         catch (error: Exception) { Log.w(TAG, "Could not cancel phone alarm notification", error) }
     }
 
-    private fun refreshPresentation(state: CutoutSessionStateHandle, session: MobileDeviceSessionSnapshotDto? = null) {
+    private fun refreshPresentation(
+        state: CutoutSessionStateHandle,
+        session: MobileDeviceSessionSnapshotDto? = null,
+        fallbackLabel: String? = null,
+        connected: Boolean = activeSessionLive,
+    ) {
         val error = try { state.phoneAlarmActivationError()?.let(::errorText) }
         catch (failure: Exception) { errorText(failure) }
         val settings = try { state.phoneAlarmPreferences() }
         catch (failure: Exception) { null }
         publish(presentation.copy(
             preferences = settings,
-            deviceLabel = session?.let(::deviceLabel) ?: presentation.deviceLabel,
+            deviceLabel = session?.let(::deviceLabel) ?: fallbackLabel ?: presentation.deviceLabel,
             authorization = authorization(),
             error = error ?: presentation.error,
             permissionRequestAvailable = canRequestRuntimePermission(),
+            connected = connected,
         ))
     }
 

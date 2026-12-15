@@ -14,12 +14,14 @@ import org.junit.Test
 
 open class ProductionAppTest {
     @Test
-    fun launcherOpensDevicePickerAndGeneralSetupWithoutAConnectedPev() = withActivity { activity ->
+    open fun launcherOpensDevicePickerAndGeneralSetupWithoutAConnectedPev() = withActivity { activity ->
         val context = activity
         check(visibleText(activity, context.getString(R.string.picker_title)))
+        check(activity.window.decorView.findViewWithTag<View>("picker_record_on_connect") != null)
         clickDescription(activity, context.getString(R.string.more))
-        clickDescription(activity, context.getString(R.string.setup))
-        check(visibleText(activity, context.getString(R.string.setup_ride_autostart)))
+        check(activity.window.decorView.findViewWithTag<View>("more.search") != null)
+        check(activity.window.decorView.findViewWithTag<View>("more.permissions")?.performClick() == true)
+        check(visibleText(activity, context.getString(R.string.setup_location)))
         clickDescription(activity, context.getString(R.string.devices))
         check(visibleText(activity, context.getString(R.string.picker_title)))
     }
@@ -30,7 +32,7 @@ open class ProductionAppTest {
         withActivity { activity ->
             activity.render(replay)
             clickDescription(activity, activity.getString(R.string.configuration))
-            check(visibleText(activity, CutoutUi(activity).label("controls.tune.title")))
+            check(activity.window.decorView.findViewWithTag<View>("settings.open-pack")?.isShown == true)
             clickDescription(activity, activity.getString(R.string.ride))
             val speed = checkNotNull(activity.window.decorView.findViewWithTag<TextView>("ride.hero.speed"))
             val before = speed.text.toString()

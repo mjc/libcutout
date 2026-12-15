@@ -8,6 +8,11 @@ struct BmsScreenView: View {
     let selectedGroupIndex: Int?
     let showGroupDetail: (Int) -> Void
     let showCellMap: () -> Void
+    var showOverview: (() -> Void)? = nil
+    var exploreCellMap: (() -> Void)? = nil
+    var returnToRide: (() -> Void)? = nil
+
+    @State private var showsLocalCellMap = false
 
     private var content: PevBmsContent {
         screen.bmsContentOrUnavailable
@@ -20,45 +25,83 @@ struct BmsScreenView: View {
                     screen: screen,
                     content: content,
                     rideState: rideState,
-                    liveSnapshot: bmsSnapshot
+                    liveSnapshot: bmsSnapshot,
+                    returnToRide: returnToRide
                 )
             } else {
-                VStack(spacing: 0) {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(localizedAppText("bms.pack.title"))
-                                .font(.largeTitle.bold())
-                                .accessibilityHeading(.h1)
-                            contentSection()
-                        }
-                        .padding(.horizontal, 23)
-                        .padding(.top, 20)
-                        .padding(.bottom, 32)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        contentSection()
                     }
-                    .safeAreaPadding(.bottom)
+                    .padding(.horizontal, 23)
+                    .padding(.top, 20)
+                    .padding(.bottom, 32)
                 }
+                .safeAreaPadding(.bottom)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(PevColors.pageBackground)
         .foregroundStyle(PevColors.primaryText)
+        .onChange(of: content.kind) { _, newKind in
+            if newKind != .overview {
+                showsLocalCellMap = false
+            }
+        }
     }
 
     @ViewBuilder
     private func contentSection() -> some View {
         switch content.kind {
-        case .overview, .cellMapInline, .cellMapScrollable, .unknownTopology:
-            BmsPackLayout(snapshot: content.snapshot, showGroupDetail: showGroupDetail)
+        case .overview:
+            if showsLocalCellMap && exploreCellMap == nil {
+                BmsCellMapLayout(
+                    snapshot: content.snapshot,
+                    showGroupDetail: showGroupDetail,
+                    showOverview: { showsLocalCellMap = false }
+                )
+            } else {
+                BmsPackLayout(
+                    snapshot: content.snapshot,
+                    rideState: rideState,
+                    showGroupDetail: showGroupDetail,
+                    showCellMap: {
+                        if let exploreCellMap {
+                            exploreCellMap()
+                        } else {
+                            showsLocalCellMap = true
+                        }
+                    },
+                    returnToRide: returnToRide
+                )
+            }
+        case .cellMap:
+            BmsCellMapLayout(
+                snapshot: content.snapshot,
+                showGroupDetail: showGroupDetail,
+                showOverview: showOverview ?? {
+                    showsLocalCellMap = false
+                    showCellMap()
+                }
+            )
+        case .unknownTopology:
+            BmsUnknownTopologyLayout(
+                snapshot: content.snapshot,
+                rideState: rideState,
+                returnToRide: returnToRide
+            )
         case .cellDetail:
             BmsDetailLayout(
                 content: content,
                 selectedGroupIndex: selectedGroupIndex,
                 showGroupDetail: showGroupDetail,
-                showCellMap: showCellMap
+                showCellMap: {
+                    showsLocalCellMap = true
+                    showCellMap()
+                }
             )
         case .noData:
             EmptyView()
         }
     }
-
 }

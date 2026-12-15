@@ -80,4 +80,16 @@
     <string name="ride_map_music_provider_spotify">Spotify</string>
     <string name="ride_map_music_provider_soundcloud">SoundCloud</string>
     <string name="ride_map_export_json">Export ride data</string>
+    <string name="ride_history_empty_title">No rides yet</string>
+    <string name="ride_history_empty_body">Saved rides appear here after you finish recording.</string>
+    <string name="ride_history_open_live_map">Open live map</string>
+    <string name="ride_history_no_matches_title">No matching rides</string>
+    <string name="ride_history_no_matches_body">No rides matched your search or filters.</string>
+    <string name="ride_history_clear_search">Clear search</string>
+    <string name="ride_history_error_title">Could not load rides</string>
+    <string name="ride_detail_drag_hint">Drag to follow the ride.</string>
+    <string name="ride_detail_share_subtitle">Check what others will see.</string>
+    <string name="ride_detail_share_include_route">Include route</string>
+    <string name="ride_detail_share_route_warning">Routes can reveal where you live or work. Listening history stays private.</string>
+    <string name="ride_detail_share_return">Return to ride</string>
 </resources>

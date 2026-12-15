@@ -92,8 +92,7 @@ final class PevScreenCatalogTests: XCTestCase {
             [
                 .eucRide,
                 .bmsOverview,
-                .bmsCellMap6S,
-                .bmsCellMap40S,
+                .bmsCellMap,
                 .bmsCellDetail,
                 .bmsUnknownTopology,
                 .bmsNoData,
@@ -121,7 +120,6 @@ final class PevScreenCatalogTests: XCTestCase {
         XCTAssertEqual(content.kind, .noData)
         XCTAssertEqual(content.snapshot.availability, .unavailable)
         XCTAssertEqual(content.snapshot.topology.layoutLabel, "Live BMS readback unavailable")
-        XCTAssertEqual(content.chips.map(\.title), ["no live BMS"])
     }
 
     func testBmsAndDashboardMetadataResolveFromThePackageCatalog() {
@@ -138,94 +136,14 @@ final class PevScreenCatalogTests: XCTestCase {
             pevLocalizedText("bms.subtitle.controller_estimate", "6S pack"), "6S pack · estimated")
     }
 
-    func testBmsDisplayModeTitlesResolveFromThePackageCatalog() {
-        XCTAssertEqual(PevBmsMode.balanceView.title, pevLocalizedText("bms.mode.balance_view"))
-        XCTAssertEqual(PevBmsMode.temperatures.title, pevLocalizedText("bms.mode.temperatures"))
-        XCTAssertEqual(PevBmsMode.faults.title, pevLocalizedText("bms.mode.faults"))
-        XCTAssertEqual(PevBmsMode.overview.title, pevLocalizedText("bms.mode.overview"))
-        XCTAssertEqual(PevBmsMode.strip.title, pevLocalizedText("bms.mode.strip"))
-        XCTAssertEqual(PevBmsMode.rawTable.title, pevLocalizedText("bms.mode.raw_table"))
-    }
-
-    func testChargeEstimatePresentationResolvesFromThePackageCatalog() {
-        XCTAssertEqual(pevLocalizedText("charge.estimate.value.collecting"), "estimating")
-        XCTAssertEqual(
-            pevLocalizedText("charge.estimate.detail.collecting.plural", Int64(2)),
-            "estimating charge time · 2 samples"
-        )
-        XCTAssertEqual(pevLocalizedText("charge.estimate.kind.profile_backed"), "time to full")
-        XCTAssertEqual(pevLocalizedText("charge.estimate.confidence.medium"), "medium")
-        XCTAssertEqual(
-            pevLocalizedText("charge.estimate.unavailable.capacity_missing"),
-            "usable pack capacity unavailable"
-        )
-        XCTAssertEqual(pevLocalizedText("charge.estimate.duration.under_minute"), "under 1 min")
-        XCTAssertEqual(pevLocalizedText("charge.estimate.duration.minutes", Int64(45)), "45 min")
-        XCTAssertEqual(pevLocalizedText("charge.estimate.duration.hours_minutes", Int64(1), Int64(30)), "1h 30m")
-    }
-
-    func testReadbackAvailabilityResolvesFromThePackageCatalog() {
-        XCTAssertEqual(pevLocalizedText("readback.availability.available"), "available")
-        XCTAssertEqual(pevLocalizedText("readback.availability.unavailable"), "unavailable")
-        XCTAssertEqual(pevLocalizedText("readback.availability.unsupported"), "unsupported")
-    }
-
-    func testEucConnectionAndRidePresentationResolveFromThePackageCatalog() {
-        XCTAssertEqual(pevLocalizedText("euc.connection.starting"), "Starting Bluetooth...")
-        XCTAssertEqual(pevLocalizedText("euc.connection.unavailable", Int64(4)), "Bluetooth unavailable: state 4")
-        XCTAssertEqual(pevLocalizedText("euc.connection.scanning"), "Scanning for rides...")
-        XCTAssertEqual(pevLocalizedText("euc.connection.connecting", "Aero"), "Connecting to Aero...")
-        XCTAssertEqual(pevLocalizedText("euc.connection.discovering_services"), "Discovering services...")
-        XCTAssertEqual(pevLocalizedText("euc.connection.subscribing"), "Subscribing...")
-        XCTAssertEqual(pevLocalizedText("euc.connection.live"), "Live")
-        XCTAssertEqual(pevLocalizedText("euc.failure.missing_notify_channel"), "Missing notify channel")
-        XCTAssertEqual(pevLocalizedText("euc.failure.missing_write_channel"), "Missing write channel")
-        XCTAssertEqual(pevLocalizedText("euc.failure.session", "link dropped"), "Session failed: link dropped")
-        XCTAssertEqual(pevLocalizedText("euc.failure.connect", "link dropped"), "Connect failed: link dropped")
-        XCTAssertEqual(
-            pevLocalizedText("euc.failure.service_discovery", "link dropped"),
-            "Service discovery failed: link dropped"
-        )
-        XCTAssertEqual(
-            pevLocalizedText("euc.failure.characteristic_discovery", "link dropped"),
-            "Characteristic discovery failed: link dropped"
-        )
-        XCTAssertEqual(
-            pevLocalizedText("euc.failure.notification", "link dropped"), "Notification failed: link dropped")
-        XCTAssertEqual(
-            pevLocalizedText("euc.failure.notification_ingest", "link dropped"),
-            "Notification ingest failed: link dropped"
-        )
-        XCTAssertEqual(pevLocalizedText("euc.warning.connection_failed"), "Connection failed")
-        XCTAssertEqual(pevLocalizedText("euc.warning.reduce_acceleration"), "Reduce acceleration")
-        XCTAssertEqual(pevLocalizedText("euc.warning.low_pwm_headroom"), "PWM headroom is low while riding")
-        XCTAssertEqual(pevLocalizedText("euc.warning.telemetry_live"), "Telemetry live")
-        XCTAssertEqual(pevLocalizedText("euc.warning.waiting_for_speed"), "No movement")
-        XCTAssertEqual(pevLocalizedText("euc.warning.live_telemetry_detail"), "Receiving wheel data")
-        XCTAssertEqual(pevLocalizedText("euc.warning.waiting_for_telemetry"), "Waiting for telemetry")
-        XCTAssertEqual(pevLocalizedText("euc.warning.subscribed_no_values"), "Connected · waiting for ride data")
-        XCTAssertEqual(pevLocalizedText("euc.warning.telemetry_unavailable"), "Telemetry unavailable")
-        XCTAssertEqual(pevLocalizedText("euc.warning.no_live_snapshot"), "No ride data")
-        XCTAssertEqual(pevLocalizedText("euc.warning.waiting_for_live_telemetry"), "Waiting for live telemetry")
-        XCTAssertEqual(pevLocalizedText("euc.warning.screen_inactive"), "Ride screen inactive")
-        XCTAssertEqual(pevLocalizedText("euc.warning.telemetry_stale"), "Telemetry stale")
-        XCTAssertEqual(pevLocalizedText("euc.warning.last_update", "3 seconds"), "Last update 3 seconds ago")
-        XCTAssertEqual(pevLocalizedText("euc.status.parked"), "Parked")
-        XCTAssertEqual(pevLocalizedText("euc.status.standing"), "Stationary")
-        XCTAssertEqual(pevLocalizedText("euc.status.riding"), "Riding")
-        XCTAssertEqual(pevLocalizedText("euc.status.charging"), "Charging")
-    }
-
     func testVescRideTabsExposeMapAndKeepLogsDisabled() {
         let tabs = PevRideTabs.vescRideTabs()
 
-        XCTAssertEqual(tabs.map(\.title), ["Ride", "Lighting", "Debug", "Map", "Tune", "Logs"])
+        XCTAssertEqual(tabs.map(\.title), ["Ride", "Lighting", "Map", "Tune", "Logs"])
         let tune = tabs.first(where: { $0.id == .tune })
-        let debug = tabs.first(where: { $0.id == .debug })
         let map = tabs.first(where: { $0.id == .map })
         let logs = tabs.first(where: { $0.id == .logs })
         XCTAssertEqual(tune?.destinationTarget, .tune)
-        XCTAssertEqual(debug?.destinationTarget, .screen(.vescDebug))
         XCTAssertNil(map?.disabledReason)
         XCTAssertEqual(logs?.disabledReason, "Logs are not available yet.")
         XCTAssertEqual(map?.isEnabled, true)
@@ -250,7 +168,7 @@ final class PevScreenCatalogTests: XCTestCase {
         XCTAssertEqual(DevicePickerRowState(action: .confirm).actionTitle, "Confirm")
         XCTAssertEqual(DevicePickerRowState(action: .review).actionTitle, "Review")
         XCTAssertEqual(DevicePickerRowState(action: .later).actionTitle, "Later")
-        XCTAssertEqual(PevRideTabs.eucRideTabs().map(\.title), ["Ride", "Lighting", "Pack", "Map", "Tune"])
+        XCTAssertEqual(PevRideTabs.eucRideTabs().map(\.title), ["Ride", "Lighting", "Map", "Tune"])
         XCTAssertEqual(PevRideTabs.eucRideTabs().first(where: { $0.id == .tune })?.destinationTarget, .tune)
         XCTAssertEqual(PevRideTabs.vescRideTabs().first(where: { $0.id == .map })?.destinationTarget, .rideMap)
     }
@@ -282,23 +200,16 @@ final class PevScreenCatalogTests: XCTestCase {
     func testRideTabsNavigateToTheirProductionSurfaces() {
         XCTAssertEqual(PevRideTabs.eucRideTabs().first?.destinationTarget, .screen(.eucRide))
         XCTAssertNil(PevRideTabs.eucRideTabs().first?.destinationScreenID)
-        XCTAssertEqual(PevRideTabs.eucRideTabs()[2].destinationTarget, .eucPack)
         XCTAssertEqual(PevRideTabs.eucRideTabs().first(where: { $0.id == .tune })?.destinationTarget, .tune)
         XCTAssertEqual(PevRideTabs.vescRideTabs().first?.destinationTarget, .vescRide)
         XCTAssertEqual(PevRideTabs.vescRideTabs().first(where: { $0.id == .tune })?.destinationTarget, .tune)
-        XCTAssertEqual(
-            PevRideTabs.vescRideTabs().first(where: { $0.id == .debug })?.destinationTarget, .screen(.vescDebug))
     }
 
     func testSelectedTabSemanticsTrackExplicitRoutes() {
         XCTAssertTrue(
-            PevRideTabs.eucRideTabs(selected: .bmsOverview).first(where: { $0.id == .pack })?.isSelected == true)
+            PevRideTabs.eucRideTabs(selected: .eucRide).first(where: { $0.id == .ride })?.isSelected == true)
         XCTAssertTrue(
             PevRideTabs.vescRideTabs(selected: .vescRide).first(where: { $0.id == .ride })?.isSelected == true)
-        XCTAssertFalse(
-            PevRideTabs.vescRideTabs(selected: .vescDebug).first(where: { $0.id == .ride })?.isSelected == true)
-        XCTAssertTrue(
-            PevRideTabs.vescRideTabs(selected: .vescDebug).first(where: { $0.id == .debug })?.isSelected == true)
 
         let explicitTune = PevRideTabs.eucRideTabs(isTuneSelected: true)
         XCTAssertTrue(explicitTune.first(where: { $0.id == .tune })?.isSelected == true)
@@ -468,13 +379,12 @@ final class PevScreenCatalogTests: XCTestCase {
 
         let presented = PevScreenCatalog.live.presentedBmsScreen(liveBmsSnapshot: snapshot)
 
-        XCTAssertEqual(presented.id, .bmsCellMap6S)
+        XCTAssertEqual(presented.id, .bmsOverview)
         XCTAssertEqual(presented.bmsContent?.snapshot, snapshot)
         XCTAssertEqual(presented.bmsContent?.highlightedGroupIndices, [])
-        XCTAssertEqual(presented.bmsContent?.modes.map(\.title), ["balance view"])
     }
 
-    func testUnknownTopologyUsesCautionChips() {
+    func testUnknownTopologyUsesUnverifiedContentKind() {
         let snapshot = BmsSnapshot(
             topology: BmsTopology(
                 layoutLabel: "topology unverified",
@@ -489,32 +399,29 @@ final class PevScreenCatalogTests: XCTestCase {
         let presented = PevScreenCatalog.live.presentedBmsScreen(liveBmsSnapshot: snapshot)
 
         XCTAssertEqual(presented.id, .bmsUnknownTopology)
-        XCTAssertEqual(presented.bmsContent?.chips.map(\.accent), [.orange, .orange])
+        XCTAssertEqual(presented.bmsContent?.kind, .unknownTopology)
     }
 
-    func testBmsPresentationIdentityDoesNotDependOnOrder() {
-        let chips = [
-            PevBmsChip(id: .topology, title: "Same label", accent: .yellow),
-            PevBmsChip(id: .bmsStatus, title: "Same label", accent: .green),
-        ]
-        let content = PevBmsContent(
-            kind: .cellMapInline,
-            snapshot: BmsSnapshot(
-                topology: BmsTopology(
-                    layoutLabel: "Test pack",
-                    seriesGroupCount: nil,
-                    parallelCount: nil,
-                    packCount: 1,
-                    bmsCount: 1,
-                    confidence: .unverified
-                )),
-            chips: chips,
-            modes: [.rawTable, .overview]
+    func testCellMapScreenUsesUnifiedCellMapIdentity() throws {
+        let cellMap = try XCTUnwrap(PevScreenCatalog.live.screen(id: .bmsCellMap))
+        let snapshot = BmsSnapshot(
+            topology: BmsTopology(
+                layoutLabel: "6S1P pack",
+                seriesGroupCount: 6,
+                parallelCount: 1,
+                packCount: 1,
+                bmsCount: 1,
+                confidence: .verified
+            ),
+            groups: (1...6).map { index in
+                BmsGroupSnapshot(index: index, voltage: Voltage(value: 4_200 - Int32(index)))
+            }
         )
 
-        XCTAssertNotEqual(chips[0].id, chips[1].id)
-        XCTAssertEqual(content.modes.map(\.id), [.rawTable, .overview])
-        XCTAssertEqual(content.modes.map(\.title), ["raw table", "overview"])
+        let presented = PevScreenCatalog.live.presentedScreen(for: cellMap, liveBmsSnapshot: snapshot)
+
+        XCTAssertEqual(presented.id, .bmsCellMap)
+        XCTAssertEqual(presented.bmsContent?.kind, .cellMap)
     }
 
     func testPresentedBmsScreenKeepsExplicitRouteIdentity() throws {

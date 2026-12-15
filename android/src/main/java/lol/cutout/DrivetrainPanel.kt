@@ -6,14 +6,16 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.method.DigitsKeyListener
+import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainException
 
-/** Text editors for one captured attempt. Rust validates and persists every draft. */
+/** Text editors and review step for one captured attempt. Rust validates and persists every draft. */
 class DrivetrainPanel(
     context: Context,
     private val load: (MobileConnectionAttemptTokenDto, (Result<MobileVescDrivetrainDraft?>) -> Unit) -> Unit,
@@ -26,17 +28,69 @@ class DrivetrainPanel(
     private var revision = 0L
     private var loaded = false
     private var busy = false
+    private var reviewing = false
+    private var reviewedToken: MobileConnectionAttemptTokenDto? = null
+    private var reviewedDraft: MobileVescDrivetrainDraft? = null
+    private var lastLoadedDraft: MobileVescDrivetrainDraft? = null
+    private var vehicleKindLabel: String? = null
+
+    private val editContainer = ui.column().apply { tag = "vesc.drivetrain.edit-step" }
+    private val reviewContainer = ui.column().apply {
+        tag = "vesc.drivetrain.review-screen"
+        visibility = View.GONE
+    }
+    private val subtitle = ui.text("", 14f, color = ui.muted).apply {
+        tag = "vesc.drivetrain.subtitle"
+    }
     private val diameter = field("wheel-diameter", "wheel_diameter", decimal = true)
     private val poles = field("motor-pole-pairs", "motor_pole_pairs", decimal = false)
     private val reduction = field("reduction", "reduction", decimal = true)
+    private val phoneImpactText = resolveString(
+        context,
+        "vesc_drivetrain_phone_impact",
+        "These values affect speed and distance on this phone.",
+    )
     private val feedback = ui.text("", 14f, color = ui.red).apply {
-        tag = "vesc.drivetrain.error"; visibility = View.GONE
+        tag = "vesc.drivetrain.error"
+        visibility = View.GONE
     }
     private val retry = ui.action(ui.label("vesc.drivetrain.retry_load")) { reload() }.apply {
-        tag = "vesc.drivetrain.retry-load"; visibility = View.GONE
+        tag = "vesc.drivetrain.retry-load"
+        visibility = View.GONE
+    }
+    private val reviewButton = ui.action(
+        resolveString(context, "vesc_drivetrain_review_changes", "Review changes"),
+        primary = true,
+    ) { beginReview() }.apply {
+        tag = "vesc.drivetrain.review"
+        isEnabled = false
+    }
+    private val cancelButton = ui.action(context.getString(R.string.cancel)) {
+        cancelEdits()
+    }.apply {
+        tag = "vesc.drivetrain.cancel"
+    }
+
+    private val reviewDiameterValue = ui.text("", 16f, true, ui.brand).apply {
+        tag = "vesc.drivetrain.review.wheel-diameter"
+        gravity = Gravity.END
+    }
+    private val reviewPolesValue = ui.text("", 16f, true, ui.brand).apply {
+        tag = "vesc.drivetrain.review.motor-pole-pairs"
+        gravity = Gravity.END
+    }
+    private val reviewReductionValue = ui.text("", 16f, true, ui.brand).apply {
+        tag = "vesc.drivetrain.review.reduction"
+        gravity = Gravity.END
     }
     private val saveButton = ui.action(ui.label("vesc.drivetrain.save"), primary = true) { submit() }.apply {
-        tag = "vesc.drivetrain.save"; isEnabled = false
+        tag = "vesc.drivetrain.save"
+        isEnabled = false
+    }
+    private val editValuesButton = ui.action(
+        resolveString(context, "vesc_drivetrain_edit_values", "Edit values"),
+    ) { exitReview() }.apply {
+        tag = "vesc.drivetrain.edit"
     }
 
     init {
@@ -44,19 +98,103 @@ class DrivetrainPanel(
         tag = "vesc.drivetrain.editor"
         background = ui.rounded(22)
         setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
-        addView(ui.text(ui.label("vesc.drivetrain.title"), 20f, true))
-        for ((editor, key) in listOf(diameter to "wheel_diameter", poles to "motor_pole_pairs", reduction to "reduction")) {
-            addView(ui.space(16))
-            addView(ui.text(ui.label("vesc.drivetrain.$key"), 15f, true))
-            addView(editor, LayoutParams(-1, -2))
-        }
-        addView(ui.space(12))
-        addView(ui.text(ui.label("vesc.drivetrain.description"), 14f, color = ui.muted))
-        addView(feedback, LayoutParams(-1, -2))
-        addView(retry, LayoutParams(-1, -2))
-        addView(ui.space(16))
-        addView(saveButton, LayoutParams(-1, -2))
+
+        buildEditStep()
+        buildReviewStep()
+        addView(editContainer, LayoutParams(-1, -2))
+        addView(reviewContainer, LayoutParams(-1, -2))
+        updateSubtitle()
+        updateStepVisibility()
         updateEnabled()
+    }
+
+    private fun buildEditStep() {
+        editContainer.addView(ui.text(ui.label("vesc.drivetrain.title"), 22f, true))
+        editContainer.addView(subtitle)
+        for ((editor, key) in listOf(
+            diameter to "wheel_diameter",
+            poles to "motor_pole_pairs",
+            reduction to "reduction",
+        )) {
+            editContainer.addView(ui.space(14))
+            editContainer.addView(ui.text(ui.label("vesc.drivetrain.$key"), 15f, true))
+            editContainer.addView(ui.space(6))
+            editor.background = ui.rounded(12)
+            editor.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            editContainer.addView(editor, LayoutParams(-1, -2))
+        }
+        editContainer.addView(ui.space(14))
+        val noteCard = ui.column().apply {
+            tag = "vesc.drivetrain.phone-note"
+            background = ui.rounded(14)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            addView(ui.text(phoneImpactText, 14f, color = ui.muted))
+        }
+        editContainer.addView(noteCard, LayoutParams(-1, -2))
+        editContainer.addView(ui.space(8))
+        editContainer.addView(feedback, LayoutParams(-1, -2))
+        editContainer.addView(retry, LayoutParams(-1, -2))
+        editContainer.addView(ui.space(14))
+        editContainer.addView(reviewButton, LayoutParams(-1, -2))
+        editContainer.addView(ui.space(8))
+        editContainer.addView(cancelButton, LayoutParams(-1, -2))
+    }
+
+    private fun buildReviewStep() {
+        reviewContainer.addView(ui.text(
+            resolveString(context, "vesc_drivetrain_review_changes", "Review changes"),
+            22f,
+            true,
+        ))
+        reviewContainer.addView(ui.text(ui.label("vesc.drivetrain.title"), 14f, color = ui.muted))
+        reviewContainer.addView(ui.space(14))
+
+        val rowsCard = ui.column().apply {
+            background = ui.rounded(14)
+            setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6))
+        }
+        val items = listOf(
+            ui.label("vesc.drivetrain.wheel_diameter") to reviewDiameterValue,
+            ui.label("vesc.drivetrain.motor_pole_pairs") to reviewPolesValue,
+            ui.label("vesc.drivetrain.reduction") to reviewReductionValue,
+        )
+        items.forEachIndexed { index, (label, valueView) ->
+            if (index > 0) rowsCard.addView(ui.divider())
+            val row = ui.row().apply {
+                setPadding(0, ui.dp(12), 0, ui.dp(12))
+                addView(ui.text(label, 15f), LayoutParams(0, -2, 1f))
+                addView(valueView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            }
+            rowsCard.addView(row, LayoutParams(-1, -2))
+        }
+        reviewContainer.addView(rowsCard, LayoutParams(-1, -2))
+        reviewContainer.addView(ui.space(14))
+
+        val reviewNoteCard = ui.column().apply {
+            background = ui.rounded(14)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            addView(ui.text(phoneImpactText, 14f, color = ui.muted))
+        }
+        reviewContainer.addView(reviewNoteCard, LayoutParams(-1, -2))
+        reviewContainer.addView(ui.space(14))
+        reviewContainer.addView(saveButton, LayoutParams(-1, -2))
+        reviewContainer.addView(ui.space(8))
+        reviewContainer.addView(editValuesButton, LayoutParams(-1, -2))
+    }
+
+    /** Updates the subtitle with the active vehicle kind without disturbing editor drafts. */
+    fun setVehicleKindLabel(label: String?) {
+        val next = label?.takeIf(String::isNotBlank)
+        if (vehicleKindLabel == next) return
+        vehicleKindLabel = next
+        updateSubtitle()
+    }
+
+    /** Returns from the review step to editing when Back is pressed. */
+    fun handleBack(): Boolean {
+        if (!reviewing) return false
+        exitReview()
+        return true
     }
 
     /** Unrelated telemetry updates leave the same editors and their drafts in place. */
@@ -70,16 +208,25 @@ class DrivetrainPanel(
         revision++
         loaded = false
         busy = false
+        reviewing = false
+        reviewedToken = null
+        reviewedDraft = null
+        lastLoadedDraft = null
         clearFailure()
         applyDraft(null)
+        updateStepVisibility()
         updateEnabled()
         if (attempt != null) reload()
     }
 
-    /** Editor text for this attempt. Held across the reload that follows activity recreation. */
+    /** Editor text and review state for this attempt. Held across the reload that follows activity recreation. */
     fun saveUiState(attempt: MobileConnectionAttemptTokenDto): Bundle? {
         if (pendingAttempt == attempt && pendingEditors != null) return pendingEditors
-        if (token == attempt && loaded) return editorBundle()
+        if (token == attempt && loaded) {
+            return editorBundle().apply {
+                putBoolean("reviewing", reviewing && reviewedToken == attempt)
+            }
+        }
         return null
     }
 
@@ -103,19 +250,65 @@ class DrivetrainPanel(
             busy = false
             result.onSuccess { draft ->
                 loaded = true
+                lastLoadedDraft = draft
                 applyDraft(draft)
                 applyPendingEditors()
             }.onFailure { showFailure(it, loading = true) }
+            updateStepVisibility()
             updateEnabled()
         }
+    }
+
+    private fun beginReview() {
+        val attempt = token ?: return
+        if (busy || !loaded) return
+        clearFailure()
+        reviewedToken = attempt
+        reviewedDraft = currentDraft()
+        reviewing = true
+        updateReviewValues()
+        updateStepVisibility()
+        updateEnabled()
+    }
+
+    private fun exitReview() {
+        if (busy) return
+        reviewing = false
+        reviewedToken = null
+        reviewedDraft = null
+        updateStepVisibility()
+        updateEnabled()
+    }
+
+    private fun cancelEdits() {
+        if (busy) return
+        reviewing = false
+        reviewedToken = null
+        reviewedDraft = null
+        pendingEditors = null
+        pendingAttempt = null
+        clearFailure()
+        applyDraft(lastLoadedDraft)
+        updateStepVisibility()
+        updateEnabled()
     }
 
     private fun submit() {
         val attempt = token ?: return
         if (busy || !loaded) return
+        if (reviewedToken != attempt) {
+            reviewing = false
+            reviewedToken = null
+            reviewedDraft = null
+            feedback.text = ui.label("vesc.drivetrain.error.connection")
+            feedback.visibility = View.VISIBLE
+            updateStepVisibility()
+            updateEnabled()
+            return
+        }
+        val draft = reviewedDraft ?: currentDraft()
         pendingEditors = null
         pendingAttempt = null
-        val draft = MobileVescDrivetrainDraft(decimalText(diameter), poles.text.toString(), decimalText(reduction))
         val request = ++revision
         busy = true
         clearFailure()
@@ -123,10 +316,29 @@ class DrivetrainPanel(
         save(attempt, draft) { result ->
             if (request != revision || token != attempt) return@save
             busy = false
-            result.onSuccess(::applyDraft).onFailure { showFailure(it, loading = false) }
+            result.onSuccess { saved ->
+                lastLoadedDraft = saved
+                reviewing = false
+                reviewedToken = null
+                reviewedDraft = null
+                applyDraft(saved)
+            }.onFailure { error ->
+                // Return to the editor while keeping all typed inputs intact so the user can fix the offending field.
+                reviewing = false
+                reviewedToken = null
+                reviewedDraft = null
+                showFailure(error, loading = false)
+            }
+            updateStepVisibility()
             updateEnabled()
         }
     }
+
+    private fun currentDraft() = MobileVescDrivetrainDraft(
+        decimalText(diameter),
+        poles.text.toString().trim(),
+        decimalText(reduction),
+    )
 
     private fun applyDraft(draft: MobileVescDrivetrainDraft?) {
         diameter.setText(draft?.wheelDiameterMm.orEmpty())
@@ -148,6 +360,12 @@ class DrivetrainPanel(
             )
             if (item.getBoolean("focused")) editor.requestFocus()
         }
+        if (saved.getBoolean("reviewing", false)) {
+            reviewedToken = token
+            reviewedDraft = currentDraft()
+            reviewing = true
+            updateReviewValues()
+        }
         pendingEditors = null
         pendingAttempt = null
     }
@@ -167,11 +385,31 @@ class DrivetrainPanel(
         })
     }
 
+    private fun updateReviewValues() {
+        val draft = reviewedDraft ?: currentDraft()
+        reviewDiameterValue.text = draft.wheelDiameterMm.ifBlank { "—" }
+        reviewPolesValue.text = draft.motorPolePairs.ifBlank { "—" }
+        reviewReductionValue.text = draft.motorToWheelRatio.ifBlank { "—" }
+    }
+
+    private fun updateSubtitle() {
+        val localProfile = resolveString(context, "vesc_drivetrain_local_profile", "Local profile")
+        subtitle.text = vehicleKindLabel?.let { "$it · $localProfile" } ?: localProfile
+    }
+
+    private fun updateStepVisibility() {
+        editContainer.visibility = if (reviewing) View.GONE else View.VISIBLE
+        reviewContainer.visibility = if (reviewing) View.VISIBLE else View.GONE
+    }
+
     private fun updateEnabled() {
         val enabled = loaded && !busy && token != null
         listOf(diameter, poles, reduction).forEach { it.isEnabled = enabled }
-        saveButton.isEnabled = enabled
+        reviewButton.isEnabled = enabled
+        cancelButton.isEnabled = enabled
+        saveButton.isEnabled = enabled && reviewing && reviewedToken == token
         saveButton.text = ui.label(if (busy && loaded) "vesc.drivetrain.saving" else "vesc.drivetrain.save")
+        editValuesButton.isEnabled = !busy
         retry.isEnabled = !busy && token != null
     }
 
@@ -193,7 +431,9 @@ class DrivetrainPanel(
     private fun decimalText(editor: EditText) = editor.text.toString().replace(',', '.')
 
     private fun clearFailure() {
-        diameter.error = null; poles.error = null; reduction.error = null
+        diameter.error = null
+        poles.error = null
+        reduction.error = null
         feedback.visibility = View.GONE
         retry.visibility = View.GONE
     }
@@ -218,6 +458,12 @@ class DrivetrainPanel(
             feedback.visibility = View.VISIBLE
         }
         retry.visibility = if (loading) View.VISIBLE else View.GONE
+    }
+
+    @Suppress("DiscouragedApi") // Resolves Wave 2 string keys until added to strings.xml.
+    private fun resolveString(context: Context, name: String, fallback: String): String {
+        val id = context.resources.getIdentifier(name, "string", context.packageName)
+        return if (id != 0) context.getString(id) else fallback
     }
 }
 

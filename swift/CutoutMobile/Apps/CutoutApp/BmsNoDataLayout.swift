@@ -6,73 +6,91 @@ struct BmsNoDataLayout: View {
     let content: PevBmsContent
     let rideState: EucRideScreenState?
     let liveSnapshot: BmsSnapshot?
+    var returnToRide: (() -> Void)? = nil
 
     private var snapshot: BmsSnapshot { content.snapshot }
+
     private var presentation: BmsNoDataPresentation {
         snapshot.noDataPresentation(rideState: rideState)
     }
-    private var controllerEstimateDetail: String {
-        switch presentation.controllerEstimateDetail {
-        case .recentSag:
-            localizedAppText("bms.no_data.estimate_detail.recent_sag")
-        case .voltageCurve:
-            localizedAppText("bms.no_data.estimate_detail.voltage_curve")
-        case .unavailable:
-            localizedAppText("bms.no_data.estimate_detail.unavailable")
-        }
+
+    private var hasMeasuredReadings: Bool {
+        if case .available = presentation.controllerEstimateMetricValue { return true }
+        if case .available = presentation.packVoltageMetricValue { return true }
+        if case .available = presentation.rideSagMetricValue { return true }
+        if case .available = presentation.loadMetricValue { return true }
+        if snapshot.highestTemperature != nil { return true }
+        return false
     }
-    private var controllerConfidenceTitle: String {
-        switch presentation.controllerConfidence {
-        case .medium:
-            localizedAppText("bms.no_data.confidence.medium")
-        case .low:
-            localizedAppText("bms.no_data.confidence.low")
-        case .unknown:
-            localizedAppText("bms.no_data.confidence.unknown")
+
+    private var subtitleText: String {
+        if snapshot.availability == .unsupported {
+            return noDataLocalizedFallback(
+                "bms.no_data.subtitle.unsupported",
+                fallback: "BMS telemetry unsupported"
+            )
         }
-    }
-    private var controllerConfidenceDetail: String {
-        switch presentation.controllerConfidence {
-        case .medium, .low:
-            localizedAppText("bms.no_data.confidence_detail.not_cell_safe")
-        case .unknown:
-            localizedAppText("bms.no_data.confidence_detail.telemetry_unavailable")
+        if hasMeasuredReadings {
+            return noDataLocalizedFallback("bms.unknown.subtitle", fallback: "Controller readings")
         }
+        return noDataLocalizedFallback("bms.pack.waiting.title", fallback: "Waiting for pack data")
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    BmsNoDataHeader(screen: screen)
-
-                    BmsNoDataWarningCard(snapshot: snapshot)
-
-                    BmsNoDataPackEstimateCard(
-                        metricValue: presentation.controllerEstimateMetricValue,
-                        detail: controllerEstimateDetail,
-                        confidenceTitle: controllerConfidenceTitle,
-                        confidenceDetail: controllerConfidenceDetail
-                    )
-
-                    BmsNoDataTelemetryCard(
-                        voltageMetricValue: presentation.packVoltageMetricValue,
-                        rideSagMetricValue: presentation.rideSagMetricValue,
-                        loadMetricValue: presentation.loadMetricValue
-                    )
-
-                    BmsNoDataUnknownsCard(rows: snapshot.noDataUnknownRows)
-
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(noDataLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"))
+                        .font(.largeTitle.bold())
+                        .accessibilityHeading(.h1)
+                    Text(subtitleText)
+                        .font(.subheadline)
+                        .foregroundStyle(PevColors.muted)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 44)
-                .padding(.bottom, 20)
-            }
 
+                if hasMeasuredReadings {
+                    BmsNoDataMeasuredReadingsCard(
+                        batteryPercent: presentation.controllerEstimateMetricValue,
+                        packVoltage: presentation.packVoltageMetricValue,
+                        rideSag: presentation.rideSagMetricValue,
+                        load: presentation.loadMetricValue,
+                        highestTemperature: snapshot.highestTemperature
+                    )
+                }
+
+                BmsNoDataExplanationCard(availability: snapshot.availability)
+
+                if !snapshot.faults.isEmpty {
+                    BmsNoDataFaultsSection(faults: snapshot.faults)
+                }
+
+                if let returnToRide {
+                    Button(action: returnToRide) {
+                        Text(noDataLocalizedFallback("bms.action.return_to_ride", fallback: "Return to Ride"))
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("bms.no-data.return_to_ride")
+                }
+            }
+            .padding(.horizontal, 23)
+            .padding(.top, 20)
+            .padding(.bottom, 32)
         }
+        .safeAreaPadding(.bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(PevColors.pageBackground)
         .foregroundStyle(PevColors.primaryText)
     }
+}
 
+private func noDataLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
+    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
+    if resolved == key {
+        return String(format: fallback, locale: .current, arguments: arguments)
+    }
+    return resolved
 }

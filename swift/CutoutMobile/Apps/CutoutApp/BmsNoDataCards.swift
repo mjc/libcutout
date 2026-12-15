@@ -1,195 +1,134 @@
 import CutoutMobile
 import SwiftUI
 
-struct BmsNoDataHeader: View {
-    let screen: PevScreen
+struct BmsNoDataMeasuredReadingsCard: View {
+    let batteryPercent: PevDashboardMetricValue
+    let packVoltage: PevDashboardMetricValue
+    let rideSag: PevDashboardMetricValue
+    let load: PevDashboardMetricValue
+    let highestTemperature: Temperature?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                PevScreenTitleBlock(title: screen.title, subtitle: screen.subtitle)
-                Spacer(minLength: 0)
-                PevDashboardStatusPill(title: screen.secondaryValue, tone: .warning)
+        PevDashboardGrid(adaptiveMinimumColumnWidth: 100, columnSpacing: 16, spacing: 14) {
+            if case .available(let display, _) = batteryPercent {
+                BmsNoDataMetric(
+                    metricValue: .available(display: display, accessibility: "\(display)%"),
+                    unit: "%",
+                    label: noDataCardLocalizedFallback("bms.unknown.battery", fallback: "Battery")
+                )
+                .accessibilityIdentifier("bms.pack.charge")
             }
-            VStack(alignment: .leading, spacing: 10) {
-                PevScreenTitleBlock(title: screen.title, subtitle: screen.subtitle)
-                PevDashboardStatusPill(title: screen.secondaryValue, tone: .warning)
+            if case .available = packVoltage {
+                BmsNoDataMetric(
+                    metricValue: packVoltage,
+                    unit: RideUnits.voltageUnit,
+                    label: localizedAppText("bms.no_data.pack_voltage")
+                )
+                .accessibilityIdentifier("bms.pack.voltage")
+            }
+            if case .available = rideSag {
+                BmsNoDataMetric(
+                    metricValue: rideSag,
+                    unit: RideUnits.voltageUnit,
+                    label: localizedAppText("bms.no_data.ride_sag")
+                )
+            }
+            if case .available = load {
+                BmsNoDataMetric(
+                    metricValue: load,
+                    unit: "",
+                    label: localizedAppText("bms.no_data.load_now")
+                )
+            }
+            if let highestTemperature {
+                let text = RideUnits.temperatureText(millicelsius: highestTemperature.value, fractionDigits: 0)
+                BmsNoDataMetric(
+                    metricValue: .available(display: text, accessibility: text),
+                    unit: RideUnits.temperatureUnit,
+                    label: localizedAppText("bms.pack.temperature")
+                )
             }
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PevDashboardCardBackground(cornerRadius: 20))
     }
 }
 
-struct BmsNoDataWarningCard: View {
-    @ScaledMetric(relativeTo: .headline) private var warningIconSize = 28.0
+struct BmsNoDataExplanationCard: View {
+    let availability: ReadbackAvailability
 
-    let snapshot: BmsSnapshot
+    private var title: String {
+        switch availability {
+        case .unsupported:
+            noDataCardLocalizedFallback("bms.no_data.unsupported.title", fallback: "Cell data unavailable")
+        case .unavailable, .available:
+            noDataCardLocalizedFallback("bms.pack.waiting.title", fallback: "Waiting for pack data")
+        }
+    }
 
-    var accessibilityValueText: String {
-        pevDashboardAccessibilityValue(snapshot.noDataWarningLines.map(\.text))
+    private var detail: String {
+        switch availability {
+        case .unsupported:
+            noDataCardLocalizedFallback(
+                "bms.no_data.unsupported.body",
+                fallback: "This controller does not report per-group cell voltages."
+            )
+        case .unavailable, .available:
+            noDataCardLocalizedFallback(
+                "bms.no_data.waiting.body",
+                fallback: "Cell-group voltages haven't arrived from the vehicle yet."
+            )
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 14) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: warningIconSize, weight: .bold))
-                    .foregroundStyle(PevColors.yellow)
-                    .frame(width: warningIconSize, height: warningIconSize)
-                    .accessibilityHidden(true)
-
-                Text(snapshot.noDataWarningTitle)
+            HStack(spacing: 10) {
+                Image(systemName: availability == .unsupported ? "info.circle" : "battery.0percent")
                     .font(.headline)
-                    .foregroundStyle(PevColors.primaryText)
+                    .foregroundStyle(PevColors.yellow)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.headline)
             }
-            ForEach(snapshot.noDataWarningLines) { line in
-                Text(line.text)
-                    .font(.body)
-                    .foregroundStyle(PevColors.primaryText.opacity(0.9))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(PevColors.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            PevDashboardCardBackground(
-                cornerRadius: 22,
-                fill: PevColors.warningFill,
-                stroke: PevColors.warningStroke,
-                lineWidth: 1.2
-            )
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(snapshot.noDataWarningTitle)
-        .accessibilityValue(accessibilityValueText)
+        .background(PevDashboardCardBackground(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("bms.no-data.warning")
     }
 }
 
-struct BmsNoDataPackEstimateCard: View {
-    let metricValue: PevDashboardMetricValue
-    let detail: String
-    let confidenceTitle: String
-    let confidenceDetail: String
-
-    var accessibilityValueText: String {
-        localizedAppText(
-            "bms.no_data.pack_estimate_accessibility_value",
-            metricValue.accessibilityText,
-            detail
-        )
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 14) {
-                estimate
-                confidence
-            }
-            VStack(alignment: .leading, spacing: 14) {
-                estimate
-                confidence
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 28))
-    }
-
-    private var estimate: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PevDashboardSectionLabel(title: localizedAppText("bms.no_data.pack_estimate"), font: .caption.weight(.bold))
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(metricValue.displayText)
-                    .font(.largeTitle.weight(.black))
-                    .monospacedDigit()
-                Text("%")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(PevColors.muted)
-            }
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(PevColors.muted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(localizedAppText("bms.no_data.pack_estimate_accessibility"))
-        .accessibilityValue(accessibilityValueText)
-    }
-
-    private var confidence: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PevDashboardSectionLabel(title: localizedAppText("bms.no_data.confidence"), font: .caption.weight(.bold))
-            Text(confidenceTitle)
-                .font(.title2.weight(.black))
-            Text(confidenceDetail)
-                .font(.caption)
-                .foregroundStyle(PevColors.muted)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 18, lineWidth: 1.2, dashPattern: [5, 5]))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(localizedAppText("bms.no_data.confidence_accessibility"))
-        .accessibilityValue(
-            localizedAppText("bms.no_data.confidence_accessibility_value", confidenceTitle, confidenceDetail)
-        )
-    }
-}
-
-struct BmsNoDataTelemetryCard: View {
-    let voltageMetricValue: PevDashboardMetricValue
-    let rideSagMetricValue: PevDashboardMetricValue
-    let loadMetricValue: PevDashboardMetricValue
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PevDashboardSectionLabel(
-                title: localizedAppText("bms.no_data.what_we_can_see"), font: .caption.weight(.bold))
-            PevDashboardGrid(
-                adaptiveMinimumColumnWidth: 100,
-                columnSpacing: 18,
-                spacing: 18
-            ) {
-                BmsNoDataMetric(
-                    metricValue: voltageMetricValue, unit: RideUnits.voltageUnit,
-                    label: localizedAppText("bms.no_data.pack_voltage"))
-                BmsNoDataMetric(
-                    metricValue: rideSagMetricValue, unit: RideUnits.voltageUnit,
-                    label: localizedAppText("bms.no_data.ride_sag"))
-                BmsNoDataMetric(
-                    metricValue: loadMetricValue, unit: "",
-                    label: localizedAppText("bms.no_data.load_now"))
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 24))
-    }
-}
-
-struct BmsNoDataUnknownsCard: View {
-    let rows: [BmsNoDataTextRow]
+struct BmsNoDataFaultsSection: View {
+    let faults: [BmsFault]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            PevDashboardSectionLabel(
-                title: localizedAppText("bms.no_data.what_is_unknown"), font: .caption.weight(.bold))
-            ForEach(rows) { row in
-                Text(row.text)
+            ForEach(faults) { fault in
+                Label(fault.label, systemImage: "exclamationmark.triangle")
                     .font(.body)
-                    .foregroundStyle(PevColors.primaryText.opacity(0.92))
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                    .background(PevDashboardCardBackground(cornerRadius: 10, lineWidth: 1.2, dashPattern: [5, 5]))
+                    .foregroundStyle(fault.level == .critical ? PevColors.red : PevColors.orange)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(PevDashboardCardBackground(cornerRadius: 18))
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 24))
     }
+}
+
+private func noDataCardLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
+    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
+    if resolved == key {
+        return String(format: fallback, locale: .current, arguments: arguments)
+    }
+    return resolved
 }

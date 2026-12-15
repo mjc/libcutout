@@ -193,7 +193,7 @@ struct RideMapHistoryRouteSection: View {
                     RideMapHistoryLoadingSurface(identifier: "ride-map.history-map-loading")
                 } else if state == .error {
                     Label(
-                        localizedAppText("ride_map.command_failed"),
+                        localizedAppText("ride_map.route_load_failed"),
                         systemImage: "exclamationmark.triangle"
                     )
                     .font(.subheadline.weight(.semibold))
@@ -228,6 +228,8 @@ struct RideMapHistoryRouteSection: View {
 
 struct RideMapHistorySearchField: View {
     @Binding var searchText: String
+    var isSearchFocused: FocusState<Bool>.Binding? = nil
+    @FocusState private var localFocus: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -237,7 +239,21 @@ struct RideMapHistorySearchField: View {
             TextField(localizedAppText("ride_map.history_search"), text: $searchText)
                 .textFieldStyle(.plain)
                 .submitLabel(.search)
+                .focused(isSearchFocused ?? $localFocus)
                 .accessibilityIdentifier("ride-map.history-search")
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(PevColors.muted)
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(localizedAppText("ride_map.history_clear_search"))
+                .accessibilityIdentifier("ride-map.history-search-clear")
+            }
         }
         .font(.subheadline)
         .padding(.horizontal, 12)
@@ -303,35 +319,88 @@ struct RideMapHistoryListSection: View {
 struct RideMapHistoryEmptyState: View {
     let canLoadMore: Bool
     let includeShortRides: Bool
+    var hasActiveFilters: Bool = false
     let loadMore: () -> Void
+    var clearSearch: () -> Void = {}
+    var openLiveMap: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.largeTitle)
-                .accessibilityHidden(true)
-            Text(localizedAppText("ride_map.mode.history"))
-                .font(.title2.weight(.semibold))
-            Text(localizedAppText("ride_map.history_empty"))
-                .foregroundStyle(PevColors.muted)
+        let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let buttonShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 14) {
             Text(
                 localizedAppText(
-                    includeShortRides
-                        ? "ride_map.history_empty_filters_hint"
-                        : "ride_map.history_empty_short_rides_hint"
+                    hasActiveFilters
+                        ? "ride_map.history_no_matches_title"
+                        : "ride_map.history_empty_title"
                 )
             )
-            .font(.subheadline)
-            .foregroundStyle(PevColors.muted)
+            .font(.title2.weight(.bold))
+            .accessibilityAddTraits(.isHeader)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(
+                    localizedAppText(
+                        hasActiveFilters
+                            ? "ride_map.history_no_matches_detail"
+                            : "ride_map.history_empty_body"
+                    )
+                )
+                .font(.subheadline)
+                .foregroundStyle(PevColors.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+                if !hasActiveFilters && !includeShortRides {
+                    Text(localizedAppText("ride_map.history_empty_short_rides_hint"))
+                        .font(.caption)
+                        .foregroundStyle(PevColors.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PevColors.cardFill, in: cardShape)
+            .overlay {
+                cardShape.strokeBorder(PevColors.cardStroke.opacity(0.5), lineWidth: 1)
+            }
+
+            if hasActiveFilters {
+                Button(action: clearSearch) {
+                    Text(localizedAppText("ride_map.history_clear_search"))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                        .padding(.horizontal, 16)
+                        .background(RideMapHorizonColors.warmApricotFill, in: buttonShape)
+                        .contentShape(buttonShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-map.history-clear-search")
+            } else {
+                Button(action: openLiveMap) {
+                    Text(localizedAppText("ride_map.history_open_live_map"))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                        .padding(.horizontal, 16)
+                        .background(RideMapHorizonColors.warmApricotFill, in: buttonShape)
+                        .contentShape(buttonShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-map.history-open-live-map")
+            }
+
             if canLoadMore {
                 Button(localizedAppText("ride_map.history_load_more"), action: loadMore)
                     .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
                     .accessibilityIdentifier("ride-map.history-load-more")
             }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride-map.history-empty")
     }
 }

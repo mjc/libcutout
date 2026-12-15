@@ -4,8 +4,7 @@ import Foundation
 public enum PevScreenID: String, CaseIterable, Equatable, Hashable, Sendable {
     case eucRide
     case bmsOverview
-    case bmsCellMap6S
-    case bmsCellMap40S
+    case bmsCellMap
     case bmsCellDetail
     case bmsUnknownTopology
     case bmsNoData
@@ -233,80 +232,28 @@ public struct PevScreenTab: Equatable, Hashable, Sendable, Identifiable {
 
 public enum PevBmsScreenKind: Equatable, Hashable, Sendable {
     case overview
-    case cellMapInline
-    case cellMapScrollable
+    case cellMap
     case cellDetail
     case unknownTopology
     case noData
 }
 
-public struct PevBmsChip: Identifiable, Equatable, Hashable, Sendable {
-    public enum ID: String, Sendable {
-        case topology
-        case bmsStatus
-        case liveReadback
-        case selectedGroup
-        case dataStatus
-        case topologyStatus
-        case captureStatus
-        case availability
-    }
-
-    public let id: ID
-    public let title: String
-    public let accent: PevAccent
-
-    public init(id: ID, title: String, accent: PevAccent) {
-        self.id = id
-        self.title = title
-        self.accent = accent
-    }
-}
-
-public enum PevBmsMode: String, Identifiable, Equatable, Hashable, Sendable {
-    case balanceView
-    case temperatures
-    case faults
-    case overview
-    case strip
-    case rawTable
-
-    public var id: Self { self }
-
-    public var title: String {
-        switch self {
-        case .balanceView: pevLocalizedText("bms.mode.balance_view")
-        case .temperatures: pevLocalizedText("bms.mode.temperatures")
-        case .faults: pevLocalizedText("bms.mode.faults")
-        case .overview: pevLocalizedText("bms.mode.overview")
-        case .strip: pevLocalizedText("bms.mode.strip")
-        case .rawTable: pevLocalizedText("bms.mode.raw_table")
-        }
-    }
-}
-
 public struct PevBmsContent: Equatable, Hashable, Sendable {
     public let kind: PevBmsScreenKind
     public let snapshot: BmsSnapshot
-    public let chips: [PevBmsChip]
     public let highlightedGroupIndices: [Int]
     public let selectedGroupIndex: Int?
-    public let modes: [PevBmsMode]
 
     public init(
         kind: PevBmsScreenKind,
         snapshot: BmsSnapshot,
-        chips: [PevBmsChip] = [],
         highlightedGroupIndices: [Int] = [],
-        selectedGroupIndex: Int? = nil,
-        modes: [PevBmsMode] = []
+        selectedGroupIndex: Int? = nil
     ) {
         self.kind = kind
         self.snapshot = snapshot
-        self.chips = chips
         self.highlightedGroupIndices = highlightedGroupIndices
         self.selectedGroupIndex = selectedGroupIndex
-        self.modes = modes
     }
 
     public static var unavailable: Self {
@@ -323,10 +270,7 @@ public struct PevBmsContent: Equatable, Hashable, Sendable {
         )
         return Self(
             kind: .noData,
-            snapshot: snapshot,
-            chips: [
-                PevBmsChip(id: .availability, title: pevLocalizedText("bms.chip.no_live_bms"), accent: .yellow)
-            ]
+            snapshot: snapshot
         )
     }
 
@@ -340,18 +284,12 @@ public struct PevBmsContent: Equatable, Hashable, Sendable {
             resolvedKind == .cellDetail
             ? liveSnapshot.lowestGroupIndex ?? liveSnapshot.groups.first?.index
             : nil
-        let highlightedGroupIndices =
-            selectedGroupIndex.map { [$0] } ?? liveSnapshot.lowestGroupIndex.map { [$0] } ?? []
-        let chips = resolvedKind.liveChips(snapshot: liveSnapshot, selectedGroupIndex: selectedGroupIndex)
-        let modes = resolvedKind.liveModes(snapshot: liveSnapshot)
 
         return Self(
             kind: resolvedKind,
             snapshot: liveSnapshot,
-            chips: chips,
-            highlightedGroupIndices: highlightedGroupIndices,
-            selectedGroupIndex: selectedGroupIndex,
-            modes: modes
+            highlightedGroupIndices: [],
+            selectedGroupIndex: selectedGroupIndex
         )
     }
 }
@@ -363,19 +301,8 @@ extension PevBmsScreenKind {
             return
         }
 
-        if liveSnapshot.availability == .unsupported {
+        if liveSnapshot.availability != .available {
             self = .noData
-            return
-        }
-
-        if !liveSnapshot.groups.isEmpty {
-            if preferredScreenID == .bmsCellDetail {
-                self = .cellDetail
-            } else if liveSnapshot.groups.count <= 14 {
-                self = .cellMapInline
-            } else {
-                self = .cellMapScrollable
-            }
             return
         }
 
@@ -384,17 +311,20 @@ extension PevBmsScreenKind {
             return
         }
 
-        self = .overview
+        if !liveSnapshot.groups.isEmpty || liveSnapshot.energyPercent != nil || liveSnapshot.voltage != nil {
+            self = .overview
+            return
+        }
+
+        self = .noData
     }
 
     fileprivate init?(explicitScreenID: PevScreenID) {
         switch explicitScreenID {
         case .bmsOverview:
             self = .overview
-        case .bmsCellMap6S:
-            self = .cellMapInline
-        case .bmsCellMap40S:
-            self = .cellMapScrollable
+        case .bmsCellMap:
+            self = .cellMap
         case .bmsCellDetail:
             self = .cellDetail
         case .bmsUnknownTopology:
@@ -410,13 +340,13 @@ extension PevBmsScreenKind {
         switch self {
         case .overview:
             pevLocalizedText("bms.title.pack_overview")
-        case .cellMapInline, .cellMapScrollable:
+        case .cellMap:
             snapshot.topology.seriesGroupCount.map { pevLocalizedText("bms.title.cell_map_series", Int64($0)) }
                 ?? pevLocalizedText("bms.title.cell_map")
         case .cellDetail:
             pevLocalizedText("bms.title.cell_detail")
         case .unknownTopology:
-            pevLocalizedText("bms.title.unknown")
+            pevLocalizedText("bms.title.battery")
         case .noData:
             pevLocalizedText("bms.title.battery")
         }
@@ -437,57 +367,6 @@ extension PevBmsScreenKind {
             snapshot.captureActionState ?? fallback
         default:
             fallback
-        }
-    }
-
-    fileprivate func liveChips(snapshot: BmsSnapshot, selectedGroupIndex: Int?) -> [PevBmsChip] {
-        switch self {
-        case .overview:
-            var chips = [PevBmsChip(id: .topology, title: snapshot.topologyDisplayLabel, accent: .yellow)]
-            if snapshot.topology.bmsCount > 0 {
-                chips.append(
-                    PevBmsChip(
-                        id: .bmsStatus,
-                        title: pevLocalizedText("bms.chip.bms_online", Int64(snapshot.topology.bmsCount)),
-                        accent: .green))
-            }
-            return chips
-        case .cellMapInline, .cellMapScrollable:
-            return [
-                PevBmsChip(id: .liveReadback, title: pevLocalizedText("bms.chip.live_readback"), accent: .cyan),
-                PevBmsChip(id: .topology, title: snapshot.topologyDisplayLabel, accent: .yellow),
-            ]
-        case .cellDetail:
-            return [
-                PevBmsChip(id: .liveReadback, title: pevLocalizedText("bms.chip.live_readback"), accent: .cyan),
-                PevBmsChip(
-                    id: .selectedGroup,
-                    title: selectedGroupIndex.map { pevLocalizedText("bms.chip.group", Int64($0)) }
-                        ?? pevLocalizedText("bms.chip.selected_group"), accent: .orange),
-            ]
-        case .unknownTopology:
-            return [
-                PevBmsChip(id: .dataStatus, title: pevLocalizedText("bms.chip.partial_data"), accent: .orange),
-                PevBmsChip(
-                    id: .topologyStatus, title: pevLocalizedText("bms.chip.topology_unverified"), accent: .orange),
-            ]
-        case .noData:
-            return [
-                PevBmsChip(
-                    id: .captureStatus, title: snapshot.captureActionState ?? pevLocalizedText("bms.chip.limited_data"),
-                    accent: .yellow)
-            ]
-        }
-    }
-
-    fileprivate func liveModes(snapshot: BmsSnapshot) -> [PevBmsMode] {
-        switch self {
-        case .cellMapInline:
-            snapshot.inlineCellMapModes
-        case .cellMapScrollable:
-            snapshot.scrollableCellMapModes
-        case .overview, .cellDetail, .unknownTopology, .noData:
-            []
         }
     }
 }
@@ -1082,10 +961,7 @@ public struct PevScreenCatalog: Equatable, Hashable, Sendable {
             id: .bmsOverview, title: pevLocalizedText("bms.title.battery"),
             subtitle: pevLocalizedText("bms.subtitle.live_readback")),
         liveScreen(
-            id: .bmsCellMap6S, title: pevLocalizedText("bms.title.cell_map"),
-            subtitle: pevLocalizedText("bms.subtitle.live_readback")),
-        liveScreen(
-            id: .bmsCellMap40S, title: pevLocalizedText("bms.title.cell_map"),
+            id: .bmsCellMap, title: pevLocalizedText("bms.title.cell_map"),
             subtitle: pevLocalizedText("bms.subtitle.live_readback")),
         liveScreen(
             id: .bmsCellDetail, title: pevLocalizedText("bms.title.cell_detail"),
@@ -1117,7 +993,7 @@ public struct PevScreenCatalog: Equatable, Hashable, Sendable {
 extension PevScreenID {
     fileprivate var isBmsScreen: Bool {
         switch self {
-        case .bmsOverview, .bmsCellMap6S, .bmsCellMap40S, .bmsCellDetail, .bmsUnknownTopology, .bmsNoData:
+        case .bmsOverview, .bmsCellMap, .bmsCellDetail, .bmsUnknownTopology, .bmsNoData:
             true
         case .eucRide, .vescRide, .vescDebug:
             false
@@ -1130,10 +1006,10 @@ extension PevBmsScreenKind {
         switch self {
         case .overview:
             .bmsOverview
-        case .cellMapInline:
-            .bmsCellMap6S
-        case .cellMapScrollable, .cellDetail:
-            .bmsCellMap40S
+        case .cellMap:
+            .bmsCellMap
+        case .cellDetail:
+            .bmsCellDetail
         case .unknownTopology:
             .bmsUnknownTopology
         case .noData:

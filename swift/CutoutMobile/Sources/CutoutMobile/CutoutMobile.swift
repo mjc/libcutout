@@ -1538,7 +1538,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
                 ))
     }
 
-    fileprivate init(_ dto: MobileTelemetrySnapshotDto) {
+    public init(_ dto: MobileTelemetrySnapshotDto) {
         self.init(dto, chargeEstimate: nil)
     }
 
@@ -2968,31 +2968,6 @@ public struct BmsFault: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-public enum BmsNoDataTextRow: Hashable, Sendable, Identifiable {
-    case cellBalanceWarning
-    case bmsDiagnosticsWarning
-    case cellVoltages
-    case weakGroups
-    case bmsDiagnostics
-
-    public var id: Self { self }
-
-    public var text: String {
-        switch self {
-        case .cellBalanceWarning:
-            pevLocalizedText("bms.no_data.row.cell_balance_warning")
-        case .bmsDiagnosticsWarning:
-            pevLocalizedText("bms.no_data.row.diagnostics_warning")
-        case .cellVoltages:
-            pevLocalizedText("bms.no_data.row.cell_voltages")
-        case .weakGroups:
-            pevLocalizedText("bms.no_data.row.weak_groups")
-        case .bmsDiagnostics:
-            pevLocalizedText("bms.no_data.row.diagnostics")
-        }
-    }
-}
-
 public struct BmsEnergyHeroPresentation: Equatable, Hashable, Sendable {
     public let metricValue: PevDashboardMetricValue
     public let unit: String
@@ -3123,7 +3098,7 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
         self.captureActionState = hasReadbackData ? captureActionState : nil
     }
 
-    fileprivate init(_ dto: MobileBmsSnapshotDto) {
+    public init(_ dto: MobileBmsSnapshotDto) {
         self.init(
             availability: ReadbackAvailability(dto.availability),
             topology: BmsTopology(dto.topology),
@@ -3177,14 +3152,6 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
     public var energyMetricValue: PevDashboardMetricValue {
         bmsMetricValue(energyPercent) {
             RideUnits.percentText($0.value) + "%"
-        }
-    }
-
-    public func noDataPackEstimateMetricValue(
-        controllerEstimatePercent: BatteryLevel?
-    ) -> PevDashboardMetricValue {
-        bmsMetricValue(controllerEstimatePercent ?? energyPercent) {
-            RideUnits.decimalString(Double($0.value), fractionDigits: 0)
         }
     }
 
@@ -3553,27 +3520,6 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
         )
     }
 
-    public var inlineCellMapModes: [PevBmsMode] {
-        var modes: [PevBmsMode] = [.balanceView]
-        if groups.contains(where: { $0.temperature != nil }) {
-            modes.append(.temperatures)
-        }
-        if !faults.isEmpty || !flaggedGroups.isEmpty {
-            modes.append(.faults)
-        }
-        return modes
-    }
-
-    public var scrollableCellMapModes: [PevBmsMode] {
-        var modes: [PevBmsMode] = [.overview, .strip, .rawTable]
-        if groups.contains(where: { $0.temperature != nil }) {
-            modes.append(.temperatures)
-        } else if !faults.isEmpty || !flaggedGroups.isEmpty {
-            modes.append(.faults)
-        }
-        return modes
-    }
-
     public var cellMapInteractionHint: String {
         if groups.contains(where: { $0.resistance != nil }) {
             return pevLocalizedText("bms.cell_map.hint.resistance")
@@ -3595,25 +3541,6 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
         flaggedGroups.isEmpty
             ? pevLocalizedText("bms.cell_map.focus.none")
             : pevLocalizedText("bms.cell_map.focus.flagged")
-    }
-
-    public var noDataWarningTitle: String {
-        pevLocalizedText("bms.no_data.title")
-    }
-
-    public var noDataWarningLines: [BmsNoDataTextRow] {
-        [
-            .cellBalanceWarning,
-            .bmsDiagnosticsWarning,
-        ]
-    }
-
-    public var noDataUnknownRows: [BmsNoDataTextRow] {
-        [
-            .cellVoltages,
-            .weakGroups,
-            .bmsDiagnostics,
-        ]
     }
 
     private var groupVoltages: [Voltage] {

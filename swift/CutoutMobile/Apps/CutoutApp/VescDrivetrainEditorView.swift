@@ -65,13 +65,16 @@ final class VescDrivetrainEditor: Identifiable {
     @ObservationIgnored private let decimalSeparator: String
     @ObservationIgnored private let loadDraft: VescDrivetrainLoad
     @ObservationIgnored private let saveDraft: VescDrivetrainSave
+    @ObservationIgnored private let currentConnectionToken: (@MainActor @Sendable () -> ConnectionAttemptToken?)?
 
     init(
         token: ConnectionAttemptToken, locale: Locale = .current,
+        currentConnectionToken: (@MainActor @Sendable () -> ConnectionAttemptToken?)? = nil,
         load: @escaping VescDrivetrainLoad, save: @escaping VescDrivetrainSave
     ) {
         self.token = token
         self.decimalSeparator = locale.decimalSeparator ?? "."
+        self.currentConnectionToken = currentConnectionToken
         self.loadDraft = load
         self.saveDraft = save
     }
@@ -119,8 +122,13 @@ final class VescDrivetrainEditor: Identifiable {
     }
 
     @discardableResult
-    func save() async -> Bool {
+    func save(currentConnectionToken overrideToken: (@MainActor () -> ConnectionAttemptToken?)? = nil) async -> Bool {
         guard hasLoaded, !isBusy else { return false }
+        let tokenCheck = overrideToken ?? currentConnectionToken
+        if let tokenCheck, tokenCheck() != token {
+            stage = .failed(.connection)
+            return false
+        }
         let submitted = draft
         stage = .saving
         do {
@@ -171,36 +179,204 @@ final class VescDrivetrainEditor: Identifiable {
 
 struct VescDrivetrainEditorView: View {
     @Bindable var editor: VescDrivetrainEditor
+    var vehicleKind: VehicleKind? = nil
+    var allowsVehicleKindEdit: Bool = false
+    var currentConnectionToken: (@MainActor () -> ConnectionAttemptToken?)? = nil
+    var onSelectVehicleKind: (@MainActor (VehicleKind, ConnectionAttemptToken) async throws -> Void)? = nil
+
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: VescDrivetrainEditor.Field?
+    @State private var isReviewing = false
+    @State private var selectedVehicleKind: VehicleKind?
+
+    private var effectiveVehicleKind: VehicleKind? {
+        selectedVehicleKind ?? vehicleKind
+    }
+
+    private var drivetrainSubtitle: String {
+        let localProfile = drivetrainLocalizedFallback("vesc.drivetrain.local_profile", fallback: "Local profile")
+        if let effectiveVehicleKind, effectiveVehicleKind != .unknown {
+            return "\(vescVehicleKindText(effectiveVehicleKind)) · \(localProfile)"
+        }
+        return localProfile
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
+            Group {
+                if isReviewing {
+                    reviewForm
+                } else {
+                    editForm
+                }
+            }
+            .task { await editor.load() }
+            .onChange(of: editor.failure) { _, failure in
+                if let failure, case .field(let field) = failure, !isReviewing {
+                    focusedField = field
+                }
+            }
+            .accessibilityIdentifier("vesc.drivetrain.editor")
+        }
+        .interactiveDismissDisabled(editor.isSaving)
+    }
+
+    private var editForm: some View {
+        Form {
+            Section {
+                Text(drivetrainSubtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(PevColors.muted)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
+
+            if allowsVehicleKindEdit, let onSelectVehicleKind {
                 Section {
-                    field(.wheelDiameter, text: $editor.wheelDiameterMm)
-                    field(.motorPolePairs, text: $editor.motorPolePairs)
-                    field(.reduction, text: $editor.motorToWheelRatio)
-                } footer: {
-                    Text(localizedAppText("vesc.drivetrain.description"))
+                    NavigationLink {
+                        VescInlineVehicleTypePicker(
+                            currentKind: effectiveVehicleKind,
+                            token: editor.token,
+                            currentConnectionToken: currentConnectionToken
+                        ) { kind, token in
+                            try await onSelectVehicleKind(kind, token)
+                            selectedVehicleKind = kind
+                        }
+                    } label: {
+                        HStack {
+                            Text(localizedAppText("device.type.edit"))
+                            Spacer()
+                            if let effectiveVehicleKind {
+                                Text(vescVehicleKindText(effectiveVehicleKind))
+                                    .foregroundStyle(PevColors.muted)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("vesc.drivetrain.vehicle-type")
                 }
-                if editor.stage == .loading {
-                    ProgressView(localizedAppText("vesc.drivetrain.loading"))
+            }
+
+            Section {
+                field(.wheelDiameter, text: $editor.wheelDiameterMm)
+                field(.motorPolePairs, text: $editor.motorPolePairs)
+                field(.reduction, text: $editor.motorToWheelRatio)
+            } footer: {
+                Text(
+                    drivetrainLocalizedFallback(
+                        "vesc.drivetrain.edit_explanation",
+                        fallback: "These values affect speed and distance on this phone."
+                    )
+                )
+            }
+            if editor.stage == .loading {
+                ProgressView(localizedAppText("vesc.drivetrain.loading"))
+            }
+            if let key = editor.generalErrorKey {
+                Text(localizedAppText(key))
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("vesc.drivetrain.error")
+                if !editor.hasLoaded {
+                    Button(localizedAppText("vesc.drivetrain.retry_load")) {
+                        Task { await editor.load() }
+                    }
+                    .accessibilityIdentifier("vesc.drivetrain.retry-load")
                 }
-                if let key = editor.generalErrorKey {
-                    Text(localizedAppText(key))
+            }
+            Section {
+                Button(
+                    drivetrainLocalizedFallback("vesc.drivetrain.review.cta", fallback: "Review changes")
+                ) {
+                    focusedField = nil
+                    isReviewing = true
+                }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 12))
+                .buttonStyle(.plain)
+                .disabled(editor.isBusy || !editor.hasLoaded)
+                .opacity(editor.isBusy || !editor.hasLoaded ? 0.5 : 1)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("vesc.drivetrain.review")
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+        }
+        .navigationTitle(localizedAppText("vesc.drivetrain.title"))
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button {
+                    dismiss()
+                } label: {
+                    Text(localizedAppText("vesc.drivetrain.done"))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(editor.isSaving)
+                .accessibilityIdentifier("vesc.drivetrain.done")
+            }
+        }
+    }
+
+    private var reviewForm: some View {
+        Form {
+            Section {
+                Text(localizedAppText("vesc.drivetrain.title"))
+                    .font(.subheadline)
+                    .foregroundStyle(PevColors.muted)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
+
+            Section {
+                reviewRow(
+                    label: localizedAppText(VescDrivetrainEditor.Field.wheelDiameter.labelKey),
+                    value: displayedReviewValue(editor.wheelDiameterMm),
+                    identifier: "vesc.drivetrain.review.wheel-diameter"
+                )
+                reviewRow(
+                    label: localizedAppText(VescDrivetrainEditor.Field.motorPolePairs.labelKey),
+                    value: displayedReviewValue(editor.motorPolePairs),
+                    identifier: "vesc.drivetrain.review.motor-pole-pairs"
+                )
+                reviewRow(
+                    label: localizedAppText(VescDrivetrainEditor.Field.reduction.labelKey),
+                    value: displayedReviewValue(editor.motorToWheelRatio),
+                    identifier: "vesc.drivetrain.review.reduction"
+                )
+            } footer: {
+                Text(
+                    drivetrainLocalizedFallback(
+                        "vesc.drivetrain.review.explanation",
+                        fallback:
+                            "This local profile changes how the phone calculates speed and distance without changing the controller."
+                    )
+                )
+                .accessibilityIdentifier("vesc.drivetrain.review.explanation")
+            }
+
+            if let failure = editor.failure {
+                Section {
+                    Text(localizedAppText(failure.key))
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("vesc.drivetrain.error")
-                    if !editor.hasLoaded {
-                        Button(localizedAppText("vesc.drivetrain.retry_load")) {
-                            Task { await editor.load() }
-                        }
-                        .accessibilityIdentifier("vesc.drivetrain.retry-load")
-                    }
                 }
-                Section {
+            }
+
+            Section {
+                VStack(spacing: 12) {
                     Button(localizedAppText(editor.isSaving ? "vesc.drivetrain.saving" : "vesc.drivetrain.save")) {
-                        Task { if await editor.save() { dismiss() } }
+                        Task {
+                            if await editor.save(currentConnectionToken: currentConnectionToken) {
+                                dismiss()
+                            }
+                        }
                     }
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.black)
@@ -211,36 +387,65 @@ struct VescDrivetrainEditorView: View {
                     .opacity(editor.isBusy || !editor.hasLoaded ? 0.5 : 1)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("vesc.drivetrain.save")
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                }
-            }
-            .navigationTitle(localizedAppText("vesc.drivetrain.title"))
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                .scrollDismissesKeyboard(.interactively)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+
                     Button {
-                        dismiss()
+                        returnToEditingPreservingValidation()
                     } label: {
-                        Text(localizedAppText("vesc.drivetrain.done"))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                        Text(drivetrainLocalizedFallback("vesc.drivetrain.review.edit", fallback: "Edit values"))
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(PevDashboardCardBackground(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
                     .disabled(editor.isSaving)
-                    .accessibilityIdentifier("vesc.drivetrain.done")
+                    .accessibilityIdentifier("vesc.drivetrain.edit-values")
                 }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
-            .task { await editor.load() }
-            .onChange(of: editor.failure) { _, failure in
-                if let failure, case .field(let field) = failure { focusedField = field }
-            }
-            .accessibilityIdentifier("vesc.drivetrain.editor")
         }
-        .interactiveDismissDisabled(editor.isSaving)
+        .navigationTitle(drivetrainLocalizedFallback("vesc.drivetrain.review.title", fallback: "Review changes"))
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button {
+                    returnToEditingPreservingValidation()
+                } label: {
+                    Text(drivetrainLocalizedFallback("vesc.drivetrain.review.edit", fallback: "Edit values"))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(editor.isSaving)
+            }
+        }
+    }
+
+    private func returnToEditingPreservingValidation() {
+        isReviewing = false
+        if case .field(let field) = editor.failure {
+            focusedField = field
+        }
+    }
+
+    private func reviewRow(label: String, value: String, identifier: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(PevColors.yellow)
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func displayedReviewValue(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "—" : trimmed
     }
 
     private func field(_ field: VescDrivetrainEditor.Field, text: Binding<String>) -> some View {
@@ -267,4 +472,86 @@ struct VescDrivetrainEditorView: View {
             }
         }
     }
+}
+
+private struct VescInlineVehicleTypePicker: View {
+    let currentKind: VehicleKind?
+    let token: ConnectionAttemptToken
+    let currentConnectionToken: (@MainActor () -> ConnectionAttemptToken?)?
+    let onSelect: @MainActor (VehicleKind, ConnectionAttemptToken) async throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
+    @State private var errorKey: String?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(userSelectableVehicleKinds(), id: \.self) { kind in
+                    Button {
+                        select(kind)
+                    } label: {
+                        HStack {
+                            Text(vescVehicleKindText(kind))
+                            Spacer()
+                            if currentKind == kind {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(PevColors.yellow)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSaving)
+                    .accessibilityAddTraits(currentKind == kind ? .isSelected : [])
+                    .accessibilityIdentifier("vesc.drivetrain.vehicle-type.\(kind)")
+                }
+            } header: {
+                Text(localizedAppText("device.type.choose"))
+            } footer: {
+                Text(localizedAppText("device.type.choose.explanation"))
+            }
+
+            if isSaving {
+                ProgressView()
+            }
+            if let errorKey {
+                Text(localizedAppText(errorKey))
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("vesc.drivetrain.vehicle-type.error")
+            }
+        }
+        .navigationTitle(localizedAppText("device.type.edit"))
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private func select(_ kind: VehicleKind) {
+        if let currentConnectionToken, currentConnectionToken() != token {
+            errorKey = "vesc.drivetrain.error.connection"
+            return
+        }
+        isSaving = true
+        errorKey = nil
+        Task {
+            defer { isSaving = false }
+            do {
+                try await onSelect(kind, token)
+                dismiss()
+            } catch {
+                errorKey = "device.type.save_failed"
+            }
+        }
+    }
+}
+
+private func drivetrainLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
+    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
+    if resolved == key {
+        return String(format: fallback, locale: .current, arguments: arguments)
+    }
+    return resolved
 }

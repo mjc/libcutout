@@ -183,6 +183,17 @@ class AndroidMelkLightingClient(private val context: Context) {
     }
 
     fun stopMusic() = applyPlayback(MobileLightingPlaybackDto.Solid)
+    fun setSchedule(schedule: MobileMelkScheduleDto, clock: MobileMelkClockDto): Boolean {
+        val accepted = core.setSchedule(schedule, clock)
+        if (accepted) {
+            owner.post {
+                core.flushWrites(activeGatt != null)
+                execute(core.drainActions())
+                publish()
+            }
+        }
+        return accepted
+    }
     fun savePreset(name: String) = owner.post {
         val selected = record ?: return@post publish(error = "Pair an accessory before saving scenes")
         try { selected.addPreset(name.trim(), currentRequested()); persist(); publish() }

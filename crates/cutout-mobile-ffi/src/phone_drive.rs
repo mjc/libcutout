@@ -794,17 +794,31 @@ impl CutoutSessionStateHandle {
         &self,
         token: MobileConnectionAttemptTokenDto,
     ) -> Result<MobilePhoneDriveSnapshotDto, MobilePhoneControlError> {
-        let database = self
-            .diagnostic_database
-            .as_ref()
-            .ok_or(MobilePhoneControlError::PersistenceUnavailable)?;
-        load_phone_drive_preferences_with(self, &token, |identity| {
-            database.phone_drive_preferences(identity).map_err(|error| {
-                MobilePhoneControlError::Persistence {
-                    error: crate::map_ride_database_error(error),
-                }
+        if let Some(database) = self.diagnostic_database.as_ref() {
+            load_phone_drive_preferences_with(self, &token, |identity| {
+                database.phone_drive_preferences(identity).map_err(|error| {
+                    MobilePhoneControlError::Persistence {
+                        error: crate::map_ride_database_error(error),
+                    }
+                })
             })
-        })
+        } else if let Some(demo_store) = self.demo_in_memory.as_ref() {
+            load_phone_drive_preferences_with(self, &token, |identity| {
+                let store = demo_store.lock().unwrap_or_else(PoisonError::into_inner);
+                Ok(store
+                    .phone_drive_preferences
+                    .get(identity)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        persistence::PhoneDriveSettingsRecord::new(
+                            core::PhoneControlMode::Disabled,
+                            core::PhoneDriveLimits::default(),
+                        )
+                    }))
+            })
+        } else {
+            Err(MobilePhoneControlError::PersistenceUnavailable)
+        }
     }
 
     /// Saves mode and both limits atomically for this open Ride settings sheet.
@@ -818,24 +832,40 @@ impl CutoutSessionStateHandle {
         throttle_amps_text: String,
         brake_amps_text: String,
     ) -> Result<MobilePhoneDriveSnapshotDto, MobilePhoneControlError> {
-        let database = self
-            .diagnostic_database
-            .as_ref()
-            .ok_or(MobilePhoneControlError::PersistenceUnavailable)?;
-        save_phone_drive_preferences_with(
-            self,
-            &token,
-            mode,
-            &throttle_amps_text,
-            &brake_amps_text,
-            |identity, record| {
-                database
-                    .save_phone_drive_preferences(identity, record)
-                    .map_err(|error| MobilePhoneControlError::Persistence {
-                        error: crate::map_ride_database_error(error),
-                    })
-            },
-        )
+        if let Some(database) = self.diagnostic_database.as_ref() {
+            save_phone_drive_preferences_with(
+                self,
+                &token,
+                mode,
+                &throttle_amps_text,
+                &brake_amps_text,
+                |identity, record| {
+                    database
+                        .save_phone_drive_preferences(identity, record)
+                        .map_err(|error| MobilePhoneControlError::Persistence {
+                            error: crate::map_ride_database_error(error),
+                        })
+                },
+            )
+        } else if let Some(demo_store) = self.demo_in_memory.as_ref() {
+            save_phone_drive_preferences_with(
+                self,
+                &token,
+                mode,
+                &throttle_amps_text,
+                &brake_amps_text,
+                |identity, record| {
+                    demo_store
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .phone_drive_preferences
+                        .insert(identity.to_owned(), record);
+                    Ok(())
+                },
+            )
+        } else {
+            Err(MobilePhoneControlError::PersistenceUnavailable)
+        }
     }
 
     /// Reports presentation of the existing Ride settings sheet to the Rust input owner.

@@ -66,17 +66,23 @@ enum MusicHistoryPresentation: Equatable {
 
 struct RideMapHistoryDetailHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    var title: String? = nil
     let close: () -> Void
+
+    init(title: String? = nil, close: @escaping () -> Void) {
+        self.title = title
+        self.close = close
+    }
 
     var body: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
                     backButton
-                    title
+                    titleView
                 }
             } else {
-                title
+                titleView
                     .padding(.horizontal, 72)
                     .overlay(alignment: .leading) { backButton }
             }
@@ -88,9 +94,11 @@ struct RideMapHistoryDetailHeader: View {
         .accessibilityIdentifier("ride-map.detail-header")
     }
 
-    private var title: some View {
-        Text(localizedAppText("ride_map.detail_title"))
+    private var titleView: some View {
+        Text(title ?? localizedAppText("ride_map.detail_title"))
             .font(.headline.weight(.semibold))
+            .lineLimit(1)
+            .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44)
     }
@@ -268,6 +276,7 @@ struct RideMapHistoryDetailSummary: View {
     let movingTime: String
     var movingTimeSpokenValue: String? = nil
     let averageSpeed: String
+    var climb: String? = nil
     let recordedAt: String
     let vehicle: String
     let telemetryState: MobileRideMapTelemetryStateDto
@@ -287,6 +296,7 @@ struct RideMapHistoryDetailSummary: View {
     let state: RideMapHistoryRouteState
     let loadRoutePreview: () -> Void
     let shareText: String
+    let sharePayloadProvider: ((Bool) -> String)?
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
     let detailTimeline: MobileRideDetailTimelineDto?
@@ -297,6 +307,7 @@ struct RideMapHistoryDetailSummary: View {
     let onSelectListeningEvent: ((Int, MobileMusicRideEventDto) -> Void)?
     @State private var isMusicHistoryForgetConfirmationPresented = false
     @State private var isMusicHistoryForgetErrorPresented = false
+    @State private var isShareReviewPresented = false
 
     init(
         distance: String,
@@ -305,6 +316,7 @@ struct RideMapHistoryDetailSummary: View {
         movingTime: String,
         movingTimeSpokenValue: String? = nil,
         averageSpeed: String,
+        climb: String? = nil,
         recordedAt: String,
         vehicle: String,
         telemetryState: MobileRideMapTelemetryStateDto,
@@ -324,6 +336,7 @@ struct RideMapHistoryDetailSummary: View {
         state: RideMapHistoryRouteState,
         loadRoutePreview: @escaping () -> Void,
         shareText: String,
+        sharePayloadProvider: ((Bool) -> String)? = nil,
         mapPosition: Binding<MapCameraPosition>,
         isApplyingCamera: Binding<Bool>,
         detailTimeline: MobileRideDetailTimelineDto? = nil,
@@ -339,6 +352,7 @@ struct RideMapHistoryDetailSummary: View {
         self.movingTime = movingTime
         self.movingTimeSpokenValue = movingTimeSpokenValue
         self.averageSpeed = averageSpeed
+        self.climb = climb
         self.recordedAt = recordedAt
         self.vehicle = vehicle
         self.telemetryState = telemetryState
@@ -358,6 +372,7 @@ struct RideMapHistoryDetailSummary: View {
         self.state = state
         self.loadRoutePreview = loadRoutePreview
         self.shareText = shareText
+        self.sharePayloadProvider = sharePayloadProvider
         self._mapPosition = mapPosition
         self._isApplyingCamera = isApplyingCamera
         self.detailTimeline = detailTimeline
@@ -388,7 +403,7 @@ struct RideMapHistoryDetailSummary: View {
             } else {
                 if state == .error {
                     Label(
-                        localizedAppText("ride_map.command_failed"),
+                        localizedAppText("ride_map.detail_error_title"),
                         systemImage: "exclamationmark.triangle"
                     )
                     .font(.caption)
@@ -407,7 +422,8 @@ struct RideMapHistoryDetailSummary: View {
                     distance: distance, elapsedTime: elapsedTime,
                     elapsedTimeSpokenValue: elapsedTimeSpokenValue,
                     movingTime: movingTime, movingTimeSpokenValue: movingTimeSpokenValue,
-                    averageSpeed: averageSpeed
+                    averageSpeed: averageSpeed,
+                    climb: climb
                 )
                 if let detailTimeline, !detailTimeline.points.isEmpty {
                     RideDetailSyncedTimelineView(
@@ -474,7 +490,7 @@ struct RideMapHistoryDetailSummary: View {
                         Text(localizedAppText("music.history.forget.message"))
                     }
                     .alert(
-                        localizedAppText("ride_map.command_failed"),
+                        localizedAppText("music.history.unavailable"),
                         isPresented: $isMusicHistoryForgetErrorPresented
                     ) {
                         Button(localizedAppText("common.cancel"), role: .cancel) {}
@@ -494,14 +510,33 @@ struct RideMapHistoryDetailSummary: View {
                         .tint(PevColors.primaryText)
                     }
 
-                    ShareLink(item: shareText) {
+                    Button {
+                        isShareReviewPresented = true
+                    } label: {
                         Label(
                             localizedAppText("ride_map.share"), systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.bordered)
                     .tint(PevColors.primaryText)
+                    .accessibilityIdentifier("ride-map.detail-share")
                 }
             }
+        }
+        .sheet(isPresented: $isShareReviewPresented) {
+            RideMapShareReviewSheet(
+                distance: distance,
+                elapsedTime: elapsedTime,
+                elapsedTimeSpokenValue: elapsedTimeSpokenValue,
+                climb: climb,
+                hasRoute: RideMapRouteTruthView.routeExists(
+                    recordedPointCount: recordedPointCount,
+                    displayedPointCount: displayPointCount
+                ),
+                shareItem: { includeRoute in
+                    sharePayloadProvider?(includeRoute) ?? shareText
+                },
+                onDismiss: { isShareReviewPresented = false }
+            )
         }
         .font(.subheadline)
         .padding(16)
@@ -552,6 +587,7 @@ struct RideMapDetailMetrics: View {
     let movingTime: String
     var movingTimeSpokenValue: String? = nil
     let averageSpeed: String
+    var climb: String? = nil
 
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
@@ -576,6 +612,9 @@ struct RideMapDetailMetrics: View {
             spokenValue: movingTimeSpokenValue
         )
         RideMapDetailMetric(value: averageSpeed, label: localizedAppText("ride_map.metric_average_speed"))
+        if let climb {
+            RideMapDetailMetric(value: climb, label: localizedAppText("ride_map.metric_climb"))
+        }
     }
 }
 
@@ -593,6 +632,172 @@ struct RideMapDetailMetric: View {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(PevColors.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(spokenValue ?? value)
+    }
+}
+
+private struct RideMapShareReviewSheet: View {
+    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let distance: String
+    let elapsedTime: String
+    let elapsedTimeSpokenValue: String?
+    let climb: String?
+    let hasRoute: Bool
+    let shareItem: (Bool) -> String
+    let onDismiss: () -> Void
+
+    @State private var includeRoute = false
+
+    private var palette: RideCockpitPaletteTokens {
+        paletteTokens
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
+
+    var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let buttonShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Button(action: onDismiss) {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .frame(width: 44, height: 44)
+                        .background(palette.card, in: Circle())
+                        .overlay {
+                            Circle().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(localizedAppText("ride_map.detail_back"))
+                .accessibilityIdentifier("ride-map.share.back")
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localizedAppText("ride_map.share_title"))
+                    .font(.largeTitle.weight(.bold))
+                Text(localizedAppText("ride_map.share_subtitle"))
+                    .font(.subheadline)
+                    .foregroundStyle(palette.mutedInk)
+            }
+
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 12) { summaryMetrics }
+                } else {
+                    HStack(alignment: .top, spacing: 14) { summaryMetrics }
+                }
+            }
+
+            if hasRoute {
+                Toggle(localizedAppText("ride_map.share_include_route"), isOn: $includeRoute)
+                    .font(.headline)
+                    .tint(RideMapHorizonColors.warmApricotFill)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("ride-map.share.include-route")
+            }
+
+            Text(localizedAppText("ride_map.share_privacy_notice"))
+                .font(.subheadline)
+                .foregroundStyle(palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.card, in: cardShape)
+                .overlay {
+                    cardShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .accessibilityIdentifier("ride-map.share.privacy-notice")
+
+            VStack(spacing: 12) {
+                ShareLink(item: shareItem(hasRoute && includeRoute)) {
+                    Label(localizedAppText("ride_map.share"), systemImage: "square.and.arrow.up")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                        .padding(.horizontal, 16)
+                        .background(RideMapHorizonColors.warmApricotFill, in: buttonShape)
+                        .contentShape(buttonShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-map.share.confirm")
+
+                Button(action: onDismiss) {
+                    Text(localizedAppText("ride_map.share_return_to_ride"))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(palette.ink)
+                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                        .padding(.horizontal, 16)
+                        .background(palette.elevatedCard, in: buttonShape)
+                        .overlay {
+                            buttonShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                        }
+                        .contentShape(buttonShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-map.share.return")
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.canvas.ignoresSafeArea())
+        .foregroundStyle(palette.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ride-map.share-review")
+    }
+
+    @ViewBuilder
+    private var summaryMetrics: some View {
+        shareMetric(
+            label: localizedAppText("ride_map.metric_distance"),
+            value: distance,
+            color: RideMapHorizonColors.warmApricotFill
+        )
+        shareMetric(
+            label: localizedAppText("ride_map.metric_elapsed_time"),
+            value: elapsedTime,
+            spokenValue: elapsedTimeSpokenValue,
+            color: palette.ink
+        )
+        if let climb {
+            shareMetric(
+                label: localizedAppText("ride_map.metric_climb"),
+                value: climb,
+                color: palette.ink
+            )
+        }
+    }
+
+    private func shareMetric(
+        label: String,
+        value: String,
+        spokenValue: String? = nil,
+        color: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.mutedInk)
+            Text(value)
+                .font(.title2.weight(.bold).monospacedDigit())
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

@@ -63,7 +63,7 @@ extension PevScreen {
         switch id {
         case .eucRide: "EUC"
         case .bmsOverview, .bmsNoData: "BMS"
-        case .bmsCellMap6S, .bmsCellMap40S, .bmsCellDetail: localizedAppText("navigation.tab.cells")
+        case .bmsCellMap, .bmsCellDetail: localizedAppText("navigation.tab.cells")
         case .bmsUnknownTopology: localizedAppText("navigation.tab.faults")
         case .vescRide, .vescDebug: "VESC"
         }

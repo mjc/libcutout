@@ -135,6 +135,6 @@ open class ChargeEstimateRuntimeTest {
     }
 
     private fun hasText(view: View, expected: String): Boolean =
-        (view is TextView && view.text.toString() == expected) ||
+        (view is TextView && (view.text.toString() == expected || view.text.toString() == "$expected%")) ||
             (view is ViewGroup && (0 until view.childCount).any { hasText(view.getChildAt(it), expected) })
 }

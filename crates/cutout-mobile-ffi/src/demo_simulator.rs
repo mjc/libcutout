@@ -18,6 +18,12 @@ pub enum MobileDemoVehicleProfileDto {
     VescBalanceBoard,
     /// Electric skateboard without PWM headroom readback.
     ElectricSkateboard,
+    /// Electric scooter with VESC controller limits and duty readback.
+    ElectricScooter,
+    /// Electric bicycle with read-only ride telemetry and zero controller settings.
+    ElectricBike,
+    /// Electric motorcycle with VESC drivetrain and controller limits.
+    ElectricMotorcycle,
 }
 
 impl From<MobileDemoVehicleProfileDto> for DemoVehicleProfile {
@@ -26,6 +32,9 @@ impl From<MobileDemoVehicleProfileDto> for DemoVehicleProfile {
             MobileDemoVehicleProfileDto::ElectricUnicycle => Self::ElectricUnicycle,
             MobileDemoVehicleProfileDto::VescBalanceBoard => Self::VescBalanceBoard,
             MobileDemoVehicleProfileDto::ElectricSkateboard => Self::ElectricSkateboard,
+            MobileDemoVehicleProfileDto::ElectricScooter => Self::ElectricScooter,
+            MobileDemoVehicleProfileDto::ElectricBike => Self::ElectricBike,
+            MobileDemoVehicleProfileDto::ElectricMotorcycle => Self::ElectricMotorcycle,
         }
     }
 }
@@ -36,6 +45,9 @@ impl From<DemoVehicleProfile> for MobileDemoVehicleProfileDto {
             DemoVehicleProfile::ElectricUnicycle => Self::ElectricUnicycle,
             DemoVehicleProfile::VescBalanceBoard => Self::VescBalanceBoard,
             DemoVehicleProfile::ElectricSkateboard => Self::ElectricSkateboard,
+            DemoVehicleProfile::ElectricScooter => Self::ElectricScooter,
+            DemoVehicleProfile::ElectricBike => Self::ElectricBike,
+            DemoVehicleProfile::ElectricMotorcycle => Self::ElectricMotorcycle,
         }
     }
 }
@@ -218,6 +230,23 @@ mod tests {
         assert_eq!(eskate.vehicle_kind, MobileVehicleKindDto::Eskate);
         assert_eq!(eskate.pwm_permille, None);
         assert!(!eskate.warning_active);
+
+        let scooter =
+            mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricScooter, 24_000);
+        assert_eq!(scooter.display_name, "Demo E-Scooter");
+        assert_eq!(scooter.vehicle_kind, MobileVehicleKindDto::Scooter);
+        assert!(scooter.pwm_permille.is_some());
+
+        let ebike = mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricBike, 24_000);
+        assert_eq!(ebike.display_name, "Demo E-Bike");
+        assert_eq!(ebike.vehicle_kind, MobileVehicleKindDto::Ebike);
+        assert_eq!(ebike.pwm_permille, None);
+
+        let emoto =
+            mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricMotorcycle, 24_000);
+        assert_eq!(emoto.display_name, "Demo E-Moto");
+        assert_eq!(emoto.vehicle_kind, MobileVehicleKindDto::Emoto);
+        assert!(emoto.pwm_permille.is_some());
     }
 
     #[test]

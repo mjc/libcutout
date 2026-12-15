@@ -6,6 +6,7 @@ import SwiftUI
 struct ChargingSpotDetailView: View {
     let spot: MobileChargingSpotDto
     let maximumHeight: CGFloat
+    var userLocation: MobileMapCoordinateDto? = nil
     var isDeleting = false
     var errorKey: String? = nil
     let onEdit: (MobileChargingSpotDto) -> Void
@@ -37,24 +38,21 @@ struct ChargingSpotDetailView: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    if let input {
-                        Text(input.accessNote)
-                            .font(.title3)
-                            .lineSpacing(3)
-                            .foregroundStyle(palette.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityLabel(localizedAppText("charging.editor.access_note"))
-                            .accessibilityValue(input.accessNote)
-                            .accessibilityIdentifier("charging.details.access")
+                VStack(alignment: .leading, spacing: 20) {
+                    metricsSummaryRow
 
+                    directionsSection
+
+                    keyValueRows
+
+                    if let input {
                         suppliedDetails(input)
                     }
                     actionArea
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 24)
-                .padding(.bottom, 12)
+                .padding(.bottom, 16)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
                 } action: {
@@ -90,15 +88,12 @@ struct ChargingSpotDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 16) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    spotTitle
-                    costBadge
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    spotTitle
-                    costBadge
-                }
+            VStack(alignment: .leading, spacing: 4) {
+                spotTitle
+                Text(subtitleText)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -121,12 +116,200 @@ struct ChargingSpotDetailView: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 24)
-        .padding(.bottom, 20)
+        .padding(.bottom, 16)
         .onGeometryChange(for: CGFloat.self) {
             $0.size.height
         } action: {
             headerHeight = $0
         }
+    }
+
+    private var subtitleText: String {
+        let sourceText =
+            spot.remoteId != nil
+            ? localizedAppText("charging.spot.community_spot")
+            : localizedAppText(
+                ChargingSpotPresentation.statusKey(spot.status, pendingOperations: spot.pendingOperations)
+            )
+        if let distance = ChargingSpotPresentation.distanceText(from: userLocation, to: input?.coordinate) {
+            return "\(distance) · \(sourceText)"
+        }
+        return sourceText
+    }
+
+    private var totalOutletsText: (text: String, isKnown: Bool) {
+        guard let supplies = input?.supplies else {
+            return (localizedAppText("charging.value.unknown"), false)
+        }
+        let counts = supplies.compactMap(\.outletCount)
+        guard !counts.isEmpty else {
+            return (localizedAppText("charging.value.unknown"), false)
+        }
+        let total = counts.reduce(0) { $0 + Int($1) }
+        return ("\(total)", true)
+    }
+
+    private var supplySummaryText: (text: String, isKnown: Bool) {
+        guard let supplies = input?.supplies else {
+            return (localizedAppText("charging.value.unknown"), false)
+        }
+        let voltages = Array(Set(supplies.compactMap(\.voltageVolts))).sorted()
+        guard !voltages.isEmpty else {
+            return (localizedAppText("charging.value.unknown"), false)
+        }
+        return (voltages.map { "\($0) V" }.joined(separator: ", "), true)
+    }
+
+    private var accessSummaryText: (text: String, isKnown: Bool) {
+        guard let input else {
+            return (localizedAppText("charging.value.unknown"), false)
+        }
+        return (
+            localizedAppText(input.cost == .free ? "charging.cost.free" : "charging.cost.paid"),
+            true
+        )
+    }
+
+    private var connectorSummaryText: (text: String, isKnown: Bool) {
+        guard let supplies = input?.supplies else {
+            return (localizedAppText("charging.value.unknown"), false)
+        }
+        var seen = [String]()
+        for connector in supplies.flatMap(\.connectors) {
+            if case .unknown = connector { continue }
+            let name = ChargingSpotPresentation.connectorName(connector)
+            if !seen.contains(name) {
+                seen.append(name)
+            }
+        }
+        guard !seen.isEmpty else {
+            return (localizedAppText("charging.value.unknown"), false)
+        }
+        return (seen.joined(separator: ", "), true)
+    }
+
+    private var lastReportText: (text: String, isKnown: Bool) {
+        guard let verifiedAtMs = spot.verifiedAtMs, verifiedAtMs > 0 else {
+            return (localizedAppText("charging.details.last_report_unknown"), false)
+        }
+        let formatted = Date(timeIntervalSince1970: Double(verifiedAtMs) / 1_000)
+            .formatted(.dateTime.month(.abbreviated).day())
+        return (formatted, true)
+    }
+
+    @ViewBuilder
+    private var metricsSummaryRow: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) { summaryMetrics }
+            } else {
+                HStack(alignment: .top, spacing: 12) { summaryMetrics }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("charging.details.metrics")
+    }
+
+    @ViewBuilder
+    private var summaryMetrics: some View {
+        let outlets = totalOutletsText
+        let supply = supplySummaryText
+        let access = accessSummaryText
+
+        summaryMetric(
+            label: localizedAppText("charging.details.outlets"),
+            value: outlets.text,
+            color: outlets.isKnown ? RideMapHorizonColors.warmApricotFill : palette.mutedInk
+        )
+        summaryMetric(
+            label: localizedAppText("charging.details.supply"),
+            value: supply.text,
+            color: supply.isKnown ? palette.ink : palette.mutedInk
+        )
+        summaryMetric(
+            label: localizedAppText("charging.details.access"),
+            value: access.text,
+            color: access.isKnown ? palette.ink : palette.mutedInk
+        )
+    }
+
+    private func summaryMetric(label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.mutedInk)
+            Text(value)
+                .font(.title3.weight(.bold).monospacedDigit())
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
+    }
+
+    private var directionsSection: some View {
+        let note = input?.accessNote.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasDirections = !note.isEmpty
+        let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(localizedAppText("charging.details.directions"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+            Text(hasDirections ? note : localizedAppText("charging.details.directions_unknown"))
+                .font(.body)
+                .lineSpacing(3)
+                .foregroundStyle(hasDirections ? palette.ink : palette.mutedInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(palette.card, in: cardShape)
+                .overlay {
+                    cardShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .accessibilityLabel(localizedAppText("charging.editor.access_note"))
+                .accessibilityValue(hasDirections ? note : localizedAppText("charging.details.directions_unknown"))
+                .accessibilityIdentifier("charging.details.access")
+        }
+    }
+
+    private var keyValueRows: some View {
+        let connector = connectorSummaryText
+        let lastReport = lastReportText
+
+        return VStack(spacing: 0) {
+            keyValueRow(
+                label: localizedAppText("charging.details.connector"),
+                value: connector.text,
+                valueColor: connector.isKnown ? RideMapHorizonColors.warmApricotFill : palette.mutedInk
+            )
+            Divider()
+                .background(palette.border)
+            keyValueRow(
+                label: localizedAppText("charging.details.last_report"),
+                value: lastReport.text,
+                valueColor: lastReport.isKnown ? RideMapHorizonColors.warmApricotFill : palette.mutedInk
+            )
+        }
+    }
+
+    private func keyValueRow(label: String, value: String, valueColor: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(palette.mutedInk)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(valueColor)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
     }
 
     private var spotTitle: some View {
@@ -135,24 +318,6 @@ struct ChargingSpotDetailView: View {
             .foregroundStyle(palette.ink)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    @ViewBuilder private var costBadge: some View {
-        if let input {
-            Text(localizedAppText(input.cost == .free ? "charging.cost.free" : "charging.cost.paid"))
-                .font(.caption.weight(.bold))
-                .foregroundStyle(palette.ink)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(palette.card, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(
-                        input.cost == .free ? palette.safe : palette.caution,
-                        lineWidth: max(1.5, palette.borderWidth)
-                    )
-                }
-                .fixedSize()
-        }
     }
 
     private func suppliedDetails(_ input: MobileChargingInputDto) -> some View {
@@ -225,10 +390,17 @@ struct ChargingSpotDetailView: View {
                     Button {
                         showsContentReport = true
                     } label: {
-                        Label(localizedAppText("charging.report.title"), systemImage: "flag")
-                            .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 10) {
+                            Image(systemName: "bell")
+                                .font(.subheadline.weight(.semibold))
+                            Text(localizedAppText("charging.details.report_problem"))
+                                .font(.subheadline.weight(.medium))
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(palette.mutedInk)
@@ -252,12 +424,12 @@ struct ChargingSpotDetailView: View {
         } label: {
             Label(localizedAppText("charging.editor.edit"), systemImage: "pencil")
                 .font(.headline.weight(.bold))
-                .foregroundStyle(palette.accentInk)
+                .foregroundStyle(RideMapHorizonColors.warmApricotInk)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .padding(.horizontal, 14)
-                .background(palette.accent, in: shape)
+                .background(RideMapHorizonColors.warmApricotFill, in: shape)
                 .overlay {
-                    shape.strokeBorder(palette.accent, lineWidth: max(1.5, palette.borderWidth))
+                    shape.strokeBorder(RideMapHorizonColors.warmApricotFill, lineWidth: max(1.5, palette.borderWidth))
                 }
                 .contentShape(shape)
         }

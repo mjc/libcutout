@@ -8,11 +8,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -20,6 +24,7 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,18 +34,25 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.content.FileProvider
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
+import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRideDatabaseException
+import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
+import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
+import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
 import java.io.File
+import java.util.Locale
 
 /** Native navigation and OS effects. All pages share the application's Rust owners. */
 class MainActivity : Activity() {
@@ -51,17 +63,26 @@ class MainActivity : Activity() {
     private var restoredMapUiState: Bundle? = null
     private var watchReturnPage = R.string.more
     private var alarmReturnPage = R.string.configuration
-    private var setupReturnPage = R.string.devices
     private var musicReturnPage = R.string.more
     private var soundCloudReturnPage = R.string.music_settings
+    private var rideDetailReturnPage: Int? = null
+    private var pendingLastRideTag: String? = null
     private var latest = BlePresentation()
     private var scanned = false
     private var resumed = false
     private var hostStarted = false
+    private var windowLeftInset = 0
+    private var windowTopInset = 0
+    private var windowRightInset = 0
+    private var windowBottomInset = 0
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var horizonWashDrawable: HorizonWarningWashDrawable
+    private lateinit var horizonWarningEdgeView: HorizonWarningEdgeView
     private lateinit var content: FrameLayout
     private lateinit var ride: RideDashboardView
     private lateinit var picker: DevicePickerPanel
     private lateinit var settings: SettingsPanel
+    private lateinit var bottomNavigationDivider: View
     private lateinit var bottomNavigation: LinearLayout
     private lateinit var nestedToolbar: LinearLayout
     private lateinit var nestedTitle: TextView
@@ -75,13 +96,19 @@ class MainActivity : Activity() {
     private var debug: VescDebugPanel? = null
     private var captures: DiagnosticCapturePanel? = null
     private var captureImageResult: ((List<Uri>) -> Unit)? = null
-    private var setup: SetupPanel? = null
+    private var permissionsPanel: PermissionsPanel? = null
+    private var communityAccountPanel: CommunityAccountPanel? = null
     private var camera: CameraPanel? = null
     private var phoneAlarms: PhoneAlarmPanel? = null
     private val observations = mutableListOf<AutoCloseable>()
     private val preferences by lazy { getSharedPreferences("cutout.presentation", MODE_PRIVATE) }
     private var musicHidden = false
-    private var moreIdentity: String? = null
+    private var moreSearchQuery = ""
+    private var moreScrollY = 0
+    private var morePanelInitialized = false
+    private var moreSearchInput: EditText? = null
+    private var moreSearchClear: View? = null
+    private var moreResultsContainer: LinearLayout? = null
     private var loadedDisplayVehicle: ActiveDisplayVehicle? = null
     private var failedDisplayVehicle: ActiveDisplayVehicle? = null
     private var restoreMusicRow: View? = null
@@ -91,6 +118,9 @@ class MainActivity : Activity() {
     private var pendingGarageSnapshot: GarageSnapshotState? = null
     private var lastPersistedGarageSnapshot: GarageSnapshotState? = null
     private lateinit var demoController: DemoModeController
+    private var latestDemoState: DemoDashboardState? = null
+    private var activeDemoAlarmToken: MobileConnectionAttemptTokenDto? = null
+    private var activeDemoAlarmState: CutoutSessionStateHandle? = null
     private val backCallback = OnBackInvokedCallback { navigateBack() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,15 +129,23 @@ class MainActivity : Activity() {
         restoredMapUiState = savedInstanceState?.getBundle("map-ui")
         watchReturnPage = savedInstanceState?.getInt("watch-return", R.string.more) ?: R.string.more
         alarmReturnPage = savedInstanceState?.getInt("alarm-return", R.string.configuration) ?: R.string.configuration
-        setupReturnPage = savedInstanceState?.getInt("setup-return", R.string.devices) ?: R.string.devices
         musicReturnPage = savedInstanceState?.getInt("music-return", R.string.more) ?: R.string.more
         soundCloudReturnPage = savedInstanceState?.getInt("soundcloud-return", R.string.music_settings) ?: R.string.music_settings
+        rideDetailReturnPage = savedInstanceState?.getInt("ride-detail-return", 0)?.takeIf { it != 0 }
+        moreSearchQuery = savedInstanceState?.getString("more-search").orEmpty()
+        moreScrollY = savedInstanceState?.getInt("more-scroll", 0) ?: 0
         musicHidden = preferences.getBoolean("music.hidden", false)
-        val root = ui.column().apply { setBackgroundColor(ui.background) }
-        root.setOnApplyWindowInsetsListener { view, insets ->
+        rootContainer = ui.column().apply { setBackgroundColor(ui.background) }
+        horizonWashDrawable = HorizonWarningWashDrawable(this)
+        horizonWarningEdgeView = HorizonWarningEdgeView(this)
+        rootContainer.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
-            view.setPadding(bars.left, bars.top + ui.dp(8), bars.right, maxOf(bars.bottom, keyboard) + ui.dp(8))
+            windowLeftInset = bars.left
+            windowTopInset = bars.top
+            windowRightInset = bars.right
+            windowBottomInset = maxOf(bars.bottom, keyboard)
+            applyWindowPadding()
             bottomNavigation.visibility = if (insets.isVisible(WindowInsets.Type.ime())) View.GONE else View.VISIBLE
             insets
         }
@@ -119,14 +157,17 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, ui.dp(44)))
         nestedTitle = ui.text("", 17f, true).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         nestedToolbar.addView(nestedTitle, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
-        root.addView(nestedToolbar, LinearLayout.LayoutParams(-1, -2))
+        rootContainer.addView(nestedToolbar, LinearLayout.LayoutParams(-1, -2))
         content = FrameLayout(this)
-        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        rootContainer.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         ride = RideDashboardView(this, onDisconnect = {
             if (demoController.isActive) exitDemoMode() else client.disconnect()
         }, onChooseDevice = { showPage(R.string.devices) },
             onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind,
-            onOpenDisplaySettings = ::openRideDisplaySettings)
+            onOpenDisplaySettings = ::openRideDisplaySettings).apply {
+            hostOwnsWarningChrome = true
+            onHorizonChromeChanged = { updateNavigation() }
+        }
         demoController = DemoModeController(
             alarmHeadroomPermille = { ride.currentDisplayPreferences().alarmHeadroomPermille },
             onUpdate = ::onDemoStateChanged,
@@ -134,7 +175,6 @@ class MainActivity : Activity() {
         observations += app.locations.observePhoneSpeed(ride::renderPhoneSpeed)
         picker = DevicePickerPanel(this, onScan = ::scanOrRequestPermission,
             onOpenSettings = ::openAppSettings,
-            onOpenConfiguration = { setupReturnPage = page; showPage(R.string.setup) },
             onConnect = {
                 if (demoController.isActive) demoController.stop()
                 client.connect(it)
@@ -142,23 +182,73 @@ class MainActivity : Activity() {
             },
             onRenameGarageVehicle = ::renameGarageVehicle,
             onRemoveGarageVehicle = ::removeGarageVehicle,
-            onStartDemo = ::startDemoMode)
+            onStartDemo = ::startDemoMode,
+            onToggleRecordOnConnect = { enabled, done ->
+                app.rides.withCore({ core ->
+                    core.setRideAutostartEnabled(enabled)
+                    core.rideAutostartEnabled()
+                }) { result ->
+                    if (!isFinishing && !isDestroyed) {
+                        picker.setRecordOnConnect(result.getOrNull())
+                    }
+                    done(result.map { })
+                }
+            },
+            onOpenLastRide = ::openLastSavedRide)
         settings = SettingsPanel(this, client.settingsDraftOwnerId,
             onOpenPhoneAlarms = { alarmReturnPage = R.string.configuration; showPage(R.string.phone_alarm_title) },
             onChooseVehicleKind = ::chooseVehicleKind,
-            loadDrivetrain = client::loadVescDrivetrain,
-            saveDrivetrain = client::saveVescDrivetrain,
-            submit = { token, id, value, refused -> client.submit(token, id, value, refused) },
-            submitAction = { token, id, refused -> client.submitAction(token, id, refused) })
+            loadDrivetrain = { token, completed ->
+                if (demoController.isActive) {
+                    demoController.loadDrivetrain(token, completed)
+                } else {
+                    client.loadVescDrivetrain(token, completed)
+                }
+            },
+            saveDrivetrain = { token, draft, completed ->
+                if (demoController.isActive) {
+                    demoController.saveDrivetrain(token, draft, completed)
+                } else {
+                    client.saveVescDrivetrain(token, draft, completed)
+                }
+            },
+            submit = { token, id, value, refused ->
+                if (demoController.isActive) {
+                    demoController.submitSetting(token, id, value, refused)
+                } else {
+                    client.submit(token, id, value, refused)
+                }
+            },
+            submitAction = { token, id, refused ->
+                if (demoController.isActive) {
+                    demoController.submitAction(token, id, refused)
+                } else {
+                    client.submitAction(token, id, refused)
+                }
+            },
+            onOpenPack = { showPage(R.string.pack) },
+            onOpenRideDisplay = ::openRideDisplaySettings,
+            onOpenVescDebug = { showPage(R.string.vesc_debug) },
+            onOpenGarage = { showPage(R.string.devices) })
         settings.restoreUiState(savedInstanceState?.getBundle("settings-ui"))
         addPanel(R.string.ride, ride)
         addPanel(R.string.devices, picker)
         addPanel(R.string.configuration, settings)
         compactPlayer = MusicCompactPlayer(this, app.music,
             onOpenDetails = { musicReturnPage = page; showPage(R.string.music) })
-        root.addView(compactPlayer, LinearLayout.LayoutParams(-1, ui.dp(44)).apply {
+        rootContainer.addView(compactPlayer, LinearLayout.LayoutParams(-1, ui.dp(44)).apply {
             setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
         })
+        bottomNavigationDivider = View(this).apply {
+            setBackgroundColor(0x40C9BDCA)
+            visibility = View.GONE
+        }
+        rootContainer.addView(
+            bottomNavigationDivider,
+            LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1).coerceAtLeast(1)).apply {
+                setMargins(ui.dp(22), 0, ui.dp(22), 0)
+            },
+        )
         bottomNavigation = ui.row().apply {
             background = ui.rounded(44); setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5))
         }
@@ -169,10 +259,26 @@ class MainActivity : Activity() {
             navigation[id] = item
             bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        root.addView(bottomNavigation, LinearLayout.LayoutParams(-1, -2).apply {
+        rootContainer.addView(bottomNavigation, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
         })
-        setContentView(root)
+        val rootWrapper = FrameLayout(this).apply {
+            addView(
+                rootContainer,
+                FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            addView(
+                horizonWarningEdgeView,
+                FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        setContentView(rootWrapper)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         observations += app.rides.observe { value ->
             app.latestRide = value
@@ -184,8 +290,13 @@ class MainActivity : Activity() {
             if (resumed) maintainForegroundWork()
         }
         observations += app.soundCloudMusic.observe { if (resumed) maintainForegroundWork() }
+        observations += app.phoneAlarms.addObserver {
+            if (!isFinishing && !isDestroyed) renderTuneContext(activePresentation())
+        }
         render(client.latestPresentation)
         loadGarageVehicles()
+        loadRecordOnConnect()
+        loadLatestSavedRide()
         showPage(page)
     }
 
@@ -204,14 +315,16 @@ class MainActivity : Activity() {
         super.onResume(); resumed = true
         client.observe(::render)
         loadGarageVehicles()
+        loadRecordOnConnect()
+        loadLatestSavedRide()
         client.diagnostics.deduplicateManagedCaptureFiles()
         app.music.sceneDidBecomeActive()
         app.music.refreshSessions()
         app.refreshPhoneAlarmAuthorization()
-        app.locations.setAuthorizationEvidence(if (preferences.getBoolean("location.asked", false))
-            MobileRideMapLocationAuthorizationDto.DENIED else MobileRideMapLocationAuthorizationDto.NOT_DETERMINED)
+        refreshLocationAuthorization()
         map?.onHostResume(); map?.refreshLocation(); camera?.setActive(page == R.string.camera); lighting?.setActive(page == R.string.lighting)
-        setup?.takeIf { page == R.string.setup }?.reload()
+        permissionsPanel?.refresh()
+        communityAccountPanel?.takeIf { page == R.string.setup_account_section }?.refresh()
         (panels[page] as? WatchesPanel)?.refresh()
         scanIfNeeded(); maintainForegroundWork()
     }
@@ -256,8 +369,12 @@ class MainActivity : Activity() {
         (map?.saveUiState() ?: restoredMapUiState)?.let { outState.putBundle("map-ui", it) }
         outState.putInt("watch-return", watchReturnPage)
         outState.putInt("alarm-return", alarmReturnPage)
-        outState.putInt("setup-return", setupReturnPage); outState.putInt("music-return", musicReturnPage)
+        outState.putInt("music-return", musicReturnPage)
         outState.putInt("soundcloud-return", soundCloudReturnPage)
+        rideDetailReturnPage?.let { outState.putInt("ride-detail-return", it) }
+        outState.putString("more-search", moreSearchQuery)
+        val currentMoreScroll = (panels[R.string.more] as? ScrollView)?.scrollY ?: moreScrollY
+        outState.putInt("more-scroll", currentMoreScroll)
         outState.putBundle("settings-ui", settings.saveUiState())
         super.onSaveInstanceState(outState)
     }
@@ -268,9 +385,15 @@ class MainActivity : Activity() {
             if (page == R.string.lighting) app.lighting.resume() else { scanned = true; client.scan() }
         }
         if (requestCode == LOCATION_PERMISSION) {
-            app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
+            val granted = grants.any { it == PackageManager.PERMISSION_GRANTED } || hasLocationPermission()
+            if (granted) {
+                app.locations.refreshEnvironment()
+            } else {
+                app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
+            }
             map?.refreshLocation()
         }
+        permissionsPanel?.refresh()
         render(latest); maintainForegroundWork()
     }
 
@@ -303,18 +426,21 @@ class MainActivity : Activity() {
         if (!app.rideServiceActive) RideForegroundService.startForCurrentWork(this)
     }
 
+    private fun activePresentation(): BlePresentation = latestDemoState?.presentation ?: latest
+
     /** Also consumed by deterministic instrumentation using the real Rust capture replay. */
     internal fun render(value: BlePresentation) {
         val hadConnection = latest.session?.connection?.token != null
         latest = value
-        app.existingLighting?.selectVehicle(value.selectedVehicleIdentifier ?: value.session?.connection?.token?.platformIdentifier)
+        val active = activePresentation()
+        app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
         val connected = value.session?.connection?.token != null
         if (connected && demoController.isActive) {
             demoController.stop()
         }
         val demoActive = demoController.isActive
         if (!demoActive) {
-            if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack)) showPage(R.string.devices)
+            if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack || page == R.string.vesc_debug)) showPage(R.string.devices)
             if (!connected && page == R.string.ride && value.phase == NativePhase.IDLE) showPage(R.string.devices)
             navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
             navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
@@ -338,23 +464,23 @@ class MainActivity : Activity() {
             }
             ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
             persistGarageSnapshotIfNeeded(value)
+            settings.render(value.settings)
+            renderTuneContext(value)
+            pack?.render(value)
+            debug?.render(value)
         } else {
             navigation[R.string.devices]?.visibility = View.GONE
             navigation[R.string.ride]?.visibility = View.VISIBLE
-            navigation[R.string.configuration]?.visibility = View.GONE
+            navigation[R.string.configuration]?.visibility = View.VISIBLE
         }
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
-        settings.render(value.settings)
-        settings.renderVehicleSetup(value)
-        pack?.render(value)
-        debug?.render(value)
-        if (page == R.string.more && moreIdentity != latest.session?.identity?.toString()) renderMore()
         updateNestedToolbar()
         updateNavigation()
         if (resumed) maintainForegroundWork()
     }
 
-    private fun activeVehicleNickname(value: BlePresentation = latest): String? {
+    private fun activeVehicleNickname(value: BlePresentation = activePresentation()): String? {
+        if (demoController.isActive) return null
         val id = value.session?.connection?.token?.platformIdentifier
             ?: value.selectedVehicleIdentifier
             ?: return null
@@ -374,21 +500,49 @@ class MainActivity : Activity() {
 
     private fun onDemoStateChanged(state: DemoDashboardState?) {
         if (isFinishing || isDestroyed) return
+        latestDemoState = state
         if (state != null) {
             navigation[R.string.devices]?.visibility = View.GONE
             navigation[R.string.ride]?.visibility = View.VISIBLE
-            navigation[R.string.configuration]?.visibility = View.GONE
+            navigation[R.string.configuration]?.visibility = View.VISIBLE
             ride.renderDemo(state)
+            settings.render(state.presentation.settings)
+            renderTuneContext(state.presentation)
+            pack?.render(state.presentation)
+            debug?.render(state.presentation)
+            val demoToken = state.presentation.session?.connection?.token
+            if (demoToken != null) {
+                if (demoToken != activeDemoAlarmToken || activeDemoAlarmState == null) {
+                    activeDemoAlarmToken = demoToken
+                    activeDemoAlarmState = demoController.sessionState()
+                }
+                activeDemoAlarmState?.let { alarmState ->
+                    app.phoneAlarms.onSessionObservation(state.presentation, alarmState)
+                }
+            }
+            updateNestedToolbar()
             updateNavigation()
         } else {
+            activeDemoAlarmToken = null
+            activeDemoAlarmState = null
+            app.rides.withDatabase({ app.sessionStateForNativeOwner() }) { result ->
+                result.getOrNull()?.let { realState ->
+                    if (!demoController.isActive && !isFinishing && !isDestroyed) {
+                        app.phoneAlarms.onSessionObservation(latest, realState)
+                    }
+                }
+            }
             loadedDisplayVehicle = null
             failedDisplayVehicle = null
             val connected = latest.session?.connection?.token != null
+            if (!connected && latest.selectedVehicleIdentifier == null) {
+                ride.resetDisplayPreferences()
+            }
             navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
             navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
             navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
             render(latest)
-            if (!connected && page == R.string.ride) {
+            if (!connected && page in DEMO_SESSION_PAGES) {
                 showPage(R.string.devices)
             } else {
                 updateNavigation()
@@ -400,8 +554,74 @@ class MainActivity : Activity() {
         garageVehiclesById = vehicles.associateBy { it.platformIdentifier }
         picker.setGarageVehicles(vehicles)
         if (!demoController.isActive) {
+            renderTuneContext(latest)
             ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
         }
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun refreshLocationAuthorization() {
+        if (hasLocationPermission()) {
+            app.locations.refreshEnvironment()
+        } else {
+            app.locations.setAuthorizationEvidence(
+                if (preferences.getBoolean("location.asked", false))
+                    MobileRideMapLocationAuthorizationDto.DENIED
+                else MobileRideMapLocationAuthorizationDto.NOT_DETERMINED,
+            )
+        }
+    }
+
+    private fun loadRecordOnConnect() {
+        app.rides.withCore({ it.rideAutostartEnabled() }) { result ->
+            if (isFinishing || isDestroyed) return@withCore
+            picker.setRecordOnConnect(result.getOrNull())
+        }
+    }
+
+    private fun loadLatestSavedRide() {
+        app.rides.withDatabase({ db ->
+            val filter = MobileRideHistoryFilterDto(
+                createdAfterMilliseconds = null,
+                vehicleIdentity = null,
+                searchText = null,
+                includeShortRides = false,
+                createdBeforeExclusiveMilliseconds = null,
+            )
+            db.listRidesFiltered(null, filter, 1u).rides.firstOrNull()
+        }) { result ->
+            if (isFinishing || isDestroyed) return@withDatabase
+            picker.setLastSavedRide(result.getOrNull())
+        }
+    }
+
+    private fun openLastSavedRide(rideRecord: MobileRideRecordDto) {
+        rideDetailReturnPage = page
+        showPage(R.string.map)
+        val mapPanel = map ?: return
+        while (mapPanel.handleBack()) {}
+        mapPanel.openSavedRideDetail(rideRecord)
+    }
+
+    private fun tuneDisplaySummary(): String {
+        val prefs = ride.currentDisplayPreferences()
+        val face = when (prefs.faceStyle) {
+            MobileRideFaceStyleDto.HORIZON -> getString(R.string.ride_face_horizon)
+        }
+        val alarmPct = ((prefs.alarmHeadroomPermille.toInt() + 5) / 10).coerceIn(5, 50)
+        return "$face · ${alarmPct}% marker"
+    }
+
+    private fun renderTuneContext(value: BlePresentation = activePresentation()) {
+        settings.renderTuneContext(
+            presentation = value,
+            vehicleNickname = activeVehicleNickname(value),
+            phoneAlarmPreferences = app.phoneAlarms.currentPresentation().preferences,
+            rideDisplaySummary = tuneDisplaySummary(),
+        )
     }
 
     private fun loadGarageVehicles() {
@@ -484,7 +704,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun activeDisplayVehicle(presentation: BlePresentation = latest): ActiveDisplayVehicle {
+    private fun activeDisplayVehicle(presentation: BlePresentation = activePresentation()): ActiveDisplayVehicle {
         val deviceIdentity = presentation.session?.connection?.token?.platformIdentifier
             ?: presentation.selectedVehicleIdentifier
             ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
@@ -494,25 +714,37 @@ class MainActivity : Activity() {
 
     private fun openRideDisplaySettings() {
         val target = activeDisplayVehicle()
+        val demoActive = demoController.isActive
         failedDisplayVehicle = null
         RideDisplaySettingsDialog.show(
             context = this,
             app = app,
             deviceIdentity = target.deviceIdentity,
             vehicleKind = target.vehicleKind,
+            initialPreferences = if (demoActive) ride.currentDisplayPreferences() else null,
+            persistChanges = !demoActive,
             onPreferencesSaved = { saved ->
-                val activeTarget = activeDisplayVehicle()
-                if (activeTarget.deviceIdentity == target.deviceIdentity) {
-                    failedDisplayVehicle = null
-                    loadedDisplayVehicle = activeTarget
-                    ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.vehicleKind)
+                if (demoController.isActive) {
+                    ride.applyDisplayPreferences(saved)
+                    demoController.stepBy(0uL)
+                    renderTuneContext(activePresentation())
+                    updateNavigation()
+                } else {
+                    val activeTarget = activeDisplayVehicle()
+                    if (activeTarget.deviceIdentity == target.deviceIdentity) {
+                        failedDisplayVehicle = null
+                        loadedDisplayVehicle = activeTarget
+                        ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.vehicleKind)
+                        renderTuneContext(latest)
+                        updateNavigation()
+                    }
                 }
             },
         )
     }
 
     private fun chooseVehicleKind() {
-        val token = latest.session?.connection?.token ?: return
+        val token = activePresentation().session?.connection?.token ?: return
         val kinds = userSelectableVehicleKinds()
         val labels = kinds.map { kind -> ui.label(when (kind) {
             MobileVehicleKindDto.ONEWHEEL -> "vesc.vehicle.float"
@@ -531,9 +763,15 @@ class MainActivity : Activity() {
                         tag = "device.type.choice.${kinds[position].name.lowercase(java.util.Locale.ROOT)}"
                     }
             }) { _, index ->
-                client.selectVehicleKind(token, kinds[index]) { result ->
-                    if (isFinishing || isDestroyed) return@selectVehicleKind
-                    result.onFailure { Toast.makeText(this, ui.label("device.type.save_failed"), Toast.LENGTH_LONG).show() }
+                val onResult: (Result<MobileDeviceSessionSnapshotDto>) -> Unit = { result ->
+                    if (!isFinishing && !isDestroyed) {
+                        result.onFailure { Toast.makeText(this, ui.label("device.type.save_failed"), Toast.LENGTH_LONG).show() }
+                    }
+                }
+                if (demoController.isActive) {
+                    demoController.selectVehicleKind(token, kinds[index], onResult)
+                } else {
+                    client.selectVehicleKind(token, kinds[index], onResult)
                 }
             }.setNegativeButton(R.string.cancel, null).create()
         dialog.setOnShowListener {
@@ -547,11 +785,21 @@ class MainActivity : Activity() {
         panel.visibility = View.GONE; panels[id] = panel
         content.addView(panel, FrameLayout.LayoutParams(-1, -1))
     }
-    private fun showPage(requestedId: Int) {
-        val id = if (requestedId == R.string.music && app.music.latestPresentation.selectedProvider == MobileMusicProviderDto.SOUND_CLOUD) {
+    private fun showPage(requestedId: Int) = showPageInternal(requestedId, allowSoundCloudRedirect = true)
+
+    private fun showPageInternal(requestedId: Int, allowSoundCloudRedirect: Boolean) {
+        val id = if (requestedId == R.string.music && allowSoundCloudRedirect &&
+            app.music.latestPresentation.selectedProvider == MobileMusicProviderDto.SOUND_CLOUD) {
             soundCloudReturnPage = musicReturnPage
             R.string.music_soundcloud_brand
         } else requestedId
+        if (page == R.string.more && id != R.string.more) {
+            moreScrollY = (panels[R.string.more] as? ScrollView)?.scrollY ?: moreScrollY
+        }
+        if (id != R.string.map) {
+            pendingLastRideTag = null
+            if (page == R.string.map) rideDetailReturnPage = null
+        }
         if (page == R.string.devices && id != page) { client.stopScan(); scanned = false }
         if (!panels.containsKey(id)) when (id) {
             R.string.map -> {
@@ -567,16 +815,32 @@ class MainActivity : Activity() {
                 if (hostStarted) panel.onHostStart()
                 if (resumed) panel.onHostResume()
             }
-            R.string.more -> addPanel(id, ScrollView(this).apply { addView(ui.column()) })
+            R.string.more -> addPanel(id, ScrollView(this).apply {
+                tag = "more.scroll"
+                isFillViewport = true
+                addView(ui.column())
+            })
             R.string.camera -> { val panel = CameraPanel(this, app.camera); camera = panel; addPanel(id, panel) }
             R.string.lighting -> {
                 app.lighting.selectVehicle(latest.selectedVehicleIdentifier ?: latest.session?.connection?.token?.platformIdentifier)
-                val panel = LightingPanel(this, app.lighting, ::scanOrRequestPermission)
+                val panel = LightingPanel(
+                    this,
+                    app.lighting,
+                    onCancel = {
+                        app.lighting.stopIfUnpaired()
+                        navigateBack()
+                    },
+                    onSubmitSchedule = app.lighting::setSchedule,
+                    onRequestBluetooth = ::scanOrRequestPermission,
+                )
                 lighting = panel; addPanel(id, panel)
                 observations += app.lighting.addObserver { if (resumed) maintainForegroundWork() }
             }
-            R.string.pack -> { val panel = PackPanel(this); pack = panel; panel.render(latest); addPanel(id, panel) }
-            R.string.vesc_debug -> { val panel = VescDebugPanel(this); debug = panel; panel.render(latest); addPanel(id, panel) }
+            R.string.pack -> {
+                val panel = PackPanel(this, onReturnToRide = { showPage(R.string.ride) })
+                pack = panel; panel.render(activePresentation()); addPanel(id, panel)
+            }
+            R.string.vesc_debug -> { val panel = VescDebugPanel(this); debug = panel; panel.render(activePresentation()); addPanel(id, panel) }
             R.string.captures -> {
                 val panel = DiagnosticCapturePanel(this, client, ::shareCapture, ::scanOrRequestPermission,
                     charging = app.charging, pickScreenshots = { callback ->
@@ -585,13 +849,14 @@ class MainActivity : Activity() {
                             type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
                             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                         }, 7401)
-                    })
+                    },
+                    onRecordSettingsObservation = client.diagnostics::recordSettingsObservation)
                 captures = panel; addPanel(id, panel)
             }
-            R.string.watches_title -> addPanel(id, WatchesPanel(this, app) {
+            R.string.watches_title -> addPanel(id, WatchesPanel(this, app, openAlarms = {
                 alarmReturnPage = R.string.watches_title
                 showPage(R.string.phone_alarm_title)
-            })
+            }))
             R.string.phone_alarm_title -> {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms, ::requestNotifications)
                 phoneAlarms = panel
@@ -600,20 +865,40 @@ class MainActivity : Activity() {
                     addView(panel)
                 })
             }
-            R.string.setup -> {
-                val panel = SetupPanel(this, app,
-                    onMusic = { musicReturnPage = R.string.setup; showPage(R.string.music_settings) },
-                    onCaptures = { showPage(R.string.captures) },
-                    onLocation = ::requestLocation, onNotifications = ::requestNotifications,
-                    onOpenUrl = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
-                    onWatches = { watchReturnPage = R.string.setup; showPage(R.string.watches_title) },
-                    onRideDisplay = ::openRideDisplaySettings)
-                setup = panel; addPanel(id, panel)
+            R.string.more_permissions -> {
+                val panel = PermissionsPanel(
+                    this,
+                    onBluetooth = ::scanOrRequestPermission,
+                    onLocation = ::requestLocation,
+                    onNotifications = ::requestNotifications,
+                    onOpenAppSettings = ::openAppSettings,
+                )
+                permissionsPanel = panel; addPanel(id, panel)
             }
-            R.string.music -> addPanel(id, MusicPanel(this, app.music,
-                onOpenSettings = { showPage(R.string.music_settings) },
-                onHidePlayer = { setMusicHidden(true); showPage(musicReturnPage) },
-                onDone = { showPage(musicReturnPage) }))
+            R.string.setup_account_section -> {
+                val panel = CommunityAccountPanel(this, app)
+                communityAccountPanel = panel; addPanel(id, panel)
+            }
+            R.string.more_privacy_support -> addPanel(id, PrivacySupportPanel(this) { url ->
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            })
+            R.string.music -> {
+                val panel = MusicPanel(
+                    this,
+                    app.music,
+                    onOpenSettings = { showPage(R.string.music_settings) },
+                    onHidePlayer = { setMusicHidden(true); showPage(musicReturnPage) },
+                    onDone = { showPage(musicReturnPage) },
+                    onRequestListenerAccess = { startActivity(app.music.notificationListenerSettingsIntent()) },
+                    onChooseSoundCloud = { soundCloudReturnPage = R.string.music; showPage(R.string.music_soundcloud_brand) },
+                    useInlineSettings = true,
+                )
+                panel.findViewWithTag<android.view.ViewGroup>("music.inline.settings")?.let { scroll ->
+                    scroll.visibility = View.GONE
+                    scroll.getChildAt(0)?.visibility = View.VISIBLE
+                }
+                addPanel(id, panel)
+            }
             R.string.music_settings -> addPanel(id, MusicSettingsPanel(this, app.music,
                 onRequestListenerAccess = { startActivity(app.music.notificationListenerSettingsIntent()) },
                 onChooseSoundCloud = { soundCloudReturnPage = R.string.music_settings; showPage(R.string.music_soundcloud_brand) }))
@@ -633,8 +918,18 @@ class MainActivity : Activity() {
         lighting?.setActive(resumed && id == R.string.lighting)
         camera?.setActive(resumed && id == R.string.camera)
         if (id == R.string.more) renderMore()
+        if (id == R.string.devices) {
+            loadRecordOnConnect()
+            loadLatestSavedRide()
+        }
+        if (id == R.string.configuration) {
+            val active = activePresentation()
+            settings.render(active.settings)
+            renderTuneContext(active)
+        }
         if (resumed) (panels[id] as? WatchesPanel)?.refresh()
-        if (id == R.string.setup) setup?.reload()
+        if (id == R.string.more_permissions) permissionsPanel?.refresh()
+        if (id == R.string.setup_account_section) communityAccountPanel?.refresh()
         if (id == R.string.captures) captures?.refresh()
         updateNestedToolbar()
         updateCompactPlayer(app.music.latestPresentation)
@@ -642,78 +937,388 @@ class MainActivity : Activity() {
     }
 
     private fun updateNestedToolbar() {
-        val connectedGarage = page == R.string.devices && latest.session?.connection?.token != null
+        val connectedGarage = page == R.string.devices && (demoController.isActive || latest.session?.connection?.token != null)
         nestedToolbar.visibility = if (page in nestedPages || connectedGarage) View.VISIBLE else View.GONE
         nestedTitle.text = if (connectedGarage) getString(R.string.garage_section_title) else getString(page)
     }
 
     private fun renderMore() {
-        val container = (panels[R.string.more] as? ScrollView)?.getChildAt(0) as? LinearLayout ?: return
-        moreIdentity = latest.session?.identity?.toString()
-        container.removeAllViews(); container.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(24))
-        container.addView(ui.title(getString(R.string.more))); container.addView(ui.space(20))
-        val garage = ui.column().apply { background = ui.rounded(18, outlined = false) }
-        container.addView(garage, LinearLayout.LayoutParams(-1, -2))
-        garage.addView(ui.navigationRow(getString(R.string.garage_section_title), CutoutSymbol.DEVICES) {
-            showPage(R.string.devices)
-        }.apply { tag = "more.garage" })
-        container.addView(ui.space(18))
-        val accessories = ui.column().apply { background = ui.rounded(18, outlined = false) }
-        container.addView(accessories, LinearLayout.LayoutParams(-1, -2))
-        fun row(id: Int, symbol: CutoutSymbol) {
-            if (accessories.childCount > 0) accessories.addView(ui.divider())
-            accessories.addView(ui.navigationRow(getString(id), symbol) { showPage(id) })
+        val scroll = panels[R.string.more] as? ScrollView ?: return
+        val container = scroll.getChildAt(0) as? LinearLayout ?: return
+        if (!morePanelInitialized) {
+            morePanelInitialized = true
+            container.removeAllViews()
+            container.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(24))
+            container.addView(ui.title(getString(R.string.more)))
+            container.addView(ui.space(16))
+
+            val searchContainer = ui.row().apply {
+                tag = "more.search.container"
+                background = ui.rounded(14)
+                setPadding(ui.dp(12), ui.dp(4), ui.dp(8), ui.dp(4))
+            }
+            val searchEdit = EditText(this).apply {
+                tag = "more.search"
+                hint = getString(R.string.more_search_tools)
+                contentDescription = getString(R.string.more_search_tools)
+                textSize = 15f
+                setTextColor(ui.foreground)
+                setHintTextColor(ui.muted)
+                background = null
+                isSingleLine = true
+                minimumHeight = ui.dp(44)
+                setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(8))
+                setText(moreSearchQuery)
+                setSelection(text?.length ?: 0)
+            }
+            val clearButton = ui.action("×") {
+                searchEdit.setText("")
+            }.apply {
+                tag = "more.search.clear"
+                background = null
+                textSize = 20f
+                minWidth = ui.dp(44)
+                minimumWidth = ui.dp(44)
+                minHeight = ui.dp(44)
+                minimumHeight = ui.dp(44)
+                contentDescription = getString(R.string.more_clear_search)
+                visibility = if (moreSearchQuery.isNotEmpty()) View.VISIBLE else View.GONE
+            }
+            searchEdit.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    val next = s?.toString().orEmpty()
+                    if (next != moreSearchQuery) {
+                        moreSearchQuery = next
+                        clearButton.visibility = if (next.isNotEmpty()) View.VISIBLE else View.GONE
+                        renderMoreResults()
+                    }
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+            moreSearchInput = searchEdit
+            moreSearchClear = clearButton
+            searchContainer.addView(searchEdit, LinearLayout.LayoutParams(0, -2, 1f))
+            searchContainer.addView(clearButton, LinearLayout.LayoutParams(-2, -2))
+            container.addView(searchContainer, LinearLayout.LayoutParams(-1, -2))
+            container.addView(ui.space(16))
+
+            val results = ui.column().apply { tag = "more.results" }
+            moreResultsContainer = results
+            container.addView(results, LinearLayout.LayoutParams(-1, -2))
+            renderMoreResults()
         }
-        accessories.addView(ui.navigationRow(getString(R.string.watches_title), CutoutSymbol.WATCH) {
-            watchReturnPage = R.string.more
-            showPage(R.string.watches_title)
-        }.apply { tag = "more.watches" })
-        row(R.string.camera, CutoutSymbol.CAMERA)
-        row(R.string.lighting, CutoutSymbol.LIGHTING)
-        if (latest.session?.identity?.vehicleKind == MobileVehicleKindDto.ELECTRIC_UNICYCLE) row(R.string.pack, CutoutSymbol.PACK)
-        if (latest.session?.identity?.protocol == MobileProtocolFamilyDto.VESC) row(R.string.vesc_debug, CutoutSymbol.SETTINGS)
-        container.addView(ui.space(24))
-        val general = ui.column().apply { background = ui.rounded(18, outlined = false) }
-        container.addView(general, LinearLayout.LayoutParams(-1, -2))
-        general.addView(ui.navigationRow(getString(R.string.music), CutoutSymbol.MUSIC) {
-            setMusicHidden(false); musicReturnPage = R.string.more; showPage(R.string.music)
-        }.apply { tag = "more.music" })
-        restoreMusicDivider = ui.divider().also { general.addView(it) }
-        restoreMusicRow = ui.navigationRow(ui.label("music.restore"), CutoutSymbol.MUSIC) {
-            setMusicHidden(false)
-        }.apply { tag = "music.restore" }.also { general.addView(it) }
-        updateMusicRestoreAction()
-        general.addView(ui.divider())
-        general.addView(ui.navigationRow(getString(R.string.setup), CutoutSymbol.GEAR) {
-            setupReturnPage = R.string.more; showPage(R.string.setup)
-        })
-        general.addView(ui.divider())
-        general.addView(ui.navigationRow(getString(R.string.captures), CutoutSymbol.SIGNAL) { showPage(R.string.captures) })
+        val targetScrollY = moreScrollY
+        if (targetScrollY > 0) {
+            scroll.post { scroll.scrollTo(0, targetScrollY) }
+        }
+    }
+
+    private data class MoreQuickTileSpec(
+        val tag: String,
+        val titleRes: Int,
+        val symbol: CutoutSymbol,
+        val keywords: List<String>,
+        val onClick: () -> Unit,
+    )
+
+    private data class MoreListRowSpec(
+        val tag: String,
+        val titleRes: Int,
+        val subtitleRes: Int?,
+        val symbol: CutoutSymbol,
+        val keywords: List<String>,
+        val isMusic: Boolean = false,
+        val onClick: () -> Unit,
+    )
+
+    private fun moreMatches(query: String, title: String, subtitle: String?, keywords: List<String>): Boolean {
+        if (query.isBlank()) return true
+        val needle = query.trim().lowercase(Locale.getDefault())
+        if (title.lowercase(Locale.getDefault()).contains(needle)) return true
+        if (subtitle != null && subtitle.lowercase(Locale.getDefault()).contains(needle)) return true
+        return keywords.any { it.contains(needle) }
+    }
+
+    private fun buildMoreQuickTile(spec: MoreQuickTileSpec): LinearLayout {
+        val label = getString(spec.titleRes)
+        return ui.column().apply {
+            tag = spec.tag
+            gravity = Gravity.CENTER
+            minimumHeight = ui.dp(88)
+            setPadding(ui.dp(10), ui.dp(14), ui.dp(10), ui.dp(14))
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
+                ui.rounded(18),
+                null,
+            )
+            isClickable = true
+            isFocusable = true
+            contentDescription = label
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = Button::class.java.name
+                }
+            }
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            addView(ui.icon(spec.symbol, if (ui.dark) HorizonTokens.PEACH else ui.brand, 24))
+            addView(ui.space(8))
+            addView(ui.text(label, 14f, true).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                maxLines = 1
+                setSingleLine(true)
+            })
+            for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { spec.onClick() }
+        }
+    }
+
+    private fun buildMoreListRow(spec: MoreListRowSpec): LinearLayout {
+        val title = getString(spec.titleRes)
+        val subtitle = spec.subtitleRes?.let(::getString)
+        return ui.row().apply {
+            tag = spec.tag
+            minimumHeight = ui.dp(56)
+            setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+            gravity = Gravity.CENTER_VERTICAL
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
+                null,
+                null,
+            )
+            isClickable = true
+            isFocusable = true
+            contentDescription = title
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = Button::class.java.name
+                }
+            }
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            addView(ui.icon(spec.symbol, if (ui.dark) HorizonTokens.PEACH else ui.brand, 22))
+            val labels = ui.column().apply {
+                setPadding(ui.dp(12), 0, ui.dp(8), 0)
+                addView(ui.text(title, 16f, true))
+                if (subtitle != null) {
+                    addView(ui.text(subtitle, 13f, false, ui.muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+                }
+            }
+            addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+            for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { spec.onClick() }
+        }
+    }
+
+    private fun renderMoreResults() {
+        val results = moreResultsContainer ?: return
+        results.removeAllViews()
+        restoreMusicRow = null
+        restoreMusicDivider = null
+
+        val query = moreSearchQuery.trim()
+        val quickTileSpecs = listOf(
+            MoreQuickTileSpec(
+                tag = "more.lighting",
+                titleRes = R.string.lighting,
+                symbol = CutoutSymbol.LIGHTING,
+                keywords = listOf("lighting", "lights", "light", "led", "strip", "rgb", "color"),
+                onClick = { showPage(R.string.lighting) },
+            ),
+            MoreQuickTileSpec(
+                tag = "more.camera",
+                titleRes = R.string.camera,
+                symbol = CutoutSymbol.CAMERA,
+                keywords = listOf("camera", "video", "preview", "clips", "insta360", "dji"),
+                onClick = { showPage(R.string.camera) },
+            ),
+            MoreQuickTileSpec(
+                tag = "more.watches",
+                titleRes = R.string.watches_title,
+                symbol = CutoutSymbol.WATCH,
+                keywords = listOf("watches", "watch", "wearable", "wear", "garmin"),
+                onClick = {
+                    watchReturnPage = R.string.more
+                    showPage(R.string.watches_title)
+                },
+            ),
+        )
+        val matchingTiles = quickTileSpecs.filter {
+            moreMatches(query, getString(it.titleRes), null, it.keywords)
+        }
+        if (matchingTiles.isNotEmpty()) {
+            val tilesRow = ui.row().apply { tag = "more.quick_tiles" }
+            matchingTiles.forEachIndexed { index, spec ->
+                tilesRow.addView(buildMoreQuickTile(spec), LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index > 0) marginStart = ui.dp(10)
+                })
+            }
+            results.addView(tilesRow, LinearLayout.LayoutParams(-1, -2))
+            results.addView(ui.space(18))
+        }
+
+        val primaryRows = listOf(
+            MoreListRowSpec(
+                tag = "more.garage",
+                titleRes = R.string.garage_section_title,
+                subtitleRes = R.string.more_garage_subtitle,
+                symbol = CutoutSymbol.DEVICES,
+                keywords = listOf("garage", "vehicle", "vehicles", "devices", "wheel", "board"),
+                onClick = { showPage(R.string.devices) },
+            ),
+            MoreListRowSpec(
+                tag = "more.music",
+                titleRes = R.string.music,
+                subtitleRes = null,
+                symbol = CutoutSymbol.MUSIC,
+                keywords = listOf("music", "player", "history", "spotify", "soundcloud", "apple", "audio", "listening"),
+                isMusic = true,
+                onClick = {
+                    setMusicHidden(false)
+                    musicReturnPage = R.string.more
+                    showPage(R.string.music)
+                },
+            ),
+            MoreListRowSpec(
+                tag = "more.captures",
+                titleRes = R.string.captures,
+                subtitleRes = R.string.more_captures_subtitle,
+                symbol = CutoutSymbol.SIGNAL,
+                keywords = listOf("captures", "capture", "bluetooth", "pcap", "pevcap", "diagnostics", "logs"),
+                onClick = { showPage(R.string.captures) },
+            ),
+        )
+        val secondaryRows = listOf(
+            MoreListRowSpec(
+                tag = "more.permissions",
+                titleRes = R.string.more_permissions,
+                subtitleRes = R.string.more_permissions_summary,
+                symbol = CutoutSymbol.BELL,
+                keywords = listOf("permissions", "permission", "location", "notifications", "bluetooth", "nearby", "access"),
+                onClick = { showPage(R.string.more_permissions) },
+            ),
+            MoreListRowSpec(
+                tag = "more.account",
+                titleRes = R.string.setup_account_section,
+                subtitleRes = null,
+                symbol = CutoutSymbol.SETTINGS,
+                keywords = listOf("account", "community", "charging", "delete"),
+                onClick = { showPage(R.string.setup_account_section) },
+            ),
+            MoreListRowSpec(
+                tag = "more.privacy_support",
+                titleRes = R.string.more_privacy_support,
+                subtitleRes = R.string.more_privacy_support_summary,
+                symbol = CutoutSymbol.INFO,
+                keywords = listOf("privacy", "support", "help", "policy"),
+                onClick = { showPage(R.string.more_privacy_support) },
+            ),
+        )
+
+        val matchingPrimary = primaryRows.filter {
+            moreMatches(query, getString(it.titleRes), it.subtitleRes?.let(::getString), it.keywords)
+        }
+        val matchingSecondary = secondaryRows.filter {
+            moreMatches(query, getString(it.titleRes), it.subtitleRes?.let(::getString), it.keywords)
+        }
+
+        if (matchingPrimary.isNotEmpty()) {
+            val primaryCard = ui.column().apply { background = ui.rounded(18, outlined = false) }
+            matchingPrimary.forEachIndexed { index, spec ->
+                if (index > 0) primaryCard.addView(ui.divider())
+                primaryCard.addView(buildMoreListRow(spec))
+                if (spec.isMusic) {
+                    restoreMusicDivider = ui.divider().also { primaryCard.addView(it) }
+                    restoreMusicRow = ui.navigationRow(ui.label("music.restore"), CutoutSymbol.MUSIC) {
+                        setMusicHidden(false)
+                    }.apply { tag = "music.restore" }.also { primaryCard.addView(it) }
+                    updateMusicRestoreAction()
+                }
+            }
+            results.addView(primaryCard, LinearLayout.LayoutParams(-1, -2))
+            if (matchingSecondary.isNotEmpty()) results.addView(ui.space(18))
+        }
+
+        if (matchingSecondary.isNotEmpty()) {
+            val secondaryCard = ui.column().apply { background = ui.rounded(18, outlined = false) }
+            matchingSecondary.forEachIndexed { index, spec ->
+                if (index > 0) secondaryCard.addView(ui.divider())
+                secondaryCard.addView(buildMoreListRow(spec))
+            }
+            results.addView(secondaryCard, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        if (matchingTiles.isEmpty() && matchingPrimary.isEmpty() && matchingSecondary.isEmpty()) {
+            val emptyCard = ui.column().apply {
+                tag = "more.search.empty"
+                background = ui.rounded(18)
+                setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+                addView(ui.text(getString(R.string.more_no_matching_tools, query), 15f, color = ui.muted))
+                addView(ui.space(10))
+                addView(ui.action(getString(R.string.more_clear_search), primary = true) {
+                    moreSearchInput?.setText("")
+                }.apply { tag = "more.search.empty.clear" })
+            }
+            results.addView(emptyCard, LinearLayout.LayoutParams(-1, -2))
+        }
     }
 
     private fun navigateBack() {
-        if (page == R.string.map && map?.handleBack() == true) return
+        if (page == R.string.map) {
+            val handled = map?.handleBack() == true
+            val returnPage = rideDetailReturnPage
+            if (returnPage != null) {
+                rideDetailReturnPage = null
+                if (handled) {
+                    showPage(returnPage)
+                    return
+                }
+            }
+            if (handled) return
+        }
         if (page == R.string.pack && pack?.handleBack() == true) return
+        if (page == R.string.configuration && settings.handleBack()) return
         if (demoController.isActive) {
             if (page == R.string.ride) {
                 exitDemoMode()
                 return
             }
-            if (page == R.string.more || page == R.string.map) {
+            if (page == R.string.more || page == R.string.map || page == R.string.configuration) {
                 showPage(R.string.ride)
                 return
             }
         }
+        val hasActiveSession = demoController.isActive || latest.session?.connection?.token != null
         when (page) {
             R.string.phone_alarm_title -> showPage(alarmReturnPage)
             R.string.watches_title -> showPage(watchReturnPage)
-            R.string.setup -> showPage(setupReturnPage)
-            R.string.music_soundcloud_brand -> showPage(soundCloudReturnPage)
-            R.string.music_settings -> showPage(if (musicReturnPage == R.string.setup) R.string.setup else R.string.music)
-            R.string.music -> showPage(musicReturnPage)
-            R.string.camera, R.string.lighting, R.string.pack, R.string.vesc_debug, R.string.captures -> showPage(R.string.more)
-            R.string.devices -> if (latest.session?.connection?.token != null) showPage(R.string.ride) else finish()
-            R.string.more, R.string.configuration, R.string.map -> showPage(if (latest.session?.connection?.token != null) R.string.ride else R.string.devices)
+            R.string.music_soundcloud_brand -> {
+                if (soundCloudReturnPage == R.string.music) {
+                    showPageInternal(R.string.music, allowSoundCloudRedirect = false)
+                } else {
+                    showPage(soundCloudReturnPage)
+                }
+            }
+            R.string.music_settings -> showPage(R.string.music)
+            R.string.music -> {
+                val musicPanel = panels[R.string.music] as? MusicPanel
+                val inlineVisible = musicPanel?.findViewWithTag<View>("music.inline.settings")?.visibility == View.VISIBLE
+                if (inlineVisible) {
+                    musicPanel?.showInlineSettings(false)
+                    if (app.music.latestPresentation.selectedProvider == MobileMusicProviderDto.SOUND_CLOUD) {
+                        showPage(R.string.music)
+                    }
+                } else {
+                    showPage(musicReturnPage)
+                }
+            }
+            R.string.pack, R.string.vesc_debug -> showPage(R.string.configuration)
+            R.string.camera, R.string.lighting, R.string.captures,
+            R.string.more_permissions, R.string.setup_account_section, R.string.more_privacy_support -> showPage(R.string.more)
+            R.string.devices -> if (hasActiveSession) showPage(R.string.ride) else finish()
+            R.string.more, R.string.configuration, R.string.map -> showPage(if (hasActiveSession) R.string.ride else R.string.devices)
             else -> finish()
         }
     }
@@ -728,19 +1333,75 @@ class MainActivity : Activity() {
         restoreMusicDivider?.visibility = visibility
     }
     private fun updateCompactPlayer(value: AndroidMusicPresentation) {
-        compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page != R.string.music && page != R.string.music_settings && page != R.string.music_soundcloud_brand) View.VISIBLE else View.GONE
+        compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page == R.string.map) View.VISIBLE else View.GONE
     }
+    private fun applyWindowPadding() {
+        val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
+        if (horizonChrome) {
+            rootContainer.setPadding(windowLeftInset, 0, windowRightInset, windowBottomInset)
+            ride.setHorizonTopInset(windowTopInset)
+        } else {
+            rootContainer.setPadding(
+                windowLeftInset,
+                windowTopInset + ui.dp(8),
+                windowRightInset,
+                windowBottomInset + ui.dp(8),
+            )
+            ride.setHorizonTopInset(0)
+        }
+    }
+
     private fun updateNavigation() {
+        val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
+        applyWindowPadding()
+        val horizonAlert = if (horizonChrome) ride.horizonAlertLevel() else HorizonAlertLevel.NONE
+        horizonWashDrawable.setAlertLevel(horizonAlert)
+        horizonWarningEdgeView.setAlertLevel(horizonAlert)
+        if (horizonChrome) {
+            rootContainer.background = LayerDrawable(arrayOf(ColorDrawable(HorizonTokens.CANVAS), horizonWashDrawable))
+        } else {
+            rootContainer.setBackgroundColor(ui.background)
+        }
+        bottomNavigationDivider.visibility = if (horizonChrome) View.VISIBLE else View.GONE
+        val navParams = bottomNavigation.layoutParams as? LinearLayout.LayoutParams
+        if (horizonChrome) {
+            bottomNavigation.background = null
+            bottomNavigation.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
+            navParams?.setMargins(0, 0, 0, 0)
+        } else {
+            bottomNavigation.background = ui.rounded(44)
+            bottomNavigation.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5))
+            navParams?.setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
+        }
+        bottomNavigation.layoutParams = navParams
+
         val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
+            else if (page == R.string.pack || page == R.string.vesc_debug) R.string.configuration
             else if (page in nestedPages || page == R.string.more ||
-                (page == R.string.devices && latest.session?.connection?.token != null)) R.string.more
+                (page == R.string.devices && (demoController.isActive || latest.session?.connection?.token != null))) R.string.more
             else page
+        val horizonSelectedTint = when (horizonAlert) {
+            HorizonAlertLevel.CAUTION -> HorizonTokens.AMBER
+            HorizonAlertLevel.ALARM -> HorizonTokens.CORAL
+            HorizonAlertLevel.STALE -> HorizonTokens.MUTED
+            HorizonAlertLevel.NONE -> HorizonTokens.PEACH
+        }
         navigation.forEach { (itemId, item) ->
             val selected = itemId == selectedId; item.isSelected = selected
-            item.background = RippleDrawable(ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
-                ui.rounded(36, if (selected) ui.background else Color.TRANSPARENT, false), null)
-            (item.getChildAt(0) as ImageView).setColorFilter(if (selected) ui.brand else ui.foreground)
-            (item.getChildAt(2) as TextView).setTextColor(if (selected) ui.brand else ui.foreground)
+            val rippleColor = if (horizonChrome) 0x18FFF5E8 else if (ui.dark) 0x22FFFFFF else 0x11000000
+            val itemFill = if (!horizonChrome && selected) ui.background else Color.TRANSPARENT
+            item.background = RippleDrawable(
+                ColorStateList.valueOf(rippleColor),
+                if (horizonChrome) null else ui.rounded(36, itemFill, false),
+                null,
+            )
+            val tint = if (horizonChrome) {
+                if (selected) horizonSelectedTint else HorizonTokens.MUTED
+            } else {
+                if (selected) ui.brand else ui.foreground
+            }
+            (item.getChildAt(0) as ImageView).setColorFilter(tint)
+            (item.getChildAt(2) as TextView).setTextColor(tint)
         }
     }
     private fun navigationItem(id: Int, symbol: CutoutSymbol) = ui.column().apply {
@@ -791,8 +1452,15 @@ class MainActivity : Activity() {
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3
-        private val nestedPages = setOf(R.string.watches_title, R.string.phone_alarm_title, R.string.setup, R.string.camera, R.string.lighting, R.string.pack, R.string.music, R.string.music_settings, R.string.music_soundcloud_brand,
-            R.string.vesc_debug, R.string.captures)
+        private val DEMO_SESSION_PAGES = setOf(
+            R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug, R.string.phone_alarm_title,
+        )
+        private val nestedPages = setOf(
+            R.string.watches_title, R.string.phone_alarm_title, R.string.camera, R.string.lighting,
+            R.string.pack, R.string.music, R.string.music_settings, R.string.music_soundcloud_brand,
+            R.string.vesc_debug, R.string.captures, R.string.more_permissions,
+            R.string.setup_account_section, R.string.more_privacy_support,
+        )
     }
 }
 

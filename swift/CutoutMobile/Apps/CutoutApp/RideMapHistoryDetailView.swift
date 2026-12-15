@@ -147,6 +147,15 @@ struct RideMapHistoryDetailView: View {
         return rides.first(where: { $0.rideID == activeHistoryID })
     }
 
+    private var climbText: String? {
+        guard let gainMm = detailAggregates?.elevationGainMm else { return nil }
+        let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
+        return RideDetailPeakTelemetryFormatter.elevationMagnitudeText(
+            millimetres: gainMm,
+            distanceUnit: distanceUnit
+        )
+    }
+
     private var activeHistoryID: String? {
         initialHistoryID ?? selectedHistoryID
     }
@@ -257,7 +266,10 @@ struct RideMapHistoryDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            RideMapHistoryDetailHeader(close: close)
+            RideMapHistoryDetailHeader(
+                title: selectedRide.map { recordedAtText(for: $0.createdAtMilliseconds) },
+                close: close
+            )
 
             GeometryReader { proxy in
                 let visibleHeight = RideViewportLayout.visibleHeight(
@@ -329,6 +341,7 @@ struct RideMapHistoryDetailView: View {
                                             .averageSpeedMillimetresPerSecond,
                                         locale: .current
                                     ),
+                                    climb: climbText,
                                     recordedAt: recordedAtText(for: ride.createdAtMilliseconds),
                                     vehicle: vehicleLabel(for: ride),
                                     telemetryState: ride.telemetryState,
@@ -350,6 +363,14 @@ struct RideMapHistoryDetailView: View {
                                     state: routeState,
                                     loadRoutePreview: loadRoutePreview,
                                     shareText: Self.shareText(for: ride),
+                                    sharePayloadProvider: { includeRoute in
+                                        Self.shareText(
+                                            for: ride,
+                                            includeRoute: includeRoute,
+                                            routePoints: displayPoints,
+                                            climb: climbText
+                                        )
+                                    },
                                     mapPosition: $mapPosition,
                                     isApplyingCamera: $isApplyingCamera,
                                     detailTimeline: detailTimeline,
@@ -428,5 +449,25 @@ struct RideMapHistoryDetailView: View {
         let title = localizedAppText("ride_map.detail_title")
         return "\(title)\n\(distance) · \(localizedAppText("ride_map.elapsed_time", elapsedTime)) · "
             + localizedAppText("ride_map.moving_time", movingTime)
+    }
+
+    static func shareText(
+        for ride: MobileRideMapHistorySummaryDto,
+        includeRoute: Bool,
+        routePoints: [MobileRideMapRouteDisplayPoint],
+        climb: String? = nil
+    ) -> String {
+        var lines = [shareText(for: ride)]
+        if let climb {
+            lines.append("\(localizedAppText("ride_map.metric_climb")): \(climb)")
+        }
+        if includeRoute, let start = routePoints.first, let end = routePoints.last {
+            let startText = String(format: "%.4f, %.4f", start.latitudeDegrees, start.longitudeDegrees)
+            let endText = String(format: "%.4f, %.4f", end.latitudeDegrees, end.longitudeDegrees)
+            lines.append(
+                "\(localizedAppText("ride_map.share_route_endpoints")): \(startText) -> \(endText)"
+            )
+        }
+        return lines.joined(separator: "\n")
     }
 }

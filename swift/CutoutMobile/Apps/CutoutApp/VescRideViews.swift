@@ -25,7 +25,6 @@ struct VescRideScreenView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
     let liveSnapshot: VescRideSnapshot?
     let phase: SessionConnectionPhase
     let now: MonotonicMilliseconds
@@ -33,6 +32,9 @@ struct VescRideScreenView: View {
     let connectionStatusText: String?
     var disconnect: (() -> Void)? = nil
     var makeDrivetrainEditor: (() -> VescDrivetrainEditor?)? = nil
+    var allowsVehicleKindEdit: Bool = false
+    var currentConnectionToken: (@MainActor () -> ConnectionAttemptToken?)? = nil
+    var onSelectVehicleKind: (@MainActor (VehicleKind, ConnectionAttemptToken) async throws -> Void)? = nil
     var phoneDrive: PhoneDriveModel? = nil
     var telemetry: TelemetrySnapshot? = nil
     var bmsSnapshot: BmsSnapshot? = nil
@@ -55,6 +57,7 @@ struct VescRideScreenView: View {
     var isLoadingDisplayPreferences: Bool = false
     var displayPreferencesLoadError: String? = nil
     var displayPreferencesError: String? = nil
+    var forceTelemetryStale: Bool = false
     var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
     @State private var showsStandardReadings = false
@@ -79,6 +82,7 @@ struct VescRideScreenView: View {
     }
 
     private var isTelemetryStale: Bool {
+        if forceTelemetryStale { return true }
         guard phase == .live, let liveSnapshot else { return false }
         return liveSnapshot.staleTelemetryElapsed(
             at: now,
@@ -178,7 +182,13 @@ struct VescRideScreenView: View {
             }
         }
         .sheet(item: $drivetrainEditor) { editor in
-            VescDrivetrainEditorView(editor: editor)
+            VescDrivetrainEditorView(
+                editor: editor,
+                vehicleKind: liveSnapshot?.vehicleKind,
+                allowsVehicleKindEdit: allowsVehicleKindEdit,
+                currentConnectionToken: currentConnectionToken,
+                onSelectVehicleKind: onSelectVehicleKind
+            )
         }
         .onChange(of: phoneDrive?.navigationSettingsRequest) { _, request in
             if let request, request > 0 { showsPhoneDriveSettings = true }
@@ -269,137 +279,76 @@ struct VescRideScreenView: View {
             let packVoltageText = liveSnapshot?.batteryVoltage.map {
                 RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
             }
-
-            GeometryReader { geometry in
-                let bounds = geometry.frame(in: .global)
-                let obstruction = musicCompactPlayerFrame?.intersection(bounds)
-                let visibleHeight =
-                    obstruction.map {
-                        $0.isNull || $0.isEmpty ? geometry.size.height : max(0, $0.minY - bounds.minY - 12)
-                    } ?? geometry.size.height
-                let landscape =
-                    verticalSizeClass == .compact
-                    || (verticalSizeClass == nil && geometry.size.width > geometry.size.height)
-                let compact = !landscape && visibleHeight < 560
-                let showsFootpads =
-                    liveSnapshot?.application == .refloat
-                    || liveSnapshot?.vehicleKind == .onewheel
-                    || liveSnapshot?.footpad != nil
-                let gpsTile = refloatTiles.first { $0.kind == .gpsSpeed }
-                let heroSpeed = RideCockpitHeroSpeed.from(
-                    readout: presentation.speedReadout,
-                    captionText: localizedAppText("vesc.speed.caption"),
-                    gpsText: (gpsTile?.isAvailable == true) ? gpsTile?.value : nil,
-                    clearsVisualValue: isTelemetryStale
-                )
-
-                VStack(spacing: compact ? 5 : 7) {
-                    RideCockpitHeaderBar(
-                        title: presentation.title,
-                        statusText: captureStatusText ?? presentation.subtitle,
-                        isWarning: presentation.statusTone == .warning,
-                        isRecordingOrLive: presentation.statusTone != .warning,
-                        palette: palette,
-                        onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
-                        onDisconnect: disconnect
-                    )
-
-                    if landscape {
-                        HStack(alignment: .top, spacing: 18) {
-                            RideCockpitHeadroomInstrument(
-                                faceStyle: prefs.faceStyle,
-                                palette: palette,
-                                projection: projection,
-                                showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                                isStale: headroomIsStale,
-                                warningTitle: presentation.warningCard?.title,
-                                compact: true,
-                                accessibilityLabelText: localizedAppText("vesc.duty_headroom.label"),
-                                heroSpeed: heroSpeed,
-                                footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
-                                showsFootpads: showsFootpads
-                            )
-                            .frame(maxWidth: .infinity)
-
-                            VStack(spacing: 6) {
-                                RideCockpitBatteryBar(
-                                    batteryPercent: batteryPercent,
-                                    isEstimated: batteryEstimated,
-                                    packVoltageText: packVoltageText,
-                                    cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                                    isStale: isTelemetryStale,
-                                    palette: palette,
-                                    compact: true,
-                                    onTap: { showsRefloatReadings = true }
-                                )
-                                RideCockpitTileDeck(
-                                    readings: refloatTiles,
-                                    palette: palette,
-                                    compact: true,
-                                    tileMinHeight: 34
-                                )
-                                if prefs.showSessionStrip {
-                                    RideCockpitSessionStrip(
-                                        rideDistanceMillimetres: rideDistanceMillimetres
-                                            ?? liveSnapshot?.tripDistance?.value,
-                                        sessionPeaks: sessionPeaks,
-                                        palette: palette,
-                                        compact: true
-                                    )
-                                }
-                            }
-                            .frame(width: min(360, geometry.size.width * 0.48))
-                        }
-                    } else {
-                        RideCockpitHeadroomInstrument(
-                            faceStyle: prefs.faceStyle,
-                            palette: palette,
-                            projection: projection,
-                            showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                            isStale: headroomIsStale,
-                            warningTitle: presentation.warningCard?.title,
-                            compact: compact,
-                            accessibilityLabelText: localizedAppText("vesc.duty_headroom.label"),
-                            heroSpeed: heroSpeed,
-                            footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
-                            showsFootpads: showsFootpads
-                        )
-
-                        RideCockpitBatteryBar(
-                            batteryPercent: batteryPercent,
-                            isEstimated: batteryEstimated,
-                            packVoltageText: packVoltageText,
-                            cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                            isStale: isTelemetryStale,
-                            palette: palette,
-                            compact: compact,
-                            onTap: { showsRefloatReadings = true }
-                        )
-
-                        RideCockpitTileDeck(
-                            readings: refloatTiles,
-                            palette: palette,
-                            compact: compact,
-                            tileMinHeight: compact ? 30 : 38
-                        )
-
-                        if prefs.showSessionStrip {
-                            RideCockpitSessionStrip(
-                                rideDistanceMillimetres: rideDistanceMillimetres
-                                    ?? liveSnapshot?.tripDistance?.value,
-                                sessionPeaks: sessionPeaks,
-                                palette: palette,
-                                compact: compact
-                            )
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, compact ? 6 : 8)
-                .frame(width: geometry.size.width, height: visibleHeight, alignment: .top)
-                .foregroundStyle(palette.ink)
+            let showsFootpads =
+                liveSnapshot?.application == .refloat
+                || liveSnapshot?.vehicleKind == .onewheel
+                || liveSnapshot?.footpad != nil
+            let gpsTile = refloatTiles.first { $0.kind == .gpsSpeed }
+            let speedUnit = presentation.speedReadout.displayUnit ?? RideUnits.speedUnit
+            let heroSpeed = RideCockpitHeroSpeed.from(
+                readout: presentation.speedReadout,
+                captionText: localizedAppText("vesc.speed.caption"),
+                gpsText: (gpsTile?.isAvailable == true) ? gpsTile?.value : nil,
+                clearsVisualValue: isTelemetryStale
+            )
+            let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+                telemetry: telemetry,
+                vescSnapshot: liveSnapshot,
+                rideDistanceMillimetres: rideDistanceMillimetres,
+                isStale: isTelemetryStale,
+                speedUnit: speedUnit
+            )
+            let additionalTiles = refloatTiles.filter {
+                $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
             }
-            .background(palette.canvas.ignoresSafeArea())
+            let headroomAccessibilityValue: String = {
+                if headroomIsStale {
+                    return
+                        "\(pevLocalizedText("ride.cockpit.telemetry_lost")), \(pevLocalizedText("metric.availability.unavailable"))"
+                }
+                guard let permille = projection.latestHeadroomPermille else {
+                    return pevLocalizedText("metric.availability.unavailable")
+                }
+                let base = RideUnits.permillePercentText(permille) + "%"
+                if let warningTitle = presentation.warningCard?.title {
+                    return "\(warningTitle), \(base)"
+                }
+                return base
+            }()
+
+            RideHorizonCockpitView(
+                heroSpeed: heroSpeed,
+                projection: projection,
+                isStale: headroomIsStale,
+                warningTitle: presentation.warningCard?.title,
+                headroomLabel: localizedAppText("vesc.duty_headroom.label"),
+                headroomAccessibilityValue: headroomAccessibilityValue,
+                batteryPercent: batteryPercent,
+                isBatteryEstimated: batteryEstimated,
+                packVoltageText: packVoltageText,
+                cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
+                tripMetric: summary.trip,
+                powerMetric: summary.power,
+                temperatureMetric: summary.temperature,
+                additionalTiles: additionalTiles,
+                showSessionStrip: prefs.showSessionStrip,
+                rideDistanceMillimetres: isTelemetryStale
+                    ? nil : (rideDistanceMillimetres ?? liveSnapshot?.tripDistance?.value),
+                sessionPeaks: sessionPeaks,
+                speedUnit: speedUnit,
+                footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
+                showsFootpads: showsFootpads,
+                onOpenReadings: { showsRefloatReadings = true }
+            ) {
+                RideHorizonTopBar(
+                    title: presentation.title,
+                    statusText: captureStatusText ?? presentation.subtitle,
+                    isWarning: presentation.statusTone == .warning,
+                    isRecordingOrLive: presentation.statusTone != .warning,
+                    onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
+                    onDisconnect: disconnect
+                )
+            }
             .sheet(isPresented: $showsRefloatReadings) {
                 PevRideReadingsDetail(
                     tiles: dashboardTiles,

@@ -10,6 +10,7 @@ enum ChargingSpotEditorField: Hashable {
 struct ChargingSpotEditorView: View {
     @Bindable var model: ChargingSpotEditorModel
     let onCancel: () -> Void
+    var onSuspend: (() -> Void)? = nil
     let onSaved: (MobileChargingWriteReceiptDto) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -20,10 +21,12 @@ struct ChargingSpotEditorView: View {
     init(
         model: ChargingSpotEditorModel,
         onCancel: @escaping () -> Void,
+        onSuspend: (() -> Void)? = nil,
         onSaved: @escaping (MobileChargingWriteReceiptDto) -> Void
     ) {
         self.model = model
         self.onCancel = onCancel
+        self.onSuspend = onSuspend
         self.onSaved = onSaved
         _selectedDetent = State(initialValue: model.isEditing || model.areOptionalDetailsExpanded ? .large : .medium)
     }
@@ -69,13 +72,15 @@ struct ChargingSpotEditorView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(localizedAppText("charging.editor.save")) {
-                        focusedField = nil
                         Task {
-                            if let receipt = await model.save() { onSaved(receipt) }
+                            if let receipt = await model.save() {
+                                focusedField = nil
+                                onSaved(receipt)
+                            }
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(model.canSave ? .accentColor : .gray)
+                    .tint(model.canSave ? RideMapHorizonColors.warmApricotFill : .gray)
                     .disabled(!model.canSave || isSaving)
                     .accessibilityIdentifier("charging.editor.save")
                 }
@@ -174,6 +179,14 @@ struct ChargingSpotEditorView: View {
                 Text(localizedAppText(errorKey))
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("charging.editor.error")
+                if let onSuspend {
+                    Button(localizedAppText("charging.editor.keep_draft_offline")) {
+                        focusedField = nil
+                        onSuspend()
+                    }
+                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                    .accessibilityIdentifier("charging.editor.keep-offline-draft")
+                }
             }
             if model.hasRevisionConflict {
                 revisionConflictDetails
@@ -189,8 +202,12 @@ struct ChargingSpotEditorView: View {
 
     @ViewBuilder private var revisionConflictDetails: some View {
         if let latest = model.latestRevisionCandidate, let input = latest.input {
-            VStack(alignment: .leading, spacing: 8) {
-                ChargingInputSummary(input: input, title: "charging.editor.latest.title")
+            VStack(alignment: .leading, spacing: 10) {
+                ChargingConflictComparisonView(
+                    yourEdit: currentDraftInput,
+                    communityInput: input,
+                    communityStatus: latest.status
+                )
                 Text(localizedAppText("charging.editor.keep_draft_warning"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -213,6 +230,31 @@ struct ChargingSpotEditorView: View {
             }
             .accessibilityIdentifier("charging.editor.review-latest")
         }
+    }
+
+    private var currentDraftInput: MobileChargingInputDto {
+        let trimmedName = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHours = model.hours.trimmingCharacters(in: .whitespacesAndNewlines)
+        let supplies = model.supplies.compactMap { $0.value() }
+        return MobileChargingInputDto(
+            coordinate: model.coordinate,
+            accessNote: model.accessNote,
+            cost: model.cost,
+            name: trimmedName.isEmpty ? nil : trimmedName,
+            venue: model.venue,
+            hours: trimmedHours.isEmpty ? nil : trimmedHours,
+            terms: model.cost == .paid ? model.terms : nil,
+            price: nil,
+            supplies: supplies.isEmpty
+                ? [
+                    MobileChargingSupplyDto(
+                        voltageVolts: nil,
+                        connectors: model.selectedPlug.map { [$0] } ?? [],
+                        outletCount: UInt16(exactly: model.outletCount)
+                    )
+                ]
+                : supplies
+        )
     }
 
     private var kindChoices: some View {

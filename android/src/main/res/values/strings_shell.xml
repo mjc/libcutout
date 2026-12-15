@@ -39,4 +39,19 @@
     <string name="pack_faults">Faults</string>
     <string name="pack_current_in">%1$s A in</string>
     <string name="pack_current_out">%1$s A out</string>
+    <string name="more_search_tools">Search tools</string>
+    <string name="more_clear_search">Clear search</string>
+    <string name="more_no_matching_tools">No tools match “%1$s”.</string>
+    <string name="more_permissions">Permissions</string>
+    <string name="more_permissions_summary">Bluetooth, location, and notifications</string>
+    <string name="more_privacy_support">Privacy and support</string>
+    <string name="more_privacy_support_summary">Privacy policy and help</string>
+    <string name="more_permission_allowed">Allowed</string>
+    <string name="more_permission_off">Off</string>
+    <string name="more_permission_bluetooth">Nearby Bluetooth</string>
+    <string name="more_permission_location">Location</string>
+    <string name="more_permission_notifications">Notifications</string>
+    <string name="more_permission_open_settings">Open Android settings</string>
+    <string name="more_garage_subtitle">Saved vehicles and nicknames</string>
+    <string name="more_captures_subtitle">Bluetooth logs and observations</string>
 </resources>

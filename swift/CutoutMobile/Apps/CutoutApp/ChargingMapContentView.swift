@@ -42,6 +42,8 @@ struct ChargingMapContentView: View {
     @Bindable private var model: ChargingMapModel
     @Binding private var editor: ChargingSpotEditorModel?
     @Binding private var mapPosition: MapCameraPosition
+    @Binding private var isEditorSuspended: Bool
+    @Binding private var nearbyScrollPosition: ScrollPosition
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.locale) private var locale
@@ -53,6 +55,8 @@ struct ChargingMapContentView: View {
     private let phoneLocationSample: MobilePhoneLocationSampleDto?
     private let liveRideSnapshot: MobileRideMapSnapshotDto?
     private let onReturnToLive: () -> Void
+    private let currentEditorSpotID: String?
+    private let onEditorSpotIDChange: (String?) -> Void
     @State private var locationSamples = ChargingLocationSampleSelector()
     @State private var mapCameraSnapshot = ChargingMapCameraSnapshot()
     @State private var pendingMapSelection = false
@@ -65,6 +69,7 @@ struct ChargingMapContentView: View {
     @State private var knownVoltages: Set<UInt16> = [120, 230, 240]
     @State private var cameraRevision = 0
     @State private var selectedPopupHeight: CGFloat = 154
+    @State private var listScrollPosition = ScrollPosition(idType: String.self)
 
     @ScaledMetric(relativeTo: .body) private var pinHeight: CGFloat = 46
     private let pinTailHeight: CGFloat = 7
@@ -104,7 +109,11 @@ struct ChargingMapContentView: View {
         defaultCameraSpan: MKCoordinateSpan = RideMapPresentationState.sharedLocalSpan,
         phoneLocationSample: MobilePhoneLocationSampleDto? = nil,
         liveRideSnapshot: MobileRideMapSnapshotDto? = nil,
-        onReturnToLive: @escaping () -> Void = {}
+        onReturnToLive: @escaping () -> Void = {},
+        isEditorSuspended: Binding<Bool> = .constant(false),
+        currentEditorSpotID: String? = nil,
+        onEditorSpotIDChange: @escaping (String?) -> Void = { _ in },
+        nearbyScrollPosition: Binding<ScrollPosition> = .constant(ScrollPosition(idType: String.self))
     ) {
         self.model = model
         self._editor = editor
@@ -114,6 +123,20 @@ struct ChargingMapContentView: View {
         self.phoneLocationSample = phoneLocationSample
         self.liveRideSnapshot = liveRideSnapshot
         self.onReturnToLive = onReturnToLive
+        self._isEditorSuspended = isEditorSuspended
+        self.currentEditorSpotID = currentEditorSpotID
+        self.onEditorSpotIDChange = onEditorSpotIDChange
+        self._nearbyScrollPosition = nearbyScrollPosition
+    }
+
+    private var activeUserCoordinate: MobileMapCoordinateDto? {
+        if let sample = phoneLocationSample {
+            return MobileMapCoordinateDto(
+                latitudeDegrees: sample.latitudeDegrees,
+                longitudeDegrees: sample.longitudeDegrees
+            )
+        }
+        return model.userLocation
     }
 
     var body: some View {
@@ -131,6 +154,7 @@ struct ChargingMapContentView: View {
                         ChargingSpotDetailView(
                             spot: spot,
                             maximumHeight: presentation.size.height,
+                            userLocation: activeUserCoordinate,
                             isDeleting: model.pendingWithdrawalIDs.contains(item.id),
                             errorKey: model.error.map(ChargingSpotPresentation.loadErrorKey),
                             onEdit: beginEditing,
@@ -143,7 +167,11 @@ struct ChargingMapContentView: View {
                     case .issues:
                         ChargingSyncIssuesView(model: model, onEdit: beginEditingConflict)
                     case .editor(let editor):
-                        ChargingSpotEditorView(model: editor, onCancel: cancelEditor) { receipt in
+                        ChargingSpotEditorView(
+                            model: editor,
+                            onCancel: cancelEditor,
+                            onSuspend: suspendEditor
+                        ) { receipt in
                             finishAddingSpot(receipt, coordinate: editor.coordinate)
                         }
                     }
@@ -169,14 +197,15 @@ struct ChargingMapContentView: View {
                     VStack(spacing: 0) {
                         spotList
                             .overlay(alignment: .bottomTrailing) {
-                                if editor == nil {
+                                if editor == nil || isEditorSuspended {
                                     addSpotThumbButton
                                         .padding(.trailing, 16)
                                         .padding(.bottom, 16)
                                 }
                             }
-                        if hasBottomStatusContent {
+                        if hasBottomStatusContent || (editor != nil && isEditorSuspended) {
                             chargingBottomDrawer {
+                                suspendedDraftBanner
                                 status
                             }
                         }
@@ -188,6 +217,7 @@ struct ChargingMapContentView: View {
                         // Reserve space relative to the map region so the inset stays within its proposal.
                         let usableHeight = mapArea.size.height.isFinite ? max(0, mapArea.size.height) : 0
                         let detailMapInsetHeight = usableHeight * 0.45
+                        let showsNearbyDrawer = !placementIsAccessibilitySize && (editor == nil || isEditorSuspended)
                         VStack(spacing: 0) {
                             map
                                 .frame(maxWidth: .infinity)
@@ -197,29 +227,25 @@ struct ChargingMapContentView: View {
                                         : nil
                                 )
                                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                                    if editor?.stage == .details || editor?.stage == .saving {
+                                    if editor?.stage == .details || editor?.stage == .saving, !isEditorSuspended {
                                         Color.clear
                                             .frame(height: detailMapInsetHeight)
                                             .accessibilityHidden(true)
                                     }
                                 }
                                 .overlay(alignment: .bottom) {
-                                    if editor == nil && !placementIsAccessibilitySize {
+                                    if showsNearbyDrawer {
                                         VStack(spacing: 0) {
                                             HStack {
                                                 Spacer(minLength: 0)
-                                                VStack(spacing: 12) {
-                                                    addSpotThumbButton
-                                                    recenterThumbButton
-                                                }
+                                                recenterThumbButton
                                             }
                                             .padding(.horizontal, 16)
-                                            .padding(.bottom, hasBottomStatusContent ? 12 : 16)
+                                            .padding(.bottom, 12)
 
-                                            if hasBottomStatusContent {
-                                                chargingBottomDrawer {
-                                                    status
-                                                }
+                                            chargingBottomDrawer {
+                                                nearbySpotsDrawerContent(
+                                                    maxListHeight: min(230, max(120, usableHeight * 0.34)))
                                             }
                                         }
                                     }
@@ -391,7 +417,8 @@ struct ChargingMapContentView: View {
 
     private var addSpotThumbButton: some View {
         let isDisabled =
-            editor != nil || (visibleCenter == nil && locationSamples.freshLocation(at: Date()) == nil)
+            (editor != nil && !isEditorSuspended)
+            || (visibleCenter == nil && locationSamples.freshLocation(at: Date()) == nil)
         return thumbZoneActionButton(
             systemImage: "plus",
             accessibilityLabel: localizedAppText("charging.add"),
@@ -401,6 +428,25 @@ struct ChargingMapContentView: View {
         ) {
             beginAddingAtCurrentLocation()
         }
+    }
+
+    private var drawerAddSpotButton: some View {
+        let isDisabled =
+            (editor != nil && !isEditorSuspended)
+            || (visibleCenter == nil && locationSamples.freshLocation(at: Date()) == nil)
+        return Button {
+            beginAddingAtCurrentLocation()
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(isDisabled ? palette.mutedInk.opacity(0.55) : palette.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(localizedAppText("charging.add"))
+        .accessibilityIdentifier("charging.add")
     }
 
     private var recenterThumbButton: some View {
@@ -515,7 +561,7 @@ struct ChargingMapContentView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(editor != nil)
+        .disabled(editor != nil && !isEditorSuspended)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityRemoveTraits(selected ? [] : .isSelected)
         .accessibilityIdentifier(key)
@@ -617,7 +663,13 @@ struct ChargingMapContentView: View {
                     get: { selectionIsOnMap ? model.selectedSpot?.id : nil },
                     set: { id in
                         // Filtered-out and moderated selections remain available in details.
-                        if id != nil || selectionIsOnMap { model.select(id: id) }
+                        if id != nil || selectionIsOnMap {
+                            let changed = model.selectedSpot?.id != id
+                            model.select(id: id)
+                            if changed, let id, let spot = model.spots.first(where: { $0.id == id }) {
+                                openSpotDetails(spot)
+                            }
+                        }
                     }
                 )
             ) {
@@ -690,7 +742,7 @@ struct ChargingMapContentView: View {
             }
             .overlay {
                 GeometryReader { geometry in
-                    if case nil = sheetRoute, editor == nil, let selected,
+                    if case nil = sheetRoute, editor == nil || isEditorSuspended, let selected,
                         let input = selected.input,
                         selectionIsOnMap,
                         let point = proxy.convert(
@@ -732,15 +784,20 @@ struct ChargingMapContentView: View {
     private var presentedSheet: Binding<SheetRoute?> {
         Binding(
             get: {
-                if let editor, editor.stage != .moving { return .editor(editor) }
+                if let editor, editor.stage != .moving, !isEditorSuspended { return .editor(editor) }
                 return sheetRoute
             },
             set: { route in
                 guard let route else {
-                    cancelEditor()
+                    if let editor, editor.stage != .moving, !isEditorSuspended {
+                        // Preserve unsaved/offline draft when dismissed interactively instead of discarding.
+                        isEditorSuspended = true
+                    }
+                    sheetRoute = nil
                     return
                 }
                 if case .editor = route {
+                    isEditorSuspended = false
                     sheetRoute = nil
                 } else {
                     sheetRoute = route
@@ -884,12 +941,19 @@ struct ChargingMapContentView: View {
         if displayMode == .list { pendingMapSelection = true }
         displayMode = .map
         sheetRoute = nil
+        isEditorSuspended = false
+        onEditorSpotIDChange(nil)
         editor = ChargingSpotEditorModel(coordinate: Self.dto(coordinate), inputLocale: locale)
         centerMap(on: coordinate, span: cameraSpan ?? defaultCameraSpan)
         visibleCenter = coordinate
     }
 
     private func beginAddingAtCurrentLocation() {
+        if editor != nil, isEditorSuspended, currentEditorSpotID == nil {
+            isEditorSuspended = false
+            sheetRoute = nil
+            return
+        }
         let coordinate = locationSamples.freshLocation(at: Date())?.coordinate ?? visibleCenter
         guard let coordinate, CLLocationCoordinate2DIsValid(coordinate) else { return }
         beginPlacement(at: coordinate)
@@ -899,6 +963,8 @@ struct ChargingMapContentView: View {
         let isNewSpot = editor?.isEditing == false
         sheetRoute = nil
         editor = nil
+        isEditorSuspended = false
+        onEditorSpotIDChange(nil)
         centerMap(on: Self.coordinate(coordinate), span: cameraSpan ?? defaultCameraSpan)
         if isNewSpot {
             model.setFilter(MobileChargingFilterDto(cost: nil, connector: nil, voltageVolts: nil, venue: nil))
@@ -910,6 +976,11 @@ struct ChargingMapContentView: View {
     }
 
     private func beginEditing(_ spot: MobileChargingSpotDto) {
+        if editor != nil, isEditorSuspended, currentEditorSpotID == spot.id {
+            isEditorSuspended = false
+            sheetRoute = nil
+            return
+        }
         editorLaunchError = nil
         Task {
             do {
@@ -931,6 +1002,8 @@ struct ChargingMapContentView: View {
                     pendingMapSelection = true
                     displayMode = .map
                 }
+                self.isEditorSuspended = false
+                self.onEditorSpotIDChange(spot.id)
                 self.editor = editor
                 sheetRoute = nil
             } catch {
@@ -954,13 +1027,27 @@ struct ChargingMapContentView: View {
                     expectedLocalRevision: revision,
                     fields: fields)
             })
+        self.isEditorSuspended = false
+        self.onEditorSpotIDChange(issue.id)
         self.editor = editor
+        sheetRoute = nil
+    }
+
+    private func suspendEditor() {
+        isEditorSuspended = true
         sheetRoute = nil
     }
 
     private func cancelEditor() {
         sheetRoute = nil
         editor = nil
+        isEditorSuspended = false
+        onEditorSpotIDChange(nil)
+    }
+
+    private func openSpotDetails(_ spot: MobileChargingSpotDto) {
+        model.select(spot)
+        sheetRoute = .details(DetailItem(spot))
     }
 
     private func centerMap(on coordinate: CLLocationCoordinate2D, span: MKCoordinateSpan) {
@@ -988,7 +1075,7 @@ struct ChargingMapContentView: View {
     }
 
     private func acceptUserLocation(_ location: CLLocation) {
-        var shouldCenter = model.userLocation == nil && !userMovedCamera && editor == nil
+        var shouldCenter = model.userLocation == nil && !userMovedCamera && (editor == nil || isEditorSuspended)
         #if DEBUG
             // Keep fixture pins in view; Add spot still uses the real location sample.
             shouldCenter = shouldCenter && !CutoutUITestChargingFixture.isEnabled
@@ -1012,7 +1099,7 @@ struct ChargingMapContentView: View {
             spot.input.map { localizedAppText($0.cost == .free ? "charging.cost.free" : "charging.cost.paid") }
             ?? localizedAppText("charging.value.unknown")
         return Button {
-            model.select(spot)
+            openSpotDetails(spot)
         } label: {
             ZStack(alignment: .top) {
                 ChargingPinShape(tailHeight: pinTailHeight)
@@ -1188,41 +1275,217 @@ struct ChargingMapContentView: View {
         }
     }
 
-    private var spotList: some View {
-        List(model.spots, id: \.id) { spot in
-            HStack {
-                Button {
-                    model.select(spot)
-                    if let coordinate = spot.input?.coordinate {
-                        pendingMapSelection = true
-                        centerMap(on: Self.coordinate(coordinate), span: cameraSpan ?? defaultCameraSpan)
-                        displayMode = .map
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(spot.input?.name ?? ChargingSpotPresentation.unknownName).font(.headline)
-                        Text(spot.input?.accessNote ?? "").font(.subheadline)
-                        Text(
-                            spot.input.map {
-                                localizedAppText($0.cost == .free ? "charging.cost.free" : "charging.cost.paid")
-                            } ?? localizedAppText("charging.value.unknown")
-                        )
-                        .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Button {
-                    sheetRoute = .details(DetailItem(spot))
-                } label: {
-                    Image(systemName: "info.circle").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel(localizedAppText("charging.details.open"))
-                .accessibilityIdentifier("charging.details.open")
+    @ViewBuilder
+    private func nearbySpotsDrawerContent(maxListHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(localizedAppText("charging.drawer.title"))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                drawerAddSpotButton
             }
+
+            suspendedDraftBanner
+
+            if !model.spots.isEmpty {
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(model.spots, id: \.id) { spot in
+                            nearbySpotRow(spot)
+                                .id(spot.id)
+                            if spot.id != model.spots.last?.id {
+                                Divider()
+                                    .background(palette.border)
+                            }
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollPosition($nearbyScrollPosition)
+                .frame(maxHeight: maxListHeight)
+                .accessibilityIdentifier("charging.nearby.list")
+            }
+
+            status
         }
-        .listStyle(.plain)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("charging.nearby.drawer")
+    }
+
+    private func nearbySpotRow(_ spot: MobileChargingSpotDto) -> some View {
+        let isSelected = model.selectedSpot?.id == spot.id
+        let title = spot.input?.name ?? ChargingSpotPresentation.unknownName
+        let subtitle = nearbySubtitle(for: spot)
+
+        return Button {
+            openSpotDetails(spot)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "bolt.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                    .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.mutedInk)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .frame(minHeight: 48, alignment: .leading)
+            .background(
+                isSelected ? palette.elevatedCard : .clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("charging.nearby.row.\(spot.id)")
+    }
+
+    private func nearbySubtitle(for spot: MobileChargingSpotDto) -> String {
+        var parts = [String]()
+        if let input = spot.input {
+            if let outletsText = ChargingSpotPresentation.outletsSummaryText(for: input.supplies) {
+                parts.append(outletsText)
+            }
+            if let distanceText = ChargingSpotPresentation.distanceText(
+                from: activeUserCoordinate,
+                to: input.coordinate
+            ) {
+                parts.append(distanceText)
+            }
+            if parts.isEmpty {
+                parts.append(localizedAppText(input.cost == .free ? "charging.cost.free" : "charging.cost.paid"))
+            }
+        } else {
+            parts.append(localizedAppText("charging.value.unknown"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var suspendedDraftBanner: some View {
+        if let editor, isEditorSuspended {
+            let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(localizedAppText("charging.draft.unsaved_title"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                    Text(
+                        ChargingSpotPresentation.conflictName(
+                            editor.name.isEmpty ? nil : editor.name
+                        )
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button(localizedAppText("charging.draft.resume")) {
+                    isEditorSuspended = false
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(RideMapHorizonColors.warmApricotFill, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("charging.draft.resume")
+
+                Button(localizedAppText("charging.draft.discard")) {
+                    cancelEditor()
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.mutedInk)
+                .frame(minHeight: 36)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("charging.draft.discard")
+            }
+            .padding(10)
+            .background(palette.card, in: shape)
+            .overlay {
+                shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+            }
+            .accessibilityIdentifier("charging.draft.banner")
+        }
+    }
+
+    private var spotList: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(spacing: 8) {
+                ForEach(model.spots, id: \.id) { spot in
+                    let isSelected = model.selectedSpot?.id == spot.id
+                    Button {
+                        openSpotDetails(spot)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "bolt.fill")
+                                .font(.body.weight(.bold))
+                                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(spot.input?.name ?? ChargingSpotPresentation.unknownName)
+                                    .font(.headline)
+                                    .foregroundStyle(palette.ink)
+                                Text(nearbySubtitle(for: spot))
+                                    .font(.caption)
+                                    .foregroundStyle(palette.mutedInk)
+                                if let note = spot.input?.accessNote, !note.isEmpty {
+                                    Text(note)
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.mutedInk)
+                                        .lineLimit(2)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.mutedInk)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(12)
+                        .background(
+                            isSelected ? palette.elevatedCard : palette.card,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? RideMapHorizonColors.warmApricotFill : palette.border,
+                                    lineWidth: max(1, palette.borderWidth)
+                                )
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("charging.list.row.\(spot.id)")
+                    .id(spot.id)
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .scrollPosition($listScrollPosition)
     }
 
     @ViewBuilder private var status: some View {

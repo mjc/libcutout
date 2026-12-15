@@ -194,6 +194,7 @@ interface RideMapSurface {
         get() = null
         set(value) {}
     fun showCurrentLocation(latitude: Double, longitude: Double)
+    fun centerOn(latitude: Double, longitude: Double) = Unit
     fun showDetailCursorMarker(latitude: Double, longitude: Double) = Unit
     fun clearDetailCursorMarker() = Unit
     fun clearRoute()
@@ -462,6 +463,25 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         actualLocation = LatLng(latitude, longitude)
         map?.style?.getSourceAs<GeoJsonSource>(USER_LOCATION_SOURCE)?.setGeoJson(locationFeatureCollection(actualLocation))
         if (firstLocation && latestProjection == null) focusActualLocationIfAvailable()
+    }
+
+    override fun centerOn(latitude: Double, longitude: Double) {
+        if (!latitude.isFinite() || !longitude.isFinite() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
+        val target = LatLng(latitude, longitude)
+        val activeMap = map
+        if (activeMap == null || !styleLoaded) {
+            pendingCameraPosition = CameraPosition.Builder()
+                .target(target)
+                .zoom(pendingCameraPosition?.zoom?.coerceAtLeast(14.0) ?: 14.0)
+                .build()
+            return
+        }
+        pendingFollow = false
+        pendingFit = false
+        activeMap.cameraPosition = CameraPosition.Builder(activeMap.cameraPosition)
+            .target(target)
+            .zoom(activeMap.cameraPosition.zoom.coerceAtLeast(14.0))
+            .build()
     }
 
     override fun showDetailCursorMarker(latitude: Double, longitude: Double) {
@@ -837,7 +857,13 @@ class RideMapPanel(
     private val liveDrawer = OpaqueBottomDrawer(context, ui, "ride_map_live_drawer", maxHeightFraction = 0.64f).apply {
         id = liveDrawerId
     }
-    private val historyPage = RideHistoryPanel(context, history, mapView, onExport).apply {
+    private val historyPage = RideHistoryPanel(
+        context,
+        history,
+        mapView,
+        onOpenLiveMap = { setMode(Mode.LIVE) },
+        onExport = onExport,
+    ).apply {
         id = historyPageId
     }
     private val liveStatusDot = View(context).apply { visibility = View.GONE }
@@ -853,15 +879,64 @@ class RideMapPanel(
     private val liveMetricLabels = mutableListOf<TextView>()
     private val liveVehicle = ui.text("", 12f, true, ui.muted)
     private val liveWarning = ui.text("", 13f, true, ui.highContrastCaution)
-    private val locationAction = ui.gloveButton(
-        context.getString(R.string.ride_map_request_location),
-        fill = ui.card,
+    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotInk = HorizonTokens.CANVAS
+    private val apricotBorder = 0xFFE07D58.toInt()
+    private val locationRecoveryCard = ui.column().apply {
+        tag = "ride_map_location_recovery_card"
+        background = ui.rounded(18, ui.card, outlined = true)
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        visibility = View.GONE
+    }
+    private val locationRecoveryTitle = ui.text(context.getString(R.string.live_map_location_off_title), 18f, true).apply {
+        isAccessibilityHeading = true
+    }
+    private val locationRecoveryBody = ui.text(context.getString(R.string.live_map_location_off_body), 14f, false, ui.muted)
+    private val locationReviewButton = ui.gloveButton(
+        context.getString(R.string.live_map_review_permissions),
+        fill = apricotFill,
+        textColor = apricotInk,
+        borderColor = apricotBorder,
+        minHeightDp = 56,
+    ) {
+        val recovery = lastPresentation.locationAcquisition?.recoveryAction
+            ?: lastPresentation.snapshot?.locationAcquisition?.recoveryAction
+        if (recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS) onOpenLocationSettings() else onRequestLocation()
+    }.apply { tag = "ride_map_location_review_permissions" }
+    private val locationHistoryButton = ui.gloveButton(
+        context.getString(R.string.live_map_open_history),
+        fill = ui.background,
         textColor = ui.foreground,
         borderColor = ui.drawerBorder,
+        minHeightDp = 56,
     ) {
-        val recovery = lastPresentation.locationAcquisition?.recoveryAction ?: lastPresentation.snapshot?.locationAcquisition?.recoveryAction
-        if (recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS) onOpenLocationSettings() else onRequestLocation()
+        setMode(Mode.HISTORY)
+    }.apply { tag = "ride_map_location_history" }
+    private val finishReviewCard = ui.column().apply {
+        tag = "ride_map_finish_review"
+        background = ui.rounded(18, ui.card, outlined = true)
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        visibility = View.GONE
     }
+    private val finishReviewSubtitle = ui.text("", 13f, false, ui.muted)
+    private val finishDistanceValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
+    private val finishTimeValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
+    private val finishClimbValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
+    private val saveFailedCard = ui.column().apply {
+        tag = "ride_map_save_failed_card"
+        background = ui.rounded(18, ui.card, outlined = true)
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        visibility = View.GONE
+    }
+    private val saveFailedSubtitle = ui.text("", 13f, false, ui.muted)
+    private val saveFailedDistanceValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
+    private val saveFailedTimeValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
+    private val saveFailedMessageView = ui.text("", 14f, false, ui.foreground)
+    private var saveFailureMessage: String? = null
+    private var finishReviewCollapsed = false
+    private var hasLiveRouteWarnings = false
+    private var stoppedRideElevationGainMm: ULong? = null
+    private var stoppedRideElevationId: String? = null
     private var followsLatestPoint = true
     private var liveRideId: String? = null
     private var latestLiveProjection: MobileRideMapRouteProjectionDto? = null
@@ -961,7 +1036,12 @@ class RideMapPanel(
         }
         liveSummary.addView(liveVehicle, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         livePage.addView(liveWarning, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        livePage.addView(locationAction, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        buildLocationRecoveryCard()
+        buildFinishReviewCard()
+        buildSaveFailedCard()
+        livePage.addView(locationRecoveryCard, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        livePage.addView(finishReviewCard, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        livePage.addView(saveFailedCard, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         livePage.addView(liveActions, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
         historyPage.visibility = View.GONE
         chargingPage.visibility = View.GONE
@@ -979,6 +1059,11 @@ class RideMapPanel(
     }
 
     fun onHostStart() = mapView.onHostStart()
+
+    fun openSavedRideDetail(ride: MobileRideRecordDto) {
+        setMode(Mode.HISTORY)
+        historyPage.openRideDetail(ride)
+    }
     fun onHostResume() = mapView.onHostResume()
     fun onHostPause() = mapView.onHostPause()
     fun onHostStop() = mapView.onHostStop()
@@ -997,14 +1082,25 @@ class RideMapPanel(
     fun updatePhoneLocation(sample: uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto?) = chargingPage.updateLocation(sample)
     fun saveUiState(): android.os.Bundle = android.os.Bundle().apply {
         putString("mode", mode.name)
+        putBoolean("finish_review_collapsed", finishReviewCollapsed)
+        saveFailureMessage?.let { putString("save_failure_message", it) }
+        putBundle("history_ui", historyPage.saveUiState())
+        putBundle("charging_ui", chargingPage.saveUiState())
     }
 
-    /** Restores only the selected Map tab; ride, location, and charging state remain Rust-owned. */
+    /** Restores selected Map tab and nested panel UI state; domain state stays Rust-owned. */
     fun restoreUiState(saved: android.os.Bundle?) {
-        val restored = saved?.getString("mode")?.let { name ->
-            Mode.values().firstOrNull { it.name == name }
-        } ?: return
-        setMode(restored)
+        if (saved == null) return
+        finishReviewCollapsed = saved.getBoolean("finish_review_collapsed", false)
+        saveFailureMessage = saved.getString("save_failure_message")
+        val restored = saved.getString("mode")?.let { name ->
+            Mode.entries.firstOrNull { it.name == name }
+        }
+        if (restored != null) {
+            setMode(restored)
+        }
+        historyPage.restoreUiState(saved.getBundle("history_ui"))
+        chargingPage.restoreUiState(saved.getBundle("charging_ui"))
     }
     fun setActive(value: Boolean) {
         activePage = value
@@ -1250,10 +1346,187 @@ class RideMapPanel(
         button.setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
     }
 
+    private fun buildLocationRecoveryCard() {
+        locationRecoveryCard.addView(locationRecoveryTitle)
+        locationRecoveryCard.addView(locationRecoveryBody, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        locationRecoveryCard.addView(locationReviewButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        locationRecoveryCard.addView(locationHistoryButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+    }
+
+    private fun buildFinishReviewCard() {
+        finishReviewCard.addView(ui.text(context.getString(R.string.live_map_finish_title), 22f, true).apply {
+            isAccessibilityHeading = true
+        })
+        finishReviewCard.addView(finishReviewSubtitle, LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        finishReviewCard.addView(
+            threeMetricRow(
+                MetricField(R.string.live_map_distance, finishDistanceValue),
+                MetricField(R.string.ride_history_rollup_time, finishTimeValue),
+                MetricField(R.string.live_map_climb, finishClimbValue),
+            ),
+            LayoutParams(-1, -2).apply { topMargin = ui.dp(12) },
+        )
+        val saveButton = ui.gloveButton(
+            title = context.getString(R.string.ride_map_save),
+            fill = apricotFill,
+            textColor = apricotInk,
+            borderColor = apricotBorder,
+            minHeightDp = 56,
+        ) { performSave() }.apply { tag = "ride_map_action_save" }
+        val backToMapButton = ui.gloveButton(
+            title = context.getString(R.string.live_map_back_to_map),
+            fill = ui.background,
+            textColor = ui.foreground,
+            borderColor = ui.drawerBorder,
+            minHeightDp = 56,
+        ) {
+            finishReviewCollapsed = true
+            render(lastPresentation)
+        }.apply { tag = "ride_map_action_back_to_map" }
+        val discardTint = if (ui.dark) Color.rgb(255, 92, 82) else Color.rgb(184, 29, 36)
+        val discardButton = ui.gloveButton(
+            title = context.getString(R.string.ride_map_discard),
+            fill = ui.drawerFill,
+            textColor = discardTint,
+            borderColor = discardTint,
+            borderWidthDp = 1.5f,
+            minHeightDp = 56,
+        ) { showDiscardConfirmation(lastPresentation.snapshot) }.apply { tag = "ride_map_action_discard" }
+        finishReviewCard.addView(saveButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
+        finishReviewCard.addView(backToMapButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        finishReviewCard.addView(discardButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+    }
+
+    private fun buildSaveFailedCard() {
+        saveFailedCard.addView(ui.text(context.getString(R.string.live_map_save_failed_title), 22f, true).apply {
+            isAccessibilityHeading = true
+        })
+        saveFailedCard.addView(saveFailedSubtitle, LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        saveFailedCard.addView(
+            twoMetricRow(
+                MetricField(R.string.live_map_distance, saveFailedDistanceValue),
+                MetricField(R.string.ride_history_rollup_time, saveFailedTimeValue),
+            ),
+            LayoutParams(-1, -2).apply { topMargin = ui.dp(12) },
+        )
+        val noteBox = ui.column().apply {
+            background = ui.rounded(14, ui.background, outlined = true)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            addView(saveFailedMessageView)
+        }
+        saveFailedCard.addView(noteBox, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        val retrySaveButton = ui.gloveButton(
+            title = context.getString(R.string.live_map_retry_save),
+            fill = apricotFill,
+            textColor = apricotInk,
+            borderColor = apricotBorder,
+            minHeightDp = 56,
+        ) { performSave() }.apply { tag = "ride_map_retry_save" }
+        val keepOpenButton = ui.gloveButton(
+            title = context.getString(R.string.live_map_keep_ride_open),
+            fill = ui.background,
+            textColor = ui.foreground,
+            borderColor = ui.drawerBorder,
+            minHeightDp = 56,
+        ) {
+            saveFailureMessage = null
+            render(lastPresentation)
+        }.apply { tag = "ride_map_keep_ride_open" }
+        saveFailedCard.addView(retrySaveButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
+        saveFailedCard.addView(keepOpenButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+    }
+
+    private data class MetricField(val labelRes: Int, val valueView: TextView)
+
+    private fun threeMetricRow(
+        first: MetricField,
+        second: MetricField,
+        third: MetricField,
+    ): LinearLayout = ui.row().apply {
+        if (resources.configuration.fontScale >= 1.3f) orientation = VERTICAL
+        listOf(first, second, third).forEachIndexed { index, field ->
+            val cell = ui.column().apply {
+                addView(ui.text(context.getString(field.labelRes), 12f, false, ui.muted))
+                addView(field.valueView, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+            }
+            val lp = if (orientation == VERTICAL) {
+                LayoutParams(-1, -2).apply { if (index > 0) topMargin = ui.dp(8) }
+            } else {
+                LayoutParams(0, -2, 1f)
+            }
+            addView(cell, lp)
+        }
+    }
+
+    private fun twoMetricRow(
+        first: MetricField,
+        second: MetricField,
+    ): LinearLayout = ui.row().apply {
+        listOf(first, second).forEachIndexed { index, field ->
+            val cell = ui.column().apply {
+                addView(ui.text(context.getString(field.labelRes), 12f, false, ui.muted))
+                addView(field.valueView, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+            }
+            addView(cell, LayoutParams(0, -2, 1f).apply {
+                if (index > 0) marginStart = ui.dp(12)
+            })
+        }
+    }
+
     private fun render(value: RideMapPresentation) {
         lastPresentation = value
         val snapshot = value.snapshot
         chargingPage.renderRecordingState(snapshot)
+        if (liveRideId != snapshot?.rideId) {
+            liveRideId = snapshot?.rideId
+            followsLatestPoint = true
+            latestLiveProjection = null
+            lastProjectionRevision = null
+            lastProjectedRideId = null
+            saveFailureMessage = null
+            finishReviewCollapsed = false
+            stoppedRideElevationId = null
+            stoppedRideElevationGainMm = null
+            if (mode == Mode.LIVE) {
+                mapView.clearRoute()
+                liveWarning.visibility = View.GONE
+                updateMapVisibility()
+            }
+        }
+        if (snapshot?.state != MobileRideLifecycleStateDto.STOPPED) {
+            saveFailureMessage = null
+            finishReviewCollapsed = false
+        } else {
+            loadStoppedRideClimb(snapshot.rideId)
+        }
+
+        val acquisition = value.locationAcquisition
+        val snapshotAcquisition = snapshot?.locationAcquisition
+        val recovery = acquisition?.recoveryAction ?: snapshotAcquisition?.recoveryAction
+        val availability = acquisition?.availability ?: snapshotAcquisition?.availability
+        val locationOff = availability in setOf(
+            MobileRideMapAvailabilityDto.DENIED,
+            MobileRideMapAvailabilityDto.RESTRICTED,
+            MobileRideMapAvailabilityDto.SERVICES_DISABLED,
+            MobileRideMapAvailabilityDto.PERMISSION_REQUIRED,
+        ) || (recovery != null && recovery != MobileRideMapLocationRecoveryActionDto.NONE)
+        locationRecoveryCard.visibility = if (locationOff && value.ready) View.VISIBLE else View.GONE
+        locationReviewButton.text = context.getString(
+            if (recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS) R.string.live_map_location_settings
+            else R.string.live_map_review_permissions,
+        )
+
+        val showSaveFailed = snapshot?.state == MobileRideLifecycleStateDto.STOPPED && saveFailureMessage != null
+        val showFinishReview = snapshot?.state == MobileRideLifecycleStateDto.STOPPED && !showSaveFailed && !finishReviewCollapsed
+        renderStopCards(snapshot, showSaveFailed, showFinishReview)
+        liveWarning.visibility = if (hasLiveRouteWarnings && !showSaveFailed && !showFinishReview && snapshot != null) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+
+        val showStandardStatus = !showSaveFailed && !showFinishReview && !(locationOff && snapshot == null)
+        liveStatusRow.visibility = if (showStandardStatus) View.VISIBLE else View.GONE
         liveStatus.text = when {
             value.error != null -> value.error
             !value.ready -> context.getString(R.string.ride_map_loading)
@@ -1286,26 +1559,16 @@ class RideMapPanel(
             liveStatusDot.visibility = View.GONE
             liveStatus.setTextColor(ui.muted)
         }
-        renderSummary(snapshot)
-        // Rust still admits every operation. With no ride, Swift offers Start once storage is ready.
-        renderActions(snapshot?.allowedActions ?: if (value.ready && value.error == null)
-            listOf(MobileRideEventDto.START) else emptyList())
-        val recovery = value.locationAcquisition?.recoveryAction ?: snapshot?.locationAcquisition?.recoveryAction
-        locationAction.visibility = if (recovery != null && recovery != MobileRideMapLocationRecoveryActionDto.NONE) View.VISIBLE else View.GONE
-        locationAction.text = context.getString(if (recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS)
-            R.string.live_map_location_settings else R.string.ride_map_request_location)
-        if (liveRideId != snapshot?.rideId) {
-            liveRideId = snapshot?.rideId
-            followsLatestPoint = true
-            latestLiveProjection = null
-            lastProjectionRevision = null
-            lastProjectedRideId = null
-            if (mode == Mode.LIVE) {
-                mapView.clearRoute()
-                liveWarning.visibility = View.GONE
-                updateMapVisibility()
-            }
+        renderSummary(snapshot.takeUnless { showSaveFailed || showFinishReview })
+        // Rust still admits every operation. With no ride, offer Start once storage is ready.
+        val actionsToRender = if (showSaveFailed || showFinishReview) {
+            emptyList()
+        } else {
+            snapshot?.allowedActions ?: if (value.ready && value.error == null)
+                listOf(MobileRideEventDto.START) else emptyList()
         }
+        liveActions.visibility = if (actionsToRender.isEmpty()) View.GONE else View.VISIBLE
+        renderActions(actionsToRender, includeFinishReopen = snapshot?.state == MobileRideLifecycleStateDto.STOPPED && finishReviewCollapsed)
         updateCameraControl()
         val revision = snapshot?.revision
         val incomingRide = snapshot?.rideId
@@ -1388,11 +1651,12 @@ class RideMapPanel(
     private fun renderRouteWarnings(projection: MobileRideMapRouteProjectionDto) {
         val warnings = buildList {
             if (projection.backgroundGapCount > 0u) add(context.getString(R.string.live_map_route_interrupted))
-            if (projection.sourcePointCount > projection.points.size.toULong()) add(context.getString(R.string.ride_map_points_truncated))
-            if (projection.sourceSegmentCount > projection.displayedSegmentCount) add(context.getString(R.string.ride_map_segments_omitted))
         }
+        hasLiveRouteWarnings = warnings.isNotEmpty()
         liveWarning.text = warnings.joinToString("\n")
-        liveWarning.visibility = if (warnings.isEmpty()) View.GONE else View.VISIBLE
+        val snapshot = lastPresentation.snapshot
+        val showStopOverlay = snapshot?.state == MobileRideLifecycleStateDto.STOPPED && (saveFailureMessage != null || !finishReviewCollapsed)
+        liveWarning.visibility = if (hasLiveRouteWarnings && !showStopOverlay && snapshot != null) View.VISIBLE else View.GONE
     }
 
     private fun supportsFollow(): Boolean = lastPresentation.snapshot?.state in listOf(MobileRideLifecycleStateDto.ACTIVE, MobileRideLifecycleStateDto.PAUSED)
@@ -1413,21 +1677,164 @@ class RideMapPanel(
         recenter.alpha = if (recenter.isEnabled) 1f else 0.55f
     }
 
-    private fun renderActions(actions: List<uniffi.cutout_mobile_ffi.MobileRideEventDto>) {
+    private fun renderStopCards(
+        snapshot: MobileRideMapCoreSnapshotDto?,
+        showSaveFailed: Boolean = snapshot?.state == MobileRideLifecycleStateDto.STOPPED && saveFailureMessage != null,
+        showFinishReview: Boolean = snapshot?.state == MobileRideLifecycleStateDto.STOPPED && !showSaveFailed && !finishReviewCollapsed,
+    ) {
+        finishReviewCard.visibility = if (showFinishReview) View.VISIBLE else View.GONE
+        saveFailedCard.visibility = if (showSaveFailed) View.VISIBLE else View.GONE
+        if (snapshot == null) return
+        val vehicleText = snapshot.associatedVehicle?.let {
+            resolveVehicleName(it)?.takeIf(String::isNotBlank) ?: context.getString(R.string.ride_map_vehicle_name_unavailable)
+        } ?: context.getString(R.string.ride_map_gps_only)
+        val distanceText = RideMetricFormatting.distance(context, snapshot.summary.distanceMeters)
+        val elapsedText = formatSnapshotElapsed(snapshot)
+        val climbText = stoppedRideElevationGainMm?.let(::formatElevationFeet) ?: context.getString(R.string.unavailable)
+        if (showFinishReview) {
+            finishReviewSubtitle.text = vehicleText
+            finishDistanceValue.text = distanceText
+            finishTimeValue.text = elapsedText
+            finishClimbValue.text = climbText
+        }
+        if (showSaveFailed) {
+            saveFailedSubtitle.text = vehicleText
+            saveFailedDistanceValue.text = distanceText
+            saveFailedTimeValue.text = elapsedText
+            saveFailedMessageView.text = saveFailureMessage ?: context.getString(R.string.live_map_save_failed_fallback)
+        }
+    }
+
+    private fun formatSnapshotElapsed(snapshot: MobileRideMapCoreSnapshotDto): String = when (val elapsed = snapshot.summary.elapsedTime) {
+        is MobileRideElapsedTimeDto.Complete -> duration(elapsed.durationMilliseconds)
+        is MobileRideElapsedTimeDto.Partial -> "≥ ${duration(elapsed.durationMilliseconds)}"
+        MobileRideElapsedTimeDto.Unavailable -> duration(snapshot.summary.durationMilliseconds)
+    }
+
+    private fun loadStoppedRideClimb(rideId: String) {
+        if (stoppedRideElevationId == rideId) return
+        stoppedRideElevationId = rideId
+        stoppedRideElevationGainMm = null
+        val uuid = try {
+            java.util.UUID.fromString(rideId)
+        } catch (_: IllegalArgumentException) {
+            return
+        }
+        val bytes = java.nio.ByteBuffer.allocate(16)
+            .putLong(uuid.mostSignificantBits)
+            .putLong(uuid.leastSignificantBits)
+            .array()
+        runtime.withDatabase({ db ->
+            db.projectRideDetailTimeline(MobileRideIdDto(bytes), 200u).aggregates.elevationGainMm
+        }) { result ->
+            result.onSuccess { gainMm ->
+                if (stoppedRideElevationId == rideId) {
+                    stoppedRideElevationGainMm = gainMm
+                    if (lastPresentation.snapshot?.state == MobileRideLifecycleStateDto.STOPPED) {
+                        renderStopCards(lastPresentation.snapshot)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun performSave() {
+        runtime.save { result ->
+            result.fold(
+                onSuccess = {
+                    saveFailureMessage = null
+                    finishReviewCollapsed = false
+                },
+                onFailure = { error ->
+                    saveFailureMessage = error.message?.takeIf(String::isNotBlank)
+                        ?: context.getString(R.string.live_map_save_failed_fallback)
+                    render(lastPresentation)
+                },
+            )
+        }
+    }
+
+    private fun showDiscardConfirmation(snapshot: MobileRideMapCoreSnapshotDto?) {
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(8))
+        }
+        val vehicleText = snapshot?.associatedVehicle?.let {
+            resolveVehicleName(it)?.takeIf(String::isNotBlank) ?: context.getString(R.string.ride_map_vehicle_name_unavailable)
+        } ?: context.getString(R.string.ride_map_gps_only)
+        body.addView(ui.text(context.getString(R.string.live_map_discard_confirm), 22f, true).apply {
+            isAccessibilityHeading = true
+        })
+        body.addView(ui.text(vehicleText, 13f, false, ui.muted), LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        if (snapshot != null) {
+            val distVal = ui.text(RideMetricFormatting.distance(context, snapshot.summary.distanceMeters), 18f, true).apply {
+                fontFeatureSettings = "tnum"
+            }
+            val timeVal = ui.text(formatSnapshotElapsed(snapshot), 18f, true).apply {
+                fontFeatureSettings = "tnum"
+            }
+            val climbVal = ui.text(
+                stoppedRideElevationGainMm?.let(::formatElevationFeet) ?: context.getString(R.string.unavailable),
+                18f,
+                true,
+            ).apply { fontFeatureSettings = "tnum" }
+            body.addView(
+                threeMetricRow(
+                    MetricField(R.string.live_map_distance, distVal),
+                    MetricField(R.string.ride_history_rollup_time, timeVal),
+                    MetricField(R.string.live_map_climb, climbVal),
+                ),
+                LayoutParams(-1, -2).apply { topMargin = ui.dp(12) },
+            )
+        }
+        val note = ui.column().apply {
+            background = ui.rounded(14, ui.card, outlined = true)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            addView(ui.text(context.getString(R.string.live_map_discard_message), 14f, false, ui.foreground))
+        }
+        body.addView(note, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        val dialog = AlertDialog.Builder(context)
+            .setView(body)
+            .setNegativeButton(R.string.live_map_keep_ride, null)
+            .setPositiveButton(R.string.live_map_discard_confirm_action) { _, _ ->
+                saveFailureMessage = null
+                runtime.discard { result ->
+                    result.onFailure { liveStatus.text = it.message ?: context.getString(R.string.ride_map_error_title) }
+                }
+            }
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+                isAllCaps = false
+                setBackgroundColor(apricotFill)
+                setTextColor(apricotInk)
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+                isAllCaps = false
+                setTextColor(ui.highContrastRed)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun renderActions(
+        actions: List<MobileRideEventDto>,
+        includeFinishReopen: Boolean = false,
+    ) {
         val required = actions.toSet()
         val desired = listOf(
-            uniffi.cutout_mobile_ffi.MobileRideEventDto.START to R.string.ride_map_start,
-            uniffi.cutout_mobile_ffi.MobileRideEventDto.PAUSE to R.string.ride_map_pause,
-            uniffi.cutout_mobile_ffi.MobileRideEventDto.RESUME to R.string.ride_map_resume,
-            uniffi.cutout_mobile_ffi.MobileRideEventDto.STOP to R.string.ride_map_stop,
-            uniffi.cutout_mobile_ffi.MobileRideEventDto.SAVE to R.string.ride_map_save,
-            uniffi.cutout_mobile_ffi.MobileRideEventDto.DISCARD to R.string.ride_map_discard,
+            MobileRideEventDto.START to R.string.ride_map_start,
+            MobileRideEventDto.PAUSE to R.string.ride_map_pause,
+            MobileRideEventDto.RESUME to R.string.ride_map_resume,
+            MobileRideEventDto.STOP to R.string.ride_map_stop,
+            MobileRideEventDto.SAVE to R.string.ride_map_save,
+            MobileRideEventDto.DISCARD to R.string.ride_map_discard,
         ).filter { it.first in required }
-        val key = desired.joinToString("|") { it.first.name }
+        val key = desired.joinToString("|") { it.first.name } + if (includeFinishReopen) "|FINISH" else ""
         if (liveActions.tag == key) return
         liveActions.tag = key
         liveActions.removeAllViews()
-        val stacked = resources.configuration.fontScale >= 1.3f || (resources.configuration.screenWidthDp < 360 && desired.size > 2)
+        val totalButtons = desired.size + if (includeFinishReopen) 1 else 0
+        val stacked = resources.configuration.fontScale >= 1.3f || (resources.configuration.screenWidthDp < 360 && totalButtons > 2) || includeFinishReopen
         liveActions.orientation = if (stacked) VERTICAL else HORIZONTAL
         val yellowBorder = if (ui.dark) Color.parseColor("#D4A800") else Color.parseColor("#8A5700")
         val greenFill = ui.highContrastGreen
@@ -1436,9 +1843,26 @@ class RideMapPanel(
         val stopFill = if (ui.dark) Color.rgb(220, 48, 38) else Color.rgb(184, 29, 36)
         val stopBorder = if (ui.dark) Color.rgb(255, 105, 97) else Color.rgb(138, 18, 24)
         val discardTint = if (ui.dark) Color.rgb(255, 92, 82) else Color.rgb(184, 29, 36)
-        desired.forEachIndexed { index, (event, title) ->
+        var addedCount = 0
+        if (includeFinishReopen) {
+            val finishButton = ui.gloveButton(
+                title = context.getString(R.string.live_map_finish_action),
+                fill = apricotFill,
+                textColor = apricotInk,
+                borderColor = apricotBorder,
+                minHeightDp = 56,
+            ) {
+                finishReviewCollapsed = false
+                render(lastPresentation)
+            }.apply { tag = "ride_map_finish_reopen" }
+            liveActions.addView(finishButton, LayoutParams(-1, -2))
+            addedCount += 1
+        }
+        desired.forEach { (event, title) ->
             val (fill, textColor, borderColor, borderDp) = when (event) {
-                MobileRideEventDto.START, MobileRideEventDto.PAUSE, MobileRideEventDto.SAVE ->
+                MobileRideEventDto.START, MobileRideEventDto.SAVE ->
+                    ActionStyle(apricotFill, apricotInk, apricotBorder, 1.5f)
+                MobileRideEventDto.PAUSE ->
                     ActionStyle(ui.yellow, Color.BLACK, yellowBorder, 1.5f)
                 MobileRideEventDto.RESUME ->
                     ActionStyle(greenFill, greenText, greenBorder, 1.5f)
@@ -1457,28 +1881,30 @@ class RideMapPanel(
                 borderWidthDp = borderDp,
                 minHeightDp = 56,
             ) {
-                if (event == uniffi.cutout_mobile_ffi.MobileRideEventDto.START) onRequestLocation()
-                val completion: (Result<uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto>) -> Unit = { result ->
+                if (event == MobileRideEventDto.START) onRequestLocation()
+                val completion: (Result<MobileRideMapCoreSnapshotDto>) -> Unit = { result ->
                     result.onFailure { liveStatus.text = it.message ?: context.getString(R.string.ride_map_error_title) }
                 }
                 when (event) {
-                    uniffi.cutout_mobile_ffi.MobileRideEventDto.START -> runtime.startGpsRide(
+                    MobileRideEventDto.START -> runtime.startGpsRide(
                         policy = historyPolicyForNewRide(), completed = completion,
                     )
-                    uniffi.cutout_mobile_ffi.MobileRideEventDto.PAUSE -> runtime.pause(completion)
-                    uniffi.cutout_mobile_ffi.MobileRideEventDto.RESUME -> runtime.resume(completion)
-                    uniffi.cutout_mobile_ffi.MobileRideEventDto.STOP -> runtime.stop(completion)
-                    uniffi.cutout_mobile_ffi.MobileRideEventDto.SAVE -> runtime.save(completion)
-                    uniffi.cutout_mobile_ffi.MobileRideEventDto.DISCARD -> AlertDialog.Builder(context)
-                        .setTitle(R.string.live_map_discard_confirm)
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(R.string.ride_map_discard) { _, _ -> runtime.discard(completion) }.show()
+                    MobileRideEventDto.PAUSE -> runtime.pause(completion)
+                    MobileRideEventDto.RESUME -> runtime.resume(completion)
+                    MobileRideEventDto.STOP -> {
+                        finishReviewCollapsed = false
+                        saveFailureMessage = null
+                        runtime.stop(completion)
+                    }
+                    MobileRideEventDto.SAVE -> performSave()
+                    MobileRideEventDto.DISCARD -> showDiscardConfirmation(lastPresentation.snapshot)
                     else -> Unit
                 }
             }.apply { tag = "ride_map_action_${event.name.lowercase()}" }
             liveActions.addView(action, (if (stacked) LayoutParams(-1, -2) else LayoutParams(0, -2, 1f)).apply {
-                if (index > 0) { if (stacked) topMargin = ui.dp(12) else leftMargin = ui.dp(14) }
+                if (addedCount > 0) { if (stacked) topMargin = ui.dp(12) else leftMargin = ui.dp(14) }
             })
+            addedCount += 1
         }
     }
 

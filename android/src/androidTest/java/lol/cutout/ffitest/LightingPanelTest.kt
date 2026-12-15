@@ -61,7 +61,7 @@ open class LightingPanelTest {
         try {
             lateinit var panel: LightingPanel
             instrumentation.runOnMainSync {
-                panel = LightingPanel(context, client) {}
+                panel = LightingPanel(context, client, onRequestBluetooth = {})
                 panel.render(
                     LightingPresentation(
                         MobileMelkLightingSessionSnapshotDto(
@@ -71,16 +71,17 @@ open class LightingPanelTest {
                         permissionMissing = false,
                     ),
                 )
-                val effects = panel.findViewWithTag<View>("lighting.tab.effects")
-                check(effects != null) { "Swift-equivalent Effects page tab was not rendered" }
-                effects.performClick()
-                check(children(panel).filterIsInstance<TextView>().any { it.text == lol.cutout.CutoutUi(context).label("lighting.patterns") })
-                check(children(panel).filterIsInstance<Switch>().all { !it.isEnabled }) {
-                    "Unverified/disconnected lighting state left power control enabled"
+                check(panel.findViewWithTag<View>("lighting.find_strip") != null) {
+                    "Unconfigured lighting screen must offer Find LED strip"
                 }
-                check(children(panel).filter { it.tag?.toString()?.startsWith("lighting.effect.") == true }
-                    .all { !it.isEnabled }) {
-                    "Unverified/disconnected lighting state left an effect action enabled"
+                check(panel.findViewWithTag<View>("lighting.cancel") != null) {
+                    "Unconfigured lighting screen must offer Cancel"
+                }
+                check(panel.findViewWithTag<View>("lighting.power") == null) {
+                    "Unconfigured lighting state must not expose ready power controls"
+                }
+                check(panel.findViewWithTag<View>("lighting.brightness") == null) {
+                    "Unconfigured lighting state must not expose ready brightness controls"
                 }
             }
         } finally { client.stop() }
@@ -136,7 +137,7 @@ open class LightingPanelTest {
     }
 
     @Test
-    fun segmentedPagesFitNarrowLargeTextAndRetainTabViewsAcrossSnapshots() {
+    fun readyControlsFitNarrowLargeTextAndRetainViewsAcrossSnapshots() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as Activity
@@ -147,12 +148,13 @@ open class LightingPanelTest {
                 listOf(1f, 1.5f, 2f).forEach { fontScale ->
                     val configuration = Configuration(base).apply { this.fontScale = fontScale }
                     val context = activity.createConfigurationContext(configuration)
-                    val panel = LightingPanel(context, client) {}
+                    val panel = LightingPanel(context, client, onRequestBluetooth = {})
+                    val state = MobileMelkLightingRestoreStateDto(true, 255u, 138u, 80u, 85u, MobileLightingPlaybackDto.Solid)
                     val snapshot = LightingPresentation(
                         MobileMelkLightingSessionSnapshotDto(
-                            MobileMelkLightingSessionStateDto.Idle, null, null, 0u, false,
+                            MobileMelkLightingSessionStateDto.Ready, "melk-1", "LED strip", 2u, true,
                         ),
-                        emptyList(), null, null, null, false, null, null, emptyList(),
+                        emptyList(), "melk-1", "LED strip", null, true, state, state, emptyList(),
                         permissionMissing = false,
                     )
                     panel.render(snapshot)
@@ -161,45 +163,21 @@ open class LightingPanelTest {
                     val density = context.resources.displayMetrics.density
                     val width = (353 * density).toInt()
                     val heightLimit = (1800 * density).toInt()
-                    repeat(4) {
-                        panel.measure(
-                            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(heightLimit, View.MeasureSpec.AT_MOST),
-                        )
-                        panel.layout(0, 0, width, panel.measuredHeight)
-                        panel.viewTreeObserver.dispatchOnPreDraw()
-                    }
+                    panel.measure(
+                        View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(heightLimit, View.MeasureSpec.AT_MOST),
+                    )
+                    panel.layout(0, 0, width, panel.measuredHeight)
 
-                    val tabs = listOf("color", "effects", "music").map { name ->
-                        checkNotNull(panel.findViewWithTag<TextView>("lighting.tab.$name"))
-                    }
-                    val selector = checkNotNull(panel.findViewWithTag<ViewGroup>("lighting.page-picker"))
-                    check(selector.childCount == 3)
-                    tabs.forEach { tab ->
-                        check(tab.measuredHeight == (44 * density).toInt()) {
-                            "Segmented page target must remain 44dp at font scale $fontScale"
-                        }
-                        check(tab.lineCount == 1 && tab.layout?.getEllipsisCount(0) == 0) {
-                            "Segmented page label wrapped or clipped at font scale $fontScale: ${tab.text}"
-                        }
-                        check(tab.createAccessibilityNodeInfo().className == android.widget.Button::class.java.name)
-                    }
-                    check(tabs.sumOf { it.measuredWidth } == selector.measuredWidth - selector.paddingLeft - selector.paddingRight) {
-                        "The three segmented targets must share the available width at font scale $fontScale"
-                    }
+                    val power = checkNotNull(panel.findViewWithTag<Switch>("lighting.power"))
+                    check(power.isChecked && power.isEnabled)
+                    check(panel.findViewWithTag<View>("lighting.swatches") != null)
+                    check(panel.findViewWithTag<View>("lighting.brightness") != null)
+                    check(panel.findViewWithTag<View>("lighting.effect.selector") != null)
+                    check(panel.findViewWithTag<View>("lighting.schedule.row") != null)
 
-                    val effects = tabs[1]
-                    effects.performClick()
-                    check(effects.requestFocusFromTouch() && effects.hasFocus()) {
-                        "The Effects tab must acquire keyboard focus before testing its retention"
-                    }
                     panel.render(snapshot.copy(alias = "Updated accessory"))
-                    check(panel.findViewWithTag<View>("lighting.tab.effects") === effects) {
-                        "Snapshot updates must keep the existing tab view so accessibility focus survives"
-                    }
-                    check(effects.isSelected && effects.hasFocus()) {
-                        "Rerendering a snapshot should preserve the selected page and focused tab"
-                    }
+                    check(panel.findViewWithTag<TextView>("lighting.accessory.name")?.text?.toString() == "Updated accessory")
                 }
             }
         } finally { client.stop(); instrumentation.runOnMainSync { activity.finish() } }

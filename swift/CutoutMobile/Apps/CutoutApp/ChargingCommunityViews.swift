@@ -1,3 +1,5 @@
+import CoreLocation
+import CutoutMobile
 import CutoutMobileFFI
 import Foundation
 import Observation
@@ -144,9 +146,32 @@ struct ChargingCommunityStatusView: View {
                         value: model.communitySyncPendingCount.formatted())
                 }
                 if needsReview {
-                    Button(localizedAppText("charging.sync.review"), action: onReview)
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("charging.sync.review")
+                    Button(action: onReview) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "waveform.path.ecg")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                                .accessibilityHidden(true)
+                            Text(
+                                model.blockedChargingOperations.isEmpty
+                                    ? localizedAppText("charging.sync.review")
+                                    : ChargingSpotPresentation.editsNeedReviewText(
+                                        count: model.blockedChargingOperations.count
+                                    )
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(PevColors.primaryText)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(PevColors.muted)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("charging.sync.review")
                 }
             }
             .font(.caption)
@@ -212,27 +237,55 @@ struct ChargingSyncIssuesView: View {
                     Text(localizedAppText("charging.sync.no_issues"))
                 }
                 ForEach(model.blockedChargingOperations, id: \.operationId) { issue in
-                    Section(issue.input?.name ?? ChargingSpotPresentation.unknownName) {
-                        Text(
-                            localizedAppText(
-                                issue.reason == .invalid ? "charging.sync.rejected" : "charging.sync.conflict"))
-                        Text(localizedAppText(issue.action.messageKey)).font(.headline)
-                        if issue.action.editsFields, let input = issue.input {
-                            ChargingInputSummary(input: input, title: "charging.sync.your_changes")
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(issue.input?.name ?? ChargingSpotPresentation.unknownName)
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+
+                            Text(
+                                localizedAppText(
+                                    issue.reason == .invalid
+                                        ? "charging.sync.rejected"
+                                        : "charging.sync.conflict_explanation"
+                                )
+                            )
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                            Text(localizedAppText(issue.action.messageKey))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+
+                            if issue.action.editsFields, let input = issue.input {
+                                ChargingConflictComparisonView(
+                                    yourEdit: input,
+                                    communityInput: issue.remoteInput,
+                                    communityStatus: issue.remoteStatus
+                                )
+                            } else if let status = issue.remoteStatus {
+                                Text(localizedAppText(ChargingSpotPresentation.statusKey(status)))
+                            }
                         }
-                        if let input = issue.remoteInput {
-                            ChargingInputSummary(input: input, title: "charging.sync.community_version")
-                        } else if let status = issue.remoteStatus {
-                            Text(localizedAppText(ChargingSpotPresentation.statusKey(status)))
-                        }
+
                         if issue.reason == .invalid, issue.action.editsFields, issue.input != nil {
                             Button(localizedAppText("charging.editor.edit")) { edit(issue) }
                                 .accessibilityIdentifier("charging.sync.edit-draft")
                         }
                         if issue.canRebase {
-                            Button(localizedAppText("charging.sync.keep_changes")) {
+                            Button {
                                 resolve(issue, with: .rebaseKeepingLocal)
+                            } label: {
+                                Text(localizedAppText("charging.sync.keep_changes"))
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(
+                                        RideMapHorizonColors.warmApricotFill,
+                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    )
                             }
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier("charging.sync.keep-changes")
                         }
                         Button(
@@ -304,6 +357,133 @@ struct ChargingSyncIssuesView: View {
         }
     }
 
+}
+
+struct ChargingConflictComparisonView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let yourEdit: MobileChargingInputDto
+    let communityInput: MobileChargingInputDto?
+    let communityStatus: MobileChargingStatusDto?
+
+    private struct ComparisonField: Identifiable {
+        let id: String
+        let label: String
+        let yourValue: String
+        let communityValue: String
+    }
+
+    private var fields: [ComparisonField] {
+        var result = [ComparisonField]()
+        let yourName = ChargingSpotPresentation.conflictName(yourEdit.name)
+        let communityName =
+            communityInput.map { ChargingSpotPresentation.conflictName($0.name) }
+            ?? communityStatus.map { localizedAppText(ChargingSpotPresentation.statusKey($0)) }
+            ?? localizedAppText("charging.value.unknown")
+        result.append(
+            ComparisonField(
+                id: "name",
+                label: localizedAppText("charging.sync.name"),
+                yourValue: yourName,
+                communityValue: communityName
+            )
+        )
+
+        let yourOutlets =
+            ChargingSpotPresentation.outletsSummaryText(for: yourEdit.supplies)
+            ?? localizedAppText("charging.value.unknown")
+        let communityOutlets =
+            communityInput.flatMap { ChargingSpotPresentation.outletsSummaryText(for: $0.supplies) }
+            ?? localizedAppText("charging.value.unknown")
+        result.append(
+            ComparisonField(
+                id: "outlets",
+                label: localizedAppText("charging.details.outlets"),
+                yourValue: yourOutlets,
+                communityValue: communityOutlets
+            )
+        )
+
+        let yourAccess = localizedAppText(yourEdit.cost == .free ? "charging.cost.free" : "charging.cost.paid")
+        let communityAccess =
+            communityInput.map {
+                localizedAppText($0.cost == .free ? "charging.cost.free" : "charging.cost.paid")
+            } ?? localizedAppText("charging.value.unknown")
+        result.append(
+            ComparisonField(
+                id: "access",
+                label: localizedAppText("charging.details.access"),
+                yourValue: yourAccess,
+                communityValue: communityAccess
+            )
+        )
+
+        let communityNote = communityInput?.accessNote ?? localizedAppText("charging.value.unknown")
+        result.append(
+            ComparisonField(
+                id: "directions",
+                label: localizedAppText("charging.details.directions"),
+                yourValue: yourEdit.accessNote,
+                communityValue: communityNote
+            )
+        )
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if dynamicTypeSize.isAccessibilitySize {
+                ForEach(fields) { field in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(field.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        LabeledContent(localizedAppText("charging.sync.your_edit"), value: field.yourValue)
+                            .font(.subheadline.weight(.semibold))
+                        LabeledContent(localizedAppText("charging.sync.community"), value: field.communityValue)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Text(localizedAppText("charging.sync.your_edit"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(localizedAppText("charging.sync.community"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.top, 4)
+
+                ForEach(fields) { field in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(field.label)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        HStack(alignment: .top, spacing: 12) {
+                            Text(field.yourValue)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(field.communityValue)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    Divider()
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("charging.sync.comparison")
+    }
 }
 
 struct ChargingInputSummary: View {
@@ -397,6 +577,37 @@ extension ChargingSpotPresentation {
         case .withdrawn: "charging.status.withdrawn"
         case .removed: "charging.status.removed"
         }
+    }
+
+    static func editsNeedReviewText(count: Int) -> String {
+        if count == 1 {
+            return localizedAppText("charging.sync.edits_need_review_one")
+        }
+        return localizedAppText("charging.sync.edits_need_review_other", count)
+    }
+
+    static func outletsSummaryText(for supplies: [MobileChargingSupplyDto]) -> String? {
+        let counts = supplies.compactMap(\.outletCount)
+        guard !counts.isEmpty else { return nil }
+        let total = counts.reduce(0) { $0 + Int($1) }
+        return localizedAppText("charging.spot.outlets", total)
+    }
+
+    static func distanceText(
+        from origin: MobileMapCoordinateDto?,
+        to destination: MobileMapCoordinateDto?
+    ) -> String? {
+        guard let origin, let destination else { return nil }
+        let originLoc = CLLocation(latitude: origin.latitudeDegrees, longitude: origin.longitudeDegrees)
+        let destLoc = CLLocation(
+            latitude: destination.latitudeDegrees, longitude: destination.longitudeDegrees
+        )
+        let meters = originLoc.distance(from: destLoc)
+        guard meters.isFinite, meters >= 0 else { return nil }
+        let millimetres = Int64((meters * 1_000).rounded())
+        let unit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
+        let value = RideUnits.distanceText(millimetres: millimetres, unit: unit)
+        return "\(value) \(unit)"
     }
 }
 

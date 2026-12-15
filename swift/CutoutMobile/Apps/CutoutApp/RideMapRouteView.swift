@@ -22,6 +22,14 @@ final class RideMapPresentationState {
     var chargingMapPosition: MapCameraPosition = .automatic
     let charging = ChargingMapModel()
     var chargingEditor: ChargingSpotEditorModel?
+    var isChargingEditorSuspended = false
+    var chargingEditorSpotID: String?
+    var chargingNearbyScrollPosition = ScrollPosition(idType: String.self)
+    var hasLoadedHistory = false
+    var lastHistoryRideSignature: String?
+    var historyRollupPeriod: MobileRideHistoryPeriodDto = .last30Days
+    var historyScrollPosition = ScrollPosition(idType: String.self)
+    var restoreHistorySearchFocus = false
     var liveIsApplyingCamera = false
     var historyIsApplyingCamera = false
     var detailIsApplyingCamera = false
@@ -31,6 +39,35 @@ final class RideMapPresentationState {
     var sharedCameraSpan = RideMapPresentationState.sharedLocalSpan
     var currentLocation: CLLocationCoordinate2D?
     var historyFittedCameraID: String?
+
+    func shouldReloadHistory(
+        snapshot: MobileRideMapSnapshotDto?,
+        hasError: Bool
+    ) -> Bool {
+        if !hasLoadedHistory || hasError { return true }
+        guard let snapshot,
+            snapshot.state == .saved || snapshot.state == .discarded || snapshot.state == .imported
+        else {
+            return false
+        }
+        return Self.terminalRideSignature(for: snapshot) != lastHistoryRideSignature
+    }
+
+    func markHistoryLoaded(snapshot: MobileRideMapSnapshotDto?) {
+        hasLoadedHistory = true
+        if let signature = Self.terminalRideSignature(for: snapshot) {
+            lastHistoryRideSignature = signature
+        }
+    }
+
+    private static func terminalRideSignature(for snapshot: MobileRideMapSnapshotDto?) -> String? {
+        guard let snapshot,
+            snapshot.state == .saved || snapshot.state == .discarded || snapshot.state == .imported
+        else {
+            return nil
+        }
+        return "\(snapshot.rideID):\(snapshot.state)"
+    }
 
     /// Opens the normal unsaved editor without replacing another draft or changing the ride.
     @discardableResult
@@ -45,6 +82,8 @@ final class RideMapPresentationState {
         chargingMapPosition = .region(MKCoordinateRegion(center: coordinate, span: sharedCameraSpan))
         let editor = ChargingSpotEditorModel(coordinate: prompt.coordinate, inputLocale: locale)
         editor.confirmLocation()
+        isChargingEditorSuspended = false
+        chargingEditorSpotID = nil
         chargingEditor = editor
         return true
     }
@@ -230,7 +269,11 @@ struct RideMapRouteView: View {
                         liveRideSnapshot: liveRide.snapshot,
                         onReturnToLive: {
                             presentation.mode = .live
-                        }
+                        },
+                        isEditorSuspended: $presentation.isChargingEditorSuspended,
+                        currentEditorSpotID: presentation.chargingEditorSpotID,
+                        onEditorSpotIDChange: { presentation.chargingEditorSpotID = $0 },
+                        nearbyScrollPosition: $presentation.chargingNearbyScrollPosition
                     )
                 }
             }
@@ -303,7 +346,11 @@ struct RideMapRouteView: View {
             save: { Task { _ = await model.saveRideMap() } },
             stop: { Task { _ = await model.stopRideMap() } },
             start: { Task { _ = await model.startGpsOnlyRide() } },
-            discard: { Task { _ = await model.discardRideMap() } }
+            discard: { Task { _ = await model.discardRideMap() } },
+            onOpenHistory: { presentation.mode = .history },
+            saveAction: { await model.saveRideMap() },
+            stopAction: { await model.stopRideMap() },
+            discardAction: { await model.discardRideMap() }
         )
     }
 
@@ -341,7 +388,10 @@ struct RideMapRouteView: View {
                 history.selectFromHistoryList(rideID)
                 openHistory?(rideID)
             },
-            load: { history.reload() },
+            load: {
+                presentation.markHistoryLoaded(snapshot: liveRide.snapshot)
+                history.reload()
+            },
             loadMore: { history.loadMore() },
             returnToLive: {
                 presentation.mode = .live
@@ -364,10 +414,16 @@ struct RideMapRouteView: View {
             thumbnailsByRideID: history.routeThumbnailsByRideID,
             detailAggregatesByRideID: history.detailAggregatesByRideID,
             onLoadThumbnails: { history.loadRouteThumbnailsIfNeeded() },
+            rollupPeriod: $presentation.historyRollupPeriod,
+            scrollPosition: $presentation.historyScrollPosition,
+            restoreSearchFocus: $presentation.restoreHistorySearchFocus,
             mapPosition: $presentation.historyMapPosition,
             isApplyingCamera: $presentation.historyIsApplyingCamera
         )
         .task {
+            guard presentation.shouldReloadHistory(snapshot: liveRide.snapshot, hasError: history.error != nil)
+            else { return }
+            presentation.markHistoryLoaded(snapshot: liveRide.snapshot)
             history.reloadPreservingSelection()
         }
     }

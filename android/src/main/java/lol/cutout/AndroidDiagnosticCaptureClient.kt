@@ -389,6 +389,35 @@ class AndroidDiagnosticCaptureClient internal constructor(
         }
     }
 
+    fun recordSettingsObservation(
+        draft: MobileCaptureSettingsDraftDto,
+        completed: (Result<MobileCaptureSettingsObservationDto>) -> Unit,
+    ) {
+        val accepted = postOwner {
+            val active = writer?.takeIf { !it.finalizationStarted }
+            if (active == null) {
+                main.post {
+                    completed(Result.failure(IllegalStateException(context.getString(R.string.capture_not_admitted))))
+                }
+                return@postOwner
+            }
+            val atMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            try {
+                enqueueIo {
+                    val result = runCatching { active.builder.recordSettingsObservation(draft, atMs) }
+                    main.post { completed(result) }
+                }
+            } catch (error: java.util.concurrent.RejectedExecutionException) {
+                main.post { completed(Result.failure(error)) }
+            }
+        }
+        if (!accepted) {
+            main.post {
+                completed(Result.failure(IllegalStateException(context.getString(R.string.capture_not_admitted))))
+            }
+        }
+    }
+
     internal fun finishAfterLinkDown(token: MobileConnectionAttemptTokenDto, completed: () -> Unit = {}) {
         val active = writer?.takeIf { it.connectionToken == token }
         if (active == null) { completed(); return }

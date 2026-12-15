@@ -1,6 +1,7 @@
 import CutoutMobile
 import CutoutMobileFFI
 import ImageIO
+import Observation
 import SwiftUI
 
 #if canImport(UIKit)
@@ -9,140 +10,59 @@ import SwiftUI
     import AppKit
 #endif
 
-struct CameraRouteContainerView: View {
-    let showsHeader: Bool
-    let annotateCapture: ((String, String) -> Void)?
-    let recordMediaReference: ((String, CaptureGeneration, MobileCameraMediaProvenanceDto, URL) -> Void)?
-    let currentCaptureIdentity: (() -> (fileName: String, generation: CaptureGeneration)?)?
-    @State private var adapter = CameraLocalNetworkAdapter()
-    @State private var previewRenderer = CameraPreviewRenderer()
-    @State private var controlModel: CameraControlModel
-    @State private var mediaModel: CameraMediaModel
-    @State private var discoveryModel: CameraDiscoveryModel
-    @State private var isVisible = false
-    @State private var previewErrorKey: String?
-    @State private var previewStartTask: Task<Void, Never>?
-    @Environment(\.scenePhase) private var scenePhase
+/// Retained camera session state so ongoing media downloads and last-known clips
+/// survive navigating back to More and returning.
+@MainActor
+@Observable
+final class CameraRouteSessionModel {
+    let adapter: CameraLocalNetworkAdapter
+    let previewRenderer: CameraPreviewRenderer
+    let controlModel: CameraControlModel
+    let mediaModel: CameraMediaModel
+    let discoveryModel: CameraDiscoveryModel
+
+    var isVisible = false
+    var previewErrorKey: String?
+    var hasPreviouslyConnected = false
+    var lastKnownMedia: [CameraMediaEvidence] = []
+    @ObservationIgnored var previewStartTask: Task<Void, Never>?
+    @ObservationIgnored private let annotateCapture: ((String, String) -> Void)?
 
     init(
-        showsHeader: Bool = true,
         annotateCapture: ((String, String) -> Void)? = nil,
         recordMediaReference:
             ((String, CaptureGeneration, MobileCameraMediaProvenanceDto, URL) -> Void)? = nil,
         currentCaptureIdentity: (() -> (fileName: String, generation: CaptureGeneration)?)? = nil,
         sessionState: CutoutSessionStateHandle = CutoutSessionStateHandle()
     ) {
-        self.showsHeader = showsHeader
         self.annotateCapture = annotateCapture
-        self.recordMediaReference = recordMediaReference
-        self.currentCaptureIdentity = currentCaptureIdentity
         let adapter = CameraLocalNetworkAdapter(sessionState: sessionState)
-        _adapter = State(initialValue: adapter)
-        _controlModel = State(
-            initialValue: CameraControlModel(adapter: adapter, annotateCapture: annotateCapture)
-        )
+        self.adapter = adapter
+        self.previewRenderer = CameraPreviewRenderer()
+        self.controlModel = CameraControlModel(adapter: adapter, annotateCapture: annotateCapture)
         let mediaModel = CameraMediaModel(
             adapter: adapter,
             recordMediaReference: recordMediaReference,
             currentCaptureIdentity: currentCaptureIdentity
         )
-        _mediaModel = State(initialValue: mediaModel)
-        _discoveryModel = State(
-            initialValue: CameraDiscoveryModel(
-                adapter: adapter,
-                prepareForEvidenceRefresh: mediaModel.prepareForEvidenceRefresh,
-                annotateCapture: annotateCapture
-            )
+        self.mediaModel = mediaModel
+        self.discoveryModel = CameraDiscoveryModel(
+            adapter: adapter,
+            prepareForEvidenceRefresh: mediaModel.prepareForEvidenceRefresh,
+            annotateCapture: annotateCapture
         )
     }
 
-    var body: some View {
-        CameraRouteView(
-            showsHeader: showsHeader,
-            presentation: adapter.presentation,
-            readOnlyEvidence: adapter.readOnlyEvidence,
-            movieRTSPURI: adapter.readOnlyEvidence?.movieRTSPURI,
-            mediaModel: mediaModel,
-            isReading: discoveryModel.isReading,
-            readErrorKey: discoveryModel.readErrorKey ?? previewErrorKey,
-            recordingRequestKey: controlModel.recordingRequestKey,
-            isRequestingRecording: controlModel.isRequestingRecording,
-            supportsOnboardRecording: adapter.readOnlyEvidence?.supportsOnboardRecording ?? false,
-            stillRequestKey: controlModel.stillRequestKey,
-            isRequestingStill: controlModel.isRequestingStill,
-            supportsStillCapture: adapter.readOnlyEvidence?.supportsStillCapture ?? false,
-            savedFileURL: adapter.savedPreviewFileURL,
-            previewRenderer: previewRenderer,
-            loadEvidence: {
-                previewErrorKey = nil
-                _ = discoveryModel.load()
-            },
-            loadMedia: { _ = discoveryModel.loadMedia() },
-            requestRecording: {
-                controlModel.requestRecording(
-                    address: discoveryModel.origin.address, port: String(discoveryModel.origin.port), start: $0)
-            },
-            requestStillCapture: {
-                controlModel.requestStillCapture(
-                    address: discoveryModel.origin.address, port: String(discoveryModel.origin.port))
-            },
-            startPreview: { startPreview(saveTo: nil) },
-            savePreview: { startPreview(saveTo: previewOutputURL()) },
-            stopPreview: adapter.stopPreview
-        )
-        .task {
-            isVisible = true
-            adapter.setPreviewConfigurationHandler { configuration in
-                try previewRenderer.configure(configuration)
-            }
-            adapter.setPreviewFrameHandler { frame in
-                do {
-                    try await previewRenderer.enqueue(frame)
-                    return true
-                } catch CameraPreviewRendererError.missingParameterSets {
-                    // The RTSP stream may begin with inter frames. Keep
-                    // buffering until a random-access frame carries the
-                    // codec configuration instead of killing the session.
-                    return false
-                }
-            }
-            adapter.start()
+    func recordConnectionObservation() {
+        if adapter.presentation.connection == .connected {
+            hasPreviouslyConnected = true
         }
-        .onChange(of: adapter.networkRevision) { _, _ in
-            guard isVisible, scenePhase == .active else { return }
-            if adapter.isWiFiReady {
-                previewErrorKey = nil
-                _ = discoveryModel.connectIfNeeded(connection: adapter.presentation.connection)
-            } else {
-                discoveryModel.cancel()
-            }
-        }
-        .onChange(of: adapter.presentation.connection) { _, connection in
-            if isVisible, scenePhase == .active, connection == .connected {
-                startPreview(saveTo: nil)
-            }
-        }
-        .onChange(of: adapter.savedPreviewFileURL) { _, url in
-            guard let url else { return }
-            annotateCapture?("camera_preview_file", url.lastPathComponent)
-        }
-        .onDisappear {
-            isVisible = false
-            stopCameraWork()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                stopCameraWork()
-            } else if phase == .active, isVisible {
-                adapter.start()
-                if adapter.isWiFiReady {
-                    _ = discoveryModel.connectIfNeeded(connection: adapter.presentation.connection)
-                }
-            }
+        if let evidence = adapter.readOnlyEvidence, evidence.isMediaListLoaded {
+            lastKnownMedia = evidence.media
         }
     }
 
-    private func startPreview(saveTo url: URL?) {
+    func startPreview(saveTo url: URL?) {
         guard let uri = adapter.readOnlyEvidence?.movieRTSPURI else { return }
 
         discoveryModel.clearError()
@@ -168,7 +88,7 @@ struct CameraRouteContainerView: View {
         }
     }
 
-    private func previewOutputURL() -> URL {
+    func previewOutputURL() -> URL {
         let directory =
             FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -177,14 +97,157 @@ struct CameraRouteContainerView: View {
         )
     }
 
-    private func stopCameraWork() {
+    /// Pauses foreground preview and discovery when navigating away without cancelling
+    /// active media downloads or invalidating the underlying transfer lifecycle.
+    func pausePreviewWork() {
         discoveryModel.cancel()
         previewStartTask?.cancel()
         previewStartTask = nil
-        controlModel.cancelOutstandingWork()
-        mediaModel.cancelOutstandingWork()
-        adapter.stop()
+        adapter.stopPreview()
         previewRenderer.reset()
+    }
+
+    /// Stops all non-transfer work on backgrounding; active downloads are preserved.
+    func stopForBackground() {
+        pausePreviewWork()
+        controlModel.cancelOutstandingWork()
+        if mediaModel.downloadingMediaPath == nil {
+            adapter.stop()
+        }
+    }
+}
+
+struct CameraRouteContainerView: View {
+    let showsHeader: Bool
+    let annotateCapture: ((String, String) -> Void)?
+    @State private var ownedSession: CameraRouteSessionModel
+    private let externalSession: CameraRouteSessionModel?
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var session: CameraRouteSessionModel {
+        externalSession ?? ownedSession
+    }
+
+    init(
+        showsHeader: Bool = true,
+        annotateCapture: ((String, String) -> Void)? = nil,
+        recordMediaReference:
+            ((String, CaptureGeneration, MobileCameraMediaProvenanceDto, URL) -> Void)? = nil,
+        currentCaptureIdentity: (() -> (fileName: String, generation: CaptureGeneration)?)? = nil,
+        sessionState: CutoutSessionStateHandle = CutoutSessionStateHandle(),
+        routeSession: CameraRouteSessionModel? = nil
+    ) {
+        self.showsHeader = showsHeader
+        self.annotateCapture = annotateCapture
+        self.externalSession = routeSession
+        _ownedSession = State(
+            initialValue: routeSession
+                ?? CameraRouteSessionModel(
+                    annotateCapture: annotateCapture,
+                    recordMediaReference: recordMediaReference,
+                    currentCaptureIdentity: currentCaptureIdentity,
+                    sessionState: sessionState
+                )
+        )
+    }
+
+    var body: some View {
+        let session = self.session
+        CameraRouteView(
+            showsHeader: showsHeader,
+            presentation: session.adapter.presentation,
+            readOnlyEvidence: session.adapter.readOnlyEvidence,
+            movieRTSPURI: session.adapter.readOnlyEvidence?.movieRTSPURI,
+            mediaModel: session.mediaModel,
+            isReading: session.discoveryModel.isReading,
+            readErrorKey: session.discoveryModel.readErrorKey ?? session.previewErrorKey,
+            recordingRequestKey: session.controlModel.recordingRequestKey,
+            isRequestingRecording: session.controlModel.isRequestingRecording,
+            supportsOnboardRecording: session.adapter.readOnlyEvidence?.supportsOnboardRecording ?? false,
+            stillRequestKey: session.controlModel.stillRequestKey,
+            isRequestingStill: session.controlModel.isRequestingStill,
+            supportsStillCapture: session.adapter.readOnlyEvidence?.supportsStillCapture ?? false,
+            savedFileURL: session.adapter.savedPreviewFileURL,
+            previewRenderer: session.previewRenderer,
+            hasPreviouslyConnected: session.hasPreviouslyConnected,
+            lastKnownMedia: session.lastKnownMedia,
+            loadEvidence: {
+                session.previewErrorKey = nil
+                _ = session.discoveryModel.load()
+            },
+            loadMedia: { _ = session.discoveryModel.loadMedia() },
+            requestRecording: {
+                session.controlModel.requestRecording(
+                    address: session.discoveryModel.origin.address,
+                    port: String(session.discoveryModel.origin.port),
+                    start: $0
+                )
+            },
+            requestStillCapture: {
+                session.controlModel.requestStillCapture(
+                    address: session.discoveryModel.origin.address,
+                    port: String(session.discoveryModel.origin.port)
+                )
+            },
+            startPreview: { session.startPreview(saveTo: nil) },
+            savePreview: { session.startPreview(saveTo: session.previewOutputURL()) },
+            stopPreview: session.adapter.stopPreview
+        )
+        .task {
+            session.isVisible = true
+            session.adapter.setPreviewConfigurationHandler { configuration in
+                try session.previewRenderer.configure(configuration)
+            }
+            session.adapter.setPreviewFrameHandler { frame in
+                do {
+                    try await session.previewRenderer.enqueue(frame)
+                    return true
+                } catch CameraPreviewRendererError.missingParameterSets {
+                    // The RTSP stream may begin with inter frames. Keep
+                    // buffering until a random-access frame carries the
+                    // codec configuration instead of killing the session.
+                    return false
+                }
+            }
+            session.adapter.start()
+            session.recordConnectionObservation()
+        }
+        .onChange(of: session.adapter.networkRevision) { _, _ in
+            guard session.isVisible, scenePhase == .active else { return }
+            if session.adapter.isWiFiReady {
+                session.previewErrorKey = nil
+                _ = session.discoveryModel.connectIfNeeded(connection: session.adapter.presentation.connection)
+            } else {
+                session.discoveryModel.cancel()
+            }
+        }
+        .onChange(of: session.adapter.presentation.connection) { _, connection in
+            session.recordConnectionObservation()
+            if session.isVisible, scenePhase == .active, connection == .connected {
+                session.startPreview(saveTo: nil)
+            }
+        }
+        .onChange(of: session.adapter.readOnlyEvidence) { _, _ in
+            session.recordConnectionObservation()
+        }
+        .onChange(of: session.adapter.savedPreviewFileURL) { _, url in
+            guard let url else { return }
+            annotateCapture?("camera_preview_file", url.lastPathComponent)
+        }
+        .onDisappear {
+            session.isVisible = false
+            session.pausePreviewWork()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                session.stopForBackground()
+            } else if phase == .active, session.isVisible {
+                session.adapter.start()
+                if session.adapter.isWiFiReady {
+                    _ = session.discoveryModel.connectIfNeeded(connection: session.adapter.presentation.connection)
+                }
+            }
+        }
     }
 }
 
@@ -214,6 +277,8 @@ struct CameraRouteView: View {
     let supportsStillCapture: Bool
     let savedFileURL: URL?
     let previewRenderer: CameraPreviewRenderer?
+    let hasPreviouslyConnected: Bool
+    let lastKnownMedia: [CameraMediaEvidence]
     let loadEvidence: (() -> Void)?
     let loadMedia: (() -> Void)?
     let requestRecording: ((Bool) -> Void)?
@@ -238,6 +303,8 @@ struct CameraRouteView: View {
         supportsStillCapture: Bool = false,
         savedFileURL: URL? = nil,
         previewRenderer: CameraPreviewRenderer? = nil,
+        hasPreviouslyConnected: Bool = false,
+        lastKnownMedia: [CameraMediaEvidence] = [],
         loadEvidence: (() -> Void)? = nil,
         loadMedia: (() -> Void)? = nil,
         requestRecording: ((Bool) -> Void)? = nil,
@@ -262,6 +329,8 @@ struct CameraRouteView: View {
         self.supportsStillCapture = supportsStillCapture
         self.savedFileURL = savedFileURL
         self.previewRenderer = previewRenderer
+        self.hasPreviouslyConnected = hasPreviouslyConnected
+        self.lastKnownMedia = lastKnownMedia
         self.loadEvidence = loadEvidence
         self.loadMedia = loadMedia
         self.requestRecording = requestRecording
@@ -269,6 +338,22 @@ struct CameraRouteView: View {
         self.startPreview = startPreview
         self.savePreview = savePreview
         self.stopPreview = stopPreview
+    }
+
+    private var isConnectionLost: Bool {
+        guard presentation.connection != .connected else { return false }
+        return hasPreviouslyConnected
+            || !lastKnownMedia.isEmpty
+            || mediaModel.downloadingMediaPath != nil
+            || presentation.preview == .interrupted
+            || presentation.preview == .stale
+    }
+
+    private var displayedLastKnownMedia: [CameraMediaEvidence] {
+        if let readOnlyEvidence, readOnlyEvidence.isMediaListLoaded {
+            return readOnlyEvidence.media
+        }
+        return lastKnownMedia
     }
 
     var body: some View {
@@ -296,6 +381,9 @@ struct CameraRouteView: View {
             presentation: presentation,
             isReading: isReading,
             readErrorKey: readErrorKey,
+            isConnectionLost: isConnectionLost,
+            lastKnownMedia: displayedLastKnownMedia,
+            mediaModel: mediaModel,
             loadEvidence: loadEvidence
         )
         if presentation.connection == .connected {
@@ -318,18 +406,27 @@ struct CameraRouteView: View {
             )
             if let readOnlyEvidence, readOnlyEvidence.isMediaListLoaded {
                 let origin = mobileNovatekR3ProOrigin()
-                CameraMediaEvidenceList(
-                    media: readOnlyEvidence.media,
-                    address: origin.address,
-                    port: String(origin.port),
-                    supportsMediaThumbnails: readOnlyEvidence.supportsMediaThumbnails,
-                    model: mediaModel
-                )
-                .padding(20)
-                .cameraSurface(tint: PevColors.cyan)
+                NavigationLink {
+                    CameraMediaDestinationView(
+                        media: readOnlyEvidence.media,
+                        address: origin.address,
+                        port: String(origin.port),
+                        supportsMediaThumbnails: readOnlyEvidence.supportsMediaThumbnails,
+                        isOffline: false,
+                        model: mediaModel
+                    )
+                } label: {
+                    CameraMediaEntryRow(
+                        title: localizedAppText("camera.media.title"),
+                        subtitle: mediaRowSubtitle(count: readOnlyEvidence.media.count)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("camera.media.open")
             } else if let loadMedia {
                 Button(action: loadMedia) {
                     Label(localizedAppText("camera.evidence.media_title"), systemImage: "film.stack")
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.bordered)
                 .disabled(isReading)
@@ -337,40 +434,198 @@ struct CameraRouteView: View {
             }
         }
     }
+
+    private func mediaRowSubtitle(count: Int) -> String {
+        if mediaModel.downloadingMediaPath != nil {
+            return localizedAppText("camera.media.downloading")
+        }
+        if count == 0 {
+            return localizedAppText("camera.evidence.metadata_only")
+        }
+        return localizedAppText("camera.media.clip_count", Int64(count))
+    }
+}
+
+private struct CameraMediaEntryRow: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "camera")
+                .foregroundStyle(RideHorizonTheme.peach)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(PevColors.primaryText)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(PevColors.muted)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .foregroundStyle(PevColors.muted)
+                .accessibilityHidden(true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .background(PevDashboardCardBackground(cornerRadius: 20))
+    }
+}
+
+private struct CameraMediaDestinationView: View {
+    let media: [CameraMediaEvidence]
+    let address: String
+    let port: String
+    let supportsMediaThumbnails: Bool
+    let isOffline: Bool
+    let model: CameraMediaModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(localizedAppText("camera.media.title"))
+                        .font(.largeTitle.weight(.bold))
+                        .foregroundStyle(PevColors.primaryText)
+                        .accessibilityHeading(.h1)
+                    Text(
+                        isOffline
+                            ? localizedAppText("camera.media.last_known")
+                            : localizedAppText("camera.media.clip_count", Int64(media.count))
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(PevColors.muted)
+                }
+
+                CameraMediaEvidenceList(
+                    media: media,
+                    address: address,
+                    port: port,
+                    supportsMediaThumbnails: supportsMediaThumbnails,
+                    isOffline: isOffline,
+                    model: model
+                )
+                .padding(20)
+                .cameraSurface(tint: PevColors.cyan)
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text(localizedAppText("camera.media.return"))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("camera.media.return")
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+        }
+        .background(PevColors.pageBackground.ignoresSafeArea())
+        .navigationTitle(localizedAppText("camera.media.title"))
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .accessibilityIdentifier("camera.media.screen")
+    }
 }
 
 private struct CameraStatusCard: View {
     let presentation: CameraPresentation
     let isReading: Bool
     let readErrorKey: String?
+    let isConnectionLost: Bool
+    let lastKnownMedia: [CameraMediaEvidence]
+    let mediaModel: CameraMediaModel
     let loadEvidence: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(
-                readErrorKey != nil && !isReading && presentation.connection != .connected
-                    ? localizedAppText("camera.connection.not_configured") : connectionTitle,
-                systemImage: "video.fill"
-            )
-            .font(.title3.weight(.bold))
+            HStack(spacing: 10) {
+                Image(systemName: isConnectionLost ? "wifi.exclamationmark" : "video.fill")
+                    .foregroundStyle(
+                        presentation.connection == .connected
+                            ? PevColors.green : (isConnectionLost ? RideHorizonTheme.amber : PevColors.cyan)
+                    )
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(presentation.profileName ?? localizedAppText("camera.action_camera"))
+                        .font(.headline)
+                    Text(connectionTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(
+                            presentation.connection == .connected
+                                ? PevColors.green : (isConnectionLost ? RideHorizonTheme.amber : PevColors.muted)
+                        )
+                        .accessibilityIdentifier("camera.connection-state")
+                }
+            }
+
             if presentation.connection != .connected {
-                if readErrorKey == nil {
+                if isConnectionLost {
+                    Text(localizedAppText("camera.connection.lost_detail"))
+                        .font(.subheadline)
+                        .foregroundStyle(PevColors.primaryText)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityIdentifier("camera.connection.lost-detail")
+                } else if readErrorKey == nil {
                     Text(connectionDetail)
                         .foregroundStyle(PevColors.muted)
                 }
+
+                if let readErrorKey {
+                    Text(localizedAppText(readErrorKey))
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+
                 if let loadEvidence {
                     Button(action: loadEvidence) {
                         Label(
-                            localizedAppText(isReading ? "camera.origin.reading" : "camera.origin.read"),
+                            localizedAppText(
+                                isReading
+                                    ? "camera.origin.reading"
+                                    : (isConnectionLost ? "camera.reconnect" : "camera.origin.read")
+                            ),
                             systemImage: "arrow.triangle.2.circlepath"
                         )
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(RideHorizonTheme.peach)
+                    .foregroundStyle(RideHorizonTheme.bannerInk)
                     .disabled(isReading || presentation.connection.blocksReadOnlyDiscovery)
                     .accessibilityIdentifier("camera.connect")
                 }
-            }
-            if let readErrorKey {
+
+                if isConnectionLost
+                    && (!lastKnownMedia.isEmpty || mediaModel.downloadingMediaPath != nil
+                        || mediaModel.downloadedMediaURL != nil)
+                {
+                    let origin = mobileNovatekR3ProOrigin()
+                    NavigationLink {
+                        CameraMediaDestinationView(
+                            media: lastKnownMedia,
+                            address: origin.address,
+                            port: String(origin.port),
+                            supportsMediaThumbnails: false,
+                            isOffline: true,
+                            model: mediaModel
+                        )
+                    } label: {
+                        CameraMediaEntryRow(
+                            title: localizedAppText("camera.media.title"),
+                            subtitle: localizedAppText("camera.media.last_known")
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("camera.media.last-known")
+                }
+            } else if let readErrorKey {
                 Text(localizedAppText(readErrorKey))
                     .font(.footnote)
                     .foregroundStyle(.red)
@@ -384,13 +639,27 @@ private struct CameraStatusCard: View {
     }
 
     private var connectionTitle: String {
+        if isConnectionLost {
+            switch presentation.connection {
+            case .wifiRequired:
+                return localizedAppText("camera.connection.wifi_required")
+            case .permissionRequired:
+                return localizedAppText("camera.connection.permission_required")
+            case .discovering:
+                return localizedAppText("camera.connection.discovering")
+            case .unsupported:
+                return localizedAppText("camera.connection.unsupported")
+            case .notConfigured, .connected:
+                return localizedAppText("camera.connection.lost")
+            }
+        }
         switch presentation.connection {
-        case .notConfigured: localizedAppText("camera.connection.not_configured")
-        case .permissionRequired: localizedAppText("camera.connection.permission_required")
-        case .wifiRequired: localizedAppText("camera.connection.wifi_required")
-        case .discovering: localizedAppText("camera.connection.discovering")
-        case .connected: localizedAppText("camera.connection.connected")
-        case .unsupported: localizedAppText("camera.connection.unsupported")
+        case .notConfigured: return localizedAppText("camera.connection.not_configured")
+        case .permissionRequired: return localizedAppText("camera.connection.permission_required")
+        case .wifiRequired: return localizedAppText("camera.connection.wifi_required")
+        case .discovering: return localizedAppText("camera.connection.discovering")
+        case .connected: return localizedAppText("camera.connection.connected")
+        case .unsupported: return localizedAppText("camera.connection.unsupported")
         }
     }
 
@@ -420,6 +689,7 @@ private struct CameraMediaEvidenceList: View {
     let address: String
     let port: String
     let supportsMediaThumbnails: Bool
+    let isOffline: Bool
     let model: CameraMediaModel
 
     var body: some View {
@@ -429,7 +699,6 @@ private struct CameraMediaEvidenceList: View {
                     .font(.footnote)
                     .foregroundStyle(PevColors.muted)
             } else {
-                Divider()
                 Text(localizedAppText("camera.evidence.media_title"))
                     .font(.subheadline.weight(.semibold))
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -504,6 +773,7 @@ private struct CameraMediaEvidenceList: View {
                         )
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isOffline)
                     .accessibilityIdentifier("camera.media.download.\(media.name)")
                 }
             }
@@ -524,7 +794,7 @@ private struct CameraMediaEvidenceList: View {
                     .accessibilityIdentifier("camera.media.export.\(media.name)")
                 }
             }
-            if supportsMediaThumbnails {
+            if supportsMediaThumbnails && !isOffline {
                 HStack(spacing: 10) {
                     if let data = model.thumbnailDataByPath[media.path] {
                         CameraThumbnailView(data: data)
@@ -600,6 +870,20 @@ private struct CameraCaptureCard: View {
             Text(localizedAppText("camera.truth.title"))
                 .font(.headline)
 
+            if let previewRenderer, showsPreviewSurface {
+                CameraPreviewSurface(renderer: previewRenderer)
+                    .accessibilityIdentifier("camera.preview.surface")
+            }
+
+            if presentation.preview == .interrupted || presentation.preview == .stale {
+                Text(localizedAppText("camera.connection.lost_detail"))
+                    .font(.footnote)
+                    .foregroundStyle(RideHorizonTheme.amber)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 14))
+            }
+
             CameraTruthRow(
                 title: localizedAppText("camera.truth.preview"),
                 value: previewText,
@@ -627,11 +911,6 @@ private struct CameraCaptureCard: View {
                 requestRecording: requestRecording,
                 requestStillCapture: requestStillCapture
             )
-
-            if let previewRenderer, showsPreviewSurface {
-                CameraPreviewSurface(renderer: previewRenderer)
-                    .accessibilityIdentifier("camera.preview.surface")
-            }
 
             CameraPreviewControls(
                 hasPreviewSource: hasPreviewSource,
@@ -713,6 +992,8 @@ private struct CameraRecordingControls: View {
                             )
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(RideHorizonTheme.peach)
+                        .foregroundStyle(RideHorizonTheme.bannerInk)
                         .disabled(isRequestingRecording || isRequestingStill)
                         .accessibilityIdentifier("camera.recording.request-start")
                         Button(action: { requestRecording(false) }) {
@@ -790,8 +1071,9 @@ private struct CameraPreviewControls: View {
                         Label(localizedAppText("camera.preview.save"), systemImage: "arrow.down.to.line")
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(RideHorizonTheme.peach)
+                    .foregroundStyle(RideHorizonTheme.bannerInk)
                     .accessibilityIdentifier("camera.preview.save")
-
                 }
 
                 Text(localizedAppText("camera.preview.saved_detail"))

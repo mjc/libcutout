@@ -34,19 +34,9 @@ pub const MAX_RIDE_TELEMETRY_TILES: usize = 12;
 /// Configurable primary Ride instrument presentation.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum RideFaceStyle {
-    /// Combined rolling headroom trace and segmented load envelope strip.
+    /// Scenic sunset landscape over headroom and battery pair.
     #[default]
-    Fused,
-    /// Rolling 10-second headroom trace with explicit dropout gaps.
-    TrailMap,
-    /// Full-width 20-segment horizontal load envelope with alarm gate.
-    EnvelopeRibbon,
-    /// Oversized speed over a broad diagonal closing headroom field.
-    RoadSign,
-    /// Visually still rectangular speed window over a solid state plate.
-    MechanicalCounter,
-    /// Open swept arc headroom dial with alarm tick and crisp endpoints.
-    SweptArc,
+    Horizon,
 }
 
 impl RideFaceStyle {
@@ -54,12 +44,7 @@ impl RideFaceStyle {
     #[must_use]
     pub const fn storage_key(self) -> &'static str {
         match self {
-            Self::Fused => "fused",
-            Self::TrailMap => "trail_map",
-            Self::EnvelopeRibbon => "envelope_ribbon",
-            Self::RoadSign => "road_sign",
-            Self::MechanicalCounter => "mechanical_counter",
-            Self::SweptArc => "swept_arc",
+            Self::Horizon => "horizon",
         }
     }
 
@@ -67,12 +52,7 @@ impl RideFaceStyle {
     #[must_use]
     pub fn from_storage_key(key: &str) -> Option<Self> {
         match key {
-            "fused" => Some(Self::Fused),
-            "trail_map" => Some(Self::TrailMap),
-            "envelope_ribbon" => Some(Self::EnvelopeRibbon),
-            "road_sign" => Some(Self::RoadSign),
-            "mechanical_counter" => Some(Self::MechanicalCounter),
-            "swept_arc" => Some(Self::SweptArc),
+            "horizon" => Some(Self::Horizon),
             _ => None,
         }
     }
@@ -215,8 +195,6 @@ pub struct RideDisplayPreferences {
     pub tiles: Vec<RideTelemetryTileKind>,
     /// Whether the live session peaks strip (ride distance, max speed, peak PWM, used %) is shown.
     pub show_session_strip: bool,
-    /// Whether the segmented load envelope strip is shown alongside the trace in Fused mode.
-    pub show_envelope_ribbon: bool,
     /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
     pub alarm_headroom_permille: u16,
 }
@@ -280,11 +258,10 @@ impl RideDisplayPreferences {
         };
 
         Self {
-            face_style: RideFaceStyle::Fused,
+            face_style: RideFaceStyle::Horizon,
             palette: RidePalette::TrailPine,
             tiles,
             show_session_strip: true,
-            show_envelope_ribbon: true,
             alarm_headroom_permille: DEFAULT_ALARM_HEADROOM_PERMILLE,
         }
     }
@@ -306,7 +283,6 @@ impl RideDisplayPreferences {
             palette: self.palette,
             tiles,
             show_session_strip: self.show_session_strip,
-            show_envelope_ribbon: self.show_envelope_ribbon,
             alarm_headroom_permille: self
                 .alarm_headroom_permille
                 .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE),
@@ -893,7 +869,7 @@ mod tests {
     #[test]
     fn vehicle_defaults_match_physical_class_capabilities() {
         let euc = RideDisplayPreferences::default_for_vehicle(VehicleKind::ElectricUnicycle);
-        assert_eq!(euc.face_style, RideFaceStyle::Fused);
+        assert_eq!(euc.face_style, RideFaceStyle::Horizon);
         assert_eq!(euc.palette, RidePalette::TrailPine);
         assert!(euc.tiles.contains(&RideTelemetryTileKind::Pitch));
         assert!(euc.tiles.contains(&RideTelemetryTileKind::Roll));
@@ -928,7 +904,7 @@ mod tests {
     #[test]
     fn preferences_normalize_deduplicates_tiles_and_clamps_alarm_gate() {
         let prefs = RideDisplayPreferences {
-            face_style: RideFaceStyle::TrailMap,
+            face_style: RideFaceStyle::Horizon,
             palette: RidePalette::GraphiteSignal,
             tiles: vec![
                 RideTelemetryTileKind::PackVoltage,
@@ -936,7 +912,6 @@ mod tests {
                 RideTelemetryTileKind::PackVoltage,
             ],
             show_session_strip: false,
-            show_envelope_ribbon: true,
             alarm_headroom_permille: 950,
         }
         .normalized();
@@ -1371,5 +1346,15 @@ mod tests {
             RideDisplayPreferences::decode_tiles_csv(&all_thirteen),
             None
         );
+    }
+
+    #[test]
+    fn ride_face_style_round_trips_horizon_and_rejects_unknown_keys() {
+        assert_eq!(RideFaceStyle::Horizon.storage_key(), "horizon");
+        assert_eq!(
+            RideFaceStyle::from_storage_key("horizon"),
+            Some(RideFaceStyle::Horizon)
+        );
+        assert_eq!(RideFaceStyle::from_storage_key("unknown_face"), None);
     }
 }
