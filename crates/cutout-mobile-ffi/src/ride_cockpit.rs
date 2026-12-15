@@ -154,8 +154,6 @@ pub struct MobileRideDisplayPreferencesDto {
     pub tiles: Vec<MobileRideTelemetryTileKindDto>,
     /// Whether the live session peaks strip is shown.
     pub show_session_strip: bool,
-    /// Whether the segmented load envelope strip is shown alongside the trace in Fused mode.
-    pub show_envelope_ribbon: bool,
     /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
     pub alarm_headroom_permille: u16,
 }
@@ -167,7 +165,6 @@ impl From<RideDisplayPreferences> for MobileRideDisplayPreferencesDto {
             palette: value.palette.into(),
             tiles: value.tiles.into_iter().map(Into::into).collect(),
             show_session_strip: value.show_session_strip,
-            show_envelope_ribbon: value.show_envelope_ribbon,
             alarm_headroom_permille: value.alarm_headroom_permille,
         }
     }
@@ -180,7 +177,6 @@ impl From<MobileRideDisplayPreferencesDto> for RideDisplayPreferences {
             palette: value.palette.into(),
             tiles: value.tiles.into_iter().map(Into::into).collect(),
             show_session_strip: value.show_session_strip,
-            show_envelope_ribbon: value.show_envelope_ribbon,
             alarm_headroom_permille: value.alarm_headroom_permille,
         }
     }
@@ -798,7 +794,6 @@ mod tests {
                     MobileRideTelemetryTileKindDto::Power,
                 ],
                 show_session_strip: false,
-                show_envelope_ribbon: false,
                 alarm_headroom_permille: 999,
             });
         assert_eq!(normalized.face_style, MobileRideFaceStyleDto::Horizon);

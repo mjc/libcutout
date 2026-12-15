@@ -195,8 +195,6 @@ pub struct RideDisplayPreferences {
     pub tiles: Vec<RideTelemetryTileKind>,
     /// Whether the live session peaks strip (ride distance, max speed, peak PWM, used %) is shown.
     pub show_session_strip: bool,
-    /// Whether the segmented load envelope strip is shown alongside the trace in Fused mode.
-    pub show_envelope_ribbon: bool,
     /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
     pub alarm_headroom_permille: u16,
 }
@@ -264,7 +262,6 @@ impl RideDisplayPreferences {
             palette: RidePalette::TrailPine,
             tiles,
             show_session_strip: true,
-            show_envelope_ribbon: true,
             alarm_headroom_permille: DEFAULT_ALARM_HEADROOM_PERMILLE,
         }
     }
@@ -286,7 +283,6 @@ impl RideDisplayPreferences {
             palette: self.palette,
             tiles,
             show_session_strip: self.show_session_strip,
-            show_envelope_ribbon: self.show_envelope_ribbon,
             alarm_headroom_permille: self
                 .alarm_headroom_permille
                 .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE),
@@ -916,7 +912,6 @@ mod tests {
                 RideTelemetryTileKind::PackVoltage,
             ],
             show_session_strip: false,
-            show_envelope_ribbon: true,
             alarm_headroom_permille: 950,
         }
         .normalized();

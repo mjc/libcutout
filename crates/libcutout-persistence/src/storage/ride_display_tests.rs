@@ -20,7 +20,6 @@ fn ride_display_preferences_round_trip_per_device_and_reopen() {
             RideTelemetryTileKind::GpsSpeed,
         ],
         show_session_strip: false,
-        show_envelope_ribbon: false,
         alarm_headroom_permille: 250,
     };
 
@@ -76,7 +75,6 @@ fn ride_display_preferences_normalizes_duplicates_and_clamps_threshold_on_save()
                 RideTelemetryTileKind::Roll,
             ],
             show_session_strip: true,
-            show_envelope_ribbon: true,
             alarm_headroom_permille: 10,
         },
     )
@@ -116,7 +114,6 @@ fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults(
             RideTelemetryTileKind::PackVoltage,
         ],
         show_session_strip: false,
-        show_envelope_ribbon: true,
         alarm_headroom_permille: 220,
     };
 
@@ -136,7 +133,6 @@ fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults(
         palette: RidePalette::TrailPine,
         tiles: vec![RideTelemetryTileKind::ControllerTemperature],
         show_session_strip: true,
-        show_envelope_ribbon: false,
         alarm_headroom_permille: 180,
     };
     db.save_ride_display_preferences("new-wheel", device_specific.clone())
@@ -175,7 +171,6 @@ fn ride_display_preferences_upgrades_five_and_six_face_tables_to_horizon() {
                 RideTelemetryTileKind::TripDistance,
             ],
             show_session_strip: false,
-            show_envelope_ribbon: false,
             alarm_headroom_permille: 270,
         };
         {
@@ -197,12 +192,12 @@ fn ride_display_preferences_upgrades_five_and_six_face_tables_to_horizon() {
                      palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
                      tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
                      show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
-                     show_envelope_ribbon INTEGER NOT NULL CHECK (show_envelope_ribbon IN (0, 1)),
+                     show_envelope_ribbon INTEGER NOT NULL DEFAULT 1 CHECK (show_envelope_ribbon IN (0, 1)),
                      alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
                  );
                  INSERT INTO ride_display_preferences
                      (device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille)
-                 SELECT device_identity, '{old_value}', palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille
+                 SELECT device_identity, '{old_value}', palette, tiles_csv, show_session_strip, 1, alarm_headroom_permille
                    FROM ride_display_preferences_old;
                  DROP TABLE ride_display_preferences_old;
                  COMMIT;"
