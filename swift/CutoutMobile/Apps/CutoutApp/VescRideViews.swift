@@ -258,6 +258,12 @@ struct VescRideScreenView: View {
             gpsText: gpsTile?.isAvailable == true ? gpsTile?.value : nil,
             clearsVisualValue: isTelemetryStale
         )
+        let freshSnapshotSpeedMmPerS: UInt32? = {
+            guard case .available(_, _, .fresh, _) = presentation.speedReadout,
+                let boardSpeed = liveSnapshot?.boardSpeed
+            else { return nil }
+            return UInt32(clamping: boardSpeed.value)
+        }()
         let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
             telemetry: telemetry,
             vescSnapshot: liveSnapshot,
@@ -315,10 +321,9 @@ struct VescRideScreenView: View {
                 ? {
                     if let makeDrivetrainEditor { drivetrainEditor = makeDrivetrainEditor() }
                 } : nil,
-            powerMilliwatts: telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
-                ?? liveSnapshot?.power?.value,
+            powerMilliwatts: telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value,
             speedMmPerS: telemetry?.speed.map { UInt32(clamping: $0.value) }
-                ?? liveSnapshot?.speed.map { UInt32(clamping: $0.value) },
+                ?? freshSnapshotSpeedMmPerS,
             isCharging: liveSnapshot?.operatingState == .charging,
             scenePreferences: scenePreferences,
             efficiencyProjection: efficiencyProjection,
