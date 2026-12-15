@@ -93,6 +93,8 @@ object RideDisplaySettingsDialog {
             backdrop.setScene(season, skyTime)
             invalidate()
         }
+
+        fun sceneInk(): Int = backdrop.sceneInk()
     }
 
     private class DialogSession(
@@ -118,6 +120,7 @@ object RideDisplaySettingsDialog {
         private var sceneDraft = MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.SUMMER, MobileHorizonSkyTimeDto.SUNSET)
         private var originalScenePreferences = sceneDraft
         private var previewSwatch: HorizonPreviewSwatch? = null
+        private var previewSpeed: TextView? = null
         private lateinit var seasonPicker: Spinner
         private lateinit var skyPicker: Spinner
 
@@ -148,23 +151,25 @@ object RideDisplaySettingsDialog {
                     }
                 }
                 previewSwatch = HorizonPreviewSwatch(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
-                addView(ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK).apply {
+                previewSpeed = ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK).apply {
                     setShadowLayer(ui.dp(4).toFloat(), 0f, ui.dp(1).toFloat(), 0x990A0710.toInt())
-                }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                }.also { addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
                     leftMargin = ui.dp(14); topMargin = ui.dp(12)
-                })
+                }) }
             }
             root.addView(horizonPreview, LinearLayout.LayoutParams(-1, ui.dp(155)).apply { bottomMargin = ui.dp(14) })
             root.addView(ui.text("Season", 13f, true, ui.muted))
             seasonPicker = scenePicker(MobileHorizonSeasonDto.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { index ->
                 sceneDraft = MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.entries[index], sceneDraft.skyTime)
                 previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
+                previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
             }.apply { tag = "ride.display.horizon.season"; contentDescription = "Season" }
             root.addView(seasonPicker, LinearLayout.LayoutParams(-1, ui.dp(48)))
             root.addView(ui.text("Sky", 13f, true, ui.muted))
             skyPicker = scenePicker(MobileHorizonSkyTimeDto.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { index ->
                 sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, MobileHorizonSkyTimeDto.entries[index])
                 previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
+                previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
             }.apply { tag = "ride.display.horizon.sky_time"; contentDescription = "Sky time" }
             root.addView(skyPicker, LinearLayout.LayoutParams(-1, ui.dp(48)))
             root.addView(statusMessage)
@@ -355,6 +360,7 @@ object RideDisplaySettingsDialog {
                     skyPicker.setSelection(loaded.skyTime.ordinal)
                     binding = false
                     previewSwatch?.setScene(loaded.season, loaded.skyTime)
+                    previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
                     sceneReady = true
                     refreshUi()
                 }.onFailure {

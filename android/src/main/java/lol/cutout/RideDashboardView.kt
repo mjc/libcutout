@@ -191,6 +191,7 @@ class RideDashboardView(
     private var horizonMoreReadingsExpanded = false
     private var lastKnownHorizonTripText: String? = null
     private var speedView: TextView? = null
+    private var horizonUnitView: TextView? = null
     private var phoneSpeedReadback: MobilePhoneLocationReadbackDto? = null
     private var footpadCockpitView: CockpitFootpadView? = null
     private var sessionStripView: CockpitSessionStripView? = null
@@ -287,6 +288,7 @@ class RideDashboardView(
         horizonSeason = preferences.season
         horizonSkyTime = preferences.skyTime
         horizonBackdropDrawable?.setScene(horizonSeason, horizonSkyTime)
+        updateHorizonSceneInk()
     }
 
     /** Resets dashboard display preferences to defaults for [vehicleKind] without clearing saved DB state. */
@@ -1470,6 +1472,8 @@ class RideDashboardView(
             true,
             HorizonTokens.INK,
         ).apply {
+            tag = "ride.hero.speed.unit"
+            horizonUnitView = this
             typeface = cockpitSemiboldTypeface()
             includeFontPadding = false
             gravity = Gravity.CENTER
@@ -1492,6 +1496,23 @@ class RideDashboardView(
         }
         addView(horizonStatusPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
 
+    }
+
+    private fun updateHorizonSceneInk() {
+        val backdrop = horizonBackdropDrawable ?: return
+        val ink = backdrop.sceneInk()
+        headingView?.setTextColor(ink)
+        speedView?.setTextColor(ink)
+        horizonUnitView?.setTextColor(ink)
+        headingLogoView?.setImageDrawable(HorizonLogoDrawable(if (ink == 0xFF102238.toInt()) ink else backdrop.sceneAccent()))
+        customizeView?.setImageDrawable(HorizonHeaderIconDrawable(HorizonHeaderIconKind.SLIDERS, ink, ui.dp(24)))
+        closeView?.apply {
+            setTextColor(Color.TRANSPARENT)
+            background = LayerDrawable(arrayOf(
+                RippleDrawable(ColorStateList.valueOf(cockpitColorWithAlpha(ink, .13f)), null, null),
+                HorizonHeaderIconDrawable(HorizonHeaderIconKind.CLOSE, ink, ui.dp(24)),
+            ))
+        }
     }
 
     private fun populateHorizonLowerPanel(panel: LinearLayout) {
@@ -1701,16 +1722,17 @@ class RideDashboardView(
     ) {
         contentDescription = statusText
         val useHorizon = surfaceKey?.showInstruments == true
+        updateHorizonSceneInk()
         headingPillView?.background = null
         headingPillView?.setPadding(0, 0, 0, 0)
         headingLogoView?.visibility = VISIBLE
         headingView?.text = identityTitle
-        headingView?.setTextColor(HorizonTokens.INK)
+        headingView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
         headingView?.contentDescription = "$identityTitle, $statusText"
         emptyStatusView?.text = statusText
         emptyStatusView?.setTextColor(HorizonTokens.INK)
         customizeView?.apply {
-            setImageDrawable(HorizonHeaderIconDrawable(HorizonHeaderIconKind.SLIDERS, HorizonTokens.INK, ui.dp(24)))
+            setImageDrawable(HorizonHeaderIconDrawable(HorizonHeaderIconKind.SLIDERS, horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK, ui.dp(24)))
             background = RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), null, null)
             setPadding(0, 0, 0, 0)
         }
@@ -1767,7 +1789,9 @@ class RideDashboardView(
         if (previousLevel != currentHorizonAlertLevel) onHorizonChromeChanged?.invoke()
 
         speedView?.text = speed
-        speedView?.setTextColor(HorizonTokens.INK)
+        speedView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
+        horizonUnitView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
+        headingLogoView?.setImageDrawable(HorizonLogoDrawable(if (horizonBackdropDrawable?.sceneInk() == 0xFF102238.toInt()) 0xFF102238.toInt() else horizonBackdropDrawable?.sceneAccent() ?: HorizonTokens.PEACH))
         val updateNowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val controllerTemperature = snapshot?.controllerTemperature?.takeIf {
             snapshot?.controllerTemperatureObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } != false
