@@ -1,4 +1,3 @@
-import CutoutMobile
 import CutoutMobileFFI
 import XCTest
 
@@ -9,7 +8,7 @@ final class VescRideScreenPresentationTests: XCTestCase {
     func testReverseMountedRefloatShowsForwardRideSpeedMagnitude() {
         let snapshot = VescRideSnapshot(
             title: "Refloat", vehicleKind: .onewheel, application: .refloat,
-            controllerState: .running, boardSpeed: Speed(value: -10_500),
+            controllerState: .armed, boardSpeed: Speed(value: -10_500),
             speedObservedAt: MonotonicMilliseconds(100), lastUpdate: MonotonicMilliseconds(100))
         let readout = RideHeroReadout.vesc(snapshot: snapshot, now: MonotonicMilliseconds(100))
         guard case .available(let value, _, _, _) = readout else {
@@ -21,7 +20,7 @@ final class VescRideScreenPresentationTests: XCTestCase {
     func testNonRefloatVescRetainsDirectionalSpeedPresentation() {
         let snapshot = VescRideSnapshot(
             title: "VESC", vehicleKind: .eskate, application: .absent,
-            controllerState: .running, boardSpeed: Speed(value: -10_500),
+            controllerState: .armed, boardSpeed: Speed(value: -10_500),
             speedObservedAt: MonotonicMilliseconds(100), lastUpdate: MonotonicMilliseconds(100))
         let readout = RideHeroReadout.vesc(snapshot: snapshot, now: MonotonicMilliseconds(100))
         guard case .available(let value, _, _, _) = readout else {
@@ -49,8 +48,8 @@ final class VescRideScreenPresentationTests: XCTestCase {
         for reason in [VescRideStopReason.switchHalf, .switchFull] {
             let snapshot = VescRideSnapshot(
                 title: "Refloat", vehicleKind: .onewheel, application: .refloat,
-                controllerState: .running, operatingState: .parked,
-                stopReason: reason, boardSpeed: Speed(value: 0),
+                controllerState: .disarmed, operatingState: .parked,
+                warning: .none, stopReason: reason, boardSpeed: Speed(value: 0),
                 lastUpdate: MonotonicMilliseconds(100))
             let presentation = VescRideScreenPresentation(
                 snapshot: snapshot, phase: .live, now: MonotonicMilliseconds(100), connectionStatusText: nil)
@@ -63,7 +62,7 @@ final class VescRideScreenPresentationTests: XCTestCase {
     func testFootpadStopWhileMovingAndOtherStopReasonsRemainWarnings() {
         let movingRefloat = VescRideSnapshot(
             title: "Refloat", vehicleKind: .onewheel, application: .refloat,
-            controllerState: .running, operatingState: .riding,
+            controllerState: .armed, operatingState: .riding, warning: .none,
             stopReason: .switchFull, boardSpeed: Speed(value: 1_000),
             lastUpdate: MonotonicMilliseconds(100))
         XCTAssertNotNil(
@@ -75,7 +74,7 @@ final class VescRideScreenPresentationTests: XCTestCase {
 
         let independentFault = VescRideSnapshot(
             title: "Refloat", vehicleKind: .onewheel, application: .refloat,
-            controllerState: .running, operatingState: .parked,
+            controllerState: .disarmed, operatingState: .parked,
             warning: .lowVoltage, stopReason: .switchFull, boardSpeed: Speed(value: 0),
             lastUpdate: MonotonicMilliseconds(100))
         let faultPresentation = VescRideScreenPresentation(
@@ -85,8 +84,8 @@ final class VescRideScreenPresentationTests: XCTestCase {
 
         let pitchStop = VescRideSnapshot(
             title: "VESC", vehicleKind: .eskate, application: .absent,
-            controllerState: .running, operatingState: .parked,
-            stopReason: .pitch, boardSpeed: Speed(value: 0),
+            controllerState: .disarmed, operatingState: .parked,
+            warning: .none, stopReason: .pitch, boardSpeed: Speed(value: 0),
             lastUpdate: MonotonicMilliseconds(100))
         XCTAssertNotNil(
             VescRideScreenPresentation(
