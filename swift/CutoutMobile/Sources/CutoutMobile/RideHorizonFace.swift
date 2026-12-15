@@ -485,7 +485,7 @@ public struct RideHorizonBackdrop: View, Equatable {
     @ViewBuilder
     public var body: some View {
         if reduceMotion || isStale || animationPhase != nil {
-            backdropCanvas(phase: (reduceMotion || isStale) ? 0.0 : (animationPhase ?? 0.0))
+            backdropCanvas(phase: 0.0)
                 .accessibilityHidden(true)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
@@ -580,6 +580,7 @@ public struct RideHorizonBackdrop: View, Equatable {
                     to: mapPoint(CGPoint(x: -10, y: 213)), control: mapPoint(CGPoint(x: 40, y: 180)))
                 second.closeSubpath()
                 context.drawLayer { layer in
+                    layer.opacity = 0.6 + 0.3 * sin(2 * .pi * phase / 6)
                     layer.addFilter(.blur(radius: 13 * uniformScale))
                     layer.fill(
                         first,
@@ -629,7 +630,7 @@ public struct RideHorizonBackdrop: View, Equatable {
                 let x = seeded(&randomSeed) * 390
                 let y = seeded(&randomSeed) * starMaxY
                 let radius = 0.35 + seeded(&randomSeed) * (palette.isNight ? 1.0 : 0.66)
-                let opacity = 0.1 + seeded(&randomSeed) * (palette.isNight ? 0.84 : 0.5)
+                let opacity = 0.39 + 0.61 * (0.5 + 0.5 * sin(2 * .pi * phase / 4 + Double(starIndex)))
                 let r = max(0.35, radius * uniformScale)
                 let rect = CGRect(
                     x: x * scaleX - r,
@@ -640,7 +641,7 @@ public struct RideHorizonBackdrop: View, Equatable {
                 context.fill(
                     Path(ellipseIn: rect),
                     with: .color(
-                        Color.white.opacity(opacity * (0.78 + 0.22 * sin(phase * 1.8 + Double(starIndex)))))
+                        Color.white.opacity(opacity))
                 )
             }
 
@@ -681,9 +682,8 @@ public struct RideHorizonBackdrop: View, Equatable {
             }
 
             if palette.isDay {
+                let drift = CGFloat(16 * sin(2 * .pi * phase / 14))
                 for i in 0..<6 {
-                    let drift = (phase.truncatingRemainder(dividingBy: 80) * 0.4).truncatingRemainder(
-                        dividingBy: 390)
                     let x =
                         CGFloat(-93 + i * 81)
                         + (scene.skyTime == .morning ? 65 : scene.skyTime == .afternoon ? -80 : 0) + drift
@@ -713,7 +713,7 @@ public struct RideHorizonBackdrop: View, Equatable {
                     let y = CGFloat(236 + Int(seeded(&randomSeed) * 81))
                     let w = CGFloat(32 + Int(seeded(&randomSeed) * 98))
                     let h = CGFloat(0.45 + seeded(&randomSeed) * 1.4)
-                    let driftX = CGFloat(8 * sin(phase / 8 + Double(i)))
+                    let driftX = CGFloat(16 * sin(2 * .pi * phase / 14 + Double(i)))
                     context.fill(
                         Path(roundedRect: refRect(x + driftX, y, w, h), cornerRadius: 1),
                         with: .color(Color(red: 1, green: 0xf1 / 255, blue: 0xbe / 255).opacity(0.28)))
@@ -847,18 +847,21 @@ public struct RideHorizonBackdrop: View, Equatable {
             }
 
             // Seasonal particles are deterministic and stop moving with Reduce Motion.
-            for firefly in geometry.fireflies
-            where scene.season == .summer && !palette.isOriginal {
-                let cx = firefly.x * scaleX
-                let cy = mapY(firefly.y)
-                let glowR = max(1.2, 2.6 * uniformScale)
-                let coreR = max(0.6, 0.95 * uniformScale)
+            for (index, firefly) in geometry.fireflies.enumerated()
+            where scene.season == .summer {
+                let duration = 4.0 + Double(index % 7)
+                let u = 2 * Double.pi * (phase + Double(index) * 0.73) / duration
+                let opacity = 0.05 + 0.95 * (0.5 + 0.5 * sin(u))
+                let cx = (firefly.x + 8 * sin(u)) * scaleX
+                let cy = mapY(firefly.y - 14 * sin(u / 2))
+                let glowR = 4.5 * uniformScale
+                let coreR = 1.4 * uniformScale
                 let center = CGPoint(x: cx, y: cy)
                 context.fill(
                     Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR, width: glowR * 2, height: glowR * 2)),
                     with: .radialGradient(
                         Gradient(colors: [
-                            RideHorizonTheme.fireflyGlow.opacity(0.16),
+                            RideHorizonTheme.fireflyGlow.opacity(opacity),
                             RideHorizonTheme.fireflyGlow.opacity(0.0),
                         ]),
                         center: center,
@@ -868,25 +871,54 @@ public struct RideHorizonBackdrop: View, Equatable {
                 )
                 context.fill(
                     Path(ellipseIn: CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)),
-                    with: .color(RideHorizonTheme.fireflyCore.opacity(0.80))
+                    with: .color(RideHorizonTheme.fireflyCore.opacity(opacity))
                 )
             }
-            if scene.season != .summer || !palette.isNight {
-                for (index, particle) in geometry.foregroundDots.enumerated().prefix(24) {
-                    let fall = CGFloat((phase * 7 + Double(index * 17)).truncatingRemainder(dividingBy: 48))
+            if scene.season != .summer {
+                let particleCount = scene.season == .winter ? 55 : 23
+                for (index, particle) in geometry.foregroundDots.enumerated().prefix(particleCount) {
+                    let duration = 4.0 + Double(index % 7)
+                    let progress = (phase / duration + Double(index) * 0.31).truncatingRemainder(dividingBy: 1)
+                    let fall = CGFloat(progress * 148)
                     let point = CGPoint(
-                        x: particle.x * scaleX, y: mapY(particle.y) + fall * ridgeScaleY - CGFloat(index % 5) * 4)
+                        x: (particle.x + 19 * sin(2 * .pi * progress)) * scaleX,
+                        y: mapY(particle.y) + fall * ridgeScaleY - CGFloat(index % 5) * 4)
                     let radius = max(1.1, particle.radius * uniformScale * (scene.season == .winter ? 1.25 : 1.8))
                     let color: Color =
                         scene.season == .winter
                         ? .white
                         : (scene.season == .autumn
                             ? Color(red: 0.94, green: 0.55, blue: 0.25) : Color(red: 1, green: 0.72, blue: 0.76))
-                    context.fill(
-                        Path(
+                    var particlePath = Path()
+                    if scene.season == .spring {
+                        particlePath.move(to: CGPoint(x: point.x - radius, y: point.y))
+                        particlePath.addQuadCurve(
+                            to: CGPoint(x: point.x + radius, y: point.y),
+                            control: CGPoint(x: point.x, y: point.y - radius * 1.8))
+                        particlePath.addQuadCurve(
+                            to: CGPoint(x: point.x - radius, y: point.y),
+                            control: CGPoint(x: point.x, y: point.y + radius * 0.8))
+                    } else if scene.season == .autumn {
+                        particlePath.move(to: CGPoint(x: point.x, y: point.y - radius))
+                        particlePath.addQuadCurve(
+                            to: CGPoint(x: point.x + radius, y: point.y + radius),
+                            control: CGPoint(x: point.x + radius * 1.5, y: point.y - radius * 0.5))
+                        particlePath.addQuadCurve(
+                            to: CGPoint(x: point.x - radius, y: point.y + radius),
+                            control: CGPoint(x: point.x - radius * 1.5, y: point.y + radius * 1.4))
+                        particlePath.closeSubpath()
+                    } else {
+                        particlePath = Path(
                             ellipseIn: CGRect(
-                                x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)),
-                        with: .color(color.opacity(0.58)))
+                                x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+                    }
+                    if scene.season == .autumn {
+                        let tumble = CGAffineTransform(translationX: point.x, y: point.y)
+                            .rotated(by: CGFloat(progress * 2 * .pi))
+                            .translatedBy(x: -point.x, y: -point.y)
+                        particlePath = particlePath.applying(tumble)
+                    }
+                    context.fill(particlePath, with: .color(color.opacity(0.58)))
                 }
             }
 
@@ -900,13 +932,23 @@ public struct RideHorizonBackdrop: View, Equatable {
                     style: StrokeStyle(lineWidth: 6.0 * uniformScale, lineCap: .round, lineJoin: .round)
                 )
             }
-            let travelerProgress = (phase.truncatingRemainder(dividingBy: 12) / 12)
+            let travelerCycle = phase.truncatingRemainder(dividingBy: 7) / 7
+            let travelerProgress = travelerCycle * 0.93
+            let travelerLength = 0.07
             let traveler = geometry.trailGlowPath.trimmedPath(
-                from: travelerProgress, to: min(1, travelerProgress + 0.025)
+                from: travelerProgress, to: min(1, travelerProgress + travelerLength)
             ).applying(ridgeTransform)
+            let travelerOpacity = min(1, travelerCycle * 10, (1 - travelerCycle) * 7)
+            context.drawLayer { layer in
+                layer.addFilter(.blur(radius: 3.5 * uniformScale))
+                layer.stroke(
+                    traveler,
+                    with: .color(Color(red: 1, green: 0xfc / 255, blue: 0xe8 / 255).opacity(0.8 * travelerOpacity)),
+                    style: StrokeStyle(lineWidth: 6.4 * uniformScale, lineCap: .round))
+            }
             context.stroke(
-                traveler, with: .color(Color(red: 1, green: 0xfc / 255, blue: 0xe8 / 255).opacity(0.8)),
-                style: StrokeStyle(lineWidth: 2 * uniformScale, lineCap: .round))
+                traveler, with: .color(Color(red: 1, green: 0xfc / 255, blue: 0xe8 / 255).opacity(travelerOpacity)),
+                style: StrokeStyle(lineWidth: 3.2 * uniformScale, lineCap: .round))
 
             let fillPath = geometry.trailFillPath.applying(ridgeTransform)
             let trailBounds = fillPath.boundingRect
@@ -1411,136 +1453,131 @@ private struct HorizonFootpadRidgeOverlay: View {
         } else {
             GeometryReader { _ in
                 ZStack {
-                    if state.mode == .analog {
-                        Canvas { context, size in
-                            let scaleX = size.width / HorizonArtworkGeometry.referenceWidth
-                            let scaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
-                            let transform = CGAffineTransform(
-                                a: scaleX, b: 0, c: 0, d: scaleY, tx: 0,
-                                ty: size.height - HorizonArtworkGeometry.referenceHeight * scaleY)
-                            var left = Path()
-                            left.move(to: CGPoint(x: 0, y: 382))
-                            left.addQuadCurve(to: CGPoint(x: 65, y: 414), control: CGPoint(x: 32, y: 390))
-                            left.addCurve(
-                                to: CGPoint(x: 183, y: 464), control1: CGPoint(x: 98, y: 438),
-                                control2: CGPoint(x: 134, y: 441))
-                            var bank = left
-                            bank.addLine(to: CGPoint(x: 184, y: 471))
-                            bank.addLine(to: CGPoint(x: -4, y: 471))
-                            bank.closeSubpath()
-                            let rightTransform = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 390, ty: 0)
-                            let right = left.applying(rightTransform)
-                            context.fill(
-                                bank.applying(transform),
-                                with: .color(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255)))
-                            context.fill(
-                                bank.applying(rightTransform).applying(transform),
-                                with: .color(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255)))
-                            let crest = Color(red: 0x71 / 255, green: 0x66 / 255, blue: 0x7a / 255)
-                            for (index, path) in [left, right].enumerated() {
-                                let unknown = state.mode == .unavailable
-                                context.stroke(
-                                    path.applying(transform), with: .color(crest),
-                                    style: StrokeStyle(
-                                        lineWidth: 1.5 * scaleX, dash: unknown ? [4 * scaleX, 6 * scaleX] : []))
-                                let level = min(
-                                    1, Double(index == 0 ? state.leftGlowPermille : state.rightGlowPermille) / 1000)
-                                guard level > 0 else { continue }
-                                let activePath = path.trimmedPath(from: 0, to: level).applying(transform)
-                                let palette = RideHorizonSceneColors.resolve(scene)
-                                let glow = Gradient(stops: [
-                                    .init(
-                                        color: Color(red: 0xef / 255, green: 0x60 / 255, blue: 0x3e / 255), location: 0),
-                                    .init(color: palette.accent, location: 0.6),
-                                    .init(color: Color(red: 1, green: 0xf5 / 255, blue: 0xcc / 255), location: 1),
-                                ])
-                                context.drawLayer { layer in
-                                    layer.addFilter(.blur(radius: 5 * scaleX))
-                                    layer.stroke(
-                                        activePath,
-                                        with: .linearGradient(
-                                            glow,
-                                            startPoint: CGPoint(
-                                                x: activePath.boundingRect.minX, y: activePath.boundingRect.midY),
-                                            endPoint: CGPoint(
-                                                x: activePath.boundingRect.maxX, y: activePath.boundingRect.midY)),
-                                        style: StrokeStyle(lineWidth: (12 + 18 * level) * scaleX, lineCap: .round))
-                                }
-                                context.stroke(
+                    Canvas { context, size in
+                        let scaleX = size.width / HorizonArtworkGeometry.referenceWidth
+                        let scaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
+                        let transform = CGAffineTransform(
+                            a: scaleX, b: 0, c: 0, d: scaleY, tx: 0,
+                            ty: size.height - HorizonArtworkGeometry.referenceHeight * scaleY)
+                        var left = Path()
+                        left.move(to: CGPoint(x: 0, y: 382))
+                        left.addQuadCurve(to: CGPoint(x: 65, y: 414), control: CGPoint(x: 32, y: 390))
+                        left.addCurve(
+                            to: CGPoint(x: 183, y: 464), control1: CGPoint(x: 98, y: 438),
+                            control2: CGPoint(x: 134, y: 441))
+                        var bank = left
+                        bank.addLine(to: CGPoint(x: 184, y: 471))
+                        bank.addLine(to: CGPoint(x: -4, y: 471))
+                        bank.closeSubpath()
+                        let rightTransform = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 390, ty: 0)
+                        let right = left.applying(rightTransform)
+                        context.fill(
+                            bank.applying(transform),
+                            with: .color(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255)))
+                        context.fill(
+                            bank.applying(rightTransform).applying(transform),
+                            with: .color(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255)))
+                        let crest = Color(red: 0x71 / 255, green: 0x66 / 255, blue: 0x7a / 255)
+                        for (index, path) in [left, right].enumerated() {
+                            let unknown = state.mode == .unavailable
+                            context.stroke(
+                                path.applying(transform), with: .color(crest),
+                                style: StrokeStyle(
+                                    lineWidth: 1.5 * scaleX, dash: unknown ? [4 * scaleX, 6 * scaleX] : []))
+                            guard state.mode == .analog else { continue }
+                            let level = min(
+                                1, Double(index == 0 ? state.leftGlowPermille : state.rightGlowPermille) / 1000)
+                            guard level > 0 else { continue }
+                            let activePath = path.trimmedPath(from: 0, to: level).applying(transform)
+                            let palette = RideHorizonSceneColors.resolve(scene)
+                            let glow = Gradient(stops: [
+                                .init(
+                                    color: Color(red: 0xef / 255, green: 0x60 / 255, blue: 0x3e / 255), location: 0),
+                                .init(color: palette.accent, location: 0.6),
+                                .init(color: Color(red: 1, green: 0xf5 / 255, blue: 0xcc / 255), location: 1),
+                            ])
+                            context.drawLayer { layer in
+                                layer.addFilter(.blur(radius: 5 * scaleX))
+                                layer.stroke(
                                     activePath,
                                     with: .linearGradient(
-                                        glow, startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: size.width, y: 0)),
-                                    style: StrokeStyle(lineWidth: (3 + 8 * level) * scaleX, lineCap: .round))
-                                for (ripple, offset) in [(0.90, 10.0), (0.81, 17.0), (0.72, 24.0)] {
-                                    let echo = path.trimmedPath(from: 0, to: min(1, level * ripple)).applying(
-                                        CGAffineTransform(translationX: 0, y: offset).concatenating(transform))
-                                    context.stroke(
-                                        echo,
-                                        with: .linearGradient(
-                                            glow, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)),
-                                        style: StrokeStyle(lineWidth: 2 * scaleX, lineCap: .round))
-                                }
+                                        glow,
+                                        startPoint: CGPoint(
+                                            x: activePath.boundingRect.minX, y: activePath.boundingRect.midY),
+                                        endPoint: CGPoint(
+                                            x: activePath.boundingRect.maxX, y: activePath.boundingRect.midY)),
+                                    style: StrokeStyle(lineWidth: (12 + 18 * level) * scaleX, lineCap: .round))
+                            }
+                            context.stroke(
+                                activePath,
+                                with: .linearGradient(
+                                    glow, startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: size.width, y: 0)),
+                                style: StrokeStyle(lineWidth: (3 + 8 * level) * scaleX, lineCap: .round))
+                            for (ripple, offset) in [(0.90, 10.0), (0.81, 17.0), (0.72, 24.0)] {
+                                let echo = path.trimmedPath(from: 0, to: min(1, level * ripple)).applying(
+                                    CGAffineTransform(translationX: 0, y: offset).concatenating(transform))
+                                context.stroke(
+                                    echo,
+                                    with: .linearGradient(
+                                        glow, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)),
+                                    style: StrokeStyle(lineWidth: 2 * scaleX, lineCap: .round))
                             }
                         }
-                        .accessibilityHidden(true)
-                    }
-                    VStack {
-                        Spacer()
-                        HStack(alignment: .center) {
-                            badge(
-                                "L", active: state.leftContact, unavailable: state.mode == .unavailable,
-                                glow: state.leftGlowPermille)
-                            Spacer()
-                            Text(contactText(state.contactSummary))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(RideHorizonSceneColors.resolve(scene).ink)
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(Color.black.opacity(0.4), in: Capsule())
-                                .accessibilityLabel(contactText(state.contactSummary))
-                            Spacer()
-                            badge(
-                                "R", active: state.rightContact, unavailable: state.mode == .unavailable,
-                                glow: state.rightGlowPermille)
+                        let verticalOffset = size.height - 470 * scaleY
+                        let leftCenter = CGPoint(x: 35 * scaleX, y: 436 * scaleY + verticalOffset)
+                        let rightCenter = CGPoint(x: 355 * scaleX, y: 436 * scaleY + verticalOffset)
+                        let radius = 16 * scaleX
+                        let cream = RideHorizonSceneColors.resolve(scene).ink
+                        let leftTitle = state.mode == .unavailable ? "?" : "L"
+                        let rightTitle = state.mode == .unavailable ? "?" : "R"
+                        for (title, center, active) in [
+                            (leftTitle, leftCenter, state.leftContact),
+                            (rightTitle, rightCenter, state.rightContact),
+                        ] {
+                            let circle = Path(
+                                ellipseIn: CGRect(
+                                    x: center.x - radius, y: center.y - radius,
+                                    width: radius * 2, height: radius * 2))
+                            if active {
+                                context.fill(circle, with: .color(cream))
+                            } else {
+                                context.stroke(
+                                    circle,
+                                    with: .color(cream.opacity(0.72)),
+                                    style: StrokeStyle(
+                                        lineWidth: 1.5 * scaleX,
+                                        dash: state.mode == .unavailable ? [4 * scaleX, 6 * scaleX] : []))
+                            }
+                            let markerColor =
+                                active
+                                ? Color(red: 0x21 / 255, green: 0x15 / 255, blue: 0x22 / 255) : cream
+                            let marker = Text(title)
+                                .font(.system(size: 12 * scaleX, weight: .bold))
+                                .foregroundColor(markerColor)
+                            context.draw(marker, at: center)
                         }
-                        .padding(.horizontal, 19)
-                        .padding(.bottom, 18)
+                        let captionText = contactText(state.contactSummary)
+                        let caption = Text(captionText)
+                            .font(.system(size: 11 * scaleX, weight: .semibold))
+                            .foregroundColor(cream)
+                        let captionPoint = CGPoint(x: 195 * scaleX, y: 432 * scaleY + verticalOffset)
+                        let outline = Text(captionText)
+                            .font(.system(size: 11 * scaleX, weight: .semibold))
+                            .foregroundColor(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255))
+                        for offset in [
+                            CGPoint(x: -1, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 0, y: -1), CGPoint(x: 0, y: 1),
+                        ] {
+                            context.draw(
+                                outline,
+                                at: CGPoint(x: captionPoint.x + offset.x, y: captionPoint.y + offset.y))
+                        }
+                        context.draw(caption, at: captionPoint)
                     }
+                    .accessibilityHidden(true)
                 }
             }
             .accessibilityElement(children: .contain)
         }
-    }
-
-    private func badge(_ title: String, active: Bool, unavailable: Bool, glow: UInt16) -> some View {
-        Text(unavailable ? "?" : title)
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(
-                active
-                    ? Color(red: 0x21 / 255, green: 0x15 / 255, blue: 0x22 / 255)
-                    : Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)
-            )
-            .frame(width: 32, height: 32)
-            .background(
-                active
-                    ? Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)
-                    : Color(red: 0x18 / 255, green: 0x16 / 255, blue: 0x22 / 255), in: Circle()
-            )
-            .overlay(
-                Circle().stroke(
-                    active
-                        ? Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)
-                        : unavailable
-                            ? RideHorizonTheme.mutedInk : Color(red: 0xc4 / 255, green: 0xbc / 255, blue: 0xcf / 255),
-                    style: StrokeStyle(lineWidth: unavailable ? 1.5 : 2, dash: unavailable ? [3, 4] : []))
-            )
-            .shadow(
-                color: active && !isStale ? RideHorizonTheme.peach.opacity(Double(glow) / 1500) : .clear,
-                radius: CGFloat(glow) / 90
-            )
-            .accessibilityLabel(
-                unavailable
-                    ? "Footpad \(title == "L" ? "left" : "right") unavailable"
-                    : "Footpad \(title == "L" ? "left" : "right"), \(active ? "active" : "inactive")")
     }
 
     private func contactText(_ state: MobileHorizonFootpadContactSummaryDto) -> String {
@@ -1563,6 +1600,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let heroSpeed: RideCockpitHeroSpeed
     let vehicleKind: MobileVehicleKindDto
     let vehicleContext: String?
+    let speedActionTitle: String?
+    let onSpeedAction: (() -> Void)?
     let powerMilliwatts: Int64?
     let speedMmPerS: UInt32?
     let isCharging: Bool
@@ -1602,6 +1641,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         heroSpeed: RideCockpitHeroSpeed,
         vehicleKind: MobileVehicleKindDto = .unknown,
         vehicleContext: String? = nil,
+        speedActionTitle: String? = nil,
+        onSpeedAction: (() -> Void)? = nil,
         powerMilliwatts: Int64? = nil,
         speedMmPerS: UInt32? = nil,
         isCharging: Bool = false,
@@ -1637,6 +1678,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.heroSpeed = heroSpeed
         self.vehicleKind = vehicleKind
         self.vehicleContext = vehicleContext
+        self.speedActionTitle = speedActionTitle
+        self.onSpeedAction = onSpeedAction
         self.powerMilliwatts = powerMilliwatts
         self.speedMmPerS = speedMmPerS
         self.isCharging = isCharging
@@ -1762,14 +1805,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 secondaryMetricsRow(compact: compact)
                     .padding(.top, compact ? 8 : 18)
 
-                if showsFootpads {
-                    RideCockpitFootpadBar(
-                        footpad: footpad,
-                        palette: RideHorizonTheme.cockpitPalette,
-                        compact: compact
-                    )
-                }
-
                 if hasExtraReadings && showsMoreReadings {
                     moreReadingsExpandedContent
                 }
@@ -1784,15 +1819,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .frame(width: width, alignment: .top)
 
-        if showsMoreReadings || showsFootpads || hasFooter || visibleHeight < 450 {
-            ScrollView(.vertical, showsIndicators: false) {
-                content
-            }
+        content
             .frame(width: width, height: visibleHeight, alignment: .top)
-        } else {
-            content
-                .frame(width: width, height: visibleHeight, alignment: .top)
-        }
+            .clipped()
     }
 
     private func landscapeBody(visibleHeight: CGFloat, width: CGFloat) -> some View {
@@ -1821,14 +1850,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                         .accessibilityHidden(true)
 
                     secondaryMetricsRow(compact: true)
-
-                    if showsFootpads {
-                        RideCockpitFootpadBar(
-                            footpad: footpad,
-                            palette: RideHorizonTheme.cockpitPalette,
-                            compact: true
-                        )
-                    }
 
                     if hasExtraReadings && showsMoreReadings {
                         moreReadingsExpandedContent
@@ -1897,7 +1918,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     private func speedHeroReadout(pointSize: CGFloat, compact: Bool) -> some View {
         VStack(spacing: 0) {
-            Text(heroSpeed.valueText)
+            Text(heroSpeed.isUnavailableOrStale || heroSpeed.valueText == "--" ? "—" : heroSpeed.valueText)
                 .font(.system(size: pointSize, weight: .semibold))
                 .monospacedDigit()
                 .tracking(-pointSize * 0.06)
@@ -1927,10 +1948,20 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     .background(Color.black.opacity(0.35), in: Capsule())
                     .lineLimit(1)
             }
+            if let speedActionTitle, let onSpeedAction {
+                Button(speedActionTitle, action: onSpeedAction)
+                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .foregroundStyle(RideHorizonTheme.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(RideHorizonTheme.elevatedSurface.opacity(0.92), in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("vesc.drivetrain.open")
+            }
         }
         .frame(maxWidth: .infinity)
         .transaction { $0.animation = nil }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(heroSpeed.captionText)
         .accessibilityValue(heroSpeed.accessibilityValue)
         .accessibilityIdentifier("ride.hero.speed")
@@ -2102,17 +2133,24 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let efficiency = efficiencyMetric(compact: compact, distanceUnit: distanceUnit)
         let range = rangeMetric(compact: compact, distanceUnit: distanceUnit)
         let metrics = balance ? [tripMetric, powerMetric, efficiency, range] : [tripMetric, efficiency, range]
+        let alignments: [HorizontalAlignment] =
+            balance
+            ? Array(repeating: .center, count: metrics.count)
+            : [.leading, .center, .trailing]
         let row = GeometryReader { geometry in
             HStack(alignment: .top, spacing: 0) {
                 ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
-                    secondaryMetricColumn(metric, alignment: .leading, compact: compact)
-                        .frame(width: geometry.size.width / CGFloat(metrics.count), alignment: .leading)
+                    let alignment: Alignment =
+                        alignments[index] == .leading
+                        ? .leading : alignments[index] == .trailing ? .trailing : .center
+                    secondaryMetricColumn(metric, alignment: alignments[index], compact: compact)
+                        .frame(width: geometry.size.width / CGFloat(metrics.count), alignment: alignment)
                         .accessibilityIdentifier("ride.horizon.metric.\(index)")
                 }
             }
         }
-        // 15pt label + 5pt gap + 28pt value line, with a little line-height room.
-        .frame(height: 53)
+        // Three centered lines for Balance and three aligned value groups for Drive.
+        .frame(height: 68)
         .frame(maxWidth: .infinity, alignment: .leading)
         return Group {
             if hasExtraReadings {
@@ -2144,17 +2182,19 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             value = "—"
             accessible = value
         } else if distanceUnit == RideUnits.distanceUnitMetric, let tenths = projection?.whPerKmTenths {
-            value = String(format: "%.1f Wh/km", Double(tenths) / 10)
-            accessible = value
+            value = String(format: "%.1f", Double(tenths) / 10)
+            accessible = "\(value) Wh/km"
         } else if let tenths = projection?.whPerMileTenths {
-            value = String(format: "%.1f Wh/mi", Double(tenths) / 10)
-            accessible = value
+            value = String(format: "%.1f", Double(tenths) / 10)
+            accessible = "\(value) Wh/mi"
         } else {
             value = "—"
             accessible = value
         }
         return RideHorizonSummaryMetric(
-            label: "Efficiency", value: value, unit: "", accessibilityValue: accessible
+            label: "Efficiency", value: value,
+            unit: accessible.contains("Wh/") ? (distanceUnit == RideUnits.distanceUnitMetric ? "Wh/km" : "Wh/mi") : "",
+            accessibilityValue: accessible
         )
     }
 
@@ -2164,13 +2204,15 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             let distance = RideUnits.distanceText(
                 millimetres: UInt64(meters) * 1000,
                 unit: distanceUnit,
-                fractionDigits: 1
+                fractionDigits: 0
             )
-            value = "\(distance) \(distanceUnit)"
+            value = distance
         } else {
             value = "—"
         }
-        return RideHorizonSummaryMetric(label: "Est. range", value: value, unit: "", accessibilityValue: value)
+        return RideHorizonSummaryMetric(
+            label: "Est. range", value: value, unit: value == "—" ? "" : distanceUnit,
+            accessibilityValue: value == "—" ? value : "\(value) \(distanceUnit)")
     }
 
     private func secondaryMetricColumn(
@@ -2178,27 +2220,27 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         alignment: HorizontalAlignment,
         compact: Bool
     ) -> some View {
-        VStack(alignment: alignment, spacing: compact ? 3 : 5) {
+        VStack(alignment: alignment, spacing: compact ? 2 : 3) {
             Text(metric.label)
-                .font(compact ? .caption.weight(.medium) : .system(size: 15, weight: .medium))
+                .font(compact ? .caption.weight(.medium) : .system(size: 14, weight: .medium))
                 .foregroundStyle(RideHorizonTheme.mutedInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
 
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(metric.value)
-                    .font(.system(size: compact ? 22 : 28, weight: .medium))
-                    .monospacedDigit()
-                    .tracking(-1.0)
-                    .foregroundStyle(RideHorizonTheme.ink)
+            Text(metric.value)
+                .font(.system(size: compact ? 22 : 26, weight: .semibold))
+                .monospacedDigit()
+                .tracking(-1.0)
+                .foregroundStyle(RideHorizonTheme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            if !metric.unit.isEmpty {
+                Text(metric.unit)
+                    .font(compact ? .caption.weight(.medium) : .system(size: 13, weight: .medium))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                if !metric.unit.isEmpty {
-                    Text(metric.unit)
-                        .font(compact ? .caption.weight(.medium) : .system(size: 15, weight: .medium))
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                        .lineLimit(1)
-                }
+            } else {
+                Color.clear.frame(height: compact ? 15 : 16)
             }
         }
         .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing : .leading)
@@ -2319,6 +2361,7 @@ public struct RideHorizonTopBar: View {
     let inkColor: Color
     let logoColor: Color
     var onOpenDisplaySettings: (() -> Void)?
+    var onOpenPhoneSettings: (() -> Void)?
     var onDisconnect: (() -> Void)?
 
     public init(
@@ -2329,6 +2372,7 @@ public struct RideHorizonTopBar: View {
         inkColor: Color = RideHorizonTheme.ink,
         logoColor: Color = RideHorizonTheme.peach,
         onOpenDisplaySettings: (() -> Void)? = nil,
+        onOpenPhoneSettings: (() -> Void)? = nil,
         onDisconnect: (() -> Void)? = nil
     ) {
         self.title = title
@@ -2338,6 +2382,7 @@ public struct RideHorizonTopBar: View {
         self.inkColor = inkColor
         self.logoColor = logoColor
         self.onOpenDisplaySettings = onOpenDisplaySettings
+        self.onOpenPhoneSettings = onOpenPhoneSettings
         self.onDisconnect = onDisconnect
     }
 
@@ -2373,6 +2418,19 @@ public struct RideHorizonTopBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(pevLocalizedText("ride.display.customize"))
                 .accessibilityIdentifier("ride.display.customize")
+            }
+
+            if let onOpenPhoneSettings {
+                Button(action: onOpenPhoneSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(inkColor)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(localizedAppText("phone_control.settings"))
+                .accessibilityIdentifier("ride.phone-control.settings")
             }
 
             if let onDisconnect {
@@ -2461,6 +2519,8 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         heroSpeed: RideCockpitHeroSpeed,
         vehicleKind: MobileVehicleKindDto = .unknown,
         vehicleContext: String? = nil,
+        speedActionTitle: String? = nil,
+        onSpeedAction: (() -> Void)? = nil,
         powerMilliwatts: Int64? = nil,
         speedMmPerS: UInt32? = nil,
         isCharging: Bool = false,
@@ -2496,6 +2556,8 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             heroSpeed: heroSpeed,
             vehicleKind: vehicleKind,
             vehicleContext: vehicleContext,
+            speedActionTitle: speedActionTitle,
+            onSpeedAction: onSpeedAction,
             powerMilliwatts: powerMilliwatts,
             speedMmPerS: speedMmPerS,
             isCharging: isCharging,

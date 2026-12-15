@@ -278,6 +278,18 @@ struct VescRideScreenView: View {
             liveSnapshot?.application == .refloat
             || liveSnapshot?.vehicleKind == .onewheel
             || liveSnapshot?.footpad != nil
+        let effectiveVehicleKind: MobileVehicleKindDto = {
+            guard liveSnapshot?.vehicleKind == .unknown,
+                liveSnapshot?.application == .refloat || liveSnapshot?.footpad != nil
+            else { return liveSnapshot?.vehicleKind ?? .unknown }
+            return .onewheel
+        }()
+        let drivetrainRecoveryNeeded =
+            phase == .live && !presentation.speedReadout.isAvailable
+            && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
+        let controllerContext = liveSnapshot?.controllerTemperature.map {
+            "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))"
+        }
         let additionalTiles = readings.filter {
             $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
         }
@@ -296,10 +308,17 @@ struct VescRideScreenView: View {
 
         return RideHorizonCockpitView(
             heroSpeed: heroSpeed,
-            vehicleKind: liveSnapshot?.vehicleKind ?? .unknown,
-            vehicleContext: liveSnapshot?.controllerTemperatureMetricValue.accessibilityText,
-            powerMilliwatts: telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value,
-            speedMmPerS: telemetry?.speed.map { UInt32(clamping: $0.value) },
+            vehicleKind: effectiveVehicleKind,
+            vehicleContext: controllerContext,
+            speedActionTitle: drivetrainRecoveryNeeded ? localizedAppText("vesc.drivetrain.set") : nil,
+            onSpeedAction: drivetrainRecoveryNeeded
+                ? {
+                    if let makeDrivetrainEditor { drivetrainEditor = makeDrivetrainEditor() }
+                } : nil,
+            powerMilliwatts: telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
+                ?? liveSnapshot?.power?.value,
+            speedMmPerS: telemetry?.speed.map { UInt32(clamping: $0.value) }
+                ?? liveSnapshot?.speed.map { UInt32(clamping: $0.value) },
             isCharging: liveSnapshot?.operatingState == .charging,
             scenePreferences: scenePreferences,
             efficiencyProjection: efficiencyProjection,
@@ -335,41 +354,19 @@ struct VescRideScreenView: View {
                     ? RideHorizonSceneColors.resolve(scenePreferences).ink
                     : RideHorizonSceneColors.resolve(scenePreferences).accent,
                 onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
+                onOpenPhoneSettings: phoneDrive != nil
+                    ? {
+                        guard phoneDrive?.requestSettingsFromRideNavigation() == true else { return }
+                        showsPhoneDriveSettings = true
+                    } : nil,
                 onDisconnect: disconnect
             )
-        } footer: {
-            VStack(spacing: 8) {
-                drivetrainRecoveryAccessory
-                if let phoneDrive {
-                    RidePhoneSettingsGearButton {
-                        guard phoneDrive.requestSettingsFromRideNavigation() else { return }
-                        showsPhoneDriveSettings = true
-                    }
-                }
-            }
         }
         .sheet(isPresented: $showsRefloatReadings) {
             PevRideReadingsDetail(
                 tiles: dashboardTiles,
                 footpadText: resolvedRefloatReadingsFootpadText
             )
-        }
-    }
-
-    @ViewBuilder
-    private var drivetrainRecoveryAccessory: some View {
-        if phase == .live, !presentation.speedReadout.isAvailable,
-            liveSnapshot?.isVescProtocol != false, let makeDrivetrainEditor
-        {
-            Button(localizedAppText("vesc.drivetrain.set")) {
-                drivetrainEditor = makeDrivetrainEditor()
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .background(RideHorizonTheme.elevatedSurface, in: Capsule())
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("vesc.drivetrain.open")
         }
     }
 
