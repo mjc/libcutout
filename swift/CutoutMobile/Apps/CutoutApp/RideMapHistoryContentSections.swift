@@ -111,7 +111,7 @@ struct RideMapHistoryFilterBar: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .foregroundStyle(hasActiveFilters ? RideHorizonTheme.peach : Color.secondary)
+        .foregroundStyle(hasActiveFilters ? RideHorizonTheme.peach : RideHorizonTheme.mutedInk)
         .disabled(!hasActiveFilters)
         .accessibilityLabel(localizedAppText("ride_map.history_clear_filters"))
         .accessibilityIdentifier("ride-map.history-clear-filters")
@@ -129,7 +129,7 @@ struct RideMapHistoryFilterBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 .accessibilityHidden(true)
         }
         .font(.subheadline.weight(.semibold))

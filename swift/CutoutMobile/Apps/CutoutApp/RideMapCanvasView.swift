@@ -724,7 +724,7 @@ struct RideMapRouteMarker: View {
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 5))
+                    .background(RideHorizonTheme.infoCardFill, in: .rect(cornerRadius: 5))
                     .frame(width: captionWidth)
                     .fixedSize(horizontal: false, vertical: true)
                     // The caption sits 3 points above the fixed 26-point dot.

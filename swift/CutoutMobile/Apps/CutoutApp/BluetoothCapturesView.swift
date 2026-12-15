@@ -5,6 +5,7 @@ import SwiftUI
 
 /// Navigation and presentation only. Recording survives the lifetime of every view here.
 struct BluetoothCapturesView: View {
+    @Environment(\.dismiss) private var dismiss
     let model: CutoutAppModel
     @State private var library = CaptureLibraryModel()
     @State private var isNewCapturePresented = false
@@ -16,7 +17,7 @@ struct BluetoothCapturesView: View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: { dismiss() }),
                     title: localizedAppText("captures.title"),
                     subtitle: "Device diagnostics"
                 )
@@ -113,7 +114,9 @@ struct BluetoothCapturesView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
-        .navigationTitle(localizedAppText("captures.title"))
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
         .tint(RideHorizonTheme.peach)
         .accessibilityIdentifier("captures.home")
         .task { await library.refresh() }
@@ -1040,7 +1043,7 @@ struct CaptureArtifactDetailView: View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: { dismiss() }),
                     title: localizedAppText("captures.title"),
                     subtitle: "EUC"
                 )
@@ -1148,7 +1151,9 @@ struct CaptureArtifactDetailView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
-        .navigationTitle(localizedAppText(detailTitleKey))
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
         .accessibilityIdentifier("captures.detail")
     }
 
@@ -1322,7 +1327,9 @@ private struct DatabaseCaptureDetailView: View {
                 }
             }
         }
-        .navigationTitle(localizedAppText("captures.saved"))
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)

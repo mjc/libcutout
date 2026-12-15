@@ -74,13 +74,22 @@ struct ChargingContentReportView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Text(localizedAppText("charging.report.explanation"))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HorizonScreenHeader(
+                        style: .detail(onBack: { dismiss() }),
+                        title: localizedAppText("charging.report.title")
+                    ) {
+                        Button(localizedAppText("ride.readings.done")) { dismiss() }
+                            .disabled(model.state == .submitting)
+                    }
+                    HorizonSectionLabel(localizedAppText("charging.report.title"))
+                    HorizonInfoBox(localizedAppText("charging.report.explanation"))
                     if case .sent(let reportID) = model.state {
                         Label(localizedAppText("charging.report.sent"), systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(RideHorizonTheme.mint)
                             .accessibilityIdentifier("charging.report.sent")
-                        LabeledContent(localizedAppText("charging.report.receipt"), value: reportID)
+                        HorizonFlatRow(title: localizedAppText("charging.report.receipt"), subtitle: reportID)
                     } else {
                         TextField(localizedAppText("charging.report.details"), text: $model.details, axis: .vertical)
                             .lineLimit(3...6)
@@ -90,29 +99,25 @@ struct ChargingContentReportView: View {
                             Text(localizedAppText(key)).foregroundStyle(.red)
                                 .accessibilityIdentifier("charging.report.error")
                         }
-                        Button(
-                            localizedAppText(model.preparedReport == nil ? "charging.report.send" : "charging.retry")
+                        HorizonPrimaryButton(
+                            localizedAppText(model.preparedReport == nil ? "charging.report.send" : "charging.retry"),
+                            isEnabled: model.state != .submitting
                         ) {
                             Task { await model.send() }
                         }
-                        .disabled(model.state == .submitting)
                         .accessibilityIdentifier("charging.report.send")
                         if model.state == .submitting { ProgressView() }
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
-            .scrollContentBackground(.hidden)
-            .background(RideHorizonTheme.canvas)
-            .listRowBackground(RideHorizonTheme.elevatedSurface)
+            .horizonScreenCanvas()
             .foregroundStyle(RideHorizonTheme.ink)
             .tint(RideHorizonTheme.peach)
-            .navigationTitle(localizedAppText("charging.report.title"))
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(localizedAppText("ride.readings.done")) { dismiss() }
-                        .disabled(model.state == .submitting)
-                }
-            }
+            #if os(iOS)
+                .toolbar(.hidden, for: .navigationBar)
+            #endif
         }
         .interactiveDismissDisabled(model.state == .submitting)
         .accessibilityIdentifier("charging.report.screen")

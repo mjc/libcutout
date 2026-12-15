@@ -16,23 +16,13 @@ extension LiveActivityRideValue {
 }
 
 private enum PevLiveActivitySystemColors {
-    #if os(iOS)
-        static let background = Color(uiColor: .systemBackground)
-        static let accent = Color(uiColor: .systemPurple)
-        static let accent2 = Color(uiColor: .systemPink)
-        static let connected = Color(uiColor: .systemGreen)
-        static let warning = Color(uiColor: .systemOrange)
-        static let critical = Color(uiColor: .systemRed)
-        static let orange = Color(uiColor: .systemOrange)
-    #elseif os(macOS)
-        static let background = Color(nsColor: .windowBackgroundColor)
-        static let accent = Color(nsColor: .systemPurple)
-        static let accent2 = Color(nsColor: .systemPink)
-        static let connected = Color(nsColor: .systemGreen)
-        static let warning = Color(nsColor: .systemOrange)
-        static let critical = Color(nsColor: .systemRed)
-        static let orange = Color(nsColor: .systemOrange)
-    #endif
+    static let background = RideHorizonTheme.canvas
+    static let accent = RideHorizonTheme.peach
+    static let accent2 = RideHorizonTheme.amber
+    static let connected = RideHorizonTheme.mint
+    static let warning = RideHorizonTheme.amber
+    static let critical = RideHorizonTheme.coral
+    static let orange = RideHorizonTheme.peach
 }
 
 public struct PevLiveActivityBrandMark: View {
@@ -480,11 +470,11 @@ public struct PevLiveActivityGlyph: View {
 
 public enum PevLiveActivityPalette {
     public static let background = PevLiveActivitySystemColors.background
-    public static let cellBackground = Color.secondary.opacity(0.08)
-    public static let border = Color.secondary.opacity(0.25)
-    public static let track = Color.secondary.opacity(0.30)
-    public static let primaryText = Color.primary
-    public static let secondaryText = Color.secondary
+    public static let cellBackground = RideHorizonTheme.elevatedSurface
+    public static let border = RideHorizonTheme.divider
+    public static let track = RideHorizonTheme.barTrack
+    public static let primaryText = RideHorizonTheme.ink
+    public static let secondaryText = RideHorizonTheme.mutedInk
     public static let accent = PevLiveActivitySystemColors.accent
     public static let accent2 = PevLiveActivitySystemColors.accent2
     public static let connected = PevLiveActivitySystemColors.connected

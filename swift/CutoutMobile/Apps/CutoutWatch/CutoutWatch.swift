@@ -1,5 +1,16 @@
 import SwiftUI
 
+private enum WatchAppPalette {
+    static let canvas = Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255)
+    static let ink = Color(red: 0xFF / 255, green: 0xF5 / 255, blue: 0xE8 / 255)
+    static let mutedInk = Color(red: 0x9C / 255, green: 0x8F / 255, blue: 0xA8 / 255)
+    static let peach = Color(red: 0xFF / 255, green: 0xAD / 255, blue: 0x83 / 255)
+    static let mint = Color(red: 0x7D / 255, green: 0xE2 / 255, blue: 0xB8 / 255)
+    static let amber = Color(red: 0xF5 / 255, green: 0xB7 / 255, blue: 0x31 / 255)
+    static let coral = Color(red: 0xFF / 255, green: 0x6B / 255, blue: 0x6B / 255)
+    static let barTrack = Color(red: 0x24 / 255, green: 0x1D / 255, blue: 0x2D / 255)
+}
+
 @main
 struct CutoutWatch: App {
     @State private var link = WatchLink()
@@ -28,25 +39,29 @@ private struct WristDashboard: View {
                 if let notice = link.notice, let frame = link.frame, notice.visible(on: frame, at: clock.date) {
                     message(
                         notice.saved ? "checkmark.circle" : "exclamationmark.triangle.fill",
-                        notice.title, notice.body, notice.saved ? .green : notice.critical ? .red : .orange,
+                        notice.title, notice.body,
+                        notice.saved
+                            ? WatchAppPalette.mint : notice.critical ? WatchAppPalette.coral : WatchAppPalette.peach,
                         "Dismiss"
                     ) { link.notice = nil }
                 } else if let frame = link.frame, frame.fresh(at: clock.date) {
                     content(frame)
                         .overlay(alignment: .top) {
                             if clock.date < link.reconnectedUntil {
-                                Text("Back online").font(.caption2).foregroundStyle(.green).background(.black)
+                                Text("Back online").font(.caption2).foregroundStyle(WatchAppPalette.mint).background(
+                                    .black)
                             }
                         }
                 } else if link.frame == nil {
                     message(
-                        "iphone", "Set up CutOut", "Open CutOut on your iPhone.", .yellow, "Check again", link.start)
+                        "iphone", "Set up CutOut", "Open CutOut on your iPhone.", WatchAppPalette.amber, "Check again",
+                        link.start)
                 } else {
                     message(
                         link.reachable ? "clock" : "iphone.slash",
                         link.reachable ? "Data delayed" : "iPhone offline",
                         link.errorText ?? (link.reachable ? "Waiting for fresh data." : "Bring your iPhone closer."),
-                        .orange, "Retry", link.start)
+                        WatchAppPalette.peach, "Retry", link.start)
                 }
             }
             .monospacedDigit()
@@ -64,17 +79,22 @@ private struct WristDashboard: View {
     private func content(_ frame: WatchSnapshot) -> some View {
         switch frame.state {
         case .idle:
-            message("link", "No vehicle", "Connect a vehicle on your iPhone.", .cyan, "Check again", link.start)
+            message(
+                "link", "No vehicle", "Connect a vehicle on your iPhone.", WatchAppPalette.peach, "Check again",
+                link.start)
         case .connecting:
             message(
-                "antenna.radiowaves.left.and.right", "Connecting", "Waiting for telemetry.", .cyan, "Retry", link.start)
+                "antenna.radiowaves.left.and.right", "Connecting", "Waiting for telemetry.", WatchAppPalette.peach,
+                "Retry", link.start)
         case .disconnected:
-            message("link.badge.plus", "Vehicle offline", "Reconnect on your iPhone.", .orange, "Retry", link.start)
+            message(
+                "link.badge.plus", "Vehicle offline", "Reconnect on your iPhone.", WatchAppPalette.peach, "Retry",
+                link.start)
         case .delayed:
-            message("clock", "Data delayed", "Waiting for fresh data.", .orange, "Retry", link.start)
+            message("clock", "Data delayed", "Waiting for fresh data.", WatchAppPalette.peach, "Retry", link.start)
         case .charging:
             ScrollView {
-                Label("Charging", systemImage: "bolt.fill").foregroundStyle(.green)
+                Label("Charging", systemImage: "bolt.fill").foregroundStyle(WatchAppPalette.mint)
                 BatteryPanel(frame: frame)
                 settingsButton
             }
@@ -82,36 +102,36 @@ private struct WristDashboard: View {
             if dimmed {
                 VStack {
                     Text(frame.duration ?? "—").font(.title)
-                    Text("Raise your wrist for live gauges").foregroundStyle(.secondary)
+                    Text("Raise your wrist for live gauges").foregroundStyle(WatchAppPalette.mutedInk)
                 }
             } else if !opened && frame.duration == nil && frame.speed == 0 {
                 message(
                     "checkmark.circle", "Connected", frame.battery.map { "Battery \($0)%" } ?? "No active recording",
-                    .green, "View gauges"
+                    WatchAppPalette.mint, "View gauges"
                 ) { opened = true }
             } else {
                 TabView(selection: $page) {
                     WatchSpeedPanel(frame: frame).tag(0)
                     ScrollView {
                         Text(frame.marginName + " headroom")
-                        PercentGauge(value: frame.margin, color: .cyan)
+                        PercentGauge(value: frame.margin, color: WatchAppPalette.peach)
                         Metric("Duty", frame.duty)
                         Metric("Lowest", frame.minimum)
                     }.tag(1)
                     ScrollView { BatteryPanel(frame: frame) }.tag(2)
                     ScrollView {
                         Text(frame.recording ? "Recording" : frame.duration == nil ? "No recording" : "Paused")
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(WatchAppPalette.amber)
                         Text(frame.duration ?? "—").font(.title)
-                        Sparkline(values: link.samples.compactMap(\.speed), color: .yellow)
+                        Sparkline(values: link.samples.compactMap(\.speed), color: WatchAppPalette.amber)
                         Metric("Distance", frame.distance)
                         Metric("Average", frame.average)
                         Metric("Peak", frame.peak)
                     }.tag(3)
                     ScrollView {
-                        Text("Power").foregroundStyle(.cyan)
+                        Text("Power").foregroundStyle(WatchAppPalette.peach)
                         Text(frame.power ?? "—").font(.title2)
-                        Sparkline(values: link.samples.compactMap(\.watts), color: .cyan)
+                        Sparkline(values: link.samples.compactMap(\.watts), color: WatchAppPalette.peach)
                         Metric("Motor", frame.motor)
                         Metric("Controller", frame.controller)
                         settingsButton
@@ -145,8 +165,8 @@ private struct WristDashboard: View {
 private struct BatteryPanel: View {
     let frame: WatchSnapshot
     var body: some View {
-        Text("Battery").foregroundStyle(.green)
-        PercentGauge(value: frame.battery.map(Double.init), color: .green)
+        Text("Battery").foregroundStyle(WatchAppPalette.mint)
+        PercentGauge(value: frame.battery.map(Double.init), color: WatchAppPalette.mint)
         if frame.battery == nil { Text("Charge unavailable").font(.footnote) }
         Metric("Voltage", frame.voltage)
         Metric("Current", frame.current)
@@ -213,13 +233,13 @@ private struct AlertSettings: View {
             }
             if let frame = link.frame {
                 if !frame.authorized {
-                    Text("Allow CutOut notifications on iPhone.").foregroundStyle(.orange)
+                    Text("Allow CutOut notifications on iPhone.").foregroundStyle(WatchAppPalette.peach)
                 } else if !frame.alarmsEnabled {
                     Text("Enable ride alarms on iPhone.")
                 }
                 Metric("PWM duty", frame.alarmLimit.map { "\($0)%" })
             }
-            Text("Change limits on iPhone.").font(.footnote).foregroundStyle(.secondary)
+            Text("Change limits on iPhone.").font(.footnote).foregroundStyle(WatchAppPalette.mutedInk)
         }
     }
 }

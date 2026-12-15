@@ -21,7 +21,7 @@ public enum RideDisplayPreferencesCatalog {
 
 }
 
-/// Reusable Form for configuring the Ride cockpit face, alarm gate, and telemetry tiles.
+/// Reusable Horizon settings surface for the Ride cockpit face, alarm gate, and telemetry tiles.
 public struct RideDisplaySettingsView: View {
     let vehicleKind: MobileVehicleKindDto
     let preferences: MobileRideDisplayPreferencesDto
@@ -61,220 +61,227 @@ public struct RideDisplaySettingsView: View {
         mobileAllRideTelemetryTiles()
     }
 
+    @Environment(\.dismiss) private var dismiss
+
     public var body: some View {
-        Form {
-            Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil), title: pevLocalizedText("ride.display.title"), subtitle: "Horizon"
+                    style: .detail(onBack: { dismiss() }),
+                    title: pevLocalizedText("ride.display.title"),
+                    subtitle: "Horizon"
                 )
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                ZStack(alignment: .topLeading) {
-                    RideHorizonBackdrop()
-                    Text("28.4 mph").font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
-                        RideHorizonTheme.ink
-                    ).padding(14)
-                }
-                .frame(height: 132).clipShape(RoundedRectangle(cornerRadius: 16))
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                .accessibilityIdentifier("ride.display.preview")
-            }
-            if isLoading {
                 Section {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text(pevLocalizedText("ride.display.title"))
-                            .foregroundStyle(.secondary)
+                    ZStack(alignment: .topLeading) {
+                        RideHorizonBackdrop()
+                        Text("28.4 mph").font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
+                            RideHorizonTheme.ink
+                        ).padding(14)
                     }
-                    .accessibilityIdentifier("ride.display.loading")
+                    .frame(height: 132).clipShape(RoundedRectangle(cornerRadius: 16))
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    .accessibilityIdentifier("ride.display.preview")
                 }
-            }
-            if let loadError {
-                Section {
-                    Text(loadError)
-                        .foregroundStyle(.red)
-                        .accessibilityIdentifier("ride.display.load-error")
-                    if let onRetryLoad {
-                        Button(pevLocalizedText("garage.action.retry"), action: onRetryLoad)
-                            .accessibilityIdentifier("ride.display.retry-load")
-                    }
-                }
-            }
-            if let saveError {
-                Section {
-                    Text(saveError)
-                        .foregroundStyle(.red)
-                        .accessibilityIdentifier("ride.display.save-error")
-                }
-            }
-
-            Section {
-                HorizonFlatRow(
-                    title: pevLocalizedText("ride.display.session_strip"),
-                    leading: {
-                        Image(systemName: "rectangle.bottomthird.inset.filled").foregroundStyle(RideHorizonTheme.peach)
-                    },
-                    trailing: {
-                        Toggle(
-                            pevLocalizedText("ride.display.session_strip"),
-                            isOn: Binding(
-                                get: { preferences.showSessionStrip },
-                                set: { enabled in update { $0.showSessionStrip = enabled } }
-                            )
-                        )
-                        .labelsHidden()
-                        .accessibilityIdentifier("ride.display.session-strip")
-                    }
-                )
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-
-            Group {
-                Section(pevLocalizedText("ride.display.section.face")) {
-                    ForEach(RideDisplayPreferencesCatalog.allFaceStyles, id: \.self) { style in
-                        Button {
-                            update { $0.faceStyle = style }
-                        } label: {
-                            HStack(alignment: .center, spacing: 12) {
-                                RideHorizonPreviewThumbnail()
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(RideDisplayPreferencesCatalog.title(for: style))
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text(RideDisplayPreferencesCatalog.description(for: style))
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 8)
-                                if preferences.faceStyle == style {
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(.tint)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(preferences.faceStyle == style ? .isSelected : [])
-                        .accessibilityIdentifier("ride.display.face.\(style)")
-                    }
-                }
-
-                Section {
-                    Text("Headroom indicator · \(alarmPercent)%")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.peach)
-                        .accessibilityIdentifier("ride.display.alarm-label")
-
-                    Slider(
-                        value: Binding(
-                            get: { Double(alarmPercent) },
-                            set: { newValue in
-                                let clamped = max(5, min(50, Int(newValue.rounded())))
-                                update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
-                            }
-                        ),
-                        in: 5...50,
-                        step: 1
-                    )
-                    .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
-                    .accessibilityValue("\(alarmPercent)%")
-                    .accessibilityIdentifier("ride.display.alarm-slider")
-
-                } header: {
-                    Text(pevLocalizedText("ride.display.section.instruments"))
-                }
-
-                if !preferences.tiles.isEmpty {
+                if isLoading {
                     Section {
-                        ForEach(Array(preferences.tiles.enumerated()), id: \.element) { index, tile in
-                            HStack(spacing: 10) {
-                                Text(RideCockpitTelemetryFormatter.title(for: tile))
-                                    .foregroundStyle(.primary)
-                                Spacer(minLength: 8)
-                                Button {
-                                    moveTile(from: index, offset: -1)
-                                } label: {
-                                    Image(systemName: "arrow.up")
-                                        .frame(width: 32, height: 32)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(index == 0)
-                                .accessibilityLabel(
-                                    pevLocalizedText(
-                                        "ride.display.tile.move_up",
-                                        RideCockpitTelemetryFormatter.title(for: tile)
-                                    )
-                                )
-
-                                Button {
-                                    moveTile(from: index, offset: 1)
-                                } label: {
-                                    Image(systemName: "arrow.down")
-                                        .frame(width: 32, height: 32)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(index == preferences.tiles.count - 1)
-                                .accessibilityLabel(
-                                    pevLocalizedText(
-                                        "ride.display.tile.move_down",
-                                        RideCockpitTelemetryFormatter.title(for: tile)
-                                    )
-                                )
-                            }
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text(pevLocalizedText("ride.display.title"))
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
                         }
-                        .onMove { source, destination in
-                            update { prefs in
-                                prefs.tiles.move(fromOffsets: source, toOffset: destination)
-                            }
+                        .accessibilityIdentifier("ride.display.loading")
+                    }
+                }
+                if let loadError {
+                    Section {
+                        Text(loadError)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("ride.display.load-error")
+                        if let onRetryLoad {
+                            Button(pevLocalizedText("garage.action.retry"), action: onRetryLoad)
+                                .accessibilityIdentifier("ride.display.retry-load")
                         }
-                    } header: {
-                        Text(pevLocalizedText("ride.display.section.tile_order"))
+                    }
+                }
+                if let saveError {
+                    Section {
+                        Text(saveError)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("ride.display.save-error")
                     }
                 }
 
-                Section(pevLocalizedText("ride.display.section.tiles")) {
-                    ForEach(availableTiles, id: \.self) { tile in
-                        Toggle(
-                            RideCockpitTelemetryFormatter.title(for: tile),
-                            isOn: Binding(
-                                get: { preferences.tiles.contains(tile) },
-                                set: { enabled in
-                                    update { prefs in
-                                        if enabled {
-                                            if !prefs.tiles.contains(tile) {
-                                                prefs.tiles.append(tile)
-                                            }
-                                        } else {
-                                            prefs.tiles.removeAll { $0 == tile }
-                                        }
+                Section {
+                    HorizonFlatRow(
+                        title: pevLocalizedText("ride.display.session_strip"),
+                        leading: {
+                            Image(systemName: "rectangle.bottomthird.inset.filled").foregroundStyle(
+                                RideHorizonTheme.peach)
+                        },
+                        trailing: {
+                            Toggle(
+                                pevLocalizedText("ride.display.session_strip"),
+                                isOn: Binding(
+                                    get: { preferences.showSessionStrip },
+                                    set: { enabled in update { $0.showSessionStrip = enabled } }
+                                )
+                            )
+                            .labelsHidden()
+                            .accessibilityIdentifier("ride.display.session-strip")
+                        }
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+
+                Group {
+                    Section(pevLocalizedText("ride.display.section.face")) {
+                        ForEach(RideDisplayPreferencesCatalog.allFaceStyles, id: \.self) { style in
+                            Button {
+                                update { $0.faceStyle = style }
+                            } label: {
+                                HStack(alignment: .center, spacing: 12) {
+                                    RideHorizonPreviewThumbnail()
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(RideDisplayPreferencesCatalog.title(for: style))
+                                            .font(.body.weight(.semibold))
+                                            .foregroundStyle(RideHorizonTheme.ink)
+                                        Text(RideDisplayPreferencesCatalog.description(for: style))
+                                            .font(.footnote)
+                                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    }
+                                    Spacer(minLength: 8)
+                                    if preferences.faceStyle == style {
+                                        Image(systemName: "checkmark")
+                                            .font(.body.weight(.semibold))
+                                            .foregroundStyle(.tint)
                                     }
                                 }
-                            )
-                        )
-                        .accessibilityIdentifier("ride.display.tile.\(tile)")
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(preferences.faceStyle == style ? .isSelected : [])
+                            .accessibilityIdentifier("ride.display.face.\(style)")
+                        }
                     }
-                }
 
-            }
-            .disabled(editsDisabled)
+                    Section {
+                        Text("Headroom indicator · \(alarmPercent)%")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.peach)
+                            .accessibilityIdentifier("ride.display.alarm-label")
 
-            Section {
-                HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled) {}
-                    .accessibilityIdentifier("ride.display.preview-ride")
-                Button(pevLocalizedText("ride.display.reset_default"), role: .destructive) {
-                    let defaults = mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKind)
-                    onUpdate(mobileNormalizeRideDisplayPreferences(preferences: defaults))
+                        Slider(
+                            value: Binding(
+                                get: { Double(alarmPercent) },
+                                set: { newValue in
+                                    let clamped = max(5, min(50, Int(newValue.rounded())))
+                                    update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
+                                }
+                            ),
+                            in: 5...50,
+                            step: 1
+                        )
+                        .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
+                        .accessibilityValue("\(alarmPercent)%")
+                        .accessibilityIdentifier("ride.display.alarm-slider")
+
+                    } header: {
+                        Text(pevLocalizedText("ride.display.section.instruments"))
+                    }
+
+                    if !preferences.tiles.isEmpty {
+                        Section {
+                            ForEach(Array(preferences.tiles.enumerated()), id: \.element) { index, tile in
+                                HStack(spacing: 10) {
+                                    Text(RideCockpitTelemetryFormatter.title(for: tile))
+                                        .foregroundStyle(RideHorizonTheme.ink)
+                                    Spacer(minLength: 8)
+                                    Button {
+                                        moveTile(from: index, offset: -1)
+                                    } label: {
+                                        Image(systemName: "arrow.up")
+                                            .frame(width: 32, height: 32)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(index == 0)
+                                    .accessibilityLabel(
+                                        pevLocalizedText(
+                                            "ride.display.tile.move_up",
+                                            RideCockpitTelemetryFormatter.title(for: tile)
+                                        )
+                                    )
+
+                                    Button {
+                                        moveTile(from: index, offset: 1)
+                                    } label: {
+                                        Image(systemName: "arrow.down")
+                                            .frame(width: 32, height: 32)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(index == preferences.tiles.count - 1)
+                                    .accessibilityLabel(
+                                        pevLocalizedText(
+                                            "ride.display.tile.move_down",
+                                            RideCockpitTelemetryFormatter.title(for: tile)
+                                        )
+                                    )
+                                }
+                            }
+                            .onMove { source, destination in
+                                update { prefs in
+                                    prefs.tiles.move(fromOffsets: source, toOffset: destination)
+                                }
+                            }
+                        } header: {
+                            Text(pevLocalizedText("ride.display.section.tile_order"))
+                        }
+                    }
+
+                    Section(pevLocalizedText("ride.display.section.tiles")) {
+                        ForEach(availableTiles, id: \.self) { tile in
+                            Toggle(
+                                RideCockpitTelemetryFormatter.title(for: tile),
+                                isOn: Binding(
+                                    get: { preferences.tiles.contains(tile) },
+                                    set: { enabled in
+                                        update { prefs in
+                                            if enabled {
+                                                if !prefs.tiles.contains(tile) {
+                                                    prefs.tiles.append(tile)
+                                                }
+                                            } else {
+                                                prefs.tiles.removeAll { $0 == tile }
+                                            }
+                                        }
+                                    }
+                                )
+                            )
+                            .accessibilityIdentifier("ride.display.tile.\(tile)")
+                        }
+                    }
+
                 }
-                .disabled(isLoading)
-                .accessibilityIdentifier("ride.display.reset")
+                .disabled(editsDisabled)
+
+                Section {
+                    HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled) {}
+                        .accessibilityIdentifier("ride.display.preview-ride")
+                    Button(pevLocalizedText("ride.display.reset_default"), role: .destructive) {
+                        let defaults = mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKind)
+                        onUpdate(mobileNormalizeRideDisplayPreferences(preferences: defaults))
+                    }
+                    .disabled(isLoading)
+                    .accessibilityIdentifier("ride.display.reset")
+                }
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
         }
-        .scrollContentBackground(.hidden)
-        .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .horizonScreenCanvas()
         .tint(RideHorizonTheme.peach)
-        .navigationTitle(pevLocalizedText("ride.display.title"))
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
         .accessibilityIdentifier("ride.display.settings")
     }
 

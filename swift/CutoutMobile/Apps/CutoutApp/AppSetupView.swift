@@ -463,9 +463,8 @@ struct PhoneRideAlarmSettingsView: View {
             .padding(.bottom, 28)
         }
         .horizonScreenCanvas()
-        .navigationBarBackButtonHidden(false)
         #if os(iOS)
-            .toolbarVisibility(.visible, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
         #endif
         .task { model.refreshPhoneAlarmAuthorization() }
         .accessibilityIdentifier("settings.screen.alarms")
@@ -711,7 +710,7 @@ struct PhoneRideAlarmSettingsView: View {
                 systemImage: "applewatch",
                 description: Text(localizedAppText("watch.unsupported"))
             )
-            .navigationTitle(localizedAppText("more.watches.title"))
+
             .accessibilityIdentifier("setup.apple-watch.screen")
         }
     }
@@ -719,6 +718,7 @@ struct PhoneRideAlarmSettingsView: View {
 
 struct PermissionsView: View {
     let model: CutoutAppModel
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
@@ -756,7 +756,7 @@ struct PermissionsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: { dismiss() }),
                     title: localizedAppText("more.permissions.title"),
                     subtitle: localizedAppText("tune.section.on_this_phone")
                 )
@@ -801,9 +801,8 @@ struct PermissionsView: View {
             .padding(.bottom, 28)
         }
         .horizonScreenCanvas()
-        .navigationBarBackButtonHidden(false)
         #if os(iOS)
-            .toolbarVisibility(.visible, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
         #endif
         .task { model.refreshPhoneAlarmAuthorization() }
         .onChange(of: scenePhase) { _, phase in
@@ -815,6 +814,7 @@ struct PermissionsView: View {
 
 struct CommunityAccountView: View {
     @Bindable var charging: ChargingMapModel
+    @Environment(\.dismiss) private var dismiss
     let onAccountDeleted: () -> Void
     let onOpenChargingMap: () -> Void
     @State private var accountDeletion: ChargingCommunityAccountDeletion
@@ -834,7 +834,16 @@ struct CommunityAccountView: View {
     }
 
     var body: some View {
-        List {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }),
+                    title: localizedAppText("setup.account.section"),
+                    subtitle: "Community"
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             Section(localizedAppText("setup.account.section")) {
                 switch accountDeletion.state {
                 case .loading:
@@ -902,7 +911,8 @@ struct CommunityAccountView: View {
                     LabeledContent {
                         Text("\(charging.blockedChargingOperations.count)")
                             .foregroundStyle(
-                                charging.blockedChargingOperations.isEmpty ? Color.secondary : Color.orange
+                                charging.blockedChargingOperations.isEmpty
+                                    ? RideHorizonTheme.mutedInk : RideHorizonTheme.peach
                             )
                     } label: {
                         Label(localizedAppText("charging.sync.review"), systemImage: "arrow.triangle.2.circlepath")
@@ -914,10 +924,9 @@ struct CommunityAccountView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
-        .navigationTitle(localizedAppText("setup.account.section"))
-        .navigationBarBackButtonHidden(false)
+
         #if os(iOS)
-            .toolbarVisibility(.visible, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
         #endif
         .task { await accountDeletion.refresh() }
         .sheet(isPresented: $showsSyncIssues) {
@@ -971,18 +980,16 @@ struct CommunityAccountView: View {
 }
 
 struct PrivacySupportView: View {
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: { dismiss() }),
                     title: localizedAppText("more.help.title"),
                     subtitle: "Cutout"
                 )
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-            Section {
                 Link(destination: URL(string: "https://cutout.lol/privacy-policy")!) {
                     Label(localizedAppText("setup.privacy_policy"), systemImage: "hand.raised")
                 }
@@ -992,17 +999,16 @@ struct PrivacySupportView: View {
                     Label(localizedAppText("setup.support"), systemImage: "envelope")
                 }
                 .accessibilityIdentifier("setup.support")
-            } footer: {
                 Text(localizedAppText("more.help.privacy_summary"))
+                    .font(.footnote)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(RideHorizonTheme.canvas)
-        .navigationTitle(localizedAppText("more.help.title"))
-        .navigationBarBackButtonHidden(false)
+        .horizonScreenCanvas()
         #if os(iOS)
-            .toolbarVisibility(.visible, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
         #endif
         .accessibilityIdentifier("more.help.screen")
     }

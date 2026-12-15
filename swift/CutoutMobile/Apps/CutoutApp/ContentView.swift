@@ -486,7 +486,7 @@ struct ContentView: View {
 
     private func usesNativeNavigationBar(_ destination: CutoutAppRoute) -> Bool {
         switch destination {
-        case .capture, .captures, .watches, .permissions, .account, .help:
+        case .capture:
             true
         default:
             false
