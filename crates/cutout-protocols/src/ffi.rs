@@ -438,6 +438,20 @@ impl VescReadOnlySession {
         self.host.protocol_session().application_discovery()
     }
 
+    pub(crate) fn motor_configuration(&self) -> Option<crate::VescMotorConfiguration> {
+        self.host.protocol_session().motor_configuration()
+    }
+
+    pub(crate) fn set_motor_config_polling_paused(&mut self, paused: bool) {
+        self.host
+            .protocol_session_mut()
+            .set_motor_config_polling_paused(paused);
+    }
+
+    pub(crate) fn motor_config_polling_paused(&self) -> bool {
+        self.host.protocol_session().motor_config_polling_paused()
+    }
+
     pub(crate) fn settings_evidence(&self) -> crate::vesc_settings_session::VescSettingsEvidence {
         self.host.protocol_session().settings_evidence()
     }

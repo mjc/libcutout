@@ -87,6 +87,10 @@ pub(super) struct PhoneDriveControl {
 }
 
 impl DeviceConnectionSession {
+    pub(super) fn phone_drive_is_active(&self) -> bool {
+        self.phone_drive_control.activation.is_some()
+    }
+
     /// Reports standard VESC route support separately from explicit activation.
     #[must_use]
     pub fn phone_drive_availability(&self) -> PhoneDriveAvailability {

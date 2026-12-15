@@ -184,6 +184,13 @@ fn vesc_selective_values_frame() -> [u8; 28] {
     ]
 }
 
+fn vesc_voltage_only_frame(deci_volts: i16) -> Vec<u8> {
+    let mut payload = vec![50];
+    payload.extend_from_slice(&VescValuesMask::VOLTAGE_IN.bits().to_be_bytes());
+    payload.extend_from_slice(&deci_volts.to_be_bytes());
+    vesc_test_frame(&payload)
+}
+
 fn vesc_battery_motor_config_frame(battery_type: u8, cells: u8) -> Vec<u8> {
     let mut payload = vec![14];
     payload.extend_from_slice(&1_470_992_211_u32.to_be_bytes());
@@ -192,6 +199,7 @@ fn vesc_battery_motor_config_frame(battery_type: u8, cells: u8) -> Vec<u8> {
     payload.extend_from_slice(&1.0_f32.to_bits().to_be_bytes());
     payload.extend_from_slice(&0.090_f32.to_bits().to_be_bytes());
     payload.extend_from_slice(&[battery_type, cells]);
+    payload.extend_from_slice(&6.0_f32.to_bits().to_be_bytes());
     vesc_test_frame(&payload)
 }
 
@@ -207,6 +215,90 @@ fn vesc_test_frame(payload: &[u8]) -> Vec<u8> {
     frame.extend_from_slice(&crate::wire_crc::crc16_xmodem(payload).to_be_bytes());
     frame.push(3);
     frame
+}
+
+#[test]
+fn learned_vesc_pack_facts_reject_impossible_voltage_but_explicit_profile_remains_authoritative() {
+    let config = vesc_battery_motor_config_frame(0, 3);
+    let voltage = vesc_voltage_only_frame(750);
+
+    let mut learned = ReadOnlySession::<VescGenericModel>::default();
+    let mut output = Vec::new();
+    learned.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(0),
+            max_write_len: None,
+        }),
+        &mut output,
+    );
+    learned.handle(
+        SessionInput::Notification {
+            service: None,
+            channel: VESC_NOTIFY_CHANNEL,
+            bytes: &config,
+            monotonic_ms: ms(1),
+        },
+        &mut output,
+    );
+    let facts = learned
+        .motor_configuration()
+        .expect("controller config is exposed");
+    assert_eq!(facts.series_cells, Some(SeriesCount::new(3)));
+    assert_eq!(
+        facts.configured_capacity,
+        Some(cutout_core::Capacity::from_milliamp_hours(6_000))
+    );
+    assert_eq!(facts.wheel_diameter_micrometres, Some(90_000));
+    assert_eq!(
+        facts.rated_pack_energy,
+        Some(cutout_core::Energy::from_watt_hours(67))
+    );
+    learned.handle(
+        SessionInput::Notification {
+            service: None,
+            channel: VESC_NOTIFY_CHANNEL,
+            bytes: &voltage,
+            monotonic_ms: ms(2),
+        },
+        &mut output,
+    );
+    assert_eq!(
+        telemetry_events(&output)
+            .last()
+            .map(|delta| delta.battery_level_estimated),
+        Some(cutout_core::TelemetryFieldUpdate::Invalid)
+    );
+
+    let explicit = VescBoardProfile::without_geometry()
+        .with_vesc_battery_type(crate::VescBatteryType::LiIon, SeriesCount::new(3));
+    let mut configured = ReadOnlySession::<VescGenericModel>::with_decoder(
+        VescNotificationDecoder::with_board_profile(explicit),
+    );
+    let mut output = Vec::new();
+    configured.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(0),
+            max_write_len: None,
+        }),
+        &mut output,
+    );
+    configured.handle(
+        SessionInput::Notification {
+            service: None,
+            channel: VESC_NOTIFY_CHANNEL,
+            bytes: &voltage,
+            monotonic_ms: ms(1),
+        },
+        &mut output,
+    );
+    assert_eq!(
+        telemetry_events(&output)
+            .last()
+            .map(|delta| delta.battery_level_estimated),
+        Some(cutout_core::TelemetryFieldUpdate::Set(Measured::estimated(
+            cutout_core::BatteryLevel::from_percent(100)
+        )))
+    );
 }
 
 #[test]
@@ -1700,7 +1792,7 @@ fn generic_vesc_bounds_refloat_discovery_and_then_polls_only_standard_values() {
         "one bounded Refloat discovery query and standard values"
     );
     acknowledge_application_query(&mut session, &output, 0);
-    for at in [100, 1_000, 2_000] {
+    for at in [100, 1_000, 2_000, 2_100] {
         output.clear();
         session.handle(
             SessionInput::Tick {
@@ -1708,19 +1800,28 @@ fn generic_vesc_bounds_refloat_discovery_and_then_polls_only_standard_values() {
             },
             &mut output,
         );
+        let mut expected = Vec::new();
+        if at == 2_100 {
+            expected.push(SessionOutput::Transport(TransportAction::Write {
+                channel: VESC_WRITE_CHANNEL,
+                bytes: WritePayload::try_from_slice(&[2, 1, 14, 225, 206, 3])
+                    .expect("VESC motor config request fits"),
+                mode: WriteMode::WithoutResponse,
+            }));
+        }
+        expected.extend([
+            SessionOutput::Transport(TransportAction::Write {
+                channel: VESC_WRITE_CHANNEL,
+                bytes: WritePayload::try_from_slice(&[2, 1, 4, 64, 132, 3])
+                    .expect("standard values frame"),
+                mode: WriteMode::WithoutResponse,
+            }),
+            SessionOutput::Event(DeviceEvent::Tick {
+                monotonic_ms: ms(at),
+            }),
+        ]);
         assert_eq!(
-            output,
-            vec![
-                SessionOutput::Transport(TransportAction::Write {
-                    channel: VESC_WRITE_CHANNEL,
-                    bytes: WritePayload::try_from_slice(&[2, 1, 4, 64, 132, 3])
-                        .expect("standard values frame"),
-                    mode: WriteMode::WithoutResponse,
-                }),
-                SessionOutput::Event(DeviceEvent::Tick {
-                    monotonic_ms: ms(at)
-                })
-            ],
+            output, expected,
             "no repeated custom-app or implicit config traffic at {at}"
         );
     }
@@ -2751,6 +2852,7 @@ fn generic_vesc_current_fault_code_stays_raw_telemetry_not_fault_history() {
         }),
         ms(42),
         None,
+        false,
         &mut output,
     );
 
@@ -2789,6 +2891,7 @@ fn generic_vesc_selective_values_do_not_invent_absent_telemetry() {
         }),
         ms(42),
         Some(board_profile),
+        false,
         &mut output,
     );
 
@@ -2847,7 +2950,7 @@ fn standard_vesc_reported_input_current_does_not_require_geometry_or_pack_model(
         (0, BatteryCurrent::Zero),
     ] {
         values.input_current = cutout_core::ReportedBatteryCurrent::from_milliamps(raw);
-        let delta = vesc_values_to_delta(&values, ms(42), None);
+        let delta = vesc_values_to_delta(&values, ms(42), None, false);
         assert_eq!(delta.battery_current, Some(Measured::reported(expected)));
         assert_eq!(
             delta.battery_level_estimated,
@@ -2857,7 +2960,7 @@ fn standard_vesc_reported_input_current_does_not_require_geometry_or_pack_model(
     }
     values.present_fields = VescValuesMask::RPM;
     assert_eq!(
-        vesc_values_to_delta(&values, ms(43), None).battery_current,
+        vesc_values_to_delta(&values, ms(43), None, false).battery_current,
         None
     );
 }
@@ -2979,6 +3082,7 @@ fn generic_vesc_session_emits_battery_current_when_profile_reports_it() {
         }),
         ms(42),
         Some(board_profile),
+        false,
         &mut output,
     );
 
@@ -3004,7 +3108,7 @@ fn vesc_current_projection_normalizes_both_signs_and_preserves_raw_values() {
         ..VescValuesTelemetry::default()
     };
 
-    let discharge = vesc_values_to_delta(&values, ms(1), Some(profile));
+    let discharge = vesc_values_to_delta(&values, ms(1), Some(profile), false);
     assert_eq!(
         discharge.battery_current.map(|current| current.value),
         Some(BatteryCurrent::current_out(1_250))
@@ -3012,7 +3116,7 @@ fn vesc_current_projection_normalizes_both_signs_and_preserves_raw_values() {
     assert_eq!(values.input_current.as_milliamps(), 1_250);
 
     values.input_current = cutout_core::ReportedBatteryCurrent::from_milliamps(-2_500);
-    let regeneration = vesc_values_to_delta(&values, ms(2), Some(profile));
+    let regeneration = vesc_values_to_delta(&values, ms(2), Some(profile), false);
     assert_eq!(
         regeneration.battery_current.map(|current| current.value),
         Some(BatteryCurrent::current_in(2_500))
@@ -3020,13 +3124,13 @@ fn vesc_current_projection_normalizes_both_signs_and_preserves_raw_values() {
     assert_eq!(values.input_current.as_milliamps(), -2_500);
 
     assert_eq!(
-        vesc_values_to_delta(&values, ms(3), None).battery_current,
+        vesc_values_to_delta(&values, ms(3), None, false).battery_current,
         Some(Measured::reported(BatteryCurrent::current_in(2_500))),
         "a present DC input-current field does not require drivetrain or pack geometry"
     );
     values.present_fields = VescValuesMask::RPM;
     assert_eq!(
-        vesc_values_to_delta(&values, ms(4), None).battery_current,
+        vesc_values_to_delta(&values, ms(4), None, false).battery_current,
         None,
         "a selective packet must not publish an unselected current field"
     );

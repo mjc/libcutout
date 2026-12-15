@@ -26,6 +26,8 @@ pub struct DeviceConnectionSnapshot {
     pub connection: ConnectionAttemptSnapshot,
     /// Identity of the admitted decoder, if present.
     pub identity: Option<DeviceSessionIdentity>,
+    /// Attempt-local change counter for native observers of controller setup.
+    pub vesc_motor_configuration_revision: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -221,6 +223,7 @@ pub struct DeviceConnectionSession {
     last_input_at: MonotonicTimestamp,
     reported_series_cells: Option<cutout_core::SeriesCount>,
     vesc_board_profile: Option<crate::VescBoardProfile>,
+    vesc_motor_configuration_revision: u64,
     user_vesc_drivetrains: std::collections::BTreeMap<
         cutout_core::VescDrivetrainTarget,
         cutout_core::VescDrivetrainProfile,
@@ -527,6 +530,7 @@ impl DeviceConnectionSession {
         self.last_input_at = at;
         self.reported_series_cells = None;
         self.vesc_board_profile = None;
+        self.vesc_motor_configuration_revision = 0;
         self.user_vesc_drivetrains.clear();
         self.user_vehicle_classification = None;
         self.validation_grant = None;
@@ -895,13 +899,55 @@ impl DeviceConnectionSession {
             .reported_series_cells
             .map(|count| u16::from(count.get()));
         if identity.protocol == ProtocolFamily::Vesc {
-            let profile = self.vesc_board_profile?;
-            if let Some(count) = self.reported_series_cells
-                && profile.battery_profile?.series_cells != count
+            let configuration = self.vesc_motor_configuration_for_verified_attempt();
+            let profile = self.vesc_board_profile;
+            if let Some(energy) = profile
+                .and_then(|profile| profile.configured_pack_energy)
+                .filter(|energy| energy.as_watt_hours() > 0)
+            {
+                if let Some(reported) = self.reported_series_cells
+                    && profile
+                        .and_then(|profile| profile.battery_profile)
+                        .is_some_and(|battery| battery.series_cells != reported)
+                {
+                    return None;
+                }
+                return Some(energy);
+            }
+            if let (Some(explicit), Some(configuration)) = (
+                profile.and_then(|profile| profile.battery_profile),
+                configuration,
+            ) && configuration
+                .series_cells
+                .is_some_and(|series| series != explicit.series_cells)
             {
                 return None;
             }
-            return profile.configured_pack_energy;
+            let configured_series = configuration
+                .and_then(|configuration| configuration.series_cells)
+                .or_else(|| {
+                    profile.and_then(|profile| profile.battery_profile.map(|p| p.series_cells))
+                });
+            if let Some(count) = self.reported_series_cells
+                && configured_series.is_some_and(|configured| configured != count)
+            {
+                return None;
+            }
+            if let Some(voltage) = self
+                .device
+                .as_ref()
+                .map(DeviceSession::current_snapshot)
+                .and_then(|snapshot| snapshot.voltage)
+                && let Some(configuration) = configuration
+                && !configuration
+                    .voltage_is_plausible(cutout_core::Voltage::from_millivolts(voltage.value))
+            {
+                return None;
+            }
+            return configuration
+                .and_then(|configuration| configuration.rated_pack_energy)
+                .or_else(|| profile.and_then(|profile| profile.configured_pack_energy))
+                .filter(|energy| energy.as_watt_hours() > 0);
         }
         let wh = if let Some(model) = identity.model {
             crate::stock_pack_capacity_wh(model, series, None)
@@ -915,6 +961,24 @@ impl DeviceConnectionSession {
             return self.device.as_ref()?.catalog_pack_energy(series);
         };
         wh.map(cutout_core::Energy::from_watt_hours)
+    }
+
+    /// Returns read-only VESC motor configuration facts for the current verified attempt.
+    #[must_use]
+    pub fn vesc_motor_configuration(
+        &self,
+        token: &ConnectionAttemptToken,
+    ) -> Option<crate::VescMotorConfiguration> {
+        self.state.connection.is_verified(token).then_some(())?;
+        self.vesc_motor_configuration_for_verified_attempt()
+    }
+
+    fn vesc_motor_configuration_for_verified_attempt(
+        &self,
+    ) -> Option<crate::VescMotorConfiguration> {
+        let identity = self.device.as_ref()?.identity();
+        (identity.protocol == ProtocolFamily::Vesc)
+            .then(|| self.device.as_ref()?.vesc_motor_configuration())?
     }
 
     /// Selects usable capacity only for the protocol established in this attempt.
@@ -1176,44 +1240,20 @@ impl DeviceConnectionSession {
         if !self.state.connection.is_verified(token) {
             return None;
         }
-        if let SessionInputDto::Notification { monotonic_ms, .. }
-        | SessionInputDto::Tick { monotonic_ms }
-        | SessionInputDto::CommandAt { monotonic_ms, .. }
-        | SessionInputDto::LinkUp { monotonic_ms, .. } = input
-        {
-            self.last_input_at = self
-                .last_input_at
-                .max(MonotonicTimestamp::new(monotonic_ms.milliseconds));
-            self.state.settings.tick(self.last_input_at);
-        }
+        self.advance_connection_clock(input);
+        let motor_config_polling_paused = self.phone_drive_is_active();
         let device = self.device.as_mut()?;
-        if let SessionInputDto::CommandAt {
-            command,
-            monotonic_ms,
-        } = input
-        {
-            let command = cutout_core::DeviceCommand::from(*command);
-            let at = MonotonicTimestamp::new(monotonic_ms.milliseconds);
-            if command.safety_class() == cutout_core::SafetyClass::StationaryOnly {
-                let snapshot = device.current_snapshot();
-                let operating_state = cutout_core::RideOperatingState::resolve(
-                    snapshot.operating_state.map(Into::into),
-                    snapshot.charge_mode.map(|mode| mode.value.into()),
-                    snapshot
-                        .speed
-                        .map(|speed| cutout_core::Speed::from_millimetres_per_second(speed.value)),
-                );
-                let _ = device.arm_settings_writes(
-                    operating_state.into(),
-                    snapshot.speed.map(|speed| speed.value),
-                    at.get(),
-                );
-            }
-        }
+        device.set_vesc_motor_config_polling_paused(motor_config_polling_paused);
+        arm_stationary_vesc_settings(device, input);
         let identity_before = device.identity();
+        let configuration_before = device.vesc_motor_configuration();
         let framing_before = device.notification_buffer_state();
         let is_catalog = device.catalog_protocol_id().is_some();
         let mut result = device.ingest_typed(input);
+        if configuration_before != device.vesc_motor_configuration() {
+            self.vesc_motor_configuration_revision =
+                self.vesc_motor_configuration_revision.saturating_add(1);
+        }
         Self::filter_catalog_subscribe_outputs(is_catalog, &self.state.identity.gatt, &mut result);
         let catalog_protocol_id = device.catalog_protocol_id();
         Self::replay_pending_catalog_prefix(
@@ -1270,6 +1310,19 @@ impl DeviceConnectionSession {
             configured_vesc_drivetrains: self.configured_vesc_drivetrains(token),
             diagnostics,
         })
+    }
+
+    fn advance_connection_clock(&mut self, input: &SessionInputDto) {
+        if let SessionInputDto::Notification { monotonic_ms, .. }
+        | SessionInputDto::Tick { monotonic_ms }
+        | SessionInputDto::CommandAt { monotonic_ms, .. }
+        | SessionInputDto::LinkUp { monotonic_ms, .. } = input
+        {
+            self.last_input_at = self
+                .last_input_at
+                .max(MonotonicTimestamp::new(monotonic_ms.milliseconds));
+            self.state.settings.tick(self.last_input_at);
+        }
     }
 
     fn observe_bms_configuration(&mut self, outputs: &[SessionOutput]) {
@@ -1381,6 +1434,7 @@ impl DeviceConnectionSession {
         DeviceConnectionSnapshot {
             connection: self.state.connection.snapshot().clone(),
             identity: self.device.as_ref().map(DeviceSession::identity),
+            vesc_motor_configuration_revision: self.vesc_motor_configuration_revision,
         }
     }
 
@@ -1389,6 +1443,33 @@ impl DeviceConnectionSession {
     pub fn telemetry_snapshot(&self) -> Option<TelemetrySnapshotDto> {
         self.device.as_ref().map(DeviceSession::current_snapshot)
     }
+}
+
+fn arm_stationary_vesc_settings(device: &mut DeviceSession, input: &SessionInputDto) {
+    let SessionInputDto::CommandAt {
+        command,
+        monotonic_ms,
+    } = input
+    else {
+        return;
+    };
+    let command = cutout_core::DeviceCommand::from(*command);
+    if command.safety_class() != cutout_core::SafetyClass::StationaryOnly {
+        return;
+    }
+    let snapshot = device.current_snapshot();
+    let operating_state = cutout_core::RideOperatingState::resolve(
+        snapshot.operating_state.map(Into::into),
+        snapshot.charge_mode.map(|mode| mode.value.into()),
+        snapshot
+            .speed
+            .map(|speed| cutout_core::Speed::from_millimetres_per_second(speed.value)),
+    );
+    let _ = device.arm_settings_writes(
+        operating_state.into(),
+        snapshot.speed.map(|speed| speed.value),
+        monotonic_ms.milliseconds,
+    );
 }
 
 #[cfg(test)]

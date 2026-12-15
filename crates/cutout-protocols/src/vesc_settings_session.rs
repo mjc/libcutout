@@ -208,6 +208,14 @@ impl VescSettingsSession {
         }
     }
 
+    pub(crate) fn motor_configuration(&self) -> Option<crate::VescMotorConfiguration> {
+        self.read_only.motor_configuration()
+    }
+
+    pub(crate) fn set_motor_config_polling_paused(&mut self, paused: bool) {
+        self.read_only.set_motor_config_polling_paused(paused);
+    }
+
     pub(crate) fn new(board_profile: Option<VescBoardProfile>) -> Self {
         Self {
             read_only: board_profile.map_or_else(
@@ -858,7 +866,8 @@ impl VescSettingsSession {
 
     fn maybe_request_initial_config(&mut self, step: &mut DeviceSessionStep) {
         let evidence = self.read_only.settings_evidence();
-        if !supported_firmware_facts(&evidence)
+        if self.read_only.motor_config_polling_paused()
+            || !supported_firmware_facts(&evidence)
             || self.identity_invalidated
             || self.pending.is_some()
             || self.standalone_config_read != StandaloneConfigRead::Idle
@@ -884,6 +893,7 @@ impl VescSettingsSession {
     fn maybe_request_telemetry_motor_config(&mut self, step: &mut DeviceSessionStep) {
         let evidence = self.read_only.settings_evidence();
         if self.identity_invalidated
+            || self.read_only.motor_config_polling_paused()
             || self.pending.is_some()
             || self.standalone_config_read != StandaloneConfigRead::Idle
             || evidence.motor_config.is_some()

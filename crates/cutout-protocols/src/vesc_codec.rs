@@ -1,5 +1,5 @@
 use arrayvec::{ArrayString, ArrayVec};
-use cutout_core::{BatteryLevel, SeriesCount, VescControllerId};
+use cutout_core::{BatteryLevel, Capacity, Energy, SeriesCount, VescControllerId};
 use cutout_core::{
     Distance, Duration, DutyCycle, ElectricCharge, ElectricEnergy, PeakCurrent, PhaseCurrent,
     PlaneAngle, Power, Quantity, ReportedBatteryCurrent, RotationalSpeed, Speed, TachometerReading,
@@ -31,8 +31,14 @@ const VESC_COMM_GET_STATS: u8 = 128;
 const VESC_COMM_GET_MCCONF: u8 = 14;
 const VESC_COMM_GET_VALUES_SELECTIVE: u8 = 50;
 const VESC_COMM_GET_MCCONF_TEMP: u8 = 91;
-const VESC_MCCONF_SIGNATURE: u32 = 1_470_992_211;
-const VESC_MCCONF_SETUP_OFFSET: usize = 452;
+const VESC_MCCONF_SIGNATURE_V7: u32 = 1_470_992_211;
+const VESC_MCCONF_SETUP_OFFSET_V7: usize = 452;
+const VESC_MCCONF_SIGNATURE_ADV200: u32 = 471_314_414;
+const VESC_MCCONF_SETUP_OFFSET_ADV200: usize = 456;
+#[cfg(test)]
+const VESC_MCCONF_SIGNATURE: u32 = VESC_MCCONF_SIGNATURE_V7;
+#[cfg(test)]
+const VESC_MCCONF_SETUP_OFFSET: usize = VESC_MCCONF_SETUP_OFFSET_V7;
 const VESC_MCCONF_TEMP_SETUP_OFFSET: usize = 40;
 
 /// Parser-owned result for one VESC UART stream feed.
@@ -247,6 +253,11 @@ pub enum VescReadOnlyReply {
 
     /// Motor config facts used for display calculations.
     MotorConfig(VescMotorConfig),
+    /// A valid motor-configuration response whose firmware schema is not supported.
+    UnsupportedMotorConfig {
+        /// MCCONF signature advertised by the controller.
+        signature: u32,
+    },
 
     /// Motor setup config facts used for speed calculations.
     MotorSetupConfig(VescSpeedGeometry),
@@ -538,8 +549,103 @@ pub struct VescMotorConfig {
     /// Battery series cell count from VESC setup config.
     pub battery_cells: SeriesCount,
 
+    /// Configured battery capacity from VESC setup config, when positive and representable.
+    pub battery_capacity: Option<Capacity>,
+
+    /// Configured tire diameter from VESC setup config in micrometres.
+    pub wheel_diameter_micrometres: Option<u32>,
+
+    /// Configured motor pole count, even if another geometry field is invalid.
+    pub motor_poles: Option<u8>,
+
+    /// Configured gear ratio in thousandths, when valid and representable.
+    pub gear_ratio_milli: Option<u32>,
+
     // Retain the complete wire image for preserving, schema-checked settings writes.
     pub(crate) serialized: Vec<u8>,
+}
+
+/// Copyable read-only VESC motor configuration facts for a verified connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VescMotorConfiguration {
+    /// Battery chemistry selected in VESC motor setup.
+    pub battery_type: VescBatteryType,
+    /// Positive series-cell count selected in VESC motor setup.
+    pub series_cells: Option<SeriesCount>,
+    /// Positive configured battery capacity in milliamp-hours.
+    pub configured_capacity: Option<Capacity>,
+    /// Nominal pack voltage derived from the configured chemistry's VESC voltage range.
+    pub nominal_pack_voltage: Option<Voltage>,
+    /// Rated pack energy derived from nominal voltage and configured capacity.
+    pub rated_pack_energy: Option<Energy>,
+    /// Configured tire diameter in micrometres, independent of other geometry fields.
+    pub wheel_diameter_micrometres: Option<u32>,
+    /// Configured motor pole count when present.
+    pub motor_poles: Option<u8>,
+    /// Configured gear ratio in thousandths when valid.
+    pub gear_ratio_milli: Option<u32>,
+    /// Validated speed geometry when all required setup values are usable.
+    pub speed_geometry: Option<cutout_core::VescSpeedGeometry>,
+}
+
+impl VescMotorConfig {
+    /// Returns the validated pack and drivetrain facts suitable for live display.
+    #[must_use]
+    pub fn configuration(&self) -> VescMotorConfiguration {
+        let series_cells = (self.battery_cells.get() > 0).then_some(self.battery_cells);
+        let nominal_cell_mv = match self.battery_type {
+            // Nominal values match the averages used by VESC firmware.
+            VescBatteryType::LiIon => Some(3_700_u32),
+            VescBatteryType::LiIron => Some(3_200_u32),
+            VescBatteryType::LeadAcid => Some(2_230_u32),
+            VescBatteryType::Other(_) => None,
+        };
+        let nominal_pack_voltage = nominal_cell_mv
+            .zip(series_cells)
+            .and_then(|(cell_mv, series)| {
+                i32::try_from(cell_mv.checked_mul(u32::from(series.get()))?).ok()
+            })
+            .map(Voltage::from_millivolts);
+        let rated_pack_energy = nominal_pack_voltage
+            .zip(self.battery_capacity)
+            .and_then(|(voltage, capacity)| {
+                let voltage_mv = u32::try_from(voltage.as_millivolts()).ok()?;
+                let microwatt_hours =
+                    u64::from(voltage_mv).checked_mul(u64::from(capacity.as_milliamp_hours()))?;
+                let rounded_wh = microwatt_hours.checked_add(500_000)? / 1_000_000;
+                u32::try_from(rounded_wh).ok()
+            })
+            .filter(|watt_hours| *watt_hours > 0)
+            .map(Energy::from_watt_hours);
+        VescMotorConfiguration {
+            battery_type: self.battery_type,
+            series_cells,
+            configured_capacity: self.battery_capacity,
+            nominal_pack_voltage,
+            rated_pack_energy,
+            wheel_diameter_micrometres: self.wheel_diameter_micrometres,
+            motor_poles: self.motor_poles,
+            gear_ratio_milli: self.gear_ratio_milli,
+            speed_geometry: self.speed_geometry,
+        }
+    }
+}
+
+impl VescMotorConfiguration {
+    /// Whether voltage telemetry is plausible for these configured battery facts.
+    #[must_use]
+    pub fn voltage_is_plausible(self, pack_voltage: Voltage) -> bool {
+        let Some(series_cells) = self.series_cells else {
+            return true;
+        };
+        let full_cell_mv = match self.battery_type {
+            VescBatteryType::LiIon => 4_200_i32,
+            VescBatteryType::LiIron => 3_600_i32,
+            VescBatteryType::LeadAcid => 2_360_i32,
+            VescBatteryType::Other(_) => return true,
+        };
+        vesc_voltage_below_full_charge(pack_voltage, full_cell_mv, series_cells)
+    }
 }
 
 /// VESC battery type from motor setup config.
@@ -726,12 +832,14 @@ impl VescBoardProfile {
 
     /// Creates a profile from VESC motor config and a known cell voltage curve.
     #[must_use]
-    pub const fn from_motor_config(config: &VescMotorConfig) -> Self {
+    pub fn from_motor_config(config: &VescMotorConfig) -> Self {
         let profile = match config.speed_geometry {
             Some(geometry) => Self::from_speed_geometry(geometry),
             None => Self::without_geometry(),
         };
-        profile.with_vesc_battery_type(config.battery_type, config.battery_cells)
+        let mut profile = profile.with_vesc_battery_type(config.battery_type, config.battery_cells);
+        profile.configured_pack_energy = config.configuration().rated_pack_energy;
+        profile
     }
 
     /// Calculates signed road speed from eRPM.
@@ -765,6 +873,23 @@ impl VescBoardProfile {
 }
 
 impl VescBatteryProfile {
+    /// Whether voltage telemetry is plausible below the profile's full-charge ceiling.
+    #[must_use]
+    pub fn voltage_is_plausible(self, pack_voltage: Voltage) -> bool {
+        let full_cell_mv = match self.curve {
+            VescBatteryCurve::CellProfile(profile) => profile
+                .points
+                .last()
+                .map(|point| point.cell_voltage.as_microvolts() / 1_000),
+            VescBatteryCurve::VescLiIon => Some(4_200),
+            VescBatteryCurve::Linear { full_cell_mv, .. } => Some(full_cell_mv),
+        };
+        let Some(full_cell_mv) = full_cell_mv else {
+            return true;
+        };
+        vesc_voltage_below_full_charge(pack_voltage, full_cell_mv, self.series_cells)
+    }
+
     #[must_use]
     fn estimate_level_from_pack_voltage(self, voltage: Voltage) -> BatteryLevel {
         match self.curve {
@@ -784,6 +909,18 @@ impl VescBatteryProfile {
             ),
         }
     }
+}
+
+fn vesc_voltage_below_full_charge(
+    pack_voltage: Voltage,
+    full_cell_mv: i32,
+    series_cells: SeriesCount,
+) -> bool {
+    let maximum_pack_mv = full_cell_mv.saturating_mul(i32::from(series_cells.get()));
+    let tolerated_maximum_mv = maximum_pack_mv
+        .saturating_add(maximum_pack_mv / 100)
+        .saturating_add(500);
+    pack_voltage.as_millivolts() <= tolerated_maximum_mv
 }
 
 impl VescBatteryType {
@@ -1382,6 +1519,16 @@ fn decode_typed_reply(frame: &[u8]) -> Result<Option<VescReadOnlyReply>, VescCod
             decode_stats(body).map(|stats| Some(VescReadOnlyReply::Stats(stats)))
         }
         VESC_COMM_GET_MCCONF => {
+            let signature = body
+                .get(..4)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(u32::from_be_bytes)
+                .ok_or(VescCodecError::DecodeFailed)?;
+            if signature != VESC_MCCONF_SIGNATURE_V7 && signature != VESC_MCCONF_SIGNATURE_ADV200 {
+                return Ok(Some(VescReadOnlyReply::UnsupportedMotorConfig {
+                    signature,
+                }));
+            }
             decode_motor_config(body).map(|config| Some(VescReadOnlyReply::MotorConfig(config)))
         }
         VESC_COMM_GET_VALUES_SELECTIVE => {
@@ -1778,21 +1925,69 @@ fn decode_motor_config(body: &[u8]) -> Result<VescMotorConfig, VescCodecError> {
         .and_then(|bytes| bytes.try_into().ok())
         .map(u32::from_be_bytes)
         .ok_or(VescCodecError::DecodeFailed)?;
-    if signature != VESC_MCCONF_SIGNATURE {
-        return Err(VescCodecError::DecodeFailed);
-    }
+    let setup_offset = match signature {
+        VESC_MCCONF_SIGNATURE_V7 => VESC_MCCONF_SETUP_OFFSET_V7,
+        VESC_MCCONF_SIGNATURE_ADV200 => VESC_MCCONF_SETUP_OFFSET_ADV200,
+        _ => return Err(VescCodecError::DecodeFailed),
+    };
     let setup = body
-        .get(VESC_MCCONF_SETUP_OFFSET..)
+        .get(setup_offset..)
         .ok_or(VescCodecError::DecodeFailed)?;
     let (speed_geometry, next) = decode_setup_fields(setup)?;
     let battery_type = *setup.get(next).ok_or(VescCodecError::DecodeFailed)?;
     let battery_cells = *setup.get(next + 1).ok_or(VescCodecError::DecodeFailed)?;
+    let wheel_diameter_metres = read_vesc_f32_auto(setup, 5)?;
+    let wheel_diameter_micrometres = positive_metres_to_micrometres(wheel_diameter_metres);
+    let gear_ratio = read_vesc_f32_auto(setup, 1)?;
+    let gear_ratio_milli =
+        GearRatioDenominator::from_ratio(gear_ratio).map(GearRatioDenominator::as_milli);
+    let motor_poles = setup.first().copied().filter(|poles| *poles > 0);
+    let battery_capacity_ah = read_vesc_f32_auto(setup, next + 2)?;
+    let battery_capacity = positive_ah_to_capacity(battery_capacity_ah);
     Ok(VescMotorConfig {
         speed_geometry,
         battery_type: VescBatteryType::from_raw(battery_type),
         battery_cells: SeriesCount::new(battery_cells),
+        battery_capacity,
+        wheel_diameter_micrometres,
+        motor_poles,
+        gear_ratio_milli,
         serialized: body.to_vec(),
     })
+}
+
+fn positive_metres_to_micrometres(value: f32) -> Option<u32> {
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let micrometres = f64::from(value) * 1_000_000.0;
+    if !micrometres.is_finite() || micrometres > f64::from(u32::MAX) {
+        return None;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "The positive finite range check bounds this conversion."
+    )]
+    let micrometres = micrometres.round() as u32;
+    (micrometres > 0).then_some(micrometres)
+}
+
+fn positive_ah_to_capacity(value: f32) -> Option<Capacity> {
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let milliamp_hours = f64::from(value) * 1_000.0;
+    if !milliamp_hours.is_finite() || milliamp_hours > f64::from(u32::MAX) {
+        return None;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "The positive finite range check bounds this conversion."
+    )]
+    let milliamp_hours = milliamp_hours.round() as u32;
+    (milliamp_hours > 0).then(|| Capacity::from_milliamp_hours(milliamp_hours))
 }
 
 fn decode_speed_geometry(body: &[u8]) -> Result<VescSpeedGeometry, VescCodecError> {
@@ -2247,6 +2442,21 @@ mod tests {
 
         assert_eq!(config.battery_cells, SeriesCount::new(20));
         assert_eq!(config.battery_type, VescBatteryType::LiIon);
+        assert_eq!(
+            config.battery_capacity,
+            Some(Capacity::from_milliamp_hours(6_000))
+        );
+        assert_eq!(config.wheel_diameter_micrometres, Some(280_000));
+        assert_eq!(config.motor_poles, Some(30));
+        assert_eq!(config.gear_ratio_milli, Some(1_000));
+        assert_eq!(
+            config.configuration().rated_pack_energy,
+            Some(Energy::from_watt_hours(444))
+        );
+        assert_eq!(
+            config.configuration().nominal_pack_voltage,
+            Some(Voltage::from_millivolts(74_000))
+        );
         let geometry = config.speed_geometry.expect("valid speed geometry");
         assert_eq!(geometry.motor_pole_pairs, MotorPolePairs::new(15));
         assert_eq!(
@@ -2262,6 +2472,23 @@ mod tests {
     }
 
     #[test]
+    fn unknown_motor_config_signature_is_a_terminal_typed_reply() {
+        let frame = motor_config_frame_with_layout(0x1234_5678, 0, 0, 1.0, 0.1, 0, 10, 5.0);
+        assert_eq!(
+            VescReadOnlyCodec::decode_reply(&frame),
+            Ok(VescReadOnlyReply::UnsupportedMotorConfig {
+                signature: 0x1234_5678,
+            })
+        );
+
+        let truncated = frame_from_payload(&[VESC_COMM_GET_MCCONF, 0x12, 0x34]);
+        assert_eq!(
+            VescReadOnlyCodec::decode_reply(&truncated),
+            Err(VescCodecError::DecodeFailed)
+        );
+    }
+
+    #[test]
     fn motor_config_with_zero_cells_keeps_raw_facts_without_battery_estimate() {
         for motor_poles in [0, 30] {
             let frame = motor_config_frame(motor_poles, 1.0, 0.280, 0);
@@ -2272,6 +2499,7 @@ mod tests {
             };
             assert_eq!(config.battery_cells, SeriesCount::new(0));
             assert_eq!(config.battery_type, VescBatteryType::LiIon);
+            assert_eq!(config.wheel_diameter_micrometres, Some(280_000));
             assert_eq!(config.speed_geometry.is_some(), motor_poles != 0);
             assert_eq!(
                 VescBoardProfile::from_motor_config(&config)
@@ -2301,6 +2529,11 @@ mod tests {
             assert_eq!(config.battery_cells, SeriesCount::new(20));
             assert_eq!(config.battery_type, VescBatteryType::LiIon);
             assert_eq!(
+                config.wheel_diameter_micrometres,
+                (diameter.is_finite() && diameter > 0.0).then_some(280_000)
+            );
+            assert_eq!(config.motor_poles, (motor_poles > 0).then_some(motor_poles));
+            assert_eq!(
                 config.serialized.get(VESC_MCCONF_SETUP_OFFSET),
                 Some(&motor_poles)
             );
@@ -2320,6 +2553,77 @@ mod tests {
                 Some(BatteryLevel::from_percent(100))
             );
         }
+    }
+
+    #[test]
+    fn decodes_verified_legacy_adv200_and_current_v7_motor_configuration_layouts() {
+        for (signature, setup_offset, expected_cells) in [
+            (
+                VESC_MCCONF_SIGNATURE_ADV200,
+                VESC_MCCONF_SETUP_OFFSET_ADV200,
+                20,
+            ),
+            (VESC_MCCONF_SIGNATURE_V7, VESC_MCCONF_SETUP_OFFSET_V7, 20),
+        ] {
+            let frame = motor_config_frame_with_layout(
+                signature,
+                setup_offset,
+                30,
+                1.0,
+                0.083,
+                0,
+                expected_cells,
+                10.5,
+            );
+            let VescReadOnlyReply::MotorConfig(config) =
+                VescReadOnlyCodec::decode_reply(&frame).expect("supported MCCONF layout")
+            else {
+                panic!("expected motor config");
+            };
+            assert_eq!(config.battery_cells, SeriesCount::new(20));
+            assert_eq!(
+                config.battery_capacity,
+                Some(Capacity::from_milliamp_hours(10_500))
+            );
+            assert_eq!(config.wheel_diameter_micrometres, Some(83_000));
+            assert_eq!(
+                config.configuration().rated_pack_energy,
+                Some(Energy::from_watt_hours(777))
+            );
+        }
+    }
+
+    #[test]
+    fn missing_or_invalid_configured_capacity_never_produces_pack_energy() {
+        for capacity_ah in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            let frame = motor_config_frame_with_layout(
+                VESC_MCCONF_SIGNATURE_V7,
+                VESC_MCCONF_SETUP_OFFSET_V7,
+                30,
+                1.0,
+                0.083,
+                0,
+                20,
+                capacity_ah,
+            );
+            let VescReadOnlyReply::MotorConfig(config) =
+                VescReadOnlyCodec::decode_reply(&frame).expect("valid motor config")
+            else {
+                panic!("expected motor config");
+            };
+            assert_eq!(config.battery_capacity, None);
+            assert_eq!(config.configuration().rated_pack_energy, None);
+        }
+
+        let full = motor_config_frame(30, 1.0, 0.083, 20);
+        let payload_end = full.len() - 3;
+        let mut truncated_payload = full[3..payload_end].to_vec();
+        truncated_payload.truncate(truncated_payload.len() - 4);
+        let truncated = frame_from_payload(&truncated_payload);
+        assert!(matches!(
+            VescReadOnlyCodec::decode_reply(&truncated),
+            Err(VescCodecError::DecodeFailed)
+        ));
     }
 
     #[test]
@@ -3006,13 +3310,40 @@ mod tests {
         wheel_diameter_metres: f32,
         battery_cells: u8,
     ) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+        motor_config_frame_with_layout(
+            VESC_MCCONF_SIGNATURE,
+            VESC_MCCONF_SETUP_OFFSET,
+            motor_poles,
+            gear_ratio,
+            wheel_diameter_metres,
+            0,
+            battery_cells,
+            6.0,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The fixture controls fields at their schema-defined wire offsets."
+    )]
+    fn motor_config_frame_with_layout(
+        signature: u32,
+        setup_offset: usize,
+        motor_poles: u8,
+        gear_ratio: f32,
+        wheel_diameter_metres: f32,
+        battery_type: u8,
+        battery_cells: u8,
+        battery_capacity_ah: f32,
+    ) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
         let mut payload = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
         payload.push(VESC_COMM_GET_MCCONF);
-        push_bytes(&mut payload, &VESC_MCCONF_SIGNATURE.to_be_bytes());
-        pad_to(&mut payload, 1 + VESC_MCCONF_SETUP_OFFSET);
+        push_bytes(&mut payload, &signature.to_be_bytes());
+        pad_to(&mut payload, 1 + setup_offset);
         append_setup_fields(&mut payload, motor_poles, gear_ratio, wheel_diameter_metres);
-        payload.push(0);
+        payload.push(battery_type);
         payload.push(battery_cells);
+        push_bytes(&mut payload, &battery_capacity_ah.to_bits().to_be_bytes());
         frame_from_payload(&payload)
     }
 

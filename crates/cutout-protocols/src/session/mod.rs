@@ -838,6 +838,9 @@ pub struct VescNotificationDecoder {
     configured_board_profile: Option<VescBoardProfile>,
     user_drivetrain: Option<VescUserDrivetrain>,
     learned_board_profile: Option<VescBoardProfile>,
+    motor_configuration: Option<crate::VescMotorConfiguration>,
+    motor_config_polling_paused: bool,
+    application_resolved_at_ms: Option<u64>,
     #[cfg(feature = "capture-replay")]
     last_calculated_speed_geometry: Option<cutout_core::VescSpeedGeometry>,
     last_poll_ms: Option<u64>,
@@ -907,6 +910,9 @@ impl VescNotificationDecoder {
             configured_board_profile: Some(board_profile),
             user_drivetrain: None,
             learned_board_profile: None,
+            motor_configuration: None,
+            motor_config_polling_paused: false,
+            application_resolved_at_ms: None,
             #[cfg(feature = "capture-replay")]
             last_calculated_speed_geometry: None,
             last_poll_ms: None,
@@ -974,6 +980,9 @@ impl VescNotificationDecoder {
                 } else {
                     VescApplicationDiscovery::Absent
                 });
+            self.application_resolved_at_ms = (self.refloat_discovery.observed
+                == Some(VescApplicationDiscovery::Absent))
+            .then_some(monotonic_ms.get());
             if let ApplicationQueryProgress::Awaiting {
                 query_id,
                 submitted_at_ms,
@@ -1098,6 +1107,9 @@ impl ReadOnlyNotificationDecoder for VescNotificationDecoder {
         self.firmware_version = None;
         self.controller_id = None;
         self.learned_board_profile = None;
+        self.motor_configuration = None;
+        self.motor_config_polling_paused = false;
+        self.application_resolved_at_ms = None;
         self.refloat_stream_pending = false;
         self.generic_stream_pending = false;
         self.generic_prefix.clear();
@@ -1315,6 +1327,7 @@ impl VescNotificationDecoder {
                 deadline_ms,
                 ..
             } if at.get() >= *deadline_ms => {
+                self.application_resolved_at_ms = Some(at.get());
                 self.refloat_discovery.query = ApplicationQueryProgress::ResponseExpired {
                     query_id: *query_id,
                 };
@@ -1460,6 +1473,8 @@ impl VescNotificationDecoder {
             return;
         }
         self.last_poll_ms = Some(self.now_ms);
+        let application_was_pending =
+            self.refloat_discovery.application() == VescApplicationDiscovery::Pending;
         self.advance_application_query_deadlines(MonotonicTimestamp::new(self.now_ms));
         if self.refloat_discovery.application() == VescApplicationDiscovery::Refloat {
             let request = if self.refloat_stream.field_ids().is_some() {
@@ -1474,9 +1489,6 @@ impl VescNotificationDecoder {
                 RefloatReadOnlyRequest::AllData
             };
             push_vesc_read_request(VescReadOnlyRequest::Refloat(request), output);
-            if let Some(config_request) = self.next_motor_config_request() {
-                push_vesc_read_request(config_request, output);
-            }
         } else if self.refloat_discovery.observed.is_none()
             && let ApplicationQueryProgress::NotRequested = self.refloat_discovery.query
         {
@@ -1508,6 +1520,16 @@ impl VescNotificationDecoder {
             {
                 bytes.set_application_query(query);
             }
+        }
+        if !application_was_pending
+            && !self.motor_config_polling_paused
+            && self
+                .application_resolved_at_ms
+                .is_none_or(|resolved_at| self.now_ms.saturating_sub(resolved_at) >= 100)
+            && self.refloat_discovery.application() != VescApplicationDiscovery::Pending
+            && let Some(config_request) = self.next_motor_config_request()
+        {
+            push_vesc_read_request(config_request, output);
         }
         push_vesc_read_request(VescReadOnlyRequest::Values, output);
     }
@@ -1742,6 +1764,7 @@ impl VescNotificationDecoder {
         self.refloat_stream = RefloatStreamDecoder::new();
         self.refloat_stream_pending = false;
         self.refloat_discovery.observed = None;
+        self.application_resolved_at_ms = None;
         self.refloat_discovery.query = match &self.refloat_discovery.query {
             ApplicationQueryProgress::PartialUncertain { query_id }
             | ApplicationQueryProgress::Awaiting { query_id, .. }
@@ -1763,6 +1786,7 @@ impl VescNotificationDecoder {
     fn observe_vesc_reply(&mut self, reply: &VescReadOnlyReply, monotonic_ms: MonotonicTimestamp) {
         match reply {
             VescReadOnlyReply::MotorConfig(config) => {
+                self.motor_configuration = Some(config.configuration());
                 self.motor_settings_generation = self.motor_settings_generation.saturating_add(1);
                 self.motor_settings = crate::vesc_configuration::VescConfiguration::decode(
                     crate::vesc_configuration::VescConfigurationKind::Motor,
@@ -1774,6 +1798,16 @@ impl VescNotificationDecoder {
                 if self.configured_board_profile.is_none() {
                     self.learned_board_profile = Some(VescBoardProfile::from_motor_config(config));
                 }
+            }
+            VescReadOnlyReply::UnsupportedMotorConfig { .. } => {
+                self.motor_settings_generation = self.motor_settings_generation.saturating_add(1);
+                self.motor_configuration = None;
+                self.motor_settings = None;
+                self.learned_board_profile = self
+                    .learned_board_profile
+                    .and_then(VescBoardProfile::speed_geometry)
+                    .map(VescBoardProfile::from_speed_geometry);
+                self.motor_config_received = true;
             }
             VescReadOnlyReply::MotorSetupConfig(geometry) => {
                 self.motor_config_received = true;
@@ -1794,6 +1828,7 @@ impl VescNotificationDecoder {
                     self.motor_settings = None;
                     self.app_settings = None;
                     self.learned_board_profile = None;
+                    self.motor_configuration = None;
                     self.motor_config_received = false;
                     self.last_motor_config_poll_ms = None;
                     self.motor_config_attempts = 0;
@@ -1815,6 +1850,7 @@ impl VescNotificationDecoder {
                         self.motor_settings = None;
                         self.app_settings = None;
                         self.learned_board_profile = None;
+                        self.motor_configuration = None;
                         self.motor_config_received = false;
                         self.last_motor_config_poll_ms = None;
                         self.motor_config_attempts = 0;
@@ -1847,7 +1883,8 @@ impl VescNotificationDecoder {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "Parser metadata is passed together for one notification."
+        clippy::too_many_lines,
+        reason = "One bounded notification transaction owns parsing, state updates, and diagnostics."
     )]
     fn handle_vesc_notification(
         &mut self,
@@ -1886,8 +1923,13 @@ impl VescNotificationDecoder {
                         event_count =
                             event_count.saturating_add(SemanticEventCount::from_events(1));
                     }
-                    let geometry =
-                        push_vesc_reply(reply, monotonic_ms, self.board_profile(), output);
+                    let geometry = push_vesc_reply(
+                        reply,
+                        monotonic_ms,
+                        self.board_profile(),
+                        self.configured_board_profile.is_none(),
+                        output,
+                    );
                     #[cfg(feature = "capture-replay")]
                     if let Some(geometry) = geometry {
                         self.last_calculated_speed_geometry = Some(geometry);
@@ -1980,6 +2022,7 @@ const fn vesc_reply_event_count(reply: &VescReadOnlyReply) -> SemanticEventCount
             SemanticEventCount::from_events(1)
         }
         VescReadOnlyReply::MotorConfig(_)
+        | VescReadOnlyReply::UnsupportedMotorConfig { .. }
         | VescReadOnlyReply::MotorSetupConfig(_)
         | VescReadOnlyReply::CustomConfig { .. }
         | VescReadOnlyReply::CustomConfigDispatched
@@ -1993,6 +2036,7 @@ fn push_vesc_reply(
     reply: &VescReadOnlyReply,
     monotonic_ms: MonotonicTimestamp,
     board_profile: Option<VescBoardProfile>,
+    learned_profile: bool,
     output: &mut Vec<SessionOutput>,
 ) -> Option<cutout_core::VescSpeedGeometry> {
     let mut calculated_geometry = None;
@@ -2011,7 +2055,7 @@ fn push_vesc_reply(
             }),
         ))),
         VescReadOnlyReply::Values(values) => {
-            let delta = vesc_values_to_delta(values, monotonic_ms, board_profile);
+            let delta = vesc_values_to_delta(values, monotonic_ms, board_profile, learned_profile);
             calculated_geometry = delta
                 .speed
                 .and_then(|_| board_profile.and_then(VescBoardProfile::speed_geometry));
@@ -2026,6 +2070,7 @@ fn push_vesc_reply(
             )));
         }
         VescReadOnlyReply::MotorConfig(_)
+        | VescReadOnlyReply::UnsupportedMotorConfig { .. }
         | VescReadOnlyReply::MotorSetupConfig(_)
         | VescReadOnlyReply::CustomConfig { .. }
         | VescReadOnlyReply::CustomConfigDispatched
@@ -2079,6 +2124,7 @@ fn vesc_values_to_delta(
     values: &VescValuesTelemetry,
     monotonic_ms: MonotonicTimestamp,
     board_profile: Option<VescBoardProfile>,
+    learned_profile: bool,
 ) -> cutout_core::TelemetryDelta {
     cutout_core::TelemetryDelta {
         speed: values
@@ -2093,6 +2139,12 @@ fn vesc_values_to_delta(
             .then_some(Measured::reported(values.voltage)),
         battery_level_estimated: if values.present_fields.contains(VescValuesMask::VOLTAGE_IN) {
             board_profile
+                .filter(|profile| {
+                    !learned_profile
+                        || profile
+                            .battery_profile
+                            .is_none_or(|battery| battery.voltage_is_plausible(values.voltage))
+                })
                 .and_then(|profile| profile.battery_level_from_voltage(values.voltage))
                 .map_or(cutout_core::TelemetryFieldUpdate::Invalid, |value| {
                     cutout_core::TelemetryFieldUpdate::Set(Measured::estimated(value))
@@ -2968,6 +3020,20 @@ impl ReadOnlySession<VescGenericModel> {
     #[must_use]
     pub fn application_discovery(&self) -> VescApplicationDiscovery {
         self.decoder.refloat_discovery.application()
+    }
+
+    /// Current controller motor setup facts retained from a read-only MCCONF reply.
+    #[must_use]
+    pub fn motor_configuration(&self) -> Option<crate::VescMotorConfiguration> {
+        self.decoder.motor_configuration
+    }
+
+    pub(crate) fn set_motor_config_polling_paused(&mut self, paused: bool) {
+        self.decoder.motor_config_polling_paused = paused;
+    }
+
+    pub(crate) const fn motor_config_polling_paused(&self) -> bool {
+        self.decoder.motor_config_polling_paused
     }
 
     pub(crate) fn settings_evidence(&self) -> crate::vesc_settings_session::VescSettingsEvidence {

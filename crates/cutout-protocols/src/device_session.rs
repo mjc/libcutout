@@ -565,6 +565,22 @@ impl DeviceSession {
         }
     }
 
+    pub(crate) fn vesc_motor_configuration(&self) -> Option<crate::VescMotorConfiguration> {
+        match &self.engine {
+            DeviceSessionEngine::Vesc(session) => session.motor_configuration(),
+            DeviceSessionEngine::Veteran(_)
+            | DeviceSessionEngine::Begode(_)
+            | DeviceSessionEngine::Backfire(_)
+            | DeviceSessionEngine::ReadOnly(_) => None,
+        }
+    }
+
+    pub(crate) fn set_vesc_motor_config_polling_paused(&mut self, paused: bool) {
+        if let DeviceSessionEngine::Vesc(session) = &mut self.engine {
+            session.set_motor_config_polling_paused(paused);
+        }
+    }
+
     /// Returns parser diagnostics for the active protocol.
     #[must_use]
     pub fn diagnostics(&self) -> ParserDiagnosticsDto {
