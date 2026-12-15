@@ -232,22 +232,15 @@ struct RideMapRouteView: View {
             if detailOnly {
                 detailContent
             } else {
-                HorizonSegmentedControl(
-                    [
-                        .init(localizedAppText("ride_map.mode.live"), value: .live),
-                        .init(localizedAppText("ride_map.mode.history"), value: .history),
-                        .init(localizedAppText("charging.mode"), value: .charging),
-                    ], selection: $presentation.mode
-                )
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
-                // SwiftUI does not consistently forward identifiers from a
-                // segmented Picker itself to the UIKit accessibility tree. Keep
-                // the picker as the source of truth, but expose a stable wrapper
-                // for UI tests and assistive technology.
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("ride-map.mode-picker")
+                RideMapModeSwitcher(selection: $presentation.mode)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
+                    // SwiftUI does not consistently forward identifiers from a
+                    // segmented Picker itself to the UIKit accessibility tree. Keep
+                    // the picker as the source of truth, but expose a stable wrapper
+                    // for UI tests and assistive technology.
+                    .accessibilityElement(children: .contain)
 
                 switch presentation.mode {
                 case .live:

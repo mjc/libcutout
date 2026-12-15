@@ -227,14 +227,6 @@ struct VescDrivetrainEditorView: View {
                 HorizonScreenHeader(
                     style: .detail(onBack: { dismiss() }), title: localizedAppText("vesc.drivetrain.title"),
                     subtitle: drivetrainSubtitle)
-                Section {
-                    Text(drivetrainSubtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                }
-
                 if allowsVehicleKindEdit, let onSelectVehicleKind {
                     Section {
                         NavigationLink {
@@ -261,18 +253,16 @@ struct VescDrivetrainEditorView: View {
                     }
                 }
 
-                Section {
-                    field(.wheelDiameter, text: $editor.wheelDiameterMm)
-                    field(.motorPolePairs, text: $editor.motorPolePairs)
-                    field(.reduction, text: $editor.motorToWheelRatio)
-                } footer: {
-                    Text(
-                        drivetrainLocalizedFallback(
-                            "vesc.drivetrain.edit_explanation",
-                            fallback: "These values affect speed and distance on this phone."
-                        )
+                field(.wheelDiameter, text: $editor.wheelDiameterMm)
+                field(.motorPolePairs, text: $editor.motorPolePairs)
+                field(.reduction, text: $editor.motorToWheelRatio)
+                HorizonInfoBox(
+                    drivetrainLocalizedFallback(
+                        "vesc.drivetrain.edit_explanation",
+                        fallback: "These values affect speed and distance on this phone."
                     )
-                }
+                )
+                .accessibilityIdentifier("vesc.drivetrain.edit.explanation")
                 if editor.stage == .loading {
                     ProgressView(localizedAppText("vesc.drivetrain.loading"))
                 }
@@ -287,19 +277,20 @@ struct VescDrivetrainEditorView: View {
                         .accessibilityIdentifier("vesc.drivetrain.retry-load")
                     }
                 }
-                Section {
-                    HorizonPrimaryButton(
-                        drivetrainLocalizedFallback("vesc.drivetrain.review.cta", fallback: "Review changes"),
-                        isEnabled: !editor.isBusy && editor.hasLoaded
-                    ) {
-                        focusedField = nil
-                        isReviewing = true
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("vesc.drivetrain.review")
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+                HorizonPrimaryButton(
+                    drivetrainLocalizedFallback("vesc.drivetrain.review.cta", fallback: "Review changes"),
+                    isEnabled: !editor.isBusy && editor.hasLoaded
+                ) {
+                    focusedField = nil
+                    isReviewing = true
                 }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("vesc.drivetrain.review")
+                HorizonSecondaryButton("Cancel") {
+                    dismiss()
+                }
+                .disabled(editor.isSaving)
+                .accessibilityIdentifier("vesc.drivetrain.cancel")
             }.padding(.horizontal, 20).padding(.bottom, 24)
         }
         .scrollContentBackground(.hidden)
@@ -332,15 +323,7 @@ struct VescDrivetrainEditorView: View {
                     style: .detail(onBack: { returnToEditingPreservingValidation() }),
                     title: drivetrainLocalizedFallback("vesc.drivetrain.review.title", fallback: "Review changes"),
                     subtitle: localizedAppText("vesc.drivetrain.title"))
-                Section {
-                    Text(localizedAppText("vesc.drivetrain.title"))
-                        .font(.subheadline)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                }
-
-                Section {
+                VStack(spacing: 0) {
                     reviewRow(
                         label: localizedAppText(VescDrivetrainEditor.Field.wheelDiameter.labelKey),
                         value: displayedReviewValue(editor.wheelDiameterMm),
@@ -356,16 +339,15 @@ struct VescDrivetrainEditorView: View {
                         value: displayedReviewValue(editor.motorToWheelRatio),
                         identifier: "vesc.drivetrain.review.reduction"
                     )
-                } footer: {
-                    Text(
-                        drivetrainLocalizedFallback(
-                            "vesc.drivetrain.review.explanation",
-                            fallback:
-                                "This local profile changes how the phone calculates speed and distance without changing the controller."
-                        )
-                    )
-                    .accessibilityIdentifier("vesc.drivetrain.review.explanation")
                 }
+                HorizonInfoBox(
+                    drivetrainLocalizedFallback(
+                        "vesc.drivetrain.review.explanation",
+                        fallback:
+                            "This local profile changes how the phone calculates speed and distance without changing the controller."
+                    )
+                )
+                .accessibilityIdentifier("vesc.drivetrain.review.explanation")
 
                 if let failure = editor.failure {
                     Section {
@@ -375,36 +357,25 @@ struct VescDrivetrainEditorView: View {
                     }
                 }
 
-                Section {
-                    VStack(spacing: 12) {
-                        HorizonPrimaryButton(
-                            localizedAppText(editor.isSaving ? "vesc.drivetrain.saving" : "vesc.drivetrain.save"),
-                            isEnabled: !editor.isBusy && editor.hasLoaded
-                        ) {
-                            Task {
-                                if await editor.save(currentConnectionToken: currentConnectionToken) {
-                                    dismiss()
-                                }
+                VStack(spacing: 12) {
+                    HorizonPrimaryButton(
+                        localizedAppText(editor.isSaving ? "vesc.drivetrain.saving" : "vesc.drivetrain.save"),
+                        isEnabled: !editor.isBusy && editor.hasLoaded
+                    ) {
+                        Task {
+                            if await editor.save(currentConnectionToken: currentConnectionToken) {
+                                dismiss()
                             }
                         }
-                        .keyboardShortcut(.defaultAction)
-                        .accessibilityIdentifier("vesc.drivetrain.save")
-
-                        Button {
-                            returnToEditingPreservingValidation()
-                        } label: {
-                            Text(drivetrainLocalizedFallback("vesc.drivetrain.review.edit", fallback: "Edit values"))
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .background(
-                                    RideHorizonTheme.secondaryButtonFill, in: RoundedRectangle(cornerRadius: 14))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(editor.isSaving)
-                        .accessibilityIdentifier("vesc.drivetrain.edit-values")
                     }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("vesc.drivetrain.save")
+
+                    HorizonSecondaryButton("Cancel") {
+                        returnToEditingPreservingValidation()
+                    }
+                    .disabled(editor.isSaving)
+                    .accessibilityIdentifier("vesc.drivetrain.edit-values")
                 }
             }.padding(.horizontal, 20).padding(.bottom, 24)
         }
@@ -445,6 +416,8 @@ struct VescDrivetrainEditorView: View {
                 .foregroundStyle(RideHorizonTheme.peach)
                 .monospacedDigit()
         }
+        .padding(.vertical, 13)
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)
     }

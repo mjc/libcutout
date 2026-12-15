@@ -139,7 +139,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     private val speedValueView: TextView
     private val headroomValueView: TextView
     private val batteryValueView: TextView
-    private val legendRow = ui.row()
+    private val legendRow = ui.row().apply { tag = "ride_detail_speed_legend" }
     private val chartView = TimelineChartCanvasView(context).apply {
         tag = "ride_detail_timeline_canvas"
         contentDescription = context.getString(R.string.ride_detail_timeline_scrubber)
@@ -161,12 +161,16 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     init {
         tag = "ride_detail_timeline"
         orientation = VERTICAL
-        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        setPadding(0, ui.dp(8), 0, ui.dp(8))
         background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
 
         val headerRow = ui.row()
         headerRow.addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         headerRow.addView(gapBadgeView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        titleView.textSize = 20f
+        gapBadgeView.background = null
+        gapBadgeView.setPadding(0, 0, 0, 0)
+        gapBadgeView.setTextColor(HorizonChromeColors.PEACH)
         addView(headerRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         readoutCard = ui.column().apply {
@@ -189,15 +193,19 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             readoutCard,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
         )
+        readoutCard.visibility = View.GONE
 
         addView(
             chartView,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(152)).apply { topMargin = ui.dp(10) },
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(128)).apply { topMargin = ui.dp(8) },
         )
         addView(
             legendRow,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) },
         )
+        gapBadgeView.visibility = View.VISIBLE
+        seekBar.progressTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
+        seekBar.thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
         addView(
             seekBar,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
@@ -270,9 +278,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         dragHintView.setTextColor(HorizonChromeColors.MUTED_INK)
         for (i in 0 until metricLabelViews.size) metricLabelViews[i].setTextColor(HorizonChromeColors.MUTED_INK)
         gapBadgeView.setTextColor(HorizonChromeColors.PEACH)
-        gapBadgeView.background = ui.rounded(8, HorizonChromeColors.CANVAS, outlined = true).apply {
-            setStroke(ui.dp(1).coerceAtLeast(1), HorizonChromeColors.PEACH)
-        }
+        gapBadgeView.background = null
         updateLegend(timeline)
         chartView.refreshPalette()
         currentCursor?.let(::renderReadout)
@@ -380,6 +386,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         if (cursor.inGap) {
             speedValueView.text = gapLabel
             speedValueView.setTextColor(HorizonChromeColors.PEACH)
+            titleView.text = gapLabel
+            titleView.setTextColor(HorizonChromeColors.INK)
+            gapBadgeView.text = elapsedText
             headroomValueView.text = unavailable
             headroomValueView.setTextColor(HorizonChromeColors.MUTED_INK)
             batteryValueView.text = unavailable
@@ -393,6 +402,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         } ?: unavailable
         speedValueView.text = speedText
         speedValueView.setTextColor(if (cursor.speedMmPerS != null) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
+        titleView.text = speedText
+        titleView.setTextColor(HorizonChromeColors.INK)
+        gapBadgeView.text = elapsedText
 
         val headroomText = cursor.headroomPermille?.let {
             "${ridePermillePercentLabel(it.toLong()).text}%"
@@ -561,16 +573,10 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 rebuildGeometryCache(width, height)
             }
 
-            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), cornerRadius, cornerRadius, bgPaint)
-
             val plotLeft = padX
             val plotRight = (width - padX).coerceAtLeast(plotLeft + 1f)
             val plotTop = padY
             val plotBottom = (height - padY).coerceAtLeast(plotTop + 1f)
-
-            val midY = (plotTop + plotBottom) / 2f
-            canvas.drawLine(plotLeft, plotBottom, plotRight, plotBottom, gridPaint)
-            canvas.drawLine(plotLeft, midY, plotRight, midY, gridPaint)
 
             val geometry = cachedGeometry
             val gapRects = geometry.gapRects

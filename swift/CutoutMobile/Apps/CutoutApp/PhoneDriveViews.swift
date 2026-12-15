@@ -225,7 +225,20 @@ struct PhoneDriveSettingsSheet: View {
                     VStack(alignment: .leading, spacing: 20) {
                         HorizonScreenHeader(
                             style: .detail(onBack: { dismiss() }),
-                            title: localizedAppText("phone_control.title"))
+                            title: localizedAppText("phone_control.title"),
+                            subtitle: model.limitsSummaryText)
+                        HorizonFlatRow(title: localizedAppText("phone_control.throttle_current")) {
+                            EmptyView()
+                        } trailing: {
+                            Text(model.throttleAmpsText)
+                                .foregroundStyle(RideHorizonTheme.peach).monospacedDigit()
+                        }
+                        HorizonFlatRow(title: localizedAppText("phone_control.brake_current")) {
+                            EmptyView()
+                        } trailing: {
+                            Text(model.brakeAmpsText)
+                                .foregroundStyle(RideHorizonTheme.peach).monospacedDigit()
+                        }
                         if model.activationError || model.limitsError || model.settingsError {
                             VStack(alignment: .leading, spacing: 8) { phoneDriveSettingsFailures }
                                 .id(Self.settingsFailureID)

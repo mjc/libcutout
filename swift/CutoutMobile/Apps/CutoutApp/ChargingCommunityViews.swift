@@ -253,15 +253,13 @@ struct ChargingSyncIssuesView: View {
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(RideMapHorizonColors.warmApricotFill)
 
-                            Text(
+                            HorizonInfoBox(
                                 localizedAppText(
                                     issue.reason == .invalid
                                         ? "charging.sync.rejected"
                                         : "charging.sync.conflict_explanation"
                                 )
                             )
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
 
                             Text(localizedAppText(issue.action.messageKey))
                                 .font(.caption.weight(.semibold))
@@ -298,6 +296,8 @@ struct ChargingSyncIssuesView: View {
                         .accessibilityIdentifier("charging.sync.use-community")
                         if resolvingID == issue.operationId { ProgressView() }
                     }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .listRowSeparator(.hidden)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -306,10 +306,26 @@ struct ChargingSyncIssuesView: View {
             .foregroundStyle(RideHorizonTheme.ink)
             .tint(RideHorizonTheme.peach)
             .safeAreaInset(edge: .top, spacing: 0) {
-                HorizonScreenHeader(
-                    style: .detail(onBack: { dismiss() }),
-                    title: localizedAppText("charging.sync.review")
-                )
+                HStack(spacing: 10) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localizedAppText("ride_map.detail_back"))
+                    Text("Sync issues")
+                        .font(.headline.weight(.bold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(localizedAppText("ride.readings.done")) { dismiss() }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .padding(.horizontal, 12)
+                .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
             }
             .textSelection(.enabled)
             .disabled(resolvingID != nil)

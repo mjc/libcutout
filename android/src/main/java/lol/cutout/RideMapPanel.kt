@@ -25,6 +25,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.json.JSONArray
@@ -646,8 +647,13 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         ))
         if (style.getSource(CHARGING_SOURCE) == null) style.addSource(GeoJsonSource(CHARGING_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(CHARGING_LAYER) == null) style.addLayer(CircleLayer(CHARGING_LAYER, CHARGING_SOURCE).withProperties(
-            PropertyFactory.circleRadius(9f), PropertyFactory.circleColor(HorizonChromeColors.PEACH),
-            PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
+            PropertyFactory.circleRadius(11f), PropertyFactory.circleColor(HorizonChromeColors.PEACH),
+            PropertyFactory.circleStrokeColor(HorizonChromeColors.PEACH), PropertyFactory.circleStrokeWidth(1f),
+        ))
+        if (style.getLayer(CHARGING_GLYPH_LAYER) == null) style.addLayer(SymbolLayer(CHARGING_GLYPH_LAYER, CHARGING_SOURCE).withProperties(
+            PropertyFactory.textField("ϟ"), PropertyFactory.textSize(15f),
+            PropertyFactory.textColor(HorizonChromeColors.CANVAS), PropertyFactory.textIgnorePlacement(true),
+            PropertyFactory.textAllowOverlap(true),
         ))
         style.getSourceAs<GeoJsonSource>(CHARGING_SOURCE)?.setGeoJson(chargingFeatureCollection(chargingSpots, selectedChargingSpotId))
         if (style.getSource(USER_LOCATION_SOURCE) == null) {
@@ -811,6 +817,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         private const val GAP_SINGLETON_LAYER = "cutout-ride-route-gap-singleton-marker"
         private const val CHARGING_SOURCE = "cutout-charging-spots"
         private const val CHARGING_LAYER = "cutout-charging-spots-circles"
+        private const val CHARGING_GLYPH_LAYER = "cutout-charging-spots-lightning"
         private const val USER_LOCATION_SOURCE = "cutout-user-location"
         private const val USER_LOCATION_LAYER = "cutout-user-location-dot"
         private const val DETAIL_CURSOR_SOURCE = "cutout-ride-detail-cursor"
@@ -868,6 +875,7 @@ class RideMapPanel(
     }
     private val liveStatusDot = View(context).apply { visibility = View.GONE }
     private val liveStatus = ui.text(context.getString(R.string.ride_map_idle), 15f, true, HorizonChromeColors.MUTED_INK)
+    private val liveElapsed = ui.text("", 15f, true, HorizonChromeColors.INK).apply { gravity = Gravity.END }
     private val liveStatusRow = ui.row()
     private val liveActions = ui.row()
     private val liveSummary = ui.column().apply {
@@ -1026,6 +1034,7 @@ class RideMapPanel(
             metric.addView(ui.text(context.getString(label), 12f, false, HorizonChromeColors.MUTED_INK).also { liveMetricLabels += it })
             liveMetrics.addView(metric, LayoutParams(0, -2, 1f))
         }
+        liveMetricValues[0].setTextColor(HorizonChromeColors.PEACH)
         liveSummary.background = HorizonScreenChrome.roundedDrawable(context, 0xFF121019.toInt(), radiusDp = 0f)
         liveSummary.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(14))
         liveSummary.addView(liveMetrics, LayoutParams(-1, -2))
@@ -1037,6 +1046,8 @@ class RideMapPanel(
         }
         liveVehicle.setTextColor(HorizonChromeColors.INK)
         liveSummary.addView(liveVehicle, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        liveVehicle.visibility = View.GONE
+        liveStatusRow.addView(liveElapsed, LayoutParams(-2, -2))
         livePage.addView(liveWarning, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         buildLocationRecoveryCard()
         buildFinishReviewCard()
@@ -1639,6 +1650,8 @@ class RideMapPanel(
             MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY, MobileRideMapCoreTelemetryStateDto.ASSOCIATED_STALE -> HorizonChromeColors.PEACH
             else -> HorizonChromeColors.MUTED_INK
         })
+        liveMetricLabels[2].text = context.getString(R.string.live_map_climb)
+        liveMetricValues[2].text = context.getString(R.string.unavailable)
         val telemetryDescription = when (snapshot.telemetryState) {
             MobileRideMapCoreTelemetryStateDto.ASSOCIATED_FRESH -> context.getString(R.string.live_map_receiving_vehicle)
             MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY -> context.getString(R.string.live_map_waiting_vehicle)
@@ -1646,6 +1659,10 @@ class RideMapPanel(
             else -> ""
         }
         liveVehicle.contentDescription = listOf(liveVehicle.text, telemetryDescription).filter { it.isNotEmpty() }.joinToString(", ")
+        liveElapsed.text = liveMetricValues[1].text
+        liveMetricValues[1].visibility = View.GONE
+        liveMetricLabels[1].visibility = View.GONE
+        liveStatus.text = "${liveStatus.text} · ${liveVehicle.text}"
     }
 
     private fun duration(milliseconds: ULong): String = RideMetricFormatting.duration(milliseconds)

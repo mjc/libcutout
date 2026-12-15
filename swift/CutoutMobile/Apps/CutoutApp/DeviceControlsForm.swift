@@ -537,9 +537,26 @@ private struct DeviceSettingRow: View {
     }
 
     private var title: some View {
-        Text(localizedAppText(descriptor.labelKey))
-            .font(.body.weight(.semibold))
-            .accessibilityIdentifier("settings.control.\(descriptor.id)")
+        HStack(spacing: 10) {
+            Image(systemName: settingSymbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(RideHorizonTheme.peach)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            Text(localizedAppText(descriptor.labelKey))
+                .font(.body.weight(.semibold))
+                .accessibilityIdentifier("settings.control.\(descriptor.id)")
+        }
+    }
+
+    private var settingSymbol: String {
+        let key = descriptor.labelKey.lowercased()
+        if key.contains("light") { return "lightbulb" }
+        if key.contains("pedal") { return "slider.horizontal.3" }
+        if key.contains("limit") || key.contains("alarm") { return "bell" }
+        if key.contains("battery") || key.contains("voltage") { return "battery.100percent" }
+        if key.contains("motor") || key.contains("drive") { return "gearshape" }
+        return "slider.horizontal.3"
     }
 
     private var titleAndValue: some View {

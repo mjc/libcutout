@@ -34,69 +34,90 @@ struct ChargingSpotEditorView: View {
 
     private var isSaving: Bool { model.stage == .saving }
 
+    private var editorHeader: some View {
+        HStack(spacing: 10) {
+            Button(action: onCancel) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(localizedAppText("charging.editor.cancel"))
+            .accessibilityIdentifier("charging.editor.cancel")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.isEditing ? "Edit spot" : localizedAppText("charging.editor.title"))
+                    .font(.headline.weight(.bold))
+                Text("Community map")
+                    .font(.caption)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 52)
+        .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HorizonScreenHeader(
-                        style: .detail(onBack: onCancel),
-                        title: localizedAppText(
-                            model.isEditing ? "charging.editor.edit_title" : "charging.editor.title"),
-                        trailing: {
-                            HStack(spacing: 4) {
-                                Button(localizedAppText("charging.editor.cancel"), action: onCancel)
-                                    .disabled(isSaving)
-                                    .accessibilityIdentifier("charging.editor.cancel")
-                                Button(localizedAppText("charging.editor.save")) {
-                                    Task {
-                                        if let receipt = await model.save() {
-                                            focusedField = nil
-                                            onSaved(receipt)
-                                        }
-                                    }
-                                }
-                                .disabled(!model.canSave || isSaving)
-                                .accessibilityIdentifier("charging.editor.save")
+            VStack(spacing: 0) {
+                editorHeader
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        requiredDetails
+                        if model.hasInvalidOptionalDetails && !model.areOptionalDetailsExpanded {
+                            Button {
+                                model.areOptionalDetailsExpanded = true
+                            } label: {
+                                Label(
+                                    localizedAppText("charging.editor.error.optional_details"),
+                                    systemImage: "exclamationmark.circle.fill"
+                                )
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .foregroundStyle(.red)
                             }
+                            .accessibilityIdentifier("charging.editor.optional-details-error")
                         }
-                    )
-                    requiredDetails
-                    if model.hasInvalidOptionalDetails && !model.areOptionalDetailsExpanded {
-                        Button {
-                            model.areOptionalDetailsExpanded = true
+                        DisclosureGroup(isExpanded: $model.areOptionalDetailsExpanded) {
+                            optionalDetails
                         } label: {
-                            Label(
-                                localizedAppText("charging.editor.error.optional_details"),
-                                systemImage: "exclamationmark.circle.fill"
-                            )
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .foregroundStyle(.red)
+                            HorizonSectionLabel(localizedAppText("charging.editor.add_details"))
+                                .accessibilityIdentifier("charging.editor.add-details")
                         }
-                        .accessibilityIdentifier("charging.editor.optional-details-error")
                     }
-                    DisclosureGroup(isExpanded: $model.areOptionalDetailsExpanded) {
-                        optionalDetails
-                    } label: {
-                        HorizonSectionLabel(localizedAppText("charging.editor.add_details"))
-                            .accessibilityIdentifier("charging.editor.add-details")
-                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 28)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 28)
+                .horizonScreenCanvas()
+                .foregroundStyle(RideHorizonTheme.ink)
+                .textFieldStyle(HorizonTextFieldStyle())
+                #if os(iOS)
+                    .scrollDismissesKeyboard(.interactively)
+                #endif
+                #if os(iOS)
+                    .toolbar(.hidden, for: .navigationBar)
+                #endif
             }
-            .horizonScreenCanvas()
-            .foregroundStyle(RideHorizonTheme.ink)
-            .textFieldStyle(HorizonTextFieldStyle())
-            #if os(iOS)
-                .scrollDismissesKeyboard(.interactively)
-            #endif
-            #if os(iOS)
-                .toolbar(.hidden, for: .navigationBar)
-            #endif
         }
         .horizonScreenCanvas()
         .accessibilityIdentifier("charging.editor.screen")
         #if os(iOS)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HorizonPrimaryButton(localizedAppText("charging.editor.save"), isEnabled: model.canSave && !isSaving) {
+                    Task {
+                        if let receipt = await model.save() {
+                            focusedField = nil
+                            onSaved(receipt)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("charging.editor.save")
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if focusedField != nil {
                     HStack {
@@ -142,6 +163,61 @@ struct ChargingSpotEditorView: View {
 
     private var requiredDetails: some View {
         Section {
+            editorField(label: localizedAppText("charging.editor.name")) {
+                TextField("", text: $model.name)
+                    .focused($focusedField, equals: .name)
+                    .accessibilityLabel(localizedAppText("charging.editor.name"))
+                    .accessibilityIdentifier("charging.editor.name")
+            }
+            fieldFeedback(.name, identifier: "charging.editor.name.error")
+
+            editorField(label: localizedAppText("charging.details.connector")) {
+                if model.supplies.isEmpty {
+                    ChargingConnectorPicker(
+                        choices: model.connectorChoices,
+                        selection: model.plugWasEdited
+                            ? model.selectedPlug : (model.selectedPlug ?? model.suggestedPlug),
+                        onSelect: model.setSelectedPlug
+                    )
+                } else {
+                    Text(
+                        model.supplies.compactMap { $0.value() }.flatMap { $0.connectors }
+                            .map(ChargingSpotPresentation.connectorName).joined(separator: ", ")
+                    )
+                    .foregroundStyle(RideHorizonTheme.ink)
+                }
+            }
+            editorField(label: localizedAppText("charging.editor.outlet_count")) {
+                TextField(
+                    "",
+                    text: Binding(
+                        get: { String(model.outletCount) },
+                        set: { if let count = Int($0) { model.setOutletCount(count) } }
+                    )
+                )
+                #if os(iOS)
+                    .keyboardType(.numberPad)
+                #endif
+                .focused($focusedField, equals: .outletCount)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel(localizedAppText("charging.editor.outlet_count"))
+                .accessibilityIdentifier("charging.editor.outlet-count")
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(localizedAppText("charging.editor.access_note"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                HorizonInputBox {
+                    TextField("", text: $model.accessNote, axis: .vertical)
+                        .lineLimit(3...6)
+                        .frame(minHeight: 72, alignment: .topLeading)
+                        .focused($focusedField, equals: .accessNote)
+                        .accessibilityLabel(localizedAppText("charging.editor.access_note"))
+                        .accessibilityIdentifier("charging.editor.access-note")
+                }
+            }
+
             HorizonSectionLabel(localizedAppText("charging.editor.location.section"))
             coordinateFields
             HorizonSectionLabel(localizedAppText("charging.editor.details.section"))
@@ -163,27 +239,6 @@ struct ChargingSpotEditorView: View {
                 .accessibilityIdentifier("charging.editor.ev-paid")
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(localizedAppText("charging.editor.access_note"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField("", text: $model.accessNote, axis: .vertical)
-                    .lineLimit(3...6)
-                    .frame(minHeight: 72, alignment: .topLeading)
-                    .focused($focusedField, equals: .accessNote)
-                    .accessibilityLabel(localizedAppText("charging.editor.access_note"))
-                    .accessibilityIdentifier("charging.editor.access-note")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    if !isSaving && focusedField != .accessNote {
-                        focusedField = .accessNote
-                    }
-                }
-            )
             if !model.accessNote.isEmpty {
                 fieldFeedback(.accessNote, identifier: "charging.editor.access-note-error")
             }
@@ -206,6 +261,13 @@ struct ChargingSpotEditorView: View {
                 HorizonInfoBox(localizedAppText("charging.editor.error.coordinate"))
                     .accessibilityIdentifier("charging.editor.coordinate.error")
             }
+        }
+    }
+
+    private func editorField<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.ink)
+            HorizonInputBox(content: content)
         }
     }
 
@@ -337,41 +399,6 @@ struct ChargingSpotEditorView: View {
     }
 
     @ViewBuilder private var optionalDetails: some View {
-        LabeledContent(localizedAppText("charging.editor.outlet_count")) {
-            TextField(
-                "",
-                text: Binding(
-                    get: { String(model.outletCount) },
-                    set: { text in
-                        guard let count = Int(text) else { return }
-                        model.setOutletCount(count)
-                    }
-                )
-            )
-            #if os(iOS)
-                .keyboardType(.numberPad)
-            #endif
-            .focused($focusedField, equals: .outletCount)
-            .multilineTextAlignment(.trailing)
-            .accessibilityLabel(localizedAppText("charging.editor.outlet_count"))
-            .accessibilityIdentifier("charging.editor.outlet-count")
-        }
-
-        if model.supplies.isEmpty {
-            ChargingConnectorPicker(
-                choices: model.connectorChoices,
-                selection: model.plugWasEdited ? model.selectedPlug : (model.selectedPlug ?? model.suggestedPlug),
-                onSelect: model.setSelectedPlug
-            )
-        }
-
-        LabeledContent(localizedAppText("charging.editor.name")) {
-            TextField("", text: $model.name)
-                .focused($focusedField, equals: .name)
-                .accessibilityLabel(localizedAppText("charging.editor.name"))
-                .accessibilityIdentifier("charging.editor.name")
-        }
-        fieldFeedback(.name, identifier: "charging.editor.name.error")
         VStack(alignment: .leading, spacing: 8) {
             Text(localizedAppText("charging.editor.hours"))
                 .font(.subheadline)

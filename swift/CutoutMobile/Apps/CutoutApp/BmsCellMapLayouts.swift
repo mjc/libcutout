@@ -239,9 +239,10 @@ struct BmsPackLayout: View {
     }
 
     private func barColor(for group: BmsGroupSnapshot, lowestIndex: Int) -> Color {
-        if group.index == lowestIndex || group.index == snapshot.highestGroupIndex
-            || group.alertLevel == .warning || group.alertLevel == .critical
-        {
+        if group.alertLevel == .critical {
+            return Color(red: 0xFF / 255, green: 0x7D / 255, blue: 0x74 / 255)
+        }
+        if group.index == lowestIndex || group.alertLevel == .warning {
             return RideHorizonTheme.peach
         }
         return RideHorizonTheme.mint
@@ -337,7 +338,7 @@ struct BmsUnknownTopologyLayout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HorizonScreenHeader(
-                style: .detail(onBack: nil),
+                style: .detail(onBack: returnToRide),
                 title: bmsLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"),
                 subtitle: bmsLocalizedFallback("bms.unknown.subtitle", fallback: "Controller readings"))
 
@@ -554,7 +555,10 @@ struct BmsCellMapLayout: View {
     }
 
     private func slotGrid(_ slots: [CellMapSlot]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 8)], alignment: .leading, spacing: 8) {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 4), count: 5), alignment: .leading,
+            spacing: 4
+        ) {
             ForEach(slots) { slot in
                 switch slot {
                 case .reported(let group):
@@ -585,7 +589,10 @@ private struct BmsHorizonCellTile: View {
 
     private var barColor: Color {
         if !hasVoltage { return RideHorizonTheme.inputBorder.opacity(0.5) }
-        if isLowest || isHighest || group.alertLevel == .warning || group.alertLevel == .critical {
+        if group.alertLevel == .critical {
+            return Color(red: 0xFF / 255, green: 0x7D / 255, blue: 0x74 / 255)
+        }
+        if isLowest || group.alertLevel == .warning {
             return RideHorizonTheme.peach
         }
         return RideHorizonTheme.mint
@@ -626,15 +633,15 @@ private struct BmsHorizonCellTile: View {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(barColor)
                     .frame(height: 3)
-                    .padding(.horizontal, 6)
-                    .padding(.top, 2)
                     .accessibilityHidden(true)
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: minimumHeight)
-            .background(RideHorizonTheme.segmentedTrack, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(RideHorizonTheme.inputBorder, lineWidth: 1))
+            .padding(.top, 6)
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .bottom)
+            .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10).stroke(
+                    Color(red: 0x2F / 255, green: 0x27 / 255, blue: 0x3B / 255), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -703,7 +710,7 @@ private struct BmsMissingCellTile: View {
 
 private struct BmsSegmentedEnergyBar: View {
     let progress: Double
-    private let segmentCount = 28
+    private let segmentCount = 32
 
     var body: some View {
         let clamped = min(max(progress, 0), 1)

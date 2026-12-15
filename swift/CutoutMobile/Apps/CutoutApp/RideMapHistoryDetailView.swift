@@ -307,7 +307,7 @@ struct RideMapHistoryDetailView: View {
                                     coloredRouteSegments: coloredRouteSegments,
                                     mapLayerStyle: $mapLayerStyle
                                 )
-                                .frame(height: Self.mapHeight(for: visibleHeight))
+                                .frame(height: visibleHeight * 0.42)
                                 .overlay(alignment: .bottomTrailing) {
                                     if Self.shouldShowRetainedRouteRetry(
                                         hasMatchingProjection: projectionRideID == activeHistoryID,

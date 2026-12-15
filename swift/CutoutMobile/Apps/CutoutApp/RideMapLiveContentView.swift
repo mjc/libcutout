@@ -7,7 +7,7 @@ import SwiftUI
 #endif
 
 struct RideMapLiveContentView: View {
-    static let cameraControlSize: CGFloat = 56
+    static let cameraControlSize: CGFloat = 44
     static let drawerCornerRadius: CGFloat = 24
 
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
@@ -59,7 +59,6 @@ struct RideMapLiveContentView: View {
     @State private var awaitingLegacyStopResult = false
     @State private var awaitingLegacySaveResult = false
     @State private var didPlaceInitialCamera = false
-    @State private var drawerContentHeight: CGFloat = 0
 
     enum FinishReviewStep: Equatable {
         case review
@@ -79,18 +78,10 @@ struct RideMapLiveContentView: View {
         GeometryReader { viewport in
             let visibleHeight = RideViewportLayout.visibleHeight(
                 in: viewport, musicPlayerFrame: musicCompactPlayerFrame)
-            let maxDrawerHeight = min(visibleHeight, max(180, visibleHeight * 0.58))
-            let resolvedDrawerHeight: CGFloat? =
-                drawerContentHeight > 0 ? min(drawerContentHeight, maxDrawerHeight) : nil
-            let drawerShape = UnevenRoundedRectangle(
-                topLeadingRadius: Self.drawerCornerRadius,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: Self.drawerCornerRadius,
-                style: .continuous
-            )
+            let panelHeight = visibleHeight * 0.45
+            let mapHeight = visibleHeight - panelHeight
 
-            ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
                 RideMapCanvasView(
                     points: displayPoints,
                     routeID: routeID,
@@ -118,80 +109,71 @@ struct RideMapLiveContentView: View {
                         location: userLocationCenter
                     )
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                VStack(spacing: 0) {
-                    HStack {
-                        Spacer(minLength: 0)
-                        RideMapCameraControlsView(
-                            mode: cameraActionMode,
-                            palette: palette,
-                            action: performCameraAction
-                        )
-                    }
-                    .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity)
+                .frame(height: mapHeight)
+                .overlay(alignment: .bottomTrailing) {
+                    RideMapCameraControlsView(
+                        mode: cameraActionMode,
+                        palette: palette,
+                        action: performCameraAction
+                    )
+                    .padding(.trailing, 16)
                     .padding(.bottom, 12)
+                }
+                .accessibilityIdentifier("ride-map.live-map")
 
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            RideMapLiveStatusView(
-                                displayPointCount: displayPoints.count,
-                                snapshot: snapshot,
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        RideMapLiveStatusView(
+                            displayPointCount: displayPoints.count,
+                            snapshot: snapshot,
+                            isInitialSnapshotPending: isInitialSnapshotPending,
+                            availability: availability,
+                            storageError: storageError,
+                            vehicleName: vehicleName,
+                            mapError: mapError,
+                            telemetryState: telemetryState,
+                            pointsTruncated: pointsTruncated,
+                            segmentsOmittedByBudget: segmentsOmittedByBudget,
+                            segments: segments,
+                            canonicalBackgroundGapCount: canonicalBackgroundGapCount,
+                            saveFailed: saveAttemptFailed,
+                            isSaving: isCommandInFlight,
+                            palette: palette,
+                            onRetrySave: triggerSave,
+                            onKeepRideOpen: { saveAttemptFailed = false },
+                            onOpenHistory: onOpenHistory
+                        )
+                        RideMapSummaryView(
+                            snapshot: snapshot, speed: speed, vehicleName: vehicleName, climbText: climbText)
+                        RideMapControlsView(
+                            state: snapshot?.state,
+                            allowedActions: Self.allowedControlActions(
                                 isInitialSnapshotPending: isInitialSnapshotPending,
                                 availability: availability,
                                 storageError: storageError,
-                                vehicleName: vehicleName,
                                 mapError: mapError,
-                                telemetryState: telemetryState,
-                                pointsTruncated: pointsTruncated,
-                                segmentsOmittedByBudget: segmentsOmittedByBudget,
-                                segments: segments,
-                                canonicalBackgroundGapCount: canonicalBackgroundGapCount,
-                                saveFailed: saveAttemptFailed,
-                                isSaving: isCommandInFlight,
-                                palette: palette,
-                                onRetrySave: triggerSave,
-                                onKeepRideOpen: { saveAttemptFailed = false },
-                                onOpenHistory: onOpenHistory
-                            )
-                            RideMapSummaryView(snapshot: snapshot, speed: speed, vehicleName: vehicleName)
-                            RideMapControlsView(
-                                state: snapshot?.state,
-                                allowedActions: Self.allowedControlActions(
-                                    isInitialSnapshotPending: isInitialSnapshotPending,
-                                    availability: availability,
-                                    storageError: storageError,
-                                    mapError: mapError,
-                                    snapshotAllowedActions: snapshot?.allowedActions
-                                ),
-                                isDiscardConfirmationPresented: $isDiscardConfirmationPresented,
-                                pause: pause,
-                                resume: resume,
-                                save: triggerSave,
-                                stop: triggerStop,
-                                start: start
-                            )
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 16)
-                        .padding(.bottom, 16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.size.height
-                        } action: { height in
-                            if abs(drawerContentHeight - height) > 0.5 {
-                                drawerContentHeight = height
-                            }
-                        }
+                                snapshotAllowedActions: snapshot?.allowedActions
+                            ),
+                            isDiscardConfirmationPresented: $isDiscardConfirmationPresented,
+                            pause: pause,
+                            resume: resume,
+                            save: triggerSave,
+                            stop: triggerStop,
+                            start: start
+                        )
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: resolvedDrawerHeight)
-                    .frame(maxWidth: .infinity, maxHeight: maxDrawerHeight)
-                    .background(RideHorizonTheme.canvas, in: drawerShape)
-                    .clipShape(drawerShape)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("ride-map.live-viewport")
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: panelHeight)
+                .frame(maxWidth: .infinity)
+                .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("ride-map.live-viewport")
             }
             .frame(height: visibleHeight, alignment: .top)
             // Native scroll views extend into TabView's safe area; bound drawing
@@ -619,8 +601,8 @@ private struct RideMapCameraControlsView: View {
                 .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(RideHorizonTheme.ink)
-        .background(RideHorizonTheme.elevatedSurface, in: shape)
+        .foregroundStyle(Color(red: 1, green: 0xF5 / 255.0, blue: 0xE8 / 255.0))
+        .background(RideHorizonTheme.segmentedTrack, in: shape)
         .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
         .disabled(mode == .unavailable)
         .accessibilityLabel(localizedAppText(mode == .showFullRide ? "ride_map.show_full_ride" : "ride_map.recenter"))
@@ -638,12 +620,8 @@ private struct RideMapCameraControlsView: View {
 
     private var symbolName: String {
         switch mode {
-        case .following:
-            "location.fill"
-        case .notFollowing, .unavailable:
-            "location"
-        case .showFullRide:
-            "viewfinder"
+        case .following, .notFollowing, .showFullRide, .unavailable:
+            "scope"
         }
     }
 }

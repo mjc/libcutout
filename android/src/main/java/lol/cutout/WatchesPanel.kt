@@ -104,26 +104,7 @@ internal class WatchesPanel(
 
         page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.watches_title), "Companion devices", HorizonHeaderStyle.DETAIL))
         page.addView(ui.space(10))
-        page.addView(LinearLayout(context).apply {
-            gravity = android.view.Gravity.CENTER
-            orientation = LinearLayout.VERTICAL
-            minimumHeight = ui.dp(160)
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, HorizonChromeColors.INPUT_BORDER, 30f, 3f)
-            addView(TextView(context).apply {
-                text = "28.4"
-                textSize = 36f
-                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-                setTextColor(HorizonChromeColors.INK)
-            })
-            addView(TextView(context).apply { text = "mph"; textSize = 13f; setTextColor(HorizonChromeColors.MUTED_INK) })
-            addView(TextView(context).apply {
-                text = "58% headroom"
-                textSize = 14f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                setTextColor(HorizonChromeColors.PEACH)
-                setPadding(0, ui.dp(7), 0, 0)
-            })
-        }, LinearLayout.LayoutParams(ui.dp(128), ui.dp(160)).apply {
+        page.addView(WatchBezelPreview(context), LinearLayout.LayoutParams(ui.dp(150), ui.dp(164)).apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
             bottomMargin = ui.dp(18)
         })
@@ -157,6 +138,8 @@ internal class WatchesPanel(
             },
         )
         page.addView(ui.space(18))
+        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.watches_wear_help)))
+        page.addView(ui.space(12))
         page.addView(
             HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.watches_refresh), tag = "watches.refresh") { refresh() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -175,8 +158,8 @@ internal class WatchesPanel(
     ): WatchCardViews {
         val card = ui.column().apply {
             tag = cardTag
-            setPadding(0, ui.dp(12), 0, ui.dp(12))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            setPadding(0, ui.dp(8), 0, ui.dp(8))
+            setBackgroundColor(HorizonChromeColors.CANVAS)
         }
         val status = ui.text("", 15f, true).apply {
             tag = "$prefix.status"
@@ -197,14 +180,11 @@ internal class WatchesPanel(
                 addView(checkingBadge)
             },
         )
-        card.addView(ui.space(8))
         val errorBanner = ui.text("", 13f, color = 0xFFFF8A8A.toInt()).apply {
             tag = "$prefix.error"
             visibility = View.GONE
         }
         card.addView(errorBanner)
-        card.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(instructionsRes)))
-        card.addView(ui.space(10))
 
         val retryButton = ui.action(context.getString(R.string.watches_retry_check)) { onRetry() }.apply {
             tag = "$prefix.retry"
@@ -224,6 +204,9 @@ internal class WatchesPanel(
                 },
             )
         }
+        recoveryRow.visibility = View.GONE
+        retryButton.visibility = View.GONE
+        secondaryButton.visibility = View.GONE
         card.addView(recoveryRow)
         page.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         page.addView(HorizonScreenChrome.buildDivider(context))
@@ -338,6 +321,32 @@ internal class WatchesPanel(
     private companion object {
         const val TAG = "CutoutWatchesPanel"
         const val GARMIN_CONNECT_PACKAGE = "com.garmin.android.apps.connectmobile"
+    }
+}
+
+private class WatchBezelPreview(context: Context) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val frame = android.graphics.RectF()
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val cx = width / 2f
+        val top = height * .13f
+        val bottom = height * .87f
+        paint.color = 0xFF433945.toInt()
+        canvas.drawRoundRect(cx - 25 * density, 0f, cx + 25 * density, height.toFloat(), 12 * density, 12 * density, paint)
+        frame.set(cx - 66 * density, top, cx + 66 * density, bottom)
+        paint.color = 0xFF100D17.toInt(); canvas.drawRoundRect(frame, 28 * density, 28 * density, paint)
+        paint.color = 0xFF5A4F6B.toInt(); paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = 4 * density
+        canvas.drawRoundRect(frame, 28 * density, 28 * density, paint); paint.style = android.graphics.Paint.Style.FILL
+        paint.textAlign = android.graphics.Paint.Align.CENTER
+        paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+        paint.textSize = 35 * density; paint.color = HorizonChromeColors.INK
+        canvas.drawText("28.4", cx, top + 57 * density, paint)
+        paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+        paint.textSize = 13 * density; paint.color = HorizonChromeColors.MUTED_INK
+        canvas.drawText("mph", cx, top + 78 * density, paint)
+        paint.textSize = 14 * density; paint.color = HorizonChromeColors.PEACH
+        canvas.drawText("58% headroom", cx, top + 105 * density, paint)
     }
 }
 

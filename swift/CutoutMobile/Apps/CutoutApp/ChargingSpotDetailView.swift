@@ -38,17 +38,14 @@ struct ChargingSpotDetailView: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
                     metricsSummaryRow
 
                     directionsSection
 
                     keyValueRows
-
-                    if let input {
-                        suppliedDetails(input)
-                    }
                     actionArea
+                    if let input { suppliedDetails(input) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
@@ -87,28 +84,53 @@ struct ChargingSpotDetailView: View {
     }
 
     private var header: some View {
-        HorizonScreenHeader(
-            style: .detail(onBack: { dismiss() }),
-            title: input?.name ?? ChargingSpotPresentation.unknownName,
-            subtitle: subtitleText
-        ) {
+        HStack(spacing: 10) {
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "xmark")
-                    .foregroundStyle(RideHorizonTheme.ink)
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .accessibilityLabel(localizedAppText("ride.readings.done"))
-            .accessibilityIdentifier("charging.details.done")
+            .buttonStyle(.plain)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .accessibilityLabel(localizedAppText("ride_map.detail_back"))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(input?.name ?? ChargingSpotPresentation.unknownName)
+                    .font(.headline.weight(.bold))
+                    .lineLimit(1)
+                Text(subtitleText).font(.caption).foregroundStyle(RideHorizonTheme.mutedInk).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Menu {
+                if canEdit {
+                    Button(localizedAppText("charging.editor.delete"), role: .destructive) {
+                        confirmsDeletion = true
+                    }
+                }
+                Button(localizedAppText("ride.readings.done"), action: dismiss.callAsFunction)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(localizedAppText("captures.more_actions"))
             .disabled(isDeleting)
         }
-        .padding(.horizontal, -20)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 56)
+        .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+        .accessibilityIdentifier("charging.spot.details-header")
         .onGeometryChange(for: CGFloat.self) {
             $0.size.height
         } action: {
             headerHeight = $0
         }
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
     }
 
     private var subtitleText: String {
@@ -195,6 +217,8 @@ struct ChargingSpotDetailView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("charging.details.metrics")
+        .padding(.bottom, 12)
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
     }
 
     @ViewBuilder
@@ -224,7 +248,7 @@ struct ChargingSpotDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(palette.mutedInk)
+                .foregroundStyle(palette.ink)
             Text(value)
                 .font(.title3.weight(.bold).monospacedDigit())
                 .foregroundStyle(color)
@@ -281,7 +305,7 @@ struct ChargingSpotDetailView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(label)
                 .font(.subheadline)
-                .foregroundStyle(palette.mutedInk)
+                .foregroundStyle(palette.ink)
             Spacer(minLength: 8)
             Text(value)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
@@ -357,18 +381,7 @@ struct ChargingSpotDetailView: View {
     @ViewBuilder private var actionArea: some View {
         if canEdit || canReport {
             VStack(alignment: .leading, spacing: 12) {
-                if canEdit {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            editButton
-                            deleteButton
-                        }
-                        VStack(alignment: .leading, spacing: 12) {
-                            editButton
-                            deleteButton
-                        }
-                    }
-                }
+                if canEdit { editButton }
                 if canReport {
                     Button {
                         showsContentReport = true
@@ -386,7 +399,7 @@ struct ChargingSpotDetailView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(palette.mutedInk)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityIdentifier("charging.details.report")
                 }
                 if let errorKey {
@@ -401,19 +414,16 @@ struct ChargingSpotDetailView: View {
     }
 
     private var editButton: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return Button {
             onEdit(spot)
         } label: {
-            Label(localizedAppText("charging.editor.edit"), systemImage: "pencil")
+            Text(localizedAppText("charging.editor.edit"))
                 .font(.headline.weight(.bold))
                 .foregroundStyle(RideMapHorizonColors.warmApricotInk)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .padding(.horizontal, 14)
                 .background(RideMapHorizonColors.warmApricotFill, in: shape)
-                .overlay {
-                    shape.strokeBorder(RideMapHorizonColors.warmApricotFill, lineWidth: max(1.5, palette.borderWidth))
-                }
                 .contentShape(shape)
         }
         .buttonStyle(.plain)

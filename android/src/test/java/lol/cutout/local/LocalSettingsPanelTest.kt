@@ -155,17 +155,17 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             val search = panel.findViewWithTag<EditText>("settings.search")
             search.setText("zzzz-no-such-setting")
             assertTrue(panel.findViewWithTag<View>("settings.search.empty").isShown)
-            assertTrue(panel.findViewWithTag<Button>("settings.search.clear").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.search.clear").performClick())
             assertEquals("", search.text.toString())
 
             search.setText(numericLabel)
             assertTrue(descendants(panel).first { it.tag == numericDescriptor.id }.isShown)
 
-            val openDetail = panel.findViewWithTag<Button>("settings.open-detail.${numericDescriptor.id}")
+            val openDetail = panel.findViewWithTag<View>("settings.open-detail.${numericDescriptor.id}")
             assertTrue(openDetail.performClick())
             val detailEditor = panel.findViewWithTag<EditText>("settings.detail.editor")
             detailEditor.setText(targetText)
-            assertTrue(panel.findViewWithTag<Button>("settings.detail.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.review").performClick())
             assertTrue(panel.findViewWithTag<View>("settings.review.proposed-value").isShown)
 
             // Pressing Back from Review -> Edit -> Root preserves the search query.
@@ -174,17 +174,17 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             assertEquals(numericLabel, search.text.toString())
 
             // Re-enter Edit -> Review -> Send change.
-            assertTrue(panel.findViewWithTag<Button>("settings.open-detail.${numericDescriptor.id}").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.open-detail.${numericDescriptor.id}").performClick())
             panel.findViewWithTag<EditText>("settings.detail.editor").setText(targetText)
-            assertTrue(panel.findViewWithTag<Button>("settings.detail.review").performClick())
-            assertTrue(panel.findViewWithTag<Button>("settings.review.confirm").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.review.confirm").performClick())
             assertEquals(1, submitted.size)
             assertEquals(numericDescriptor.id, submitted.single().id)
 
             // Switching vehicles invalidates an open Review screen without sending.
-            assertTrue(panel.findViewWithTag<Button>("settings.open-detail.${numericDescriptor.id}").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.open-detail.${numericDescriptor.id}").performClick())
             panel.findViewWithTag<EditText>("settings.detail.editor").setText(targetText)
-            assertTrue(panel.findViewWithTag<Button>("settings.detail.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.review").performClick())
             val nextToken = requireNotNull(settings.connection.token).copy(
                 generation = settings.connection.generation + 1UL,
                 platformIdentifier = "other-vehicle",

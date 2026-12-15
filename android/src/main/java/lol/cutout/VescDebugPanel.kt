@@ -17,6 +17,11 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
     private val title get() = header.titleView
     private val subtitle get() = header.subtitleView
     private val metrics = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val unavailableInfo = HorizonScreenChrome.buildInfoBox(
+        context,
+        "Connect to a VESC controller to view live diagnostics.",
+        "vesc.debug.unavailable",
+    )
     private val metricValues = linkedMapOf<String, TextView>()
     private val metricDetails = linkedMapOf<String, TextView>()
     private val rows = linkedMapOf<String, Pair<LinearLayout, TextView>>()
@@ -32,17 +37,17 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
             setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
         }
         page.addView(content)
+        content.addView(unavailableInfo, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
         listOf(listOf("duty", "headroom"), listOf("board", "controller")).forEach { keys ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             keys.forEachIndexed { index, key ->
                 val tile = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    background = HorizonScreenChrome.roundedDrawable(context, 0xFF1C1725.toInt(), radiusDp = 14f)
-                    setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+                    setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
                     addView(TextView(context).apply { text = ui.label("vesc.debug.metric.$key"); textSize = 14f; setTextColor(HorizonChromeColors.MUTED_INK) })
                 }
                 metricValues[key] = TextView(context).apply {
-                    text = "—"; textSize = 26f; setTextColor(HorizonChromeColors.INK)
+                    text = "—"; textSize = 22f; setTextColor(HorizonChromeColors.PEACH)
                     tag = "vesc.debug.metric.$key"
                     tile.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
                 }
@@ -52,20 +57,21 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
                 }
                 row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = ui.dp(12) })
             }
-            metrics.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
+            metrics.addView(row, LinearLayout.LayoutParams(-1, -2))
+            metrics.addView(HorizonScreenChrome.buildDivider(context))
         }
         content.addView(metrics)
         listOf("session", "protocol", "state", "notifications", "pack_voltage", "battery_current", "motor_current", "footpad").forEach { key ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = ui.dp(52)
+                minimumHeight = ui.dp(48)
             }
             row.addView(TextView(context).apply {
                 text = ui.label("vesc.debug.row.$key"); textSize = 15f
                 setTextColor(HorizonChromeColors.MUTED_INK)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             val value = TextView(context).apply {
-                text = "—"; textSize = 16f; setTextColor(HorizonChromeColors.INK)
+                text = "—"; textSize = 16f; setTextColor(HorizonChromeColors.PEACH)
                 tag = "vesc.debug.row.$key"; gravity = Gravity.END
             }
             row.addView(value, LinearLayout.LayoutParams(0, -2, 1f))
@@ -93,6 +99,7 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
         title.text = session?.identity?.model?.takeIf(String::isNotBlank) ?: ui.label("vesc.debug.title")
         subtitle.text = phase
         metrics.visibility = if (snapshot == null) View.GONE else View.VISIBLE
+        unavailableInfo.visibility = if (snapshot == null) View.VISIBLE else View.GONE
         rows.forEach { (key, row) -> row.first.visibility = if (key == "session" || snapshot != null) View.VISIBLE else View.GONE }
         row("session", phase)
         if (snapshot == null) return

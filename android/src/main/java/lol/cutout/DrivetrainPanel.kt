@@ -62,7 +62,7 @@ class DrivetrainPanel(
         tag = "vesc.drivetrain.review"
         isEnabled = false
     }
-    private val cancelButton = ui.action(context.getString(R.string.cancel)) {
+    private val cancelButton = HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), "vesc.drivetrain.cancel") {
         cancelEdits()
     }.apply {
         tag = "vesc.drivetrain.cancel"
@@ -122,12 +122,7 @@ class DrivetrainPanel(
             editContainer.addView(editor, LayoutParams(-1, -2))
         }
         editContainer.addView(ui.space(14))
-        val noteCard = ui.column().apply {
-            tag = "vesc.drivetrain.phone-note"
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-            addView(ui.text(phoneImpactText, 14f, color = ui.muted))
-        }
+        val noteCard = HorizonScreenChrome.buildInfoBox(context, phoneImpactText, "vesc.drivetrain.phone-note")
         editContainer.addView(noteCard, LayoutParams(-1, -2))
         editContainer.addView(ui.space(8))
         editContainer.addView(feedback, LayoutParams(-1, -2))
@@ -140,37 +135,23 @@ class DrivetrainPanel(
 
     private fun buildReviewStep() {
         reviewContainer.addView(HorizonScreenChrome.buildHeader(context, resolveString(context, "vesc_drivetrain_review_changes", "Review changes"), ui.label("vesc.drivetrain.title"), HorizonHeaderStyle.DETAIL))
-        reviewContainer.addView(HorizonScreenChrome.buildInfoBox(context, phoneImpactText), LayoutParams(-1, -2))
-        reviewContainer.addView(ui.space(10))
-        reviewContainer.addView(ui.space(14))
-
-        val rowsCard = ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-            setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6))
-        }
+        reviewContainer.addView(ui.space(12))
         val items = listOf(
             ui.label("vesc.drivetrain.wheel_diameter") to reviewDiameterValue,
             ui.label("vesc.drivetrain.motor_pole_pairs") to reviewPolesValue,
             ui.label("vesc.drivetrain.reduction") to reviewReductionValue,
         )
         items.forEachIndexed { index, (label, valueView) ->
-            if (index > 0) rowsCard.addView(ui.divider())
+            if (index > 0) reviewContainer.addView(HorizonScreenChrome.buildDivider(context))
             val row = ui.row().apply {
                 setPadding(0, ui.dp(12), 0, ui.dp(12))
                 addView(ui.text(label, 15f), LayoutParams(0, -2, 1f))
                 addView(valueView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
             }
-            rowsCard.addView(row, LayoutParams(-1, -2))
+            reviewContainer.addView(row, LayoutParams(-1, -2))
         }
-        reviewContainer.addView(rowsCard, LayoutParams(-1, -2))
         reviewContainer.addView(ui.space(14))
-
-        val reviewNoteCard = ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-            addView(ui.text(phoneImpactText, 14f, color = ui.muted))
-        }
-        reviewContainer.addView(reviewNoteCard, LayoutParams(-1, -2))
+        reviewContainer.addView(HorizonScreenChrome.buildInfoBox(context, phoneImpactText), LayoutParams(-1, -2))
         reviewContainer.addView(ui.space(14))
         reviewContainer.addView(saveButton, LayoutParams(-1, -2))
         reviewContainer.addView(ui.space(8))

@@ -65,6 +65,7 @@ public enum DemoVehicleProfileCatalog {
 /// Picker section on Connect / Garage allowing riders to preview any demo vehicle profile.
 public struct DevicePickerDemoSection: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showsProfiles = false
 
     public let onSelectProfile: (MobileDemoVehicleProfileDto) -> Void
 
@@ -73,50 +74,79 @@ public struct DevicePickerDemoSection: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HorizonSectionLabel(pevLocalizedText("demo.section.title"))
-            Text(pevLocalizedText("demo.section.subtitle"))
-                .font(.subheadline)
-                .foregroundStyle(RideHorizonTheme.mutedInk)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ForEach(DemoVehicleProfileCatalog.allProfiles, id: \.self) { profile in
-                let kind = DemoVehicleProfileCatalog.vehicleKind(for: profile)
-                let title = DemoVehicleProfileCatalog.displayName(for: profile)
-                let subtitle = DemoVehicleProfileCatalog.subtitle(for: profile)
-                let key = DemoVehicleProfileCatalog.accessibilityKey(for: profile)
-
-                Button {
-                    onSelectProfile(profile)
-                } label: {
-                    Group {
-                        if dynamicTypeSize.isAccessibilitySize {
-                            VStack(alignment: .leading, spacing: 12) {
-                                profileSummary(kind: kind, title: title, subtitle: subtitle)
-                                startBadge
-                            }
-                        } else {
-                            HStack(spacing: 12) {
-                                profileSummary(kind: kind, title: title, subtitle: subtitle)
-                                startBadge
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(title)
-                .accessibilityValue(subtitle)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("demo.picker.profile.\(key)")
+        Button {
+            showsProfiles = true
+        } label: {
+            HorizonFlatRow(title: "Try a demo") {
+                Image(systemName: "play")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.peach)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+            } trailing: {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .accessibilityHidden(true)
             }
         }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("demo.picker.section")
+        .sheet(isPresented: $showsProfiles) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(pevLocalizedText("demo.section.subtitle"))
+                            .font(.subheadline)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 14)
+
+                        ForEach(DemoVehicleProfileCatalog.allProfiles, id: \.self) { profile in
+                            let kind = DemoVehicleProfileCatalog.vehicleKind(for: profile)
+                            let title = DemoVehicleProfileCatalog.displayName(for: profile)
+                            let subtitle = DemoVehicleProfileCatalog.subtitle(for: profile)
+                            let key = DemoVehicleProfileCatalog.accessibilityKey(for: profile)
+
+                            Button {
+                                showsProfiles = false
+                                onSelectProfile(profile)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    profileSummary(kind: kind, title: title, subtitle: subtitle)
+                                    startBadge
+                                }
+                                .padding(.horizontal, 4)
+                                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(title)
+                            .accessibilityValue(subtitle)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("demo.picker.profile.\(key)")
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .background(RideHorizonTheme.canvas.ignoresSafeArea())
+                .foregroundStyle(RideHorizonTheme.ink)
+                .navigationTitle(pevLocalizedText("demo.section.title"))
+                #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(pevLocalizedText("picker.capture_kind.done")) { showsProfiles = false }
+                    }
+                }
+            }
+            .tint(RideHorizonTheme.peach)
+            .accessibilityIdentifier("demo.picker.profiles")
+        }
     }
 
     private func profileSummary(kind: MobileVehicleKindDto, title: String, subtitle: String) -> some View {

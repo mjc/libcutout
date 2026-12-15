@@ -39,7 +39,7 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
         orientation = VERTICAL
         tag = "captures.send.progress"
         setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1C1725.toInt(), radiusDp = 14f)
+        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
         label.setTextColor(HorizonChromeColors.INK)
         bytes.setTextColor(HorizonChromeColors.MUTED_INK)
         addView(ui.row().apply {

@@ -4,6 +4,54 @@ import SwiftUI
 enum RideMapHorizonColors {
     static let warmApricotFill = RideHorizonTheme.peach
     static let warmApricotInk = Color(red: 0x11 / 255.0, green: 0x0E / 255.0, blue: 0x10 / 255.0)
+    static let mapSwitcherFill = Color(red: 0x1A / 255, green: 0x15 / 255, blue: 0x24 / 255)
+    static let mapSwitcherActive = Color(red: 0x43 / 255, green: 0x37 / 255, blue: 0x4F / 255)
+    static let mapSwitcherInactive = Color(red: 0x9C / 255, green: 0x8F / 255, blue: 0xA8 / 255)
+}
+
+struct RideMapModeSwitcher: View {
+    @Binding var selection: RideMapPresentationState.Mode
+
+    private let segments: [(String, RideMapPresentationState.Mode)]
+
+    init(selection: Binding<RideMapPresentationState.Mode>) {
+        self._selection = selection
+        self.segments = [
+            (localizedAppText("ride_map.mode.live"), .live),
+            (localizedAppText("ride_map.mode.history"), .history),
+            (localizedAppText("charging.mode"), .charging),
+        ]
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                let title = segment.0
+                let mode = segment.1
+                let isSelected = selection == mode
+                Button {
+                    selection = mode
+                } label: {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(
+                            isSelected
+                                ? Color(red: 1, green: 0xF5 / 255.0, blue: 0xE8 / 255.0)
+                                : RideMapHorizonColors.mapSwitcherInactive
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(isSelected ? RideMapHorizonColors.mapSwitcherActive : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(RideMapHorizonColors.mapSwitcherFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ride-map.mode-picker")
+    }
 }
 
 struct RideMapControlsView: View {
@@ -53,7 +101,7 @@ struct RideMapControlsView: View {
         case .recording:
             RideMapAdaptiveControls {
                 if allows(.pause) { pauseButton }
-                if allows(.stop) { stopButton(prominent: true) }
+                if allows(.stop) { stopButton(prominent: false) }
             }
         case .resumable:
             VStack(spacing: Self.controlSpacing) {
@@ -109,10 +157,9 @@ struct RideMapControlsView: View {
             title: localizedAppText("ride_map.stop"),
             systemImage: "stop.fill",
             role: .destructive,
-            fill: prominent ? palette.elevatedCard : palette.warningFill,
-            foreground: prominent ? palette.ink : palette.warningInk,
-            border: prominent ? palette.border : palette.warningBorder,
-            borderWidth: max(1.5, palette.borderWidth),
+            fill: RideHorizonTheme.secondaryButtonFill,
+            foreground: RideHorizonTheme.ink,
+            border: RideHorizonTheme.secondaryButtonFill,
             identifier: "ride-map.stop",
             action: stop
         )

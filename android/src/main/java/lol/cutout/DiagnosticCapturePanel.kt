@@ -846,7 +846,10 @@ class DiagnosticCapturePanel(
     private fun section(title: String, build: LinearLayout.() -> Unit) {
         val block = ui.column().apply {
             addView(HorizonScreenChrome.buildSectionLabel(context, title).apply { isAccessibilityHeading = true })
-            addView(ui.column().apply { build() })
+            addView(ui.column().apply {
+                setBackgroundColor(HorizonChromeColors.CANVAS)
+                build()
+            })
         }
         content.addView(block)
     }
@@ -860,8 +863,12 @@ class DiagnosticCapturePanel(
     }
 
     internal fun historyRow(entry: MobileLiveCaptureHistoryEntryDto): View {
-        val row = ui.column()
-        row.addView(ui.text(entry.recording?.advertisedName ?: entry.platformIdentifier, 17f, true))
+        val row = ui.column().apply {
+            setPadding(0, ui.dp(8), 0, ui.dp(8))
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        }
+        row.addView(ui.text(entry.recording?.advertisedName ?: entry.platformIdentifier, 16f, true))
         val started = Date(entry.startedAtMilliseconds.toLong())
         row.addView(ui.text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(started), 14f, color = ui.muted))
         row.addView(

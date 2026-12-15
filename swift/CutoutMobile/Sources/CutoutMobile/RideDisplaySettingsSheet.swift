@@ -78,8 +78,9 @@ public struct RideDisplaySettingsView: View {
                             RideHorizonTheme.ink
                         ).padding(14)
                     }
-                    .frame(height: 132).clipShape(RoundedRectangle(cornerRadius: 16))
-                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    .aspectRatio(16 / 9, contentMode: .fill)
+                    .frame(maxHeight: 155)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
                     .accessibilityIdentifier("ride.display.preview")
                 }
                 if isLoading {
@@ -130,9 +131,26 @@ public struct RideDisplaySettingsView: View {
                             .accessibilityIdentifier("ride.display.session-strip")
                         }
                     )
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
                 }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Headroom indicator · \(alarmPercent)%")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.peach)
+                        .accessibilityIdentifier("ride.display.alarm-label")
+                    Slider(
+                        value: Binding(
+                            get: { Double(alarmPercent) },
+                            set: { newValue in
+                                let clamped = max(5, min(50, Int(newValue.rounded())))
+                                update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
+                            }
+                        ), in: 5...50, step: 1
+                    )
+                    .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
+                    .accessibilityValue("\(alarmPercent)%")
+                    .accessibilityIdentifier("ride.display.alarm-slider")
+                }
+                .disabled(editsDisabled)
 
                 Group {
                     Section(pevLocalizedText("ride.display.section.face")) {
@@ -163,30 +181,6 @@ public struct RideDisplaySettingsView: View {
                             .accessibilityAddTraits(preferences.faceStyle == style ? .isSelected : [])
                             .accessibilityIdentifier("ride.display.face.\(style)")
                         }
-                    }
-
-                    Section {
-                        Text("Headroom indicator · \(alarmPercent)%")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.peach)
-                            .accessibilityIdentifier("ride.display.alarm-label")
-
-                        Slider(
-                            value: Binding(
-                                get: { Double(alarmPercent) },
-                                set: { newValue in
-                                    let clamped = max(5, min(50, Int(newValue.rounded())))
-                                    update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
-                                }
-                            ),
-                            in: 5...50,
-                            step: 1
-                        )
-                        .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
-                        .accessibilityValue("\(alarmPercent)%")
-                        .accessibilityIdentifier("ride.display.alarm-slider")
-
-                    } header: {
-                        Text(pevLocalizedText("ride.display.section.instruments"))
                     }
 
                     if !preferences.tiles.isEmpty {
@@ -266,6 +260,8 @@ public struct RideDisplaySettingsView: View {
                 Section {
                     HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled) {}
                         .accessibilityIdentifier("ride.display.preview-ride")
+                    HorizonSecondaryButton(pevLocalizedText("music.done")) { dismiss() }
+                        .accessibilityIdentifier("ride.display.done")
                     Button(pevLocalizedText("ride.display.reset_default"), role: .destructive) {
                         let defaults = mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKind)
                         onUpdate(mobileNormalizeRideDisplayPreferences(preferences: defaults))

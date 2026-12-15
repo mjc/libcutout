@@ -125,15 +125,16 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     init {
         tag = "ride_history_weekly_chart"
         orientation = VERTICAL
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 18f)
+        titleView.visibility = View.GONE
+        setPadding(0, ui.dp(8), 0, 0)
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
 
         val headerRow = ui.row()
         headerRow.addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         headerRow.addView(activeLabelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
         headerRow.addView(clearButton, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(headerRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(canvasView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(112)).apply { topMargin = ui.dp(8) })
+        addView(canvasView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(88)).apply { topMargin = ui.dp(4) })
 
         contentDescription = context.getString(R.string.ride_history_weekly_accessibility)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -142,7 +143,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val activePalette = palette
-        background = cockpitCardDrawable(context, activePalette.card, activePalette.stroke, radiusDp = 18f)
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
         titleView.setTextColor(activePalette.ink)
         activeLabelView.setTextColor(activePalette.accent)
         clearButton.setTextColor(activePalette.ink)
@@ -503,7 +504,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
             val count = 8
             val padX = ui.dp(8).toFloat()
             val topPad = ui.dp(10).toFloat()
-            val bottomLabelH = ui.dp(20).toFloat()
+            val bottomLabelH = 0f
             val plotLeft = padX
             val plotRight = (w - padX).coerceAtLeast(plotLeft + 8f)
             val plotBottom = (h - bottomLabelH).coerceAtLeast(topPad + 16f)
@@ -540,68 +541,23 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
 
             val padX = ui.dp(8).toFloat()
             val topPad = ui.dp(10).toFloat()
-            val bottomLabelH = ui.dp(20).toFloat()
+            val bottomLabelH = 0f
             val plotLeft = padX
             val plotRight = (width - padX).coerceAtLeast(plotLeft + 8f)
             val plotBottom = (height - bottomLabelH).coerceAtLeast(topPad + 16f)
             val slotW = (plotRight - plotLeft) / 8f
 
-            bgPaint.color = palette.canvas
-            canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), ui.dp(12).toFloat(), ui.dp(12).toFloat(), bgPaint)
-
-            val midY = (topPad + plotBottom) / 2f
-            gridPaint.color = cockpitColorWithAlpha(palette.stroke, 0.45f)
-            canvas.drawLine(plotLeft, midY, plotRight, midY, gridPaint)
-            gridPaint.color = palette.stroke
-            canvas.drawLine(plotLeft, plotBottom, plotRight, plotBottom, gridPaint)
-
-            val radius = ui.dp(5).toFloat()
+            val radius = ui.dp(6).toFloat()
 
             for (i in 0 until 8) {
                 val rect = barRects.getOrNull(i) ?: continue
                 val bucket = items.getOrNull(i)
                 val selected = bucket != null && activeWeekIndex == bucket.weekIndex
-                if (selected) {
-                    bgPaint.color = cockpitColorWithAlpha(palette.accent, 0.14f)
-                    val colLeft = plotLeft + i * slotW
-                    canvas.drawRoundRect(colLeft, ui.dp(2).toFloat(), colLeft + slotW, plotBottom, ui.dp(6).toFloat(), ui.dp(6).toFloat(), bgPaint)
-                }
-
                 barPaint.color = when {
-                    selected -> palette.accent
-                    bucket != null && bucket.rideCount > 0u -> palette.safe
-                    else -> cockpitColorWithAlpha(palette.stroke, 0.7f)
+                    i == 7 -> 0xFFFFAD83.toInt()
+                    else -> 0xFF4E3F52.toInt()
                 }
                 canvas.drawRoundRect(rect, radius, radius, barPaint)
-
-                if (selected) {
-                    borderPaint.color = palette.ink
-                    canvas.drawRoundRect(rect, radius, radius, borderPaint)
-                }
-
-                val keyboardFocused = isFocused && focusedBarIndex == i
-                if (keyboardFocused) {
-                    borderPaint.color = palette.accent
-                    val colLeft = plotLeft + i * slotW
-                    val focusInset = ui.dp(1).coerceAtLeast(1).toFloat()
-                    canvas.drawRoundRect(
-                        colLeft + focusInset,
-                        ui.dp(2).toFloat(),
-                        colLeft + slotW - focusInset,
-                        plotBottom,
-                        ui.dp(6).toFloat(),
-                        ui.dp(6).toFloat(),
-                        borderPaint,
-                    )
-                }
-
-                val label = weekLabels[i]
-                if (label.isNotEmpty()) {
-                    labelPaint.textSize = sp(10.5f)
-                    labelPaint.color = if (selected) palette.ink else palette.muted
-                    val cx = (rect.left + rect.right) / 2f
-                    canvas.drawText(label, cx, height - ui.dp(5).toFloat(), labelPaint)
-                }
             }
         }
 
@@ -809,6 +765,10 @@ class RouteThumbnailView(context: Context) : View(context) {
     private var projected: List<MobileRouteThumbnailPointDto> = emptyList()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = ui.dp(1).coerceAtLeast(1).toFloat()
+    }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = ui.dp(1).coerceAtLeast(1).toFloat()
@@ -853,8 +813,21 @@ class RouteThumbnailView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
 
         val radius = ui.dp(10).toFloat()
-        bgPaint.color = palette.canvas
+        bgPaint.color = 0xFF1C1726.toInt()
         canvas.drawRoundRect(0f, 0f, w, h, radius, radius, bgPaint)
+        gridPaint.color = 0x334E3F52
+        gridPaint.strokeWidth = ui.dp(1).toFloat()
+        val gridStep = ui.dp(10).toFloat()
+        var gridX = gridStep
+        while (gridX < w) {
+            canvas.drawLine(gridX, 0f, gridX, h, gridPaint)
+            gridX += gridStep
+        }
+        var gridY = gridStep
+        while (gridY < h) {
+            canvas.drawLine(0f, gridY, w, gridY, gridPaint)
+            gridY += gridStep
+        }
         borderPaint.color = palette.stroke
         canvas.drawRoundRect(0.5f, 0.5f, w - 0.5f, h - 0.5f, radius, radius, borderPaint)
 

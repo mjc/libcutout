@@ -147,7 +147,7 @@ class CameraPanel(
         captureCard.addView(recordingStatus)
         captureCard.addView(stillButton)
         captureCard.addView(stillStatus)
-        previewSurface.setBackgroundColor(Color.BLACK)
+        previewSurface.setBackground(HorizonHeaderBannerDrawable(context, HorizonHeaderStyle.ROOT))
         previewSurface.visibility = View.GONE
         previewSurface.setOnClickListener { /* Keep the preview surface passive, like SwiftUI. */ }
         previewSurface.holder.addCallback(holderCallback)

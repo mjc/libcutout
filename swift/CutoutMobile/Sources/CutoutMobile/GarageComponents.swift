@@ -228,6 +228,8 @@ public struct GarageVehicleCard: View {
     public let nowWallClockMs: UInt64
     public let speedUnit: String
     public let isPrimary: Bool
+    public let showsActionStatus: Bool
+    public let subtitleOverride: String?
     public let onConnect: () -> Void
     public let onRename: (String?) -> Void
     public let onRemove: () -> Void
@@ -242,6 +244,8 @@ public struct GarageVehicleCard: View {
         nowWallClockMs: UInt64 = UInt64(max(0, Date().timeIntervalSince1970 * 1_000)),
         speedUnit: String = RideUnits.speedUnit,
         isPrimary: Bool = false,
+        showsActionStatus: Bool = true,
+        subtitleOverride: String? = nil,
         onConnect: @escaping () -> Void,
         onRename: @escaping (String?) -> Void,
         onRemove: @escaping () -> Void,
@@ -252,6 +256,8 @@ public struct GarageVehicleCard: View {
         self.nowWallClockMs = nowWallClockMs
         self.speedUnit = speedUnit
         self.isPrimary = isPrimary
+        self.showsActionStatus = showsActionStatus
+        self.subtitleOverride = subtitleOverride
         self.onConnect = onConnect
         self.onRename = onRename
         self.onRemove = onRemove
@@ -310,17 +316,23 @@ public struct GarageVehicleCard: View {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .center, spacing: 12) {
-                                HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind)).frame(
+                                GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind).frame(
                                     width: 52, height: 52)
                                 identityTextBlock(palette: resolvedPalette)
                             }
-                            trailingStatusBadge(palette: resolvedPalette)
+                            if showsActionStatus { trailingStatusBadge(palette: resolvedPalette) }
                         }
                     } else {
                         HStack(alignment: .center, spacing: 12) {
-                            HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind)).frame(width: 52, height: 52)
+                            GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind).frame(width: 52, height: 52)
                             identityTextBlock(palette: resolvedPalette)
-                            trailingStatusBadge(palette: resolvedPalette)
+                            if showsActionStatus { trailingStatusBadge(palette: resolvedPalette) }
+                            if onEdit != nil {
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    .accessibilityHidden(true)
+                            }
                         }
                     }
                 }
@@ -379,8 +391,8 @@ public struct GarageVehicleCard: View {
                 .foregroundStyle(RideHorizonTheme.ink)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .fixedSize(horizontal: false, vertical: true)
-            if let secondaryLine {
-                Text(secondaryLine)
+            if let line = subtitleOverride ?? secondaryLine {
+                Text(line)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(RideHorizonTheme.mutedInk)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)

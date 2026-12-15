@@ -136,6 +136,10 @@ class DevicePickerPanel(
     }
 
     private var lastSavedRide: MobileRideRecordDto? = null
+    private val lastRideSectionLabel = ui.text(appContext.getString(R.string.picker_last_saved_ride), 13f, true, HorizonChromeColors.PEACH).apply {
+        isAccessibilityHeading = true
+        visibility = View.GONE
+    }
     private val lastRideCard = ui.row().apply {
         tag = "picker_last_ride_card"
         gravity = Gravity.CENTER_VERTICAL
@@ -168,6 +172,10 @@ class DevicePickerPanel(
         maxLines = 1
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
+    }
+    private val lastRideThumbnail = RouteThumbnail(appContext).apply {
+        contentDescription = appContext.getString(R.string.picker_last_saved_ride)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private val garageSection = ui.column().apply {
@@ -269,7 +277,8 @@ class DevicePickerPanel(
         content.addView(recordCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
 
         buildLastRideCard()
-        content.addView(lastRideCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        content.addView(lastRideSectionLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
+        content.addView(lastRideCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
 
         val garageHeader = ui.text(appContext.getString(R.string.garage_section_title), 18f, true).apply {
             isAccessibilityHeading = true
@@ -367,6 +376,7 @@ class DevicePickerPanel(
         lastSavedRide = ride
         if (ride == null) {
             lastRideCard.visibility = View.GONE
+            lastRideSectionLabel.visibility = View.GONE
             return
         }
         val recorded = if (ride.createdAtMilliseconds == 0uL) {
@@ -387,6 +397,7 @@ class DevicePickerPanel(
         lastRideMetrics.text = "$distanceText · $durationText"
         lastRideCard.contentDescription = "${appContext.getString(R.string.picker_last_saved_ride)}: ${lastRideTitle.text}, $distanceText, $durationText"
         lastRideCard.visibility = View.VISIBLE
+        lastRideSectionLabel.visibility = View.VISIBLE
     }
 
     /** Refreshes visible presentation while retaining row views for stable device identities. */
@@ -491,8 +502,8 @@ class DevicePickerPanel(
         lastRideCard.setPadding(0, ui.dp(8), 0, ui.dp(8))
         lastRideCard.background = HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
         lastRideCard.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        lastRideCard.addView(lastRideThumbnail, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)).apply { marginEnd = ui.dp(12) })
         val labels = ui.column().apply {
-            addView(ui.text(appContext.getString(R.string.picker_last_saved_ride), 13f, true, HorizonChromeColors.PEACH))
             addView(lastRideTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
             addView(lastRideMetrics, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
         }
@@ -899,10 +910,12 @@ class DevicePickerPanel(
             minimumWidth = ui.dp(48)
             minimumHeight = ui.dp(48)
             background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, 12f)
-            addView(
-                ui.icon(CutoutSymbol.MORE, ui.muted, 20),
-                FrameLayout.LayoutParams(ui.dp(20), ui.dp(20), Gravity.CENTER),
-            )
+            addView(TextView(appContext).apply {
+                text = "✎"
+                textSize = 20f
+                setTextColor(HorizonChromeColors.PEACH)
+                gravity = Gravity.CENTER
+            }, FrameLayout.LayoutParams(-1, -1))
             accessibilityDelegate = object : AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(
                     host: View,
@@ -961,9 +974,9 @@ class DevicePickerPanel(
             })
 
             addView(menuButton, LayoutParams(ui.dp(48), ui.dp(48)))
-            addView(actionButton, LayoutParams(ui.dp(108), ui.dp(56)).apply {
-                marginStart = ui.dp(6)
-            })
+            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16), LayoutParams(ui.dp(20), ui.dp(24)))
+            actionButton.visibility = View.GONE
+            addView(actionButton, LayoutParams(ui.dp(1), ui.dp(1)))
 
             menuButton.setOnClickListener {
                 currentVehicle?.let(::showActionsMenu)
@@ -1123,6 +1136,33 @@ class DevicePickerPanel(
             val drawable = illustration
             drawable.setBounds((width - side) / 2, (height - side) / 2, (width + side) / 2, (height + side) / 2)
             drawable.draw(canvas)
+        }
+    }
+
+    private inner class RouteThumbnail(context: Context) : View(context) {
+        private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF211A2B.toInt() }
+        private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = HorizonChromeColors.PEACH
+            style = Paint.Style.STROKE
+            strokeWidth = (2.5f * resources.displayMetrics.density)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val route = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val side = minOf(width, height).toFloat()
+            val left = (width - side) / 2f
+            val top = (height - side) / 2f
+            val rect = android.graphics.RectF(left, top, left + side, top + side)
+            canvas.drawRoundRect(rect, ui.dp(6).toFloat(), ui.dp(6).toFloat(), backgroundPaint)
+            route.reset()
+            route.moveTo(left + side * .18f, top + side * .73f)
+            route.cubicTo(left + side * .08f, top + side * .52f, left + side * .48f, top + side * .60f, left + side * .35f, top + side * .35f)
+            route.cubicTo(left + side * .26f, top + side * .16f, left + side * .65f, top + side * .24f, left + side * .79f, top + side * .14f)
+            route.cubicTo(left + side * .92f, top + side * .25f, left + side * .59f, top + side * .50f, left + side * .78f, top + side * .74f)
+            canvas.drawPath(route, routePaint)
         }
     }
 

@@ -172,14 +172,9 @@ class LocalGarageAndRideAnalyticsTest {
             assertEquals(View.VISIBLE, odoView.visibility)
             assertTrue("Expected odometer text in '${odoView.text}'", odoView.text.toString().startsWith("Odo "))
 
-            val actionButton = tagged<Button>(panel, "picker_garage_action:$vehicleId")
-            assertEquals(activity.getString(R.string.picker_connect), actionButton.text.toString())
-            assertTrue(actionButton.isEnabled)
-            val expectedSlotHeight = ui.dp(56)
-            assertEquals(expectedSlotHeight, actionButton.height)
-            val slotWidth = actionButton.width
-            val slotLeft = actionButton.left
-            assertTrue(slotWidth > 0)
+            val garageRow = tagged<View>(panel, "picker_garage_row:$vehicleId")
+            assertTrue(garageRow.isClickable)
+            assertTrue(garageRow.height >= ui.dp(56))
 
             val replay = productionReplayPresentation()
             val replaySession = checkNotNull(replay.session)
@@ -194,11 +189,8 @@ class LocalGarageAndRideAnalyticsTest {
             )
             panel.render(connectingPresentation, permitted = true, enabled = true, hasScanned = true)
             layoutAtPhoneSize(activity, panel)
-            assertEquals(activity.getString(R.string.garage_connecting), actionButton.text.toString())
-            assertFalse(actionButton.isEnabled)
-            assertEquals(slotWidth, actionButton.width)
-            assertEquals(expectedSlotHeight, actionButton.height)
-            assertEquals(slotLeft, actionButton.left)
+            assertTrue(garageRow.isClickable)
+            assertTrue(garageRow.height >= ui.dp(56))
 
             val connectingSession = checkNotNull(connectingPresentation.session)
             val failedPresentation = connectingPresentation.copy(
@@ -212,11 +204,8 @@ class LocalGarageAndRideAnalyticsTest {
             )
             panel.render(failedPresentation, permitted = true, enabled = true, hasScanned = true)
             layoutAtPhoneSize(activity, panel)
-            assertEquals(activity.getString(R.string.garage_retry), actionButton.text.toString())
-            assertTrue(actionButton.isEnabled)
-            assertEquals(slotWidth, actionButton.width)
-            assertEquals(expectedSlotHeight, actionButton.height)
-            assertEquals(slotLeft, actionButton.left)
+            assertTrue(garageRow.isClickable)
+            assertTrue(garageRow.height >= ui.dp(56))
 
             // Rename via accessible menu -> AlertDialog -> SQLite round-trip.
             assertTrue(tagged<View>(panel, "picker_garage_menu:$vehicleId").performClick())

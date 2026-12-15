@@ -8,6 +8,7 @@ struct RideMapSummaryView: View {
     let snapshot: MobileRideMapSnapshotDto?
     let speed: SpeedReadout
     let vehicleName: String?
+    var climbText: String? = nil
 
     enum IndicatorState: Equatable {
         case associatedFresh
@@ -68,24 +69,31 @@ struct RideMapSummaryView: View {
     var body: some View {
         if let snapshot {
             VStack(alignment: .leading, spacing: 12) {
-                metricRow(for: snapshot)
-
-                HStack(spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Circle()
-                        .fill(indicatorColor(for: Self.IndicatorState.state(for: snapshot)))
+                        .fill(
+                            snapshot.state == .active
+                                ? RideHorizonTheme.mint : indicatorColor(for: Self.IndicatorState.state(for: snapshot))
+                        )
                         .frame(width: 8, height: 8)
                         .accessibilityHidden(true)
-                    Text(vehicleName ?? Self.vehicleLabel(for: snapshot.associatedVehicle))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "\(snapshot.state == .paused ? localizedAppText("ride_map.history_paused") : "Recording") · \(vehicleName ?? Self.vehicleLabel(for: snapshot.associatedVehicle))"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.mint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Text(RideMapMetricFormatting.elapsedTimeText(for: snapshot.summary))
+                        .font(.headline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(RideHorizonTheme.ink)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(Self.IndicatorState.state(for: snapshot).accessibilityValue)
+                metricRow(for: snapshot)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(RideHorizonTheme.elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("ride-map.summary")
         } else {
@@ -131,27 +139,17 @@ struct RideMapSummaryView: View {
             mutedInk: RideHorizonTheme.mutedInk
         )
         RideMapMetric(
-            value: RideMapMetricFormatting.elapsedTimeText(for: snapshot.summary),
-            label: localizedAppText("ride_map.metric_elapsed_time"),
-            spokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary),
-            ink: RideHorizonTheme.ink,
-            mutedInk: RideHorizonTheme.mutedInk
-        )
-        RideMapMetric(
-            value: RideMapMetricFormatting.movingTimeText(for: snapshot.summary),
-            label: localizedAppText("ride_map.metric_moving_time"),
-            spokenValue: RideMapMetricFormatting.movingTimeSpokenValue(for: snapshot.summary),
-            ink: RideHorizonTheme.ink,
-            mutedInk: RideHorizonTheme.mutedInk
-        )
-        RideMapMetric(
             value: speed.millimetersPerSecond == nil ? speed.displayValue : Self.speedText(for: speed),
             label: localizedAppText(
-                snapshot.liveSpeed?.source == .phoneGps
-                    ? "euc.metric.gps_speed"
-                    : "ride_map.metric_speed"
-            ),
+                snapshot.liveSpeed?.source == .phoneGps ? "euc.metric.gps_speed" : "ride_map.metric_average_speed"),
             spokenValue: Self.speedText(for: speed),
+            ink: RideHorizonTheme.ink,
+            mutedInk: RideHorizonTheme.mutedInk
+        )
+        RideMapMetric(
+            value: climbText ?? RideMapMetricFormatting.movingTimeText(for: snapshot.summary),
+            label: localizedAppText(climbText == nil ? "ride_map.metric_moving_time" : "ride_map.metric_climb"),
+            spokenValue: climbText ?? RideMapMetricFormatting.movingTimeSpokenValue(for: snapshot.summary),
             ink: RideHorizonTheme.ink,
             mutedInk: RideHorizonTheme.mutedInk
         )

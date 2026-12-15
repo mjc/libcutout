@@ -42,14 +42,9 @@ struct BmsDetailLayout: View {
             .accessibilityIdentifier("bms.detail.back")
 
             if let group = selectedGroup {
-                VStack(spacing: 8) {
-                    Text(group.label ?? localizedAppText("bms.detail.group", Int64(group.index)))
-                        .font(.largeTitle.bold())
-                        .accessibilityHeading(.h1)
-                        .accessibilityIdentifier("bms.detail.selected-group")
-
+                VStack(alignment: .leading, spacing: 8) {
                     Text("\(group.voltageMetricValue.displayText) V")
-                        .font(.system(size: 44, weight: .bold, design: .default))
+                        .font(.system(size: 38, weight: .bold, design: .default))
                         .monospacedDigit()
                         .foregroundStyle(RideHorizonTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -57,7 +52,7 @@ struct BmsDetailLayout: View {
                         .accessibilityValue(group.accessibilityValue)
                         .accessibilityIdentifier("bms.detail.voltage")
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(spacing: 0) {
                     if let aboveLowestText = deltaAboveLowestText(for: group) {

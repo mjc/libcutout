@@ -192,7 +192,7 @@ struct ChargingMapContentView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 6)
             }
-            controls
+            if displayMode == .list { controls }
             Group {
                 if displayMode == .list {
                     VStack(spacing: 0) {
@@ -223,9 +223,7 @@ struct ChargingMapContentView: View {
                             map
                                 .frame(maxWidth: .infinity)
                                 .frame(
-                                    height: placementIsAccessibilitySize
-                                        ? usableHeight * 0.4
-                                        : nil
+                                    height: placementIsAccessibilitySize ? usableHeight * 0.4 : usableHeight * 0.56
                                 )
                                 .safeAreaInset(edge: .bottom, spacing: 0) {
                                     if editor?.stage == .details || editor?.stage == .saving, !isEditorSuspended {
@@ -234,23 +232,19 @@ struct ChargingMapContentView: View {
                                             .accessibilityHidden(true)
                                     }
                                 }
-                                .overlay(alignment: .bottom) {
+                                .overlay(alignment: .bottomTrailing) {
                                     if showsNearbyDrawer {
-                                        VStack(spacing: 0) {
-                                            HStack {
-                                                Spacer(minLength: 0)
-                                                recenterThumbButton
-                                            }
-                                            .padding(.horizontal, 16)
+                                        recenterThumbButton
+                                            .padding(.trailing, 16)
                                             .padding(.bottom, 12)
-
-                                            chargingBottomDrawer {
-                                                nearbySpotsDrawerContent(
-                                                    maxListHeight: min(230, max(120, usableHeight * 0.34)))
-                                            }
-                                        }
                                     }
                                 }
+                            if showsNearbyDrawer {
+                                chargingBottomDrawer {
+                                    nearbySpotsDrawerContent(maxListHeight: min(230, max(120, usableHeight * 0.34)))
+                                }
+                                .frame(maxHeight: usableHeight * 0.44, alignment: .top)
+                            }
                             if placementIsAccessibilitySize {
                                 ScrollView {
                                     placementControls(isAccessibilitySize: true)
@@ -501,14 +495,6 @@ struct ChargingMapContentView: View {
     }
 
     private func chargingBottomDrawer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let drawerShape = UnevenRoundedRectangle(
-            topLeadingRadius: Self.drawerCornerRadius,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: 0,
-            topTrailingRadius: Self.drawerCornerRadius,
-            style: .continuous
-        )
-        let topBorderWidth = max(1.5, palette.borderWidth)
         return VStack(alignment: .leading, spacing: 6) {
             content()
         }
@@ -516,19 +502,8 @@ struct ChargingMapContentView: View {
         .padding(.top, 12)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.canvas, in: drawerShape)
-        .overlay(alignment: .top) {
-            drawerShape
-                .strokeBorder(palette.border, lineWidth: topBorderWidth)
-                .mask(alignment: .top) {
-                    VStack(spacing: 0) {
-                        Rectangle().frame(height: Self.drawerCornerRadius + 2)
-                        Spacer(minLength: 0)
-                    }
-                }
-                .allowsHitTesting(false)
-        }
-        .clipShape(drawerShape)
+        .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+        .overlay(alignment: .top) { RideHorizonTheme.divider.frame(height: 1) }
     }
 
     private var hasBottomStatusContent: Bool {
@@ -1102,33 +1077,14 @@ struct ChargingMapContentView: View {
         return Button {
             openSpotDetails(spot)
         } label: {
-            ZStack(alignment: .top) {
-                ChargingPinShape(tailHeight: pinTailHeight)
-                    .fill(pinColor(for: spot))
-                    .overlay {
-                        ChargingPinShape(tailHeight: pinTailHeight).stroke(.white, lineWidth: 2.5)
-                    }
-                HStack(spacing: 6) {
-                    Image(systemName: markerSymbol(for: spot))
-                        .font(.body.weight(.semibold))
-                    Text(cost)
-                        .font(.caption.weight(.bold))
-                        .fixedSize()
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .frame(minWidth: 64, minHeight: pinHeight - pinTailHeight)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(height: pinHeight)
-            .overlay {
-                if selected {
-                    ChargingPinShape(tailHeight: pinTailHeight)
-                        .stroke(RideHorizonTheme.peach, lineWidth: 3)
-                        .padding(-4)
-                }
-            }
-            .contentShape(ChargingPinShape(tailHeight: pinTailHeight))
+            Image(systemName: "bolt.fill")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+                .frame(width: 40, height: 40)
+                .background(RideHorizonTheme.peach, in: Circle())
+                .overlay(Circle().stroke(selected ? RideHorizonTheme.ink : .clear, lineWidth: 2))
+                .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(spot.input?.name ?? ChargingSpotPresentation.unknownName), \(cost)")
@@ -1280,11 +1236,25 @@ struct ChargingMapContentView: View {
     private func nearbySpotsDrawerContent(maxListHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
-                Text(localizedAppText("charging.drawer.title"))
+                Text("Charging spots")
                     .font(.title3.weight(.bold))
                     .foregroundStyle(palette.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
+                if displayMode == .map {
+                    Button {
+                        displayMode = .list
+                    } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(palette.mutedInk)
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localizedAppText("charging.view.list"))
+                    .accessibilityIdentifier("charging.view.list")
+                }
                 drawerAddSpotButton
             }
 
@@ -1296,10 +1266,6 @@ struct ChargingMapContentView: View {
                         ForEach(model.spots, id: \.id) { spot in
                             nearbySpotRow(spot)
                                 .id(spot.id)
-                            if spot.id != model.spots.last?.id {
-                                Divider()
-                                    .background(palette.border)
-                            }
                         }
                     }
                     .scrollTargetLayout()

@@ -81,8 +81,8 @@ class RideHistoryPanel(
     private val periodButtons = linkedMapOf<MobileRideHistoryPeriodDto, Button>()
     private val rollupCard = ui.column().apply {
         tag = "ride_history_rollup_card"
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 18f)
+        setPadding(0, ui.dp(8), 0, ui.dp(4))
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
     }
     private val rollupCountView: TextView
     private val rollupDistanceView: TextView
@@ -171,7 +171,13 @@ class RideHistoryPanel(
                 if (index > 0) leftMargin = ui.dp(2)
             })
         }
+        periodSelector.visibility = View.VISIBLE
         rollupSection.addView(periodSelector, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        rollupSection.addView(ui.text(context.getString(R.string.ride_history_weekly_title), 21f, true, HorizonChromeColors.INK).apply {
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = ui.dp(4)
+        })
 
         val rollupRow1 = ui.row()
         val rollupRow2 = ui.row()
@@ -211,8 +217,10 @@ class RideHistoryPanel(
         filters.addView(vehicleFilter, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
         filters.addView(ui.divider(), LinearLayout.LayoutParams(ui.dp(1), ui.dp(20)))
         filters.addView(clearFilters, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+        filters.visibility = View.GONE
         listContainer.addView(filters, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         prChipsView.onSelectRideId = { idKey -> openRideById(idKey) }
+        prChipsView.visibility = View.GONE
         listContainer.addView(prChipsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         listContainer.addView(message, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
         listContainer.addView(emptyStateCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
@@ -345,25 +353,23 @@ class RideHistoryPanel(
 
     private fun renderRollup(state: RideHistoryState) {
         val rollup = state.rollups[selectedPeriod] ?: MobileRideHistoryRollupDto(0u, 0uL, 0uL, null, null, null)
+        val weeklySeries = state.weeklyBuckets.ifEmpty {
+            mobileComputeWeeklyRideSeries(controller.currentWallClockMs(), state.rollupItems)
+        }
         val unavailable = context.getString(R.string.unavailable)
         rollupCountView.text = rollup.rideCount.toString()
         rollupDistanceView.text = if (rollup.rideCount == 0u) unavailable
         else RideMetricFormatting.distance(context, rollup.totalDistanceMm.toDouble() / 1_000.0)
-        rollupTimeView.text = if (rollup.rideCount == 0u) unavailable
-        else RideMetricFormatting.duration(rollup.totalDurationMs)
-        rollupLongestView.text = rollup.longestRideMm?.let {
+        rollupTimeView.text = if (rollup.rideCount == 0u) unavailable else RideMetricFormatting.duration(rollup.totalDurationMs)
+        rollupLongestView.text = state.rollups[selectedPeriod]?.longestRideMm?.let {
             RideMetricFormatting.distance(context, it.toDouble() / 1_000.0)
         } ?: unavailable
         rollupPeakSpeedView.text = rollup.peakSpeedMmPerS?.let {
-            "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
+            "${RideMetricFormatting.speed(kotlin.math.abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
         rollupAvgSpeedView.text = rollup.averageSpeedMmPerS?.let {
-            "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
+            "${RideMetricFormatting.speed(kotlin.math.abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
-
-        val weeklySeries = state.weeklyBuckets.ifEmpty {
-            mobileComputeWeeklyRideSeries(controller.currentWallClockMs(), state.rollupItems)
-        }
         weeklyChartView.setSeries(weeklySeries, state.selectedWeek?.weekIndex)
     }
 
@@ -684,7 +690,7 @@ class RideHistoryPanel(
         if (resources.configuration.fontScale >= 1.3f || resources.configuration.screenWidthDp < 340) {
             if (thumbnailView != null) {
                 val topStrip = ui.row()
-                topStrip.addView(thumbnailView, LinearLayout.LayoutParams(ui.dp(56), ui.dp(44)).apply { marginEnd = ui.dp(10) })
+                topStrip.addView(thumbnailView, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)).apply { marginEnd = ui.dp(10) })
                 topStrip.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
                 card.addView(topStrip)
             } else {
@@ -695,7 +701,7 @@ class RideHistoryPanel(
             card.orientation = LinearLayout.HORIZONTAL
             card.gravity = Gravity.CENTER_VERTICAL
             if (thumbnailView != null) {
-                card.addView(thumbnailView, LinearLayout.LayoutParams(ui.dp(56), ui.dp(44)).apply { marginEnd = ui.dp(10) })
+                card.addView(thumbnailView, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)).apply { marginEnd = ui.dp(10) })
             }
             card.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
             for (index in 0 until measurements.childCount) (measurements.getChildAt(index) as TextView).gravity = Gravity.END
@@ -729,19 +735,26 @@ class RideHistoryPanel(
         val back = ui.action(context.getString(R.string.ride_map_back_to_history)) {
             handleBack()
         }.apply { tag = "ride_detail_back_button" }
-        detailContainer.addView(back, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)))
-        detailContainer.addView(ui.text(context.getString(R.string.ride_map_detail), 22f, true).apply {
+        val detailTopBar = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        back.text = "‹"
+        back.textSize = 28f
+        back.setPadding(0, 0, 0, 0)
+        detailTopBar.addView(back, LinearLayout.LayoutParams(ui.dp(42), ui.dp(44)))
+        detailTopBar.addView(ui.text(vehicleLabel(ride), 18f, true).apply {
             isAccessibilityHeading = true
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(14) })
-        detailContainer.addView(ui.text(recordedAt(ride.createdAtMilliseconds), 15f, false, HorizonChromeColors.MUTED_INK),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
-        detailContainer.addView(ui.text(vehicleLabel(ride), 16f, true),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        detailTopBar.addView(ui.text("···", 20f, true, HorizonChromeColors.MUTED_INK).apply {
+            gravity = Gravity.CENTER
+            contentDescription = context.getString(R.string.ride_map_detail)
+        }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(44)))
+        detailContainer.addView(detailTopBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val summaryCard = ui.column().apply {
             tag = "ride_detail_summary_card"
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 18f)
-            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            setPadding(0, ui.dp(10), 0, ui.dp(10))
         }
         val statsRow = ui.row()
         if (resources.configuration.fontScale >= 1.3f) statsRow.orientation = LinearLayout.VERTICAL
@@ -780,15 +793,9 @@ class RideHistoryPanel(
                 controller.setMapLayerMode(selectedLayer)
             }
         }
+        layerSwitcher.visibility = View.GONE
         mapView.setLayerMode(state.mapLayerMode)
         detailContainer.addView(layerSwitcher, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
-
-        val hasSpeedColoredRoute = route?.routePresence == MobileRideMapRoutePresenceDto.VISIBLE &&
-            (route.points.any { it.speedIntensity != MobileRideSpeedIntensityTierDto.UNKNOWN } ||
-                detailTimeline?.points?.isNotEmpty() == true)
-        if (hasSpeedColoredRoute) {
-            detailContainer.addView(RideIntensityLegendView(context), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
-        }
 
         val timelineView = if (detailTimeline != null && detailTimeline.points.isNotEmpty()) {
             RideDetailTimelineView(context).also { view ->

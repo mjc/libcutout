@@ -91,7 +91,7 @@ struct CaptureSubmissionSection: View {
                         if model.status?.phase == .prepared { showsSendConfirmation = true }
                     }
                 } label: {
-                    Label(localizedAppText("capture.submission.review"), systemImage: "paperplane")
+                    Label("Review before sending", systemImage: "paperplane")
                 }
                 .disabled(
                     model.isWorking

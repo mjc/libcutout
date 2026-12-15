@@ -24,7 +24,7 @@ struct VescDebugScreenView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text(row.label).foregroundStyle(RideHorizonTheme.mutedInk)
                             Spacer(minLength: 8)
-                            Text(row.value).foregroundStyle(RideHorizonTheme.ink).monospacedDigit()
+                            Text(row.value).foregroundStyle(RideHorizonTheme.peach).monospacedDigit()
                         }
                         .font(.subheadline)
                         .padding(.vertical, 13)
@@ -36,6 +36,9 @@ struct VescDebugScreenView: View {
                     }
                 }
                 .padding(.horizontal, 20)
+                HorizonInfoBox("Live ride and controller diagnostics for this connection.")
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
             }
         }
         .horizonScreenCanvas()

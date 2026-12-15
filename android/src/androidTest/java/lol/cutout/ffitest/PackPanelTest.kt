@@ -60,17 +60,17 @@ open class PackPanelTest {
                 val panel = PackPanel(activity)
                 activity.setContentView(panel)
                 panel.render(descriptor)
-                val first = panel.findViewWithTag<Button>("pack.group.1")
+                val first = panel.findViewWithTag<View>("pack.group.1")
                     ?: error("The BMS map did not render its first observed group")
                 first.performClick()
                 check(texts(panel).contains(activity.getString(R.string.pack_resistance)))
                 check(texts(panel).contains(activity.getString(R.string.pack_recent_history)))
                 check(texts(panel).contains("3.670–3.680 V"))
                 check(texts(panel).contains("3.700 V"))
-                check(buttons(panel).any { it.text == activity.getString(R.string.pack_next) })
-                buttons(panel).single { it.text == activity.getString(R.string.pack_next) }.performClick()
+                check(panel.findViewWithTag<View>("pack.detail.next") != null)
+                panel.findViewWithTag<View>("pack.detail.next").performClick()
                 check(texts(panel).contains(activity.getString(R.string.pack_group, 2)))
-                check(buttons(panel).any { it.text == activity.getString(R.string.pack_previous) })
+                check(panel.findViewWithTag<View>("pack.detail.previous") != null)
             }
         } finally { instrumentation.runOnMainSync { activity.finish() } }
     }

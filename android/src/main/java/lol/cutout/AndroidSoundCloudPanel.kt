@@ -190,9 +190,9 @@ class AndroidSoundCloudPanel(
     }
 
     private fun section() = ui.column().apply {
-        setBackgroundColor(0xFF1C1725.toInt())
+        setBackgroundColor(0xFF121019.toInt())
         setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
-        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1C1725.toInt(), radiusDp = 14f)
+        background = HorizonScreenChrome.roundedDrawable(context, 0xFF121019.toInt(), radiusDp = 18f)
         clipToOutline = true
     }
 

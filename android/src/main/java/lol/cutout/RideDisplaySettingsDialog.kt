@@ -12,6 +12,7 @@ import android.view.ViewOutlineProvider
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -58,7 +59,7 @@ object RideDisplaySettingsDialog {
 
     private class HorizonPreviewSwatch(context: Context) : View(context) {
         private val backdrop = HorizonBackdropDrawable()
-        private val cornerPx = 8f * context.resources.displayMetrics.density
+        private val cornerPx = 16f * context.resources.displayMetrics.density
 
         init {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -118,17 +119,23 @@ object RideDisplaySettingsDialog {
         private var saveButton: Button? = null
 
         init {
-            root.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.ride_display_settings), vehicleKind.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }, HorizonHeaderStyle.DETAIL))
-            val horizonPreview = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.BOTTOM
-                setPadding(ui.dp(18), ui.dp(42), ui.dp(18), ui.dp(16))
-                minimumHeight = ui.dp(148)
-                background = HorizonHeaderBannerDrawable(context, HorizonHeaderStyle.DETAIL)
-                addView(ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK))
-                addView(ui.text("Horizon", 13f, false, HorizonChromeColors.MUTED_INK))
+            root.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.ride_display_settings), "${vehicleKind.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }} · Horizon", HorizonHeaderStyle.DETAIL))
+            val horizonPreview = FrameLayout(context).apply {
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 16f)
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, ui.dp(16).toFloat())
+                    }
+                }
+                addView(HorizonPreviewSwatch(context), FrameLayout.LayoutParams(-1, -1))
+                addView(ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK).apply {
+                    setShadowLayer(ui.dp(4).toFloat(), 0f, ui.dp(1).toFloat(), 0x990A0710.toInt())
+                }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                    leftMargin = ui.dp(14); topMargin = ui.dp(12)
+                })
             }
-            root.addView(horizonPreview, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(14) })
+            root.addView(horizonPreview, LinearLayout.LayoutParams(-1, ui.dp(155)).apply { bottomMargin = ui.dp(14) })
             root.addView(statusMessage)
 
             root.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
@@ -184,10 +191,10 @@ object RideDisplaySettingsDialog {
             root.addView(ui.space(8))
             val alarmHeader = ui.row()
             alarmHeader.addView(
-                ui.text(context.getString(R.string.ride_display_alarm_headroom), 14f, true, ui.muted),
+                ui.text(ui.label("ride_display_alarm_headroom"), 14f, true, HorizonChromeColors.PEACH),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
-            alarmValueLabel = ui.text("", 15f, true).also(alarmHeader::addView)
+            alarmValueLabel = ui.text("", 15f, true, HorizonChromeColors.PEACH).also(alarmHeader::addView)
             root.addView(alarmHeader)
             alarmSeekBar = SeekBar(context).apply {
                 max = 45
@@ -235,6 +242,7 @@ object RideDisplaySettingsDialog {
                 sessionStripSwitch,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
+            root.addView(HorizonScreenChrome.buildDivider(context))
 
             root.addView(ui.space(10))
             root.addView(ui.text(context.getString(R.string.ride_display_tiles), 14f, true, ui.muted))

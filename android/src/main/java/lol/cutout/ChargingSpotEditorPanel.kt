@@ -87,16 +87,24 @@ class ChargingSpotEditorPanel(
         body.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(20))
         setBackgroundColor(HorizonChromeColors.CANVAS)
         addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        body.addView(HorizonChromeColors.CANVAS.let {
-            HorizonScreenChrome.buildHeader(context, context.getString(if (spot == null) R.string.charging_add else R.string.charging_edit),
-                context.getString(R.string.charging_spots_title), HorizonHeaderStyle.DETAIL, onBack = onCancel)
-        })
+        val heading = ui.row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        heading.addView(ui.action("‹", false) { onCancel() }.apply {
+            tag = "charging_editor_back"
+            textSize = 28f
+            contentDescription = context.getString(R.string.charging_cancel)
+            minimumWidth = ui.dp(44)
+            minimumHeight = ui.dp(44)
+        }, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+        heading.addView(ui.text(context.getString(if (spot == null) R.string.charging_add else R.string.charging_edit), 20f, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(heading, spaced())
+        body.addView(ui.text(context.getString(R.string.charging_spots_title), 13f, false, HorizonChromeColors.MUTED_INK), spaced())
         body.addView(draftNotice, spaced())
-        body.addView(latitude, spaced())
-        body.addView(longitude, spaced())
-        body.addView(accessNote, spaced())
-        body.addView(name, spaced())
-        body.addView(hours, spaced())
+        addField(context.getString(R.string.charging_latitude), latitude)
+        addField(context.getString(R.string.charging_longitude), longitude)
+        addField(context.getString(R.string.charging_access_note), accessNote)
+        addField(context.getString(R.string.charging_name), name)
+        addField(context.getString(R.string.charging_hours), hours)
         body.addView(costButton, spaced())
         body.addView(venueButton, spaced())
         body.addView(ui.text(context.getString(R.string.charging_supply), 18f, true), spaced())
@@ -234,22 +242,20 @@ class ChargingSpotEditorPanel(
         orderedConnectorChoices = choices
     }
 
-    private fun field(label: String, value: String, numeric: Boolean = false, multiline: Boolean = false) = EditText(context).apply {
-        hint = label
+    private fun field(label: String, value: String, numeric: Boolean = false, multiline: Boolean = false) = HorizonScreenChrome.buildInputField(context, label, value).apply {
         contentDescription = label
-        textSize = 16f
-        setTextColor(HorizonChromeColors.INK)
-        setHintTextColor(HorizonChromeColors.MUTED_INK)
-        setText(value)
         inputType = if (numeric) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
             else InputType.TYPE_CLASS_TEXT or if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         if (multiline) setSingleLine(false) else setSingleLine(true)
         minHeight = ui.dp(if (multiline) 72 else 48)
-        setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
     }
 
     private fun spaced() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) }
+
+    private fun addField(label: String, field: EditText) {
+        body.addView(ui.text(label, 14f, true, HorizonChromeColors.INK), spaced())
+        body.addView(field, spaced())
+    }
 
     private fun toggleCost() {
         cost = if (cost == MobileChargingCostDto.FREE) MobileChargingCostDto.PAID else MobileChargingCostDto.FREE

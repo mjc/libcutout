@@ -553,7 +553,7 @@ struct DeviceTuneRouteView: View {
                             .font(.body.weight(.semibold))
                             .foregroundStyle(RideHorizonTheme.ink)
                             .frame(width: 44, height: 44)
-                            .background(RideHorizonTheme.inputFill, in: Circle())
+                            .background(RideHorizonTheme.inputFill.opacity(0.78), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(pevLocalizedText("garage.section.title"))
@@ -926,16 +926,24 @@ private struct DeviceVehicleKindChoiceView: View {
                         }
                     } label: {
                         HorizonFlatRow(title: vescVehicleKindText(kind)) {
-                            EmptyView()
+                            Image(systemName: "speedometer")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.peach)
+                                .frame(width: 24)
                         } trailing: {
                             Image(systemName: currentKind == kind ? "checkmark" : "chevron.right")
-                                .foregroundStyle(RideHorizonTheme.mutedInk).accessibilityHidden(true)
+                                .foregroundStyle(
+                                    currentKind == kind ? RideHorizonTheme.peach : RideHorizonTheme.mutedInk
+                                )
+                                .accessibilityHidden(true)
                         }
                     }
                     .disabled(isSaving)
                     .accessibilityAddTraits(currentKind == kind ? .isSelected : [])
                     .accessibilityIdentifier("device.type.choice.\(kind)")
                 }
+                HorizonInfoBox("This choice stays with this vehicle. It does not change the controller.")
+                    .accessibilityIdentifier("device.type.explanation")
                 if isSaving { ProgressView().tint(RideHorizonTheme.peach) }
                 if saveFailed {
                     HorizonInfoBox(localizedAppText("device.type.save_failed"))

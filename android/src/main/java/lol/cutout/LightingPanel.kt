@@ -295,7 +295,8 @@ class LightingPanel(
         val mainCard = card()
         val powerPending = isFieldPending(commandStatus, confirmed) { it.powerOn == state.powerOn }
         mainCard.addView(powerControl(state, powerPending))
-        mainCard.addView(ui.space(14))
+        mainCard.addView(ui.divider())
+        mainCard.addView(ui.space(20))
 
         mainCard.addView(
             ColorStripSampleView(
@@ -307,18 +308,16 @@ class LightingPanel(
             ).apply {
                 tag = "lighting.sample_strip"
                 contentDescription = context.getString(R.string.lighting_sample_strip_description)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(64))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(76))
             },
         )
-        mainCard.addView(ui.space(14))
+        mainCard.addView(ui.space(18))
 
         val colorPending = isFieldPending(commandStatus, confirmed) {
             it.red == state.red && it.green == state.green && it.blue == state.blue &&
                 (it.playback == null || it.playback == MobileLightingPlaybackDto.Solid) &&
                 (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid)
         }
-        mainCard.addView(colorHeader(colorPending))
-        mainCard.addView(ui.space(10))
         mainCard.addView(swatchRow(state))
         if (showCustomColorWheel) {
             mainCard.addView(ui.space(12))
@@ -464,15 +463,12 @@ class LightingPanel(
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.rgb(swatch.red, swatch.green, swatch.blue))
-                    setStroke(
-                        ui.dp(if (selected) 3 else 1).coerceAtLeast(1),
-                        if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INPUT_BORDER,
-                    )
+                    setStroke(ui.dp(if (selected) 2 else 1).coerceAtLeast(1), if (selected) Color.WHITE else HorizonChromeColors.INPUT_BORDER)
                 }
                 accessibilityDelegate = buttonRole(selected)
                 setOnClickListener { client.setSolidColor(swatch.red, swatch.green, swatch.blue) }
             }
-            addView(circle, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+            addView(circle, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)))
         }
     }
 
@@ -1027,12 +1023,12 @@ class LightingPanel(
         )
 
         val SWATCHES = listOf(
-            ColorSwatch("peach", R.string.lighting_swatch_peach, 255, 138, 80),
-            ColorSwatch("pink", R.string.lighting_swatch_pink, 255, 155, 185),
-            ColorSwatch("lavender", R.string.lighting_swatch_lavender, 190, 150, 255),
-            ColorSwatch("sky", R.string.lighting_swatch_sky, 130, 200, 255),
-            ColorSwatch("mint", R.string.lighting_swatch_mint, 130, 225, 195),
-            ColorSwatch("warm_white", R.string.lighting_swatch_warm_white, 255, 245, 215),
+            ColorSwatch("peach", R.string.lighting_swatch_peach, 255, 142, 83),
+            ColorSwatch("pink", R.string.lighting_swatch_pink, 255, 158, 187),
+            ColorSwatch("lavender", R.string.lighting_swatch_lavender, 193, 158, 255),
+            ColorSwatch("sky", R.string.lighting_swatch_sky, 135, 206, 255),
+            ColorSwatch("mint", R.string.lighting_swatch_mint, 134, 232, 198),
+            ColorSwatch("warm_white", R.string.lighting_swatch_warm_white, 255, 243, 201),
         )
 
         val WEEKDAY_BITS = listOf(
@@ -1072,13 +1068,25 @@ private class ColorStripSampleView(
         val padX = w * 0.08f
         val usableW = w - padX * 2f
         val dotColor = Color.rgb(red.coerceIn(0, 255), green.coerceIn(0, 255), blue.coerceIn(0, 255))
+        val density = resources.displayMetrics.density
+        val radius = 3.2f * density
+        paint.shader = android.graphics.RadialGradient(w * .5f, h * .55f, w * .48f,
+            intArrayOf(Color.argb(if (powerOn) 65 else 18, red, green, blue), Color.TRANSPARENT), null, android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
         paint.color = dotColor
-        paint.alpha = if (powerOn) 235 else 64
-        val radius = 3f * resources.displayMetrics.density
+        paint.alpha = if (powerOn) 255 else 72
         for (index in 0 until count) {
             val t = index.toFloat() / (count - 1)
             val x = padX + usableW * t
             val y = h * 0.5f + sin(t * 2.0 * PI).toFloat() * (h * 0.22f)
+            if (powerOn) {
+                paint.alpha = 55
+                canvas.drawCircle(x, y, radius * 3.4f, paint)
+                paint.alpha = 120
+                canvas.drawCircle(x, y, radius * 2f, paint)
+                paint.alpha = 255
+            }
             canvas.drawCircle(x, y, radius, paint)
         }
         paint.alpha = 255

@@ -261,6 +261,7 @@ func cameraMediaLocalFileComponent(_ name: String) -> String {
 }
 
 struct CameraRouteView: View {
+    @Environment(\.dismiss) private var dismiss
     let showsHeader: Bool
     let presentation: CameraPresentation
     let readOnlyEvidence: CameraReadOnlyEvidence?
@@ -372,38 +373,49 @@ struct CameraRouteView: View {
     @ViewBuilder
     private var cameraCards: some View {
         HorizonScreenHeader(
-            style: .detail(onBack: nil),
+            style: .detail(onBack: { dismiss() }),
             title: localizedAppText("navigation.section.camera"),
             subtitle: "Action camera · \(presentation.connection == .connected ? "Connected" : "Not connected")"
         )
         .padding(.horizontal, -20)
-        CameraStatusCard(
-            presentation: presentation,
-            isReading: isReading,
-            readErrorKey: readErrorKey,
-            isConnectionLost: isConnectionLost,
-            lastKnownMedia: displayedLastKnownMedia,
-            mediaModel: mediaModel,
-            loadEvidence: loadEvidence
-        )
-        if presentation.connection == .connected {
-            CameraCaptureCard(
+        if presentation.connection != .connected {
+            CameraStatusCard(
                 presentation: presentation,
-                savedFileURL: savedFileURL,
-                previewRenderer: previewRenderer,
-                hasPreviewSource: hasPreviewSource,
-                recordingRequestKey: recordingRequestKey,
-                isRequestingRecording: isRequestingRecording,
-                supportsOnboardRecording: supportsOnboardRecording,
-                stillRequestKey: stillRequestKey,
-                isRequestingStill: isRequestingStill,
-                supportsStillCapture: supportsStillCapture,
-                requestRecording: requestRecording,
-                requestStillCapture: requestStillCapture,
-                startPreview: startPreview,
-                savePreview: savePreview,
-                stopPreview: stopPreview
+                isReading: isReading,
+                readErrorKey: readErrorKey,
+                isConnectionLost: isConnectionLost,
+                lastKnownMedia: displayedLastKnownMedia,
+                mediaModel: mediaModel,
+                loadEvidence: loadEvidence
             )
+        }
+        if presentation.connection == .connected {
+            VStack(alignment: .leading, spacing: 14) {
+                ZStack(alignment: .topLeading) {
+                    if let previewRenderer, presentation.preview == .live || presentation.preview == .buffering {
+                        CameraPreviewSurface(renderer: previewRenderer)
+                    } else {
+                        RoundedRectangle(cornerRadius: 16).fill(RideHorizonTheme.infoCardFill)
+                    }
+                    Text("Preview").font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.ink).padding(
+                        12)
+                }
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .accessibilityIdentifier("camera.preview.surface")
+                HStack(alignment: .top) {
+                    cameraMetric("Mode", value: "Video", peach: true)
+                    Spacer(minLength: 4)
+                    cameraMetric("Resolution", value: "4K")
+                    Spacer(minLength: 4)
+                    cameraMetric("Frame rate", value: "30 fps")
+                }
+                HorizonPrimaryButton("Record on camera", isEnabled: supportsOnboardRecording && !isRequestingRecording)
+                {
+                    requestRecording?(true)
+                }
+                .accessibilityIdentifier("camera.record")
+            }
             if let readOnlyEvidence, readOnlyEvidence.isMediaListLoaded {
                 let origin = mobileNovatekR3ProOrigin()
                 NavigationLink {
@@ -423,15 +435,26 @@ struct CameraRouteView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("camera.media.open")
-            } else if let loadMedia {
-                Button(action: loadMedia) {
-                    Label(localizedAppText("camera.evidence.media_title"), systemImage: "film.stack")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+                Button {
+                    loadMedia?()
+                } label: {
+                    CameraMediaEntryRow(
+                        title: localizedAppText("camera.media.title"),
+                        subtitle: mediaRowSubtitle(count: displayedLastKnownMedia.count)
+                    )
                 }
-                .buttonStyle(.bordered)
-                .disabled(isReading)
+                .buttonStyle(.plain)
+                .disabled(loadMedia == nil || isReading)
                 .accessibilityIdentifier("camera.files.load")
             }
+        }
+    }
+
+    private func cameraMetric(_ title: String, value: String, peach: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+            Text(value).font(.title3.bold()).foregroundStyle(peach ? RideHorizonTheme.peach : RideHorizonTheme.ink)
         }
     }
 
@@ -451,26 +474,11 @@ private struct CameraMediaEntryRow: View {
     let subtitle: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "camera")
-                .foregroundStyle(RideHorizonTheme.peach)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(RideHorizonTheme.ink)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-            }
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right")
-                .foregroundStyle(RideHorizonTheme.mutedInk)
-                .accessibilityHidden(true)
+        HorizonFlatRow(title: title, subtitle: subtitle) {
+            Image(systemName: "camera").foregroundStyle(RideHorizonTheme.peach)
+        } trailing: {
+            Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk).accessibilityHidden(true)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 

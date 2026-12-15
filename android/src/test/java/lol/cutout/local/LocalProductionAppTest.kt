@@ -45,10 +45,11 @@ class LocalProductionAppTest : ProductionAppTest() {
             val activity = host.get()
             val decor = activity.window.decorView
             assertTrue(visibleText(activity, activity.getString(R.string.picker_title)))
-            listOf(R.string.ride, R.string.map, R.string.configuration, R.string.more).forEach { tab ->
+            listOf(R.string.devices, R.string.map, R.string.more).forEach { tab ->
                 assertNotNull(decor.findViewWithTag<View>("navigation.$tab"))
             }
-            assertNull(decor.findViewWithTag<View>("navigation.${R.string.devices}"))
+            assertNull(decor.findViewWithTag<View>("navigation.${R.string.ride}"))
+            assertNull(decor.findViewWithTag<View>("navigation.${R.string.configuration}"))
             assertNotNull(decor.findViewWithTag<View>("picker_record_on_connect"))
             assertNull(decor.findViewWithTag<View>("picker_setup"))
 
@@ -70,7 +71,7 @@ class LocalProductionAppTest : ProductionAppTest() {
             assertTrue(children(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).isShown)
 
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("navigation.${R.string.ride}")).performClick())
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("navigation.${R.string.devices}")).performClick())
             assertTrue(visibleText(activity, activity.getString(R.string.picker_title)))
         } finally {
             host.pause().stop().destroy()

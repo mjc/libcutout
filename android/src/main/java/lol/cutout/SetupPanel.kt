@@ -161,7 +161,7 @@ class PermissionsPanel(
 
     private fun bindStatus(view: TextView, allowed: Boolean) {
         view.text = context.getString(if (allowed) R.string.more_permission_allowed else R.string.more_permission_off)
-        view.setTextColor(if (allowed) HorizonChromeColors.MINT else HorizonChromeColors.PEACH)
+        view.setTextColor(HorizonChromeColors.PEACH)
     }
 
     private fun hasBluetoothPermission(): Boolean =
@@ -214,7 +214,7 @@ class CommunityAccountPanel(
         page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.setup_account_section), "", HorizonHeaderStyle.DETAIL, onBack).apply {
             layoutParams = LayoutParams(-1, -2).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
         })
-        page.addView(statusView, LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
+        page.addView(statusView, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
         page.addView(errorView, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         page.addView(reloadButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
         page.addView(deleteButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })

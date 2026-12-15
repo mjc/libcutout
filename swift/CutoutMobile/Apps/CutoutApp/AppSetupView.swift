@@ -499,10 +499,10 @@ struct PhoneRideAlarmSettingsView: View {
                     TimelineView(.periodic(from: .now, by: 0.5)) { clock in
                         let snapshot = model.watchFrame()
                         let face = snapshot.speedFace(at: clock.date)
-                        VStack(spacing: 12) {
+                        VStack(spacing: 8) {
                             ZStack {
                                 Capsule().fill(RideHorizonTheme.secondaryButtonFill)
-                                    .frame(width: 48, height: 172)
+                                    .frame(width: 34, height: 116)
                                 VStack(spacing: 3) {
                                     Text(face.speed?.formatted(.number.precision(.fractionLength(1))) ?? "—")
                                         .font(.system(size: 31, weight: .bold, design: .rounded))
@@ -520,9 +520,9 @@ struct PhoneRideAlarmSettingsView: View {
                                 .background(RideHorizonTheme.canvas, in: RoundedRectangle(cornerRadius: 30))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 30).stroke(
-                                        RideHorizonTheme.mutedInk.opacity(0.7), lineWidth: 4))
+                                        Color(red: 0x5A / 255, green: 0x4F / 255, blue: 0x6B / 255), lineWidth: 4))
                             }
-                            .frame(height: 188)
+                            .frame(height: 132)
                             Text(localizedAppText(face.state == .live ? "watch.preview" : "watch.waiting"))
                                 .font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
                         }

@@ -432,9 +432,8 @@ struct ContentView: View {
         private var horizonRideTabBar: some View {
             VStack(spacing: 0) {
                 Rectangle()
-                    .fill(RideHorizonTheme.divider)
+                    .fill(Color(red: 0x24 / 255, green: 0x1D / 255, blue: 0x2D / 255))
                     .frame(height: 1)
-                    .padding(.horizontal, 22)
 
                 HStack(spacing: 0) {
                     ForEach(availableTabs) { tab in
@@ -453,7 +452,9 @@ struct ContentView: View {
                                     .minimumScaleFactor(0.75)
                             }
                             .foregroundStyle(
-                                selected ? RideHorizonTheme.peach : RideHorizonTheme.mutedInk
+                                selected
+                                    ? RideHorizonTheme.peach
+                                    : Color(red: 0x9C / 255, green: 0x8F / 255, blue: 0xA8 / 255)
                             )
                             .frame(maxWidth: .infinity, minHeight: 65)
                             .contentShape(Rectangle())
@@ -475,6 +476,7 @@ struct ContentView: View {
 
         private func horizonTabSystemImage(for tab: PevScreenTabID) -> String {
             switch tab {
+            case .devices: "antenna.radiowaves.left.and.right"
             case .ride: "gauge"
             case .map: "map"
             case .tune: "slider.vertical.3"
@@ -1239,7 +1241,7 @@ private struct MoreToolsView: View {
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 66)
             .background(
-                Color(red: 0x1B / 255, green: 0x16 / 255, blue: 0x24 / 255), in: RoundedRectangle(cornerRadius: 14)
+                RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14)
             )
             .contentShape(Rectangle())
         }

@@ -246,20 +246,21 @@ class MainActivity : Activity() {
         rootContainer.addView(
             bottomNavigationDivider,
             LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1).coerceAtLeast(1)).apply {
-                setMargins(ui.dp(22), 0, ui.dp(22), 0)
+                setMargins(0, 0, 0, 0)
             },
         )
         bottomNavigation = ui.row().apply {
-            background = ui.rounded(44); setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5))
+            setBackgroundColor(0xFF121019.toInt())
+            setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
         }
-        for ((id, symbol) in listOf(R.string.ride to CutoutSymbol.RIDE, R.string.map to CutoutSymbol.MAP,
-            R.string.configuration to CutoutSymbol.SETTINGS, R.string.more to CutoutSymbol.MORE)) {
+        for ((id, symbol) in listOf(R.string.devices to CutoutSymbol.DEVICES, R.string.ride to CutoutSymbol.RIDE,
+            R.string.map to CutoutSymbol.MAP, R.string.configuration to CutoutSymbol.SETTINGS, R.string.more to CutoutSymbol.MORE)) {
             val item = navigationItem(id, symbol)
             navigation[id] = item
             bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
         rootContainer.addView(bottomNavigation, LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
+            setMargins(0, ui.dp(6), 0, 0)
         })
         val rootWrapper = FrameLayout(this).apply {
             addView(
@@ -947,7 +948,8 @@ class MainActivity : Activity() {
             container.removeAllViews()
             container.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
             val vehicle = activeVehicleNickname()?.takeIf(String::isNotBlank) ?: getString(R.string.devices)
-            container.addView(HorizonScreenChrome.buildHeader(this, getString(R.string.more), vehicle, HorizonHeaderStyle.ROOT))
+            container.addView(HorizonScreenChrome.buildHeader(this, getString(R.string.more), vehicle, HorizonHeaderStyle.ROOT),
+                LinearLayout.LayoutParams(-1, -2).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) })
             container.addView(ui.space(12))
 
             val searchContainer = ui.row().apply {
@@ -1358,17 +1360,30 @@ class MainActivity : Activity() {
             rootContainer.setBackgroundColor(HorizonChromeColors.CANVAS)
         }
         bottomNavigationDivider.visibility = View.VISIBLE
+        bottomNavigationDivider.setBackgroundColor(0xFF241D2D.toInt())
         val navParams = bottomNavigation.layoutParams as? LinearLayout.LayoutParams
-        bottomNavigation.background = null
+        bottomNavigation.setBackgroundColor(0xFF121019.toInt())
         bottomNavigation.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
         navParams?.setMargins(0, 0, 0, 0)
         bottomNavigation.layoutParams = navParams
 
+        val connectedNavigation = demoController.isActive || latest.session?.connection?.token != null
+        val visibleIds = if (connectedNavigation) {
+            listOf(R.string.ride, R.string.map, R.string.configuration, R.string.more)
+        } else {
+            listOf(R.string.devices, R.string.map, R.string.more)
+        }
+        bottomNavigation.removeAllViews()
+        visibleIds.forEach { id ->
+            val item = navigation[id] ?: return@forEach
+            bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        }
         val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
             else if (page == R.string.pack || page == R.string.vesc_debug) R.string.configuration
             else if (page in nestedPages || page == R.string.more ||
-                (page == R.string.devices && (demoController.isActive || latest.session?.connection?.token != null))) R.string.more
-            else if (page == R.string.devices) R.string.ride
+                (page == R.string.devices && connectedNavigation)) R.string.more
+            else if (page == R.string.ride && !connectedNavigation) R.string.devices
+            else if (page == R.string.devices) R.string.devices
             else page
         navigation.forEach { (itemId, item) ->
             val selected = itemId == selectedId; item.isSelected = selected
@@ -1378,11 +1393,7 @@ class MainActivity : Activity() {
                 null,
                 null,
             )
-            val tint = if (horizonChrome) {
-                if (selected) HorizonTokens.PEACH else HorizonTokens.MUTED
-            } else {
-                if (selected) ui.brand else ui.foreground
-            }
+            val tint = if (selected) 0xFFFFAD83.toInt() else 0xFF9C8FA8.toInt()
             (item.getChildAt(0) as ImageView).setColorFilter(tint)
             (item.getChildAt(2) as TextView).setTextColor(tint)
         }

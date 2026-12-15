@@ -40,7 +40,7 @@ struct BmsNoDataLayout: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: returnToRide),
                     title: noDataLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"),
                     subtitle: subtitleText)
 

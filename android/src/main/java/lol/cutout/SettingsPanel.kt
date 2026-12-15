@@ -103,7 +103,15 @@ class SettingsPanel(
     }.apply {
         tag = "settings.open-garage"
         contentDescription = context.getString(R.string.garage_section_title)
-        text = resolveString(context, "garage_section_title", context.getString(R.string.garage_section_title))
+        text = "⌂"
+        textSize = 22f
+        gravity = Gravity.CENTER
+        minWidth = ui.dp(44)
+        minimumWidth = ui.dp(44)
+        minHeight = ui.dp(44)
+        minimumHeight = ui.dp(44)
+        setPadding(0, 0, 0, 0)
+        background = HorizonScreenChrome.clickableBackground(context, 0x88302431.toInt(), 24f)
         visibility = if (onOpenGarage != null) View.VISIBLE else View.GONE
     }
     private val horizonHeader by lazy {
@@ -155,20 +163,11 @@ class SettingsPanel(
     private val catalog = ui.column()
     private val actionsSection = ui.column()
     private val emptyMessage = ui.text(ui.label("controls.empty"), 15f, color = ui.muted)
-    private val emptyControllerCard = ui.column().apply {
-        tag = "settings.empty-controller-card"
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-        addView(ui.text(
-            resolveString(
-                context,
-                "tune_no_controller_settings",
-                "No controller settings available. You can still change phone alarms and the Ride display.",
-            ),
-            15f,
-            color = ui.muted,
-        ))
-    }
+    private val emptyControllerCard = HorizonScreenChrome.buildInfoBox(
+        context,
+        resolveString(context, "tune_no_controller_settings", "No controller settings available. You can still change phone alarms and the Ride display."),
+        "settings.empty-controller-card",
+    )
 
     private val onThisPhoneSection = ui.column().apply { tag = "settings.on-this-phone" }
     private val phoneAlarmsSubtitle = ui.text("", 13f, color = ui.muted).apply {
@@ -644,7 +643,7 @@ class SettingsPanel(
                 setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4))
                 addView(row.root)
             }
-            spotlightSection.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
+            spotlightSection.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(4) })
         }
 
         rebuildGroupShortcuts(descriptors)
@@ -660,7 +659,7 @@ class SettingsPanel(
                 val card = ui.column().apply {
                     tag = "settings.group-card.${group.name.lowercase()}"
                     setBackgroundColor(HorizonChromeColors.CANVAS)
-                    setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4))
+                    setPadding(0, 0, 0, 0)
                 }
                 section.forEachIndexed { index, descriptor ->
                     if (index > 0) card.addView(ui.divider())
@@ -669,9 +668,9 @@ class SettingsPanel(
                     card.addView(row.root)
                 }
                 catalog.addView(title)
-                catalog.addView(ui.space(10))
+                catalog.addView(ui.space(2))
                 catalog.addView(card)
-                catalog.addView(ui.space(18))
+                catalog.addView(ui.space(10))
             }
         }
 
@@ -992,15 +991,12 @@ class SettingsPanel(
         subpageView.addView(HorizonScreenChrome.buildHeader(context, ui.label(descriptor.labelKey), vehicleKindLabel(lastIdentity).orEmpty(), HorizonHeaderStyle.DETAIL))
         subpageView.addView(ui.space(16))
 
-        val currentCard = ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-        }
+        val currentCard = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         val currentRow = ui.row().apply {
             addView(ui.text(
                 resolveString(context, "tune_current_value", "Current value"),
                 15f,
-                color = HorizonChromeColors.PEACH,
+                color = ui.foreground,
             ), LinearLayout.LayoutParams(0, -2, 1f))
             val currentValText = if (row.currentSnapshot()?.current == null) {
                 resolveString(context, "tune_waiting_for_data", "Waiting for data")
@@ -1011,7 +1007,7 @@ class SettingsPanel(
                 currentValText,
                 16f,
                 true,
-                if (row.currentSnapshot()?.current == null) HorizonChromeColors.PEACH else ui.foreground,
+                HorizonChromeColors.PEACH,
             ).apply { tag = "settings.detail.current-value" })
         }
         currentCard.addView(currentRow)
@@ -1142,16 +1138,17 @@ class SettingsPanel(
 
         if (descriptor.access == MobileSettingAccessDto.WRITABLE && descriptor.control !is MobileSettingControlDto.ReadOnly) {
             subpageView.addView(
-                ui.action(
+                HorizonScreenChrome.buildPrimaryButton(
+                    context,
                     resolveString(context, "tune_review_change", "Review change"),
-                    primary = true,
+                    "settings.detail.review",
                 ) {
                     val draft = row.currentDraft()
                         ?: row.currentSnapshot()?.current?.takeIf { !row.hasInvalidNumericInput() }
                     if (row.hasInvalidNumericInput() || draft == null) {
                         errorView.text = context.getString(R.string.invalid_number)
                         errorView.visibility = View.VISIBLE
-                        return@action
+                        return@buildPrimaryButton
                     }
                     route = TuneRoute.SettingReview(descriptor.id, draft, renderedToken, editRoute.returnRoute)
                     renderSubpage()
@@ -1164,7 +1161,7 @@ class SettingsPanel(
             subpageView.addView(ui.space(8))
         }
         subpageView.addView(
-            ui.action(context.getString(R.string.cancel)) {
+            HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), "settings.detail.cancel") {
                 row.discardDraftFromDetail()
                 route = editRoute.returnRoute
                 showCurrentRouteAndRestoreScroll()
@@ -1628,15 +1625,15 @@ class SettingsPanel(
                     "controls.boolean.action", ui.label(descriptor.labelKey),
                     ui.label(if (value) "controls.on" else "settings.choice.off"),
                 )
-                minimumHeight = ui.dp(44)
-                minHeight = ui.dp(44)
-                setPadding(ui.dp(8), 0, ui.dp(8), 0)
+                minimumHeight = ui.dp(34)
+                minHeight = ui.dp(34)
+                setPadding(ui.dp(14), 0, ui.dp(14), 0)
                 background = RippleDrawable(
                     ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                    ui.rounded(10, Color.TRANSPARENT, false), null,
+                    HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, radiusDp = 22f), null,
                 )
             }
-            button.layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(44)).apply {
+            button.layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(34)).apply {
                 marginStart = ui.dp(4)
             }
             booleanButtons += button

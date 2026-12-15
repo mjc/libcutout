@@ -74,16 +74,13 @@ struct DevicePickerView: View {
         if case .bluetoothUnavailable = connectionPhase {
             return localizedAppText("picker.status.bluetooth_unavailable")
         }
-        if garageVehicles.isEmpty {
-            return localizedAppText("picker.subtitle.nearby_devices")
-        }
-        return connectionPresentation.title
+        return "Bluetooth on"
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     HorizonScreenHeader(
                         style: .root(brandTitle: "Cutout"), title: localizedAppText("navigation.tab.devices"),
                         subtitle: headerSubtitle
@@ -103,10 +100,8 @@ struct DevicePickerView: View {
                         recordOnConnectCard
                     }
 
-                    if !garageVehicles.isEmpty {
-                        garageNavigationRow
-                        findAnotherVehicleToggle
-                    }
+                    garageNavigationRow
+                    findAnotherVehicleToggle
 
                     if garageVehicles.isEmpty || showsNearbyVehicles {
                         nearbyScanSection
@@ -192,10 +187,6 @@ struct DevicePickerView: View {
                         .foregroundStyle(palette.ink)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
 
-                    Text(vescVehicleKindText(vehicle.vehicleKind))
-                        .font(.subheadline)
-                        .foregroundStyle(palette.mutedInk)
-
                     HStack(spacing: 6) {
                         Circle()
                             .fill(isNearby ? RideHorizonTheme.mint : palette.mutedInk.opacity(0.55))
@@ -213,7 +204,8 @@ struct DevicePickerView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind))
+                GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
+                    .frame(width: 88, height: 88)
             }
 
             HorizonPrimaryButton(actionState.title, isEnabled: actionState.isActionable) {
@@ -306,26 +298,40 @@ struct DevicePickerView: View {
             HorizonSectionLabel(localizedAppText("picker.subtitle.nearby_devices"))
         }
 
-        HStack(spacing: 10) {
-            if connectionPresentation.showsActivity {
-                ProgressView()
-                    .tint(RideHorizonTheme.peach)
-                    .accessibilityHidden(true)
-            } else if let symbol = connectionPresentation.symbolName {
-                Image(systemName: symbol)
-                    .foregroundStyle(RideHorizonTheme.peach)
-                    .accessibilityHidden(true)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if connectionPresentation.showsActivity {
+                    ProgressView().tint(RideHorizonTheme.peach).accessibilityHidden(true)
+                } else if let symbol = connectionPresentation.symbolName {
+                    Image(systemName: symbol).foregroundStyle(RideHorizonTheme.peach).accessibilityHidden(true)
+                }
+                Text(connectionPresentation.title)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(connectionPresentation.title)
-                .font(.subheadline)
-                .foregroundStyle(palette.mutedInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
-        .id("device-picker.connection-status")
-        .accessibilityIdentifier("device-picker.connection-status")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+            .id("device-picker.connection-status")
+            .accessibilityIdentifier("device-picker.connection-status")
 
-        deviceSection(rows: nearbyRows, action: pair)
+            ForEach(nearbyRows) { row in
+                Button {
+                    pair(row)
+                } label: {
+                    HorizonFlatRow(title: row.title, subtitle: "Tap to connect") {
+                        DeviceGlyph(row: row).frame(width: 48, height: 48)
+                    } trailing: {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!(row.isSupported || row.isProbeRecommended))
+                .accessibilityIdentifier("device-picker.use.\(row.id)")
+            }
+        }
     }
 
     private func lastRideShortcutSection(ride: MobileRideMapHistorySummaryDto) -> some View {
@@ -464,7 +470,7 @@ struct GarageRouteView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 HorizonScreenHeader(
                     style: .detail(onBack: onBack), title: pevLocalizedText("garage.section.title"),
                     subtitle: subtitleText
@@ -481,6 +487,8 @@ struct GarageRouteView: View {
                                 vehicle: vehicle,
                                 actionState: actionState(for: vehicle),
                                 isPrimary: index == 0,
+                                showsActionStatus: false,
+                                subtitleOverride: vescVehicleKindText(vehicle.vehicleKind),
                                 onConnect: {
                                     lastAttemptedPlatformID = vehicle.platformIdentifier
                                     onConnect(vehicle)
@@ -607,7 +615,7 @@ struct GarageVehicleDetailView: View {
 
                 HStack {
                     Spacer()
-                    HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind)).frame(width: 96, height: 96)
+                    GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind).frame(width: 88, height: 88)
                     Spacer()
                 }
                 .padding(.vertical, 6)

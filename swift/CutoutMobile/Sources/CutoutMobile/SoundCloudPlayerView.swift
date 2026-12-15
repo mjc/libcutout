@@ -3,6 +3,7 @@ import SwiftUI
 
 /// A small track picker and native transport for the PEV app.
 public struct SoundCloudPlayerView: View {
+    @Environment(\.dismiss) private var dismiss
     let player: SoundCloudNativePlayer
     @State private var query = ""
 
@@ -12,7 +13,7 @@ public struct SoundCloudPlayerView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: { dismiss() }),
                     title: pevLocalizedText("music.provider.soundcloud"),
                     subtitle: player.snapshot.track?.uploader ?? "Live player"
                 )

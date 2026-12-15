@@ -367,7 +367,7 @@ public struct MusicExpandedPlayer: View {
             List {
                 Section {
                     HorizonScreenHeader(
-                        style: .detail(onBack: nil),
+                        style: .detail(onBack: { dismiss() }),
                         title: pevLocalizedText("music.expand"),
                         subtitle: "Live player · \(nowPlaying.providerName)"
                     )
@@ -642,6 +642,7 @@ public enum MusicHistoryFailureContext: Equatable, Sendable {
 /// Configuration is separate from live playback. Bindings publish changes
 /// directly to the app's persisted, Rust-owned settings instead of shadow state.
 public struct MusicSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     let nowPlaying: MusicNowPlaying?
     @Binding var selectedProvider: MobileMusicProviderDto
     @Binding var historyPolicy: MobileMusicHistoryPolicyDto
@@ -690,7 +691,7 @@ public struct MusicSettingsView: View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: { dismiss() }),
                     title: pevLocalizedText("music.settings.title"),
                     subtitle: "Live player"
                 )
@@ -776,7 +777,10 @@ public struct MusicSettingsView: View {
                 Section {
                     Button(action: onOpenPlayer) {
                         Text(pevLocalizedText("music.open_player"))
-                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(RideHorizonTheme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .background(RideHorizonTheme.secondaryButtonFill, in: RoundedRectangle(cornerRadius: 14))
                     }
                     .accessibilityIdentifier("music.open-player")
                 }
@@ -806,6 +810,7 @@ public struct MusicSettingsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .listRowBackground(RideHorizonTheme.canvas)
         .tint(RideHorizonTheme.peach)
         .preferredColorScheme(.dark)
         .navigationTitle(pevLocalizedText("music.settings.title"))
@@ -845,25 +850,18 @@ public struct MusicSettingsView: View {
         }
     }
 
-    private var selectedStatusText: String {
-        if let statusText = nowPlaying?.statusText {
-            return statusText
-        }
-        if let title = nowPlaying?.title {
-            return title
-        }
-        return pevLocalizedText("music.state.not_connected")
-    }
-
     @ViewBuilder
     private func providerStatus(isSelected: Bool) -> some View {
         if isSelected {
-            Text(selectedStatusText)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("music.connection-status")
+            Text(
+                nowPlaying?.state == .disconnected || nowPlaying?.state == .stale || nowPlaying == nil
+                    ? pevLocalizedText("music.state.disconnected") : "Connected"
+            )
+            .foregroundStyle(RideHorizonTheme.peach)
+            .accessibilityIdentifier("music.connection-status")
         } else {
             Text(pevLocalizedText("music.state.disconnected"))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(RideHorizonTheme.peach)
         }
     }
 }
@@ -873,18 +871,15 @@ private struct MusicExpandedHero: View {
     let nowPlaying: MusicNowPlaying
 
     var body: some View {
-        let layout =
-            dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
-            : AnyLayout(HStackLayout(spacing: 16))
-        layout {
+        VStack(alignment: .leading, spacing: 14) {
             MusicArtworkView(
                 artwork: nowPlaying.artwork,
-                size: 84,
-                cornerRadius: 12,
+                size: 220,
+                cornerRadius: 18,
                 accessibilityLabel: nowPlaying.artworkAccessibilityLabel
             )
             .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .center)
             VStack(alignment: .leading, spacing: 6) {
                 Text(nowPlaying.title)
                     .font(.title2.weight(.bold))
@@ -905,6 +900,7 @@ private struct MusicExpandedHero: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -923,6 +919,23 @@ struct MusicArtworkView: View {
                     .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
                     .accessibilityLabel(accessibilityLabel)
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.18, green: 0.12, blue: 0.24), Color(red: 0.91, green: 0.39, blue: 0.31),
+                            Color(red: 0.96, green: 0.64, blue: 0.42),
+                        ], startPoint: .top, endPoint: .bottom)
+                    Circle().fill(Color(red: 1, green: 0.82, blue: 0.49).opacity(0.9)).frame(width: size * 0.27).offset(
+                        x: size * 0.20, y: size * 0.06
+                    ).blur(radius: 0.5)
+                    Image(systemName: "mountain.2.fill").resizable().scaledToFit().foregroundStyle(
+                        Color(red: 0.19, green: 0.13, blue: 0.26)
+                    ).frame(width: size * 0.9).offset(y: size * 0.34)
+                }
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .accessibilityLabel(accessibilityLabel)
             }
         }
     }

@@ -1227,14 +1227,8 @@ class ChargingMapPanel(
                 openSpotDetails(spot.id)
             }
         }
-        val connector = input?.supplies?.firstNotNullOfOrNull(::firstKnownConnector)
-        val icon = android.widget.ImageView(context).apply {
-            if (connector != null) {
-                setImageResource(ChargingConnectorArtwork.drawable(connector))
-            } else {
-                setImageDrawable(CutoutIcon(CutoutSymbol.SIGNAL, HorizonTokens.PEACH))
-            }
-            imageTintList = ColorStateList.valueOf(HorizonTokens.PEACH)
+        val icon = ui.text("ϟ", 24f, true, HorizonTokens.PEACH).apply {
+            gravity = Gravity.CENTER
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         row.addView(icon, LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)).apply { marginEnd = ui.dp(12) })
@@ -1264,9 +1258,8 @@ class ChargingMapPanel(
         return ui.row().apply {
             tag = "charging_review_row"
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, HorizonChromeColors.DIVIDER, 14f, 0.5f).apply {
-                setStroke(ui.dp(1).coerceAtLeast(1), HorizonTokens.PEACH)
-            }
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             minimumHeight = ui.dp(52)
             isClickable = true
             isFocusable = true
@@ -1355,11 +1348,11 @@ class ChargingMapPanel(
             body.addView(ui.divider(), spaced(12))
 
             body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.charging_finding_outlets)), spaced(14))
-            val directionsCard = ui.column().apply {
-                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-                val notes = input.accessNote.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_no_directions)
-                addView(ui.text(notes, 15f, false, HorizonChromeColors.INK))
+            val notes = input.accessNote.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_no_directions)
+            val directionsCard = HorizonScreenChrome.buildInfoBox(context, notes).apply {
+                setTextColor(HorizonChromeColors.INK)
+                textSize = 15f
+                background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
             }
             body.addView(directionsCard, spaced(8))
 
@@ -1404,13 +1397,9 @@ class ChargingMapPanel(
 
         if (spot.owned && (spot.status == MobileChargingStatusDto.QUEUED || spot.status == MobileChargingStatusDto.PUBLISHED)) {
             body.addView(
-                ui.gloveButton(
-                    title = context.getString(R.string.charging_edit_spot),
-                    fill = apricotFill,
-                    textColor = apricotInk,
-                    borderColor = apricotBorder,
-                    minHeightDp = 56,
-                ) { openEditor(spot) }.apply { tag = "charging_detail_edit" },
+                HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.charging_edit_spot), "charging_detail_edit") {
+                    openEditor(spot)
+                },
                 spaced(16),
             )
             body.addView(
@@ -1455,16 +1444,14 @@ class ChargingMapPanel(
                 },
                 spaced(12),
             )
-            body.addView(
-                ui.gloveButton(
-                    title = context.getString(R.string.charging_report_problem),
-                    fill = HorizonChromeColors.ELEVATED_SURFACE,
-                    textColor = HorizonChromeColors.INK,
-                    borderColor = HorizonChromeColors.DIVIDER,
-                    minHeightDp = 56,
-                ) { promptReport(spot) }.apply { tag = "charging_detail_report" },
-                spaced(10),
-            )
+            body.addView(HorizonScreenChrome.buildFlatRow(
+                context,
+                context.getString(R.string.charging_report_problem),
+                leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
+                showChevron = true,
+                tag = "charging_detail_report",
+                onClick = { promptReport(spot) },
+            ), spaced(2))
         }
         return scroll
     }

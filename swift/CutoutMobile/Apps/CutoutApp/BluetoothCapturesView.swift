@@ -51,7 +51,7 @@ struct BluetoothCapturesView: View {
                 }
                 .accessibilityIdentifier("captures.new")
             } header: {
-                Text(localizedAppText("captures.subtitle"))
+                HorizonSectionLabel(localizedAppText("captures.subtitle"))
             }
 
             Section {
@@ -90,7 +90,7 @@ struct BluetoothCapturesView: View {
                 }
                 HorizonInfoBox(localizedAppText("captures.home.privacy_note"))
             } header: {
-                Text(localizedAppText("captures.saved_on_phone"))
+                HorizonSectionLabel(localizedAppText("captures.saved_on_phone"))
             }
             // Session failures and file-only recordings have no durable database row.
             let local = model.capture.completed.filter { artifact in
@@ -1062,12 +1062,15 @@ struct CaptureArtifactDetailView: View {
                         value: progress.fileSizeMetricValue.displayText
                     )
                 }
-                LabeledContent(localizedAppText("captures.detail.format"), value: "PEVCAP 1.5")
-                LabeledContent(
-                    localizedAppText("captures.detail.bluetooth_traffic"),
-                    value: localizedAppText("captures.detail.included")
-                )
-                LabeledContent(localizedAppText("captures.detail.location"), value: locationStatusText)
+                LabeledContent(localizedAppText("captures.detail.format")) {
+                    Text("PEVCAP 1.5").foregroundStyle(RideHorizonTheme.peach)
+                }
+                LabeledContent(localizedAppText("captures.detail.bluetooth_traffic")) {
+                    Text(localizedAppText("captures.detail.included")).foregroundStyle(RideHorizonTheme.peach)
+                }
+                LabeledContent(localizedAppText("captures.detail.location")) {
+                    Text(locationStatusText).foregroundStyle(RideHorizonTheme.peach)
+                }
                 LabeledContent(localizedAppText("captures.detail.local_state"), value: localStateText)
                 LabeledContent(
                     localizedAppText("captures.source"),
@@ -1187,36 +1190,41 @@ private struct DatabaseCaptureRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(labels.title).font(.headline)
-            if let subtitle = labels.subtitle {
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Text(startedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
-                .font(.subheadline).foregroundStyle(.secondary)
-            if capture.interrupted {
-                Label("Recording interrupted", systemImage: "exclamationmark.triangle").foregroundStyle(
-                    RideHorizonTheme.coral)
-            } else {
-                switch capture.integrity {
-                case .complete: EmptyView()
-                case .incomplete:
-                    Label(localizedAppText("captures.incomplete"), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(RideHorizonTheme.coral)
-                case .unknown:
-                    Label(localizedAppText("captures.integrity_unknown"), systemImage: "questionmark.folder")
-                        .foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            Image(systemName: "waveform.path").foregroundStyle(RideHorizonTheme.peach).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(labels.title).font(.headline)
+                if let subtitle = labels.subtitle {
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(startedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if capture.interrupted {
+                    Label("Recording interrupted", systemImage: "exclamationmark.triangle").foregroundStyle(
+                        RideHorizonTheme.coral)
+                } else {
+                    switch capture.integrity {
+                    case .complete: EmptyView()
+                    case .incomplete:
+                        Label(localizedAppText("captures.incomplete"), systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(RideHorizonTheme.coral)
+                    case .unknown:
+                        Label(localizedAppText("captures.integrity_unknown"), systemImage: "questionmark.folder")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let badge = captureHistorySendBadge(status: capture.submission.status) {
+                    Label(
+                        badge == .localDeleted
+                            ? localizedAppText("capture.history.local_deleted")
+                            : localizedAppText("capture.history.sent"), systemImage: "checkmark.circle.fill"
+                    )
+                    .foregroundStyle(RideHorizonTheme.mint).accessibilityIdentifier(
+                        "captures.history.\(capture.liveCaptureId).sent")
                 }
             }
-            if let badge = captureHistorySendBadge(status: capture.submission.status) {
-                Label(
-                    badge == .localDeleted
-                        ? localizedAppText("capture.history.local_deleted")
-                        : localizedAppText("capture.history.sent"), systemImage: "checkmark.circle.fill"
-                )
-                .foregroundStyle(RideHorizonTheme.mint)
-                .accessibilityIdentifier("captures.history.\(capture.liveCaptureId).sent")
-            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
         }.padding(.vertical, 4).accessibilityElement(children: .combine)
     }
 }
@@ -1259,24 +1267,39 @@ private struct DatabaseCaptureDetailView: View {
 
     var body: some View {
         List {
-            Section { DatabaseCaptureRow(capture: capture) }
             Section {
-                if let formattedDuration {
-                    LabeledContent(localizedAppText("capture.detail.elapsed"), value: formattedDuration)
-                }
-                LabeledContent(
-                    "Stored bytes",
-                    value: ByteCountFormatter.string(
-                        fromByteCount: Int64(clamping: capture.storedBytes), countStyle: .file)
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }), title: localizedAppText("captures.title"), subtitle: "EUC"
                 )
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Duration").font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+                        Text(formattedDuration ?? "—").font(.title3.bold().monospacedDigit()).foregroundStyle(
+                            RideHorizonTheme.peach)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 5) {
+                        Text("Size").font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+                        Text(
+                            ByteCountFormatter.string(
+                                fromByteCount: Int64(clamping: capture.storedBytes), countStyle: .file)
+                        ).font(.title3.bold()).foregroundStyle(RideHorizonTheme.ink)
+                    }
+                }.listRowBackground(Color.clear)
+            }
+            Section {
                 LabeledContent("Events", value: capture.eventCount.formatted())
                 if let model = capture.recording?.model { LabeledContent("Model", value: model.value) }
-                LabeledContent(localizedAppText("captures.detail.format"), value: "PEVCAP 1.5")
-                LabeledContent(
-                    localizedAppText("captures.detail.bluetooth_traffic"),
-                    value: localizedAppText("captures.detail.included")
-                )
-                LabeledContent(localizedAppText("captures.detail.location"), value: locationStatusText)
+                LabeledContent(localizedAppText("captures.detail.format")) {
+                    Text("PEVCAP 1.5").foregroundStyle(RideHorizonTheme.peach)
+                }
+                LabeledContent(localizedAppText("captures.detail.bluetooth_traffic")) {
+                    Text(localizedAppText("captures.detail.included")).foregroundStyle(RideHorizonTheme.peach)
+                }
+                LabeledContent(localizedAppText("captures.detail.location")) {
+                    Text(locationStatusText).foregroundStyle(RideHorizonTheme.peach)
+                }
                 LabeledContent(localizedAppText("captures.detail.local_state"), value: localStateText)
             }
             Section {

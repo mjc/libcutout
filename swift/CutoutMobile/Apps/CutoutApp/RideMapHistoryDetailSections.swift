@@ -75,9 +75,37 @@ struct RideMapHistoryDetailHeader: View {
     }
 
     var body: some View {
-        HorizonScreenHeader(style: .detail(onBack: close), title: title ?? localizedAppText("ride_map.detail_title"))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("ride-map.detail-header")
+        HStack(spacing: 12) {
+            Button(action: close) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .accessibilityLabel(localizedAppText("ride_map.detail_back"))
+
+            Text(title ?? localizedAppText("ride_map.detail_title"))
+                .font(.headline.weight(.bold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Menu {
+                Button(localizedAppText("ride_map.detail_back"), action: close)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(localizedAppText("captures.more_actions"))
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 52)
+        .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ride-map.detail-header")
     }
 
     private var titleView: some View {
@@ -179,24 +207,9 @@ struct RideMapHistoryDetailMap: View {
                 cameraDidChange: cameraDidChange,
                 scrubCursorCoordinate: scrubCursorCoordinate,
                 scrubCursorInGap: scrubCursorInGap,
-                coloredRouteSegments: coloredRouteSegments,
+                coloredRouteSegments: [],
                 mapLayerStyle: mapLayerStyle
             )
-
-            VStack {
-                HStack {
-                    Spacer(minLength: 0)
-                    RideMapLayerSwitcher(selection: $mapLayerStyle)
-                }
-                Spacer(minLength: 0)
-                if !coloredRouteSegments.isEmpty {
-                    HStack {
-                        RideSpeedIntensityLegendPill()
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-            .padding(12)
 
             if state == .loading {
                 HStack(spacing: 8) {
@@ -376,7 +389,7 @@ struct RideMapHistoryDetailSummary: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             if state == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -396,14 +409,6 @@ struct RideMapHistoryDetailSummary: View {
                     .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityIdentifier("ride-map.detail-error")
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(recordedAt)
-                        .font(.subheadline.weight(.semibold))
-                    Text(vehicle)
-                        .font(.caption)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                }
-                .accessibilityElement(children: .combine)
                 RideMapDetailMetrics(
                     distance: distance, elapsedTime: elapsedTime,
                     elapsedTimeSpokenValue: elapsedTimeSpokenValue,
@@ -525,7 +530,8 @@ struct RideMapHistoryDetailSummary: View {
             )
         }
         .font(.subheadline)
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RideHorizonTheme.canvas)
     }
@@ -584,13 +590,10 @@ struct RideMapDetailMetrics: View {
             value: elapsedTime, label: localizedAppText("ride_map.metric_elapsed_time"),
             spokenValue: elapsedTimeSpokenValue
         )
-        RideMapDetailMetric(
-            value: movingTime, label: localizedAppText("ride_map.metric_moving_time"),
-            spokenValue: movingTimeSpokenValue
-        )
-        RideMapDetailMetric(value: averageSpeed, label: localizedAppText("ride_map.metric_average_speed"))
         if let climb {
             RideMapDetailMetric(value: climb, label: localizedAppText("ride_map.metric_climb"))
+        } else {
+            RideMapDetailMetric(value: averageSpeed, label: localizedAppText("ride_map.metric_average_speed"))
         }
     }
 }
@@ -606,6 +609,9 @@ struct RideMapDetailMetric: View {
                 .font(.title2.weight(.bold).monospacedDigit())
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(
+                    label == localizedAppText("ride_map.metric_distance")
+                        ? RideHorizonTheme.peach : RideHorizonTheme.ink)
             Text(label)
                 .font(.caption)
                 .foregroundStyle(RideHorizonTheme.mutedInk)

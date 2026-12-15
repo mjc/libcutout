@@ -43,7 +43,7 @@ class PhoneAlarmPanel(
         )
     }
     private val dutyTitle = ui.text(context.getString(R.string.phone_alarm_pwm_section), 14f, true, HorizonChromeColors.PEACH).apply { isAccessibilityHeading = true }
-    private val dutyValue = ui.text("", 32f, true).apply {
+    private val dutyValue = ui.text("", 38f, true).apply {
         tag = "phone-alarm.pwm-duty.value"
     }
     private val dutySlider = SeekBar(context).apply {
@@ -128,18 +128,21 @@ class PhoneAlarmPanel(
         orientation = VERTICAL
         setBackgroundColor(HorizonChromeColors.CANVAS)
         setPadding(0, 0, 0, 0)
-        addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.phone_alarm_title), "", HorizonHeaderStyle.DETAIL))
-        addView(ui.space(4))
-        addView(deviceTitle)
-        addView(ui.space(4))
-        addView(summary)
-        addView(ui.space(20))
+        val header = HorizonScreenChrome.buildHeader(context, context.getString(R.string.phone_alarm_title), "", HorizonHeaderStyle.DETAIL)
+        addView(header)
+        configured.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
+        deviceTitle.visibility = GONE
+        summary.visibility = GONE
         addView(unavailable)
         unavailable.visibility = GONE
         addView(configured)
 
-        addCard(listOf(enabled))
-        configured.addView(ui.space(18))
+        enabled.setPadding(0, 0, 0, 0)
+        enabled.textSize = 16f
+        enabled.setTextColor(HorizonChromeColors.INK)
+        configured.addView(enabled, LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(54)))
+        configured.addView(HorizonScreenChrome.buildDivider(context))
+        configured.addView(ui.space(16))
 
         val thresholdCard = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         thresholdCard.addView(dutyTitle)
@@ -161,7 +164,7 @@ class PhoneAlarmPanel(
         configured.addView(thresholdCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         configured.addView(ui.space(14))
-        addCard(listOf(sourceExplanation))
+        configured.addView(HorizonScreenChrome.buildInfoBox(context, sourceExplanation.text.toString(), "phone-alarm.source.explanation"), LayoutParams(-1, -2))
 
         configured.addView(ui.space(16))
         val notificationLabels = ui.column().apply {
@@ -175,9 +178,15 @@ class PhoneAlarmPanel(
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12) },
         )
         notificationsRow.addView(notificationsChevron)
-        addCard(listOf(notificationsRow, requestPermission, openSettings))
+        notificationsRow.setPadding(0, ui.dp(10), 0, ui.dp(10))
+        configured.addView(notificationsRow, LayoutParams(-1, -2))
+        requestPermission.visibility = GONE
+        openSettings.visibility = GONE
+        configured.addView(HorizonScreenChrome.buildDivider(context))
+        configured.addView(requestPermission)
+        configured.addView(openSettings)
 
-        configured.addView(ui.space(18))
+        configured.addView(ui.space(14))
         previewButton.apply {
             minimumHeight = ui.dp(56)
             setTextColor(HorizonChromeColors.BANNER_INK)
@@ -195,7 +204,7 @@ class PhoneAlarmPanel(
         previewCard.addView(previewClose, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         configured.addView(previewCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        addView(error)
+        configured.addView(error)
 
         dutySlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -233,8 +242,8 @@ class PhoneAlarmPanel(
             configured.visibility = if (hasSettings) VISIBLE else GONE
             val label = value.deviceLabel.orEmpty()
             deviceTitle.text = label
-            deviceTitle.visibility = if (label.isBlank()) GONE else VISIBLE
-            summary.visibility = if (hasSettings && label.isNotBlank()) GONE else VISIBLE
+            val header = getChildAt(0) as? HorizonScreenHeaderView
+            header?.updateSubtitle(label.ifBlank { context.getString(R.string.phone_alarm_summary) })
             if (!hasSettings) previewVisible = false
             settings?.let { renderPreferences(it) }
             authorization.text = context.getString(authorizationString(value.authorization))
@@ -318,18 +327,6 @@ class PhoneAlarmPanel(
         } catch (error: ActivityNotFoundException) {
             Log.w(TAG, "Notification settings activity unavailable", error)
         }
-    }
-
-    private fun addCard(children: List<View>) {
-        val card = ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-            setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
-        }
-        children.forEachIndexed { index, child ->
-            if (index > 0) card.addView(ui.space(8))
-            card.addView(child, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        }
-        configured.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     override fun onAttachedToWindow() {

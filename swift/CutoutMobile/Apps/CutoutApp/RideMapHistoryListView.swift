@@ -20,22 +20,6 @@ struct RideMapHistoryListView: View {
         )
 
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(localizedAppText("ride_map.history_recent"))
-                    .font(.title3.weight(.bold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Text("\(rides.count)")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(RideHorizonTheme.canvas, in: Capsule())
-                    .accessibilityHidden(true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 12)
-
             if rides.isEmpty, let emptyMessage {
                 Text(emptyMessage)
                     .font(.subheadline)
@@ -44,23 +28,24 @@ struct RideMapHistoryListView: View {
                     .padding(.vertical, 12)
                     .accessibilityIdentifier("ride-map.history-week-empty")
             } else {
-                LazyVStack(spacing: 8) {
+                LazyVStack(spacing: 0) {
                     ForEach(monthSections) { section in
-                        RideHistoryMonthSectionHeader(
-                            title: section.title,
-                            rideCount: section.rides.count,
-                            totalDistanceMm: section.totalDistanceMm
-                        )
                         ForEach(section.rides, id: \.rideID) { ride in
                             RideMapHistoryRow(
                                 rideID: ride.rideID,
                                 isSelected: ride.rideID == selectedRideID,
-                                title: rideTitle(for: ride),
+                                title: RideMapMetricFormatting.vehicleLabel(
+                                    identity: ride.associatedVehicle ?? ride.candidateVehicle,
+                                    resolve: { _ in ride.vehicleDisplayName },
+                                    noIdentityFallback: localizedAppText("ride_map.gps_only")
+                                ),
                                 vehicle: RideMapMetricFormatting.vehicleLabel(
                                     identity: ride.associatedVehicle ?? ride.candidateVehicle,
                                     resolve: { _ in ride.vehicleDisplayName },
                                     noIdentityFallback: localizedAppText("ride_map.gps_only")
                                 ),
+                                subtitle:
+                                    "\(rideTitle(for: ride)) · \(RideMapMetricFormatting.elapsedTimeText(for: ride.summary))",
                                 distance: distanceText(for: ride.summary),
                                 elapsedTime: RideMapMetricFormatting.elapsedTimeText(for: ride.summary),
                                 elapsedTimeSpokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(
@@ -108,6 +93,7 @@ struct RideMapHistoryRow: View {
     let rideID: String
     let isSelected: Bool
     let title: String
+    var subtitle: String = ""
     let vehicle: String
     let distance: String
     var elapsedTime: String = "--"
@@ -120,15 +106,13 @@ struct RideMapHistoryRow: View {
     var body: some View {
         Button(action: select) {
             HStack(alignment: .center, spacing: 12) {
-                if let thumbnailPoints, !thumbnailPoints.isEmpty {
-                    RideRouteThumbnailView(points: thumbnailPoints)
-                        .frame(width: 56, height: 42)
-                }
+                RideRouteThumbnailView(points: thumbnailPoints ?? [])
+                    .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title)
                         .font(.headline)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(vehicle)
+                    Text(subtitle.isEmpty ? vehicle : subtitle)
                         .font(.subheadline)
                         .foregroundStyle(RideHorizonTheme.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -141,14 +125,10 @@ struct RideMapHistoryRow: View {
                     measurements
                         .multilineTextAlignment(.trailing)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 0)
             .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .background(RideHorizonTheme.canvas)
             .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
             .contentShape(Rectangle())
@@ -164,12 +144,6 @@ struct RideMapHistoryRow: View {
     private var measurements: some View {
         VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 6) {
             Text(distance).font(.subheadline.weight(.bold)).foregroundStyle(RideHorizonTheme.ink)
-            Text(localizedAppText("ride_map.elapsed_time", elapsedTime))
-                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
-                .accessibilityLabel(localizedAppText("ride_map.elapsed_time", elapsedTimeSpokenValue ?? elapsedTime))
-            Text(localizedAppText("ride_map.moving_time", movingTime))
-                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
-                .accessibilityLabel(localizedAppText("ride_map.moving_time", movingTimeSpokenValue ?? movingTime))
         }
         .monospacedDigit()
         .fixedSize(horizontal: false, vertical: true)

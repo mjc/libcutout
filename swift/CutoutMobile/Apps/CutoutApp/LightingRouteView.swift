@@ -44,10 +44,10 @@ struct LightingRouteView: View {
                     subtitle: model.isReady ? "LED strip · Connected" : "LED strip"
                 )
                 .padding(.horizontal, -20)
-                LightingConnectionCard(model: model) { showsPairing = true }
                 if model.isReady {
                     readyControls
                 } else {
+                    LightingConnectionCard(model: model) { showsPairing = true }
                     LightingUnreadyView(
                         model: model,
                         onOpenDetails: { showsPairing = true }
@@ -91,32 +91,18 @@ struct LightingRouteView: View {
 
     @ViewBuilder
     private var readyControls: some View {
-        LightingPagePicker(selection: $page)
-        LightingControlSurface(
-            model: model,
-            page: page,
-            hue: $hue,
-            saturation: $saturation
-        )
-        LightingBrightnessControl(
-            brightness: $brightness,
-            isEnabled: model.isReady,
-            onCommit: commitBrightness
-        )
-        LightingScheduleCard(
-            model: model,
-            savedSchedule: $sessionSchedule,
-            confirmationState: $scheduleConfirmation
-        )
-        LightingCommandStatusBanner(status: model.commandStatus)
-        if !model.presets.isEmpty || model.canSavePreset {
-            LightingPresetsCard(
-                model: model,
-                isEnabled: model.isReady,
-                hue: $hue,
-                saturation: $saturation,
-                isPresetNameFocused: $isPresetNameFocused
-            )
+        VStack(alignment: .leading, spacing: 0) {
+            LightingPowerToggle(model: model)
+            LightingControlSurface(model: model, page: page, hue: $hue, saturation: $saturation)
+            LightingBrightnessControl(brightness: $brightness, isEnabled: model.isReady, onCommit: commitBrightness)
+            LightingScheduleCard(
+                model: model, savedSchedule: $sessionSchedule, confirmationState: $scheduleConfirmation)
+            LightingCommandStatusBanner(status: model.commandStatus)
+            if !model.presets.isEmpty || model.canSavePreset {
+                LightingPresetsCard(
+                    model: model, isEnabled: model.isReady, hue: $hue, saturation: $saturation,
+                    isPresetNameFocused: $isPresetNameFocused)
+            }
         }
     }
 
@@ -419,12 +405,12 @@ private struct LightingQuickSwatch: Identifiable, Equatable {
     }
 
     static let defaults: [LightingQuickSwatch] = [
-        LightingQuickSwatch(id: "amber", labelKey: "lighting.swatch.amber", red: 255, green: 145, blue: 93),
-        LightingQuickSwatch(id: "pink", labelKey: "lighting.swatch.pink", red: 255, green: 169, blue: 191),
-        LightingQuickSwatch(id: "lilac", labelKey: "lighting.swatch.lilac", red: 207, green: 167, blue: 255),
-        LightingQuickSwatch(id: "blue", labelKey: "lighting.swatch.blue", red: 137, green: 213, blue: 255),
-        LightingQuickSwatch(id: "mint", labelKey: "lighting.swatch.mint", red: 142, green: 230, blue: 205),
-        LightingQuickSwatch(id: "ivory", labelKey: "lighting.swatch.ivory", red: 255, green: 243, blue: 206),
+        LightingQuickSwatch(id: "amber", labelKey: "lighting.swatch.amber", red: 255, green: 142, blue: 83),
+        LightingQuickSwatch(id: "pink", labelKey: "lighting.swatch.pink", red: 255, green: 158, blue: 187),
+        LightingQuickSwatch(id: "lilac", labelKey: "lighting.swatch.lilac", red: 193, green: 158, blue: 255),
+        LightingQuickSwatch(id: "blue", labelKey: "lighting.swatch.blue", red: 135, green: 206, blue: 255),
+        LightingQuickSwatch(id: "mint", labelKey: "lighting.swatch.mint", red: 134, green: 232, blue: 198),
+        LightingQuickSwatch(id: "ivory", labelKey: "lighting.swatch.ivory", red: 255, green: 243, blue: 201),
     ]
 }
 
@@ -433,6 +419,7 @@ private struct LightingIllustrativeColorStrip: View {
     let red: UInt8
     let green: UInt8
     let blue: UInt8
+    let brightness: UInt8
 
     private var sampleColor: Color {
         Color(
@@ -446,36 +433,34 @@ private struct LightingIllustrativeColorStrip: View {
         GeometryReader { proxy in
             let width = max(proxy.size.width, 1)
             let height = max(proxy.size.height, 1)
-            let dotCount = 30
+            let dotCount = 24
             let horizontalInset: CGFloat = 10
             let usableWidth = max(width - horizontalInset * 2, 1)
 
             ZStack {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                RideHorizonTheme.canvas.opacity(0.45),
-                                sampleColor.opacity(0.16),
-                                RideHorizonTheme.canvas.opacity(0.45),
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                    .fill(Color(red: 25 / 255, green: 20 / 255, blue: 35 / 255))
+                    .overlay {
+                        RadialGradient(
+                            colors: [sampleColor.opacity(0.30), sampleColor.opacity(0.02), .clear], center: .center,
+                            startRadius: 2, endRadius: width * 0.55
                         )
-                    )
+                        .opacity(Double(brightness) / 100)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
                 ForEach(0..<dotCount, id: \.self) { index in
                     let progress = Double(index) / Double(max(dotCount - 1, 1))
                     let x = horizontalInset + usableWidth * progress
                     let y = height * (0.5 + sin((Double(index) - 3.0) / 4.0) * 0.24)
                     Circle()
                         .fill(sampleColor)
-                        .frame(width: 7, height: 7)
-                        .shadow(color: sampleColor.opacity(0.6), radius: 4)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: sampleColor.opacity(0.78), radius: 5)
                         .position(x: x, y: y)
                 }
             }
         }
-        .frame(height: 92)
+        .frame(height: 82)
         .accessibilityHidden(true)
         .accessibilityIdentifier("lighting.illustrative-strip")
     }
@@ -489,11 +474,11 @@ private struct LightingColorControls: View {
 
     var body: some View {
         LightingCard {
-            LightingPowerToggle(model: model)
             LightingIllustrativeColorStrip(
                 red: model.requestedRed,
                 green: model.requestedGreen,
-                blue: model.requestedBlue
+                blue: model.requestedBlue,
+                brightness: model.requestedBrightness
             )
             HStack(spacing: 12) {
                 ForEach(LightingQuickSwatch.defaults) { swatch in
@@ -509,13 +494,13 @@ private struct LightingColorControls: View {
                     } label: {
                         Circle()
                             .fill(swatch.color)
-                            .frame(width: 40, height: 40)
-                            .padding(3)
+                            .frame(width: 38, height: 38)
+                            .padding(2)
                             .overlay(
                                 Circle()
                                     .stroke(
                                         isSelected ? Color.white : Color.clear,
-                                        lineWidth: 2
+                                        lineWidth: 2.5
                                     )
                             )
                             .frame(minWidth: 44, minHeight: 44)
@@ -1030,9 +1015,7 @@ private struct LightingCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             content
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 

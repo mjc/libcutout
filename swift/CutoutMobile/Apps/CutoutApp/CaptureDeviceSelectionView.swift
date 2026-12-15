@@ -48,7 +48,7 @@ struct CaptureDeviceSelectionView: View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: { dismiss() }),
                     title: localizedAppText("captures.new"),
                     subtitle: localizedAppText("captures.choose_device.subtitle")
                 )
@@ -121,11 +121,15 @@ private struct CaptureStartView: View {
         return localizedAppText("captures.record_settings.add")
     }
 
+    private var privacyText: String {
+        localizedAppText("captures.new.privacy_note") + " " + localizedAppText("captures.read_only")
+    }
+
     var body: some View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: cancel),
                     title: localizedAppText("captures.new"),
                     subtitle: row.title
                 )
@@ -193,8 +197,7 @@ private struct CaptureStartView: View {
             }
 
             Section {
-                HorizonInfoBox(localizedAppText("captures.new.privacy_note"))
-                HorizonInfoBox(localizedAppText("captures.read_only"))
+                HorizonInfoBox(privacyText)
                 HorizonPrimaryButton(localizedAppText("captures.start"), isEnabled: true) {
                     startFailed = !start(row, description)
                 }
