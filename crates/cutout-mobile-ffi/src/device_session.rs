@@ -34,6 +34,72 @@ impl From<cutout_core::VescDrivetrainProfile> for MobileVescDrivetrainDraft {
     }
 }
 
+/// Controller-reported VESC setup. These fields are independent of saved rider overrides.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileVescMotorConfigurationDto {
+    /// Battery chemistry selected in motor configuration.
+    pub battery_type: crate::VescBatteryType,
+    /// Series groups configured on the controller, when known.
+    pub series_cells: Option<u8>,
+    /// Configured pack capacity, in milliamp-hours.
+    pub configured_capacity_mah: Option<u32>,
+    /// Voltage basis for the energy estimate, in millivolts.
+    pub nominal_pack_voltage_mv: Option<u32>,
+    /// Rated energy derived from controller settings. Ride can reject a conflicting pack.
+    pub rated_pack_energy_wh: Option<u32>,
+    /// Configured tire diameter, preserving thousandths of a millimetre.
+    pub wheel_diameter_micrometres: Option<u32>,
+    /// Original motor pole count before conversion to pole pairs.
+    pub motor_poles: Option<u8>,
+    /// Motor revolutions per wheel revolution in thousandths.
+    pub gear_ratio_milli: Option<u32>,
+    /// Unsaved suggestions. Unavailable fields are empty, never zero-filled.
+    pub drivetrain_draft: Option<MobileVescDrivetrainDraft>,
+}
+
+impl From<cutout_protocols::VescMotorConfiguration> for MobileVescMotorConfigurationDto {
+    fn from(config: cutout_protocols::VescMotorConfiguration) -> Self {
+        use crate::{CoreVescBatteryType, VescBatteryType};
+        let diameter = config.wheel_diameter_micrometres;
+        let pairs = config
+            .motor_poles
+            .and_then(cutout_core::MotorPolePairs::from_motor_poles);
+        let ratio = config.gear_ratio_milli;
+        let drivetrain_draft =
+            (diameter.is_some() || pairs.is_some() || ratio.is_some()).then(|| {
+                MobileVescDrivetrainDraft {
+                    wheel_diameter_mm: diameter
+                        .map_or_default(cutout_core::vesc_drivetrain_decimal_text),
+                    motor_pole_pairs: pairs.map_or_default(|count| count.get().to_string()),
+                    motor_to_wheel_ratio: ratio
+                        .map_or_default(cutout_core::vesc_drivetrain_decimal_text),
+                }
+            });
+        Self {
+            battery_type: match config.battery_type {
+                CoreVescBatteryType::LiIon => VescBatteryType::LiIon,
+                CoreVescBatteryType::LiIron => VescBatteryType::LiIron,
+                CoreVescBatteryType::LeadAcid => VescBatteryType::LeadAcid,
+                CoreVescBatteryType::Other(_) => VescBatteryType::Other,
+            },
+            series_cells: config.series_cells.map(cutout_core::SeriesCount::get),
+            configured_capacity_mah: config
+                .configured_capacity
+                .map(cutout_core::Capacity::as_milliamp_hours),
+            nominal_pack_voltage_mv: config
+                .nominal_pack_voltage
+                .and_then(|v| u32::try_from(v.as_millivolts()).ok()),
+            rated_pack_energy_wh: config
+                .rated_pack_energy
+                .map(cutout_core::Energy::as_watt_hours),
+            wheel_diameter_micrometres: diameter,
+            motor_poles: config.motor_poles,
+            gear_ratio_milli: ratio,
+            drivetrain_draft,
+        }
+    }
+}
+
 /// Explicit geometry association. It does not attest to an observed CAN controller.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -790,6 +856,17 @@ impl CutoutSessionStateHandle {
             .vesc_drivetrain_context(&token)
             .map(|profile| MobileVescDrivetrainContextDto::from_profile(profile, &token));
         Some(snapshot)
+    }
+
+    /// Reads the selected controller's setup without saving it as a user override.
+    #[must_use]
+    pub fn connection_vesc_motor_configuration(
+        &self,
+        token: MobileConnectionAttemptTokenDto,
+    ) -> Option<MobileVescMotorConfigurationDto> {
+        self.lock_inner()
+            .vesc_motor_configuration(&token.into())
+            .map(Into::into)
     }
 
     /// Returns this attempt's editable user geometry.

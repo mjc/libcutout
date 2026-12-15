@@ -388,6 +388,15 @@ impl ApplicationDeviceSession {
         self.protocol.ride_pack_energy()
     }
 
+    /// Read-only controller setup for this verified connection attempt.
+    #[must_use]
+    pub fn vesc_motor_configuration(
+        &self,
+        token: &ConnectionAttemptToken,
+    ) -> Option<cutout_protocols::VescMotorConfiguration> {
+        self.protocol.vesc_motor_configuration(token)
+    }
+
     /// Latest protocol telemetry snapshot.
     #[must_use]
     pub fn telemetry_snapshot(&self) -> Option<cutout_core::TelemetrySnapshotDto> {

@@ -217,7 +217,7 @@ impl VescDrivetrain {
     /// Diameter formatted for the native editor without another conversion.
     #[must_use]
     pub fn diameter_text(self) -> String {
-        format_thousandths(self.diameter_micrometres)
+        vesc_drivetrain_decimal_text(self.diameter_micrometres)
     }
     /// Pole pairs formatted for the native editor.
     #[must_use]
@@ -227,7 +227,7 @@ impl VescDrivetrain {
     /// Reduction formatted for the native editor.
     #[must_use]
     pub fn reduction_text(self) -> String {
-        format_thousandths(self.geometry.gear_ratio_denominator.as_milli())
+        vesc_drivetrain_decimal_text(self.geometry.gear_ratio_denominator.as_milli())
     }
 }
 
@@ -375,7 +375,10 @@ fn parse_thousandths(text: &str) -> Option<u32> {
     (value > 0).then_some(value)
 }
 
-fn format_thousandths(value: u32) -> String {
+/// Canonical editor text for a diameter in micrometres or a reduction in thousandths.
+/// Also used when only one of the controller's setup fields is available.
+#[must_use]
+pub fn vesc_drivetrain_decimal_text(value: u32) -> String {
     let whole = value / 1_000;
     let fraction = value % 1_000;
     if fraction == 0 {

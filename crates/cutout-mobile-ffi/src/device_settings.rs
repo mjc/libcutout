@@ -1091,6 +1091,112 @@ mod tests {
     }
 
     #[test]
+    fn refloat_pack_and_tire_readback_reaches_ride_without_a_phone_profile() {
+        // Both VESC 7 layouts, including the ADV200 OCV branch's extra four bytes.
+        for (signature, offset, size) in
+            [(1_470_992_211_u32, 452, 488), (471_314_414_u32, 456, 492)]
+        {
+            let (handle, token) = refloat_settings_handle(Some(("Refloat", [1, 3, 0])), None);
+            assert!(
+                handle
+                    .connection_vesc_motor_configuration(token.clone())
+                    .is_none()
+            );
+            // Leave unrelated fields zeroed. The two layouts differ before the setup block.
+            let mut motor = vec![0; size];
+            motor[..4].copy_from_slice(&signature.to_be_bytes());
+            motor[offset] = 30;
+            motor[offset + 1..offset + 5].copy_from_slice(&1.25_f32.to_be_bytes());
+            motor[offset + 5..offset + 9].copy_from_slice(&0.279_125_f32.to_be_bytes());
+            motor[offset + 9] = 0;
+            motor[offset + 10] = 20;
+            motor[offset + 11..offset + 15].copy_from_slice(&10.5_f32.to_be_bytes());
+            let mut response = vec![14];
+            response.extend_from_slice(&motor);
+            for (index, chunk) in vesc_frame(&response).chunks(20).enumerate() {
+                ingest(&handle, &token, 10 + u64::try_from(index).unwrap(), chunk);
+            }
+            let setup = handle
+                .connection_vesc_motor_configuration(token.clone())
+                .unwrap();
+            assert_eq!(setup.battery_type, crate::VescBatteryType::LiIon);
+            assert_eq!(setup.series_cells, Some(20));
+            assert_eq!(setup.configured_capacity_mah, Some(10_500));
+            assert_eq!(setup.nominal_pack_voltage_mv, Some(74_000));
+            assert_eq!(setup.rated_pack_energy_wh, Some(777));
+            assert_eq!(setup.wheel_diameter_micrometres, Some(279_125));
+            let draft = setup.drivetrain_draft.unwrap();
+            assert_eq!(draft.wheel_diameter_mm, "279.125");
+            assert_eq!(draft.motor_pole_pairs, "15");
+            assert_eq!(draft.motor_to_wheel_ratio, "1.25");
+            assert!(handle.connection_vesc_drivetrain(token.clone()).is_none());
+
+            assert_refloat_range(&handle, &token);
+            let current = handle.connection_telemetry_snapshot(token.clone()).unwrap();
+            assert_eq!(current.pack_capacity_wh, Some(777));
+            assert!(current.vesc_drivetrain_context.is_none());
+            let _ = handle.begin_connection_attempt("different controller".into(), 65_000);
+            assert!(handle.connection_vesc_motor_configuration(token).is_none());
+        }
+    }
+
+    fn assert_refloat_range(
+        handle: &CutoutSessionStateHandle,
+        token: &MobileConnectionAttemptTokenDto,
+    ) {
+        // Selective input current, eRPM and input voltage (10 A, 6000 eRPM, 75 V).
+        let mut values = vec![50, 0, 0, 1, 0x88];
+        values.extend_from_slice(&1_000_i32.to_be_bytes());
+        values.extend_from_slice(&6_000_i32.to_be_bytes());
+        values.extend_from_slice(&750_i16.to_be_bytes());
+        let tracker = crate::MobileRideEfficiencyTrackerHandle::new();
+        for second in 0..=60 {
+            let at = 50 + 1_000 * second;
+            let telemetry = handle
+                .ingest_device_session(
+                    token.clone(),
+                    input(
+                        crate::MobileSessionInputKindDto::Notification,
+                        at,
+                        vesc_frame(&values),
+                    ),
+                )
+                .unwrap()
+                .telemetry;
+            let capacity = telemetry.pack_capacity_wh;
+            assert_eq!(capacity, Some(777));
+            let speed = telemetry.speed.unwrap().value.value.unsigned_abs();
+            let battery = telemetry.battery_level_estimated.unwrap().value.value;
+            let measured_at = telemetry
+                .battery_level_estimated_observed_at_ms
+                .unwrap()
+                .milliseconds;
+            let power = crate::mobile_rider_dashboard_projection(telemetry)
+                .dashboard_metrics
+                .into_iter()
+                .find_map(|metric| match metric {
+                    crate::MobileRiderDashboardMetricDescriptorDto::Power { power, .. } => power,
+                    _ => None,
+                })
+                .expect("Ride receives power calculated from pack voltage and current");
+            tracker.record_sample(
+                at,
+                power.value,
+                speed,
+                Some(battery),
+                capacity,
+                Some(measured_at),
+            );
+        }
+        let projection = tracker.projection(60_050, false);
+        assert!(
+            projection
+                .estimated_range_meters
+                .is_some_and(|metres| metres > 0)
+        );
+    }
+
+    #[test]
     fn settings_facade_projects_refloat_and_firmware_configuration_controls() {
         let (handle, token) =
             refloat_settings_handle(Some(("Refloat", [1, 3, 0])), Some(REFLOAT_DEFAULT_CONFIG));
