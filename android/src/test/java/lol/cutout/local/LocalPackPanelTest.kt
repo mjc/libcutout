@@ -129,9 +129,9 @@ class LocalPackPanelTest : PackPanelTest() {
             assertNotNull(missing2)
             assertNotNull(cell3)
             assertNotNull(missing4)
-            assertTrue(descendants(cell1).filterIsInstance<TextView>().any { it.text.contains("Low") })
-            assertTrue(descendants(cell3).filterIsInstance<TextView>().any { it.text.contains("High") })
-            assertTrue(descendants(missing2).filterIsInstance<TextView>().any { it.text.contains("Missing") })
+            assertTrue(checkNotNull(cell1.contentDescription).contains("lowest", ignoreCase = true))
+            assertTrue(checkNotNull(cell3.contentDescription).contains("highest", ignoreCase = true))
+            assertTrue(checkNotNull(missing2.contentDescription).contains(activity.getString(R.string.unavailable)))
             assertFalse(missing2.isEnabled)
 
             assertTrue(cell3.performClick())

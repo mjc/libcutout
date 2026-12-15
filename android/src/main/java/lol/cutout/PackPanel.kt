@@ -418,6 +418,7 @@ class PackPanel(
         }, LinearLayout.LayoutParams(0, -2, 1f))
         hero.addView(statsRow, LinearLayout.LayoutParams(-1, -2))
         hero.addView(HorizonScreenChrome.buildDivider(context))
+        page.addView(hero, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun renderRecoveryMeasurements(snapshot: MobileBmsSnapshotDto?) {

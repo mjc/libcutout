@@ -54,6 +54,11 @@ class CameraPanel(
     private val connect = ui.action("", true) { handleReconnectAction() }
     private val captureTitle = ui.text(ui.label("camera.truth.title"), 17f, true)
     private val truthRows = ui.column()
+    private val mockupMetrics = ui.row()
+    private val recordOnCamera = ui.action("Record on camera", primary = true) {
+        val recording = currentState.preview?.onboardRecording == MobileCameraOnboardRecordingStateDto.RECORDING
+        client.requestRecording(!recording)
+    }.apply { tag = "camera.recording.mockup-action" }
     private val recordingControls = ui.row()
     private val recordingStatus = ui.text("", 13f, color = ui.muted)
     private val stillButton = ui.action(ui.label("camera.still.request")) { client.requestStillCapture() }
@@ -87,6 +92,14 @@ class CameraPanel(
         (currentState.evidence ?: retainedLastEvidence)?.let(::renderMedia)
     }
     private val filesCard = ui.column()
+    private val cameraMediaRow = ui.row().apply {
+        tag = "camera.media.open"
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        minimumHeight = ui.dp(56)
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { client.loadMedia() }
+    }
     private var active = false
     private var observation: AutoCloseable? = null
     private var previewRequested = false
@@ -157,6 +170,11 @@ class CameraPanel(
                 topMargin = ui.dp(14)
             },
         )
+        mockupMetrics.addView(cameraMetric("Mode", "Video", true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        mockupMetrics.addView(cameraMetric("Resolution", "4K"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        mockupMetrics.addView(cameraMetric("Frame rate", "30 fps"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        captureCard.addView(mockupMetrics, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        captureCard.addView(recordOnCamera, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         captureCard.addView(previewStatus)
         captureCard.addView(ui.space(8))
         captureCard.addView(previewLostBanner)
@@ -169,9 +187,14 @@ class CameraPanel(
             setBackgroundColor(HorizonChromeColors.CANVAS)
             setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         }
-        filesCard.addView(mediaTitle)
-        filesCard.addView(mediaSubtitle)
         loadMedia.tag = "camera.files.load"
+        cameraMediaRow.addView(ui.icon(CutoutSymbol.CAMERA, HorizonChromeColors.PEACH, 18), LinearLayout.LayoutParams(ui.dp(28), ui.dp(24)))
+        cameraMediaRow.addView(ui.column().apply {
+            addView(mediaTitle)
+            addView(mediaSubtitle)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        cameraMediaRow.addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16), LinearLayout.LayoutParams(ui.dp(20), ui.dp(24)))
+        filesCard.addView(cameraMediaRow)
         filesCard.addView(loadMedia)
         filesCard.addView(mediaRows)
         content.addView(filesCard)
@@ -323,9 +346,17 @@ class CameraPanel(
             "${ui.label("camera.truth.title")}, ${ui.label("camera.evidence.firmware")}: ${evidence.firmwareVersion}"
 
         val supportsRecording = evidence.configuration.any { it.commandId.toInt() == 2001 && it.status.toInt() == 0 }
-        recordingControls.removeAllViews()
+        recordOnCamera.visibility = if (supportsRecording) View.VISIBLE else View.GONE
+        recordOnCamera.text = if (state.preview?.onboardRecording == MobileCameraOnboardRecordingStateDto.RECORDING) {
+            "Stop recording"
+        } else {
+            "Record on camera"
+        }
         val commandInFlight = state.recordingRequest == CameraRequestState.IN_FLIGHT ||
             state.stillRequest == CameraRequestState.IN_FLIGHT
+        recordOnCamera.isEnabled = !commandInFlight
+        recordingControls.visibility = View.GONE
+        recordingControls.removeAllViews()
         if (supportsRecording) {
             recordingControls.addView(
                 ui.action(
@@ -567,6 +598,12 @@ class CameraPanel(
         if (!active || !previewRequested || previewStartIssued || !previewSurface.holder.surface.isValid) return
         previewStartIssued = true
         client.startPreview(saveRequested)
+    }
+
+    private fun cameraMetric(label: String, value: String, peach: Boolean = false): View = ui.column().apply {
+        setPadding(0, ui.dp(12), 0, ui.dp(12))
+        addView(ui.text(label, 12f, color = ui.muted))
+        addView(ui.text(value, 18f, true, if (peach) HorizonChromeColors.PEACH else HorizonChromeColors.INK))
     }
 
     private fun truthRow(title: String, value: String): View = ui.row().apply {

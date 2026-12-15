@@ -623,10 +623,10 @@ private class MusicSettingsContent(
     private fun providerRowState(value: AndroidMusicPresentation, provider: MobileMusicProviderDto): String = when {
         value.selectedProvider != provider -> context.getString(R.string.music_provider_disconnected)
         provider == MobileMusicProviderDto.SOUND_CLOUD -> context.getString(R.string.connected)
-        !value.listenerAccessGranted -> context.getString(R.string.music_state_authorization_needed_short)
+        !value.listenerAccessGranted -> context.getString(R.string.music_provider_disconnected)
         value.snapshot?.state == MobileMusicPlaybackStateDto.PLAYING ||
             value.snapshot?.state == MobileMusicPlaybackStateDto.PAUSED -> context.getString(R.string.connected)
-        else -> context.getString(R.string.music_provider_selected)
+        else -> context.getString(R.string.music_provider_disconnected)
     }
 
     private fun section(title: Int, content: LinearLayout.() -> Unit): LinearLayout = ui.column().apply {

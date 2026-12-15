@@ -310,7 +310,9 @@ internal class WatchesPanel(
         val showRetry = !checking && (state == WatchState.ERROR || state == WatchState.NOT_CONNECTED)
         views.secondaryButton.visibility = if (showSecondary) View.VISIBLE else View.GONE
         views.retryButton.visibility = if (showRetry) View.VISIBLE else View.GONE
-        views.recoveryRow.visibility = if (showSecondary || showRetry) View.VISIBLE else View.GONE
+        views.secondaryButton.visibility = View.GONE
+        views.retryButton.visibility = View.GONE
+        views.recoveryRow.visibility = View.GONE
     }
 
     override fun onDetachedFromWindow() {
