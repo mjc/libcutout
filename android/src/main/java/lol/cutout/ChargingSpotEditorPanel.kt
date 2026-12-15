@@ -43,9 +43,9 @@ class ChargingSpotEditorPanel(
     initialInput: MobileChargingInputDto? = spot?.input,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
-    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotFill = HorizonChromeColors.PEACH
     private val apricotInk = HorizonTokens.CANVAS
-    private val apricotBorder = 0xFFE07D58.toInt()
+    private val apricotBorder = HorizonChromeColors.PEACH
     private val body = ui.column()
     private val draftNotice = ui.text(context.getString(R.string.charging_draft_restored), 13f, true, HorizonTokens.PEACH).apply {
         tag = "charging_editor_draft_banner"
@@ -85,8 +85,12 @@ class ChargingSpotEditorPanel(
     init {
         clipToPadding = false
         body.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(20))
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        body.addView(ui.text(context.getString(if (spot == null) R.string.charging_add else R.string.charging_edit), 24f, true))
+        body.addView(HorizonChromeColors.CANVAS.let {
+            HorizonScreenChrome.buildHeader(context, context.getString(if (spot == null) R.string.charging_add else R.string.charging_edit),
+                context.getString(R.string.charging_spots_title), HorizonHeaderStyle.DETAIL, onBack = onCancel)
+        })
         body.addView(draftNotice, spaced())
         body.addView(latitude, spaced())
         body.addView(longitude, spaced())
@@ -242,7 +246,7 @@ class ChargingSpotEditorPanel(
         if (multiline) setSingleLine(false) else setSingleLine(true)
         minHeight = ui.dp(if (multiline) 72 else 48)
         setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-        background = ui.rounded(12)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
     }
 
     private fun spaced() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) }

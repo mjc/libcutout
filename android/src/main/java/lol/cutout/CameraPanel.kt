@@ -38,6 +38,7 @@ class CameraPanel(
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
     private val content = ui.column()
+    private val horizonHeader = HorizonScreenChrome.buildHeader(context, context.getString(R.string.camera), "Action camera", HorizonHeaderStyle.DETAIL)
     private val statusCard = ui.column()
     private val captureCard = ui.column()
     private val statusTitle = ui.text("", 20f, true).apply { tag = "camera.connection.title" }
@@ -116,13 +117,13 @@ class CameraPanel(
     }
 
     init {
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         clipToPadding = false
-        content.setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(32))
-        content.addView(ui.title(ui.label("navigation.section.camera")))
-        content.addView(ui.space(20))
+        content.setPadding(0, 0, 0, ui.dp(32))
+        content.addView(horizonHeader)
+        content.addView(ui.space(8))
 
-        statusCard.background = ui.rounded(24)
+        statusCard.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 16f)
         statusCard.tag = "camera.setup.card"
         statusCard.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         statusCard.addView(statusTitle)
@@ -135,7 +136,7 @@ class CameraPanel(
         content.addView(statusCard)
         content.addView(ui.space(16))
 
-        captureCard.background = ui.rounded(24)
+        captureCard.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 16f)
         captureCard.tag = "camera.truth.card"
         captureCard.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         captureCard.addView(captureTitle)
@@ -165,7 +166,7 @@ class CameraPanel(
 
         filesCard.apply {
             tag = "camera.files.card"
-            background = ui.rounded(24)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
             setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         }
         filesCard.addView(mediaTitle)
@@ -259,6 +260,7 @@ class CameraPanel(
         if (isLostOrFailed && hadSessionBefore && state.connection != CameraConnectionState.DISCOVERING) {
             statusTitle.text = context.getString(R.string.camera_connection_lost)
         }
+        horizonHeader.updateSubtitle("Action camera · ${statusTitle.text}")
 
         statusDetail.text = when (state.connection) {
             CameraConnectionState.NOT_CONFIGURED -> ui.label("camera.connection.detail.not_configured")

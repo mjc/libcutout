@@ -131,7 +131,10 @@ class MusicCompactPlayer(
     init {
         orientation = HORIZONTAL
         tag = "music.compact-player"
-        background = ui.rounded(18)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(HorizonChromeColors.CANVAS)
+            cornerRadius = ui.dp(0).toFloat()
+        }
         gravity = Gravity.CENTER_VERTICAL
         setPadding(ui.dp(8), 0, ui.dp(4), 0)
         track.addView(artwork, LayoutParams(ui.dp(32), ui.dp(32)))

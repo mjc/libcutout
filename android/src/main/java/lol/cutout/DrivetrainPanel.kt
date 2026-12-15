@@ -70,6 +70,9 @@ class DrivetrainPanel(
     }.apply {
         tag = "vesc.drivetrain.cancel"
     }
+    private val horizonHeader by lazy {
+        HorizonScreenChrome.buildHeader(context, ui.label("vesc.drivetrain.title"), "", HorizonHeaderStyle.DETAIL)
+    }
 
     private val reviewDiameterValue = ui.text("", 16f, true, ui.brand).apply {
         tag = "vesc.drivetrain.review.wheel-diameter"
@@ -96,8 +99,8 @@ class DrivetrainPanel(
     init {
         orientation = VERTICAL
         tag = "vesc.drivetrain.editor"
-        background = ui.rounded(22)
-        setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
+        background = null
+        setPadding(0, 0, 0, 0)
 
         buildEditStep()
         buildReviewStep()
@@ -109,7 +112,7 @@ class DrivetrainPanel(
     }
 
     private fun buildEditStep() {
-        editContainer.addView(ui.text(ui.label("vesc.drivetrain.title"), 22f, true))
+        editContainer.addView(horizonHeader)
         editContainer.addView(subtitle)
         for ((editor, key) in listOf(
             diameter to "wheel_diameter",
@@ -119,14 +122,14 @@ class DrivetrainPanel(
             editContainer.addView(ui.space(14))
             editContainer.addView(ui.text(ui.label("vesc.drivetrain.$key"), 15f, true))
             editContainer.addView(ui.space(6))
-            editor.background = ui.rounded(12)
-            editor.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            editor.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
+            editor.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
             editContainer.addView(editor, LayoutParams(-1, -2))
         }
         editContainer.addView(ui.space(14))
         val noteCard = ui.column().apply {
             tag = "vesc.drivetrain.phone-note"
-            background = ui.rounded(14)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
             addView(ui.text(phoneImpactText, 14f, color = ui.muted))
         }
@@ -141,16 +144,13 @@ class DrivetrainPanel(
     }
 
     private fun buildReviewStep() {
-        reviewContainer.addView(ui.text(
-            resolveString(context, "vesc_drivetrain_review_changes", "Review changes"),
-            22f,
-            true,
-        ))
-        reviewContainer.addView(ui.text(ui.label("vesc.drivetrain.title"), 14f, color = ui.muted))
+        reviewContainer.addView(HorizonScreenChrome.buildHeader(context, resolveString(context, "vesc_drivetrain_review_changes", "Review changes"), ui.label("vesc.drivetrain.title"), HorizonHeaderStyle.DETAIL))
+        reviewContainer.addView(HorizonScreenChrome.buildInfoBox(context, phoneImpactText), LayoutParams(-1, -2))
+        reviewContainer.addView(ui.space(10))
         reviewContainer.addView(ui.space(14))
 
         val rowsCard = ui.column().apply {
-            background = ui.rounded(14)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
             setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6))
         }
         val items = listOf(
@@ -171,7 +171,7 @@ class DrivetrainPanel(
         reviewContainer.addView(ui.space(14))
 
         val reviewNoteCard = ui.column().apply {
-            background = ui.rounded(14)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
             addView(ui.text(phoneImpactText, 14f, color = ui.muted))
         }

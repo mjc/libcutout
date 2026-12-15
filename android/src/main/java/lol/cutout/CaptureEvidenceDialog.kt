@@ -80,7 +80,7 @@ internal class CaptureEvidenceDialog(
     private val content = ui.column()
     private val localStatusCard = ui.column().apply {
         tag = "captures.evidence.local_status"
-        background = ui.rounded(16, ui.card)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
         setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
     }
     private val localFormatRow = ui.text("", 13f, color = ui.muted)
@@ -160,6 +160,7 @@ internal class CaptureEvidenceDialog(
         dismissed = false
         content.removeAllViews()
         content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(20))
+        content.setBackgroundColor(HorizonChromeColors.CANVAS)
         localStatusCard.removeAllViews()
         localStatusCard.addView(ui.text(context.getString(R.string.capture_evidence_local_section), 14f, true))
         localStatusCard.addView(ui.space(4))

@@ -56,6 +56,7 @@ class MusicPanel(
     private val useInlineSettings: Boolean = false,
 ) : LinearLayout(context) {
     private val playerPage = ui.column()
+    private val horizonHeader = HorizonScreenChrome.buildHeader(context, context.getString(R.string.music_now_playing_title), context.getString(R.string.music_live_player_subtitle), HorizonHeaderStyle.DETAIL)
     private val inlineSettingsPage = MusicSettingsContent(
         context = context,
         client = client,
@@ -101,7 +102,8 @@ class MusicPanel(
     init {
         orientation = VERTICAL
         tag = "music.player.screen"
-        setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(20))
+        setPadding(0, 0, 0, ui.dp(20))
+        setBackgroundColor(HorizonChromeColors.CANVAS)
 
         val toolbar = ui.row()
         toolbar.addView(
@@ -115,6 +117,8 @@ class MusicPanel(
             ui.action(context.getString(R.string.music_done)) { onDone() }.apply { tag = "music.done" },
             LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
+        playerPage.addView(horizonHeader, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        toolbar.getChildAt(0).visibility = View.GONE
         playerPage.addView(toolbar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val form = ui.column()
@@ -122,29 +126,25 @@ class MusicPanel(
         title.gravity = Gravity.START
         artist.gravity = Gravity.START
         status.gravity = Gravity.START
-        val largeText = resources.configuration.fontScale >= 1.5f
         val hero = ui.row().apply {
-            orientation = if (largeText) VERTICAL else HORIZONTAL
-            gravity = if (largeText) Gravity.START else Gravity.CENTER_VERTICAL
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, ui.dp(12), 0, ui.dp(8))
         }
         hero.addView(
             artwork,
-            LayoutParams(ui.dp(84), ui.dp(84)).apply {
-                if (largeText) gravity = Gravity.START
-            },
+            LayoutParams(ui.dp(220), ui.dp(220)),
         )
         val metadata = ui.column().apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(16), 0, 0, 0)
+            setPadding(0, ui.dp(18), 0, 0)
             addView(title, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(artist, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(status, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         hero.addView(
             metadata,
-            if (largeText) LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            else LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         form.addView(hero, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         form.addView(accessPrompt, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -193,6 +193,7 @@ class MusicPanel(
     fun render(value: AndroidMusicPresentation) {
         val providerName = value.selectedProvider.providerTitle(context)
         headerSubtitle.text = context.getString(R.string.music_live_player_provider, providerName)
+        horizonHeader.updateSubtitle(headerSubtitle.text)
         val snapshot = value.snapshot
         title.text = snapshot?.item?.title ?: ui.label(
             musicPlaybackTitleKey(snapshot?.state ?: MobileMusicPlaybackStateDto.UNAVAILABLE),
@@ -453,8 +454,9 @@ private class MusicSettingsContent(
 
     init {
         orientation = VERTICAL
-        setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(24))
-        addView(ui.title(context.getString(R.string.music_title)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setPadding(0, 0, 0, ui.dp(24))
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.music_title), context.getString(R.string.music_live_player_subtitle), HorizonHeaderStyle.DETAIL), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(ui.text(context.getString(R.string.music_live_player_subtitle), 14f, color = ui.muted))
         addView(ui.space(12))
 
@@ -556,6 +558,10 @@ private class MusicSettingsContent(
             val stateLabel = providerRowState(value, provider)
             row.text = if (selected) "✓  $label · $stateLabel" else "$label · $stateLabel"
             row.isSelected = selected
+            row.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            row.setTextColor(HorizonChromeColors.INK)
+            row.background = null
+            row.minHeight = ui.dp(52)
         }
 
         val providerSupportsHistory = value.selectedProvider != MobileMusicProviderDto.SOUND_CLOUD
@@ -619,7 +625,7 @@ private class MusicSettingsContent(
     }
 
     private fun section(title: Int, content: LinearLayout.() -> Unit): LinearLayout = ui.column().apply {
-        background = ui.rounded(18)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
         setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
         addView(
             ui.text(context.getString(title), 14f, true, ui.muted),

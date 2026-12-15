@@ -184,7 +184,7 @@ class DiagnosticCapturePanel(
     }
 
     init {
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         isFillViewport = true
         addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.tag = "captures.home"
@@ -216,7 +216,7 @@ class DiagnosticCapturePanel(
         renderHandler.removeCallbacks(elapsedTicker)
         activeTimeLabel = null
         content.removeAllViews()
-        content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(28))
+        content.setPadding(0, 0, 0, ui.dp(28))
 
         when (screenMode) {
             ScreenMode.HOME -> renderHome()
@@ -227,9 +227,8 @@ class DiagnosticCapturePanel(
 
     private fun renderHome() {
         content.tag = "captures.home"
-        content.addView(ui.title(context.getString(R.string.capture_title)))
-        content.addView(ui.text(context.getString(R.string.capture_subtitle), 14f, color = ui.muted))
-        content.addView(ui.space(16))
+        content.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.captures), context.getString(R.string.capture_subtitle), HorizonHeaderStyle.DETAIL))
+        content.addView(ui.space(10))
 
         val lifecycle = captureState.lifecycle
         val attempt = lifecycle.attempt
@@ -488,12 +487,13 @@ class DiagnosticCapturePanel(
             },
         )
         content.addView(ui.space(8))
-        content.addView(ui.title(context.getString(R.string.capture_new_title)))
-        content.addView(ui.text(deviceTitle, 14f, color = ui.muted).apply { tag = "captures.worksheet.device" })
+        val worksheetHeader = HorizonScreenChrome.buildHeader(context, context.getString(R.string.capture_new_title), deviceTitle, HorizonHeaderStyle.DETAIL)
+        worksheetHeader.subtitleView.tag = "captures.worksheet.device"
+        content.addView(worksheetHeader)
         content.addView(ui.space(16))
 
         val card = ui.column().apply {
-            background = ui.rounded(22)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
             setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         }
         card.addView(
@@ -558,7 +558,7 @@ class DiagnosticCapturePanel(
         card.addView(ui.space(12))
         card.addView(
             ui.column().apply {
-                background = ui.rounded(14, ui.card)
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                 setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
                 addView(ui.text(context.getString(R.string.capture_stay_on_phone_note), 13f, color = ui.muted))
             },
@@ -569,12 +569,9 @@ class DiagnosticCapturePanel(
         }
         card.addView(ui.space(14))
         card.addView(
-            ui.action(context.getString(R.string.capture_start), primary = true) {
+            HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.capture_start), tag = "captures.worksheet.start") {
                 startWorksheetCapture()
-            }.apply {
-                tag = "captures.worksheet.start"
-                isEnabled = !startingCapture
-            },
+            }.apply { isEnabled = !startingCapture },
         )
         content.addView(card)
     }
@@ -597,7 +594,7 @@ class DiagnosticCapturePanel(
             },
         )
         content.addView(ui.space(8))
-        content.addView(ui.title(context.getString(R.string.capture_settings_worksheet_title)))
+        content.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.capture_settings_worksheet_title), deviceName, HorizonHeaderStyle.DETAIL))
         content.addView(ui.text(deviceName, 14f, color = ui.muted))
         content.addView(ui.space(16))
 
@@ -848,15 +845,8 @@ class DiagnosticCapturePanel(
 
     private fun section(title: String, build: LinearLayout.() -> Unit) {
         val block = ui.column().apply {
-            addView(ui.text(title, 20f, true).apply { isAccessibilityHeading = true })
-            addView(ui.space(9))
-            addView(
-                ui.column().apply {
-                    setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-                    background = ui.rounded(22)
-                    build()
-                },
-            )
+            addView(HorizonScreenChrome.buildSectionLabel(context, title).apply { isAccessibilityHeading = true })
+            addView(ui.column().apply { build() })
         }
         content.addView(block)
     }

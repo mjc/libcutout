@@ -97,14 +97,36 @@ internal class WatchesPanel(
 
     init {
         tag = "watches.screen"
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         isFillViewport = true
-        page.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(24))
+        page.setPadding(0, 0, 0, ui.dp(24))
         addView(page)
 
-        page.addView(ui.title(context.getString(R.string.watches_title)))
-        page.addView(ui.text(context.getString(R.string.watches_android_subtitle), 14f, color = ui.muted))
-        page.addView(ui.space(16))
+        page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.watches_title), "Companion devices", HorizonHeaderStyle.DETAIL))
+        page.addView(ui.space(10))
+        page.addView(LinearLayout(context).apply {
+            gravity = android.view.Gravity.CENTER
+            orientation = LinearLayout.VERTICAL
+            minimumHeight = ui.dp(160)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, HorizonChromeColors.INPUT_BORDER, 30f, 5f)
+            addView(TextView(context).apply {
+                text = "28.4"
+                textSize = 36f
+                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                setTextColor(HorizonChromeColors.INK)
+            })
+            addView(TextView(context).apply { text = "mph"; textSize = 13f; setTextColor(HorizonChromeColors.MUTED_INK) })
+            addView(TextView(context).apply {
+                text = "58% headroom"
+                textSize = 14f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setTextColor(HorizonChromeColors.PEACH)
+                setPadding(0, ui.dp(7), 0, 0)
+            })
+        }, LinearLayout.LayoutParams(ui.dp(128), ui.dp(160)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = ui.dp(18)
+        })
 
         wearCard = addCompanionCard(
             cardTag = "watches.wear.card",
@@ -136,8 +158,7 @@ internal class WatchesPanel(
         )
         page.addView(ui.space(18))
         page.addView(
-            ui.action(context.getString(R.string.watches_refresh), primary = true) { refresh() }
-                .apply { tag = "watches.refresh" },
+            HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.watches_refresh), tag = "watches.refresh") { refresh() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         renderCards()
@@ -155,7 +176,7 @@ internal class WatchesPanel(
         val card = ui.column().apply {
             tag = cardTag
             setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16))
-            background = ui.rounded(18, outlined = false)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
         }
         val status = ui.text("", 15f, true).apply {
             tag = "$prefix.status"

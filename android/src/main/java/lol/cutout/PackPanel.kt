@@ -64,7 +64,7 @@ class PackPanel(
 
     init {
         setBackgroundColor(ui.background)
-        page.setPadding(ui.dp(23), ui.dp(20), ui.dp(23), ui.dp(32))
+        page.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(32))
         addView(page)
         rebuild()
     }
@@ -168,8 +168,9 @@ class PackPanel(
         renderedStructure = structure()
         bindings.clear()
         page.removeAllViews()
-        page.addView(ui.title(resolveString(context, "pack_horizon_title", "Battery pack")))
-        page.addView(ui.space(12))
+        val packSubtitle = bms?.takeIf(::isUnknownTopology)?.let { "Layout unknown" } ?: bms?.let(::topologyLabel) ?: "Series groups"
+        page.addView(HorizonScreenChrome.buildHeader(context, resolveString(context, "pack_horizon_title", "Battery pack"), packSubtitle, HorizonHeaderStyle.DETAIL))
+        page.addView(ui.space(8))
         val snapshot = bms
         val activeGroup = selectedGroup
         if (activeGroup != null && snapshot != null && verified) {
@@ -391,7 +392,7 @@ class PackPanel(
         val hasVoltage = snapshot.voltage != null || telemetry?.voltage != null
         if (percent == null && !hasVoltage && snapshot.cellDelta == null) return
         val hero = card()
-        val energyView = ui.text("", 36f, true).apply { tag = "pack.overview.energy" }
+        val energyView = ui.text("", 44f, true, HorizonChromeColors.INK).apply { tag = "pack.overview.energy" }
         val bar = SegmentedPackBarView(context).apply {
             tag = "pack.overview.segmented-bar"
             layoutParams = LinearLayout.LayoutParams(-1, ui.dp(24)).apply {
@@ -428,7 +429,7 @@ class PackPanel(
         ui.column().apply {
             addView(ui.text(label, 12f, color = ui.muted))
             addView(ui.space(2))
-            val valueView = ui.text("—", 18f, true, ui.brand).apply { tag = valueTag }
+            val valueView = ui.text("—", 18f, true, if (label == context.getString(R.string.voltage)) HorizonChromeColors.PEACH else HorizonChromeColors.INK).apply { tag = valueTag }
             bind { valueView.text = valueProvider() ?: "—" }
             addView(valueView)
         }
@@ -476,7 +477,7 @@ class PackPanel(
                 setText(readingQuery)
                 setTextColor(ui.foreground)
                 setHintTextColor(ui.muted)
-                background = ui.rounded(14)
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
                 setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
                 contentDescription = context.getString(R.string.pack_find_reading)
                 tag = "pack.search"
@@ -541,6 +542,7 @@ class PackPanel(
                 gravity = Gravity.CENTER
                 minHeight = ui.dp(68)
                 isEnabled = slot is CellSlot.Reported
+                background = HorizonScreenChrome.clickableBackground(context, if (index.toInt() % 2 == 0) 0xFF1C1726.toInt() else 0xFF221C2D.toInt(), 10f)
             }
             bind {
                 val currentSnapshot = bms
@@ -792,10 +794,9 @@ class PackPanel(
     }
 
     private fun emptyState(title: String, detail: String) {
-        val c = card()
-        c.addView(ui.text(title, 19f, true, ui.orange))
-        c.addView(ui.space(8))
-        c.addView(ui.text(detail, 15f, color = ui.muted))
+        page.addView(ui.text(title, 14f, true, HorizonChromeColors.PEACH).apply { isAccessibilityHeading = true })
+        page.addView(ui.space(8))
+        page.addView(HorizonScreenChrome.buildInfoBox(context, detail), LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun heading(value: String) {
@@ -810,8 +811,8 @@ class PackPanel(
     }
 
     private fun card() = ui.column().apply {
-        setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(14))
-        background = ui.rounded(22)
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(12))
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
         page.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
     }
 
@@ -867,11 +868,11 @@ class PackPanel(
 /** Segmented battery level bar matching the Horizon Pack overview. */
 private class SegmentedPackBarView(context: Context) : View(context) {
     private val filledPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = CutoutUi(context).brand
+        color = HorizonChromeColors.PEACH
         style = Paint.Style.FILL
     }
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = CutoutUi(context).stroke
+        color = 0xFF3B3147.toInt()
         style = Paint.Style.FILL
     }
     private var percent: Int = 0
@@ -909,7 +910,7 @@ internal class PackVoltageBarChart(context: Context, private var groups: List<Pa
         style = Paint.Style.STROKE
     }
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.rgb(10, 132, 255)
+        color = HorizonChromeColors.MINT
         style = Paint.Style.FILL
     }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -974,7 +975,13 @@ internal class PackVoltageBarChart(context: Context, private var groups: List<Pa
         }
         canvas.drawLine(left, top, left, bottom, gridPaint)
         canvas.drawLine(left, bottom, right, bottom, gridPaint)
-        barGeometry(width, height).forEach { canvas.drawRoundRect(it, 2f * density, 2f * density, barPaint) }
+        val geometry = barGeometry(width, height)
+        val minIndex = groups.indices.minByOrNull { groups[it].second }
+        val maxIndex = groups.indices.maxByOrNull { groups[it].second }
+        geometry.forEachIndexed { index, rect ->
+            barPaint.color = if (index == minIndex || index == maxIndex) HorizonChromeColors.PEACH else HorizonChromeColors.MINT
+            canvas.drawRoundRect(rect, 2f * density, 2f * density, barPaint)
+        }
         val labelIndexes = groups.indices.filter { index ->
             groups.size <= 4 || index == 0 || index == groups.lastIndex ||
                 (groups[index].first - firstIndex) % ((slotCount + 2) / 3).coerceAtLeast(1) == 0

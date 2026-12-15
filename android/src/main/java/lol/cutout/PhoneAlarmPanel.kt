@@ -36,6 +36,7 @@ class PhoneAlarmPanel(
         setTextColor(ui.foreground)
         minimumHeight = ui.dp(48)
         tag = "phone-alarm.enabled"
+        thumbTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
     }
     private val dutyTitle = ui.text(
         context.getString(R.string.phone_alarm_pwm_section),
@@ -50,8 +51,8 @@ class PhoneAlarmPanel(
         tag = "phone-alarm.pwm-duty.slider"
         max = MAX_DUTY_PERCENT - MIN_DUTY_PERCENT
         contentDescription = context.getString(R.string.phone_alarm_pwm_section)
-        progressTintList = ColorStateList.valueOf(ui.brand)
-        thumbTintList = ColorStateList.valueOf(ui.brand)
+        progressTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
+        thumbTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
     }
     private val dutyMinus = ui.action("−") { changeDuty(-1) }.apply {
         tag = "phone-alarm.pwm-duty.decrease"
@@ -131,7 +132,7 @@ class PhoneAlarmPanel(
         orientation = VERTICAL
         setBackgroundColor(ui.background)
         setPadding(0, 0, 0, 0)
-        addView(title)
+        addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.phone_alarm_title), "", HorizonHeaderStyle.DETAIL))
         addView(ui.space(4))
         addView(deviceTitle)
         addView(ui.space(4))
@@ -184,6 +185,11 @@ class PhoneAlarmPanel(
         addCard(listOf(notificationsRow, requestPermission, openSettings))
 
         configured.addView(ui.space(18))
+        previewButton.apply {
+            minimumHeight = ui.dp(56)
+            setTextColor(HorizonChromeColors.BANNER_INK)
+            background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.PEACH, 14f)
+        }
         configured.addView(previewButton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         configured.addView(ui.space(12))
 
@@ -323,7 +329,7 @@ class PhoneAlarmPanel(
 
     private fun addCard(children: List<View>) {
         val card = ui.column().apply {
-            background = ui.rounded(18)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
             setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
         }
         children.forEachIndexed { index, child ->

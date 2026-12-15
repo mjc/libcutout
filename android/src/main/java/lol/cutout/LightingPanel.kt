@@ -70,6 +70,9 @@ class LightingPanel(
         isFocusable = true
         setOnClickListener { showDetails() }
     }
+    private val horizonHeader = HorizonScreenChrome.buildHeader(
+        context, ui.label("lighting.title"), "", HorizonHeaderStyle.DETAIL,
+    )
     private val headerRow = ui.row()
     private val controls = ui.column()
     private var active = false
@@ -100,7 +103,7 @@ class LightingPanel(
 
     init {
         isFillViewport = true
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         addView(root)
         headerRow.addView(
             ui.column().apply {
@@ -111,8 +114,12 @@ class LightingPanel(
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         headerRow.addView(accessoryDetails, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+        root.addView(horizonHeader)
+        headerTitle.visibility = View.GONE
+        connectionName.visibility = View.GONE
+        headerSubtitle.visibility = View.GONE
         root.addView(headerRow)
-        root.addView(ui.space(16))
+        root.addView(ui.space(8))
         root.addView(controls)
         render(client.currentPresentation())
         client.observe { render(it) }
@@ -154,6 +161,7 @@ class LightingPanel(
         accessoryDetails.visibility = if (value.pairedIdentifier != null || ready) View.VISIBLE else View.GONE
 
         headerSubtitle.text = statusSummary(value)
+        horizonHeader.updateSubtitle(statusSummary(value))
         headerSubtitle.setTextColor(
             when {
                 ready -> ui.green
@@ -349,7 +357,7 @@ class LightingPanel(
             mainCard.addView(
                 ui.column().apply {
                     tag = "lighting.preview_notice"
-                    background = ui.rounded(14, ui.card)
+                    background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                     setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
                     val notice = if (commandStatus == COMMAND_UNCONFIRMED) {
                         context.getString(R.string.lighting_unconfirmed_note)
@@ -458,7 +466,7 @@ class LightingPanel(
                     setColor(Color.rgb(swatch.red, swatch.green, swatch.blue))
                     setStroke(
                         ui.dp(if (selected) 3 else 1).coerceAtLeast(1),
-                        if (selected) ui.foreground else ui.stroke,
+                        if (selected) Color.WHITE else HorizonChromeColors.INPUT_BORDER,
                     )
                 }
                 accessibilityDelegate = buttonRole(selected)
@@ -472,7 +480,7 @@ class LightingPanel(
         val percentLabel = ui.text(
             context.getString(R.string.lighting_percent, state.brightness.toInt()),
             14f,
-            color = ui.muted,
+            color = HorizonChromeColors.PEACH,
         ).apply { tag = "lighting.brightness.value" }
         parent.addView(
             ui.row().apply {
@@ -488,6 +496,8 @@ class LightingPanel(
             tag = "lighting.brightness"
             max = 100
             progress = state.brightness.toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
+            thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
             contentDescription = ui.label("lighting.brightness")
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -877,7 +887,7 @@ class LightingPanel(
 
     private fun card(): LinearLayout = ui.column().apply {
         setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
-        background = ui.rounded(20)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
         addView(ui.space(2))
     }
 

@@ -107,33 +107,24 @@ class PermissionsPanel(
     init {
         tag = "permissions.screen"
         isFillViewport = true
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         val page = ui.column().apply {
-            setPadding(ui.dp(24), ui.dp(20), ui.dp(24), ui.dp(28))
+            setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
         }
         addView(page)
-        page.addView(ui.title(context.getString(R.string.more_permissions)))
-        page.addView(ui.space(4))
-        page.addView(ui.text(context.getString(R.string.more_permissions_summary), 15f, color = ui.muted))
-        page.addView(ui.space(20))
+        page.addView(HorizonScreenChrome.buildHeader(context, "Permissions", "On this phone", HorizonHeaderStyle.DETAIL))
 
-        val card = ui.column().apply { background = ui.rounded(18) }
-        card.addView(permissionRow("permissions.bluetooth", R.string.more_permission_bluetooth, bluetoothStatus) {
+        page.addView(permissionRow("permissions.bluetooth", R.string.more_permission_bluetooth, bluetoothStatus) {
             if (hasBluetoothPermission()) onOpenAppSettings() else onBluetooth()
         })
-        card.addView(ui.divider())
-        card.addView(permissionRow("permissions.location", R.string.more_permission_location, locationStatus) {
+        page.addView(permissionRow("permissions.location", R.string.more_permission_location, locationStatus) {
             if (hasLocationPermission()) onOpenAppSettings() else onLocation()
         })
-        card.addView(ui.divider())
-        card.addView(permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
+        page.addView(permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
             if (hasNotificationPermission()) onOpenAppSettings() else onNotifications()
         })
-        page.addView(card, LayoutParams(-1, -2))
-        page.addView(ui.space(18))
-        page.addView(ui.action(context.getString(R.string.more_permission_open_settings), primary = false) {
-            onOpenAppSettings()
-        }.apply { tag = "permissions.open_settings" }, LayoutParams(-1, -2))
+        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(-1, -2))
+        page.addView(HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.more_permission_open_settings), "permissions.open_settings") { onOpenAppSettings() }, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
         refresh()
     }
 
@@ -151,21 +142,23 @@ class PermissionsPanel(
     ): LinearLayout = ui.row().apply {
         tag = rowTag
         minimumHeight = ui.dp(56)
-        setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+        setPadding(0, ui.dp(12), 0, ui.dp(12))
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         isFocusable = true
         setOnClickListener { onClick() }
         val title = context.getString(titleRes)
         contentDescription = title
-        addView(ui.text(title, 16f, true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(12) })
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        addView(ui.text(title, 16f, false), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(12) })
         addView(statusView, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
         addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
     }
 
     private fun bindStatus(view: TextView, allowed: Boolean) {
         view.text = context.getString(if (allowed) R.string.more_permission_allowed else R.string.more_permission_off)
-        view.setTextColor(if (allowed) ui.highContrastGreen else ui.muted)
+        view.setTextColor(HorizonChromeColors.PEACH)
     }
 
     private fun hasBluetoothPermission(): Boolean =

@@ -138,7 +138,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             )
             layoutAtPhoneSize(activity, panel)
             assertEquals(
-                activity.getString(R.string.picker_nearby_status),
+                "• ${activity.getString(R.string.picker_nearby_status)}",
                 panel.findViewWithTag<TextView>("picker_last_presence")?.text?.toString(),
             )
 

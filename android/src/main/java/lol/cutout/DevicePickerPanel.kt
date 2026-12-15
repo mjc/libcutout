@@ -69,16 +69,16 @@ class DevicePickerPanel(
 ) : ScrollView(context) {
     private val appContext = context
     private val ui = CutoutUi(appContext)
-    private val apricotFill = 0xFFFF966E.toInt()
-    private val apricotInk = HorizonTokens.CANVAS
-    private val apricotBorder = 0xFFE07D58.toInt()
+    private val apricotFill = HorizonChromeColors.PEACH
+    private val apricotInk = HorizonChromeColors.BANNER_INK
+    private val apricotBorder = HorizonChromeColors.PEACH
     private val content = ui.column()
     private val header = ui.row()
 
     private val lastVehicleCard = ui.column().apply {
         tag = "picker_last_vehicle_card"
-        setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18))
-        background = ui.rounded(22)
+        setPadding(0, ui.dp(2), 0, ui.dp(12))
+        background = HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
         visibility = View.GONE
     }
     private val lastVehicleIcon = GarageVehicleIcon(appContext)
@@ -120,6 +120,8 @@ class DevicePickerPanel(
         tag = "picker_record_on_connect"
         contentDescription = appContext.getString(R.string.picker_record_on_connect)
         isEnabled = false
+        thumbTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
+        trackTintList = ColorStateList.valueOf(0x66FFAD88)
         setOnCheckedChangeListener { _, checked ->
             if (bindingRecordOnConnect) return@setOnCheckedChangeListener
             val toggle = onToggleRecordOnConnect ?: return@setOnCheckedChangeListener
@@ -189,8 +191,8 @@ class DevicePickerPanel(
     private val rowViews = linkedMapOf<String, DeviceRow>()
     private val recoveryPanel = ui.column().apply {
         tag = "picker_recovery"
-        setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(18))
-        background = ui.rounded(24)
+        setPadding(0, ui.dp(4), 0, ui.dp(4))
+        background = HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
     }
     private val recoveryText = ui.text("", 14f, false, ui.muted)
     private val recoveryAction = ui.action("", primary = true) { }.apply { tag = "picker_recovery_primary" }
@@ -219,17 +221,17 @@ class DevicePickerPanel(
     init {
         isFillViewport = true
         clipToPadding = false
-        setBackgroundColor(ui.background)
-        content.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(24))
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        val brand = ui.text("CutOut", 17f, true)
-        header.addView(brand, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
-        content.addView(header)
-
-        val title = ui.title(appContext.getString(R.string.picker_title))
-        title.contentDescription = appContext.getString(R.string.picker_title)
-        content.addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
+        val horizonHeader = HorizonScreenChrome.buildHeader(
+            appContext,
+            appContext.getString(R.string.picker_title),
+            "Bluetooth on",
+            HorizonHeaderStyle.ROOT,
+        )
+        horizonHeader.titleView.contentDescription = appContext.getString(R.string.picker_title)
+        content.addView(horizonHeader, LinearLayout.LayoutParams(-1, -2))
 
         buildLastConnectedCard()
         content.addView(lastVehicleCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
@@ -237,14 +239,15 @@ class DevicePickerPanel(
         val recordCard = ui.row().apply {
             tag = "picker_record_on_connect_card"
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
-            background = ui.rounded(18)
+            setPadding(ui.dp(0), ui.dp(6), ui.dp(0), ui.dp(6))
+            background = HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
             addView(
                 ui.text(appContext.getString(R.string.picker_record_on_connect), 16f, true),
                 LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(12) },
             )
             addView(recordOnConnectSwitch)
         }
+        recordCard.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         content.addView(recordCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
 
         buildLastRideCard()
@@ -460,19 +463,22 @@ class DevicePickerPanel(
 
         val vehicleRow = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         lastVehicleIcon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        vehicleRow.addView(lastVehicleIcon, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
         val labels = ui.column().apply {
             addView(lastVehicleName)
             addView(lastVehicleSubtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
         }
         vehicleRow.addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(12) })
+        vehicleRow.addView(lastVehicleIcon, LinearLayout.LayoutParams(ui.dp(76), ui.dp(54)))
         lastVehicleCard.addView(vehicleRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         lastVehicleCard.addView(lastVehicleConnect, LinearLayout.LayoutParams(-1, ui.dp(56)).apply { topMargin = ui.dp(14) })
     }
 
     private fun buildLastRideCard() {
+        lastRideCard.setPadding(0, ui.dp(8), 0, ui.dp(8))
+        lastRideCard.background = HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
+        lastRideCard.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         val labels = ui.column().apply {
-            addView(ui.text(appContext.getString(R.string.picker_last_saved_ride), 12f, true, ui.muted))
+            addView(ui.text(appContext.getString(R.string.picker_last_saved_ride), 13f, true, HorizonChromeColors.PEACH))
             addView(lastRideTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
             addView(lastRideMetrics, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
         }
@@ -490,6 +496,27 @@ class DevicePickerPanel(
         MobileVehicleKindDto.UNKNOWN -> ui.label("vesc.vehicle.unknown")
     }
 
+    private fun horizonVehicleKind(kind: MobileVehicleKindDto): HorizonVehicleKind = when (kind) {
+        MobileVehicleKindDto.ELECTRIC_UNICYCLE, MobileVehicleKindDto.UNKNOWN -> HorizonVehicleKind.EUC
+        MobileVehicleKindDto.ONEWHEEL -> HorizonVehicleKind.ONEWHEEL
+        MobileVehicleKindDto.ESKATE -> HorizonVehicleKind.SKATEBOARD
+        MobileVehicleKindDto.SCOOTER -> HorizonVehicleKind.SCOOTER
+        MobileVehicleKindDto.EBIKE -> HorizonVehicleKind.E_BIKE
+        MobileVehicleKindDto.EMOTO -> HorizonVehicleKind.E_MOTO
+    }
+
+    private fun nearbyVehicleKind(device: NearbyPev): HorizonVehicleKind {
+        val category = device.candidate?.productCategory.orEmpty().lowercase(Locale.US)
+        return when {
+            "motorcycle" in category || "moto" in category -> HorizonVehicleKind.E_MOTO
+            "bike" in category || "bicycle" in category -> HorizonVehicleKind.E_BIKE
+            "scooter" in category -> HorizonVehicleKind.SCOOTER
+            "skate" in category || "eskate" in category -> HorizonVehicleKind.SKATEBOARD
+            "onewheel" in category || "one wheel" in category -> HorizonVehicleKind.ONEWHEEL
+            else -> HorizonVehicleKind.EUC
+        }
+    }
+
     private fun renderLastConnected() {
         val hero = garageVehicles.firstOrNull()
         if (hero == null) {
@@ -497,7 +524,7 @@ class DevicePickerPanel(
             return
         }
         lastVehicleCard.visibility = View.VISIBLE
-        lastVehicleIcon.kind = hero.vehicleKind
+        lastVehicleIcon.kind = horizonVehicleKind(hero.vehicleKind)
         lastVehicleIcon.invalidate()
 
         val customNickname = hero.nickname?.trim()?.takeIf { it.isNotEmpty() }
@@ -514,10 +541,9 @@ class DevicePickerPanel(
         val isNearby = lastPresentation.session?.connection?.token?.platformIdentifier
             ?.equals(heroId, ignoreCase = true) == true ||
             lastPresentation.devices.any { it.id.equals(heroId, ignoreCase = true) }
-        lastVehiclePresence.text = appContext.getString(
-            if (isNearby) R.string.picker_nearby_status else R.string.picker_out_of_reach_status,
-        )
-        lastVehiclePresence.setTextColor(if (isNearby) ui.highContrastGreen else ui.muted)
+        lastVehiclePresence.text = if (isNearby) "• ${appContext.getString(R.string.picker_nearby_status)}"
+        else appContext.getString(R.string.picker_out_of_reach_status)
+        lastVehiclePresence.setTextColor(if (isNearby) HorizonChromeColors.MINT else ui.muted)
 
         when (garageActionState(heroId)) {
             GarageActionState.CONNECT -> {
@@ -685,13 +711,14 @@ class DevicePickerPanel(
         private val info = FrameLayout(context)
         private val connect = ui.action(appContext.getString(R.string.picker_connect), primary = true) { }
         private var latest: NearbyPev? = null
-        private val glyph = PickerGlyph(appContext)
+        private val glyph = GarageVehicleIcon(appContext)
 
         init {
             tag = "picker_row:$platformId"
             orientation = VERTICAL
-            setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(18))
-            background = ui.rounded(24)
+            setPadding(0, ui.dp(8), 0, ui.dp(8))
+            background = HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             val summary = ui.row().apply { gravity = Gravity.TOP }
             glyph.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             summary.addView(glyph, LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)))
@@ -731,7 +758,7 @@ class DevicePickerPanel(
             }
             identity.text = secondaryIdentity.orEmpty()
             identity.visibility = if (secondaryIdentity == null) View.GONE else View.VISIBLE
-            glyph.supported = supported
+            glyph.kind = nearbyVehicleKind(device)
             glyph.invalidate()
             val action = candidate.recommendedAction
             val canAct = action == DiscoveryCandidateAction.USE || action == DiscoveryCandidateAction.PROBE
@@ -907,12 +934,9 @@ class DevicePickerPanel(
             tag = "picker_garage_row:$platformId"
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
-            background = RippleDrawable(
-                ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
-                ui.rounded(22),
-                null,
-            )
+            setPadding(0, ui.dp(8), 0, ui.dp(8))
+            background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f), null)
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             isClickable = true
             isFocusable = true
 
@@ -942,7 +966,7 @@ class DevicePickerPanel(
 
         fun update(vehicle: MobileGarageVehicleDto, actionState: GarageActionState, nowMs: Long) {
             currentVehicle = vehicle
-            glyph.kind = vehicle.vehicleKind
+            glyph.kind = horizonVehicleKind(vehicle.vehicleKind)
             glyph.invalidate()
 
             val customNickname = vehicle.nickname?.trim()?.takeIf { it.isNotEmpty() }
@@ -993,10 +1017,10 @@ class DevicePickerPanel(
                     }
                     actionButton.isEnabled = true
                     actionButton.text = appContext.getString(R.string.picker_connect)
-                    actionButton.setTextColor(Color.BLACK)
+                    actionButton.setTextColor(HorizonChromeColors.BANNER_INK)
                     actionButton.background = RippleDrawable(
                         ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                        ui.rounded(14, ui.yellow, outlined = false),
+                        HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.PEACH, radiusDp = 14f),
                         null,
                     )
                     actionButton.contentDescription = appContext.getString(R.string.picker_connect_device, primaryLabel)
@@ -1094,56 +1118,16 @@ class DevicePickerPanel(
     }
 
     private inner class GarageVehicleIcon(context: Context) : View(context) {
-        var kind: MobileVehicleKindDto = MobileVehicleKindDto.ELECTRIC_UNICYCLE
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
+        var kind: HorizonVehicleKind = HorizonVehicleKind.EUC
+        private val illustration get() = HorizonScreenChrome.buildVehicleIllustration(context, kind)
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val side = minOf(width, height).toFloat()
-            if (side <= 0f) return
-            val cx = width / 2f
-            val cy = height / 2f
-            bgPaint.color = Color.argb(36, Color.red(ui.brand), Color.green(ui.brand), Color.blue(ui.brand))
-            canvas.drawCircle(cx, cy, side * 0.48f, bgPaint)
-
-            strokePaint.color = ui.brand
-            strokePaint.strokeWidth = maxOf(ui.dp(2).toFloat(), side * 0.06f)
-            when (kind) {
-                MobileVehicleKindDto.ELECTRIC_UNICYCLE -> {
-                    canvas.drawCircle(cx, cy, side * 0.28f, strokePaint)
-                    canvas.drawCircle(cx, cy, side * 0.08f, strokePaint)
-                    canvas.drawLine(cx - side * 0.14f, cy + side * 0.12f, cx + side * 0.14f, cy + side * 0.12f, strokePaint)
-                }
-                MobileVehicleKindDto.ONEWHEEL -> {
-                    canvas.drawLine(cx - side * 0.30f, cy, cx + side * 0.30f, cy, strokePaint)
-                    canvas.drawCircle(cx, cy, side * 0.13f, strokePaint)
-                }
-                MobileVehicleKindDto.ESKATE -> {
-                    canvas.drawLine(cx - side * 0.30f, cy - side * 0.04f, cx + side * 0.30f, cy - side * 0.04f, strokePaint)
-                    canvas.drawCircle(cx - side * 0.18f, cy + side * 0.12f, side * 0.06f, strokePaint)
-                    canvas.drawCircle(cx + side * 0.18f, cy + side * 0.12f, side * 0.06f, strokePaint)
-                }
-                MobileVehicleKindDto.EBIKE, MobileVehicleKindDto.EMOTO, MobileVehicleKindDto.SCOOTER -> {
-                    canvas.drawCircle(cx - side * 0.20f, cy + side * 0.12f, side * 0.11f, strokePaint)
-                    canvas.drawCircle(cx + side * 0.20f, cy + side * 0.12f, side * 0.11f, strokePaint)
-                    val frame = Path().apply {
-                        moveTo(cx - side * 0.20f, cy + side * 0.12f)
-                        lineTo(cx, cy - side * 0.08f)
-                        lineTo(cx + side * 0.20f, cy + side * 0.12f)
-                        moveTo(cx + side * 0.12f, cy - side * 0.16f)
-                        lineTo(cx + side * 0.20f, cy + side * 0.12f)
-                    }
-                    canvas.drawPath(frame, strokePaint)
-                }
-                MobileVehicleKindDto.UNKNOWN -> {
-                    canvas.drawCircle(cx, cy, side * 0.24f, strokePaint)
-                }
-            }
+            if (width <= 0 || height <= 0) return
+            val side = minOf(width, height)
+            val drawable = illustration
+            drawable.setBounds((width - side) / 2, (height - side) / 2, (width + side) / 2, (height + side) / 2)
+            drawable.draw(canvas)
         }
     }
 

@@ -69,9 +69,9 @@ class RideHistoryPanel(
     )
 
     private val ui = CutoutUi(context)
-    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotFill = HorizonChromeColors.PEACH
     private val apricotInk = HorizonTokens.CANVAS
-    private val apricotBorder = 0xFFE07D58.toInt()
+    private val apricotBorder = HorizonChromeColors.PEACH
     private val content = ui.column()
     private val listContainer = ui.column()
     private val detailContainer = ui.column().apply { visibility = View.GONE }
@@ -82,7 +82,7 @@ class RideHistoryPanel(
     private val rollupCard = ui.column().apply {
         tag = "ride_history_rollup_card"
         setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        background = ui.rounded(18, ui.card, outlined = true)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 18f)
     }
     private val rollupCountView: TextView
     private val rollupDistanceView: TextView
@@ -109,7 +109,7 @@ class RideHistoryPanel(
         setTextColor(ui.foreground)
         setHintTextColor(ui.muted)
         setSingleLine(true)
-        background = ui.rounded(14)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
         setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         minimumHeight = ui.dp(48)
         contentDescription = context.getString(R.string.ride_map_search)
@@ -146,8 +146,8 @@ class RideHistoryPanel(
         content.addView(listContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(detailContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        periodSelector.background = ui.rounded(12, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
-        periodSelector.setPadding(ui.dp(3), 0, ui.dp(3), 0)
+        periodSelector.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SEGMENTED_TRACK, radiusDp = 24f)
+        periodSelector.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4))
         listOf(
             MobileRideHistoryPeriodDto.LAST7_DAYS to (R.string.ride_history_period_7d to "ride_history_period_7d"),
             MobileRideHistoryPeriodDto.LAST30_DAYS to (R.string.ride_history_period_30d to "ride_history_period_30d"),
@@ -180,8 +180,22 @@ class RideHistoryPanel(
         rollupLongestView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_longest, "ride_history_rollup_longest")
         rollupPeakSpeedView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_peak_speed, "ride_history_rollup_peak_speed")
         rollupAvgSpeedView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_avg_speed, "ride_history_rollup_avg_speed")
+        rollupRow1.removeAllViews()
+        // Keep the established tagged values while presenting the compact three metric summary.
+        val distanceCell = rollupDistanceView.parent as View
+        val ridesCell = rollupCountView.parent as View
+        val speedCell = rollupAvgSpeedView.parent as View
+        (distanceCell.parent as? ViewGroup)?.removeView(distanceCell)
+        (ridesCell.parent as? ViewGroup)?.removeView(ridesCell)
+        (speedCell.parent as? ViewGroup)?.removeView(speedCell)
+        rollupRow1.addView(distanceCell, LinearLayout.LayoutParams(0, -2, 1f))
+        rollupRow1.addView(ridesCell, LinearLayout.LayoutParams(0, -2, 1f))
+        rollupRow1.addView(speedCell, LinearLayout.LayoutParams(0, -2, 1f))
+        rollupDistanceView.setTextColor(HorizonChromeColors.PEACH)
+        rollupTimeView.visibility = View.GONE
+        rollupRow2.visibility = View.GONE
         rollupCard.addView(rollupRow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        rollupCard.addView(rollupRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        rollupCard.addView(rollupRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         rollupSection.addView(rollupCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         weeklyChartView.onWeekSelected = { bucket -> controller.toggleWeekFilter(bucket) }
         rollupSection.addView(weeklyChartView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
@@ -635,8 +649,8 @@ class RideHistoryPanel(
     ): LinearLayout {
         val card = ui.column().apply {
             tag = "ride_history_${ride.id.bytes.contentHashCode()}"
-            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-            background = ui.rounded(14)
+            setPadding(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(8))
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
             isClickable = true
             isFocusable = true
             minimumHeight = ui.dp(76)
@@ -644,16 +658,12 @@ class RideHistoryPanel(
                 "${distance(ride)}. ${elapsed(ride)}. ${moving(ride)}"
         }
         val identity = ui.column().apply {
-            addView(ui.text(recordedAt(ride.createdAtMilliseconds), 17f, true))
-            addView(ui.text(vehicleLabel(ride), 14f, false, ui.muted),
+            addView(ui.text(vehicleLabel(ride), 15f, true))
+            addView(ui.text("${recordedAt(ride.createdAtMilliseconds)} · ${elapsed(ride)}", 13f, false, ui.muted),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         }
         val measurements = ui.column().apply {
-            addView(ui.text(distance(ride), 14f, true))
-            addView(ui.text(context.getString(R.string.ride_map_elapsed_time, elapsed(ride)), 12f, color = ui.muted),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-            addView(ui.text(context.getString(R.string.ride_map_moving_time, moving(ride)), 12f, color = ui.muted),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+            addView(ui.text(distance(ride), 15f, true).apply { gravity = Gravity.END })
         }
         val thumbnailView = when {
             projectedThumbnailPoints.isNotEmpty() -> RouteThumbnailView(context).apply {
@@ -678,7 +688,7 @@ class RideHistoryPanel(
             } else {
                 card.addView(identity)
             }
-            card.addView(measurements, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+            card.addView(measurements, LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = ui.dp(10) })
         } else {
             card.orientation = LinearLayout.HORIZONTAL
             card.gravity = Gravity.CENTER_VERTICAL
@@ -728,7 +738,7 @@ class RideHistoryPanel(
 
         val summaryCard = ui.column().apply {
             tag = "ride_detail_summary_card"
-            background = ui.rounded(18, ui.card, outlined = true)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 18f)
             setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         }
         val statsRow = ui.row()
@@ -752,6 +762,7 @@ class RideHistoryPanel(
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             statsRow.addView(cell, lp)
+            if (index == 0) (cell.getChildAt(1) as TextView).setTextColor(HorizonChromeColors.PEACH)
         }
         summaryCard.addView(statsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         summaryCard.addView(

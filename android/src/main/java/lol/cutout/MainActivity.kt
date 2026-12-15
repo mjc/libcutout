@@ -135,7 +135,7 @@ class MainActivity : Activity() {
         moreSearchQuery = savedInstanceState?.getString("more-search").orEmpty()
         moreScrollY = savedInstanceState?.getInt("more-scroll", 0) ?: 0
         musicHidden = preferences.getBoolean("music.hidden", false)
-        rootContainer = ui.column().apply { setBackgroundColor(ui.background) }
+        rootContainer = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         horizonWashDrawable = HorizonWarningWashDrawable(this)
         horizonWarningEdgeView = HorizonWarningEdgeView(this)
         rootContainer.setOnApplyWindowInsetsListener { view, insets ->
@@ -948,22 +948,18 @@ class MainActivity : Activity() {
         if (!morePanelInitialized) {
             morePanelInitialized = true
             container.removeAllViews()
-            container.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(24))
-            container.addView(ui.title(getString(R.string.more)))
-            container.addView(ui.space(16))
+            container.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
+            val vehicle = activeVehicleNickname()?.takeIf(String::isNotBlank) ?: getString(R.string.devices)
+            container.addView(HorizonScreenChrome.buildHeader(this, getString(R.string.more), vehicle, HorizonHeaderStyle.ROOT))
+            container.addView(ui.space(12))
 
             val searchContainer = ui.row().apply {
                 tag = "more.search.container"
-                background = ui.rounded(14)
+                background = HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
                 setPadding(ui.dp(12), ui.dp(4), ui.dp(8), ui.dp(4))
             }
-            val searchEdit = EditText(this).apply {
-                tag = "more.search"
-                hint = getString(R.string.more_search_tools)
+            val searchEdit = HorizonScreenChrome.buildInputField(this, getString(R.string.more_search_tools), moreSearchQuery, "more.search").apply {
                 contentDescription = getString(R.string.more_search_tools)
-                textSize = 15f
-                setTextColor(ui.foreground)
-                setHintTextColor(ui.muted)
                 background = null
                 isSingleLine = true
                 minimumHeight = ui.dp(44)
@@ -1049,7 +1045,7 @@ class MainActivity : Activity() {
             setPadding(ui.dp(10), ui.dp(14), ui.dp(10), ui.dp(14))
             background = RippleDrawable(
                 ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
-                ui.rounded(18),
+                HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f),
                 null,
             )
             isClickable = true
@@ -1062,9 +1058,9 @@ class MainActivity : Activity() {
                 }
             }
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            addView(ui.icon(spec.symbol, if (ui.dark) HorizonTokens.PEACH else ui.brand, 24))
+            addView(ui.icon(spec.symbol, HorizonChromeColors.PEACH, 22))
             addView(ui.space(8))
-            addView(ui.text(label, 14f, true).apply {
+            addView(ui.text(label, 14f, true, HorizonChromeColors.INK).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 maxLines = 1
                 setSingleLine(true)
@@ -1097,7 +1093,7 @@ class MainActivity : Activity() {
                 }
             }
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            addView(ui.icon(spec.symbol, if (ui.dark) HorizonTokens.PEACH else ui.brand, 22))
+            addView(ui.icon(spec.symbol, HorizonChromeColors.PEACH, 22))
             val labels = ui.column().apply {
                 setPadding(ui.dp(12), 0, ui.dp(8), 0)
                 addView(ui.text(title, 16f, true))
@@ -1106,7 +1102,7 @@ class MainActivity : Activity() {
                 }
             }
             addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+            addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
             for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             setOnClickListener { spec.onClick() }
         }
@@ -1360,19 +1356,13 @@ class MainActivity : Activity() {
         if (horizonChrome) {
             rootContainer.background = LayerDrawable(arrayOf(ColorDrawable(HorizonTokens.CANVAS), horizonWashDrawable))
         } else {
-            rootContainer.setBackgroundColor(ui.background)
+            rootContainer.setBackgroundColor(HorizonChromeColors.CANVAS)
         }
-        bottomNavigationDivider.visibility = if (horizonChrome) View.VISIBLE else View.GONE
+        bottomNavigationDivider.visibility = View.VISIBLE
         val navParams = bottomNavigation.layoutParams as? LinearLayout.LayoutParams
-        if (horizonChrome) {
-            bottomNavigation.background = null
-            bottomNavigation.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
-            navParams?.setMargins(0, 0, 0, 0)
-        } else {
-            bottomNavigation.background = ui.rounded(44)
-            bottomNavigation.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5))
-            navParams?.setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
-        }
+        bottomNavigation.background = null
+        bottomNavigation.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
+        navParams?.setMargins(0, 0, 0, 0)
         bottomNavigation.layoutParams = navParams
 
         val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
@@ -1389,10 +1379,9 @@ class MainActivity : Activity() {
         navigation.forEach { (itemId, item) ->
             val selected = itemId == selectedId; item.isSelected = selected
             val rippleColor = if (horizonChrome) 0x18FFF5E8 else if (ui.dark) 0x22FFFFFF else 0x11000000
-            val itemFill = if (!horizonChrome && selected) ui.background else Color.TRANSPARENT
             item.background = RippleDrawable(
                 ColorStateList.valueOf(rippleColor),
-                if (horizonChrome) null else ui.rounded(36, itemFill, false),
+                null,
                 null,
             )
             val tint = if (horizonChrome) {

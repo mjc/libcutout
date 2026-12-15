@@ -879,9 +879,9 @@ class RideMapPanel(
     private val liveMetricLabels = mutableListOf<TextView>()
     private val liveVehicle = ui.text("", 12f, true, ui.muted)
     private val liveWarning = ui.text("", 13f, true, ui.highContrastCaution)
-    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotFill = HorizonChromeColors.PEACH
     private val apricotInk = HorizonTokens.CANVAS
-    private val apricotBorder = 0xFFE07D58.toInt()
+    private val apricotBorder = HorizonChromeColors.PEACH
     private val locationRecoveryCard = ui.column().apply {
         tag = "ride_map_location_recovery_card"
         background = ui.rounded(18, ui.card, outlined = true)
@@ -946,7 +946,7 @@ class RideMapPanel(
         minimumWidth = ui.dp(56)
         minimumHeight = ui.dp(56)
         setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
-        background = ui.opaqueFloatingSurface()
+        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1B1624.toInt(), radiusDp = 28f)
         elevation = ui.dp(6).toFloat()
         setOnClickListener {
             if (mode == Mode.CHARGING) {
@@ -983,21 +983,20 @@ class RideMapPanel(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         isSaveEnabled = true
         content.setPadding(0, ui.dp(8), 0, 0)
         addView(content, LayoutParams(-1, -1))
         modes.tag = "ride_map_mode_picker"
-        modes.background = ui.rounded(11, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
-        modes.setPadding(ui.dp(3), 0, ui.dp(3), 0)
+        modes.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SEGMENTED_TRACK, radiusDp = 24f)
+        modes.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4))
         modes.addView(modeButton(R.string.ride_map_live, Mode.LIVE), LayoutParams(0, ui.dp(44), 1f))
         modes.addView(modeButton(R.string.ride_map_history, Mode.HISTORY),
             LayoutParams(0, ui.dp(44), 1f).apply { leftMargin = ui.dp(2) })
         modes.addView(modeButton(R.string.charging_mode, Mode.CHARGING),
             LayoutParams(0, ui.dp(44), 1f).apply { leftMargin = ui.dp(2) })
         headerContainer.setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(10))
-        headerContainer.addView(ui.title(context.getString(R.string.ride_map_title)))
-        headerContainer.addView(modes, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        headerContainer.addView(modes, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         content.addView(headerContainer, RelativeLayout.LayoutParams(-1, -2).apply {
             addRule(RelativeLayout.ALIGN_PARENT_TOP)
         })
@@ -1027,6 +1026,8 @@ class RideMapPanel(
             metric.addView(ui.text(context.getString(label), 12f, false, ui.muted).also { liveMetricLabels += it })
             liveMetrics.addView(metric, LayoutParams(0, -2, 1f))
         }
+        liveSummary.background = HorizonScreenChrome.roundedDrawable(context, 0xFF121019.toInt(), radiusDp = 0f)
+        liveSummary.setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(14))
         liveSummary.addView(liveMetrics, LayoutParams(-1, -2))
         if (resources.configuration.fontScale >= 1.3f) {
             liveMetrics.orientation = VERTICAL
@@ -1034,6 +1035,7 @@ class RideMapPanel(
                 if (index > 0) topMargin = ui.dp(10)
             }
         }
+        liveVehicle.setTextColor(HorizonChromeColors.INK)
         liveSummary.addView(liveVehicle, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         livePage.addView(liveWarning, LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         buildLocationRecoveryCard()
@@ -1336,11 +1338,11 @@ class RideMapPanel(
             else if (button.tag == "ride_map_mode_history") R.string.ride_map_history else R.string.charging_mode
         val ripple = android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x22000000),
-            android.graphics.drawable.InsetDrawable(ui.rounded(9, if (selected) ui.background else ui.card, false), 0, ui.dp(6), 0, ui.dp(6)),
+            HorizonScreenChrome.roundedDrawable(context, if (selected) HorizonChromeColors.SEGMENTED_ACTIVE else Color.TRANSPARENT, radiusDp = 20f),
             null,
         )
         button.background = ripple
-        button.setTextColor(if (selected) ui.foreground else ui.muted)
+        button.setTextColor(if (selected) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
         button.isSelected = selected
         button.contentDescription = context.getString(content)
         button.setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
@@ -1669,9 +1671,9 @@ class RideMapPanel(
         }
         recenter.contentDescription = context.getString(title)
         recenter.isSelected = mode == Mode.LIVE && supportsFollow() && followsLatestPoint
-        val border = if (recenter.isSelected) ui.brand else ui.drawerBorder
-        val iconColor = if (recenter.isSelected) ui.brand else ui.foreground
-        recenter.background = ui.opaqueFloatingSurface(radiusDp = 16, fill = ui.drawerFill, borderColor = border, borderWidthDp = 2f)
+        val border = if (recenter.isSelected) ui.brand else Color.TRANSPARENT
+        val iconColor = if (recenter.isSelected) ui.brand else HorizonChromeColors.INK
+        recenter.background = ui.opaqueFloatingSurface(radiusDp = 28, fill = 0xFF1B1624.toInt(), borderColor = border, borderWidthDp = 1f)
         recenter.setImageDrawable(CutoutIcon(if (mode == Mode.LIVE && !supportsFollow()) CutoutSymbol.FIT_ROUTE else CutoutSymbol.POSITION, iconColor))
         recenter.isEnabled = mode != Mode.LIVE || latestLiveProjection?.points?.isNotEmpty() == true
         recenter.alpha = if (recenter.isEnabled) 1f else 0.55f

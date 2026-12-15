@@ -92,9 +92,9 @@ class ChargingMapPanel(
     }
 
     private val ui = CutoutUi(context)
-    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotFill = HorizonChromeColors.PEACH
     private val apricotInk = HorizonTokens.CANVAS
-    private val apricotBorder = 0xFFE07D58.toInt()
+    private val apricotBorder = HorizonChromeColors.PEACH
     private var centerWhenFixArrives = false
     private val locationClient = AndroidMapLocationClient(context, onFix = { fix ->
         if (active) {
@@ -1219,7 +1219,8 @@ class ChargingMapPanel(
         val row = ui.row().apply {
             tag = "charging_spot_row_${spot.id}"
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            background = ui.rounded(14, ui.card, outlined = true).apply {
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS,
+                if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.DIVIDER, 14f, if (selected) 1.5f else 0.5f).apply {
                 if (selected) setStroke(ui.dp(2).coerceAtLeast(2), apricotFill)
             }
             minimumHeight = ui.dp(60)
@@ -1269,7 +1270,7 @@ class ChargingMapPanel(
         return ui.row().apply {
             tag = "charging_review_row"
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            background = ui.rounded(14, ui.card, outlined = true).apply {
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, HorizonChromeColors.DIVIDER, 14f, 0.5f).apply {
                 setStroke(ui.dp(1).coerceAtLeast(1), HorizonTokens.PEACH)
             }
             minimumHeight = ui.dp(52)
@@ -1359,9 +1360,9 @@ class ChargingMapPanel(
             body.addView(metricsRow, spaced(4))
             body.addView(ui.divider(), spaced(12))
 
-            body.addView(ui.text(context.getString(R.string.charging_finding_outlets), 14f, true, HorizonTokens.PEACH), spaced(14))
+            body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.charging_finding_outlets)), spaced(14))
             val directionsCard = ui.column().apply {
-                background = ui.rounded(14, ui.card, outlined = true)
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                 setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                 val notes = input.accessNote.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_no_directions)
                 addView(ui.text(notes, 15f, false, ui.foreground))

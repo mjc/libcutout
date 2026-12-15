@@ -98,10 +98,6 @@ class SettingsPanel(
     private val rootView = ui.column()
     private val subpageView = ui.column().apply { visibility = View.GONE }
 
-    private val headerTitle = ui.title(context.getString(R.string.tune))
-    private val headerSubtitle = ui.text("", 15f, color = ui.muted).apply {
-        tag = "settings.vehicle-subtitle"
-    }
     private val garageButton = ui.action("", primary = false) {
         onOpenGarage?.invoke()
     }.apply {
@@ -110,6 +106,10 @@ class SettingsPanel(
         text = resolveString(context, "garage_section_title", context.getString(R.string.garage_section_title))
         visibility = if (onOpenGarage != null) View.VISIBLE else View.GONE
     }
+    private val horizonHeader by lazy {
+        HorizonScreenChrome.buildHeader(context, context.getString(R.string.tune), "", HorizonHeaderStyle.ROOT, trailingAction = garageButton)
+    }
+    private val headerSubtitle get() = horizonHeader.subtitleView.apply { tag = "settings.vehicle-subtitle" }
 
     private val searchContainer = ui.row().apply {
         tag = "settings.search-bar-container"
@@ -157,7 +157,7 @@ class SettingsPanel(
     private val emptyMessage = ui.text(ui.label("controls.empty"), 15f, color = ui.muted)
     private val emptyControllerCard = ui.column().apply {
         tag = "settings.empty-controller-card"
-        background = ui.rounded(18)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         addView(ui.text(
             resolveString(
@@ -219,15 +219,9 @@ class SettingsPanel(
         clipToPadding = false
         page.setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(32))
 
-        val headerRow = ui.row()
-        val headerTitles = ui.column().apply {
-            addView(headerTitle)
-            addView(headerSubtitle)
-        }
-        headerRow.addView(headerTitles, LinearLayout.LayoutParams(0, -2, 1f))
-        headerRow.addView(garageButton, LinearLayout.LayoutParams(-2, -2))
-        rootView.addView(headerRow)
-        rootView.addView(ui.space(14))
+        horizonHeader.subtitleView.tag = "settings.vehicle-subtitle"
+        rootView.addView(horizonHeader)
+        rootView.addView(ui.space(8))
 
         searchContainer.addView(searchInput, LinearLayout.LayoutParams(0, -2, 1f))
         searchContainer.addView(searchClearButton, LinearLayout.LayoutParams(-2, -2))
@@ -320,7 +314,7 @@ class SettingsPanel(
                 resolveString(context, "tune_on_this_phone", "On this phone"),
                 14f,
                 true,
-                ui.brand,
+                HorizonChromeColors.PEACH,
             ).apply { isAccessibilityHeading = true },
         )
         onThisPhoneSection.addView(ui.space(10))
@@ -576,6 +570,7 @@ class SettingsPanel(
             nickname != null -> nickname
             else -> kindText.orEmpty()
         }
+        horizonHeader.updateSubtitle(headerSubtitle.text)
 
         val packPercent = lastBms?.energyPercent?.value?.value?.toInt()
             ?: lastTelemetry?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
@@ -897,11 +892,7 @@ class SettingsPanel(
         subpageView.addView(ui.action("‹ ${context.getString(R.string.back)}") {
             handleBack()
         }.apply { tag = "settings.group.back" })
-        subpageView.addView(ui.space(10))
-        subpageView.addView(ui.title(groupRoute.title))
-        headerSubtitle.text.takeIf { it.isNotBlank() }?.let {
-            subpageView.addView(ui.text(it.toString(), 15f, color = ui.muted))
-        }
+        subpageView.addView(HorizonScreenChrome.buildHeader(context, groupRoute.title, headerSubtitle.text.toString(), HorizonHeaderStyle.DETAIL))
         subpageView.addView(ui.space(12))
 
         val subSearch = EditText(context).apply {
@@ -910,7 +901,7 @@ class SettingsPanel(
             setText(searchQuery)
             setTextColor(ui.foreground)
             setHintTextColor(ui.muted)
-            background = ui.rounded(14)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
             setSingleLine(true)
             addTextChangedListener(object : TextWatcher {
@@ -998,22 +989,18 @@ class SettingsPanel(
         subpageView.addView(ui.action("‹ ${context.getString(R.string.back)}") {
             handleBack()
         }.apply { tag = "settings.detail.back" })
-        subpageView.addView(ui.space(10))
-        subpageView.addView(ui.title(ui.label(descriptor.labelKey)))
-        val vehiclePart = vehicleKindLabel(lastIdentity)
-        val groupPart = ui.label(groupKey(descriptor.group))
-        subpageView.addView(ui.text(listOfNotNull(vehiclePart, groupPart).joinToString(" · "), 14f, color = ui.muted))
+        subpageView.addView(HorizonScreenChrome.buildHeader(context, ui.label(descriptor.labelKey), vehicleKindLabel(lastIdentity).orEmpty(), HorizonHeaderStyle.DETAIL))
         subpageView.addView(ui.space(16))
 
         val currentCard = ui.column().apply {
-            background = ui.rounded(18)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
             setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         }
         val currentRow = ui.row().apply {
             addView(ui.text(
                 resolveString(context, "tune_current_value", "Current value"),
                 15f,
-                color = ui.muted,
+                color = HorizonChromeColors.PEACH,
             ), LinearLayout.LayoutParams(0, -2, 1f))
             val currentValText = if (row.currentSnapshot()?.current == null) {
                 resolveString(context, "tune_waiting_for_data", "Waiting for data")
@@ -1064,7 +1051,7 @@ class SettingsPanel(
                     textSize = 18f
                     setTextColor(ui.foreground)
                     setHintTextColor(ui.muted)
-                    background = ui.rounded(14)
+                    background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
                     setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
                     setSingleLine(true)
@@ -1085,7 +1072,7 @@ class SettingsPanel(
                         override fun afterTextChanged(s: Editable?) = Unit
                     })
                 }
-                subpageView.addView(editBox, LinearLayout.LayoutParams(-1, -2))
+                subpageView.addView(editBox, LinearLayout.LayoutParams(-1, -2).apply { minimumHeight = ui.dp(48) })
                 subpageView.addView(ui.space(6))
                 subpageView.addView(ui.text(
                     "${formatQuantity(shape.minimum, shape)} – ${formatQuantity(shape.maximum, shape)}",
@@ -1288,7 +1275,7 @@ class SettingsPanel(
         tag = tagValue
         minimumHeight = ui.dp(58)
         setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
-        background = RippleDrawable(ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000), null, null)
+        background = RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f), null)
         addView(ui.icon(symbol, ui.brand, 22))
         val textCol = ui.column().apply {
             setPadding(ui.dp(12), 0, ui.dp(8), 0)

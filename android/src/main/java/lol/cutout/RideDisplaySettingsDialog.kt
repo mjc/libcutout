@@ -120,6 +120,17 @@ object RideDisplaySettingsDialog {
         private var saveButton: Button? = null
 
         init {
+            root.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.ride_display_settings), vehicleKind.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }, HorizonHeaderStyle.DETAIL))
+            val horizonPreview = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.BOTTOM
+                setPadding(ui.dp(18), ui.dp(42), ui.dp(18), ui.dp(16))
+                minimumHeight = ui.dp(148)
+                background = HorizonHeaderBannerDrawable(context, HorizonHeaderStyle.DETAIL)
+                addView(ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK))
+                addView(ui.text("Horizon", 13f, false, HorizonChromeColors.MUTED_INK))
+            }
+            root.addView(horizonPreview, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(14) })
             root.addView(statusMessage)
 
             root.addView(ui.text(context.getString(R.string.ride_display_face_style), 14f, true, ui.muted))
@@ -213,6 +224,8 @@ object RideDisplaySettingsDialog {
                 max = 45
                 tag = "ride.display.alarm_seekbar"
                 contentDescription = context.getString(R.string.ride_display_alarm_headroom)
+                progressTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
+                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (binding || !readyToEdit || saving) return
@@ -238,6 +251,7 @@ object RideDisplaySettingsDialog {
                 setTextColor(ui.foreground)
                 minHeight = ui.dp(44)
                 tag = "ride.display.session_strip"
+                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 setOnCheckedChangeListener { _, checked ->
                     if (!binding && readyToEdit && !saving) {
                         draft = draft.copy(showSessionStrip = checked)

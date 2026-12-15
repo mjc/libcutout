@@ -162,7 +162,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         tag = "ride_detail_timeline"
         orientation = VERTICAL
         setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
-        background = ui.rounded(18, ui.card, outlined = true)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
 
         val headerRow = ui.row()
         headerRow.addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -172,7 +172,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         readoutCard = ui.column().apply {
             tag = "ride_detail_cursor_readout"
             setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10))
-            background = ui.rounded(12, ui.background, outlined = true)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 12f)
         }
         val metricRow1 = ui.row()
         val metricRow2 = ui.row()
@@ -392,7 +392,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
         speedValueView.text = speedText
-        speedValueView.setTextColor(if (cursor.speedMmPerS != null) ui.foreground else ui.muted)
+        speedValueView.setTextColor(if (cursor.speedMmPerS != null) HorizonChromeColors.INK else ui.muted)
 
         val headroomText = cursor.headroomPermille?.let {
             "${ridePermillePercentLabel(it.toLong()).text}%"
@@ -581,8 +581,6 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 canvas.drawLine(rect.right, rect.top, rect.right, rect.bottom, gapBorderPaint)
             }
 
-            drawSeries(canvas, geometry.batterySegments, batteryPaint)
-            drawSeries(canvas, geometry.headroomSegments, headroomPaint)
             drawSpeedFill(canvas, geometry.speedSegments, plotBottom)
             drawSeries(canvas, geometry.speedSegments, speedPaint)
 
