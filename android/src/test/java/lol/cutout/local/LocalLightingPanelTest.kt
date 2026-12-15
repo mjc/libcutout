@@ -3,9 +3,12 @@ package lol.cutout.local
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import lol.cutout.AndroidMelkLightingClient
@@ -25,6 +28,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
 import uniffi.cutout_mobile_ffi.MobileLightingPlaybackDto
 import uniffi.cutout_mobile_ffi.MobileMelkClockDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCandidateDto
@@ -120,7 +124,7 @@ class LocalLightingPanelTest {
     }
 
     @Test
-    fun readyControlsShowSingleEffectSelectorPendingFeedbackAndNoRawEffectIds() {
+    fun readyControlsExposeCompactModesNamedQuickPicksAndPendingFeedback() {
         val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = host.get()
         val client = AndroidMelkLightingClient(activity.applicationContext)
@@ -158,6 +162,30 @@ class LocalLightingPanelTest {
             assertNotNull(panel.findViewWithTag<View>("lighting.swatches"))
             assertNotNull(panel.findViewWithTag<View>("lighting.brightness"))
             assertNotNull(panel.findViewWithTag<View>("lighting.effect.selector"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.mode.selector"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.effect.family"))
+            listOf(1, 16, 22, 75).forEach { id ->
+                assertNotNull(panel.findViewWithTag<View>("lighting.effect.quick.$id"))
+            }
+            assertNotNull(panel.findViewWithTag<View>("lighting.swatch.white"))
+            mapOf(
+                "peach" to Color.rgb(255, 142, 83),
+                "pink" to Color.rgb(255, 158, 187),
+                "lavender" to Color.rgb(193, 158, 255),
+                "sky" to Color.rgb(135, 206, 255),
+                "mint" to Color.rgb(134, 232, 198),
+                "warm_white" to Color.rgb(255, 243, 201),
+                "white" to Color.WHITE,
+            ).forEach { (name, expectedColor) ->
+                val swatch = checkNotNull(panel.findViewWithTag<View>("lighting.swatch.$name"))
+                val background = checkNotNull(swatch.background as? GradientDrawable)
+                assertEquals(expectedColor, background.color?.defaultColor)
+            }
+            assertEquals(127, panel.findViewWithTag<SeekBar>("lighting.effect.speed")?.progress)
+            assertEquals(
+                activity.getString(R.string.lighting_preview_unavailable),
+                panel.findViewWithTag<View>("lighting.sample_strip")?.contentDescription,
+            )
             assertNotNull(panel.findViewWithTag<View>("lighting.schedule.row"))
             assertNotNull(panel.findViewWithTag<View>("lighting.preview_notice"))
             assertEquals(
@@ -176,6 +204,39 @@ class LocalLightingPanelTest {
                     ),
                 ),
             )
+        } finally {
+            client.stop()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun modePickerKeepsAllProtocolDefinedControllerMusicModesReachable() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val client = AndroidMelkLightingClient(activity.applicationContext)
+        try {
+            val panel = LightingPanel(activity, client, onRequestBluetooth = {})
+            val state = MobileMelkLightingRestoreStateDto(true, 255u, 138u, 80u, 85u, MobileLightingPlaybackDto.Solid)
+            panel.render(
+                LightingPresentation(
+                    MobileMelkLightingSessionSnapshotDto(MobileMelkLightingSessionStateDto.Ready, "melk-1", "LED strip", 0u, true),
+                    emptyList(), "melk-1", "LED strip", null, true, state, state, emptyList(), false,
+                ),
+            )
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.mode.selector")).performClick())
+            val modeDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertEquals(3, modeDialog.listView.adapter.count)
+            modeDialog.listView.performItemClick(
+                modeDialog.listView.getChildAt(2),
+                2,
+                modeDialog.listView.adapter.getItemId(2),
+            )
+            assertEquals(CutoutUi(activity).label("lighting.page.music"),
+                panel.findViewWithTag<TextView>("lighting.mode.current")?.text?.toString())
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.music.selector")).performClick())
+            val musicDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertEquals(8, musicDialog.listView.adapter.count)
         } finally {
             client.stop()
             host.pause().stop().destroy()

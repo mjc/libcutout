@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -77,6 +78,7 @@ class LightingPanel(
     private val controls = ui.column()
     private var active = false
     private var current: LightingPresentation? = null
+    private var selectedMode: LightingMode? = null
     private var showCustomColorWheel = false
     private var showScheduleEditor = false
     private var scheduleDraft = ScheduleDraft()
@@ -100,6 +102,12 @@ class LightingPanel(
         val daysMask: Int = 0,
         val enabled: Boolean = true,
     )
+
+    private enum class LightingMode(val labelKey: String) {
+        COLOR("lighting.page.color"),
+        EFFECTS("lighting.page.effects"),
+        MUSIC("lighting.page.music"),
+    }
 
     init {
         isFillViewport = true
@@ -298,55 +306,65 @@ class LightingPanel(
         mainCard.addView(ui.divider())
         mainCard.addView(ui.space(20))
 
+        val solidPlayback = state.playback == null || state.playback == MobileLightingPlaybackDto.Solid
+
         mainCard.addView(
             ColorStripSampleView(
                 context = context,
-                red = state.red.toInt(),
-                green = state.green.toInt(),
-                blue = state.blue.toInt(),
+                red = if (solidPlayback) state.red.toInt() else NEUTRAL_PREVIEW_CHANNEL,
+                green = if (solidPlayback) state.green.toInt() else NEUTRAL_PREVIEW_CHANNEL,
+                blue = if (solidPlayback) state.blue.toInt() else NEUTRAL_PREVIEW_CHANNEL,
                 powerOn = state.powerOn,
             ).apply {
                 tag = "lighting.sample_strip"
-                contentDescription = context.getString(R.string.lighting_sample_strip_description)
+                contentDescription = if (solidPlayback) {
+                    context.getString(R.string.lighting_sample_strip_description)
+                } else {
+                    context.getString(R.string.lighting_preview_unavailable)
+                }
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(76))
             },
         )
         mainCard.addView(ui.space(18))
+
+        val mode = selectedMode ?: modeFor(state.playback)
+        val effectPending = isFieldPending(commandStatus, confirmed) { it.playback == state.playback }
+        mainCard.addView(modePicker(mode, effectPending))
+        mainCard.addView(ui.space(12))
 
         val colorPending = isFieldPending(commandStatus, confirmed) {
             it.red == state.red && it.green == state.green && it.blue == state.blue &&
                 (it.playback == null || it.playback == MobileLightingPlaybackDto.Solid) &&
                 (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid)
         }
-        mainCard.addView(swatchRow(state))
-        if (showCustomColorWheel) {
-            mainCard.addView(ui.space(12))
-            val hsv = FloatArray(3).also {
-                Color.RGBToHSV(state.red.toInt(), state.green.toInt(), state.blue.toInt(), it)
+        val brightnessPending = isFieldPending(commandStatus, confirmed) { it.brightness == state.brightness }
+        when (mode) {
+            LightingMode.COLOR -> {
+                mainCard.addView(colorHeader(colorPending))
+                mainCard.addView(ui.space(10))
+                mainCard.addView(swatchRow(state))
+                if (showCustomColorWheel) {
+                    mainCard.addView(ui.space(12))
+                    val hsv = FloatArray(3).also {
+                        Color.RGBToHSV(state.red.toInt(), state.green.toInt(), state.blue.toInt(), it)
+                    }
+                    mainCard.addView(
+                        LightingColorWheelView(context, hsv[0], hsv[1]) { red, green, blue, final ->
+                            client.setSolidColor(red, green, blue, preview = !final)
+                        }.apply {
+                            tag = "lighting.color_wheel"
+                            contentDescription = ui.label("lighting.color_wheel")
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(220))
+                        },
+                    )
+                }
             }
-            mainCard.addView(
-                LightingColorWheelView(context, hsv[0], hsv[1]) { red, green, blue, final ->
-                    client.setSolidColor(red, green, blue, preview = !final)
-                }.apply {
-                    tag = "lighting.color_wheel"
-                    contentDescription = ui.label("lighting.color_wheel")
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(220))
-                },
-            )
-            mainCard.addView(ui.space(8))
-            mainCard.addView(
-                ui.action(ui.label("lighting.set_white")) { client.setSolidColor(255, 255, 255) }
-                    .apply { tag = "lighting.set_white" },
-            )
+            LightingMode.EFFECTS -> renderEffects(mainCard, state, effectPending)
+            LightingMode.MUSIC -> renderMusic(mainCard, state, effectPending)
         }
 
         mainCard.addView(ui.space(16))
-        val brightnessPending = isFieldPending(commandStatus, confirmed) { it.brightness == state.brightness }
         renderBrightness(mainCard, state, brightnessPending)
-
-        mainCard.addView(ui.space(14))
-        val effectPending = isFieldPending(commandStatus, confirmed) { it.playback == state.playback }
-        renderPrimaryEffectSelector(mainCard, state, effectPending)
 
         mainCard.addView(ui.space(14))
         renderScheduleRow(mainCard, commandStatus)
@@ -381,6 +399,200 @@ class LightingPanel(
         controls.addView(mainCard)
         controls.addView(ui.space(14))
         renderPresets(value)
+    }
+
+    private fun modeFor(playback: MobileLightingPlaybackDto?): LightingMode = when (playback) {
+        null, MobileLightingPlaybackDto.Solid -> LightingMode.COLOR
+        is MobileLightingPlaybackDto.Effect -> LightingMode.EFFECTS
+        is MobileLightingPlaybackDto.Music -> LightingMode.MUSIC
+    }
+
+    private fun modePicker(mode: LightingMode, pending: Boolean): View = ui.row().apply {
+        tag = "lighting.mode.selector"
+        minimumHeight = ui.dp(48)
+        isClickable = true
+        isFocusable = true
+        accessibilityDelegate = buttonRole(false)
+        addView(
+            ui.column().apply {
+                addView(ui.text(ui.label("lighting.controls"), 15f, true))
+                addView(ui.text(ui.label(mode.labelKey), 14f, color = ui.muted).apply {
+                    tag = "lighting.mode.current"
+                })
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        addView(statusBadge(pending, "lighting.mode.status"))
+        addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+        setOnClickListener { showModePicker(mode) }
+    }
+
+    private fun showModePicker(mode: LightingMode) {
+        val entries = LightingMode.entries
+        AlertDialog.Builder(context)
+            .setTitle(ui.label("lighting.controls"))
+            .setSingleChoiceItems(entries.map { ui.label(it.labelKey) }.toTypedArray(), entries.indexOf(mode)) { dialog, which ->
+                selectedMode = entries[which]
+                dialog.dismiss()
+                current?.let(::render)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun renderEffects(parent: LinearLayout, state: MobileMelkLightingRestoreStateDto, pending: Boolean) {
+        val patterns = mobileMelkLightingPatternCatalog()
+        val playback = state.playback as? MobileLightingPlaybackDto.Effect
+        val activePattern = patterns.firstOrNull { it.id == playback?.pattern }
+        parent.addView(ui.row().apply {
+            tag = "lighting.effect.selector"
+            minimumHeight = ui.dp(48)
+            addView(ui.column().apply {
+                addView(ui.text(context.getString(R.string.lighting_pattern_label), 15f, true))
+                addView(ui.text(activePattern?.name ?: ui.label("lighting.patterns"), 14f, color = ui.muted)
+                    .apply { tag = "lighting.effect.current" })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(statusBadge(pending, "lighting.effect.status"))
+            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showPatternPicker(state, patterns, activePattern?.group) }
+        })
+        parent.addView(ui.space(8))
+        parent.addView(ui.row().apply {
+            tag = "lighting.effect.family"
+            minimumHeight = ui.dp(44)
+            addView(ui.text(context.getString(R.string.lighting_effect_family), 14f, true),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ui.text(activePattern?.group?.let(::familyLabel) ?: context.getString(R.string.lighting_all_patterns), 14f, color = HorizonChromeColors.PEACH))
+            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showPatternFamilyPicker(state, patterns, activePattern?.group) }
+        })
+
+        val quickPicks = listOf(1, 16, 22, 75).mapNotNull { id -> patterns.firstOrNull { it.id.toInt() == id } }
+        if (quickPicks.isNotEmpty()) {
+            parent.addView(ui.space(8))
+            val quickRow = ui.row().apply { tag = "lighting.effect.quick-picks" }
+            quickPicks.forEachIndexed { index, pattern ->
+                if (index > 0) quickRow.addView(View(context), LinearLayout.LayoutParams(ui.dp(6), 1))
+                quickRow.addView(ui.action(pattern.name) {
+                    selectedMode = LightingMode.EFFECTS
+                    client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, playback?.speed ?: 0u))
+                }.apply { tag = "lighting.effect.quick.${pattern.id}" })
+            }
+            parent.addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(quickRow)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+        if (playback != null) {
+            parent.addView(ui.space(8))
+            parent.addView(ui.text(ui.label("lighting.effect.speed"), 14f, true))
+            parent.addView(ui.row().apply {
+                addView(ui.text(ui.label("lighting.slower"), 12f, color = ui.muted))
+                addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(ui.text(ui.label("lighting.faster"), 12f, color = ui.muted))
+            })
+            parent.addView(SeekBar(context).apply {
+                tag = "lighting.effect.speed"
+                max = 255
+                progress = 255 - playback.speed.toInt()
+                contentDescription = ui.label("lighting.effect.speed")
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                        seekBar?.let { client.setEffectSpeed(255 - it.progress) }
+                    }
+                })
+            })
+        }
+    }
+
+    private fun showPatternFamilyPicker(
+        state: MobileMelkLightingRestoreStateDto,
+        patterns: List<MobileMelkLightingPatternDto>,
+        selectedFamily: String?,
+    ) {
+        val families = patterns.map(MobileMelkLightingPatternDto::group).distinct()
+        AlertDialog.Builder(context)
+            .setTitle(context.getString(R.string.lighting_effect_family))
+            .setSingleChoiceItems(families.map(::familyLabel).toTypedArray(), families.indexOf(selectedFamily)) { dialog, which ->
+                dialog.dismiss()
+                showPatternPicker(state, patterns, families[which])
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showPatternPicker(
+        state: MobileMelkLightingRestoreStateDto,
+        patterns: List<MobileMelkLightingPatternDto>,
+        family: String?,
+    ) {
+        val choices = patterns.filter { family == null || it.group == family }
+        val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed ?: 0u
+        AlertDialog.Builder(context)
+            .setTitle(family?.let(::familyLabel) ?: ui.label("lighting.patterns"))
+            .setItems(choices.map { it.name }.toTypedArray()) { _, index ->
+                selectedMode = LightingMode.EFFECTS
+                client.applyPlayback(MobileLightingPlaybackDto.Effect(choices[index].id, speed))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun familyLabel(name: String): String = ui.label(
+        "lighting.effect.group.${name.lowercase(Locale.ROOT).replace(' ', '_')}",
+    )
+
+    private fun renderMusic(parent: LinearLayout, state: MobileMelkLightingRestoreStateDto, pending: Boolean) {
+        val playback = state.playback as? MobileLightingPlaybackDto.Music
+        val effects = MUSIC_EFFECT_KEYS.mapIndexed { index, key -> index to ui.label("lighting.music.effect.$key") }
+        parent.addView(ui.row().apply {
+            tag = "lighting.music.selector"
+            val activeName = playback?.let { effect -> effects.getOrNull(effect.effect.toInt())?.second }
+                ?: ui.label("lighting.music.effect")
+            addView(ui.text(activeName, 15f, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(statusBadge(pending, "lighting.music.status"))
+            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                AlertDialog.Builder(context)
+                    .setTitle(ui.label("lighting.music.effect"))
+                    .setItems(effects.map { it.second }.toTypedArray()) { _, which ->
+                        val sensitivity = playback?.sensitivity ?: 50u
+                        selectedMode = LightingMode.MUSIC
+                        client.applyPlayback(MobileLightingPlaybackDto.Music(effects[which].first.toUByte(), sensitivity))
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        })
+        if (playback != null) {
+            parent.addView(ui.space(8))
+            parent.addView(ui.text(ui.label("lighting.sensitivity"), 14f, true))
+            parent.addView(SeekBar(context).apply {
+                tag = "lighting.music.sensitivity"
+                max = 100
+                progress = playback.sensitivity.toInt()
+                contentDescription = ui.label("lighting.microphone_sensitivity")
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                        seekBar?.let {
+                            client.applyPlayback(MobileLightingPlaybackDto.Music(playback.effect, it.progress.toUByte()))
+                        }
+                    }
+                })
+            })
+            parent.addView(ui.action(ui.label("lighting.stop_music")) { client.stopMusic() })
+        }
     }
 
     private fun isFieldPending(
@@ -508,126 +720,6 @@ class LightingPanel(
             })
         }
         parent.addView(slider)
-    }
-
-    private fun renderPrimaryEffectSelector(
-        parent: LinearLayout,
-        state: MobileMelkLightingRestoreStateDto,
-        pending: Boolean,
-    ) {
-        val verifiedPatterns = mobileMelkLightingPatternCatalog().filter { it.verified }
-        val activeLabel = when (val playback = state.playback) {
-            null, MobileLightingPlaybackDto.Solid -> ui.label("lighting.solid_color")
-            is MobileLightingPlaybackDto.Effect ->
-                verifiedPatterns.firstOrNull { it.id == playback.pattern }?.name
-                    ?: ui.label("lighting.patterns")
-            is MobileLightingPlaybackDto.Music -> {
-                val names = MUSIC_EFFECT_KEYS
-                val key = names.getOrElse(playback.effect.toInt()) { names.first() }
-                ui.label("lighting.music.effect.$key")
-            }
-        }
-        parent.addView(
-            ui.row().apply {
-                tag = "lighting.effect.selector"
-                minimumHeight = ui.dp(48)
-                isClickable = true
-                isFocusable = true
-                accessibilityDelegate = buttonRole(false)
-                addView(
-                    ui.column().apply {
-                        addView(ui.text(context.getString(R.string.lighting_effect_mode), 16f, true))
-                        addView(ui.text(activeLabel, 14f, color = ui.muted).apply { tag = "lighting.effect.current" })
-                    },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                )
-                addView(statusBadge(pending, "lighting.effect.status"))
-                addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
-                setOnClickListener { showEffectPicker(state, verifiedPatterns) }
-            },
-        )
-
-        when (val playback = state.playback) {
-            is MobileLightingPlaybackDto.Effect -> {
-                parent.addView(ui.space(8))
-                parent.addView(ui.text(ui.label("lighting.effect.speed"), 14f, true))
-                parent.addView(
-                    ui.row().apply {
-                        addView(ui.text(ui.label("lighting.slower"), 12f, color = ui.muted))
-                        addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-                        addView(ui.text(ui.label("lighting.faster"), 12f, color = ui.muted))
-                    },
-                )
-                parent.addView(
-                    SeekBar(context).apply {
-                        tag = "lighting.effect.speed"
-                        max = 255
-                        progress = 255 - playback.speed.toInt()
-                        contentDescription = ui.label("lighting.effect.speed")
-                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                            override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) = Unit
-                            override fun onStartTrackingTouch(s: SeekBar?) = Unit
-                            override fun onStopTrackingTouch(s: SeekBar?) {
-                                s?.let { client.setEffectSpeed(255 - it.progress) }
-                            }
-                        })
-                    },
-                )
-            }
-            is MobileLightingPlaybackDto.Music -> {
-                parent.addView(ui.space(8))
-                parent.addView(ui.text(ui.label("lighting.sensitivity"), 14f, true))
-                parent.addView(
-                    SeekBar(context).apply {
-                        tag = "lighting.music.sensitivity"
-                        max = 100
-                        progress = playback.sensitivity.toInt()
-                        contentDescription = ui.label("lighting.microphone_sensitivity")
-                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                            override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) = Unit
-                            override fun onStartTrackingTouch(s: SeekBar?) = Unit
-                            override fun onStopTrackingTouch(s: SeekBar?) {
-                                s?.let {
-                                    client.applyPlayback(
-                                        MobileLightingPlaybackDto.Music(playback.effect, it.progress.toUByte()),
-                                    )
-                                }
-                            }
-                        })
-                    },
-                )
-                parent.addView(ui.action(ui.label("lighting.stop_music")) { client.stopMusic() })
-            }
-            MobileLightingPlaybackDto.Solid, null -> Unit
-        }
-    }
-
-    private fun showEffectPicker(
-        state: MobileMelkLightingRestoreStateDto,
-        verifiedPatterns: List<MobileMelkLightingPatternDto>,
-    ) {
-        val options = buildList {
-            add(ui.label("lighting.solid_color") to {
-                client.applyPlayback(MobileLightingPlaybackDto.Solid)
-            })
-            verifiedPatterns.forEach { pattern ->
-                add("${pattern.name} · ${pattern.group}" to {
-                    val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed ?: 128u
-                    client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, speed))
-                })
-            }
-            MUSIC_EFFECT_KEYS.forEachIndexed { index, key ->
-                add("${ui.label("lighting.page.music")}: ${ui.label("lighting.music.effect.$key")}" to {
-                    val sensitivity = (state.playback as? MobileLightingPlaybackDto.Music)?.sensitivity ?: 50u
-                    client.applyPlayback(MobileLightingPlaybackDto.Music(index.toUByte(), sensitivity))
-                })
-            }
-        }
-        AlertDialog.Builder(context)
-            .setTitle(R.string.lighting_effect_mode)
-            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun renderScheduleRow(parent: LinearLayout, commandStatus: Int) {
@@ -1029,7 +1121,10 @@ class LightingPanel(
             ColorSwatch("sky", R.string.lighting_swatch_sky, 135, 206, 255),
             ColorSwatch("mint", R.string.lighting_swatch_mint, 134, 232, 198),
             ColorSwatch("warm_white", R.string.lighting_swatch_warm_white, 255, 243, 201),
+            ColorSwatch("white", R.string.lighting_swatch_white, 255, 255, 255),
         )
+
+        const val NEUTRAL_PREVIEW_CHANNEL = 128
 
         val WEEKDAY_BITS = listOf(
             R.string.lighting_day_mon to 1,
@@ -1043,7 +1138,7 @@ class LightingPanel(
     }
 }
 
-/** Static illustrative LED dot strip sampling the currently selected color (never derived from effect IDs). */
+/** Static illustrative LED strip. Effects and music use neutral gray because their colors are unknown. */
 private class ColorStripSampleView(
     context: Context,
     private val red: Int,

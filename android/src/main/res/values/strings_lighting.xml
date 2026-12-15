@@ -21,6 +21,10 @@
     <string name="lighting_find_led_strip">Find LED strip</string>
     <string name="lighting_reconnect">Reconnect</string>
     <string name="lighting_sample_strip_description">Illustrative sample of the selected lighting color</string>
+    <string name="lighting_preview_unavailable">Effect colors are not previewed because the accessory palette is unknown.</string>
+    <string name="lighting_effect_family">Effect family</string>
+    <string name="lighting_all_patterns">All patterns</string>
+    <string name="lighting_pattern_label">Pattern</string>
     <string name="lighting_custom_color">Custom color</string>
     <string name="lighting_hide_wheel">Hide wheel</string>
     <string name="lighting_status_pending">Pending</string>
@@ -35,6 +39,7 @@
     <string name="lighting_swatch_sky">Sky blue</string>
     <string name="lighting_swatch_mint">Mint green</string>
     <string name="lighting_swatch_warm_white">Warm white</string>
+    <string name="lighting_swatch_white">White</string>
     <string name="lighting_schedule_title">Schedule</string>
     <string name="lighting_schedule_not_configured">Not configured</string>
     <string name="lighting_schedule_confirmed_session">Confirmed in this session</string>
