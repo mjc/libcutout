@@ -58,7 +58,7 @@ open class ChargeEstimateRuntimeTest {
                 MobileChargeEstimateStateKindDto.BALANCING -> CutoutUi(context).label("charge.estimate.value.balancing")
                 else -> CutoutUi(context).label("euc.status.charging")
             }
-            check(hasText(dashboard, expected)) { "Dashboard did not display the Rust charge state $expected" }
+            check(dashboard.currentDetailsSnapshot().any { it.value.contains(expected) || it.label == expected }) { "Dashboard did not display the Rust charge state $expected" }
         } finally {
             runtime.close()
         }

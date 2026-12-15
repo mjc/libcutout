@@ -222,24 +222,10 @@ class NativeProductionSurfaceScreenshotTest {
                             "$state capture did not display the intended speed availability"
                         }
                         check((presentation.telemetry?.vescDrivetrainContext != null) == knownSpeed)
-                        val energyTag = if (fontScale >= 1.5f) "ride.accessible.metric.energy" else "ride.metric.energy"
-                        val energy = checkNotNull(ride.findViewWithTag<android.widget.TextView>(energyTag))
-                        check(energy.text.toString().endsWith(" V")) { "Standard Ride did not show its pack-voltage fallback" }
-                        val energyLabel = descendants(ride).filterIsInstance<android.widget.TextView>().single {
-                            it.text.toString() == lol.cutout.CutoutUi(context).label("vesc.metric.pack_voltage")
-                        }
-                        fun textCenter(view: android.widget.TextView): Float {
-                            val position = IntArray(2)
-                            view.getLocationOnScreen(position)
-                            val text = checkNotNull(view.layout)
-                            return position[0] + view.totalPaddingLeft - view.scrollX +
-                                (text.getLineLeft(0) + text.getLineRight(0)) / 2f
-                        }
-                        check(kotlin.math.abs(textCenter(energyLabel) - textCenter(energy)) <= context.resources.displayMetrics.density) {
-                            "Pack-voltage label is not centered over its energy value"
-                        }
-                        check(ride.findViewWithTag<View>("ride.readings.open") != null)
-                        check(ride.findViewWithTag<View>("ride.open-tune") != null)
+                        val energy = ride.currentDetailsSnapshot().first { it.label ==
+                            lol.cutout.CutoutUi(context).label("vesc.metric.pack_voltage") }.value
+                        check(energy.endsWith(" V")) { "Standard Ride did not retain its pack-voltage detail" }
+                        check(ride.findViewWithTag<View>("ride.horizon.more_readings") != null)
                         check(descendants(ride).none { it.tag == "vesc.ride.footpad" ||
                             it.tag == "euc.ride.headroom" || it.tag == "ride.metric.board_angle" ||
                             it.tag == "ride.accessible.metric.board_angle" || it.tag == "ride.accessible.metric.headroom" }) {

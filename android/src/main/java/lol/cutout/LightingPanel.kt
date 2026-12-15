@@ -164,9 +164,9 @@ class LightingPanel(
         horizonHeader.updateSubtitle(statusSummary(value))
         headerSubtitle.setTextColor(
             when {
-                ready -> ui.green
-                snapshot.state is MobileMelkLightingSessionStateDto.Failed || value.error != null -> ui.red
-                else -> ui.muted
+                ready -> HorizonChromeColors.PEACH
+                snapshot.state is MobileMelkLightingSessionStateDto.Failed || value.error != null -> 0xFFFF8A8A.toInt()
+                else -> HorizonChromeColors.MUTED_INK
             },
         )
 
@@ -213,7 +213,7 @@ class LightingPanel(
         } else {
             context.getString(R.string.lighting_pair_guidance)
         }
-        guidanceCard.addView(ui.text(guidanceText, 15f, color = ui.muted))
+        guidanceCard.addView(HorizonScreenChrome.buildInfoBox(context, guidanceText))
         value.error?.let { errorMessage ->
             guidanceCard.addView(ui.space(8))
             guidanceCard.addView(ui.text(errorMessage, 14f, color = ui.red).apply {
@@ -370,14 +370,14 @@ class LightingPanel(
         } else {
             mainCard.addView(ui.space(10))
             mainCard.addView(
-                ui.text(context.getString(R.string.lighting_confirmed_status), 13f, color = ui.green)
+                ui.text(context.getString(R.string.lighting_confirmed_status), 13f, color = HorizonChromeColors.MUTED_INK)
                     .apply { tag = "lighting.confirmed_notice" },
             )
         }
 
         value.error?.let { err ->
             mainCard.addView(ui.space(8))
-            mainCard.addView(ui.text(err, 13f, color = ui.orange).apply { tag = "lighting.control_error" })
+            mainCard.addView(ui.text(err, 13f, color = HorizonChromeColors.PEACH).apply { tag = "lighting.control_error" })
         }
         controls.addView(mainCard)
         controls.addView(ui.space(14))
@@ -399,7 +399,7 @@ class LightingPanel(
             context.getString(if (pending) R.string.lighting_status_pending else R.string.lighting_status_confirmed),
             12f,
             bold = true,
-            color = if (pending) ui.orange else ui.green,
+            color = if (pending) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK,
         ).apply {
             tag = tagValue
             setPadding(ui.dp(8), 0, ui.dp(8), 0)
@@ -432,7 +432,7 @@ class LightingPanel(
                 context.getString(if (showCustomColorWheel) R.string.lighting_hide_wheel else R.string.lighting_custom_color),
                 13f,
                 bold = true,
-                color = ui.brand,
+                color = HorizonChromeColors.PEACH,
             ).apply {
                 tag = "lighting.custom_color_toggle"
                 minHeight = ui.dp(44)
@@ -466,7 +466,7 @@ class LightingPanel(
                     setColor(Color.rgb(swatch.red, swatch.green, swatch.blue))
                     setStroke(
                         ui.dp(if (selected) 3 else 1).coerceAtLeast(1),
-                        if (selected) Color.WHITE else HorizonChromeColors.INPUT_BORDER,
+                        if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INPUT_BORDER,
                     )
                 }
                 accessibilityDelegate = buttonRole(selected)
@@ -668,7 +668,7 @@ class LightingPanel(
         val editor = ui.column().apply {
             tag = "lighting.schedule.editor"
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-            background = ui.rounded(14, ui.card)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
         }
         editor.addView(ui.text(context.getString(R.string.lighting_schedule_new_draft_note), 12f, color = ui.muted))
         editor.addView(ui.space(8))
@@ -733,8 +733,8 @@ class LightingPanel(
                         tag = "lighting.schedule.day.$bit"
                         gravity = Gravity.CENTER
                         minHeight = ui.dp(40)
-                        background = ui.rounded(8, if (selected) ui.brand else ui.card)
-                        setTextColor(if (selected) Color.BLACK else ui.foreground)
+                        background = HorizonScreenChrome.roundedDrawable(context, if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 8f)
+                        setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
                         isClickable = true
                         isFocusable = true
                         setOnClickListener {

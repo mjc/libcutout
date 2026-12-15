@@ -45,12 +45,12 @@ class CameraPanel(
     private val statusDetail = ui.text("", 14f, color = ui.muted)
     private val offlineNotice = ui.column().apply {
         tag = "camera.offline.notice"
-        background = ui.rounded(14, ui.card)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
         setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = ui.muted))
         visibility = View.GONE
     }
-    private val error = ui.text("", 14f, color = ui.red)
+    private val error = ui.text("", 14f, color = 0xFFFF8A8A.toInt())
     private val connect = ui.action("", true) { handleReconnectAction() }
     private val captureTitle = ui.text(ui.label("camera.truth.title"), 17f, true)
     private val truthRows = ui.column()
@@ -62,7 +62,7 @@ class CameraPanel(
     private val previewStatus = ui.text("", 13f, color = ui.muted)
     private val previewLostBanner = ui.column().apply {
         tag = "camera.preview.lost_banner"
-        background = ui.rounded(14, ui.card)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
         setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = ui.muted))
         addView(ui.space(10))
@@ -123,7 +123,7 @@ class CameraPanel(
         content.addView(horizonHeader)
         content.addView(ui.space(8))
 
-        statusCard.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 16f)
+        statusCard.setBackgroundColor(HorizonChromeColors.CANVAS)
         statusCard.tag = "camera.setup.card"
         statusCard.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         statusCard.addView(statusTitle)
@@ -136,7 +136,7 @@ class CameraPanel(
         content.addView(statusCard)
         content.addView(ui.space(16))
 
-        captureCard.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 16f)
+        captureCard.setBackgroundColor(HorizonChromeColors.CANVAS)
         captureCard.tag = "camera.truth.card"
         captureCard.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         captureCard.addView(captureTitle)
@@ -166,7 +166,7 @@ class CameraPanel(
 
         filesCard.apply {
             tag = "camera.files.card"
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            setBackgroundColor(HorizonChromeColors.CANVAS)
             setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         }
         filesCard.addView(mediaTitle)

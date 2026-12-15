@@ -58,11 +58,11 @@ open class RideDashboardProjectionTest {
             val currentSpeed = tagged<TextView>(ride, "ride.hero.speed")
             if (speedView == null) {
                 speedView = currentSpeed
-                gaugeView = tagged(ride, "euc.ride.headroom")
+                gaugeView = tagged(ride, "ride.horizon.more_readings")
                 originalSpeed = currentSpeed.text.toString()
             } else {
                 check(currentSpeed === speedView) { "State-only Rust update replaced the speed view" }
-                check(tagged<View>(ride, "euc.ride.headroom") === gaugeView) { "State-only update replaced headroom gauge" }
+                check(tagged<View>(ride, "ride.horizon.more_readings") === gaugeView) { "State-only update replaced headroom gauge" }
             }
             check(currentSpeed.text.toString() == originalSpeed) {
                 "Synthetic operating state changed the replay speed value"
@@ -71,7 +71,7 @@ open class RideDashboardProjectionTest {
             check(expectedStatus != activity.getString(lol.cutout.R.string.setting_unknown)) {
                 "Missing Ride localization key $labelKey"
             }
-            check(hasText(ride, expectedStatus)) { "$state did not use localized $labelKey" }
+            check(hasLocalizedText(ride, ui, activity, labelKey)) { "$state did not use localized $labelKey" }
         }
         check(ui.label("euc.status.standing") == "Stationary") {
             "Standing must use neutral stationary wording"
@@ -96,7 +96,7 @@ open class RideDashboardProjectionTest {
         activity.setContentView(ride)
         ride.render(replay)
         val speed = tagged<TextView>(ride, "ride.hero.speed")
-        val gauge = tagged<View>(ride, "euc.ride.headroom")
+        val gauge = tagged<View>(ride, "ride.horizon.more_readings")
         val verifiedSpeed = speed.text.toString()
         check(verifiedSpeed.isNotBlank() && verifiedSpeed != activity.getString(lol.cutout.R.string.unavailable))
 
@@ -112,7 +112,7 @@ open class RideDashboardProjectionTest {
         check(tagged<TextView>(ride, "ride.hero.speed") === speed) {
             "Pending Rust readiness replaced the identified EUC speed instrument"
         }
-        check(tagged<View>(ride, "euc.ride.headroom") === gauge) {
+        check(tagged<View>(ride, "ride.horizon.more_readings") === gauge) {
             "Pending Rust readiness replaced the identified EUC headroom instrument"
         }
         check(speed.text.toString() == "--") {
@@ -237,7 +237,7 @@ open class RideDashboardProjectionTest {
         val afterResize = tagged<TextView>(ride, "ride.hero.speed").text.toString()
         check(afterResize == expected) { "Geometry rebuild discarded the most recent Rust speed" }
         checkLaidOutInstrumentBounds(ride)
-        check(tagged<View>(ride, "euc.ride.headroom").contentDescription?.isNotBlank() == true) {
+        check(ride.currentDetailsSnapshot().any { it.label == activity.getString(lol.cutout.R.string.pwm_headroom) }) {
             "Geometry rebuild did not restore the current Rust headroom value"
         }
     }
@@ -267,10 +267,13 @@ open class RideDashboardProjectionTest {
         val ride = RideDashboardView(activity, {}, {})
         activity.setContentView(ride)
         ride.render(replay)
+        ride.applyDisplayPreferences(mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(
+            tiles = listOf(MobileRideTelemetryTileKindDto.GPS_SPEED),
+        ))
         val wheelSpeed = tagged<TextView>(ride, "ride.hero.speed")
         val originalWheelSpeed = wheelSpeed.text.toString()
-        val gauge = tagged<View>(ride, "euc.ride.headroom")
-        val gpsSpeed = tagged<TextView>(ride, "ride.gps.speed")
+        val gauge = tagged<View>(ride, "ride.horizon.more_readings")
+        val gpsSpeed = tagged<TextView>(ride, "ride.metric.tile.gps_speed")
 
         val state = MobilePhoneLocationState()
         val sample = MobilePhoneLocationSampleDto(
@@ -290,23 +293,23 @@ open class RideDashboardProjectionTest {
         val fresh = state.currentReadbackAt(2_000UL)
         ride.renderPhoneSpeed(fresh)
         val normalizedGpsMph = checkNotNull(fresh.snapshot.gpsSpeed).value.value.toDouble() * 0.0022369362920544
-        check(gpsSpeed.text.toString() == String.format(Locale.getDefault(), "GPS %.1f", normalizedGpsMph)) {
+        val expectedGps = String.format(Locale.getDefault(), "%.1f %s", normalizedGpsMph, RideMetricFormatting.speedUnit(activity))
+        check(gpsSpeed.text.toString() == expectedGps) {
             "GPS speed did not use Rust's normalized phone speed"
         }
-        check(gpsSpeed.contentDescription.toString().contains(CutoutUi(activity).label("gps.detail.fresh")))
         check(tagged<TextView>(ride, "ride.hero.speed") === wheelSpeed)
         check(wheelSpeed.text.toString() == originalWheelSpeed) { "Phone speed replaced Rust-selected wheel speed" }
-        check(tagged<View>(ride, "euc.ride.headroom") === gauge)
+        check(tagged<View>(ride, "ride.horizon.more_readings") === gauge)
 
         val stale = state.currentReadbackAt(3_001UL)
         ride.renderPhoneSpeed(stale)
-        check(gpsSpeed.text.toString() == "GPS 10.0") { "Stale GPS value should remain visible with stale status" }
-        check(gpsSpeed.contentDescription.toString().contains(CutoutUi(activity).label("gps.detail.stale")))
+        check(gpsSpeed.text.toString() == activity.getString(lol.cutout.R.string.unavailable)) {
+            "Stale GPS value must not be shown as current"
+        }
 
         state.clear()
         ride.renderPhoneSpeed(state.currentReadbackAt(4_000UL))
-        check(gpsSpeed.text.toString() == "GPS --")
-        check(gpsSpeed.contentDescription.toString().contains(CutoutUi(activity).label("gps.detail.unavailable")))
+        check(gpsSpeed.text.toString() == activity.getString(lol.cutout.R.string.unavailable))
     }
 
     @Test
@@ -316,18 +319,20 @@ open class RideDashboardProjectionTest {
         val ride = RideDashboardView(accessibleContext, {}, {})
         activity.setContentView(ride)
         ride.render(productionReplayPresentation())
+        ride.applyDisplayPreferences(mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(
+            tiles = listOf(MobileRideTelemetryTileKindDto.GPS_SPEED),
+        ))
         val width = (360 * activity.resources.displayMetrics.density).toInt()
         val height = (640 * activity.resources.displayMetrics.density).toInt()
         layout(ride, width, height)
 
-        val scroll = tagged<ScrollView>(ride, "ride.accessible.readings.scroll")
-        val essentialKeys = listOf("headroom", "range", "battery", "voltage", "power", "temperature")
-        val values = essentialKeys.associateWith { key ->
-            tagged<TextView>(ride, "ride.accessible.metric.$key").apply {
-                check(maxLines > 1) { "$key should wrap in the large-text presentation" }
-            }.text.toString()
+        val disclosure = tagged<View>(ride, "ride.horizon.more_readings")
+        check(disclosure.isClickable && disclosure.isFocusable)
+        check(disclosure.minimumHeight >= (44 * activity.resources.displayMetrics.density).toInt())
+        val values = ride.currentDetailsSnapshot().associate { it.label to it.value }
+        check(values.isNotEmpty() && values.values.all(String::isNotBlank)) {
+            "Horizon details omitted the Rust-projected readings at large text"
         }
-        check(values.values.all(String::isNotBlank)) { "Large-text EUC projection omitted an essential reading" }
         val gpsState = MobilePhoneLocationState()
         gpsState.ingestAt(
             MobilePhoneLocationSampleDto(
@@ -346,17 +351,12 @@ open class RideDashboardProjectionTest {
             1_000UL,
         )
         ride.renderPhoneSpeed(gpsState.currentReadbackAt(1_000UL))
-        check(tagged<TextView>(ride, "ride.gps.speed").text.toString().startsWith("GPS ")) {
+        check(tagged<TextView>(ride, "ride.metric.tile.gps_speed").text.toString() != activity.getString(lol.cutout.R.string.unavailable)) {
             "Large-text EUC hero omitted the independent phone speed readback"
         }
-        check(scroll.childCount == 1 && scroll.getChildAt(0) is LinearLayout) {
-            "Large-text Ride should use the scrollable single-column readings surface"
-        }
-
         layout(ride, height, width)
-        essentialKeys.forEach { key ->
-            val value = tagged<TextView>(ride, "ride.accessible.metric.$key").text.toString()
-            check(value == values[key]) { "Resize discarded the latest Rust $key value" }
+        check(values == ride.currentDetailsSnapshot().associate { it.label to it.value }) {
+            "Resize discarded the latest Rust readings"
         }
     }
 
@@ -414,26 +414,26 @@ open class RideDashboardProjectionTest {
         check(tagged<TextView>(ride, "ride.hero.speed").text.toString() == "--") {
             "Standard VESC without Rust drivetrain speed must remain unavailable"
         }
-        check(hasText(ride, ui.label("vesc.metric.pack_voltage")))
         val voltage = checkNotNull(replay.telemetry?.voltage).value.value
         val expectedVoltage = String.format(Locale.getDefault(), "%.1f V", voltage.toDouble() / 1000)
-        check(tagged<TextView>(ride, "ride.metric.energy").text.toString() == expectedVoltage)
+        check(detailValue(ride, ui.label("vesc.metric.pack_voltage")) == expectedVoltage)
         listOf("vesc.metric.trip", "vesc.metric.ride_time", "vesc.metric.battery_current",
             "vesc.metric.controller_temperature", "vesc.metric.motor_temperature").forEach { key ->
-            check(hasText(ride, localized(ui, activity, key))) { "Standard Ride omitted $key" }
+            check(detailValue(ride, ui.label(key)) != null) { "Standard Ride omitted $key" }
         }
         assertNoBalanceInstruments(ride, ui)
-        check(children(ride).none { it is ScrollView }) { "Standard Ride must fit its normal-size instrument surface" }
+        check(children(ride).filterIsInstance<ScrollView>().all { it.isShown })
 
         // A retained estimated SOC is presented as an estimate; voltage is the fallback.
         val replayTelemetry = checkNotNull(productionReplayPresentation().telemetry)
         val battery = checkNotNull(replayTelemetry.batteryLevelReported ?: replayTelemetry.batteryLevelEstimated)
-        ride.render(replay.copy(telemetry = checkNotNull(replay.telemetry).copy(batteryLevelEstimated =
-            battery.copy(source = MobileValueSourceDto.ESTIMATED))))
-        check(tagged<TextView>(ride, "ride.metric.energy").text.toString() == "≈${battery.value.value} %")
-        check(hasText(ride, activity.getString(lol.cutout.R.string.battery)))
+        ride.render(replay.copy(telemetry = checkNotNull(replay.telemetry).copy(
+            batteryLevelReported = null,
+            batteryLevelEstimated = battery.copy(source = MobileValueSourceDto.ESTIMATED),
+        )))
+        check(detailValue(ride, activity.getString(lol.cutout.R.string.battery)) == "≈${battery.value.value}%")
         ride.render(replay)
-        check(tagged<TextView>(ride, "ride.metric.energy").text.toString() == expectedVoltage)
+        check(detailValue(ride, ui.label("vesc.metric.pack_voltage")) == expectedVoltage)
     }
 
     @Test
@@ -465,27 +465,28 @@ open class RideDashboardProjectionTest {
             val ride = RideDashboardView(context, {}, {})
             activity.setContentView(ride)
             ride.render(replay)
-            val energyTag = if (fontScale >= 1.5f) "ride.accessible.metric.energy" else "ride.metric.energy"
             val width = (360 * context.resources.displayMetrics.density).toInt()
             val height = (760 * context.resources.displayMetrics.density).toInt()
             layout(ride, width, height)
-            val before = tagged<TextView>(ride, energyTag).text.toString()
+            val energyLabel = CutoutUi(context).label("vesc.metric.pack_voltage")
+            val before = checkNotNull(detailValue(ride, energyLabel))
             check(before != context.getString(lol.cutout.R.string.unavailable))
             layout(ride, height, width)
-            check(tagged<TextView>(ride, energyTag).text.toString() == before)
+            check(detailValue(ride, energyLabel) == before)
             assertNoBalanceInstruments(ride, CutoutUi(context))
             val session = checkNotNull(replay.session)
             ride.render(replay.copy(session = session.copy(connection = session.connection.copy(
                 readiness = MobileConnectionReadinessDto.PENDING))))
-            check(tagged<TextView>(ride, energyTag).text.toString() == context.getString(lol.cutout.R.string.unavailable))
+            check(detailValue(ride, energyLabel) == context.getString(lol.cutout.R.string.unavailable))
             ride.render(replay)
-            check(tagged<TextView>(ride, energyTag).text.toString() == before)
+            check(detailValue(ride, energyLabel) == before)
         }
     }
 
     @Test
     fun standardVescRecordingSummaryUsesRustStatisticsAndClearsTerminalValues() = withActivity { activity ->
         val ride = RideDashboardView(activity, {}, {})
+        val ui = CutoutUi(activity)
         activity.setContentView(ride)
         val replay = productionReplayPresentation().withStandardVesc()
         val connected = checkNotNull(replay.session?.connection?.token?.platformIdentifier)
@@ -493,49 +494,49 @@ open class RideDashboardProjectionTest {
         val recording = recordingProjection(connected)
         ride.renderRecording(recording)
         val unavailable = activity.getString(lol.cutout.R.string.unavailable)
-        check(tagged<TextView>(ride, "ride.metric.ride_time").text.toString() == "1:05")
-        val trip = tagged<TextView>(ride, "ride.metric.trip").text.toString()
+        check(detailValue(ride, ui.label("vesc.metric.ride_time")) == "1:05")
+        val trip = detailValue(ride, ui.label("vesc.metric.trip"))
         check(trip != unavailable)
         val width = (360 * activity.resources.displayMetrics.density).toInt()
         val height = (760 * activity.resources.displayMetrics.density).toInt()
         layout(ride, height, width)
-        check(tagged<TextView>(ride, "ride.metric.ride_time").text.toString() == "1:05")
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == trip)
+        check(detailValue(ride, ui.label("vesc.metric.ride_time")) == "1:05")
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == trip)
         ride.renderRecording(recording.copy(associatedVehicle = "other-board"))
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == unavailable)
-        check(tagged<TextView>(ride, "ride.metric.ride_time").text.toString() == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.ride_time")) == unavailable)
         val session = checkNotNull(replay.session)
         val token = checkNotNull(session.connection.token)
         ride.render(replay.copy(session = session.copy(connection = session.connection.copy(
             token = token.copy(platformIdentifier = "other-board")))))
-        check(tagged<TextView>(ride, "ride.metric.ride_time").text.toString() == "1:05")
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == trip)
+        check(detailValue(ride, ui.label("vesc.metric.ride_time")) == "1:05")
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == trip)
         ride.render(replay)
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == unavailable)
-        check(tagged<TextView>(ride, "ride.metric.ride_time").text.toString() == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.ride_time")) == unavailable)
         ride.renderRecording(recording.copy(associatedVehicle = null))
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == unavailable)
         ride.renderRecording(recording)
-        check(tagged<TextView>(ride, "ride.metric.ride_time").text.toString() == "1:05")
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == trip)
+        check(detailValue(ride, ui.label("vesc.metric.ride_time")) == "1:05")
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == trip)
         ride.renderRecording(recording.copy(summary = recording.summary.copy(pointCount = 0UL)))
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == unavailable)
         ride.renderRecording(recording.copy(state = MobileRideLifecycleStateDto.STOPPED, liveActivityStatistics = null))
-        check(tagged<TextView>(ride, "ride.metric.ride_time").text.toString() == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.ride_time")) == unavailable)
         ride.renderRecording(null)
-        check(tagged<TextView>(ride, "ride.metric.trip").text.toString() == unavailable)
+        check(detailValue(ride, ui.label("vesc.metric.trip")) == unavailable)
     }
 
     @Test
     fun standardRideActionsUseTheExistingTuneAndVehicleChoiceRoutes() = withActivity { activity ->
         var openedTune = 0
         var choseKind = 0
-        val ride = RideDashboardView(activity, {}, {}, onOpenTune = { openedTune++ },
+        val ride = RideDashboardView(activity, {}, {}, onOpenDisplaySettings = { openedTune++ },
             onChooseVehicleKind = { choseKind++ })
         activity.setContentView(ride)
         val replay = productionReplayPresentation().withStandardVesc()
         ride.render(replay)
-        tagged<View>(ride, "ride.open-tune").performClick()
+        tagged<View>(ride, "ride.customize-display").performClick()
         check(openedTune == 1)
         val session = checkNotNull(replay.session)
         ride.render(replay.copy(session = session.copy(identity = checkNotNull(session.identity).copy(
@@ -559,12 +560,13 @@ open class RideDashboardProjectionTest {
                 this.fontScale = fontScale
             })
             val ride = RideDashboardView(context, {}, {}, onOpenTune = { tuneOpens++ },
+                onOpenDisplaySettings = { tuneOpens++ },
                 onChooseVehicleKind = { choices++ })
             activity.setContentView(ride)
             ride.render(replay)
             check(children(ride).any { it.tag == "ride.hero.speed" })
-            val energyTag = if (fontScale >= 1.5f) "ride.accessible.metric.energy" else "ride.metric.energy"
-            val verifiedEnergy = tagged<TextView>(ride, energyTag).text.toString()
+            val energyLabel = ui.label("vesc.metric.pack_voltage")
+            val verifiedEnergy = checkNotNull(detailValue(ride, energyLabel))
 
             for (requirement in listOf(MobileVehicleClassificationRequirementDto.PENDING,
                 MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED)) {
@@ -577,9 +579,8 @@ open class RideDashboardProjectionTest {
                 val height = (760 * context.resources.displayMetrics.density).toInt()
                 for ((w, h) in listOf(width to height, height to width)) {
                     layout(ride, w, h)
-                    check(children(ride).none { it.tag == "ride.hero.speed" || it.tag == energyTag ||
-                        it.tag == "ride.readings.open" || it.tag == "ride.open-tune" ||
-                        it.tag == "ride.accessible.readings.scroll" }) {
+                    check(children(ride).none { it.tag == "ride.hero.speed" ||
+                        it.tag == "ride.horizon.more_readings" || it.tag == "ride.customize-display" }) {
                         "$requirement exposed Ride instruments before Rust resolved vehicle classification"
                     }
                 }
@@ -604,8 +605,8 @@ open class RideDashboardProjectionTest {
 
             // A saved/restored classification is already resolved in Rust; no fresh native choice.
             ride.render(replay)
-            check(tagged<TextView>(ride, energyTag).text.toString() == verifiedEnergy)
-            tagged<View>(ride, "ride.open-tune").performClick()
+            check(detailValue(ride, energyLabel) == verifiedEnergy)
+            tagged<View>(ride, "ride.customize-display").performClick()
             check(tuneOpens == 1 && choices == 1)
             check(children(ride).none { it.tag == "ride.choose-vehicle-kind" })
         }
@@ -693,7 +694,7 @@ open class RideDashboardProjectionTest {
 
     private fun checkLaidOutInstrumentBounds(ride: RideDashboardView) {
         val speed = tagged<TextView>(ride, "ride.hero.speed")
-        val gauge = tagged<View>(ride, "euc.ride.headroom")
+        val gauge = tagged<View>(ride, "ride.horizon.more_readings")
         check(speed.width > 0 && speed.height > 0) {
             "Speed view had empty bounds on the first measured frame or after resize"
         }
@@ -720,8 +721,13 @@ open class RideDashboardProjectionTest {
     private fun hasText(root: View, expected: String): Boolean =
         children(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
 
-    private fun hasLocalizedText(root: View, ui: CutoutUi, activity: Activity, key: String): Boolean =
-        hasText(root, localized(ui, activity, key))
+    private fun hasLocalizedText(root: View, ui: CutoutUi, activity: Activity, key: String): Boolean {
+        val expected = localized(ui, activity, key)
+        return hasText(root, expected) || children(root).any { it.contentDescription?.toString()?.contains(expected) == true }
+    }
+
+    private fun detailValue(ride: RideDashboardView, label: String): String? =
+        ride.currentDetailsSnapshot().firstOrNull { it.label == label }?.value
 
     private fun localized(ui: CutoutUi, activity: Activity, key: String): String = ui.label(key).also {
         check(it != activity.getString(lol.cutout.R.string.setting_unknown)) { "Missing Ride localization key $key" }

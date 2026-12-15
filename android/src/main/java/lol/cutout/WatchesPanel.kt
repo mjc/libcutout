@@ -83,7 +83,7 @@ internal class WatchesPanel(
         val secondaryButton: Button,
     )
 
-    private val ui = CutoutUi(context)
+    private val ui = WatchPanelChrome(context)
     private val page = ui.column()
     private val wearCard: WatchCardViews
     private val garminCard: WatchCardViews
@@ -108,7 +108,7 @@ internal class WatchesPanel(
             gravity = android.view.Gravity.CENTER
             orientation = LinearLayout.VERTICAL
             minimumHeight = ui.dp(160)
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, HorizonChromeColors.INPUT_BORDER, 30f, 5f)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, HorizonChromeColors.INPUT_BORDER, 30f, 3f)
             addView(TextView(context).apply {
                 text = "28.4"
                 textSize = 36f
@@ -153,7 +153,7 @@ internal class WatchesPanel(
         page.addView(
             ui.navigationRow(context.getString(R.string.phone_alarm_title), CutoutSymbol.BELL, openAlarms).apply {
                 tag = "watches.alarms"
-                background = ui.rounded(18, outlined = false)
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
             },
         )
         page.addView(ui.space(18))
@@ -175,14 +175,14 @@ internal class WatchesPanel(
     ): WatchCardViews {
         val card = ui.column().apply {
             tag = cardTag
-            setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
+            setPadding(0, ui.dp(12), 0, ui.dp(12))
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
         }
         val status = ui.text("", 15f, true).apply {
             tag = "$prefix.status"
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val checkingBadge = ui.text(context.getString(R.string.watches_checking_badge), 12f, true, ui.brand).apply {
+        val checkingBadge = ui.text(context.getString(R.string.watches_checking_badge), 12f, true, HorizonChromeColors.PEACH).apply {
             tag = "$prefix.checking"
             visibility = View.GONE
             setPadding(ui.dp(8), 0, 0, 0)
@@ -198,12 +198,12 @@ internal class WatchesPanel(
             },
         )
         card.addView(ui.space(8))
-        val errorBanner = ui.text("", 13f, color = ui.red).apply {
+        val errorBanner = ui.text("", 13f, color = 0xFFFF8A8A.toInt()).apply {
             tag = "$prefix.error"
             visibility = View.GONE
         }
         card.addView(errorBanner)
-        card.addView(ui.text(context.getString(instructionsRes), 14f, color = ui.muted))
+        card.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(instructionsRes)))
         card.addView(ui.space(10))
 
         val retryButton = ui.action(context.getString(R.string.watches_retry_check)) { onRetry() }.apply {
@@ -226,6 +226,7 @@ internal class WatchesPanel(
         }
         card.addView(recoveryRow)
         page.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        page.addView(HorizonScreenChrome.buildDivider(context))
         return WatchCardViews(status, checkingBadge, errorBanner, recoveryRow, retryButton, secondaryButton)
     }
 
@@ -314,9 +315,9 @@ internal class WatchesPanel(
         views.status.setText(statusRes)
         views.status.setTextColor(
             when (state) {
-                WatchState.CONNECTED -> ui.green
-                WatchState.NOT_CONNECTED -> ui.muted
-                WatchState.ERROR -> ui.red
+                WatchState.CONNECTED -> HorizonChromeColors.PEACH
+                WatchState.NOT_CONNECTED -> HorizonChromeColors.MUTED_INK
+                WatchState.ERROR -> 0xFFFF8A8A.toInt()
             },
         )
         views.checkingBadge.visibility = if (checking) View.VISIBLE else View.GONE
@@ -338,4 +339,28 @@ internal class WatchesPanel(
         const val TAG = "CutoutWatchesPanel"
         const val GARMIN_CONNECT_PACKAGE = "com.garmin.android.apps.connectmobile"
     }
+}
+
+
+/** Small Horizon-only view helpers for the Watches route. */
+private class WatchPanelChrome(private val context: Context) {
+    fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+    fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    fun row() = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+    fun space(height: Int) = View(context).apply { layoutParams = LinearLayout.LayoutParams(1, dp(height)) }
+    fun text(value: String, size: Float, bold: Boolean = false, color: Int = HorizonChromeColors.INK) = TextView(context).apply {
+        text = value; textSize = size; setTextColor(color)
+        if (bold) typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+    }
+    fun action(label: String, onClick: () -> Unit): Button = Button(context).apply {
+        text = label
+        textSize = 14f
+        setTextColor(HorizonChromeColors.INK)
+        minHeight = dp(44)
+        background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 12f)
+        setOnClickListener { onClick() }
+    }
+    fun navigationRow(label: String, symbol: CutoutSymbol, onClick: () -> Unit) = HorizonScreenChrome.buildFlatRow(
+        context, label, leadingIcon = CutoutIcon(symbol, HorizonChromeColors.PEACH), showChevron = true, onClick = onClick,
+    )
 }

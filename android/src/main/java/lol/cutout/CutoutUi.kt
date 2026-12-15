@@ -21,14 +21,14 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import org.json.JSONObject
 import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
+import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Resolved Dark and Daylight color tokens for the configurable Ride cockpit. */
+/** The app-wide Horizon palette used by Ride and supporting screens. */
 data class RideCockpitPalette(
     val canvas: Int,
     val card: Int,
@@ -42,116 +42,45 @@ data class RideCockpitPalette(
     val dark: Boolean,
 ) {
     companion object {
-        private val TRAIL_PINE_DARK = RideCockpitPalette(
-            canvas = 0xFF0C120F.toInt(),
-            card = 0xFF141D18.toInt(),
-            stroke = 0xFF27352D.toInt(),
-            ink = 0xFFF3F0E6.toInt(),
-            muted = 0xFFA9B4AD.toInt(),
-            accent = 0xFF5BE38A.toInt(),
-            safe = 0xFF5BE38A.toInt(),
-            caution = 0xFFF5B731.toInt(),
-            alert = 0xFFF05252.toInt(),
+        private val HORIZON = RideCockpitPalette(
+            canvas = HorizonTokens.CANVAS,
+            card = HorizonTokens.CARD,
+            stroke = HorizonTokens.STROKE,
+            ink = HorizonTokens.INK,
+            muted = HorizonTokens.MUTED,
+            accent = HorizonTokens.PEACH,
+            safe = HorizonTokens.MINT,
+            caution = HorizonTokens.AMBER,
+            alert = HorizonTokens.CORAL,
             dark = true,
         )
-        private val TRAIL_PINE_DAYLIGHT = RideCockpitPalette(
-            canvas = 0xFFF6F5F0.toInt(),
-            card = Color.WHITE,
-            stroke = 0xFFCFD6D1.toInt(),
-            ink = 0xFF0F1F17.toInt(),
-            muted = 0xFF4A5951.toInt(),
-            accent = 0xFF126B36.toInt(),
-            safe = 0xFF126B36.toInt(),
-            caution = 0xFFB46900.toInt(),
-            alert = 0xFFB81D24.toInt(),
-            dark = false,
-        )
-        private val GRAPHITE_SIGNAL_DARK = RideCockpitPalette(
-            canvas = 0xFF111312.toInt(),
-            card = 0xFF1B1F1D.toInt(),
-            stroke = 0xFF343B37.toInt(),
-            ink = 0xFFF8F7EF.toInt(),
-            muted = 0xFFAEB5B0.toInt(),
-            accent = 0xFFFFDF58.toInt(),
-            safe = 0xFF5BE38A.toInt(),
-            caution = 0xFFFFDF58.toInt(),
-            alert = 0xFFF05252.toInt(),
-            dark = true,
-        )
-        private val GRAPHITE_SIGNAL_DAYLIGHT = RideCockpitPalette(
-            canvas = 0xFFFAF9F4.toInt(),
-            card = Color.WHITE,
-            stroke = 0xFFD8DBD3.toInt(),
-            ink = 0xFF111312.toInt(),
-            muted = 0xFF565B58.toInt(),
-            accent = 0xFF8A5700.toInt(),
-            safe = 0xFF126B36.toInt(),
-            caution = 0xFFB46900.toInt(),
-            alert = 0xFFB81D24.toInt(),
-            dark = false,
-        )
-        private val SYSTEM_ADAPTIVE_DARK = RideCockpitPalette(
-            canvas = Color.BLACK,
-            card = 0xFF1C1C1E.toInt(),
-            stroke = 0xFF38383A.toInt(),
-            ink = Color.WHITE,
-            muted = 0xFFAEAEB2.toInt(),
-            accent = Color.rgb(255, 204, 0),
-            safe = Color.rgb(48, 209, 88),
-            caution = Color.rgb(255, 159, 10),
-            alert = Color.rgb(255, 69, 58),
-            dark = true,
-        )
-        private val SYSTEM_ADAPTIVE_DAYLIGHT = RideCockpitPalette(
-            canvas = Color.WHITE,
-            card = 0xFFF2F2F7.toInt(),
-            stroke = 0xFFD1D1D6.toInt(),
-            ink = Color.BLACK,
-            muted = 0xFF636366.toInt(),
-            accent = Color.rgb(122, 74, 0),
-            safe = Color.rgb(18, 107, 54),
-            caution = Color.rgb(180, 105, 0),
-            alert = Color.rgb(184, 29, 36),
-            dark = false,
-        )
 
-        fun resolve(palette: MobileRidePaletteDto, dark: Boolean): RideCockpitPalette = when (palette) {
-            MobileRidePaletteDto.TRAIL_PINE -> if (dark) TRAIL_PINE_DARK else TRAIL_PINE_DAYLIGHT
-            MobileRidePaletteDto.GRAPHITE_SIGNAL -> if (dark) GRAPHITE_SIGNAL_DARK else GRAPHITE_SIGNAL_DAYLIGHT
-            MobileRidePaletteDto.SYSTEM_ADAPTIVE -> if (dark) SYSTEM_ADAPTIVE_DARK else SYSTEM_ADAPTIVE_DAYLIGHT
-        }
-
-        fun resolve(palette: MobileRidePaletteDto, config: Configuration): RideCockpitPalette =
-            resolve(palette, (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
-
-        fun resolve(palette: MobileRidePaletteDto, context: Context): RideCockpitPalette =
-            resolve(palette, context.resources.configuration)
-
-        fun resolve(palette: MobileRidePaletteDto, ui: CutoutUi): RideCockpitPalette =
-            resolve(palette, ui.dark)
+        fun resolve(palette: MobileRidePaletteDto): RideCockpitPalette = HORIZON
+        fun resolve(palette: MobileRidePaletteDto, dark: Boolean): RideCockpitPalette = HORIZON
+        fun resolve(palette: MobileRidePaletteDto, context: Context): RideCockpitPalette = HORIZON
+        fun resolve(palette: MobileRidePaletteDto, ui: CutoutUi): RideCockpitPalette = HORIZON
     }
 }
 
 /** Native equivalents of PevDashboardColors and the shared SwiftUI surface treatment. */
 class CutoutUi(val context: Context) {
-    val dark: Boolean
-        get() = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    val background: Int get() = if (dark) Color.BLACK else Color.WHITE
-    val card: Int get() = if (dark) CARD_DARK else CARD_LIGHT
-    val stroke: Int get() = if (dark) STROKE_DARK else STROKE_LIGHT
-    val foreground: Int get() = if (dark) Color.WHITE else Color.BLACK
-    val muted: Int get() = if (dark) MUTED_DARK else MUTED_LIGHT
-    val yellow: Int = Color.rgb(255, 204, 0)
-    val brand: Int get() = if (dark) yellow else BRAND_LIGHT
-    val green: Int = Color.rgb(48, 209, 88)
-    val orange: Int = Color.rgb(255, 159, 10)
-    val red: Int = Color.rgb(255, 69, 58)
-    val cyan: Int = Color.rgb(100, 210, 255)
-    val drawerFill: Int get() = if (dark) DRAWER_FILL_DARK else Color.WHITE
-    val drawerBorder: Int get() = if (dark) DRAWER_BORDER_DARK else DRAWER_BORDER_LIGHT
-    val highContrastGreen: Int get() = if (dark) green else HIGH_CONTRAST_GREEN_LIGHT
-    val highContrastCaution: Int get() = if (dark) orange else HIGH_CONTRAST_CAUTION_LIGHT
-    val highContrastRed: Int get() = if (dark) red else HIGH_CONTRAST_RED_LIGHT
+    val dark: Boolean get() = true
+    val background: Int get() = HorizonTokens.CANVAS
+    val card: Int get() = HorizonTokens.CARD
+    val stroke: Int get() = HorizonTokens.STROKE
+    val foreground: Int get() = HorizonTokens.INK
+    val muted: Int get() = HorizonTokens.MUTED
+    val yellow: Int = HorizonTokens.AMBER
+    val brand: Int get() = HorizonTokens.PEACH
+    val green: Int = HorizonTokens.MINT
+    val orange: Int = HorizonTokens.AMBER
+    val red: Int = HorizonTokens.CORAL
+    val cyan: Int = HorizonTokens.MINT
+    val drawerFill: Int get() = HorizonTokens.CARD
+    val drawerBorder: Int get() = HorizonTokens.STROKE
+    val highContrastGreen: Int get() = HorizonTokens.MINT
+    val highContrastCaution: Int get() = HorizonTokens.AMBER
+    val highContrastRed: Int get() = HorizonTokens.CORAL
 
     fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
     fun column(): LinearLayout = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -238,7 +167,7 @@ class CutoutUi(val context: Context) {
         isAllCaps = false
         includeFontPadding = false
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        setTextColor(if (primary) Color.BLACK else this@CutoutUi.foreground)
+        setTextColor(if (primary) HorizonTokens.BAND_INK else this@CutoutUi.foreground)
         minHeight = dp(48)
         minimumHeight = dp(48)
         minWidth = 0
@@ -248,7 +177,7 @@ class CutoutUi(val context: Context) {
         stateListAnimator = null
         background = RippleDrawable(
             ColorStateList.valueOf(if (dark) 0x33FFFFFF else 0x22000000),
-            rounded(14, if (primary) yellow else card, !primary),
+            rounded(14, if (primary) brand else card, !primary),
             null,
         )
         setOnClickListener { onClick() }

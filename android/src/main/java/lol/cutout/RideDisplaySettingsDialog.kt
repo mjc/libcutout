@@ -19,14 +19,13 @@ import android.widget.Switch
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
-import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileAllRideTelemetryTiles
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
 
 /**
- * Native dialog for configuring per-vehicle Ride cockpit face style, palette,
+ * Native dialog for configuring per-vehicle Ride cockpit face style,
  * alarm headroom threshold, session strip, and telemetry tile order.
  */
 object RideDisplaySettingsDialog {
@@ -110,7 +109,6 @@ object RideDisplaySettingsDialog {
             setPadding(0, 0, 0, ui.dp(8))
         }
         private val faceRows = linkedMapOf<MobileRideFaceStyleDto, FaceRowBinding>()
-        private val paletteButtons = linkedMapOf<MobileRidePaletteDto, Button>()
         private val alarmValueLabel: TextView
         private val alarmSeekBar: SeekBar
         private val sessionStripSwitch: Switch
@@ -133,7 +131,7 @@ object RideDisplaySettingsDialog {
             root.addView(horizonPreview, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(14) })
             root.addView(statusMessage)
 
-            root.addView(ui.text(context.getString(R.string.ride_display_face_style), 14f, true, ui.muted))
+            root.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
             root.addView(ui.space(6))
             MobileRideFaceStyleDto.entries.forEach { face ->
                 val label = faceLabel(face)
@@ -184,35 +182,6 @@ object RideDisplaySettingsDialog {
             }
 
             root.addView(ui.space(8))
-            root.addView(ui.text(context.getString(R.string.ride_display_palette), 14f, true, ui.muted))
-            root.addView(ui.space(6))
-            MobileRidePaletteDto.entries.forEach { palette ->
-                val btn = ui.action(paletteLabel(palette), false) {
-                    if (!readyToEdit || saving) return@action
-                    draft = draft.copy(palette = palette)
-                    refreshUi()
-                }.apply {
-                    tag = "ride.display.palette.${palette.name.lowercase()}"
-                    textSize = 14f
-                    minHeight = ui.dp(42)
-                    minimumHeight = ui.dp(42)
-                }
-                paletteButtons[palette] = btn
-                root.addView(
-                    btn,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = ui.dp(6)
-                    },
-                )
-            }
-            root.addView(
-                ui.text(context.getString(R.string.ride_display_palette_horizon_note), 12.5f, false, ui.muted),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = ui.dp(4)
-                },
-            )
-
-            root.addView(ui.space(8))
             val alarmHeader = ui.row()
             alarmHeader.addView(
                 ui.text(context.getString(R.string.ride_display_alarm_headroom), 14f, true, ui.muted),
@@ -252,6 +221,10 @@ object RideDisplaySettingsDialog {
                 minHeight = ui.dp(44)
                 tag = "ride.display.session_strip"
                 thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
+                trackTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.DIVIDER),
+                )
                 setOnCheckedChangeListener { _, checked ->
                     if (!binding && readyToEdit && !saving) {
                         draft = draft.copy(showSessionStrip = checked)
@@ -304,7 +277,10 @@ object RideDisplaySettingsDialog {
 
             dialog.setOnDismissListener { dismissed = true }
             dialog.setOnShowListener {
+                dialog.window?.setBackgroundDrawable(ui.rounded(20, HorizonChromeColors.CANVAS, outlined = false))
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(HorizonChromeColors.MUTED_INK)
                 val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                positive?.setTextColor(HorizonChromeColors.PEACH)
                 saveButton = positive
                 positive.tag = "ride.display.save"
                 positive.isEnabled = readyToEdit && !saving
@@ -396,19 +372,11 @@ object RideDisplaySettingsDialog {
                 row.container.isSelected = selected
                 row.container.isEnabled = interactive
                 row.container.alpha = if (interactive) 1f else 0.45f
-                row.container.background = ui.rounded(12, if (selected) ui.brand else ui.card, !selected)
-                val titleInk = if (selected) cockpitContrastInk(ui.brand) else ui.foreground
+                row.container.background = ui.rounded(12, if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INFO_CARD_FILL, !selected)
+                val titleInk = if (selected) cockpitContrastInk(HorizonChromeColors.PEACH) else ui.foreground
                 val detailInk = if (selected) cockpitColorWithAlpha(titleInk, 0.8f) else ui.muted
                 row.titleView.setTextColor(titleInk)
                 row.descriptionView.setTextColor(detailInk)
-            }
-            paletteButtons.forEach { (palette, button) ->
-                val selected = palette == draft.palette
-                button.isSelected = selected
-                button.isEnabled = interactive
-                button.alpha = if (interactive) 1f else 0.45f
-                button.background = ui.rounded(12, if (selected) ui.brand else ui.card, !selected)
-                button.setTextColor(if (selected) cockpitContrastInk(ui.brand) else ui.foreground)
             }
             val alarmPct = ((draft.alarmHeadroomPermille.toInt() + 5) / 10).coerceIn(5, 50)
             alarmValueLabel.text = context.getString(R.string.ride_display_alarm_headroom_value, alarmPct)
@@ -496,11 +464,6 @@ object RideDisplaySettingsDialog {
             MobileRideFaceStyleDto.HORIZON -> context.getString(R.string.ride_face_horizon_description)
         }
 
-        private fun paletteLabel(palette: MobileRidePaletteDto): String = when (palette) {
-            MobileRidePaletteDto.TRAIL_PINE -> context.getString(R.string.ride_palette_trail_pine)
-            MobileRidePaletteDto.GRAPHITE_SIGNAL -> context.getString(R.string.ride_palette_graphite_signal)
-            MobileRidePaletteDto.SYSTEM_ADAPTIVE -> context.getString(R.string.ride_palette_system_adaptive)
-        }
     }
 
     private fun smallOrderButton(ui: CutoutUi, label: String, accessibility: String, onClick: () -> Unit): Button =
@@ -511,7 +474,7 @@ object RideDisplaySettingsDialog {
             includeFontPadding = false
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setTextColor(ui.foreground)
-            background = ui.rounded(10, ui.card, true)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 12f)
             contentDescription = accessibility
             minWidth = 0
             minimumWidth = 0

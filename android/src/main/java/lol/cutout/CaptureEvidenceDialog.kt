@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -104,7 +105,7 @@ internal class CaptureEvidenceDialog(
     }
     private val images = ui.column()
     private val message = ui.text("", 14f, color = ui.muted).apply { tag = "captures.send.error" }
-    private val receiptSummary = ui.text("", 13f, color = ui.green).apply {
+    private val receiptSummary = ui.text("", 13f, color = HorizonChromeColors.PEACH).apply {
         tag = "captures.send.receipt"
         visibility = View.GONE
     }
@@ -161,6 +162,9 @@ internal class CaptureEvidenceDialog(
         content.removeAllViews()
         content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(20))
         content.setBackgroundColor(HorizonChromeColors.CANVAS)
+        note.setTextColor(HorizonChromeColors.INK)
+        note.setHintTextColor(HorizonChromeColors.MUTED_INK)
+        note.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
         localStatusCard.removeAllViews()
         localStatusCard.addView(ui.text(context.getString(R.string.capture_evidence_local_section), 14f, true))
         localStatusCard.addView(ui.space(4))
@@ -194,6 +198,7 @@ internal class CaptureEvidenceDialog(
             sendProgress.clear()
         }
         dialog.show()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(HorizonChromeColors.CANVAS))
         note.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -222,7 +227,7 @@ internal class CaptureEvidenceDialog(
     private fun update() {
         val bytes = note.text.toString().toByteArray(Charsets.UTF_8).size
         count.text = context.getString(R.string.capture_evidence_byte_count, bytes, noteLimit)
-        count.setTextColor(if (bytes > noteLimit) ui.red else ui.muted)
+        count.setTextColor(if (bytes > noteLimit) 0xFFFF8A8A.toInt() else HorizonChromeColors.MUTED_INK)
         note.isEnabled = loaded && !working && editable()
         add.text = context.getString(R.string.capture_evidence_add_screenshots, screenshots.size, screenshotLimit)
         add.isEnabled = loaded && !working && editable() && screenshots.size < screenshotLimit && pickImages != null

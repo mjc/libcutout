@@ -166,7 +166,7 @@ class ChargingMapPanel(
     private val directoryRowsById = mutableMapOf<String, View>()
     private val drawerRowsById = mutableMapOf<String, View>()
     private var connectorChoices: List<MobileChargingConnectorDto> = mobileChargingConnectorChoices(null)
-    private val status = ui.text("", 14f, false, ui.muted)
+    private val status = ui.text("", 14f, false, HorizonChromeColors.MUTED_INK)
     private val communityActions = ui.row().apply { visibility = View.GONE }
     private val emptyAction = ui.gloveButton(context.getString(R.string.charging_empty)) { addSpot() }.apply {
         tag = "charging_empty_add"
@@ -175,11 +175,11 @@ class ChargingMapPanel(
     private val statusSection = ui.column()
     private val bannerDot = View(context)
     private val bannerTitle = ui.text("", 14f, true)
-    private val bannerMetrics = ui.text("", 13f, true, ui.muted).apply {
+    private val bannerMetrics = ui.text("", 13f, true, HorizonChromeColors.MUTED_INK).apply {
         fontFeatureSettings = "tnum"
     }
     private val bannerJumpLabel = ui.text(context.getString(R.string.charging_banner_live), 13f, true)
-    private val bannerChevron = ui.icon(CutoutSymbol.CHEVRON, ui.foreground, 14)
+    private val bannerChevron = ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.INK, 14)
     private val recordingBanner = ui.row().apply {
         tag = "charging_recording_banner"
         visibility = View.GONE
@@ -201,17 +201,17 @@ class ChargingMapPanel(
     }
     private val drawerAddButton = ui.gloveButton(
         context.getString(R.string.charging_add),
-        fill = ui.yellow,
-        textColor = Color.BLACK,
-        borderColor = if (ui.dark) Color.parseColor("#D4A800") else Color.parseColor("#8A5700"),
+        fill = HorizonChromeColors.PEACH,
+        textColor = HorizonTokens.CANVAS,
+        borderColor = HorizonChromeColors.PEACH,
     ) { addSpot() }.apply {
         tag = "charging_drawer_add_spot"
     }
     private val drawerFilterButton = ui.gloveButton(
         context.getString(R.string.charging_filter),
-        fill = ui.card,
-        textColor = ui.foreground,
-        borderColor = ui.drawerBorder,
+        fill = HorizonChromeColors.ELEVATED_SURFACE,
+        textColor = HorizonChromeColors.INK,
+        borderColor = HorizonChromeColors.DIVIDER,
     ) { showFilters() }.apply {
         tag = "charging_drawer_filter"
     }
@@ -233,9 +233,9 @@ class ChargingMapPanel(
         minimumWidth = ui.dp(56)
         minimumHeight = ui.dp(56)
         setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
-        background = ui.opaqueFloatingSurface()
+        background = ui.opaqueFloatingSurface(fill = HorizonChromeColors.ELEVATED_SURFACE, borderColor = HorizonChromeColors.DIVIDER, borderWidthDp = 1f)
         elevation = ui.dp(6).toFloat()
-        setImageDrawable(CutoutIcon(CutoutSymbol.POSITION, ui.foreground))
+        setImageDrawable(CutoutIcon(CutoutSymbol.POSITION, HorizonChromeColors.INK))
         visibility = View.GONE
         setOnClickListener { centerOnUserLocation() }
     }
@@ -250,6 +250,7 @@ class ChargingMapPanel(
     init {
         isFillViewport = false
         clipToPadding = false
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         content.setPadding(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(8))
         addView(content, LayoutParams(-1, -2))
         recordingBanner.addView(bannerDot, LinearLayout.LayoutParams(ui.dp(10), ui.dp(10)).apply {
@@ -333,14 +334,8 @@ class ChargingMapPanel(
             MobileRideElapsedTimeDto.Unavailable -> context.getString(R.string.unavailable)
         }
         val metricsText = "$distanceText · $elapsedText"
-        val accent = if (paused) ui.highContrastCaution else ui.highContrastGreen
-        val fill = if (ui.dark) {
-            if (paused) Color.parseColor("#241E10") else Color.parseColor("#122116")
-        } else {
-            if (paused) Color.parseColor("#FFF8E1") else Color.parseColor("#ECFDF3")
-        }
-        val strokePx = ui.dp(2).coerceAtLeast(2)
-        val cardSurface = ui.rounded(14, fill, outlined = false).apply { setStroke(strokePx, accent) }
+        val accent = if (paused) HorizonChromeColors.PEACH else HorizonChromeColors.MINT
+        val cardSurface = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, HorizonChromeColors.DIVIDER, 14f, 1f)
         recordingBanner.background = RippleDrawable(
             ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
             cardSurface,
@@ -351,9 +346,9 @@ class ChargingMapPanel(
             setColor(accent)
         }
         bannerTitle.text = statusText
-        bannerTitle.setTextColor(ui.foreground)
+        bannerTitle.setTextColor(HorizonChromeColors.INK)
         bannerMetrics.text = metricsText
-        bannerMetrics.setTextColor(if (ui.dark) Color.parseColor("#E5E5EA") else Color.parseColor("#2C2C2E"))
+        bannerMetrics.setTextColor(HorizonChromeColors.MUTED_INK)
         bannerJumpLabel.setTextColor(accent)
         bannerChevron.setImageDrawable(CutoutIcon(CutoutSymbol.CHEVRON, accent))
         recordingBanner.contentDescription = context.getString(R.string.charging_banner_accessibility, statusText, metricsText)
@@ -597,9 +592,9 @@ class ChargingMapPanel(
                 ui.gloveButton(
                     context.getString(if (client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED)
                         R.string.charging_retry_sync else R.string.charging_sync),
-                    fill = ui.card,
-                    textColor = ui.foreground,
-                    borderColor = ui.drawerBorder,
+                    fill = HorizonChromeColors.ELEVATED_SURFACE,
+                    textColor = HorizonChromeColors.INK,
+                    borderColor = HorizonChromeColors.DIVIDER,
                 ) {
                     synchronize(client.status.credentialState == MobileChargingSyncCredentialState.REGISTRATION_STARTED)
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
@@ -607,9 +602,9 @@ class ChargingMapPanel(
             if (reviewNeedsAttention) communityActions.addView(
                 ui.gloveButton(
                     context.getString(R.string.charging_review_changes),
-                    fill = ui.card,
-                    textColor = ui.foreground,
-                    borderColor = ui.drawerBorder,
+                    fill = HorizonChromeColors.ELEVATED_SURFACE,
+                    textColor = HorizonChromeColors.INK,
+                    borderColor = HorizonChromeColors.DIVIDER,
                 ) {
                     mode = Mode.REVIEW
                     controller.loadBlockedOperations()
@@ -751,7 +746,7 @@ class ChargingMapPanel(
         modalSpotID = spotID
         modalSpotSnapshot = if (sheetMode == Mode.DETAILS) controller.state.selected else null
         val sheet = ui.column().apply {
-            background = ui.rounded(28)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 28f)
             setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(20))
         }
         val header = ui.row()
@@ -763,7 +758,7 @@ class ChargingMapPanel(
         titleArea.addView(modalCostBadge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = ui.dp(8) })
         updateCostBadge(cost)
         titleStack.addView(titleArea, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        modalSubtitle = ui.text(subtitle.orEmpty(), 13f, false, ui.muted).apply {
+        modalSubtitle = ui.text(subtitle.orEmpty(), 13f, false, HorizonChromeColors.MUTED_INK).apply {
             visibility = if (subtitle.isNullOrBlank()) View.GONE else View.VISIBLE
         }
         titleStack.addView(modalSubtitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
@@ -906,8 +901,8 @@ class ChargingMapPanel(
         }
         val free = cost == MobileChargingCostDto.FREE
         badge.text = context.getString(if (free) R.string.charging_cost_free else R.string.charging_cost_paid)
-        badge.setTextColor(if (free) ui.green else ui.yellow)
-        badge.background = ui.rounded(18, if (free) Color.rgb(34, 73, 44) else Color.rgb(75, 60, 18), false)
+        badge.setTextColor(if (free) HorizonChromeColors.MINT else HorizonChromeColors.PEACH)
+        badge.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 18f)
         badge.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5))
         badge.visibility = View.VISIBLE
     }
@@ -930,9 +925,9 @@ class ChargingMapPanel(
                 spaced(),
             )
         }
-        target.addView(ui.text(context.getString(R.string.charging_review_explanation), 15f, false, ui.muted), spaced())
+        target.addView(ui.text(context.getString(R.string.charging_review_explanation), 15f, false, HorizonChromeColors.MUTED_INK), spaced())
         if (controller.state.loadingBlockedOperations) {
-            target.addView(ui.text(context.getString(R.string.charging_loading), 14f, false, ui.muted), spaced())
+            target.addView(ui.text(context.getString(R.string.charging_loading), 14f, false, HorizonChromeColors.MUTED_INK), spaced())
         }
         if (!controller.state.loadingBlockedOperations && controller.state.blockedOperations.isEmpty()) {
             if (pendingCount > 0) {
@@ -949,13 +944,13 @@ class ChargingMapPanel(
                     spaced(12),
                 )
             } else {
-                target.addView(ui.text(context.getString(R.string.charging_no_review), 15f, false, ui.muted), spaced())
+                target.addView(ui.text(context.getString(R.string.charging_no_review), 15f, false, HorizonChromeColors.MUTED_INK), spaced())
             }
         }
         controller.state.blockedOperations.forEach { conflict ->
             val card = ui.column().apply {
                 tag = "charging_conflict_card_${conflict.operationId}"
-                background = ui.rounded(16)
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
                 setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
             }
             val title = conflict.input?.name?.takeIf(String::isNotBlank)
@@ -965,10 +960,10 @@ class ChargingMapPanel(
             val reason = if (conflict.reason == MobileChargingBlockReasonDto.CONFLICT)
                 R.string.charging_review_conflict else R.string.charging_review_rejected
             val explanationCard = ui.column().apply {
-                background = ui.rounded(12, ui.background, outlined = true)
+                background = ui.rounded(12, HorizonChromeColors.CANVAS, outlined = true)
                 setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-                addView(ui.text(context.getString(reason), 14f, false, ui.foreground))
-                addView(ui.text(actionDescription(conflict.action), 13f, false, ui.muted), spaced(4))
+                addView(ui.text(context.getString(reason), 14f, false, HorizonChromeColors.INK))
+                addView(ui.text(actionDescription(conflict.action), 13f, false, HorizonChromeColors.MUTED_INK), spaced(4))
             }
             card.addView(explanationCard, spaced(8))
 
@@ -1017,11 +1012,11 @@ class ChargingMapPanel(
             setPadding(0, ui.dp(8), 0, ui.dp(8))
         }
         row.addView(
-            ui.text(label, 13f, false, ui.muted),
+            ui.text(label, 13f, false, HorizonChromeColors.MUTED_INK),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         row.addView(
-            ui.text(value, 14f, true, if (highlight) HorizonTokens.PEACH else ui.foreground).apply {
+            ui.text(value, 14f, true, if (highlight) HorizonTokens.PEACH else HorizonChromeColors.INK).apply {
                 gravity = Gravity.END
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply { marginStart = ui.dp(10) },
@@ -1135,13 +1130,13 @@ class ChargingMapPanel(
             lastDrawerSignature = signature
             drawerRowsById.clear()
             drawerSpotsList.removeAllViews()
-            controller.state.spots.forEachIndexed { index, spot ->
+            controller.state.spots.forEach { spot ->
                 val row = buildSpotRow(spot, selected = spot.id == signature.selectedId)
                 drawerRowsById[spot.id] = row
                 drawerSpotsList.addView(
                     row,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        if (index > 0) topMargin = ui.dp(6)
+                        topMargin = 0
                     },
                 )
             }
@@ -1176,11 +1171,11 @@ class ChargingMapPanel(
             lastDirectorySignature = signature
             directoryRowsById.clear()
             page.removeAllViews()
-            controller.state.spots.forEachIndexed { index, spot ->
+            controller.state.spots.forEach { spot ->
                 val card = buildSpotRow(spot, selected = spot.id == signature.selectedId)
                 directoryRowsById[spot.id] = card
                 page.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    if (index > 0) topMargin = ui.dp(8)
+                    topMargin = 0
                 })
             }
             if (reviewCount > 0) {
@@ -1219,10 +1214,9 @@ class ChargingMapPanel(
         val row = ui.row().apply {
             tag = "charging_spot_row_${spot.id}"
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS,
-                if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.DIVIDER, 14f, if (selected) 1.5f else 0.5f).apply {
-                if (selected) setStroke(ui.dp(2).coerceAtLeast(2), apricotFill)
-            }
+            background = HorizonScreenChrome.roundedDrawable(context,
+                if (selected) HorizonChromeColors.INFO_CARD_FILL else HorizonChromeColors.CANVAS, radiusDp = 0f)
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             minimumHeight = ui.dp(60)
             isClickable = true
             isFocusable = true
@@ -1250,7 +1244,7 @@ class ChargingMapPanel(
                 ellipsize = TextUtils.TruncateAt.END
             })
             if (subtitle.isNotBlank()) {
-                addView(ui.text(subtitle, 13f, false, ui.muted).apply {
+                addView(ui.text(subtitle, 13f, false, HorizonChromeColors.MUTED_INK).apply {
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1259,7 +1253,7 @@ class ChargingMapPanel(
             }
         }
         row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)).apply {
+        row.addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)).apply {
             marginStart = ui.dp(8)
         })
         return row
@@ -1285,8 +1279,8 @@ class ChargingMapPanel(
             addView(ui.icon(CutoutSymbol.SIGNAL, HorizonTokens.PEACH, 20), LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply {
                 marginEnd = ui.dp(12)
             })
-            addView(ui.text(label, 15f, true, ui.foreground), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)).apply {
+            addView(ui.text(label, 15f, true, HorizonChromeColors.INK), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16), LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)).apply {
                 marginStart = ui.dp(8)
             })
         }
@@ -1347,9 +1341,9 @@ class ChargingMapPanel(
                 Triple(R.string.charging_access_label, accessText, false),
             ).forEach { (labelRes, valueText, highlight) ->
                 val cell = ui.column().apply {
-                    addView(ui.text(context.getString(labelRes), 12f, false, ui.muted))
+                    addView(ui.text(context.getString(labelRes), 12f, false, HorizonChromeColors.MUTED_INK))
                     addView(
-                        ui.text(valueText, 19f, true, if (highlight && valueText != unavailable) HorizonTokens.PEACH else ui.foreground).apply {
+                        ui.text(valueText, 19f, true, if (highlight && valueText != unavailable) HorizonTokens.PEACH else HorizonChromeColors.INK).apply {
                             fontFeatureSettings = "tnum"
                         },
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) },
@@ -1365,7 +1359,7 @@ class ChargingMapPanel(
                 background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                 setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                 val notes = input.accessNote.takeIf(String::isNotBlank) ?: context.getString(R.string.charging_no_directions)
-                addView(ui.text(notes, 15f, false, ui.foreground))
+                addView(ui.text(notes, 15f, false, HorizonChromeColors.INK))
             }
             body.addView(directionsCard, spaced(8))
 
@@ -1405,7 +1399,7 @@ class ChargingMapPanel(
         }
         controller.state.error?.let { body.addView(ui.text(it, 14f, false, ui.red), spaced(10)) }
         if (spot.pendingVote || controller.state.busySpotId == spot.id) {
-            body.addView(ui.text(context.getString(R.string.charging_vote_queued), 14f, false, ui.muted), spaced(10))
+            body.addView(ui.text(context.getString(R.string.charging_vote_queued), 14f, false, HorizonChromeColors.MUTED_INK), spaced(10))
         }
 
         if (spot.owned && (spot.status == MobileChargingStatusDto.QUEUED || spot.status == MobileChargingStatusDto.PUBLISHED)) {
@@ -1422,9 +1416,9 @@ class ChargingMapPanel(
             body.addView(
                 ui.gloveButton(
                     title = context.getString(R.string.charging_delete),
-                    fill = ui.card,
+                    fill = HorizonChromeColors.ELEVATED_SURFACE,
                     textColor = ui.highContrastRed,
-                    borderColor = ui.drawerBorder,
+                    borderColor = HorizonChromeColors.DIVIDER,
                     minHeightDp = 56,
                 ) { confirmDelete(spot) }.apply { tag = "charging_detail_delete" },
                 spaced(10),
@@ -1434,9 +1428,9 @@ class ChargingMapPanel(
             body.addView(
                 ui.gloveButton(
                     title = context.getString(R.string.charging_verify_access),
-                    fill = ui.card,
-                    textColor = ui.foreground,
-                    borderColor = ui.drawerBorder,
+                    fill = HorizonChromeColors.ELEVATED_SURFACE,
+                    textColor = HorizonChromeColors.INK,
+                    borderColor = HorizonChromeColors.DIVIDER,
                     minHeightDp = 56,
                 ) {
                     controller.verifyAccess(spot) { result ->
@@ -1464,9 +1458,9 @@ class ChargingMapPanel(
             body.addView(
                 ui.gloveButton(
                     title = context.getString(R.string.charging_report_problem),
-                    fill = ui.card,
-                    textColor = ui.foreground,
-                    borderColor = ui.drawerBorder,
+                    fill = HorizonChromeColors.ELEVATED_SURFACE,
+                    textColor = HorizonChromeColors.INK,
+                    borderColor = HorizonChromeColors.DIVIDER,
                     minHeightDp = 56,
                 ) { promptReport(spot) }.apply { tag = "charging_detail_report" },
                 spaced(10),
@@ -1477,9 +1471,9 @@ class ChargingMapPanel(
 
     private fun addDetailKeyValueRow(parent: LinearLayout, label: String, value: String, accentValue: Boolean = false) {
         val row = ui.row().apply { setPadding(0, ui.dp(10), 0, ui.dp(10)) }
-        row.addView(ui.text(label, 14f, false, ui.muted), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(ui.text(label, 14f, false, HorizonChromeColors.MUTED_INK), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(
-            ui.text(value, 14f, true, if (accentValue) HorizonTokens.PEACH else ui.foreground).apply {
+            ui.text(value, 14f, true, if (accentValue) HorizonTokens.PEACH else HorizonChromeColors.INK).apply {
                 gravity = Gravity.END
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginStart = ui.dp(12) },
@@ -1507,10 +1501,10 @@ class ChargingMapPanel(
             tag = if (up) "charging_vote_up" else "charging_vote_down"
             contentDescription = if (spot.remoteId == null) label else "$label, $count"
             isEnabled = controller.state.busySpotId != spot.id
-            background = ui.rounded(22, ui.card, outlined = true).apply {
+            background = ui.rounded(22, HorizonChromeColors.ELEVATED_SURFACE, outlined = true).apply {
                 setStroke(ui.dp(if (selected) 2 else 1), if (selected) {
-                    if (up) ui.green else ui.red
-                } else ui.stroke)
+                    if (up) HorizonChromeColors.PEACH else HorizonTokens.CORAL
+                } else HorizonChromeColors.DIVIDER)
             }
         }
     }
@@ -1687,20 +1681,20 @@ class ChargingMapPanel(
             isEnabled = retainedMessage == null
             minHeight = ui.dp(96)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setTextColor(ui.foreground)
-            setHintTextColor(ui.muted)
-            background = ui.rounded(14)
+            setTextColor(HorizonChromeColors.INK)
+            setHintTextColor(HorizonChromeColors.MUTED_INK)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 14f, 1f)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
         }
-        val state = ui.text("", 14f, false, ui.muted)
+        val state = ui.text("", 14f, false, HorizonChromeColors.MUTED_INK)
         val form = ui.column().apply {
             setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(4))
             if (retainedMessage == null) {
-                addView(ui.text(context.getString(R.string.charging_report_explanation), 14f, false, ui.muted),
+                addView(ui.text(context.getString(R.string.charging_report_explanation), 14f, false, HorizonChromeColors.MUTED_INK),
                     LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(10) })
             }
             if (retainedMessage != null) {
-                addView(ui.text(context.getString(R.string.charging_report_retry_note), 13f, false, ui.muted),
+                addView(ui.text(context.getString(R.string.charging_report_retry_note), 13f, false, HorizonChromeColors.MUTED_INK),
                     LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
             }
             addView(message, LinearLayout.LayoutParams(-1, -2))

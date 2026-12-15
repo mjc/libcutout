@@ -93,7 +93,7 @@ class MusicCompactPlayer(
 ) : LinearLayout(context) {
     private val artwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        background = ui.rounded(6, ui.card, false)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 8f)
         contentDescription = context.getString(R.string.music_artwork)
     }
     private val itemTitle = ui.text(context.getString(R.string.music_nothing_playing), 14f, true).apply {
@@ -110,7 +110,7 @@ class MusicCompactPlayer(
     private val contentLink = TextView(context).apply {
         text = "↗"
         textSize = 17f
-        setTextColor(ui.brand)
+        setTextColor(HorizonChromeColors.PEACH)
         gravity = Gravity.CENTER
         minWidth = ui.dp(44)
         minHeight = ui.dp(44)
@@ -221,7 +221,7 @@ class MusicCompactPlayer(
             text = title
             textSize = 18f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(ui.brand)
+            setTextColor(HorizonChromeColors.PEACH)
             gravity = Gravity.CENTER
             minWidth = ui.dp(48)
             minHeight = ui.dp(44)

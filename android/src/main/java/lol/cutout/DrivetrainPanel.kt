@@ -58,10 +58,7 @@ class DrivetrainPanel(
         tag = "vesc.drivetrain.retry-load"
         visibility = View.GONE
     }
-    private val reviewButton = ui.action(
-        resolveString(context, "vesc_drivetrain_review_changes", "Review changes"),
-        primary = true,
-    ) { beginReview() }.apply {
+    private val reviewButton = HorizonScreenChrome.buildPrimaryButton(context, resolveString(context, "vesc_drivetrain_review_changes", "Review changes"), "vesc.drivetrain.review") { beginReview() }.apply {
         tag = "vesc.drivetrain.review"
         isEnabled = false
     }
@@ -74,25 +71,23 @@ class DrivetrainPanel(
         HorizonScreenChrome.buildHeader(context, ui.label("vesc.drivetrain.title"), "", HorizonHeaderStyle.DETAIL)
     }
 
-    private val reviewDiameterValue = ui.text("", 16f, true, ui.brand).apply {
+    private val reviewDiameterValue = ui.text("", 16f, true, HorizonChromeColors.PEACH).apply {
         tag = "vesc.drivetrain.review.wheel-diameter"
         gravity = Gravity.END
     }
-    private val reviewPolesValue = ui.text("", 16f, true, ui.brand).apply {
+    private val reviewPolesValue = ui.text("", 16f, true, HorizonChromeColors.PEACH).apply {
         tag = "vesc.drivetrain.review.motor-pole-pairs"
         gravity = Gravity.END
     }
-    private val reviewReductionValue = ui.text("", 16f, true, ui.brand).apply {
+    private val reviewReductionValue = ui.text("", 16f, true, HorizonChromeColors.PEACH).apply {
         tag = "vesc.drivetrain.review.reduction"
         gravity = Gravity.END
     }
-    private val saveButton = ui.action(ui.label("vesc.drivetrain.save"), primary = true) { submit() }.apply {
+    private val saveButton = HorizonScreenChrome.buildPrimaryButton(context, ui.label("vesc.drivetrain.save"), "vesc.drivetrain.save") { submit() }.apply {
         tag = "vesc.drivetrain.save"
         isEnabled = false
     }
-    private val editValuesButton = ui.action(
-        resolveString(context, "vesc_drivetrain_edit_values", "Edit values"),
-    ) { exitReview() }.apply {
+    private val editValuesButton = HorizonScreenChrome.buildSecondaryButton(context, resolveString(context, "vesc_drivetrain_edit_values", "Edit values"), "vesc.drivetrain.edit") { exitReview() }.apply {
         tag = "vesc.drivetrain.edit"
     }
 

@@ -113,9 +113,9 @@ class ChargingSpotEditorPanel(
         actions.addView(
             ui.gloveButton(
                 title = context.getString(R.string.charging_cancel),
-                fill = ui.card,
-                textColor = ui.foreground,
-                borderColor = ui.drawerBorder,
+                fill = HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                textColor = HorizonChromeColors.INK,
+                borderColor = HorizonChromeColors.DIVIDER,
                 minHeightDp = 56,
             ) { onCancel() }.apply { tag = "charging_editor_cancel" },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
@@ -238,8 +238,8 @@ class ChargingSpotEditorPanel(
         hint = label
         contentDescription = label
         textSize = 16f
-        setTextColor(ui.foreground)
-        setHintTextColor(ui.muted)
+        setTextColor(HorizonChromeColors.INK)
+        setHintTextColor(HorizonChromeColors.MUTED_INK)
         setText(value)
         inputType = if (numeric) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
             else InputType.TYPE_CLASS_TEXT or if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -542,7 +542,7 @@ class ChargingSpotEditorPanel(
         }
 
         init {
-            root.background = ui.rounded(12)
+            root.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
             root.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
             root.addView(voltage)
             root.addView(connectorButton, spaced())
@@ -778,7 +778,7 @@ class ChargingSpotEditorPanel(
             val connector = shown.firstOrNull { it != MobileChargingConnectorDto.Unknown }
             val icon = connector?.let { item ->
                 root.context.getDrawable(ChargingConnectorArtwork.drawable(item))?.mutate()?.apply {
-                    setTint(ui.brand)
+                    setTint(HorizonChromeColors.PEACH)
                     setBounds(0, 0, ui.dp(28), ui.dp(28))
                 }
             }

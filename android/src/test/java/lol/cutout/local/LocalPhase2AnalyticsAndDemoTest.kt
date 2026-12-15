@@ -17,7 +17,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
-import lol.cutout.HeadroomCockpitView
+import lol.cutout.HorizonTokens
 import lol.cutout.MainActivity
 import lol.cutout.PersonalRecordChipsView
 import lol.cutout.R
@@ -162,7 +162,7 @@ class LocalPhase2AnalyticsAndDemoTest {
                 layoutAtPhoneSize(activity, chartForMode, heightDp = 160)
                 val bitmap = drawToBitmap(chartForMode)
                 try {
-                    val bg = RideCockpitPalette.resolve(MobileRidePaletteDto.SYSTEM_ADAPTIVE, dark).card
+                    val bg = HorizonTokens.CARD
                     assertTrue(countNonBackgroundPixels(bitmap, bg) > 100)
                 } finally {
                     bitmap.recycle()
@@ -377,7 +377,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             layoutAtPhoneSize(activity, thumb, widthDp = 56, heightDp = 44)
             val thumbBitmap = drawToBitmap(thumb)
             try {
-                val bg = RideCockpitPalette.resolve(MobileRidePaletteDto.SYSTEM_ADAPTIVE, dark = false).canvas
+                val bg = HorizonTokens.CANVAS
                 assertTrue(countNonBackgroundPixels(thumbBitmap, bg) > 20)
             } finally {
                 thumbBitmap.recycle()
@@ -555,12 +555,11 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             // 1. EUC Demo profile: Horizon cockpit, Tune + pack readings with unverified topology,
             // in-memory settings write, dropout, exit.
-            assertTrue(tagged<Button>(root, "demo_profile_euc").performClick())
+            assertTrue(tagged<View>(root, "demo_profile_euc").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
 
             assertNotNull(findTag(root, "demo_mode_banner"))
-            val headroom = tagged<HeadroomCockpitView>(root, "euc.ride.headroom")
             assertNotNull(findTag(root, "ride.cockpit.tile_deck"))
             assertNotNull(findTag(root, "ride.cockpit.session_strip"))
 
@@ -619,10 +618,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertTrue(dropoutBtn.performClick())
             layoutAtPhoneSize(activity, root)
             val lostText = activity.getString(R.string.ride_cockpit_telemetry_lost)
-            assertTrue(
-                "Expected '$lostText' in headroom description, got ${headroom.contentDescription}",
-                headroom.contentDescription.toString().contains(lostText),
-            )
+            assertTrue(hasText(warningBanner, lostText))
             assertEquals(ui.label("ride.hero.value.unavailable"), tagged<TextView>(root, "ride.hero.speed").text.toString())
 
             // Advance past dropout end -> resumes with explicit trace discontinuity.
@@ -636,11 +632,10 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertEquals(View.VISIBLE, tagged<View>(root, "picker_demo_section").visibility)
 
             // 2. VESC Refloat Demo profile: headroom + Tune + VESC debug + exit.
-            assertTrue(tagged<Button>(root, "demo_profile_vesc").performClick())
+            assertTrue(tagged<View>(root, "demo_profile_vesc").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
             assertNotNull(findTag(root, "demo_mode_banner"))
-            assertNotNull(findTag(root, "euc.ride.headroom"))
             assertEquals(View.VISIBLE, tuneNav.visibility)
             assertTrue(tuneNav.performClick())
             shadowOf(activity.mainLooper).idle()
@@ -658,11 +653,10 @@ class LocalPhase2AnalyticsAndDemoTest {
             shadowOf(activity.mainLooper).idle()
 
             // 3. E-Skate Demo profile: Standard VESC (no headroom), inline Drivetrain + Vehicle type in Tune, dropout + exit.
-            assertTrue(tagged<Button>(root, "demo_profile_eskate").performClick())
+            assertTrue(tagged<View>(root, "demo_profile_eskate").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
             assertNotNull(findTag(root, "demo_mode_banner"))
-            assertNull("E-Skate must omit headroom gauge truthfully", findTag(root, "euc.ride.headroom"))
             assertNotNull(findTag(root, "ride.cockpit.tile_deck"))
 
             assertTrue(tuneNav.performClick())
@@ -672,8 +666,8 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertTrue(tagged<View>(root, "vesc.drivetrain.editor").isShown)
             assertEquals("90", tagged<EditText>(root, "vesc.drivetrain.wheel-diameter").text.toString())
             tagged<EditText>(root, "vesc.drivetrain.wheel-diameter").setText("105")
-            assertTrue(tagged<Button>(root, "vesc.drivetrain.review").performClick())
-            assertTrue(tagged<Button>(root, "vesc.drivetrain.save").performClick())
+            assertTrue(tagged<View>(root, "vesc.drivetrain.review").performClick())
+            assertTrue(tagged<View>(root, "vesc.drivetrain.save").performClick())
             assertEquals("105", demoCtrl.currentState()?.drivetrainDraft?.wheelDiameterMm)
 
             assertTrue(rideNav.performClick())
@@ -686,7 +680,7 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             // 4. Scooter, E-Bike, and E-Moto Demo profiles connect and render their real Tune panels cleanly.
             for (tagName in listOf("demo_profile_scooter", "demo_profile_ebike", "demo_profile_emoto")) {
-                assertTrue(tagged<Button>(root, tagName).performClick())
+                assertTrue(tagged<View>(root, tagName).performClick())
                 shadowOf(activity.mainLooper).idle()
                 layoutAtPhoneSize(activity, root)
                 assertNotNull(findTag(root, "demo_mode_banner"))
@@ -757,7 +751,7 @@ class LocalPhase2AnalyticsAndDemoTest {
         try {
             val root = activity.window.decorView
             layoutAtPhoneSize(activity, root)
-            assertTrue(tagged<Button>(root, "demo_profile_euc").performClick())
+            assertTrue(tagged<View>(root, "demo_profile_euc").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
 
@@ -1077,6 +1071,9 @@ class LocalPhase2AnalyticsAndDemoTest {
         yield(view)
         if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
     }
+
+    private fun hasText(root: View, expected: String): Boolean =
+        children(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
 
     private fun findTag(root: View, tag: String): View? = children(root).firstOrNull { it.tag == tag }
 

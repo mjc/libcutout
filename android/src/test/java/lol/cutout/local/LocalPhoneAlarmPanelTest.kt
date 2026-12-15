@@ -111,11 +111,11 @@ class LocalPhoneAlarmPanelTest : PhoneAlarmPanelTest() {
 
             val previewCard = panel.findViewWithTag<View>("phone-alarm.preview-card")
             assertFalse(previewCard.isShown)
-            assertTrue(panel.findViewWithTag<Button>("phone-alarm.preview").performClick())
+            assertTrue(panel.findViewWithTag<View>("phone-alarm.preview").performClick())
             assertTrue(previewCard.isShown)
             assertEquals(0, shadowOf(notificationManager).allNotifications.size)
 
-            assertTrue(panel.findViewWithTag<Button>("phone-alarm.preview-close").performClick())
+            assertTrue(panel.findViewWithTag<View>("phone-alarm.preview-close").performClick())
             assertFalse(previewCard.isShown)
             assertNotNull(panel.findViewWithTag<View>("phone-alarm.notifications.row"))
         } finally {

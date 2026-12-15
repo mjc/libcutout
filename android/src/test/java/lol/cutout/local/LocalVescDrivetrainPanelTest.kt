@@ -132,18 +132,16 @@ class LocalVescDrivetrainPanelTest {
                 widthDp = 430,
                 heightDp = 932,
             )
-            val openTune = checkNotNull(activity.window.decorView.findViewWithTag<View>("ride.open-tune"))
-            assertTrue(openTune.isShown)
-            assertTrue(openTune.performClick())
+            clickNavigation(activity, R.string.configuration)
             val editor = checkNotNull(activity.window.decorView.findViewWithTag<View>("vesc.drivetrain.editor"))
             assertTrue(editor.isShown)
             awaitEnabled(editor, "vesc.drivetrain.review")
             field(editor, "wheel-diameter").setText("90.125")
             field(editor, "motor-pole-pairs").setText("7")
             field(editor, "reduction").setText("2.750")
-            assertTrue(editor.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
+            assertTrue(editor.findViewWithTag<View>("vesc.drivetrain.review").performClick())
             assertTrue(editor.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
-            assertTrue(editor.findViewWithTag<Button>("vesc.drivetrain.save").performClick())
+            assertTrue(editor.findViewWithTag<View>("vesc.drivetrain.save").performClick())
             awaitEnabled(editor, "vesc.drivetrain.review")
             val expected = MobileVescDrivetrainDraft("90.125", "7", "2.75")
             assertEquals(expected, state.connectionVescDrivetrain(token))
@@ -184,7 +182,7 @@ class LocalVescDrivetrainPanelTest {
             assertEquals("7", field(recreated, "motor-pole-pairs").text.toString())
             assertEquals("2.75", field(recreated, "reduction").text.toString())
             clickNavigation(activity, R.string.ride)
-            assertTrue(activity.window.decorView.findViewWithTag<View>("ride.open-tune").performClick())
+            clickNavigation(activity, R.string.configuration)
             assertTrue(recreated.isShown)
             assertEquals(expected, state.connectionVescDrivetrain(reconnected))
         } finally {
@@ -214,19 +212,19 @@ class LocalVescDrivetrainPanelTest {
             field(panel, "wheel-diameter").setText("90.125")
             field(panel, "motor-pole-pairs").setText("7")
             field(panel, "reduction").setText("2.750")
-            panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick()
+            panel.findViewWithTag<View>("vesc.drivetrain.review").performClick()
             assertEquals("90.125", panel.findViewWithTag<TextView>("vesc.drivetrain.review.wheel-diameter").text.toString())
             assertEquals("7", panel.findViewWithTag<TextView>("vesc.drivetrain.review.motor-pole-pairs").text.toString())
             assertEquals("2.750", panel.findViewWithTag<TextView>("vesc.drivetrain.review.reduction").text.toString())
-            panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick()
+            panel.findViewWithTag<View>("vesc.drivetrain.save").performClick()
             awaitEnabled(panel, "vesc.drivetrain.review")
             assertEquals("90.125", field(panel, "wheel-diameter").text.toString())
             assertEquals("2.75", field(panel, "reduction").text.toString())
             val saved = awaitResult<MobileVescDrivetrainDraft?> { client.loadVescDrivetrain(token, it) }.getOrThrow()
             assertEquals("90.125", saved?.wheelDiameterMm)
             field(panel, "reduction").setText("0")
-            panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick()
-            panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick()
+            panel.findViewWithTag<View>("vesc.drivetrain.review").performClick()
+            panel.findViewWithTag<View>("vesc.drivetrain.save").performClick()
             awaitEnabled(panel, "vesc.drivetrain.review")
             assertNotNull(field(panel, "reduction").error)
             // Typed values stay intact after validation failure so the user can correct them.
@@ -284,15 +282,15 @@ class LocalVescDrivetrainPanelTest {
             field(panel, "wheel-diameter").setText("95")
             field(panel, "motor-pole-pairs").setText("0")
             field(panel, "reduction").setText("2.8")
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review").performClick())
             assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
             assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.edit").performClick())
             assertFalse(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
             assertEquals("95", field(panel, "wheel-diameter").text.toString())
             assertEquals("0", field(panel, "motor-pole-pairs").text.toString())
 
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.save").performClick())
             assertEquals(1, savedAttempts.size)
             assertFalse(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
             assertNotNull(field(panel, "motor-pole-pairs").error)
@@ -301,7 +299,7 @@ class LocalVescDrivetrainPanelTest {
             assertEquals("2.8", field(panel, "reduction").text.toString())
 
             field(panel, "motor-pole-pairs").setText("7")
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review").performClick())
             assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
             // Switching vehicles while reviewing must invalidate the stale review and load the replacement vehicle.
             panel.bind(second)
@@ -406,7 +404,7 @@ class LocalVescDrivetrainPanelTest {
             activity.setContentView(panel)
             panel.bind(first)
             loads.removeAt(0)(Result.failure(IllegalStateException("storage unavailable")))
-            assertFalse(panel.findViewWithTag<Button>("vesc.drivetrain.review").isEnabled)
+            assertFalse(panel.findViewWithTag<View>("vesc.drivetrain.review").isEnabled)
             assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.retry-load").isShown)
             panel.findViewWithTag<View>("vesc.drivetrain.retry-load").performClick()
             loads.removeAt(0)(Result.success(null))
@@ -420,7 +418,7 @@ class LocalVescDrivetrainPanelTest {
             saves.removeAt(0)(Result.success(MobileVescDrivetrainDraft("90.125", "7", "2.750")))
             assertEquals("105.5", field(panel, "wheel-diameter").text.toString())
             assertEquals("1.125", field(panel, "reduction").text.toString())
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").isEnabled)
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review").isEnabled)
         } finally { host.pause().stop().destroy() }
     }
 
@@ -453,8 +451,8 @@ class LocalVescDrivetrainPanelTest {
             reduction.setText("2,5")
             assertEquals("210,5", diameter.text.toString())
             assertEquals("2,5", reduction.text.toString())
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.save").performClick())
             assertEquals(MobileVescDrivetrainDraft("210.5", "7", "2.5"), saved)
             assertEquals("210.5", diameter.text.toString())
             assertEquals("2.5", reduction.text.toString())
@@ -593,12 +591,12 @@ class LocalVescDrivetrainPanelTest {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         val main = shadowOf(Looper.getMainLooper())
         val pause = CountDownLatch(1)
-        while (!panel.findViewWithTag<Button>(tag).isEnabled && System.nanoTime() < deadline) {
+        while (!panel.findViewWithTag<View>(tag).isEnabled && System.nanoTime() < deadline) {
             main.idle()
-            if (!panel.findViewWithTag<Button>(tag).isEnabled) pause.await(10, TimeUnit.MILLISECONDS)
+            if (!panel.findViewWithTag<View>(tag).isEnabled) pause.await(10, TimeUnit.MILLISECONDS)
         }
         main.idle()
-        assertTrue("Drivetrain callback did not complete", panel.findViewWithTag<Button>(tag).isEnabled)
+        assertTrue("Drivetrain callback did not complete", panel.findViewWithTag<View>(tag).isEnabled)
     }
 
     private fun <T> awaitResult(start: ((Result<T>) -> Unit) -> Unit): Result<T> {

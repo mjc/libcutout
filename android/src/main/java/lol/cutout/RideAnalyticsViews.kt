@@ -31,7 +31,6 @@ import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPersonalRecordsDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
-import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedIntensityTierDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailInputPointDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailPointDto
@@ -46,7 +45,18 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 internal fun analyticsPalette(ui: CutoutUi): RideCockpitPalette =
-    RideCockpitPalette.resolve(MobileRidePaletteDto.SYSTEM_ADAPTIVE, ui.dark)
+    RideCockpitPalette(
+        canvas = HorizonTokens.CANVAS,
+        card = 0xFF1C1725.toInt(),
+        stroke = 0xFF241D2D.toInt(),
+        ink = 0xFFFFF5E8.toInt(),
+        muted = 0xFF9C8FA8.toInt(),
+        accent = HorizonTokens.PEACH,
+        safe = HorizonTokens.MINT,
+        caution = HorizonTokens.AMBER,
+        alert = HorizonTokens.CORAL,
+        dark = true,
+    )
 
 internal fun speedTierColor(palette: RideCockpitPalette, tier: MobileRideSpeedIntensityTierDto): Int = when (tier) {
     MobileRideSpeedIntensityTierDto.CRUISE -> palette.safe

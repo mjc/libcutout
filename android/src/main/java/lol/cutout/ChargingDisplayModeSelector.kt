@@ -43,9 +43,7 @@ internal class ChargingDisplayModeSelector(
         gravity = android.view.Gravity.CENTER_VERTICAL
         setPadding(ui.dp(2), 0, ui.dp(2), 0)
         minimumWidth = ui.dp(132)
-        background = ui.rounded(24, ui.card, outlined = false).also {
-            it.setStroke(ui.dp(1), ui.stroke)
-        }
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SEGMENTED_TRACK, HorizonChromeColors.DIVIDER, 24f, 1f)
         addView(mapButton, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(listButton, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         selectMap(true)
@@ -58,11 +56,11 @@ internal class ChargingDisplayModeSelector(
 
     private fun style(button: Button, selected: Boolean, label: String) {
         button.isSelected = selected
-        button.setTextColor(ui.foreground)
+        button.setTextColor(HorizonChromeColors.INK)
         button.background = RippleDrawable(
             ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x22000000),
             android.graphics.drawable.InsetDrawable(
-                ui.rounded(22, if (selected) ui.background else android.graphics.Color.TRANSPARENT, outlined = false),
+                HorizonScreenChrome.roundedDrawable(context, if (selected) HorizonChromeColors.SEGMENTED_ACTIVE else android.graphics.Color.TRANSPARENT, radiusDp = 22f),
                 0, ui.dp(6), 0, ui.dp(6),
             ),
             null,
@@ -131,7 +129,7 @@ internal fun chargingToolbarIconButton(
     setPadding(0, 0, 0, 0)
     minimumWidth = ui.dp(44)
     minimumHeight = ui.dp(44)
-    setImageDrawable(ChargingToolbarGlyphDrawable(glyph, ui.foreground, ui.dp(24)))
+    setImageDrawable(ChargingToolbarGlyphDrawable(glyph, HorizonChromeColors.INK, ui.dp(24)))
     background = RippleDrawable(
         ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x22000000),
         android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),

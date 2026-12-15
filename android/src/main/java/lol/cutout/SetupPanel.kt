@@ -112,7 +112,10 @@ class PermissionsPanel(
             setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
         }
         addView(page)
-        page.addView(HorizonScreenChrome.buildHeader(context, "Permissions", "On this phone", HorizonHeaderStyle.DETAIL))
+        page.addView(HorizonScreenChrome.buildHeader(context, "Permissions", "On this phone", HorizonHeaderStyle.DETAIL), LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = -ui.dp(20)
+            rightMargin = -ui.dp(20)
+        })
 
         page.addView(permissionRow("permissions.bluetooth", R.string.more_permission_bluetooth, bluetoothStatus) {
             if (hasBluetoothPermission()) onOpenAppSettings() else onBluetooth()
@@ -123,7 +126,7 @@ class PermissionsPanel(
         page.addView(permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
             if (hasNotificationPermission()) onOpenAppSettings() else onNotifications()
         })
-        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(-1, -2))
+        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
         page.addView(HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.more_permission_open_settings), "permissions.open_settings") { onOpenAppSettings() }, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
         refresh()
     }
@@ -141,8 +144,8 @@ class PermissionsPanel(
         onClick: () -> Unit,
     ): LinearLayout = ui.row().apply {
         tag = rowTag
-        minimumHeight = ui.dp(56)
-        setPadding(0, ui.dp(12), 0, ui.dp(12))
+        minimumHeight = ui.dp(60)
+        setPadding(0, ui.dp(14), 0, ui.dp(14))
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         isFocusable = true
@@ -158,7 +161,7 @@ class PermissionsPanel(
 
     private fun bindStatus(view: TextView, allowed: Boolean) {
         view.text = context.getString(if (allowed) R.string.more_permission_allowed else R.string.more_permission_off)
-        view.setTextColor(HorizonChromeColors.PEACH)
+        view.setTextColor(if (allowed) HorizonChromeColors.MINT else HorizonChromeColors.PEACH)
     }
 
     private fun hasBluetoothPermission(): Boolean =

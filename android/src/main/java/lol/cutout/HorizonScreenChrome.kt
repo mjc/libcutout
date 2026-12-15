@@ -22,11 +22,11 @@ import android.widget.TextView
 
 internal object HorizonChromeColors {
     const val CANVAS = HorizonTokens.CANVAS
-    const val ELEVATED_SURFACE = 0xFF1B1624.toInt()
+    const val ELEVATED_SURFACE = HorizonTokens.CARD
     const val INPUT_FILL = 0xFF221C2D.toInt()
     const val INPUT_BORDER = 0xFF3B3147.toInt()
     const val SECONDARY_BUTTON_FILL = 0xFF261F33.toInt()
-    const val INFO_CARD_FILL = 0xFF1F1A2B.toInt()
+    const val INFO_CARD_FILL = HorizonTokens.CARD
     const val SEGMENTED_TRACK = 0xFF1C1726.toInt()
     const val SEGMENTED_ACTIVE = 0xFF43374F.toInt()
     const val DIVIDER = HorizonTokens.DIVIDER
@@ -34,7 +34,7 @@ internal object HorizonChromeColors {
     const val MUTED_INK = HorizonTokens.MUTED
     const val PEACH = HorizonTokens.PEACH
     const val BANNER_INK = HorizonTokens.BAND_INK
-    const val MINT = 0xFF7BE4C3.toInt()
+    const val MINT = HorizonTokens.MINT
 }
 
 internal enum class HorizonHeaderStyle { ROOT, DETAIL }

@@ -1,7 +1,6 @@
 package lol.cutout.local
 
 import android.app.Activity
-import android.graphics.Color
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +10,7 @@ import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutIcon
 import lol.cutout.DiagnosticCapturePanel
+import lol.cutout.HorizonTokens
 import lol.cutout.NearbyPev
 import lol.cutout.R
 import org.junit.Assert.assertEquals
@@ -98,10 +98,10 @@ class LocalDiagnosticCapturePanelTest {
             assertTrue(review.isEnabled)
             assertEquals(activity.getString(R.string.capture_review_private_send), (review as android.widget.Button).text)
             val interrupted = findText(row, activity.getString(R.string.capture_interrupted))
-            assertEquals(Color.rgb(255, 159, 10), interrupted.currentTextColor)
+            assertEquals(HorizonTokens.AMBER, interrupted.currentTextColor)
             val sent = checkNotNull(row.findViewWithTag<TextView>("captures.history.interrupted-id.sent"))
             assertEquals(activity.getString(R.string.capture_sent_privately), sent.text)
-            assertEquals(Color.rgb(48, 209, 88), sent.currentTextColor)
+            assertEquals(HorizonTokens.MINT, sent.currentTextColor)
             val icon = checkNotNull(row.findViewWithTag<ImageView>("captures.history.interrupted-id.sent.icon"))
             assertTrue(icon.drawable is CutoutIcon)
             assertEquals(activity.getString(R.string.capture_sent_privately), icon.contentDescription)

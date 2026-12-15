@@ -113,7 +113,7 @@ class SettingsPanel(
 
     private val searchContainer = ui.row().apply {
         tag = "settings.search-bar-container"
-        background = ui.rounded(14)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
         setPadding(ui.dp(12), ui.dp(4), ui.dp(8), ui.dp(4))
         visibility = View.GONE
     }
@@ -215,7 +215,7 @@ class SettingsPanel(
     )
 
     init {
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         clipToPadding = false
         page.setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(32))
 
@@ -250,7 +250,7 @@ class SettingsPanel(
             tagValue = "settings.open-pack",
             onClick = onOpenPack,
         )
-        packRowContainer.background = ui.rounded(22)
+        packRowContainer.setBackgroundColor(HorizonChromeColors.CANVAS)
         packRowContainer.addView(packRow)
         rootView.addView(packRowContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
 
@@ -261,7 +261,7 @@ class SettingsPanel(
             tagValue = "settings.open-drivetrain",
             onClick = { onOpenDrivetrain?.invoke() },
         )
-        drivetrainRow.background = ui.rounded(22)
+        drivetrainRow.setBackgroundColor(HorizonChromeColors.CANVAS)
         drivetrainRow.addView(dtRow)
 
         vehicleSetup.addView(chooseVehicleKind, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
@@ -277,7 +277,7 @@ class SettingsPanel(
             tagValue = "settings.open-phone-control",
             onClick = onOpenPhoneControl,
         )
-        phoneControlRow.background = ui.rounded(22)
+        phoneControlRow.setBackgroundColor(HorizonChromeColors.CANVAS)
         phoneControlRow.addView(phoneCtrl)
         rootView.addView(phoneControlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
 
@@ -288,7 +288,7 @@ class SettingsPanel(
             tagValue = "settings.open-vesc-debug",
             onClick = onOpenVescDebug,
         )
-        vescDebugRow.background = ui.rounded(22)
+        vescDebugRow.setBackgroundColor(HorizonChromeColors.CANVAS)
         vescDebugRow.addView(debugRow)
         rootView.addView(vescDebugRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
 
@@ -318,7 +318,7 @@ class SettingsPanel(
             ).apply { isAccessibilityHeading = true },
         )
         onThisPhoneSection.addView(ui.space(10))
-        val card = ui.column().apply { background = ui.rounded(22) }
+        val card = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         card.addView(
             horizonNavRow(
                 title = context.getString(R.string.phone_alarm_title),
@@ -640,7 +640,7 @@ class SettingsPanel(
             val row = SettingRow(spotlight)
             rows[spotlight.id] = row
             val card = ui.column().apply {
-                background = ui.rounded(22)
+                setBackgroundColor(HorizonChromeColors.CANVAS)
                 setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4))
                 addView(row.root)
             }
@@ -659,7 +659,7 @@ class SettingsPanel(
                 }
                 val card = ui.column().apply {
                     tag = "settings.group-card.${group.name.lowercase()}"
-                    background = ui.rounded(22)
+                    setBackgroundColor(HorizonChromeColors.CANVAS)
                     setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4))
                 }
                 section.forEachIndexed { index, descriptor ->
@@ -681,7 +681,7 @@ class SettingsPanel(
             })
             actionsSection.addView(ui.space(12))
             val card = ui.column().apply {
-                background = ui.rounded(22)
+                setBackgroundColor(HorizonChromeColors.CANVAS)
                 setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4))
             }
             actions.forEachIndexed { index, descriptor ->
@@ -729,7 +729,7 @@ class SettingsPanel(
         }
 
         if (shortcuts.isEmpty()) return
-        val card = ui.column().apply { background = ui.rounded(22) }
+        val card = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         shortcuts.forEachIndexed { index, (title, filterGroups) ->
             if (index > 0) card.addView(ui.divider())
             card.addView(horizonNavRow(
@@ -884,7 +884,7 @@ class SettingsPanel(
             } else {
                 resolveString(context, "tune_waiting_for_data", "Waiting for data")
             }
-            valueView.setTextColor(if (hasCurrent) ui.foreground else ui.brand)
+            valueView.setTextColor(if (hasCurrent) ui.foreground else HorizonChromeColors.PEACH)
         }
     }
 
@@ -953,7 +953,7 @@ class SettingsPanel(
             listHolder.addView(emptyCard)
             return
         }
-        val card = ui.column().apply { background = ui.rounded(22) }
+        val card = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         matching.forEachIndexed { index, descriptor ->
             if (index > 0) card.addView(ui.divider())
             val row = rows[descriptor.id]
@@ -1011,7 +1011,7 @@ class SettingsPanel(
                 currentValText,
                 16f,
                 true,
-                if (row.currentSnapshot()?.current == null) ui.brand else ui.foreground,
+                if (row.currentSnapshot()?.current == null) HorizonChromeColors.PEACH else ui.foreground,
             ).apply { tag = "settings.detail.current-value" })
         }
         currentCard.addView(currentRow)
@@ -1094,7 +1094,7 @@ class SettingsPanel(
                         isClickable = canEdit
                         isEnabled = canEdit
                         addView(ui.text(choiceLabel(choice), 16f, picked), LinearLayout.LayoutParams(0, -2, 1f))
-                        if (picked) addView(ui.icon(CutoutSymbol.CHECK, ui.brand, 18))
+                        if (picked) addView(ui.icon(CutoutSymbol.CHECK, HorizonChromeColors.PEACH, 18))
                         setOnClickListener {
                             row.setDraftFromDetail(MobileSettingValueDto.Choice(choice.id), invalid = false)
                             renderSubpage()
@@ -1197,7 +1197,7 @@ class SettingsPanel(
         }
         summaryCard.addView(ui.row().apply {
             addView(ui.text(ui.label(descriptor.labelKey), 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ui.text(row.formatValue(reviewRoute.draft), 16f, true, ui.brand).apply {
+            addView(ui.text(row.formatValue(reviewRoute.draft), 16f, true, HorizonChromeColors.PEACH).apply {
                 tag = "settings.review.proposed-value"
             })
         })
@@ -1276,7 +1276,7 @@ class SettingsPanel(
         minimumHeight = ui.dp(58)
         setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
         background = RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f), null)
-        addView(ui.icon(symbol, ui.brand, 22))
+        addView(ui.icon(symbol, HorizonChromeColors.PEACH, 22))
         val textCol = ui.column().apply {
             setPadding(ui.dp(12), 0, ui.dp(8), 0)
             addView(ui.text(title, 17f, true))
@@ -1699,9 +1699,9 @@ class SettingsPanel(
             val slider = SeekBar(context).apply {
                 tag = "settings.slider.${descriptor.id}"
                 contentDescription = ui.label(descriptor.labelKey)
-                progressTintList = ColorStateList.valueOf(ui.muted)
+                progressTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 progressBackgroundTintList = ColorStateList.valueOf(ui.stroke)
-                thumbTintList = ColorStateList.valueOf(ui.muted)
+                thumbTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 max = sliderMaximum(shape)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -1724,7 +1724,7 @@ class SettingsPanel(
             line.addView(slider, LinearLayout.LayoutParams(0, ui.dp(48), 1f))
 
             val stepper = ui.row().apply {
-                background = ui.rounded(28, Color.rgb(69, 69, 72), outlined = false)
+                background = ui.rounded(28, HorizonTokens.TRACK, outlined = false)
                 setPadding(ui.dp(4), 0, ui.dp(4), 0)
                 minimumHeight = ui.dp(44)
             }
@@ -2047,9 +2047,9 @@ class SettingsPanel(
                 child.isSelected = isSelected
                 child.background = RippleDrawable(
                     ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                    ui.rounded(10, if (isSelected) ui.yellow else Color.TRANSPARENT, false), null,
+                    ui.rounded(10, if (isSelected) HorizonChromeColors.PEACH else HorizonChromeColors.SEGMENTED_TRACK, false), null,
                 )
-                child.setTextColor(if (isSelected) Color.BLACK else ui.foreground)
+                child.setTextColor(if (isSelected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
                 val selectionState = when {
                     !isSelected -> null
                     state?.requested == selected &&

@@ -266,7 +266,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         visibility = View.GONE
         contentDescription = context.getString(R.string.ride_map_retry)
     }
-    private val failure = ui.text(context.getString(R.string.ride_map_failed), 14f, false, ui.muted).apply {
+    private val failure = ui.text(context.getString(R.string.ride_map_failed), 14f, false, HorizonChromeColors.MUTED_INK).apply {
         gravity = Gravity.CENTER
         visibility = View.GONE
     }
@@ -609,7 +609,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         val palette = analyticsPalette(ui)
         if (style.getSource(ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(ROUTE_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(ROUTE_LAYER) == null) style.addLayer(LineLayer(ROUTE_LAYER, ROUTE_SOURCE).withProperties(
-            PropertyFactory.lineColor(ui.brand), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
+            PropertyFactory.lineColor(HorizonChromeColors.PEACH), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
             PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round"),
         ))
         fun ensureTierLayer(sourceId: String, layerId: String, color: Int) {
@@ -625,29 +625,29 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         ensureTierLayer(ROUTE_SEND_SOURCE, ROUTE_SEND_LAYER, palette.alert)
         if (style.getSource(GAP_ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(GAP_ROUTE_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(GAP_ROUTE_LAYER) == null) style.addLayer(LineLayer(GAP_ROUTE_LAYER, GAP_ROUTE_SOURCE).withProperties(
-            PropertyFactory.lineColor(ui.brand), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
+            PropertyFactory.lineColor(HorizonChromeColors.PEACH), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
             PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round"),
             PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
         ))
         if (style.getSource(ENDPOINT_SOURCE) == null) style.addSource(GeoJsonSource(ENDPOINT_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(ENDPOINT_LAYER) == null) style.addLayer(CircleLayer(ENDPOINT_LAYER, ENDPOINT_SOURCE).withProperties(
-            PropertyFactory.circleRadius(5f), PropertyFactory.circleColor(ui.yellow),
-            PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2f),
+            PropertyFactory.circleRadius(5f), PropertyFactory.circleColor(HorizonChromeColors.PEACH),
+            PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
         if (style.getSource(SINGLETON_SOURCE) == null) style.addSource(GeoJsonSource(SINGLETON_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(SINGLETON_LAYER) == null) style.addLayer(CircleLayer(SINGLETON_LAYER, SINGLETON_SOURCE).withProperties(
             PropertyFactory.circleRadius(7f), PropertyFactory.circleColor(ui.cyan),
-            PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2f),
+            PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
         if (style.getSource(GAP_SINGLETON_SOURCE) == null) style.addSource(GeoJsonSource(GAP_SINGLETON_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(GAP_SINGLETON_LAYER) == null) style.addLayer(CircleLayer(GAP_SINGLETON_LAYER, GAP_SINGLETON_SOURCE).withProperties(
             PropertyFactory.circleRadius(7f), PropertyFactory.circleColor(ui.orange),
-            PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2f),
+            PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
         if (style.getSource(CHARGING_SOURCE) == null) style.addSource(GeoJsonSource(CHARGING_SOURCE, EMPTY_ROUTES))
         if (style.getLayer(CHARGING_LAYER) == null) style.addLayer(CircleLayer(CHARGING_LAYER, CHARGING_SOURCE).withProperties(
-            PropertyFactory.circleRadius(9f), PropertyFactory.circleColor(ui.yellow),
-            PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2f),
+            PropertyFactory.circleRadius(9f), PropertyFactory.circleColor(HorizonChromeColors.PEACH),
+            PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
         style.getSourceAs<GeoJsonSource>(CHARGING_SOURCE)?.setGeoJson(chargingFeatureCollection(chargingSpots, selectedChargingSpotId))
         if (style.getSource(USER_LOCATION_SOURCE) == null) {
@@ -655,14 +655,14 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         }
         if (style.getLayer(USER_LOCATION_LAYER) == null) style.addLayer(CircleLayer(USER_LOCATION_LAYER, USER_LOCATION_SOURCE).withProperties(
             PropertyFactory.circleRadius(6f), PropertyFactory.circleColor(ui.cyan),
-            PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2f),
+            PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
         if (style.getSource(DETAIL_CURSOR_SOURCE) == null) {
             style.addSource(GeoJsonSource(DETAIL_CURSOR_SOURCE, locationFeatureCollection(detailCursorPoint)))
         }
         if (style.getLayer(DETAIL_CURSOR_LAYER) == null) style.addLayer(CircleLayer(DETAIL_CURSOR_LAYER, DETAIL_CURSOR_SOURCE).withProperties(
-            PropertyFactory.circleRadius(8f), PropertyFactory.circleColor(ui.yellow),
-            PropertyFactory.circleStrokeColor(ui.background), PropertyFactory.circleStrokeWidth(2.5f),
+            PropertyFactory.circleRadius(8f), PropertyFactory.circleColor(HorizonChromeColors.PEACH),
+            PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2.5f),
         ))
     }
 
@@ -867,31 +867,31 @@ class RideMapPanel(
         id = historyPageId
     }
     private val liveStatusDot = View(context).apply { visibility = View.GONE }
-    private val liveStatus = ui.text(context.getString(R.string.ride_map_idle), 15f, true, ui.muted)
+    private val liveStatus = ui.text(context.getString(R.string.ride_map_idle), 15f, true, HorizonChromeColors.MUTED_INK)
     private val liveStatusRow = ui.row()
     private val liveActions = ui.row()
     private val liveSummary = ui.column().apply {
-        background = ui.rounded(18, ui.card, outlined = true)
+        background = ui.rounded(18, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
     }
     private val liveMetrics = ui.row()
     private val liveMetricValues = mutableListOf<TextView>()
     private val liveMetricLabels = mutableListOf<TextView>()
-    private val liveVehicle = ui.text("", 12f, true, ui.muted)
-    private val liveWarning = ui.text("", 13f, true, ui.highContrastCaution)
+    private val liveVehicle = ui.text("", 12f, true, HorizonChromeColors.MUTED_INK)
+    private val liveWarning = ui.text("", 13f, true, HorizonChromeColors.PEACH)
     private val apricotFill = HorizonChromeColors.PEACH
     private val apricotInk = HorizonTokens.CANVAS
     private val apricotBorder = HorizonChromeColors.PEACH
     private val locationRecoveryCard = ui.column().apply {
         tag = "ride_map_location_recovery_card"
-        background = ui.rounded(18, ui.card, outlined = true)
+        background = ui.rounded(18, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         visibility = View.GONE
     }
     private val locationRecoveryTitle = ui.text(context.getString(R.string.live_map_location_off_title), 18f, true).apply {
         isAccessibilityHeading = true
     }
-    private val locationRecoveryBody = ui.text(context.getString(R.string.live_map_location_off_body), 14f, false, ui.muted)
+    private val locationRecoveryBody = ui.text(context.getString(R.string.live_map_location_off_body), 14f, false, HorizonChromeColors.MUTED_INK)
     private val locationReviewButton = ui.gloveButton(
         context.getString(R.string.live_map_review_permissions),
         fill = apricotFill,
@@ -905,33 +905,33 @@ class RideMapPanel(
     }.apply { tag = "ride_map_location_review_permissions" }
     private val locationHistoryButton = ui.gloveButton(
         context.getString(R.string.live_map_open_history),
-        fill = ui.background,
-        textColor = ui.foreground,
-        borderColor = ui.drawerBorder,
+        fill = HorizonChromeColors.CANVAS,
+        textColor = HorizonChromeColors.INK,
+        borderColor = HorizonChromeColors.DIVIDER,
         minHeightDp = 56,
     ) {
         setMode(Mode.HISTORY)
     }.apply { tag = "ride_map_location_history" }
     private val finishReviewCard = ui.column().apply {
         tag = "ride_map_finish_review"
-        background = ui.rounded(18, ui.card, outlined = true)
+        background = ui.rounded(18, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         visibility = View.GONE
     }
-    private val finishReviewSubtitle = ui.text("", 13f, false, ui.muted)
+    private val finishReviewSubtitle = ui.text("", 13f, false, HorizonChromeColors.MUTED_INK)
     private val finishDistanceValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
     private val finishTimeValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
     private val finishClimbValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
     private val saveFailedCard = ui.column().apply {
         tag = "ride_map_save_failed_card"
-        background = ui.rounded(18, ui.card, outlined = true)
+        background = ui.rounded(18, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         visibility = View.GONE
     }
-    private val saveFailedSubtitle = ui.text("", 13f, false, ui.muted)
+    private val saveFailedSubtitle = ui.text("", 13f, false, HorizonChromeColors.MUTED_INK)
     private val saveFailedDistanceValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
     private val saveFailedTimeValue = ui.text("—", 19f, true).apply { fontFeatureSettings = "tnum" }
-    private val saveFailedMessageView = ui.text("", 14f, false, ui.foreground)
+    private val saveFailedMessageView = ui.text("", 14f, false, HorizonChromeColors.INK)
     private var saveFailureMessage: String? = null
     private var finishReviewCollapsed = false
     private var hasLiveRouteWarnings = false
@@ -946,7 +946,7 @@ class RideMapPanel(
         minimumWidth = ui.dp(56)
         minimumHeight = ui.dp(56)
         setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
-        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1B1624.toInt(), radiusDp = 28f)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 28f)
         elevation = ui.dp(6).toFloat()
         setOnClickListener {
             if (mode == Mode.CHARGING) {
@@ -1023,7 +1023,7 @@ class RideMapPanel(
             }
             liveMetricValues += value
             metric.addView(value)
-            metric.addView(ui.text(context.getString(label), 12f, false, ui.muted).also { liveMetricLabels += it })
+            metric.addView(ui.text(context.getString(label), 12f, false, HorizonChromeColors.MUTED_INK).also { liveMetricLabels += it })
             liveMetrics.addView(metric, LayoutParams(0, -2, 1f))
         }
         liveSummary.background = HorizonScreenChrome.roundedDrawable(context, 0xFF121019.toInt(), radiusDp = 0f)
@@ -1316,10 +1316,10 @@ class RideMapPanel(
         setPadding(0, 0, 0, 0)
         background = android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x22000000),
-            android.graphics.drawable.InsetDrawable(ui.rounded(9, ui.card, false), 0, ui.dp(6), 0, ui.dp(6)),
+            android.graphics.drawable.InsetDrawable(ui.rounded(9, HorizonChromeColors.ELEVATED_SURFACE, false), 0, ui.dp(6), 0, ui.dp(6)),
             null,
         )
-        setTextColor(ui.foreground)
+        setTextColor(HorizonChromeColors.INK)
         minimumHeight = ui.dp(44)
         minHeight = ui.dp(44)
     }
@@ -1377,15 +1377,15 @@ class RideMapPanel(
         ) { performSave() }.apply { tag = "ride_map_action_save" }
         val backToMapButton = ui.gloveButton(
             title = context.getString(R.string.live_map_back_to_map),
-            fill = ui.background,
-            textColor = ui.foreground,
-            borderColor = ui.drawerBorder,
+            fill = HorizonChromeColors.CANVAS,
+            textColor = HorizonChromeColors.INK,
+            borderColor = HorizonChromeColors.DIVIDER,
             minHeightDp = 56,
         ) {
             finishReviewCollapsed = true
             render(lastPresentation)
         }.apply { tag = "ride_map_action_back_to_map" }
-        val discardTint = if (ui.dark) Color.rgb(255, 92, 82) else Color.rgb(184, 29, 36)
+        val discardTint = HorizonTokens.CORAL
         val discardButton = ui.gloveButton(
             title = context.getString(R.string.ride_map_discard),
             fill = ui.drawerFill,
@@ -1412,7 +1412,7 @@ class RideMapPanel(
             LayoutParams(-1, -2).apply { topMargin = ui.dp(12) },
         )
         val noteBox = ui.column().apply {
-            background = ui.rounded(14, ui.background, outlined = true)
+            background = ui.rounded(14, HorizonChromeColors.CANVAS, outlined = true)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
             addView(saveFailedMessageView)
         }
@@ -1426,9 +1426,9 @@ class RideMapPanel(
         ) { performSave() }.apply { tag = "ride_map_retry_save" }
         val keepOpenButton = ui.gloveButton(
             title = context.getString(R.string.live_map_keep_ride_open),
-            fill = ui.background,
-            textColor = ui.foreground,
-            borderColor = ui.drawerBorder,
+            fill = HorizonChromeColors.CANVAS,
+            textColor = HorizonChromeColors.INK,
+            borderColor = HorizonChromeColors.DIVIDER,
             minHeightDp = 56,
         ) {
             saveFailureMessage = null
@@ -1448,7 +1448,7 @@ class RideMapPanel(
         if (resources.configuration.fontScale >= 1.3f) orientation = VERTICAL
         listOf(first, second, third).forEachIndexed { index, field ->
             val cell = ui.column().apply {
-                addView(ui.text(context.getString(field.labelRes), 12f, false, ui.muted))
+                addView(ui.text(context.getString(field.labelRes), 12f, false, HorizonChromeColors.MUTED_INK))
                 addView(field.valueView, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
             }
             val lp = if (orientation == VERTICAL) {
@@ -1466,7 +1466,7 @@ class RideMapPanel(
     ): LinearLayout = ui.row().apply {
         listOf(first, second).forEachIndexed { index, field ->
             val cell = ui.column().apply {
-                addView(ui.text(context.getString(field.labelRes), 12f, false, ui.muted))
+                addView(ui.text(context.getString(field.labelRes), 12f, false, HorizonChromeColors.MUTED_INK))
                 addView(field.valueView, LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
             }
             addView(cell, LayoutParams(0, -2, 1f).apply {
@@ -1545,8 +1545,8 @@ class RideMapPanel(
         }
         val statusColor = when {
             value.error != null -> ui.highContrastRed
-            snapshot?.state == MobileRideLifecycleStateDto.ACTIVE -> ui.highContrastGreen
-            snapshot?.state == MobileRideLifecycleStateDto.PAUSED -> ui.highContrastCaution
+            snapshot?.state == MobileRideLifecycleStateDto.ACTIVE -> HorizonChromeColors.MINT
+            snapshot?.state == MobileRideLifecycleStateDto.PAUSED -> HorizonChromeColors.PEACH
             snapshot?.state == MobileRideLifecycleStateDto.STOPPED || snapshot?.state == MobileRideLifecycleStateDto.INTERRUPTED -> ui.highContrastRed
             else -> null
         }
@@ -1556,10 +1556,10 @@ class RideMapPanel(
                 shape = GradientDrawable.OVAL
                 setColor(statusColor)
             }
-            liveStatus.setTextColor(ui.foreground)
+            liveStatus.setTextColor(HorizonChromeColors.INK)
         } else {
             liveStatusDot.visibility = View.GONE
-            liveStatus.setTextColor(ui.muted)
+            liveStatus.setTextColor(HorizonChromeColors.MUTED_INK)
         }
         renderSummary(snapshot.takeUnless { showSaveFailed || showFinishReview })
         // Rust still admits every operation. With no ride, offer Start once storage is ready.
@@ -1635,9 +1635,9 @@ class RideMapPanel(
         liveVehicle.text = snapshot.associatedVehicle?.let { resolveVehicleName(it)?.takeIf(String::isNotBlank)
             ?: context.getString(R.string.ride_map_vehicle_name_unavailable) } ?: context.getString(R.string.ride_map_gps_only)
         liveVehicle.setTextColor(when (snapshot.telemetryState) {
-            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_FRESH -> ui.highContrastGreen
-            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY, MobileRideMapCoreTelemetryStateDto.ASSOCIATED_STALE -> ui.highContrastCaution
-            else -> ui.muted
+            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_FRESH -> HorizonChromeColors.MINT
+            MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY, MobileRideMapCoreTelemetryStateDto.ASSOCIATED_STALE -> HorizonChromeColors.PEACH
+            else -> HorizonChromeColors.MUTED_INK
         })
         val telemetryDescription = when (snapshot.telemetryState) {
             MobileRideMapCoreTelemetryStateDto.ASSOCIATED_FRESH -> context.getString(R.string.live_map_receiving_vehicle)
@@ -1671,9 +1671,9 @@ class RideMapPanel(
         }
         recenter.contentDescription = context.getString(title)
         recenter.isSelected = mode == Mode.LIVE && supportsFollow() && followsLatestPoint
-        val border = if (recenter.isSelected) ui.brand else Color.TRANSPARENT
-        val iconColor = if (recenter.isSelected) ui.brand else HorizonChromeColors.INK
-        recenter.background = ui.opaqueFloatingSurface(radiusDp = 28, fill = 0xFF1B1624.toInt(), borderColor = border, borderWidthDp = 1f)
+        val border = if (recenter.isSelected) HorizonChromeColors.PEACH else Color.TRANSPARENT
+        val iconColor = if (recenter.isSelected) HorizonChromeColors.PEACH else HorizonChromeColors.INK
+        recenter.background = ui.opaqueFloatingSurface(radiusDp = 28, fill = HorizonChromeColors.ELEVATED_SURFACE, borderColor = border, borderWidthDp = 1f)
         recenter.setImageDrawable(CutoutIcon(if (mode == Mode.LIVE && !supportsFollow()) CutoutSymbol.FIT_ROUTE else CutoutSymbol.POSITION, iconColor))
         recenter.isEnabled = mode != Mode.LIVE || latestLiveProjection?.points?.isNotEmpty() == true
         recenter.alpha = if (recenter.isEnabled) 1f else 0.55f
@@ -1766,7 +1766,7 @@ class RideMapPanel(
         body.addView(ui.text(context.getString(R.string.live_map_discard_confirm), 22f, true).apply {
             isAccessibilityHeading = true
         })
-        body.addView(ui.text(vehicleText, 13f, false, ui.muted), LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        body.addView(ui.text(vehicleText, 13f, false, HorizonChromeColors.MUTED_INK), LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
         if (snapshot != null) {
             val distVal = ui.text(RideMetricFormatting.distance(context, snapshot.summary.distanceMeters), 18f, true).apply {
                 fontFeatureSettings = "tnum"
@@ -1789,9 +1789,9 @@ class RideMapPanel(
             )
         }
         val note = ui.column().apply {
-            background = ui.rounded(14, ui.card, outlined = true)
+            background = ui.rounded(14, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-            addView(ui.text(context.getString(R.string.live_map_discard_message), 14f, false, ui.foreground))
+            addView(ui.text(context.getString(R.string.live_map_discard_message), 14f, false, HorizonChromeColors.INK))
         }
         body.addView(note, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
         val dialog = AlertDialog.Builder(context)
@@ -1838,13 +1838,13 @@ class RideMapPanel(
         val totalButtons = desired.size + if (includeFinishReopen) 1 else 0
         val stacked = resources.configuration.fontScale >= 1.3f || (resources.configuration.screenWidthDp < 360 && totalButtons > 2) || includeFinishReopen
         liveActions.orientation = if (stacked) VERTICAL else HORIZONTAL
-        val yellowBorder = if (ui.dark) Color.parseColor("#D4A800") else Color.parseColor("#8A5700")
-        val greenFill = ui.highContrastGreen
-        val greenText = if (ui.dark) Color.BLACK else Color.WHITE
-        val greenBorder = if (ui.dark) Color.rgb(32, 168, 68) else Color.rgb(12, 74, 37)
-        val stopFill = if (ui.dark) Color.rgb(220, 48, 38) else Color.rgb(184, 29, 36)
-        val stopBorder = if (ui.dark) Color.rgb(255, 105, 97) else Color.rgb(138, 18, 24)
-        val discardTint = if (ui.dark) Color.rgb(255, 92, 82) else Color.rgb(184, 29, 36)
+        val yellowBorder = HorizonChromeColors.PEACH
+        val greenFill = HorizonChromeColors.PEACH
+        val greenText = HorizonTokens.CANVAS
+        val greenBorder = HorizonChromeColors.PEACH
+        val stopFill = HorizonChromeColors.SECONDARY_BUTTON_FILL
+        val stopBorder = HorizonChromeColors.DIVIDER
+        val discardTint = HorizonTokens.CORAL
         var addedCount = 0
         if (includeFinishReopen) {
             val finishButton = ui.gloveButton(
@@ -1865,15 +1865,15 @@ class RideMapPanel(
                 MobileRideEventDto.START, MobileRideEventDto.SAVE ->
                     ActionStyle(apricotFill, apricotInk, apricotBorder, 1.5f)
                 MobileRideEventDto.PAUSE ->
-                    ActionStyle(ui.yellow, Color.BLACK, yellowBorder, 1.5f)
+                    ActionStyle(HorizonChromeColors.PEACH, HorizonTokens.CANVAS, yellowBorder, 1.5f)
                 MobileRideEventDto.RESUME ->
                     ActionStyle(greenFill, greenText, greenBorder, 1.5f)
                 MobileRideEventDto.STOP ->
-                    ActionStyle(stopFill, Color.WHITE, stopBorder, 1.5f)
+                    ActionStyle(stopFill, HorizonChromeColors.INK, stopBorder, 1.5f)
                 MobileRideEventDto.DISCARD ->
                     ActionStyle(ui.drawerFill, discardTint, discardTint, 2f)
                 else ->
-                    ActionStyle(ui.card, ui.foreground, ui.drawerBorder, 1.5f)
+                    ActionStyle(HorizonChromeColors.ELEVATED_SURFACE, HorizonChromeColors.INK, HorizonChromeColors.DIVIDER, 1.5f)
             }
             val action = ui.gloveButton(
                 title = context.getString(title),

@@ -246,7 +246,7 @@ class DiagnosticCapturePanel(
                         addView(
                             ui.column().apply {
                                 addView(ui.text(context.getString(R.string.capture_status_label), 12f, color = ui.muted))
-                                addView(ui.text(stage, 18f, true, color = ui.brand).apply { tag = "captures.active.stage" })
+                        addView(ui.text(stage, 18f, true, color = HorizonChromeColors.PEACH).apply { tag = "captures.active.stage" })
                             },
                             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                         )
@@ -294,7 +294,7 @@ class DiagnosticCapturePanel(
                         render()
                     }.apply {
                         tag = "captures.active.record-settings"
-                        background = ui.rounded(14, ui.card)
+                        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                     },
                 )
                 if (activeObservations.isNotEmpty()) {
@@ -405,7 +405,7 @@ class DiagnosticCapturePanel(
             addView(ui.space(10))
             addView(
                 ui.column().apply {
-                    background = ui.rounded(14, ui.card)
+                    background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                     setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
                     addView(ui.text(context.getString(R.string.capture_privacy_summary), 13f, color = ui.muted))
                 },
@@ -447,7 +447,7 @@ class DiagnosticCapturePanel(
                             color = ui.muted,
                         ),
                     )
-                    artifact.error?.let { addView(ui.text(it, 14f, color = ui.orange)) }
+                    artifact.error?.let { addView(ui.text(it, 14f, color = HorizonChromeColors.PEACH)) }
                     addView(
                         ui.action(context.getString(R.string.capture_share)) {
                             bluetooth.diagnostics.exportSessionArtifact(artifact) { result ->
@@ -501,7 +501,7 @@ class DiagnosticCapturePanel(
                 addView(
                     ui.column().apply {
                         addView(ui.text(context.getString(R.string.capture_status_label), 12f, color = ui.muted))
-                        addView(ui.text(context.getString(R.string.capture_ready_status), 18f, true, color = ui.brand))
+                        addView(ui.text(context.getString(R.string.capture_ready_status), 18f, true, color = HorizonChromeColors.PEACH))
                     },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
@@ -599,7 +599,7 @@ class DiagnosticCapturePanel(
         content.addView(ui.space(16))
 
         val card = ui.column().apply {
-            background = ui.rounded(22)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
             setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         }
 
@@ -872,7 +872,7 @@ class DiagnosticCapturePanel(
             ),
         )
         if (entry.interrupted) {
-            row.addView(ui.text(context.getString(R.string.capture_interrupted), 14f, color = ui.orange))
+            row.addView(ui.text(context.getString(R.string.capture_interrupted), 14f, color = HorizonTokens.AMBER))
         } else {
             row.addView(
                 ui.text(
@@ -907,13 +907,13 @@ class DiagnosticCapturePanel(
                 MobileCaptureHistoryBadge.SENT -> R.string.capture_sent_privately
             }
             row.addView(
-                ui.icon(CutoutSymbol.CHECK, ui.green, 18).apply {
+                ui.icon(CutoutSymbol.CHECK, HorizonTokens.MINT, 18).apply {
                     tag = "captures.history.${entry.liveCaptureId}.sent.icon"
                     contentDescription = context.getString(sentLabel)
                 },
             )
             row.addView(
-                ui.text(context.getString(sentLabel), 14f, color = ui.green)
+                ui.text(context.getString(sentLabel), 14f, color = HorizonTokens.MINT)
                     .apply { tag = "captures.history.${entry.liveCaptureId}.sent" },
             )
         }
@@ -1449,7 +1449,7 @@ internal class CaptureSubmissionBatchDialog(
                     ui.text(
                         candidate.skipReason ?: context.getString(R.string.capture_batch_skipped),
                         13f,
-                        color = if (candidate.checking) ui.muted else ui.orange,
+                        color = if (candidate.checking) HorizonChromeColors.MUTED_INK else HorizonChromeColors.PEACH,
                     ),
                 )
             }
@@ -1497,10 +1497,10 @@ internal class CaptureSubmissionBatchDialog(
                     color = ui.muted,
                 ),
             )
-            candidate.receipt?.let { row.addView(ui.text(context.getString(R.string.capture_sent_privately), 13f, color = ui.green)) }
+            candidate.receipt?.let { row.addView(ui.text(context.getString(R.string.capture_sent_privately), 13f, color = HorizonTokens.MINT)) }
             itemResults[candidate.sourceArtifactId]?.let {
                 val failed = session.failedIds().contains(candidate.sourceArtifactId)
-                row.addView(ui.text(it, 13f, color = if (failed) ui.orange else ui.green))
+                row.addView(ui.text(it, 13f, color = if (failed) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK))
             }
             return row
         }

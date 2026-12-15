@@ -12,51 +12,66 @@ import java.util.Locale
 /** Read-only VESC diagnostics rendered from the same admitted Rust snapshot as Ride. */
 class VescDebugPanel(context: Context) : ScrollView(context) {
     private val ui = CutoutUi(context)
-    private val page = ui.column()
-    private val title = ui.title(ui.label("vesc.debug.title"))
-    private val subtitle = ui.text("", 15f, color = ui.muted)
-    private val metrics = ui.column()
+    private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val header = HorizonScreenChrome.buildHeader(context, ui.label("vesc.debug.title"), "", HorizonHeaderStyle.DETAIL)
+    private val title get() = header.titleView
+    private val subtitle get() = header.subtitleView
+    private val metrics = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val metricValues = linkedMapOf<String, TextView>()
     private val metricDetails = linkedMapOf<String, TextView>()
     private val rows = linkedMapOf<String, Pair<LinearLayout, TextView>>()
 
     init {
-        setBackgroundColor(ui.background)
-        page.setPadding(ui.dp(24), ui.dp(20), ui.dp(24), ui.dp(24))
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        clipToPadding = false
+        page.setPadding(0, 0, 0, ui.dp(24))
         addView(page)
-        page.addView(title)
-        page.addView(subtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        page.addView(header)
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
+        }
+        page.addView(content)
         listOf(listOf("duty", "headroom"), listOf("board", "controller")).forEach { keys ->
-            val row = ui.row()
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             keys.forEachIndexed { index, key ->
-                val tile = ui.column().apply {
-                    background = ui.rounded(22)
+                val tile = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = HorizonScreenChrome.roundedDrawable(context, 0xFF1C1725.toInt(), radiusDp = 14f)
                     setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-                    addView(ui.text(ui.label("vesc.debug.metric.$key"), 14f, color = ui.muted))
+                    addView(TextView(context).apply { text = ui.label("vesc.debug.metric.$key"); textSize = 14f; setTextColor(HorizonChromeColors.MUTED_INK) })
                 }
-                metricValues[key] = ui.text("—", 26f, true).apply {
+                metricValues[key] = TextView(context).apply {
+                    text = "—"; textSize = 26f; setTextColor(HorizonChromeColors.INK)
                     tag = "vesc.debug.metric.$key"
                     tile.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
                 }
-                metricDetails[key] = ui.text("", 12f, color = ui.muted).apply {
+                metricDetails[key] = TextView(context).apply {
+                    textSize = 12f; setTextColor(HorizonChromeColors.MUTED_INK)
                     tile.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
                 }
                 row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = ui.dp(12) })
             }
-            metrics.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+            metrics.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
         }
-        page.addView(metrics, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        page.addView(ui.space(20))
+        content.addView(metrics)
         listOf("session", "protocol", "state", "notifications", "pack_voltage", "battery_current", "motor_current", "footpad").forEach { key ->
-            val row = ui.row().apply { minimumHeight = ui.dp(48); setPadding(0, ui.dp(10), 0, ui.dp(10)) }
-            row.addView(ui.text(ui.label("vesc.debug.row.$key"), 15f, color = ui.muted), LinearLayout.LayoutParams(0, -2, 1f))
-            val value = ui.text("—", 16f, true).apply {
-                tag = "vesc.debug.row.$key"
-                gravity = Gravity.END
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = ui.dp(52)
+            }
+            row.addView(TextView(context).apply {
+                text = ui.label("vesc.debug.row.$key"); textSize = 15f
+                setTextColor(HorizonChromeColors.MUTED_INK)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            val value = TextView(context).apply {
+                text = "—"; textSize = 16f; setTextColor(HorizonChromeColors.INK)
+                tag = "vesc.debug.row.$key"; gravity = Gravity.END
             }
             row.addView(value, LinearLayout.LayoutParams(0, -2, 1f))
             rows[key] = row to value
-            page.addView(row)
+            content.addView(row)
+            content.addView(HorizonScreenChrome.buildDivider(context))
         }
         render(BlePresentation())
     }
@@ -81,15 +96,11 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
         rows.forEach { (key, row) -> row.first.visibility = if (key == "session" || snapshot != null) View.VISIBLE else View.GONE }
         row("session", phase)
         if (snapshot == null) return
-
         metric("duty", snapshot.pwm?.permille?.let { number(it.toDouble() / 10, 1) + " %" }, ui.label("vesc.debug.detail.motor_duty"))
-        val headroom = mobileRiderDashboardProjection(snapshot).safetyMetrics
-            .filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>().firstOrNull()?.value as? MobileRiderHeadroomValueDto.Available
+        val headroom = mobileRiderDashboardProjection(snapshot).safetyMetrics.filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>().firstOrNull()?.value as? MobileRiderHeadroomValueDto.Available
         metric("headroom", headroom?.let { number(it.permille.toDouble() / 10, 1) + " %" }, ui.label("vesc.debug.detail.remaining_duty"))
-        metric("board", snapshot.pitch?.value?.value?.let { number(it.toDouble() / 1000, 1) + "°" },
-            detail("vesc.debug.detail.balance", snapshot.balanceAngle?.value?.value?.let { number(it.toDouble() / 1000, 1) + "°" } ?: "—"))
-        metric("controller", snapshot.controllerTemperature?.value?.value?.let { number(it.toDouble() / 1000, 0) + " °C" },
-            detail("vesc.debug.detail.motor_temperature", snapshot.motorTemperature?.value?.value?.let { number(it.toDouble() / 1000, 0) + " °C" } ?: "—"))
+        metric("board", snapshot.pitch?.value?.value?.let { number(it.toDouble() / 1000, 1) + "°" }, detail("vesc.debug.detail.balance", snapshot.balanceAngle?.value?.value?.let { number(it.toDouble() / 1000, 1) + "°" } ?: "—"))
+        metric("controller", snapshot.controllerTemperature?.value?.value?.let { number(it.toDouble() / 1000, 0) + " °C" }, detail("vesc.debug.detail.motor_temperature", snapshot.motorTemperature?.value?.value?.let { number(it.toDouble() / 1000, 0) + " °C" } ?: "—"))
         row("protocol", "VESC")
         row("state", ui.label("vesc.debug.state." + snapshot.operatingState.name.lowercase(Locale.ROOT)))
         row("notifications", presentation.notificationCount.toString())
@@ -99,12 +110,8 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
         row("footpad", snapshot.footpad?.let { TelemetryValueFormatting.footpad(ui, it) })
     }
 
-    private fun metric(key: String, value: String?, detail: String) {
-        metricValues[key]?.text = value ?: "—"
-        metricDetails[key]?.text = detail
-    }
+    private fun metric(key: String, value: String?, detail: String) { metricValues[key]?.text = value ?: "—"; metricDetails[key]?.text = detail }
     private fun row(key: String, value: String?) { rows[key]?.second?.text = value ?: "—" }
     private fun number(value: Double, digits: Int) = String.format(Locale.getDefault(), "%.${digits}f", value)
-    private fun detail(key: String, value: String) = String.format(Locale.getDefault(),
-        ui.label(key).replace("%1\$@", "%1\$s").replace("%@", "%s"), value)
+    private fun detail(key: String, value: String) = String.format(Locale.getDefault(), ui.label(key).replace("%1\$@", "%1\$s").replace("%@", "%s"), value)
 }

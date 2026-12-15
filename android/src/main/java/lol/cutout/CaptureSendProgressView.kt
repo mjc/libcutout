@@ -23,14 +23,14 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
     private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
         tag = "captures.send.progress.bar"
         max = 10_000
-        progressTintList = ColorStateList.valueOf(ui.brand)
-        indeterminateTintList = ColorStateList.valueOf(ui.brand)
+        progressTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
+        indeterminateTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
     }
     private val bytes = ui.text("", 13f, color = ui.muted).apply { tag = "captures.send.progress.bytes" }
     private val receiptSpinner = ProgressBar(context).apply {
         tag = "captures.send.progress.receipt"
         isIndeterminate = true
-        indeterminateTintList = ColorStateList.valueOf(ui.brand)
+        indeterminateTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         visibility = View.GONE
     }
@@ -38,6 +38,10 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
     init {
         orientation = VERTICAL
         tag = "captures.send.progress"
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1C1725.toInt(), radiusDp = 14f)
+        label.setTextColor(HorizonChromeColors.INK)
+        bytes.setTextColor(HorizonChromeColors.MUTED_INK)
         addView(ui.row().apply {
             addView(label, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             addView(receiptSpinner, LayoutParams(ui.dp(18), ui.dp(18)))
@@ -55,6 +59,7 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
         var lastBytes = 0uL
         visibility = View.VISIBLE
         label.text = "Starting Send"
+        label.setTextColor(HorizonChromeColors.PEACH)
         bytes.text = ""
         receiptSpinner.visibility = View.GONE
         bar.isIndeterminate = true

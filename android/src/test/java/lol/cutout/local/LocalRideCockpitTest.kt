@@ -16,7 +16,6 @@ import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
 import lol.cutout.HorizonTokens
-import lol.cutout.HeadroomCockpitView
 import lol.cutout.MainActivity
 import lol.cutout.R
 import lol.cutout.RideCockpitPalette
@@ -98,7 +97,7 @@ import java.util.concurrent.TimeUnit
 class LocalRideCockpitTest {
 
     @Test
-    fun horizonFaceRendersCleanlyInDarkAndDaylightAcrossPalettesAndStates() {
+    fun horizonFaceRendersCleanlyInDarkAndDaylightAcrossSavedPaletteChoices() {
         val app = RuntimeEnvironment.getApplication()
         val base = freshReplay()
         val stateSignatures = mutableSetOf<Int>()
@@ -114,11 +113,6 @@ class LocalRideCockpitTest {
                 controller.visible()
 
                 for (palette in MobileRidePaletteDto.entries) {
-                    val resolved = RideCockpitPalette.resolve(palette, dark)
-                    val fromUi = RideCockpitPalette.resolve(palette, CutoutUi(context))
-                    assertEquals("RideCockpitPalette.resolve($palette, ui) must match resolve($palette, dark=$dark)", resolved, fromUi)
-                    assertTrue("Palette $palette/$dark lacked canvas/ink contrast", resolved.canvas != resolved.ink)
-
                     val prefs = mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(
                         faceStyle = MobileRideFaceStyleDto.HORIZON,
                         palette = palette,
@@ -133,11 +127,8 @@ class LocalRideCockpitTest {
                     val h = (852 * density).toInt()
                     layoutView(ride, w, h)
 
-                    val headroomView = tagged<HeadroomCockpitView>(ride, "euc.ride.headroom")
-                    assertTrue(
-                        "HORIZON/$palette/$dark measured empty bounds",
-                        headroomView.width > 0 && headroomView.height > 0,
-                    )
+                    assertTrue(tagged<View>(ride, "ride.hero.speed").width > 0)
+                    assertTrue(tagged<View>(ride, "ride.readings.open").width > 0)
                     val bitmap = drawToBitmap(ride, w, h)
                     try {
                         val nonBg = countNonBackgroundPixels(bitmap, HorizonTokens.CANVAS)
@@ -151,48 +142,47 @@ class LocalRideCockpitTest {
                 controller.pause().stop().destroy()
             }
         }
-        assertEquals("Horizon illustrated palette should stay visually consistent across dark/daylight", 1, stateSignatures.size)
+        assertEquals("Saved palette choices must not change the Horizon face", 1, stateSignatures.size)
     }
 
     @Test
-    fun horizonSunsetBackdropIsDeterministicAndStandaloneHeadroomRendersCleanly() {
+    fun everyVehicleKindAndSystemFontScaleUsesTheHorizonRideFace() {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         try {
-            val context = configuredContext(app, dark = true)
-            val viewA = HeadroomCockpitView(context)
-            val viewB = HeadroomCockpitView(context)
-            val prefs = mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE)
-            val projection = uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto(
-                windowMs = 10_000u,
-                points = emptyList(),
-                latestHeadroomPermille = 580u,
-                trailingGapMs = null,
-                isStale = false,
-                trend = uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto.STEADY,
-                alarmThresholdPermille = 200u,
-            )
-            val value = uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto.Available(580u)
-            viewA.update(prefs.faceStyle, projection, value, true, 200u, false)
-            viewB.update(prefs.faceStyle, projection, value, true, 200u, false)
+            for (fontScale in listOf(0.85f, 1f, 1.5f, 2f)) {
+                val configuration = Configuration(app.resources.configuration).apply {
+                    this.fontScale = fontScale
+                }
+                val context = app.createConfigurationContext(configuration)
+                val ride = RideDashboardView(context, {}, {})
+                activity.setContentView(ride)
+                controller.visible()
+                val widthPx = (393 * context.resources.displayMetrics.density).toInt()
+                val heightPx = (852 * context.resources.displayMetrics.density).toInt()
 
-            val w = 720
-            val h = 340
-            layoutView(viewA, w, h)
-            layoutView(viewB, w, h)
-            val bmpA = drawToBitmap(viewA, w, h)
-            val bmpB = drawToBitmap(viewB, w, h)
-            try {
-                assertTrue(countNonBackgroundPixels(bmpA, HorizonTokens.CANVAS) > 200)
-                assertEquals(
-                    "Deterministic sunset artwork must render identically across instances",
-                    bitmapPixelSignature(bmpA),
-                    bitmapPixelSignature(bmpB),
-                )
-            } finally {
-                bmpA.recycle()
-                bmpB.recycle()
+                for (vehicleKind in MobileVehicleKindDto.entries) {
+                    val presentation = freshReplay().let { replay ->
+                        val session = checkNotNull(replay.session)
+                        replay.copy(
+                            session = session.copy(
+                                identity = checkNotNull(session.identity).copy(vehicleKind = vehicleKind),
+                            ),
+                        )
+                    }
+                    ride.applyDisplayPreferences(mobileDefaultRideDisplayPreferences(vehicleKind))
+                    ride.render(presentation)
+                    layoutView(ride, widthPx, heightPx)
+
+                    assertEquals(
+                        "Horizon logo missing for $vehicleKind at font scale $fontScale",
+                        true,
+                        children(ride).any { it.tag == "ride.horizon.logo" },
+                    )
+                    assertTrue("Horizon speed missing for $vehicleKind at font scale $fontScale", children(ride).any { it.tag == "ride.hero.speed" })
+                    assertTrue("Horizon battery missing for $vehicleKind at font scale $fontScale", children(ride).any { it.tag == "ride.readings.open" })
+                }
             }
         } finally {
             controller.pause().stop().destroy()
@@ -285,7 +275,6 @@ class LocalRideCockpitTest {
             ride.render(sampleAt(pwmPermille = 420, speedMmPerS = 12_700))
             layoutView(ride, 2200, 1080)
             assertTrue(tagged<View>(ride, "ride.hero.speed").width > 0)
-            assertTrue(tagged<View>(ride, "euc.ride.headroom").width > 0)
             assertTrue(tagged<View>(ride, "ride.readings.open").width > 0)
             assertTrue(tagged<View>(ride, "ride.horizon.more_readings").width > 0)
         } finally {
@@ -294,7 +283,7 @@ class LocalRideCockpitTest {
     }
 
     @Test
-    fun staleTelemetryClearsLiveSpeedAndHeadroomToTelemetryLost() {
+    fun staleTelemetryClearsLiveSpeedAndShowsTelemetryLost() {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
@@ -329,12 +318,8 @@ class LocalRideCockpitTest {
             layoutView(ride, 1080, 2200)
 
             val speed = tagged<TextView>(ride, "ride.hero.speed")
-            val headroom = tagged<HeadroomCockpitView>(ride, "euc.ride.headroom")
             check(speed.text.toString() != context.getString(R.string.unavailable)) {
                 "Fresh telemetry should show live speed"
-            }
-            check(headroom.contentDescription.toString().contains("65%")) {
-                "Fresh telemetry headroom should report 65%, was ${headroom.contentDescription}"
             }
 
             // Advance monotonic clock past the 2-second freshness window.
@@ -347,9 +332,6 @@ class LocalRideCockpitTest {
                 "Stale telemetry did not clear speed readout, got ${speed.text}"
             }
             val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
-            check(headroom.contentDescription.toString().contains(lostText)) {
-                "Stale headroom did not expose '$lostText', got ${headroom.contentDescription}"
-            }
             val warning = tagged<View>(ride, "ride.cockpit.warning")
             assertEquals(View.VISIBLE, warning.visibility)
             assertTrue(hasText(warning, lostText))
@@ -581,10 +563,10 @@ class LocalRideCockpitTest {
             ShadowLooper.idleMainLooper()
             val decor = checkNotNull(dialog.window?.decorView)
             assertTrue(hasText(decor, activity.getString(R.string.ride_face_horizon)))
-            assertTrue(hasText(decor, activity.getString(R.string.ride_display_palette_horizon_note)))
+            assertFalse(hasText(decor, activity.getString(R.string.ride_display_palette_horizon_note)))
+            assertFalse(children(decor).any { it.tag == "ride.display.palette.trail_pine" })
             assertNull(children(decor).firstOrNull { it.tag == "ride.display.envelope_ribbon" })
             tagged<View>(decor, "ride.display.face.horizon").performClick()
-            tagged<View>(decor, "ride.display.palette.trail_pine").performClick()
             tagged<SeekBar>(decor, "ride.display.alarm_seekbar").progress = 10 // 15% = 150 permille
             tagged<Switch>(decor, "ride.display.session_strip").isChecked = true
             val motorTempCheck = tagged<CheckBox>(decor, "ride.display.tile.motor_temperature")
@@ -597,7 +579,7 @@ class LocalRideCockpitTest {
             )
             val expectedAfterSave = custom.copy(
                 faceStyle = MobileRideFaceStyleDto.HORIZON,
-                palette = MobileRidePaletteDto.TRAIL_PINE,
+                palette = custom.palette,
                 alarmHeadroomPermille = 150u,
                 showSessionStrip = true,
                 tiles = custom.tiles + MobileRideTelemetryTileKindDto.MOTOR_TEMPERATURE,
@@ -796,7 +778,6 @@ class LocalRideCockpitTest {
 
             val unavailable = context.getString(R.string.unavailable)
             val speed = tagged<TextView>(ride, "ride.hero.speed")
-            val headroom = tagged<HeadroomCockpitView>(ride, "euc.ride.headroom")
             val batteryCard = tagged<View>(ride, "ride.readings.open")
             val footpad = tagged<TextView>(ride, "vesc.ride.footpad")
             val packVoltageTile = tagged<TextView>(ride, "ride.metric.tile.pack_voltage")
@@ -844,7 +825,6 @@ class LocalRideCockpitTest {
 
             val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
             val currentSpeed = tagged<TextView>(ride, "ride.hero.speed")
-            val currentHeadroom = tagged<HeadroomCockpitView>(ride, "euc.ride.headroom")
             val currentBatteryCard = tagged<View>(ride, "ride.readings.open")
             val currentFootpad = tagged<TextView>(ride, "vesc.ride.footpad")
             val currentPackVoltageTile = tagged<TextView>(ride, "ride.metric.tile.pack_voltage")
@@ -853,9 +833,6 @@ class LocalRideCockpitTest {
             val currentGpsTile = tagged<TextView>(ride, "ride.metric.tile.gps_speed")
             check(currentSpeed.text.toString() == CutoutUi(context).label("ride.hero.value.unavailable")) {
                 "Expected cleared speed after staleness timer, got ${currentSpeed.text}"
-            }
-            check(currentHeadroom.contentDescription.toString().contains(lostText)) {
-                "Expected Telemetry lost headroom description, got ${currentHeadroom.contentDescription}"
             }
             val warningBanner = tagged<View>(ride, "ride.cockpit.warning")
             check(warningBanner.visibility == View.VISIBLE && hasText(warningBanner, lostText)) {
@@ -891,7 +868,7 @@ class LocalRideCockpitTest {
     }
 
     @Test
-    fun largeTextAccessibilityLayoutShowsAssertiveWarningBannerForWarningsAndTelemetryLost() {
+    fun largeTextHorizonShowsAssertiveWarningBannerForWarningsAndTelemetryLost() {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
@@ -961,7 +938,6 @@ class LocalRideCockpitTest {
             ShadowLooper.idleMainLooper(2_100, TimeUnit.MILLISECONDS)
             layoutView(ride, 1080, 2200)
             val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
-            val unavailable = context.getString(R.string.unavailable)
             val staleWarningBanner = tagged<View>(ride, "ride.cockpit.warning")
             check(staleWarningBanner.visibility == View.VISIBLE && hasText(staleWarningBanner, lostText)) {
                 "Large-text warning banner did not announce Telemetry lost when stale"
@@ -969,12 +945,8 @@ class LocalRideCockpitTest {
             check(staleWarningBanner.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE) {
                 "Accessible warning banner lacked ACCESSIBILITY_LIVE_REGION_ASSERTIVE"
             }
-            check(tagged<TextView>(ride, "ride.accessible.metric.headroom").text.toString() == unavailable) {
-                "Large-text headroom metric remained populated when stale"
-            }
-            check(tagged<TextView>(ride, "ride.accessible.metric.vesc_voltage").text.toString() == unavailable) {
-                "Large-text voltage metric remained populated when stale"
-            }
+            assertTrue(tagged<View>(ride, "ride.hero.speed").width > 0)
+            assertTrue(tagged<View>(ride, "ride.readings.open").width > 0)
         } finally {
             controller.pause().stop().destroy()
         }

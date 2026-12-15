@@ -106,8 +106,8 @@ class RideHistoryPanel(
         tag = "ride_map_search"
         hint = context.getString(R.string.ride_map_search)
         textSize = 16f
-        setTextColor(ui.foreground)
-        setHintTextColor(ui.muted)
+        setTextColor(HorizonChromeColors.INK)
+        setHintTextColor(HorizonChromeColors.MUTED_INK)
         setSingleLine(true)
         background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
         setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
@@ -116,12 +116,12 @@ class RideHistoryPanel(
     }
     private val emptyStateCard = ui.column().apply {
         tag = "ride_history_empty_state_card"
-        background = ui.rounded(18, ui.card, outlined = true)
+        background = ui.rounded(18, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         visibility = View.GONE
     }
     private val rows = ui.column()
-    private val message = ui.text("", 14f, false, ui.muted)
+    private val message = ui.text("", 14f, false, HorizonChromeColors.MUTED_INK)
     private var searchRunnable: Runnable? = null
     private var suppressSearchWatcher = false
     private var exportError: String? = null
@@ -141,6 +141,7 @@ class RideHistoryPanel(
     init {
         isFillViewport = true
         clipToPadding = false
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         content.setPadding(0, 0, 0, ui.dp(12))
         addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(listContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -204,7 +205,7 @@ class RideHistoryPanel(
 
         listContainer.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         filters.setPadding(ui.dp(4), 0, ui.dp(4), 0)
-        filters.background = ui.rounded(14, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
+        filters.background = ui.rounded(14, HorizonChromeColors.ELEVATED_SURFACE, false).also { it.setStroke(ui.dp(1), HorizonChromeColors.DIVIDER) }
         filters.addView(dateFilter, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
         filters.addView(ui.divider(), LinearLayout.LayoutParams(ui.dp(1), ui.dp(20)))
         filters.addView(vehicleFilter, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
@@ -311,12 +312,12 @@ class RideHistoryPanel(
 
     private fun addRollupMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
         val cell = ui.column()
-        cell.addView(ui.text(context.getString(labelRes), 12f, false, ui.muted).apply {
+        cell.addView(ui.text(context.getString(labelRes), 12f, false, HorizonChromeColors.MUTED_INK).apply {
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
         })
-        val value = ui.text(context.getString(R.string.unavailable), 16f, true, ui.foreground).apply {
+        val value = ui.text(context.getString(R.string.unavailable), 16f, true, HorizonChromeColors.INK).apply {
             tag = valueTag
             fontFeatureSettings = "tnum"
             maxLines = 1
@@ -334,10 +335,10 @@ class RideHistoryPanel(
             button.isSelected = selected
             button.background = RippleDrawable(
                 ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x22000000),
-                InsetDrawable(ui.rounded(9, if (selected) ui.background else ui.card, false), 0, ui.dp(5), 0, ui.dp(5)),
+                InsetDrawable(ui.rounded(9, if (selected) HorizonChromeColors.CANVAS else HorizonChromeColors.ELEVATED_SURFACE, false), 0, ui.dp(5), 0, ui.dp(5)),
                 null,
             )
-            button.setTextColor(if (selected) ui.foreground else ui.muted)
+            button.setTextColor(if (selected) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
             button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
         }
     }
@@ -543,10 +544,10 @@ class RideHistoryPanel(
                         setPadding(ui.dp(2), ui.dp(4), ui.dp(2), ui.dp(4))
                         contentDescription = "$monthTitle. $summaryText"
                     }
-                    val titleView = ui.text(monthTitle, 15f, true, ui.foreground).apply {
+                    val titleView = ui.text(monthTitle, 15f, true, HorizonChromeColors.INK).apply {
                         isAccessibilityHeading = true
                     }
-                    val totalsView = ui.text(summaryText, 13f, true, ui.muted).apply {
+                    val totalsView = ui.text(summaryText, 13f, true, HorizonChromeColors.MUTED_INK).apply {
                         fontFeatureSettings = "tnum"
                         gravity = Gravity.END
                     }
@@ -571,7 +572,7 @@ class RideHistoryPanel(
                     }
                     groupIndex += 1
 
-                    groupRides.forEachIndexed { index, ride ->
+                    groupRides.forEach { ride ->
                         val key = rideIdKey(ride.id)
                         val projectedThumb = state.projectedThumbnails[key].orEmpty()
                         val thumbPoints = state.contextThumbnailPoints[key].orEmpty()
@@ -579,7 +580,7 @@ class RideHistoryPanel(
                         row.setOnClickListener { openRide(ride) }
                         rideRowsByKey[key] = row
                         rows.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            if (index > 0) topMargin = ui.dp(8)
+                            topMargin = 0
                         })
                     }
                 }
@@ -625,7 +626,7 @@ class RideHistoryPanel(
             isAccessibilityHeading = true
         })
         emptyStateCard.addView(
-            ui.text(body, 14f, false, ui.muted),
+            ui.text(body, 14f, false, HorizonChromeColors.MUTED_INK),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) },
         )
         emptyStateCard.addView(
@@ -651,6 +652,7 @@ class RideHistoryPanel(
             tag = "ride_history_${ride.id.bytes.contentHashCode()}"
             setPadding(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(8))
             background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             isClickable = true
             isFocusable = true
             minimumHeight = ui.dp(76)
@@ -659,7 +661,7 @@ class RideHistoryPanel(
         }
         val identity = ui.column().apply {
             addView(ui.text(vehicleLabel(ride), 15f, true))
-            addView(ui.text("${recordedAt(ride.createdAtMilliseconds)} · ${elapsed(ride)}", 13f, false, ui.muted),
+            addView(ui.text("${recordedAt(ride.createdAtMilliseconds)} · ${elapsed(ride)}", 13f, false, HorizonChromeColors.MUTED_INK),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         }
         val measurements = ui.column().apply {
@@ -700,7 +702,7 @@ class RideHistoryPanel(
             card.addView(measurements, LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(10) })
         }
         card.addView(android.widget.ImageView(context).apply {
-            setImageDrawable(CutoutIcon(CutoutSymbol.CHEVRON, ui.muted))
+            setImageDrawable(CutoutIcon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(ui.dp(16), ui.dp(20)).apply { marginStart = ui.dp(10) })
         return card
@@ -731,7 +733,7 @@ class RideHistoryPanel(
         detailContainer.addView(ui.text(context.getString(R.string.ride_map_detail), 22f, true).apply {
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(14) })
-        detailContainer.addView(ui.text(recordedAt(ride.createdAtMilliseconds), 15f, false, ui.muted),
+        detailContainer.addView(ui.text(recordedAt(ride.createdAtMilliseconds), 15f, false, HorizonChromeColors.MUTED_INK),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
         detailContainer.addView(ui.text(vehicleLabel(ride), 16f, true),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
@@ -750,7 +752,7 @@ class RideHistoryPanel(
             R.string.live_map_climb to climbText,
         ).forEachIndexed { index, (labelRes, valueText) ->
             val cell = ui.column().apply {
-                addView(ui.text(context.getString(labelRes), 12f, false, ui.muted))
+                addView(ui.text(context.getString(labelRes), 12f, false, HorizonChromeColors.MUTED_INK))
                 addView(ui.text(valueText, 19f, true).apply { fontFeatureSettings = "tnum" },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
             }
@@ -766,7 +768,7 @@ class RideHistoryPanel(
         }
         summaryCard.addView(statsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         summaryCard.addView(
-            ui.text("${context.getString(R.string.ride_map_moving_time, moving(ride))} · ${context.getString(R.string.ride_map_average_speed)} ${averageSpeed(ride)}", 13f, false, ui.muted),
+            ui.text("${context.getString(R.string.ride_map_moving_time, moving(ride))} · ${context.getString(R.string.ride_map_average_speed)} ${averageSpeed(ride)}", 13f, false, HorizonChromeColors.MUTED_INK),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
         )
         detailContainer.addView(summaryCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
@@ -820,14 +822,14 @@ class RideHistoryPanel(
                 MobileRideMapRoutePresenceDto.VISIBLE -> {
                     if (projectedRoute.backgroundGapCount > 0uL) {
                         detailContainer.addView(
-                            ui.text(context.getString(R.string.live_map_route_interrupted), 13f, false, ui.highContrastCaution),
+                            ui.text(context.getString(R.string.live_map_route_interrupted), 13f, false, HorizonChromeColors.PEACH),
                             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
                         )
                     }
                 }
                 MobileRideMapRoutePresenceDto.EMPTY_VIEWPORT, MobileRideMapRoutePresenceDto.EMPTY_RIDE -> {
                     detailContainer.addView(
-                        ui.text(context.getString(R.string.ride_map_no_route), 14f, false, ui.muted),
+                        ui.text(context.getString(R.string.ride_map_no_route), 14f, false, HorizonChromeColors.MUTED_INK),
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
                     )
                 }
@@ -860,7 +862,7 @@ class RideHistoryPanel(
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         }
         if (state.loading) {
-            detailContainer.addView(ui.text(context.getString(R.string.ride_map_loading), 14f, false, ui.muted),
+            detailContainer.addView(ui.text(context.getString(R.string.ride_map_loading), 14f, false, HorizonChromeColors.MUTED_INK),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         }
         detailContainer.addView(
@@ -876,9 +878,9 @@ class RideHistoryPanel(
         detailContainer.addView(
             ui.gloveButton(
                 title = context.getString(R.string.ride_map_export_json),
-                fill = ui.card,
-                textColor = ui.foreground,
-                borderColor = ui.drawerBorder,
+                fill = HorizonChromeColors.ELEVATED_SURFACE,
+                textColor = HorizonChromeColors.INK,
+                borderColor = HorizonChromeColors.DIVIDER,
                 minHeightDp = 56,
             ) { export(ride) }.apply { tag = "ride_detail_export_button" },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
@@ -900,16 +902,16 @@ class RideHistoryPanel(
             isAccessibilityHeading = true
         })
         body.addView(
-            ui.text(context.getString(R.string.ride_detail_share_subtitle), 13f, false, ui.muted),
+            ui.text(context.getString(R.string.ride_detail_share_subtitle), 13f, false, HorizonChromeColors.MUTED_INK),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) },
         )
         val metricsRow = ui.row()
         val distCell = ui.column().apply {
-            addView(ui.text(context.getString(R.string.live_map_distance), 12f, false, ui.muted))
+            addView(ui.text(context.getString(R.string.live_map_distance), 12f, false, HorizonChromeColors.MUTED_INK))
             addView(ui.text(distance(ride), 19f, true).apply { fontFeatureSettings = "tnum" })
         }
         val timeCell = ui.column().apply {
-            addView(ui.text(context.getString(R.string.ride_history_rollup_time), 12f, false, ui.muted))
+            addView(ui.text(context.getString(R.string.ride_history_rollup_time), 12f, false, HorizonChromeColors.MUTED_INK))
             addView(ui.text(elapsed(ride), 19f, true).apply { fontFeatureSettings = "tnum" })
         }
         metricsRow.addView(distCell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -920,16 +922,16 @@ class RideHistoryPanel(
             tag = "ride_detail_share_include_route"
             text = context.getString(R.string.ride_detail_share_include_route)
             textSize = 16f
-            setTextColor(ui.foreground)
+            setTextColor(HorizonChromeColors.INK)
             isChecked = false
             minimumHeight = ui.dp(48)
         }
         body.addView(includeRouteSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
 
         val warningBox = ui.column().apply {
-            background = ui.rounded(14, ui.card, outlined = true)
+            background = ui.rounded(14, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-            addView(ui.text(context.getString(R.string.ride_detail_share_route_warning), 13f, false, ui.muted))
+            addView(ui.text(context.getString(R.string.ride_detail_share_route_warning), 13f, false, HorizonChromeColors.MUTED_INK))
         }
         body.addView(warningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
 
@@ -952,7 +954,7 @@ class RideHistoryPanel(
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
                 isAllCaps = false
-                setTextColor(ui.foreground)
+                setTextColor(HorizonChromeColors.INK)
             }
         }
         dialog.show()
@@ -1002,8 +1004,8 @@ class RideHistoryPanel(
         detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_timeline), 18f, true), spaced())
         when {
             state.musicError != null || history?.status == MobileMusicHistoryStatusDto.UNAVAILABLE ->
-                detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_unavailable), 14f, false, ui.muted), spaced())
-            events.isEmpty() -> detailContainer.addView(ui.text(context.getString(musicStateString(retainedState)), 14f, false, ui.muted), spaced())
+                detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_unavailable), 14f, false, HorizonChromeColors.MUTED_INK), spaced())
+            events.isEmpty() -> detailContainer.addView(ui.text(context.getString(musicStateString(retainedState)), 14f, false, HorizonChromeColors.MUTED_INK), spaced())
             else -> events.forEachIndexed { index, event ->
                 val item = event.title?.takeIf(String::isNotBlank) ?: context.getString(R.string.ride_map_music_event_no_title)
                 val artist = event.artist?.takeIf(String::isNotBlank)
@@ -1022,7 +1024,7 @@ class RideHistoryPanel(
                     isFocusable = true
                     minimumHeight = ui.dp(44)
                     setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
-                    background = ui.rounded(12, ui.card, outlined = true)
+                    background = ui.rounded(12, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
                     setOnClickListener {
                         activeTimelineView?.seekToElapsedMs(detailEvents[index].elapsedMs)
                     }
@@ -1062,15 +1064,15 @@ class RideHistoryPanel(
             val selected = activeIndex == index
             row.isSelected = selected
             row.background = if (selected) {
-                ui.rounded(12, ui.background, outlined = false).apply {
-                    setStroke(ui.dp(2).coerceAtLeast(1), ui.brand)
+                ui.rounded(12, HorizonChromeColors.CANVAS, outlined = false).apply {
+                    setStroke(ui.dp(2).coerceAtLeast(1), HorizonChromeColors.PEACH)
                 }
             } else {
-                ui.rounded(12, ui.card, outlined = true)
+                ui.rounded(12, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
             }
             row.findViewWithTag<TextView>("ride_map_music_event_label_$index")?.apply {
                 setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(if (selected) ui.foreground else ui.muted)
+                setTextColor(if (selected) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
             }
         }
     }

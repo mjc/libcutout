@@ -37,13 +37,12 @@ class PhoneAlarmPanel(
         minimumHeight = ui.dp(48)
         tag = "phone-alarm.enabled"
         thumbTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
+        trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.DIVIDER),
+        )
     }
-    private val dutyTitle = ui.text(
-        context.getString(R.string.phone_alarm_pwm_section),
-        14f,
-        true,
-        ui.brand,
-    ).apply { isAccessibilityHeading = true }
+    private val dutyTitle = ui.text(context.getString(R.string.phone_alarm_pwm_section), 14f, true, HorizonChromeColors.PEACH).apply { isAccessibilityHeading = true }
     private val dutyValue = ui.text("", 32f, true).apply {
         tag = "phone-alarm.pwm-duty.value"
     }
@@ -98,13 +97,10 @@ class PhoneAlarmPanel(
     private val openSettings = ui.action(context.getString(R.string.phone_alarm_open_settings)) {
         openNotificationSettings()
     }.apply { tag = "phone-alarm.permission.settings" }
-    private val previewButton = ui.action(
-        resolveString(context, "phone_alarm_preview_button", "Preview alarm"),
-        primary = true,
-    ) { showPreview() }.apply { tag = "phone-alarm.preview" }
+    private val previewButton = HorizonScreenChrome.buildPrimaryButton(context, resolveString(context, "phone_alarm_preview_button", "Preview alarm"), "phone-alarm.preview") { showPreview() }.apply { tag = "phone-alarm.preview" }
     private val previewCard = ui.column().apply {
         tag = "phone-alarm.preview-card"
-        background = ui.rounded(18)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         visibility = GONE
     }
@@ -130,7 +126,7 @@ class PhoneAlarmPanel(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         setPadding(0, 0, 0, 0)
         addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.phone_alarm_title), "", HorizonHeaderStyle.DETAIL))
         addView(ui.space(4))
@@ -146,7 +142,7 @@ class PhoneAlarmPanel(
         configured.addView(ui.space(18))
 
         val thresholdCard = ui.column().apply {
-            background = ui.rounded(18)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
             setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         }
         thresholdCard.addView(dutyTitle)
@@ -176,7 +172,7 @@ class PhoneAlarmPanel(
             addView(ui.space(2))
             addView(authorization)
         }
-        notificationsRow.addView(ui.icon(CutoutSymbol.BELL, ui.brand, 22))
+        notificationsRow.addView(ui.icon(CutoutSymbol.BELL, HorizonChromeColors.PEACH, 22))
         notificationsRow.addView(
             notificationLabels,
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12) },

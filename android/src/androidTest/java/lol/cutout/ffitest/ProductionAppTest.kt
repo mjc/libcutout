@@ -41,7 +41,7 @@ open class ProductionAppTest {
             activity.render(replay.copy())
             check(activity.window.decorView.findViewWithTag<TextView>("ride.hero.speed") === speed)
             check(speed.text.toString() == before)
-            check(activity.window.decorView.findViewWithTag<View>("euc.ride.headroom") != null)
+            check(activity.window.decorView.findViewWithTag<View>("ride.horizon.more_readings") != null)
         }
     }
 

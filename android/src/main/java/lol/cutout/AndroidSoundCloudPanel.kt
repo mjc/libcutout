@@ -33,8 +33,8 @@ class AndroidSoundCloudPanel(
         hint = context.getString(R.string.music_soundcloud_search)
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_SEARCH
-        setTextColor(ui.foreground)
-        setHintTextColor(ui.muted)
+        setTextColor(HorizonChromeColors.INK)
+        setHintTextColor(HorizonChromeColors.MUTED_INK)
         setBackgroundColor(Color.TRANSPARENT)
         setPadding(0, ui.dp(10), 0, ui.dp(10))
         tag = "music.soundcloud.search-field"
@@ -46,7 +46,7 @@ class AndroidSoundCloudPanel(
             } else false
         }
     }
-    private val searchButton = ui.text(context.getString(R.string.music_soundcloud_search), 17f, true, ui.brand).apply {
+    private val searchButton = ui.text(context.getString(R.string.music_soundcloud_search), 17f, true, HorizonChromeColors.PEACH).apply {
         gravity = Gravity.CENTER_VERTICAL
         minHeight = ui.dp(44)
         setPadding(ui.dp(4), 0, ui.dp(8), 0)
@@ -62,7 +62,7 @@ class AndroidSoundCloudPanel(
         visibility = View.GONE
         contentDescription = context.getString(R.string.music_soundcloud_searching)
     }
-    private val searchProgressText = ui.text(context.getString(R.string.music_soundcloud_searching), 14f, color = ui.muted)
+    private val searchProgressText = ui.text(context.getString(R.string.music_soundcloud_searching), 14f, color = HorizonChromeColors.MUTED_INK)
     private val searchProgress = ui.row().apply {
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
@@ -70,19 +70,19 @@ class AndroidSoundCloudPanel(
         addView(ui.space(0), LayoutParams(ui.dp(8), 1))
         addView(searchProgressText, LayoutParams(-2, -2))
     }
-    private val error = ui.text("", 14f, color = ui.red).apply {
+    private val error = ui.text("", 14f, color = 0xFFFF8A8A.toInt()).apply {
         tag = "music.soundcloud.error"
         visibility = View.GONE
     }
     private val currentSection = section().apply { visibility = View.GONE }
     private val currentTitle = ui.text("", 20f, true).apply { tag = "music.soundcloud.current-title" }
-    private val currentUploader = ui.text("", 15f, color = ui.muted).apply { tag = "music.soundcloud.current-uploader" }
-    private val currentElapsed = ui.text("", 14f, color = ui.muted).apply {
+    private val currentUploader = ui.text("", 15f, color = HorizonChromeColors.MUTED_INK).apply { tag = "music.soundcloud.current-uploader" }
+    private val currentElapsed = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK).apply {
         tag = "music.soundcloud.elapsed"
         setFontFeatureSettings("tnum")
         contentDescription = context.getString(R.string.music_soundcloud_elapsed, 0, 0)
     }
-    private val trackLink = ui.text(context.getString(R.string.music_soundcloud_track_link), 15f, color = ui.brand).apply {
+    private val trackLink = ui.text(context.getString(R.string.music_soundcloud_track_link), 15f, color = HorizonChromeColors.PEACH).apply {
         minHeight = ui.dp(44)
         gravity = Gravity.CENTER_VERTICAL
         tag = "music.soundcloud.track-link"
@@ -119,7 +119,7 @@ class AndroidSoundCloudPanel(
         contentDescription = context.getString(R.string.music_soundcloud_searching)
     }
     private val resultsSection = section().apply { visibility = View.GONE }
-    private val resultsHeader = ui.text(context.getString(R.string.music_soundcloud_search), 15f, true, ui.muted).apply {
+    private val resultsHeader = ui.text(context.getString(R.string.music_soundcloud_search), 15f, true, HorizonChromeColors.MUTED_INK).apply {
         visibility = View.GONE
     }
     private val results = ui.column()
@@ -131,6 +131,7 @@ class AndroidSoundCloudPanel(
     init {
         orientation = VERTICAL
         tag = "music.soundcloud.player"
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(20))
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(value: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -188,8 +189,9 @@ class AndroidSoundCloudPanel(
     }
 
     private fun section() = ui.column().apply {
+        setBackgroundColor(0xFF1C1725.toInt())
         setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
-        background = ui.rounded(12, ui.card, false)
+        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1C1725.toInt(), radiusDp = 14f)
         clipToOutline = true
     }
 
@@ -262,7 +264,7 @@ class AndroidSoundCloudPanel(
         accessibilityDelegate = buttonRole()
         val metadata = ui.column()
         metadata.addView(ui.text(track.title, 16f, true), LayoutParams(-1, -2))
-        metadata.addView(ui.text(track.uploader, 14f, color = ui.muted), LayoutParams(-1, -2))
+        metadata.addView(ui.text(track.uploader, 14f, color = HorizonChromeColors.MUTED_INK), LayoutParams(-1, -2))
         addView(metadata, LayoutParams(0, -2, 1f))
         addView(iconTarget(
             android.R.drawable.ic_media_play,
@@ -296,7 +298,7 @@ class AndroidSoundCloudPanel(
         accessibilityDelegate = buttonRole()
         addView(ImageView(context).apply {
             setImageResource(icon)
-            imageTintList = ColorStateList.valueOf(ui.foreground)
+            imageTintList = ColorStateList.valueOf(HorizonChromeColors.INK)
             contentDescription = null
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             layoutParams = FrameLayout.LayoutParams(ui.dp(24), ui.dp(24), Gravity.CENTER)
@@ -333,7 +335,7 @@ class AndroidSoundCloudPanel(
     }.getOrDefault(false)
 
     private fun ripple() = RippleDrawable(
-        ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x14000000),
+        ColorStateList.valueOf(0x22FFF5E8),
         null,
         null,
     )

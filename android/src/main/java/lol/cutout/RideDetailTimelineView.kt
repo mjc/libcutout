@@ -125,11 +125,11 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     private var updatingSeekBar = false
 
     private val titleView = ui.text(context.getString(R.string.ride_detail_timeline_title), 18f, true)
-    private val gapBadgeView = ui.text(context.getString(R.string.ride_detail_cursor_gap), 12f, true, ui.highContrastCaution).apply {
+    private val gapBadgeView = ui.text(context.getString(R.string.ride_detail_cursor_gap), 12f, true, HorizonChromeColors.PEACH).apply {
         tag = "ride_detail_cursor_gap"
         setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3))
-        background = ui.rounded(8, ui.background, outlined = true).apply {
-            setStroke(ui.dp(1).coerceAtLeast(1), ui.highContrastCaution)
+        background = ui.rounded(8, HorizonChromeColors.CANVAS, outlined = true).apply {
+            setStroke(ui.dp(1).coerceAtLeast(1), HorizonChromeColors.PEACH)
         }
         visibility = View.GONE
     }
@@ -152,7 +152,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         min = 0
         max = 1
     }
-    private val dragHintView = ui.text(context.getString(R.string.ride_detail_drag_hint), 12f, false, ui.muted).apply {
+    private val dragHintView = ui.text(context.getString(R.string.ride_detail_drag_hint), 12f, false, HorizonChromeColors.MUTED_INK).apply {
         tag = "ride_detail_drag_hint"
     }
 
@@ -264,14 +264,14 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        background = ui.rounded(18, ui.card, outlined = true)
-        readoutCard.background = ui.rounded(12, ui.background, outlined = true)
-        titleView.setTextColor(ui.foreground)
-        dragHintView.setTextColor(ui.muted)
-        for (i in 0 until metricLabelViews.size) metricLabelViews[i].setTextColor(ui.muted)
-        gapBadgeView.setTextColor(ui.highContrastCaution)
-        gapBadgeView.background = ui.rounded(8, ui.background, outlined = true).apply {
-            setStroke(ui.dp(1).coerceAtLeast(1), ui.highContrastCaution)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+        readoutCard.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 12f)
+        titleView.setTextColor(HorizonChromeColors.INK)
+        dragHintView.setTextColor(HorizonChromeColors.MUTED_INK)
+        for (i in 0 until metricLabelViews.size) metricLabelViews[i].setTextColor(HorizonChromeColors.MUTED_INK)
+        gapBadgeView.setTextColor(HorizonChromeColors.PEACH)
+        gapBadgeView.background = ui.rounded(8, HorizonChromeColors.CANVAS, outlined = true).apply {
+            setStroke(ui.dp(1).coerceAtLeast(1), HorizonChromeColors.PEACH)
         }
         updateLegend(timeline)
         chartView.refreshPalette()
@@ -280,14 +280,14 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
 
     private fun addMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
         val cell = ui.column()
-        val labelView = ui.text(context.getString(labelRes), 11.5f, false, ui.muted).apply {
+        val labelView = ui.text(context.getString(labelRes), 11.5f, false, HorizonChromeColors.MUTED_INK).apply {
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
         }
         metricLabelViews += labelView
         cell.addView(labelView)
-        val value = ui.text(context.getString(R.string.unavailable), 15f, true, ui.foreground).apply {
+        val value = ui.text(context.getString(R.string.unavailable), 15f, true, HorizonChromeColors.INK).apply {
             tag = valueTag
             fontFeatureSettings = "tnum"
             maxLines = 1
@@ -374,16 +374,16 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         val gapLabel = context.getString(R.string.ride_detail_cursor_gap)
         val elapsedText = RideMetricFormatting.duration(cursor.cursorElapsedMs)
         elapsedValueView.text = elapsedText
-        elapsedValueView.setTextColor(ui.foreground)
+        elapsedValueView.setTextColor(HorizonChromeColors.INK)
         gapBadgeView.visibility = if (cursor.inGap) View.VISIBLE else View.GONE
 
         if (cursor.inGap) {
             speedValueView.text = gapLabel
-            speedValueView.setTextColor(ui.highContrastCaution)
+            speedValueView.setTextColor(HorizonChromeColors.PEACH)
             headroomValueView.text = unavailable
-            headroomValueView.setTextColor(ui.muted)
+            headroomValueView.setTextColor(HorizonChromeColors.MUTED_INK)
             batteryValueView.text = unavailable
-            batteryValueView.setTextColor(ui.muted)
+            batteryValueView.setTextColor(HorizonChromeColors.MUTED_INK)
             chartView.stateDescription = "$elapsedText, $gapLabel"
             return
         }
@@ -392,17 +392,17 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
         } ?: unavailable
         speedValueView.text = speedText
-        speedValueView.setTextColor(if (cursor.speedMmPerS != null) HorizonChromeColors.INK else ui.muted)
+        speedValueView.setTextColor(if (cursor.speedMmPerS != null) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
 
         val headroomText = cursor.headroomPermille?.let {
             "${ridePermillePercentLabel(it.toLong()).text}%"
         } ?: unavailable
         headroomValueView.text = headroomText
-        headroomValueView.setTextColor(if (cursor.headroomPermille != null) ui.foreground else ui.muted)
+        headroomValueView.setTextColor(if (cursor.headroomPermille != null) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
 
         val batteryText = cursor.batteryPercent?.let { "${it.toInt()}%" } ?: unavailable
         batteryValueView.text = batteryText
-        batteryValueView.setTextColor(if (cursor.batteryPercent != null) ui.foreground else ui.muted)
+        batteryValueView.setTextColor(if (cursor.batteryPercent != null) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
 
         chartView.stateDescription = "$elapsedText, $speedText, $headroomText, $batteryText"
     }
@@ -412,8 +412,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         val hasHeadroom = timeline.points.any { it.headroomPermille != null }
         val hasBattery = timeline.points.any { it.batteryPercent != null }
         val items = buildList {
-            add(LegendItem(context.getString(R.string.ride_detail_cursor_speed), ui.brand))
-            if (hasHeadroom) add(LegendItem(context.getString(R.string.ride_detail_cursor_headroom), ui.highContrastGreen))
+            add(LegendItem(context.getString(R.string.ride_detail_cursor_speed), HorizonChromeColors.PEACH))
+            if (hasHeadroom) add(LegendItem(context.getString(R.string.ride_detail_cursor_headroom), HorizonChromeColors.MINT))
             if (hasBattery) add(LegendItem(context.getString(R.string.ride_detail_cursor_battery), ui.cyan))
         }
         items.forEachIndexed { index, item ->
@@ -422,7 +422,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 background = ui.rounded(4, item.color, outlined = false)
             }
             chip.addView(dot, LayoutParams(ui.dp(8), ui.dp(8)))
-            chip.addView(ui.text(item.label, 12f, false, ui.muted).apply {
+            chip.addView(ui.text(item.label, 12f, false, HorizonChromeColors.MUTED_INK).apply {
                 setPadding(ui.dp(5), 0, 0, 0)
             })
             legendRow.addView(
@@ -497,15 +497,15 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         }
 
         fun refreshPalette() {
-            bgPaint.color = ui.background
-            gridPaint.color = ui.stroke
-            val caution = ui.highContrastCaution
+            bgPaint.color = HorizonChromeColors.CANVAS
+            gridPaint.color = HorizonChromeColors.DIVIDER
+            val caution = HorizonChromeColors.PEACH
             gapFillPaint.color = Color.argb(44, Color.red(caution), Color.green(caution), Color.blue(caution))
             gapBorderPaint.color = Color.argb(140, Color.red(caution), Color.green(caution), Color.blue(caution))
-            speedPaint.color = ui.brand
-            headroomPaint.color = ui.highContrastGreen
+            speedPaint.color = HorizonChromeColors.PEACH
+            headroomPaint.color = HorizonChromeColors.MINT
             batteryPaint.color = ui.cyan
-            cursorLinePaint.color = ui.foreground
+            cursorLinePaint.color = HorizonChromeColors.INK
             updateSpeedFillShader(height)
             invalidate()
         }
@@ -588,7 +588,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             if (timeline.points.isEmpty() && effectiveDuration == 0uL) return
             val span = effectiveDuration.coerceAtLeast(1uL).toDouble()
             val cursorX = plotLeft + ((activeCursor.cursorElapsedMs.toDouble() / span).coerceIn(0.0, 1.0) * (plotRight - plotLeft)).toFloat()
-            cursorLinePaint.color = if (activeCursor.inGap) ui.highContrastCaution else ui.foreground
+            cursorLinePaint.color = if (activeCursor.inGap) HorizonChromeColors.PEACH else HorizonChromeColors.INK
             canvas.drawLine(cursorX, plotTop, cursorX, plotBottom, cursorLinePaint)
 
             if (!activeCursor.inGap) {
@@ -598,7 +598,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 if (point != null && speedMmPerS != null) {
                     val norm = (abs(speedMmPerS.toLong()).toFloat() / geometry.maxSpeedMmPerS).coerceIn(0f, 1f)
                     val dotY = plotBottom - norm * (plotBottom - plotTop)
-                    dotPaint.color = ui.brand
+                    dotPaint.color = HorizonChromeColors.PEACH
                     canvas.drawCircle(cursorX, dotY, cursorDotRadius, dotPaint)
                 }
             }

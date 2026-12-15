@@ -15,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -71,7 +70,6 @@ class DevicePickerPanel(
     private val ui = CutoutUi(appContext)
     private val apricotFill = HorizonChromeColors.PEACH
     private val apricotInk = HorizonChromeColors.BANNER_INK
-    private val apricotBorder = HorizonChromeColors.PEACH
     private val content = ui.column()
     private val header = ui.row()
 
@@ -143,8 +141,8 @@ class DevicePickerPanel(
         gravity = Gravity.CENTER_VERTICAL
         setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         background = RippleDrawable(
-            ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
-            ui.rounded(18),
+            ColorStateList.valueOf(0x22FFF5E8),
+            HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f),
             null,
         )
         minimumHeight = ui.dp(64)
@@ -194,10 +192,27 @@ class DevicePickerPanel(
         setPadding(0, ui.dp(4), 0, ui.dp(4))
         background = HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
     }
-    private val recoveryText = ui.text("", 14f, false, ui.muted)
-    private val recoveryAction = ui.action("", primary = true) { }.apply { tag = "picker_recovery_primary" }
-    private val settingsAction = ui.action(appContext.getString(R.string.picker_open_settings)) { onOpenSettings() }
-        .apply { tag = "picker_recovery_settings" }
+    private val recoveryText = HorizonScreenChrome.buildInfoBox(appContext, "").apply { text = "" }
+    private val recoveryAction = Button(appContext).apply {
+        tag = "picker_recovery_primary"
+        isAllCaps = false
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textSize = 16f
+        minHeight = ui.dp(56)
+        minimumHeight = ui.dp(56)
+        setTextColor(HorizonChromeColors.BANNER_INK)
+        background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.PEACH)
+    }
+    private val settingsAction = Button(appContext).apply {
+        tag = "picker_recovery_settings"
+        isAllCaps = false
+        text = appContext.getString(R.string.picker_open_settings)
+        setTextColor(HorizonChromeColors.INK)
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
+        background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.SECONDARY_BUTTON_FILL)
+        setOnClickListener { onOpenSettings() }
+    }
     private var renderedOrder: List<String> = emptyList()
     private var renderedRecovery: List<Boolean>? = null
 
@@ -231,7 +246,10 @@ class DevicePickerPanel(
             HorizonHeaderStyle.ROOT,
         )
         horizonHeader.titleView.contentDescription = appContext.getString(R.string.picker_title)
-        content.addView(horizonHeader, LinearLayout.LayoutParams(-1, -2))
+        content.addView(horizonHeader, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = -ui.dp(20)
+            rightMargin = -ui.dp(20)
+        })
 
         buildLastConnectedCard()
         content.addView(lastVehicleCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
@@ -281,7 +299,7 @@ class DevicePickerPanel(
         val spinner = ProgressBar(appContext).apply {
             tag = "picker_spinner"
             isIndeterminate = true
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(ui.yellow)
+            indeterminateTintList = ColorStateList.valueOf(HorizonChromeColors.MINT)
         }
         indicator.addView(spinner, FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER))
         content.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
@@ -294,8 +312,7 @@ class DevicePickerPanel(
 
         val demoSection = ui.column().apply {
             tag = "picker_demo_section"
-            setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
-            background = ui.rounded(20)
+            setPadding(0, 0, 0, 0)
         }
         demoSection.addView(ui.text(appContext.getString(R.string.demo_section_title), 18f, true).apply {
             tag = "picker_demo_header"
@@ -307,22 +324,19 @@ class DevicePickerPanel(
         )
         demoProfileButtons.forEachIndexed { index, spec ->
             val label = appContext.getString(spec.labelRes)
-            val button = ui.gloveButton(
-                title = label,
-                fill = ui.background,
-                textColor = ui.foreground,
-                borderColor = ui.stroke,
-                borderWidthDp = 1f,
-                minHeightDp = 52,
-            ) {
-                onStartDemo(spec.profile)
-            }.apply {
-                tag = spec.buttonTag
-                maxLines = 2
+            val button = HorizonScreenChrome.buildFlatRow(
+                appContext,
+                label,
+                leadingIcon = null,
+                showChevron = true,
+                showBottomDivider = true,
+                tag = spec.buttonTag,
+                onClick = { onStartDemo(spec.profile) },
+            ).apply {
                 contentDescription = label
             }
             demoSection.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(if (index == 0) 12 else 8)
+                topMargin = ui.dp(if (index == 0) 4 else 0)
             })
         }
         content.addView(demoSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(20) })
@@ -454,7 +468,7 @@ class DevicePickerPanel(
                 appContext.getString(R.string.picker_last_connected),
                 13f,
                 true,
-                if (ui.dark) HorizonTokens.PEACH else ui.brand,
+                HorizonChromeColors.PEACH,
             ).apply { isAccessibilityHeading = true },
             LinearLayout.LayoutParams(0, -2, 1f),
         )
@@ -550,13 +564,7 @@ class DevicePickerPanel(
                 lastVehicleConnect.isEnabled = true
                 lastVehicleConnect.text = appContext.getString(R.string.picker_connect)
                 lastVehicleConnect.setTextColor(apricotInk)
-                lastVehicleConnect.background = RippleDrawable(
-                    ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                    ui.rounded(14, apricotFill, outlined = false).apply {
-                        setStroke(ui.dp(1).coerceAtLeast(1), apricotBorder)
-                    },
-                    null,
-                )
+                lastVehicleConnect.background = HorizonScreenChrome.clickableBackground(appContext, apricotFill, 14f)
                 lastVehicleConnect.contentDescription = appContext.getString(R.string.picker_connect_device, primaryName)
                 lastVehicleConnect.setOnClickListener {
                     pendingGarageConnectId = heroId
@@ -568,22 +576,15 @@ class DevicePickerPanel(
                 lastVehicleConnect.isEnabled = false
                 lastVehicleConnect.text = appContext.getString(R.string.garage_connecting)
                 lastVehicleConnect.setTextColor(ui.muted)
-                lastVehicleConnect.background = ui.rounded(14, ui.background, outlined = true)
+                lastVehicleConnect.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.SECONDARY_BUTTON_FILL)
                 lastVehicleConnect.contentDescription = appContext.getString(R.string.garage_connecting)
                 lastVehicleConnect.setOnClickListener(null)
             }
             GarageActionState.RETRY -> {
                 lastVehicleConnect.isEnabled = true
                 lastVehicleConnect.text = appContext.getString(R.string.garage_retry)
-                lastVehicleConnect.setTextColor(ui.highContrastCaution)
-                val border = ui.rounded(14, ui.background, outlined = false).apply {
-                    setStroke(ui.dp(2).coerceAtLeast(1), ui.highContrastCaution)
-                }
-                lastVehicleConnect.background = RippleDrawable(
-                    ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                    border,
-                    null,
-                )
+                lastVehicleConnect.setTextColor(apricotInk)
+                lastVehicleConnect.background = HorizonScreenChrome.clickableBackground(appContext, apricotFill, 14f)
                 lastVehicleConnect.contentDescription = "${appContext.getString(R.string.garage_retry)} $primaryName"
                 lastVehicleConnect.setOnClickListener {
                     pendingGarageConnectId = heroId
@@ -611,9 +612,7 @@ class DevicePickerPanel(
         garageVehicles.forEach { vehicle ->
             val row = garageRowViews.getOrPut(vehicle.platformIdentifier) {
                 GarageRow(vehicle.platformIdentifier).also {
-                    garageRows.addView(it, LinearLayout.LayoutParams(-1, -2).apply {
-                        if (garageRows.childCount > 0) topMargin = ui.dp(10)
-                    })
+                    garageRows.addView(it, LinearLayout.LayoutParams(-1, -2))
                 }
             }
             row.update(vehicle, garageActionState(vehicle.platformIdentifier), nowMs)
@@ -627,9 +626,7 @@ class DevicePickerPanel(
             val row = garageRowViews[id] ?: return@forEachIndexed
             if (garageRows.getChildAt(index) !== row) {
                 garageRows.removeView(row)
-                garageRows.addView(row, index, LinearLayout.LayoutParams(-1, -2).apply {
-                    if (index > 0) topMargin = ui.dp(10)
-                })
+                garageRows.addView(row, index, LinearLayout.LayoutParams(-1, -2))
             }
         }
         renderedGarageOrder = order
@@ -709,7 +706,14 @@ class DevicePickerPanel(
         }
         private val identity = ui.text("", 15f, false, ui.muted).apply { tag = "picker_identity:$platformId" }
         private val info = FrameLayout(context)
-        private val connect = ui.action(appContext.getString(R.string.picker_connect), primary = true) { }
+        private val connect = Button(appContext).apply {
+            text = appContext.getString(R.string.picker_connect)
+            isAllCaps = false
+            textSize = 16f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(HorizonChromeColors.BANNER_INK)
+            background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.PEACH)
+        }
         private var latest: NearbyPev? = null
         private val glyph = GarageVehicleIcon(appContext)
 
@@ -731,7 +735,7 @@ class DevicePickerPanel(
                 isClickable = true; isFocusable = true; minimumWidth = ui.dp(48); minimumHeight = ui.dp(48)
                 this.contentDescription = appContext.getString(R.string.picker_details)
                 addView(ui.icon(CutoutSymbol.INFO, ui.muted, 21), FrameLayout.LayoutParams(ui.dp(21), ui.dp(21), Gravity.CENTER))
-                background = ui.rounded(12, ui.card, false)
+                background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, 12f)
                 setOnClickListener { latest?.let(::showDetails) }
             }
             summary.addView(info, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
@@ -747,11 +751,11 @@ class DevicePickerPanel(
             val candidate = device.candidate ?: return
             name.text = candidate.displayName
             val supported = candidate.support == uniffi.cutout_mobile_ffi.DiscoveryCandidateSupport.SUPPORTED
-            name.setTextColor(if (supported) ui.foreground else Color.argb(
-                148, Color.red(ui.foreground), Color.green(ui.foreground), Color.blue(ui.foreground),
+            name.setTextColor(if (supported) HorizonChromeColors.INK else Color.argb(
+                148, Color.red(HorizonChromeColors.INK), Color.green(HorizonChromeColors.INK), Color.blue(HorizonChromeColors.INK),
             ))
             identity.setTextColor(if (supported) ui.muted else Color.argb(
-                122, Color.red(ui.foreground), Color.green(ui.foreground), Color.blue(ui.foreground),
+                122, Color.red(HorizonChromeColors.INK), Color.green(HorizonChromeColors.INK), Color.blue(HorizonChromeColors.INK),
             ))
             val secondaryIdentity = device.advertisedName?.takeIf {
                 it.isNotBlank() && it != candidate.displayName
@@ -764,6 +768,8 @@ class DevicePickerPanel(
             val canAct = action == DiscoveryCandidateAction.USE || action == DiscoveryCandidateAction.PROBE
             connect.visibility = if (canAct) View.VISIBLE else View.GONE
             connect.text = appContext.getString(R.string.picker_connect)
+            connect.setTextColor(HorizonChromeColors.BANNER_INK)
+            connect.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.PEACH)
             connect.contentDescription = appContext.getString(R.string.picker_connect_device, candidate.displayName)
             connect.setOnClickListener { onConnect(device.id) }
             info.contentDescription = appContext.getString(R.string.picker_details_for_device, candidate.displayName)
@@ -789,17 +795,17 @@ class DevicePickerPanel(
             super.onDraw(canvas)
             val side = minOf(width, height).toFloat()
             val center = side / 2f
-            val yellow = ui.yellow
+            val yellow = HorizonChromeColors.PEACH
             if (supported) {
                 paint.style = Paint.Style.FILL
-                paint.color = ui.background
+                paint.color = HorizonChromeColors.CANVAS
                 canvas.drawCircle(center, center, side / 2f, paint)
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = maxOf(ui.dp(2).toFloat(), side * 0.08f)
                 paint.color = yellow
                 canvas.drawCircle(center, center, center - paint.strokeWidth / 2f, paint)
                 paint.style = Paint.Style.FILL
-                paint.color = ui.card
+                paint.color = HorizonChromeColors.ELEVATED_SURFACE
                 canvas.drawCircle(center, center, side * 0.21f, paint)
                 paint.color = yellow
                 for (index in 0 until 8) {
@@ -833,7 +839,7 @@ class DevicePickerPanel(
 
     private inner class PickerStatusGlyph(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ui.yellow
+            color = HorizonChromeColors.PEACH
             style = Paint.Style.STROKE
             strokeWidth = ui.dp(2).toFloat()
             strokeCap = Paint.Cap.ROUND
@@ -892,7 +898,7 @@ class DevicePickerPanel(
             isFocusable = true
             minimumWidth = ui.dp(48)
             minimumHeight = ui.dp(48)
-            background = ui.rounded(12, ui.card, false)
+            background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, 12f)
             addView(
                 ui.icon(CutoutSymbol.MORE, ui.muted, 20),
                 FrameLayout.LayoutParams(ui.dp(20), ui.dp(20), Gravity.CENTER),
@@ -935,7 +941,7 @@ class DevicePickerPanel(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, ui.dp(8), 0, ui.dp(8))
-            background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f), null)
+            background = RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f), null)
             foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             isClickable = true
             isFocusable = true
@@ -1018,11 +1024,7 @@ class DevicePickerPanel(
                     actionButton.isEnabled = true
                     actionButton.text = appContext.getString(R.string.picker_connect)
                     actionButton.setTextColor(HorizonChromeColors.BANNER_INK)
-                    actionButton.background = RippleDrawable(
-                        ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                        HorizonScreenChrome.roundedDrawable(appContext, HorizonChromeColors.PEACH, radiusDp = 14f),
-                        null,
-                    )
+                    actionButton.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.PEACH)
                     actionButton.contentDescription = appContext.getString(R.string.picker_connect_device, primaryLabel)
                     actionButton.setOnClickListener {
                         pendingGarageConnectId = platformId
@@ -1036,7 +1038,7 @@ class DevicePickerPanel(
                     actionButton.isEnabled = false
                     actionButton.text = appContext.getString(R.string.garage_connecting)
                     actionButton.setTextColor(ui.muted)
-                    actionButton.background = ui.rounded(14, ui.background, outlined = true)
+                    actionButton.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.SECONDARY_BUTTON_FILL)
                     actionButton.contentDescription = appContext.getString(R.string.garage_connecting)
                     actionButton.setOnClickListener(null)
                 }
@@ -1049,15 +1051,8 @@ class DevicePickerPanel(
                     }
                     actionButton.isEnabled = true
                     actionButton.text = appContext.getString(R.string.garage_retry)
-                    actionButton.setTextColor(ui.highContrastCaution)
-                    val border = ui.rounded(14, ui.background, outlined = false).apply {
-                        setStroke(ui.dp(2).coerceAtLeast(1), ui.highContrastCaution)
-                    }
-                    actionButton.background = RippleDrawable(
-                        ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                        border,
-                        null,
-                    )
+                    actionButton.setTextColor(HorizonChromeColors.BANNER_INK)
+                    actionButton.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.PEACH)
                     actionButton.contentDescription = "${appContext.getString(R.string.garage_retry)} $primaryLabel"
                     actionButton.setOnClickListener {
                         pendingGarageConnectId = platformId
@@ -1083,12 +1078,12 @@ class DevicePickerPanel(
         }
 
         private fun showRenameDialog(vehicle: MobileGarageVehicleDto) {
-            val input = EditText(appContext).apply {
-                tag = "picker_garage_rename_input"
-                hint = appContext.getString(R.string.garage_nickname_hint)
-                setText(vehicle.nickname.orEmpty())
-                setSingleLine(true)
-            }
+            val input = HorizonScreenChrome.buildInputField(
+                appContext,
+                appContext.getString(R.string.garage_nickname_hint),
+                vehicle.nickname.orEmpty(),
+                "picker_garage_rename_input",
+            ).apply { setSingleLine(true) }
             val container = FrameLayout(appContext).apply {
                 setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(4))
                 addView(input, FrameLayout.LayoutParams(-1, -2))

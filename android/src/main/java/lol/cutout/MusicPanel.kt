@@ -67,7 +67,7 @@ class MusicPanel(
     )
     private val artwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        background = ui.rounded(12, ui.card, false)
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
         contentDescription = context.getString(R.string.music_artwork)
     }
     private val headerSubtitle = ui.text("", 14f, color = ui.muted).apply {
@@ -492,7 +492,7 @@ private class MusicSettingsContent(
                 addView(ui.space(6))
                 addView(
                     ui.column().apply {
-                        background = ui.rounded(12, ui.card)
+                        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
                         setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
                         addView(ui.text(context.getString(R.string.music_history_privacy_card), 13f, color = ui.muted))
                     },
