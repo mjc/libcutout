@@ -1324,7 +1324,7 @@ impl DashboardState {
         if report.telemetry.has_events() {
             let snapshot = report.telemetry_snapshot;
             self.push_log_with_display("info", MappedTelemetryLog(snapshot));
-            self.telemetry.apply_snapshot(snapshot);
+            self.telemetry.apply_snapshot(&snapshot);
         }
         for response in &report.read_only_response_events {
             self.read_only.apply_response(response.clone());
@@ -1667,7 +1667,7 @@ impl TelemetryWindow {
         }
     }
 
-    fn apply_snapshot(&mut self, snapshot: TelemetrySnapshot) {
+    fn apply_snapshot(&mut self, snapshot: &TelemetrySnapshot) {
         self.latest_telemetry_at_ms = snapshot.at_ms;
         let unknown_current_update = snapshot.battery_current.is_some_and(|current| {
             current.value.direction() == cutout_core::BatteryCurrentDirection::Unknown
@@ -4980,7 +4980,7 @@ mod tests {
         });
 
         let mut telemetry = TelemetryWindow::empty();
-        telemetry.apply_snapshot(snapshot);
+        telemetry.apply_snapshot(&snapshot);
         assert_eq!(
             telemetry.latest_power,
             Some(DisplayPower::from_power(power))
@@ -4991,7 +4991,7 @@ mod tests {
             ..TelemetryDelta::empty(ms(2))
         });
         assert_eq!(snapshot.power, Some(Measured::calculated(power)));
-        telemetry.apply_snapshot(snapshot);
+        telemetry.apply_snapshot(&snapshot);
         assert_eq!(telemetry.latest_power, None);
     }
 
@@ -6634,7 +6634,7 @@ mod tests {
         state.active_tab = DashboardTab::new(2);
         state
             .telemetry
-            .apply_snapshot(live_aero_telemetry_snapshot());
+            .apply_snapshot(&live_aero_telemetry_snapshot());
         state.read_only.firmware = Some(firmware_43_2_54());
         state
             .read_only

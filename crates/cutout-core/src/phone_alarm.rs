@@ -1055,7 +1055,7 @@ mod tests {
         assert!(manager.complete_delivery(request.id(), true, at(1_100)));
 
         let cleared = manager.evaluate(pwm_evidence(700), at(1_200));
-        assert!(cleared.scheduled().is_empty());
+        assert_eq!(cleared.scheduled(), []);
         assert_eq!(cleared.cancelled_request_ids(), &[request.id()]);
     }
 

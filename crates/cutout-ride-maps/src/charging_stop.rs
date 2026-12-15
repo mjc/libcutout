@@ -255,8 +255,8 @@ mod tests {
         }
     }
 
-    fn wheel_state(snapshot: TelemetrySnapshot) -> ChargingStopEvidence {
-        ChargingStopEvidence::from_wheel(snapshot.into(), MonotonicMilliseconds::new(10_000))
+    fn wheel_state(snapshot: &TelemetrySnapshot) -> ChargingStopEvidence {
+        ChargingStopEvidence::from_wheel((*snapshot).into(), MonotonicMilliseconds::new(10_000))
     }
 
     fn observation(ride_id: Uuid, latitude: f64) -> ChargingStopObservation {
@@ -277,7 +277,7 @@ mod tests {
     fn wheel_evidence_uses_motion_guard_and_never_current_in_alone() {
         let mut snapshot = telemetry();
         assert!(matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Charging,
                 ..
@@ -287,7 +287,7 @@ mod tests {
             1_000,
         )));
         assert!(matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Riding,
                 ..
@@ -296,7 +296,7 @@ mod tests {
         snapshot = telemetry();
         snapshot.operating_state = Some(RideOperatingState::Riding);
         assert!(matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Riding,
                 ..
@@ -305,7 +305,7 @@ mod tests {
         snapshot = telemetry();
         snapshot.speed_observed_at_ms = Some(MonotonicTimestamp::new(4_999));
         assert!(!matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Charging,
                 ..
@@ -317,7 +317,7 @@ mod tests {
             cutout_core::BatteryCurrent::current_in(2_000),
         ));
         assert!(!matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Charging,
                 ..
@@ -330,7 +330,7 @@ mod tests {
         let mut snapshot = telemetry();
         snapshot.charge_mode = Some(Measured::estimated(ChargeMode::Charging));
         assert!(!matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Charging,
                 ..
@@ -345,7 +345,7 @@ mod tests {
             verification: VerificationStatus::Unverified,
         });
         assert!(!matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Charging,
                 ..
@@ -354,7 +354,7 @@ mod tests {
 
         snapshot = telemetry();
         assert!(matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Charging,
                 ..
@@ -364,7 +364,7 @@ mod tests {
         snapshot.charge_mode = None;
         snapshot.operating_state = Some(RideOperatingState::Charging);
         assert!(matches!(
-            wheel_state(snapshot),
+            wheel_state(&snapshot),
             ChargingStopEvidence::Wheel {
                 operating_state: RideOperatingState::Charging,
                 ..

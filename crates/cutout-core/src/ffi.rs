@@ -4360,8 +4360,7 @@ mod tests {
         assert_eq!(settings.entries[0].field.value, 30);
     }
 
-    #[test]
-    fn telemetry_snapshot_dto_preserves_optional_fields() {
+    fn telemetry_snapshot_with_optional_fields() -> TelemetrySnapshot {
         let mut observation_timestamps = TelemetryObservationTimestamps::default();
         observation_timestamps.set(
             TelemetryObservationClock::Power,
@@ -4387,7 +4386,7 @@ mod tests {
             TelemetryObservationClock::BatteryLevelEstimated,
             Some(MonotonicTimestamp::new(46)),
         );
-        let snapshot = TelemetrySnapshot {
+        TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::new(42)),
             speed_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             battery_current_observed_at_ms: None,
@@ -4425,8 +4424,12 @@ mod tests {
             }),
             battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(85))),
             battery_level_estimated: Some(Measured::estimated(BatteryLevel::from_percent(80))),
-        };
+        }
+    }
 
+    #[test]
+    fn telemetry_snapshot_dto_preserves_optional_fields() {
+        let snapshot = telemetry_snapshot_with_optional_fields();
         let dto = TelemetrySnapshotDto::from(snapshot);
 
         assert_eq!(dto.at_ms, Some(ms(42)));
