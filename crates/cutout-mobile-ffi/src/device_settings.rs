@@ -1113,9 +1113,23 @@ mod tests {
             motor[offset + 11..offset + 15].copy_from_slice(&10.5_f32.to_be_bytes());
             let mut response = vec![14];
             response.extend_from_slice(&motor);
+            assert_eq!(
+                handle
+                    .device_session_snapshot()
+                    .vesc_motor_configuration_revision,
+                0
+            );
             for (index, chunk) in vesc_frame(&response).chunks(20).enumerate() {
                 ingest(&handle, &token, 10 + u64::try_from(index).unwrap(), chunk);
             }
+            let revision = || {
+                handle
+                    .device_session_snapshot()
+                    .vesc_motor_configuration_revision
+            };
+            assert_eq!(revision(), 1);
+            ingest(&handle, &token, 40, &vesc_frame(&response));
+            assert_eq!(revision(), 1);
             let setup = handle
                 .connection_vesc_motor_configuration(token.clone())
                 .unwrap();
@@ -1135,7 +1149,19 @@ mod tests {
             let current = handle.connection_telemetry_snapshot(token.clone()).unwrap();
             assert_eq!(current.pack_capacity_wh, Some(777));
             assert!(current.vesc_drivetrain_context.is_none());
+            assert_eq!(revision(), 1);
+            response[offset + 12..offset + 16].copy_from_slice(&12.0_f32.to_be_bytes());
+            ingest(&handle, &token, 61_000, &vesc_frame(&response));
+            assert_eq!(revision(), 2);
+            assert_eq!(
+                handle
+                    .connection_vesc_motor_configuration(token.clone())
+                    .unwrap()
+                    .configured_capacity_mah,
+                Some(12_000)
+            );
             let _ = handle.begin_connection_attempt("different controller".into(), 65_000);
+            assert_eq!(revision(), 0);
             assert!(handle.connection_vesc_motor_configuration(token).is_none());
         }
     }

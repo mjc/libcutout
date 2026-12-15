@@ -527,6 +527,9 @@ pub struct MobileDeviceSessionSnapshotDto {
     pub connection: MobileConnectionAttemptSnapshotDto,
     /// Verified identity, absent for pending and capture-only attempts.
     pub identity: Option<MobileDeviceIdentityDto>,
+    /// Changes only when the attempt's controller setup changes. Fetch details by token.
+    #[uniffi(default = 0)]
+    pub vesc_motor_configuration_revision: u64,
 }
 
 /// Capture admission evidence established by the Rust decoder and connection owner.
@@ -558,6 +561,7 @@ impl From<DeviceConnectionSnapshot> for MobileDeviceSessionSnapshotDto {
     fn from(value: DeviceConnectionSnapshot) -> Self {
         MobileDeviceSessionSnapshotDto {
             connection: (&value.connection).into(),
+            vesc_motor_configuration_revision: value.vesc_motor_configuration_revision,
             identity: value.identity.map(|identity| MobileDeviceIdentityDto {
                 protocol: cutout_core::ProtocolFamilyDto::from(identity.protocol).into(),
                 catalog_protocol_id: identity
