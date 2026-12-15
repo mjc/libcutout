@@ -31,37 +31,6 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertEqual(CutoutAppRoute.route(for: .vescDebug), .vescDebug)
     }
 
-    @MainActor
-    func testTabAccentFollowsConnectedVehicleAcrossMap() {
-        XCTAssertEqual(
-            ContentView.accentKind(selectedConnectionRoute: .onewheel, route: .rideMap),
-            .purple
-        )
-        XCTAssertEqual(
-            ContentView.accentKind(selectedConnectionRoute: .electricUnicycle, route: .rideMap),
-            .yellow
-        )
-        XCTAssertEqual(
-            ContentView.accentKind(selectedConnectionRoute: .eskate, route: .rideMap),
-            .yellow
-        )
-        XCTAssertNil(ContentView.accentKind(selectedConnectionRoute: nil, route: .lighting(.vesc)))
-    }
-
-    @MainActor
-    func testStandardVescVehicleClassKeepsApprovedAccentAcrossSharedRoutes() {
-        for route in [CutoutAppRoute.vescRide, .rideMap, .tune, .more] {
-            XCTAssertEqual(
-                ContentView.accentKind(selectedConnectionRoute: nil, route: route, vehicleKind: .eskate),
-                .yellow
-            )
-            XCTAssertEqual(
-                ContentView.accentKind(selectedConnectionRoute: nil, route: route, vehicleKind: .onewheel),
-                .purple
-            )
-        }
-    }
-
     func testNavigationLabelsResolveFromTheAppCatalog() {
         XCTAssertEqual(localizedAppText("navigation.tab.cells"), "Cells")
         XCTAssertEqual(localizedAppText("lighting.power"), "Power")

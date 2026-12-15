@@ -884,56 +884,10 @@ struct ContentView: View {
 
     private var tabAccent: Color {
         #if os(iOS)
-            switch model.rideDisplayPreferences.palette {
-            case .trailPine:
-                return RideCockpitPaletteTokens.resolve(
-                    palette: .trailPine,
-                    colorScheme: colorScheme,
-                    contrast: colorSchemeContrast
-                ).accent
-            case .graphiteSignal:
-                return RideCockpitPaletteTokens.resolve(
-                    palette: .graphiteSignal,
-                    colorScheme: colorScheme,
-                    contrast: colorSchemeContrast
-                ).accent
-            case .systemAdaptive:
-                break
-            }
-            switch Self.accentKind(
-                selectedConnectionRoute: model.device.selectedConnectionRoute, route: route,
-                vehicleKind: model.device.deviceSessionSnapshot?.identity?.vehicleKind
-            ) {
-            case .purple?:
-                return RideHorizonTheme.peach
-            case .yellow?:
-                return RideHorizonTheme.peach
-            default:
-                return .primary
-            }
+            RideHorizonTheme.peach
         #else
             .primary
         #endif
-    }
-
-    static func accentKind(
-        selectedConnectionRoute: DevicePickerConnectionRoute?,
-        route: CutoutAppRoute,
-        vehicleKind: VehicleKind? = nil
-    ) -> PevAccent? {
-        switch vehicleKind {
-        case .onewheel?: return .purple
-        case .electricUnicycle?, .scooter?, .eskate?, .ebike?, .emoto?: return .yellow
-        case .unknown?, nil: break
-        }
-        switch selectedConnectionRoute {
-        case .onewheel:
-            return .purple
-        case .electricUnicycle, .eskate, .scooter:
-            return .yellow
-        case nil:
-            return nil
-        }
     }
 
 }

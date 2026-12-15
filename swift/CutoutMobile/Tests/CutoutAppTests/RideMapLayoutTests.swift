@@ -202,7 +202,7 @@ import XCTest
         }
 
         func testChargingActiveRideBannerFitsAtNarrowAndAccessibleSizes() throws {
-            let palette = RideCockpitPaletteTokens.resolve(palette: .graphiteSignal, colorScheme: .dark)
+            let palette = RideCockpitPaletteTokens.resolve(palette: .systemAdaptive, colorScheme: .dark)
             let state = ChargingMapContentView.ActiveRideBannerState(
                 isPaused: false,
                 elapsedText: "14:32",

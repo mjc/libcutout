@@ -63,7 +63,7 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertTrue(axLabel.contains("1 ride"))
 
         for scheme in [ColorScheme.dark, .light] {
-            let palette = RideCockpitPaletteTokens.resolve(palette: .trailPine, colorScheme: scheme)
+            let palette = RideCockpitPaletteTokens.resolve(palette: .systemAdaptive, colorScheme: scheme)
             let chart = RideHistoryWeeklyChartView(
                 items: items,
                 selectedWeek: .constant(series[7]),
@@ -186,15 +186,13 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertTrue(polyline[4].connectedToPrevious)
         XCTAssertEqual(RideRouteThumbnailView.connectedSegmentCount(in: polyline), 2)
 
-        for paletteKind in [MobileRidePaletteDto.trailPine, .graphiteSignal] {
-            for scheme in [ColorScheme.dark, .light] {
-                let palette = RideCockpitPaletteTokens.resolve(palette: paletteKind, colorScheme: scheme)
-                let thumbnail = RideRouteThumbnailView(points: polyline)
-                    .environment(\.rideCockpitPaletteTokens, palette)
-                    .environment(\.colorScheme, scheme)
-                    .frame(width: 64, height: 48)
-                try assertRendersNonEmptyImage(thumbnail)
-            }
+        for scheme in [ColorScheme.dark, .light] {
+            let palette = RideCockpitPaletteTokens.resolve(palette: .systemAdaptive, colorScheme: scheme)
+            let thumbnail = RideRouteThumbnailView(points: polyline)
+                .environment(\.rideCockpitPaletteTokens, palette)
+                .environment(\.colorScheme, scheme)
+                .frame(width: 64, height: 48)
+            try assertRendersNonEmptyImage(thumbnail)
         }
     }
 
@@ -535,7 +533,6 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
             "demo.profile.emoto.subtitle",
             "ride.display.face.horizon.title",
             "ride.display.face.horizon.description",
-            "ride.display.palette.horizon_note",
             "ride.cockpit.horizon.low_headroom",
             "ride.cockpit.horizon.headroom_alarm",
             "ride.horizon.more_readings",

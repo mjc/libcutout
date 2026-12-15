@@ -1,16 +1,10 @@
 import CutoutMobileFFI
 import SwiftUI
 
-/// Helper metadata for Ride cockpit face styles, palettes, and tiles.
+/// Helper metadata for Ride cockpit face styles and tiles.
 public enum RideDisplayPreferencesCatalog {
     public static let allFaceStyles: [MobileRideFaceStyleDto] = [
         .horizon
-    ]
-
-    public static let allPalettes: [MobileRidePaletteDto] = [
-        .trailPine,
-        .graphiteSignal,
-        .systemAdaptive,
     ]
 
     public static func title(for faceStyle: MobileRideFaceStyleDto) -> String {
@@ -25,28 +19,10 @@ public enum RideDisplayPreferencesCatalog {
         }
     }
 
-    public static func title(for palette: MobileRidePaletteDto) -> String {
-        switch palette {
-        case .trailPine: pevLocalizedText("ride.display.palette.trail_pine.title")
-        case .graphiteSignal: pevLocalizedText("ride.display.palette.graphite_signal.title")
-        case .systemAdaptive: pevLocalizedText("ride.display.palette.system_adaptive.title")
-        }
-    }
-
-    public static func description(for palette: MobileRidePaletteDto) -> String {
-        switch palette {
-        case .trailPine: pevLocalizedText("ride.display.palette.trail_pine.description")
-        case .graphiteSignal: pevLocalizedText("ride.display.palette.graphite_signal.description")
-        case .systemAdaptive: pevLocalizedText("ride.display.palette.system_adaptive.description")
-        }
-    }
 }
 
-/// Reusable Form for configuring the Ride cockpit face, palette, alarm gate, and telemetry tiles.
+/// Reusable Form for configuring the Ride cockpit face, alarm gate, and telemetry tiles.
 public struct RideDisplaySettingsView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
     let vehicleKind: MobileVehicleKindDto
     let preferences: MobileRideDisplayPreferencesDto
     let isLoading: Bool
@@ -183,58 +159,6 @@ public struct RideDisplaySettingsView: View {
                         .accessibilityAddTraits(preferences.faceStyle == style ? .isSelected : [])
                         .accessibilityIdentifier("ride.display.face.\(style)")
                     }
-                }
-
-                Section {
-                    ForEach(RideDisplayPreferencesCatalog.allPalettes, id: \.self) { palette in
-                        let previewTokens = RideCockpitPaletteTokens.resolve(
-                            palette: palette,
-                            colorScheme: colorScheme,
-                            contrast: colorSchemeContrast
-                        )
-                        Button {
-                            update { $0.palette = palette }
-                        } label: {
-                            HStack(spacing: 12) {
-                                HStack(spacing: 3) {
-                                    Circle()
-                                        .fill(previewTokens.canvas)
-                                        .overlay(Circle().stroke(previewTokens.border, lineWidth: 1))
-                                        .frame(width: 14, height: 14)
-                                    Circle()
-                                        .fill(previewTokens.safe)
-                                        .frame(width: 14, height: 14)
-                                    Circle()
-                                        .fill(previewTokens.caution)
-                                        .frame(width: 14, height: 14)
-                                }
-                                .accessibilityHidden(true)
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(RideDisplayPreferencesCatalog.title(for: palette))
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text(RideDisplayPreferencesCatalog.description(for: palette))
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 8)
-                                if preferences.palette == palette {
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(.tint)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(preferences.palette == palette ? .isSelected : [])
-                        .accessibilityIdentifier("ride.display.palette.\(palette)")
-                    }
-                } header: {
-                    Text(pevLocalizedText("ride.display.section.palette"))
-                } footer: {
-                    Text(pevLocalizedText("ride.display.palette.horizon_note"))
                 }
 
                 Section {

@@ -218,36 +218,58 @@ final class RideCockpitTests: XCTestCase {
         }
     }
 
-    func testPalettesResolveDistinctDarkDaylightAndHighContrastTokens() {
+    func testAllPaletteValuesResolveToHorizonTokensAcrossSchemesAndContrast() {
+        let expectedCanvas = RideCockpitRgba(red: 0x12, green: 0x10, blue: 0x19)
+        let expectedCard = RideCockpitRgba(red: 0x1C, green: 0x17, blue: 0x25)
+        let expectedElevated = RideCockpitRgba(red: 0x24, green: 0x1D, blue: 0x2D)
+        let expectedBorder = RideCockpitRgba(red: 0x24, green: 0x1D, blue: 0x2D)
+        let expectedHighContrastBorder = RideCockpitRgba(red: 0xFF, green: 0xAD, blue: 0x83)
+        let expectedInk = RideCockpitRgba(red: 0xFF, green: 0xF5, blue: 0xE8)
+        let expectedMutedInk = RideCockpitRgba(red: 0x9C, green: 0x8F, blue: 0xA8)
+        let expectedAccent = RideCockpitRgba(red: 0xFF, green: 0xAD, blue: 0x83)
+        let expectedSafe = RideCockpitRgba(red: 0x7D, green: 0xE2, blue: 0xB8)
+        let expectedCaution = RideCockpitRgba(red: 0xF5, green: 0xB7, blue: 0x31)
+        let expectedAlert = RideCockpitRgba(red: 0xFF, green: 0x6B, blue: 0x6B)
+        let expectedWarningFill = RideCockpitRgba(red: 0x2E, green: 0x1A, blue: 0x22)
+
         for paletteKind in [
             MobileRidePaletteDto.trailPine,
             .graphiteSignal,
             .systemAdaptive,
         ] {
-            let dark = RideCockpitPaletteTokens.resolve(palette: paletteKind, colorScheme: .dark)
-            let light = RideCockpitPaletteTokens.resolve(palette: paletteKind, colorScheme: .light)
-            let increased = RideCockpitPaletteTokens.resolve(
-                palette: paletteKind,
-                colorScheme: .dark,
-                contrast: .increased
-            )
+            for scheme in [ColorScheme.dark, .light] {
+                let standard = RideCockpitPaletteTokens.resolve(palette: paletteKind, colorScheme: scheme)
+                let increased = RideCockpitPaletteTokens.resolve(
+                    palette: paletteKind,
+                    colorScheme: scheme,
+                    contrast: .increased
+                )
 
-            if paletteKind == .systemAdaptive {
-                XCTAssertEqual(dark.borderWidth, 1.5)
-                XCTAssertEqual(light.borderWidth, 1.5)
-                XCTAssertEqual(increased.borderWidth, 2.5)
-                XCTAssertNil(dark.canvasRgba)
-                XCTAssertNil(light.canvasRgba)
-                XCTAssertNil(dark.safeRgba)
-            } else {
-                XCTAssertEqual(dark.borderWidth, 1)
-                XCTAssertEqual(light.borderWidth, 1)
+                XCTAssertEqual(standard.palette, paletteKind)
+                XCTAssertEqual(standard.colorScheme, scheme)
+                XCTAssertEqual(standard.contrast, .standard)
+                XCTAssertEqual(standard.canvasRgba, expectedCanvas)
+                XCTAssertEqual(standard.cardRgba, expectedCard)
+                XCTAssertEqual(standard.elevatedCard, expectedElevated.color)
+                XCTAssertEqual(standard.border, expectedBorder.color)
+                XCTAssertEqual(standard.inkRgba, expectedInk)
+                XCTAssertEqual(standard.mutedInk, expectedMutedInk.color)
+                XCTAssertEqual(standard.accentRgba, expectedAccent)
+                XCTAssertEqual(standard.accentInk, expectedCanvas.color)
+                XCTAssertEqual(standard.safeRgba, expectedSafe)
+                XCTAssertEqual(standard.cautionRgba, expectedCaution)
+                XCTAssertEqual(standard.alertRgba, expectedAlert)
+                XCTAssertEqual(standard.barTrack, expectedElevated.color)
+                XCTAssertEqual(standard.staleFill, expectedCard.color)
+                XCTAssertEqual(standard.warningFill, expectedWarningFill.color)
+                XCTAssertEqual(standard.controlFill, expectedCard.color)
+                XCTAssertEqual(standard.borderWidth, 1)
+
+                XCTAssertEqual(increased.contrast, .increased)
+                XCTAssertEqual(increased.canvasRgba, expectedCanvas)
+                XCTAssertEqual(increased.cardRgba, expectedCard)
+                XCTAssertEqual(increased.border, expectedHighContrastBorder.color)
                 XCTAssertEqual(increased.borderWidth, 2)
-                XCTAssertNotNil(dark.canvasRgba)
-                XCTAssertNotNil(light.canvasRgba)
-                XCTAssertNotEqual(dark.canvasRgba, light.canvasRgba)
-                XCTAssertNotEqual(dark.inkRgba, light.inkRgba)
-                XCTAssertNotEqual(dark.cardRgba, dark.canvasRgba)
             }
         }
     }
@@ -361,10 +383,6 @@ final class RideCockpitTests: XCTestCase {
             RideDisplayPreferencesCatalog.description(for: MobileRideFaceStyleDto.horizon),
             "ride.display.face.horizon.description"
         )
-        XCTAssertNotEqual(
-            pevLocalizedText("ride.display.palette.horizon_note"),
-            "ride.display.palette.horizon_note"
-        )
         XCTAssertEqual(
             pevLocalizedText("ride.cockpit.horizon.low_headroom"),
             "Low headroom"
@@ -376,10 +394,6 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(
             pevLocalizedText("ride.horizon.more_readings"),
             "More readings"
-        )
-        XCTAssertEqual(
-            RideDisplayPreferencesCatalog.title(for: MobileRidePaletteDto.trailPine),
-            "Trail pine"
         )
     }
 
