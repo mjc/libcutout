@@ -4,10 +4,11 @@ Interactive HTML mockups and PNG renders for the cross-PEV Ride cockpit, multi-v
 
 ## Horizon Ride by vehicle type
 
-Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and seven screen sheets](horizon-drive.zip). This study updates the Ride instrument in the earlier app walkthrough. Select a phone to enlarge it. Select it again to return to the comparison.
+Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and eight screen sheets](horizon-drive.zip). This study updates the Ride instrument in the earlier app walkthrough. Select a phone to enlarge it. Select it again to return to the comparison.
 
 - [All six vehicles](horizon-drive.html#vehicles) shows Balance for EUC and Onewheel, and Drive for skateboard, scooter, e-bike and e-moto. The connected vehicle determines the layout automatically.
-- [Footpads](horizon-drive.html#pads) lets you vary each foreground ridge on the first phone. The sliders use a sample 0–3.3 V range. The glow shows relative sensor voltage, not calibrated pressure. Use the contact selector to compare both, left, right, neither and unknown. A device reporting contact alone gets the markers without an analog glow. Devices without footpad support keep the uninterrupted landscape.
+- [Pressure](horizon-drive.html#pressure) compares light, medium and firm pressure with both pads active. As the signal rises, the light grows longer, wider and brighter along each ridge toward the center. The examples illustrate relative sensor strength. Measuring force would require calibration.
+- [Footpads](horizon-drive.html#pads) lets you vary each foreground ridge on the first phone. The sliders use a sample 0–3.3 V range. Use the contact selector to compare both, left, right, neither and unknown. A device reporting contact alone gets the markers without an analog glow. Devices without footpad support keep the uninterrupted landscape.
 - Both layouts show rolling efficiency in Wh/mi or Wh/km. Balance keeps power in the lower row. Drive puts it next to the battery.
 - [Power flow](horizon-drive.html#power) compares acceleration, coasting and regenerative braking. Choose **Play ride** for a 13-second example. Orange moves right for draw and turquoise moves left for regen. The scale illustrates direction and magnitude. It does not measure available power or braking capacity.
 - [Warnings](horizon-drive.html#alerts) compares low headroom on Balance with motor heat and a reported power restriction on Drive. [Missing data](horizon-drive.html#gaps) covers a learning estimate, unknown flow and lost telemetry. [Stopped](horizon-drive.html#idle) separates zero power, external charging and idle draw.

@@ -1025,6 +1025,7 @@
       const examples = {
         compare: ["Compare", ["wheel", "skate", "scooter/regen"]],
         vehicles: ["All six", ["euc", "wheel", "skate", "scooter", "bike", "moto"]],
+        pressure: ["Pressure", ["wheel/light", "wheel/medium", "wheel/firm"]],
         pads: [
           "Footpads",
           ["wheel/custom", "wheel/left", "wheel/right", "wheel/clear", "wheel/digital", "wheel/stale"],
@@ -1035,6 +1036,9 @@
         idle: ["Stopped", ["skate/park", "bike/charge", "scooter/idle"]],
       };
       const scenario = {
+        light: "Light pressure",
+        medium: "Medium pressure",
+        firm: "Firm pressure",
         custom: "Adjustable",
         left: "Left contact",
         right: "Right contact",
@@ -1124,6 +1128,9 @@
       // Illustrative Refloat signal range for the viewer only. Contact is a separate decoded input.
       const sampleMaxMv = 3300;
       const padExamples = {
+        light: { contact: "both", mv: [660, 660] },
+        medium: { contact: "both", mv: [1810, 1810] },
+        firm: { contact: "both", mv: [3130, 3130] },
         ride: { contact: "both", mv: [2880, 1680] },
         custom: { contact: "both", mv: [2880, 1680] },
         left: { contact: "left", mv: [2650, 240] },
@@ -1146,42 +1153,31 @@
           const unknown = contact === "unknown";
           const amount = mv[index] === null ? null : Math.max(0, Math.min(1, mv[index] / sampleMaxMv));
           const id = "sensor" + side;
-          const curve = "M-4 382 Q32 390 65 414 C98 438 134 441 183 464";
+          const curve = "M0 382 Q32 390 65 414 C98 438 134 441 183 464";
           const bank = curve + " L184 471 H-4 Z";
+          // Grow the lit portion along the ridge. Its end stays visible even without color.
+          const extent = (max) =>
+            `pathLength="100" stroke-dasharray="${max * amount} 100" stroke-linecap="round"`;
+          const light = "url(#" + id + ")";
           const glow =
             amount > 0
-              ? '<defs><linearGradient id="' +
-                id +
-                '" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="' +
-                (26 + 156 * amount) +
-                '" y2="0">' +
-                '<stop stop-color="#fff3c9"/><stop offset=".35" stop-color="' +
-                tint +
-                '"/><stop offset=".78" stop-color="#fc7650"/><stop offset="1" stop-color="#fa7254" stop-opacity="0"/></linearGradient></defs>' +
+              ? "<defs>" +
+                grad(id, ["#ef603e", tint, "#fff5cc"], `x2="${amount}" y2="0"`, [0, 0.6, 1]) +
+                "</defs>" +
                 path(
-                  curve,
-                  "none",
-                  "url(#" + id + ")",
-                  32,
-                  'filter="url(#glow)" opacity="' + 0.34 * amount + '"',
+                  curve, "none", light, 12 + 18 * amount,
+                  extent(100) + ' filter="url(#glow)" opacity="' + (0.2 + 0.55 * amount) + '"',
                 ) +
-                path(curve, "none", "url(#" + id + ")", 14, 'filter="url(#glow)" opacity="' + amount + '"') +
-                path(
-                  curve,
-                  "none",
-                  "url(#" + id + ")",
-                  2 + 4 * amount,
-                  'opacity="' + (0.22 + 0.78 * amount) + '"',
-                ) +
+                path(curve, "none", light, 3 + 8 * amount, extent(100) + ' opacity="' + (0.65 + 0.35 * amount) + '"') +
                 seq(3, (i) =>
                   group(
-                    "translate(0 " + (9 + i * 7) + ")",
+                    "translate(0 " + (10 + i * 7) + ")",
                     path(
                       curve,
                       "none",
-                      "url(#" + id + ")",
-                      1.6,
-                      'opacity="' + (0.62 * amount) / (1 + i) + '"',
+                      light,
+                      2,
+                      extent(90 - 9 * i) + ' opacity="' + (0.8 * amount) / (1 + i) + '"',
                     ),
                   ),
                 )
@@ -1195,7 +1191,7 @@
             group(index === 0 ? "translate(0 0)" : "translate(390 0) scale(-1 1)", layer) +
             dot(
               x,
-              410,
+              436,
               16,
               active ? ivory : "#181622",
               'stroke="' +
@@ -1205,7 +1201,7 @@
             ) +
             label(
               x,
-              416,
+              442,
               unknown ? "?" : index === 0 ? "L" : "R",
               17,
               active ? "#211522" : ivory,
@@ -1218,7 +1214,9 @@
           '<g class="pads">' +
           ridge("left", 0) +
           ridge("right", 1) +
-          label(195, 450, contactNames[contact], 16, ivory, "middle", 630) +
+          '<g paint-order="stroke" stroke="#151220" stroke-width="5" stroke-linejoin="round">' +
+          label(195, 432, contactNames[contact], 16, ivory, "middle", 630) +
+          "</g>" +
           "</g>"
         );
       }
@@ -1407,7 +1405,8 @@
           .slice(0, -4)
           .map((el) => el.textContent);
         const action = zoom === -1 ? "Enlarge" : "Restore comparison";
-        button.setAttribute("aria-label", [...values, action].join(", "));
+        const state = button.nextElementSibling.querySelector("span").textContent.slice(2);
+        button.setAttribute("aria-label", [state, ...values, action].join(", "));
       }
       function render() {
         document.body.classList.toggle("paused", paused);
