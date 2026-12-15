@@ -12,7 +12,10 @@
       "repository_identity": {
         "manufacturer": "NOSFET",
         "model": "NOSFET Aero",
-        "support_tier": "registered_read_only"
+        "support_tier": "registered_and_decoder_model_id_read_only",
+        "veteran_model_ids": [
+          43
+        ]
       },
       "brand": "NOSFET",
       "model": "Aero",
@@ -90,9 +93,10 @@
           "amp_hours": null,
           "topology": {
             "series_cells": 24,
-            "parallel_cells": null,
+            "parallel_cells": 2,
+            "battery_groups": null,
             "cell_chemistry": "50GB",
-            "evidence": "Manufacturer offers 50GB cells. Local protocol evidence and decoder use the 100.8 V Falcon profile (24 series-cell slots); no parallel count is established."
+            "evidence": "Current code identifies the supported 900 Wh 100.8 V profile as 24S and two parallel cell strings. Begode currently publishes an ambiguous “2P2S” phrase; model-specific code/telemetry profile takes precedence for this supported 50S variant."
           },
           "sources": [
             {
@@ -111,7 +115,9 @@
           "repository_topology_evidence": "docs/begode-falcon-protocol-evidence.md",
           "caveats": [
             "The standard Falcon in repository hardware evidence has no smart BMS, so cell count is protocol/model evidence, not a smart-BMS reported configuration.",
-            "Begode's currently published '2P2S' wording does not establish the full pack topology. Parallel count remains unknown."
+            "Begode's currently published '2P2S' wording does not establish the full pack topology. Parallel count remains unknown.",
+            "The local protocol source audit also records a different 84 V target-device observation. The supported profile on current main is the 100.8 V / 24S / 900 Wh variant; verify voltage-class/model evidence on the specific unit before assigning its capacity.",
+            "The separate repository protocol-source audit records an 84 V target-device observation; model/pack evidence must resolve that unit before assigning the 100 V 900 Wh variant."
           ],
           "voltages": [
             {
@@ -138,9 +144,10 @@
           "amp_hours": null,
           "topology": {
             "series_cells": 24,
-            "parallel_cells": null,
+            "parallel_cells": 2,
+            "battery_groups": null,
             "cell_chemistry": "50S",
-            "evidence": "Manufacturer offers 50S cells. Local protocol evidence and decoder use the 100.8 V Falcon profile (24 series-cell slots); no parallel count is established."
+            "evidence": "Current code identifies the supported 900 Wh 100.8 V profile as 24S and two parallel cell strings. Begode currently publishes an ambiguous “2P2S” phrase; model-specific code/telemetry profile takes precedence for this supported 50S variant."
           },
           "sources": [
             {
@@ -159,7 +166,9 @@
           "repository_topology_evidence": "docs/begode-falcon-protocol-evidence.md",
           "caveats": [
             "The standard Falcon in repository hardware evidence has no smart BMS, so cell count is protocol/model evidence, not a smart-BMS reported configuration.",
-            "Begode's currently published '2P2S' wording does not establish the full pack topology. Parallel count remains unknown."
+            "Begode's currently published '2P2S' wording does not establish the full pack topology. Parallel count remains unknown.",
+            "The local protocol source audit also records a different 84 V target-device observation. The supported profile on current main is the 100.8 V / 24S / 900 Wh variant; verify voltage-class/model evidence on the specific unit before assigning its capacity.",
+            "The separate repository protocol-source audit records an 84 V target-device observation; model/pack evidence must resolve that unit before assigning the 100 V 900 Wh variant."
           ],
           "voltages": [
             {
@@ -180,6 +189,1241 @@
           ]
         }
       ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "Sherman generation unresolved",
+        "support_tier": "decoder_profile_conflates_model_ids_0_and_1",
+        "veteran_model_ids": [
+          0,
+          1
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Sherman generation unresolved",
+      "variants": [
+        {
+          "name": "Veteran Sherman (original / classic)",
+          "stock": true,
+          "advertised_wh": 3200,
+          "voltages": [
+            {
+              "value_v": 100.8,
+              "basis": "marketed",
+              "source_note": "Sherman original manual lists 100.8 V battery and 100.8 V charger; full-charge voltage."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Nominal pack voltage not identified by cited original Sherman source."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 24,
+            "parallel_cells": null,
+            "battery_groups": null,
+            "cell_chemistry": "Panasonic NCR18650GA",
+            "evidence": "Original Sherman manual specifies Panasonic NCR18650GA 100.8V 3200Wh; repository decoder IDs 0 and 1 are collapsed into one 24-series linear voltage profile, without cell parallel count."
+          },
+          "sources": [
+            {
+              "url": "https://manuals.plus/leaperkim/sherman-electric-unicycle-manual.pdf#page=4",
+              "publisher": "LeaperKim manual mirror (Manuals+)",
+              "source_type": "manual",
+              "supports": [
+                "3200 Wh",
+                "100.8 V battery and charger",
+                "Panasonic NCR18650GA"
+              ],
+              "note": "Factory manual mirror."
+            }
+          ],
+          "caveats": [
+            "Repository maps model IDs 0 and 1 to the same Veteran Sherman profile. The numeric ID to Sherman generation mapping is not established here."
+          ]
+        },
+        {
+          "name": "Veteran Sherman Max",
+          "stock": true,
+          "advertised_wh": 3600,
+          "voltages": [
+            {
+              "value_v": 86.4,
+              "basis": "nominal",
+              "source_note": "Manufacturer Sherman Max manual lists 86.4V nominal battery."
+            },
+            {
+              "value_v": 100.8,
+              "basis": "full_charge",
+              "source_note": "Manufacturer Sherman Max manual lists 100.8V charging voltage."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 24,
+            "parallel_cells": 8,
+            "battery_groups": null,
+            "cell_chemistry": "Samsung 50E",
+            "evidence": "Manufacturer Sherman Max manual (ManualsLib) explicitly lists 24S8P, 86.4V nominal, 100.8V charging and 3600Wh."
+          },
+          "sources": [
+            {
+              "url": "https://www.manualslib.com/manual/4040297/Leaperkim-Veteran-Sherman-Max.html?page=6",
+              "publisher": "LeaperKim Sherman Max manual mirror (ManualsLib)",
+              "source_type": "manual",
+              "supports": [
+                "3600 Wh",
+                "86.4 V nominal",
+                "100.8 V charging",
+                "24S8P",
+                "Samsung 50E"
+              ],
+              "note": "Manual page supplied by parent and confirmed by current source."
+            },
+            {
+              "url": "https://manuals.plus/m/7f8fd5fd6fd7e67e76278590c5852ff03edd3c8c93b7c5c95b1fe477bb2e7e34_optim.pdf#page=5",
+              "publisher": "LeaperKim Sherman Max manual mirror (Manuals+)",
+              "source_type": "manual",
+              "supports": [
+                "100.8 V",
+                "Samsung 50E",
+                "3000 Wh"
+              ],
+              "note": "Conflicting mirror transcription lists 3000Wh; ManualsLib mirror lists 3600Wh."
+            }
+          ],
+          "caveats": [
+            "Manual mirrors conflict: ManualsLib lists 3600Wh; Manuals+ extracted text says 3000Wh. Parent checked the Sherman Max manual at ManualsLib page 6, which lists 3600Wh.",
+            "Repository maps model IDs 0 and 1 to the same Veteran Sherman profile. The numeric ID to Sherman generation mapping is not established here."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Abrams",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          2
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Abrams",
+      "variants": [
+        {
+          "name": "Abrams",
+          "stock": true,
+          "advertised_wh": 2700,
+          "voltages": [
+            {
+              "value_v": 100.8,
+              "basis": "marketed",
+              "source_note": "Non-primary listing evidence; no accessible manufacturer manual found in this pass."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 24,
+            "parallel_cells": null,
+            "cell_chemistry": "Samsung 50E",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://www.youtube.com/watch?v=KskwXUkKCsM and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://www.youtube.com/watch?v=KskwXUkKCsM",
+              "publisher": "Retailer/user product description (YouTube)",
+              "source_type": "retailer",
+              "supports": [
+                "2700 Wh",
+                "100.8 V",
+                "Samsung 50E cells"
+              ],
+              "note": "Non-primary listing evidence; no accessible manufacturer manual found in this pass."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Non-primary listing evidence; no accessible manufacturer manual found in this pass.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Sherman S",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          3
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Sherman S",
+      "variants": [
+        {
+          "name": "Sherman S",
+          "stock": true,
+          "advertised_wh": 3600,
+          "voltages": [
+            {
+              "value_v": 100.8,
+              "basis": "marketed",
+              "source_note": "Manual states battery Wh/cell model and 100.8 V charger; 100.8 V here is the published charger voltage, not independently labeled as nominal."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 24,
+            "parallel_cells": null,
+            "cell_chemistry": "Samsung 50E",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://vrooomin-media.b-cdn.net/banners/2023/april/leaperkim/2023-veteran-sherman-s-manual-.pdf#page=6 and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://vrooomin-media.b-cdn.net/banners/2023/april/leaperkim/2023-veteran-sherman-s-manual-.pdf#page=6",
+              "publisher": "LeaperKim manual mirror (Vrooomin media)",
+              "source_type": "manual",
+              "supports": [
+                "3600 Wh",
+                "Samsung 50E 21700 cells",
+                "100.8 V charger"
+              ],
+              "note": "Manual states battery Wh/cell model and 100.8 V charger; 100.8 V here is the published charger voltage, not independently labeled as nominal."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Manual states battery Wh/cell model and 100.8 V charger; 100.8 V here is the published charger voltage, not independently labeled as nominal.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Patton",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          4
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Patton",
+      "variants": [
+        {
+          "name": "Patton 50E",
+          "stock": true,
+          "advertised_wh": 2220,
+          "voltages": [
+            {
+              "value_v": 126,
+              "basis": "marketed",
+              "source_note": "Secondary research source documents both 50E and 50S offerings; exact stock batch must be identified from device evidence."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 30,
+            "parallel_cells": null,
+            "cell_chemistry": "Samsung 50E",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://eucreview.com/articles/leaperkim-patton-s-review and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it. Cell option recorded for this exact variant from its cited source."
+          },
+          "sources": [
+            {
+              "url": "https://manuals.plus/ae/1005005328873544",
+              "publisher": "LeaperKim manual mirror (Manuals+)",
+              "source_type": "manual",
+              "supports": [
+                "2220 Wh",
+                "126 V charger",
+                "Samsung 50E 21700"
+              ],
+              "note": "Manual describes 126V 2220Wh Samsung 50E. Charger voltage is retained as marketed/charger voltage."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Manual describes 126V 2220Wh Samsung 50E. Charger voltage is retained as marketed/charger voltage.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        },
+        {
+          "name": "Patton 50GB",
+          "stock": true,
+          "advertised_wh": 2220,
+          "voltages": [
+            {
+              "value_v": 126,
+              "basis": "marketed",
+              "source_note": "Secondary research source documents both 50E and 50S offerings; exact stock batch must be identified from device evidence."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 30,
+            "parallel_cells": null,
+            "cell_chemistry": "Samsung 50GB",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://eucreview.com/articles/leaperkim-patton-s-review and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it. Cell option recorded for this exact variant from its cited source."
+          },
+          "sources": [
+            {
+              "url": "https://www.leaperkim-europe.com/gyroroue-patton/",
+              "publisher": "LeaperKim Europe dealer",
+              "source_type": "retailer",
+              "supports": [
+                "126 V / 2220 Wh",
+                "50GB cell option"
+              ],
+              "note": "Official regional LeaperKim seller exposes 50GB as a selectable cell option."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Official regional LeaperKim seller exposes 50GB as a selectable cell option.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        },
+        {
+          "name": "Patton 50S",
+          "stock": true,
+          "advertised_wh": 2220,
+          "voltages": [
+            {
+              "value_v": 126,
+              "basis": "marketed",
+              "source_note": "Secondary research source documents both 50E and 50S offerings; exact stock batch must be identified from device evidence."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 30,
+            "parallel_cells": null,
+            "cell_chemistry": "Samsung 50S",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://eucreview.com/articles/leaperkim-patton-s-review and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it. Cell option recorded for this exact variant from its cited source."
+          },
+          "sources": [
+            {
+              "url": "https://www.leaperkim-europe.com/gyroroue-patton/",
+              "publisher": "LeaperKim Europe dealer",
+              "source_type": "retailer",
+              "supports": [
+                "126 V / 2220 Wh",
+                "50S cell option"
+              ],
+              "note": "Official regional LeaperKim seller exposes 50S as a selectable cell option."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Official regional LeaperKim seller exposes 50S as a selectable cell option.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Lynx",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          5
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Lynx",
+      "variants": [
+        {
+          "name": "Lynx 50S",
+          "stock": true,
+          "advertised_wh": 2700,
+          "voltages": [
+            {
+              "value_v": 151.2,
+              "basis": "marketed",
+              "source_note": "Reverse-engineering catalogue, not manufacturer source; labels plate figures as manufacturer numbers and topology from firmware."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 36,
+            "parallel_cells": 4,
+            "cell_chemistry": "Samsung 50S",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://loeuc.ru/en/wheels/monokoleso-veteran-lynx-151v-2700wh-50s and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://loeuc.ru/en/wheels/monokoleso-veteran-lynx-151v-2700wh-50s",
+              "publisher": "LoEUC wheel catalogue",
+              "source_type": "other",
+              "supports": [
+                "2700 Wh",
+                "151.2 V",
+                "36s4p pack layout",
+                "50S variant title"
+              ],
+              "note": "Reverse-engineering catalogue, not manufacturer source; labels plate figures as manufacturer numbers and topology from firmware."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Reverse-engineering catalogue, not manufacturer source; labels plate figures as manufacturer numbers and topology from firmware.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        },
+        {
+          "name": "Lynx 50E",
+          "stock": true,
+          "advertised_wh": 2700,
+          "voltages": [
+            {
+              "value_v": 151.2,
+              "basis": "marketed",
+              "source_note": "Reverse-engineering catalogue, not manufacturer source; labels plate figures as manufacturer numbers and topology from firmware."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 36,
+            "parallel_cells": 4,
+            "cell_chemistry": "Samsung 50E",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://loeuc.ru/en/wheels/monokoleso-veteran-lynx-151v-2700wh-50s and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://www.top-wheel.com/products/leaperkim-veteran-lynx-electric-unicycle-151-2v",
+              "publisher": "Top-Wheel dealer listing",
+              "source_type": "retailer",
+              "supports": [
+                "2700 Wh",
+                "151.2 V",
+                "50E cell option"
+              ],
+              "note": "Dealer offers 50E and 50S cell variants; listed pack capacity and voltage are common."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Cell-specific variant must be confirmed from smart-BMS or pack label."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Sherman L",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          6
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Sherman L",
+      "variants": [
+        {
+          "name": "Sherman L 50S",
+          "stock": true,
+          "advertised_wh": 4000,
+          "voltages": [
+            {
+              "value_v": 151.2,
+              "basis": "marketed",
+              "source_note": "Reverse-engineering catalogue; local decoder profile independently uses 36S/6P. Other production source lists both 50S and 50GB cells."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 36,
+            "parallel_cells": 6,
+            "cell_chemistry": "Samsung 50S",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://loeuc.ru/ru/wheels/monokoleso-veteran-sherman-l-4000wh-151-2v-50s-podveska and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://loeuc.ru/ru/wheels/monokoleso-veteran-sherman-l-4000wh-151-2v-50s-podveska",
+              "publisher": "LoEUC wheel catalogue",
+              "source_type": "other",
+              "supports": [
+                "4000 Wh",
+                "151.2 V",
+                "36s6p pack layout",
+                "50S variant title"
+              ],
+              "note": "Reverse-engineering catalogue; local decoder profile independently uses 36S/6P. Other production source lists both 50S and 50GB cells."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Reverse-engineering catalogue; local decoder profile independently uses 36S/6P. Other production source lists both 50S and 50GB cells.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Patton S",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          7
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Patton S",
+      "variants": [
+        {
+          "name": "Patton S 50G",
+          "stock": true,
+          "advertised_wh": 2220,
+          "voltages": [
+            {
+              "value_v": 126,
+              "basis": "marketed",
+              "source_note": "Manual mirror; topology text says 2 groups of batteries, 30 in series and 2 in parallel. Independent LoEUC reverse-engineering listing says 30s4p; parallel count intentionally left unresolved."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 30,
+            "parallel_cells": 4,
+            "cell_chemistry": "Samsung 50G",
+            "evidence": "LeaperKim manual describes two battery groups, each 30S2P (30 cells in series, 2 in parallel); LoEUC reverse engineering confirms 30S4P aggregate pack topology.",
+            "battery_groups": 2
+          },
+          "sources": [
+            {
+              "url": "https://manuals.plus/m/802dc929f72ac04d72739b080eaf314fba7b18ea37f404c4d9f038860e425e95",
+              "publisher": "LeaperKim manual mirror (Manuals+)",
+              "source_type": "manual",
+              "supports": [
+                "126 V charger",
+                "Samsung INR21700-50G / 50S option",
+                "30 series cells; 2 group wording"
+              ],
+              "note": "Manual mirror says 2 groups of batteries, 30 in series and 2 in parallel; LoEUC reverse engineering describes 30s4p. Parallel count unresolved."
+            },
+            {
+              "url": "https://loeuc.ru/en/wheels/monokoleso-veteran-patton-s-50s-126v-2220wh-2",
+              "publisher": "LoEUC firmware-reversed wheel catalogue",
+              "source_type": "other",
+              "supports": [
+                "30s4p aggregate pack layout"
+              ],
+              "note": "Firmware analysis reports whole-pack topology; the manual's group-level 30S2P wording is consistent with two banks."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Parallel count unresolved: manual says two groups/2-parallel while reverse-engineering catalogue reports 30s4p.",
+            "Decoder model ID resolves the Patton S model, but stock cell option needs exact device evidence."
+          ]
+        },
+        {
+          "name": "Patton S 50S",
+          "stock": true,
+          "advertised_wh": 2220,
+          "voltages": [
+            {
+              "value_v": 126,
+              "basis": "marketed",
+              "source_note": "Manual mirror; topology text says 2 groups of batteries, 30 in series and 2 in parallel. Independent LoEUC reverse-engineering listing says 30s4p; parallel count intentionally left unresolved."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 30,
+            "parallel_cells": 4,
+            "cell_chemistry": "Samsung 50S",
+            "evidence": "LeaperKim manual describes two battery groups, each 30S2P (30 cells in series, 2 in parallel); LoEUC reverse engineering confirms 30S4P aggregate pack topology.",
+            "battery_groups": 2
+          },
+          "sources": [
+            {
+              "url": "https://manuals.plus/m/802dc929f72ac04d72739b080eaf314fba7b18ea37f404c4d9f038860e425e95",
+              "publisher": "LeaperKim manual mirror (Manuals+)",
+              "source_type": "manual",
+              "supports": [
+                "126 V charger",
+                "Samsung INR21700-50G / 50S option",
+                "30 series cells; 2 group wording"
+              ],
+              "note": "Manual mirror says 2 groups of batteries, 30 in series and 2 in parallel; LoEUC reverse engineering describes 30s4p. Parallel count unresolved."
+            },
+            {
+              "url": "https://loeuc.ru/en/wheels/monokoleso-veteran-patton-s-50s-126v-2220wh-2",
+              "publisher": "LoEUC firmware-reversed wheel catalogue",
+              "source_type": "other",
+              "supports": [
+                "30s4p aggregate pack layout"
+              ],
+              "note": "Firmware analysis reports whole-pack topology; the manual's group-level 30S2P wording is consistent with two banks."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Parallel count unresolved: manual says two groups/2-parallel while reverse-engineering catalogue reports 30s4p.",
+            "Decoder model ID resolves the Patton S model, but stock cell option needs exact device evidence."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Oryx",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          8
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Oryx",
+      "variants": [
+        {
+          "name": "Oryx 50S",
+          "stock": true,
+          "advertised_wh": 4700,
+          "voltages": [
+            {
+              "value_v": 176.4,
+              "basis": "marketed",
+              "source_note": "Dealer says its technical reference follows factory spec sheet. Local model decoder profile is 42S/6P."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 42,
+            "parallel_cells": 6,
+            "battery_groups": 2,
+            "cell_chemistry": "Samsung INR21700-50S",
+            "evidence": "LeaperKim manual: two battery groups, each 42 in series and 3 in parallel (42S3P per group); local decoder profile records six parallel packs overall."
+          },
+          "sources": [
+            {
+              "url": "https://device.report/m/b2e3d792c0157ccdd6ba6db033d802afa0d0bf36c45e088ffcc257b27cf83a65",
+              "publisher": "LeaperKim manual mirror (device.report)",
+              "source_type": "manual",
+              "supports": [
+                "Samsung INR21700-50S",
+                "two battery groups, 42S3P each",
+                "176.4 V charger"
+              ],
+              "note": "Manual does not advertise Wh on this specification page. Advertised 4700 Wh comes from OneRide dealer listing of factory spec."
+            },
+            {
+              "url": "https://oneride.eu/en/leaperkim-veteran/2103-1712-leaprekim-oryx-electric-unicycle.html",
+              "publisher": "OneRide dealer listing",
+              "source_type": "retailer",
+              "supports": [
+                "4700 Wh",
+                "176.4 V",
+                "Samsung INR21700-50S"
+              ],
+              "note": "Dealer technical reference says factory spec sheet."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Manual describes two separate 42S3P groups; the whole pack is recorded as 42S6P. This is pack grouping, not a voltage-derived calculation.",
+            "Nominal pack voltage is not stated in cited sources."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "LeaperKim / Veteran",
+        "model": "LeaperKim / Veteran Lynx S",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          9
+        ]
+      },
+      "brand": "LeaperKim / Veteran",
+      "model": "Lynx S",
+      "variants": [
+        {
+          "name": "Lynx S 50S",
+          "stock": true,
+          "advertised_wh": 2700,
+          "voltages": [
+            {
+              "value_v": 151.2,
+              "basis": "marketed",
+              "source_note": "Reverse-engineering catalogue; local decoder profile independently uses 36S/4P."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 36,
+            "parallel_cells": 4,
+            "cell_chemistry": "Samsung 50S",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://loeuc.ru/en/wheels and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://loeuc.ru/en/wheels",
+              "publisher": "LoEUC wheel catalogue",
+              "source_type": "other",
+              "supports": [
+                "2700 Wh",
+                "151.2 V",
+                "36s4p Lynx S pack layout"
+              ],
+              "note": "Reverse-engineering catalogue; local decoder profile independently uses 36S/4P."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Reverse-engineering catalogue; local decoder profile independently uses 36S/4P.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "NOSFET",
+        "model": "NOSFET Apex",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          42
+        ]
+      },
+      "brand": "NOSFET",
+      "model": "Apex",
+      "variants": [
+        {
+          "name": "Apex 50S",
+          "stock": true,
+          "advertised_wh": 2700,
+          "voltages": [
+            {
+              "value_v": 151.2,
+              "basis": "marketed",
+              "source_note": "Manual mirror; local Veteran model decoder profile is 36S/4P."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 36,
+            "parallel_cells": 4,
+            "cell_chemistry": "Samsung INR21700-50S",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://manuals.plus/m/b5dbb02bb31d507f8058deee97357098e00610d3858a2be95115e169cd9225ae and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://manuals.plus/m/b5dbb02bb31d507f8058deee97357098e00610d3858a2be95115e169cd9225ae",
+              "publisher": "NOSFET manual mirror (Manuals+)",
+              "source_type": "manual",
+              "supports": [
+                "2700 Wh",
+                "151.2 V",
+                "Samsung INR21700-50S"
+              ],
+              "note": "Manual mirror; local Veteran model decoder profile is 36S/4P."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Manual mirror; local Veteran model decoder profile is 36S/4P.",
+            "This decoder model-id profile is not a standalone exact static registry entry; it is selected only after the Veteran-family model ID is decoded."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "NOSFET",
+        "model": "NOSFET Aeon",
+        "support_tier": "decoder_model_id_profile_read_only",
+        "veteran_model_ids": [
+          44
+        ]
+      },
+      "brand": "NOSFET",
+      "model": "Aeon",
+      "variants": [
+        {
+          "name": "Aeon 50S",
+          "stock": true,
+          "advertised_wh": 1300,
+          "voltages": [
+            {
+              "value_v": 151.2,
+              "basis": "marketed",
+              "source_note": "Third-party catalogue plus local protocol-source audit; nominal pack voltage is not separately documented. Marketing voltage is the 151.2 V pack-class figure."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not separately identified as nominal in the cited sources."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 36,
+            "parallel_cells": 2,
+            "cell_chemistry": "Samsung 50S",
+            "evidence": "Cited pack specification and local Veteran model decoder/profile; see https://loeuc.ru/en/wheels?brand=NOSFET and crates/cutout-protocols/src/veteran_telemetry.rs. Parallel count withheld when sources conflict or fail to establish it."
+          },
+          "sources": [
+            {
+              "url": "https://nosfet-shop.com/product/nosfet-aeon-50s/",
+              "publisher": "NOSFET shop storefront",
+              "source_type": "retailer",
+              "supports": [
+                "Samsung INR21700-50S",
+                "151.2 V",
+                "1300 Wh"
+              ],
+              "note": "Primary page for the currently offered Aeon 50S stock spec."
+            },
+            {
+              "url": "https://www.teamgee.com.tw/en/products/nosfet-aeon-euc",
+              "publisher": "Teamgee dealer",
+              "source_type": "retailer",
+              "supports": [
+                "1300Wh marketed capacity",
+                "1350Wh figure described as full voltage"
+              ],
+              "note": "Dealer page says 1300Wh and parenthetically 1350Wh “full voltage”; Wh should not change with voltage, so this is recorded as a conflicting description, not a second pack."
+            },
+            {
+              "url": "https://eucer.ru/product/nosfet-aeon/",
+              "publisher": "EUCER retailer",
+              "source_type": "retailer",
+              "supports": [
+                "1350 Wh",
+                "151.2 V",
+                "36s2p 50S"
+              ],
+              "note": "Pre-release expectation listing; conflicts with later NOSFET shop 1300Wh product listing."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/veteran_telemetry.rs",
+          "caveats": [
+            "Primary NOSFET storefront and later dealer sources advertise 1300Wh. An early retailer lists 1350Wh, and another describes “1300Wh (full voltage 1350Wh)”; these Wh claims conflict and the latter phrasing is physically ambiguous. Use the product’s advertised 1300Wh until pack documentation identifies a different revision.",
+            "Pack voltage 151.2V is advertised; nominal pack voltage remains unknown."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "INMOTION",
+        "model": "V11",
+        "support_tier": "inmotion_v2_model_identity_read_only",
+        "inmotion_v2_model_id": 6
+      },
+      "brand": "INMOTION",
+      "model": "V11",
+      "variants": [
+        {
+          "name": "V11 / V11Y legacy pack (identity variant unresolved)",
+          "stock": true,
+          "advertised_wh": 1500,
+          "voltages": [
+            {
+              "value_v": 84,
+              "basis": "marketed",
+              "source_note": "Manufacturer publishes an 84 V battery/charger."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Nominal pack voltage not identified by cited source."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "battery_groups": 2,
+            "cell_chemistry": "Samsung INR21700-50E on V11Y; older V11 chemistry not asserted",
+            "evidence": "V11Y page reports 20S4P cells, while original V11 battery version is not separately identified by this ID in the source."
+          },
+          "sources": [
+            {
+              "url": "https://inmotionworld.com/collections/eunicycle-escooter/products/inmotion-v11y",
+              "publisher": "INMOTION",
+              "source_type": "manufacturer",
+              "supports": [
+                "1500 Wh",
+                "84 V charger",
+                "V11Y 20S4P Samsung 50E variant"
+              ],
+              "note": "V11Y manufacturer page states 1500 Wh and 20S4P Samsung 50E; V11Y manual mirror reports rated capacity 1423 Wh, so retain both manufacturer claims as a discrepancy."
+            },
+            {
+              "url": "https://manuals.plus/m/43e966389c1f2d3ed5c69e427fcb80d7b40b4b7",
+              "publisher": "INMOTION V11Y manual mirror",
+              "source_type": "manual",
+              "supports": [
+                "1423Wh rated capacity",
+                "84V charger output"
+              ],
+              "note": "The manual published value differs from the advertised 1500Wh product page."
+            }
+          ],
+          "caveats": [
+            "V11Y manufacturer page states 1500 Wh and 20S4P Samsung 50E; V11Y manual mirror reports rated capacity 1423 Wh, so retain both manufacturer claims as a discrepancy.",
+            "V2 identity provides series ID plus a variant byte; code does not map this byte to original V11 versus V11Y."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "INMOTION",
+        "model": "V12",
+        "support_tier": "inmotion_v2_model_identity_read_only",
+        "inmotion_v2_model_id": 7
+      },
+      "brand": "INMOTION",
+      "model": "V12",
+      "variants": [
+        {
+          "name": "V12",
+          "stock": true,
+          "advertised_wh": 1750,
+          "voltages": [
+            {
+              "value_v": 88.8,
+              "basis": "nominal",
+              "source_note": "Manufacturer manual rating voltage."
+            },
+            {
+              "value_v": 100.8,
+              "basis": "full_charge",
+              "source_note": "Manufacturer manual charger output."
+            },
+            {
+              "value_v": 100,
+              "basis": "marketed",
+              "source_note": "INMOTION USA marketing calls this a 100V 1750Wh battery."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "battery_groups": 2,
+            "cell_chemistry": null,
+            "evidence": "Manufacturer manual identifies two 875Wh battery packs and 88.8V nominal pack rating; it does not directly publish cell series/parallel counts."
+          },
+          "sources": [
+            {
+              "url": "https://v3.inmotionworld.com/static/upload/file/20230606/1686040986104259.pdf",
+              "publisher": "INMOTION manual",
+              "source_type": "manual",
+              "supports": [
+                "V12 and V12HT 1750Wh each",
+                "88.8 V rated voltage",
+                "100.8 V charger output",
+                "two 875Wh battery packs"
+              ],
+              "note": "Manual lists V12 and V12HT with same rated energy and rated voltage; product listings distinguish standard and HT motor tune."
+            },
+            {
+              "url": "https://service.inmotionworld.com/products/inmotion-v12-ht",
+              "publisher": "INMOTION Service Center",
+              "source_type": "manufacturer",
+              "supports": [
+                "1750Wh (100.8V) V12 HT battery"
+              ],
+              "note": "Manufacturer service storefront."
+            }
+          ],
+          "caveats": [
+            "Manual lists V12 and V12HT with same rated energy and rated voltage; product listings distinguish standard and HT motor tune."
+          ]
+        },
+        {
+          "name": "V12HT",
+          "stock": true,
+          "advertised_wh": 1750,
+          "voltages": [
+            {
+              "value_v": 88.8,
+              "basis": "nominal",
+              "source_note": "Manufacturer manual rating voltage."
+            },
+            {
+              "value_v": 100.8,
+              "basis": "full_charge",
+              "source_note": "Manufacturer manual charger output."
+            },
+            {
+              "value_v": 100,
+              "basis": "marketed",
+              "source_note": "INMOTION USA marketing calls this a 100V 1750Wh battery."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "battery_groups": 2,
+            "cell_chemistry": null,
+            "evidence": "Manufacturer manual identifies two 875Wh battery packs and 88.8V nominal pack rating; it does not directly publish cell series/parallel counts."
+          },
+          "sources": [
+            {
+              "url": "https://v3.inmotionworld.com/static/upload/file/20230606/1686040986104259.pdf",
+              "publisher": "INMOTION manual",
+              "source_type": "manual",
+              "supports": [
+                "V12 and V12HT 1750Wh each",
+                "88.8 V rated voltage",
+                "100.8 V charger output",
+                "two 875Wh battery packs"
+              ],
+              "note": "Manual lists V12 and V12HT with same rated energy and rated voltage; product listings distinguish standard and HT motor tune."
+            },
+            {
+              "url": "https://service.inmotionworld.com/products/inmotion-v12-ht",
+              "publisher": "INMOTION Service Center",
+              "source_type": "manufacturer",
+              "supports": [
+                "1750Wh (100.8V) V12 HT battery"
+              ],
+              "note": "Manufacturer service storefront."
+            }
+          ],
+          "caveats": [
+            "Manual lists V12 and V12HT with same rated energy and rated voltage; product listings distinguish standard and HT motor tune."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "INMOTION",
+        "model": "V13",
+        "support_tier": "inmotion_v2_model_identity_read_only",
+        "inmotion_v2_model_id": 8
+      },
+      "brand": "INMOTION",
+      "model": "V13",
+      "variants": [
+        {
+          "name": "V13 / V13 Pro",
+          "stock": true,
+          "advertised_wh": 3024,
+          "voltages": [
+            {
+              "value_v": 108,
+              "basis": "nominal",
+              "source_note": "FCC report states 108 V battery rating."
+            },
+            {
+              "value_v": 126,
+              "basis": "marketed",
+              "source_note": "InMotion Service Center advertises 126 V/3024Wh."
+            },
+            {
+              "value_v": 126,
+              "basis": "full_charge",
+              "source_note": "FCC report and manual show 126 V charger output."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "battery_groups": 2,
+            "cell_chemistry": null,
+            "evidence": "Manufacturer evidence; V14 official page states 32S4P for 50S. V13 pack cell topology is not published in cited evidence."
+          },
+          "sources": [
+            {
+              "url": "https://service.inmotionworld.com/collections/v13-v13-pro",
+              "publisher": "InMotion Service Center (manufacturer service storefront)",
+              "source_type": "manufacturer",
+              "supports": [
+                "3024 Wh",
+                "126 V marketed battery"
+              ],
+              "note": "FCC report separately identifies two 1512Wh battery packs at 108V, but exact cell topology is left null."
+            }
+          ],
+          "caveats": [
+            "FCC report separately identifies two 1512Wh battery packs at 108V, but exact cell topology is left null.",
+            "This is a decoder-known model ID, not a bundled exact ModelCatalogEntry."
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "INMOTION",
+        "model": "V14",
+        "support_tier": "inmotion_v2_model_identity_read_only",
+        "inmotion_v2_model_id": 9
+      },
+      "brand": "INMOTION",
+      "model": "V14",
+      "variants": [
+        {
+          "name": "V14 50S",
+          "stock": true,
+          "advertised_wh": 2400,
+          "voltages": [
+            {
+              "value_v": 134,
+              "basis": "marketed",
+              "source_note": "InMotion product specs market a 134 V/2400Wh battery."
+            },
+            {
+              "value_v": 134.4,
+              "basis": "full_charge",
+              "source_note": "Manufacturer specifies 134.4 V charger output."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 32,
+            "parallel_cells": 4,
+            "battery_groups": null,
+            "cell_chemistry": "Samsung 50S",
+            "evidence": "Manufacturer evidence; V14 official page states 32S4P for 50S. V13 pack cell topology is not published in cited evidence."
+          },
+          "sources": [
+            {
+              "url": "https://imscv.zendesk.com/hc/en-us/articles/37817865801107-V14-Adventure",
+              "publisher": "INMOTION Service Center",
+              "source_type": "manufacturer",
+              "supports": [
+                "2400 Wh/134 V",
+                "32S4P Samsung 50S",
+                "134.4 V charger output",
+                "Smart BMS"
+              ],
+              "note": "Official page markets the 50S variant; official EU store offers V14GB and V14 50S."
+            }
+          ],
+          "caveats": [
+            "Official page markets the 50S variant; official EU store offers V14GB and V14 50S.",
+            "This is a decoder-known model ID, not a bundled exact ModelCatalogEntry."
+          ]
+        },
+        {
+          "name": "V14GB",
+          "stock": true,
+          "advertised_wh": 2400,
+          "voltages": [
+            {
+              "value_v": 134,
+              "basis": "marketed",
+              "source_note": "InMotion product specs market a 134 V/2400Wh battery."
+            },
+            {
+              "value_v": 134.4,
+              "basis": "full_charge",
+              "source_note": "Manufacturer specifies 134.4 V charger output."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "battery_groups": null,
+            "cell_chemistry": "Samsung 50GB",
+            "evidence": "Manufacturer store offers V14GB as a cell option, but cited 32S4P layout is published for the 50S configuration only; cell topology for V14GB remains unverified."
+          },
+          "sources": [
+            {
+              "url": "https://imscv.zendesk.com/hc/en-us/articles/37817865801107-V14-Adventure",
+              "publisher": "INMOTION Service Center",
+              "source_type": "manufacturer",
+              "supports": [
+                "2400 Wh/134 V",
+                "32S4P Samsung 50S",
+                "134.4 V charger output",
+                "Smart BMS"
+              ],
+              "note": "Official page markets the 50S variant; official EU store offers V14GB and V14 50S."
+            }
+          ],
+          "caveats": [
+            "Official page markets the 50S variant; official EU store offers V14GB and V14 50S.",
+            "This is a decoder-known model ID, not a bundled exact ModelCatalogEntry."
+          ]
+        }
+      ]
     }
   ],
   "coverage": {
@@ -189,7 +1433,22 @@
     ],
     "read_only_profiles_in_scope": [
       "NOSFET Aero",
-      "Begode Falcon"
+      "Begode Falcon",
+      "LeaperKim / Veteran Sherman",
+      "LeaperKim / Veteran Abrams",
+      "LeaperKim / Veteran Sherman S",
+      "LeaperKim / Veteran Patton",
+      "LeaperKim / Veteran Lynx",
+      "LeaperKim / Veteran Sherman L",
+      "LeaperKim / Veteran Patton S",
+      "LeaperKim / Veteran Oryx",
+      "LeaperKim / Veteran Lynx S",
+      "NOSFET Apex",
+      "NOSFET Aeon",
+      "INMOTION V11",
+      "INMOTION V12",
+      "INMOTION V13",
+      "INMOTION V14"
     ],
     "other_vehicle_support": "Generic VESC read-only/control flows describe vehicle types rather than fixed factory makes and models; custom builds have no stock pack spec.",
     "coverage_gaps": [
@@ -201,20 +1460,8 @@
         },
         "reason": "No single advertised stock battery exists for a custom VESC vehicle. Use its own configured battery capacity or verified pack data; do not infer from controller/model category.",
         "sources_consulted": [
-          "https://docs.refloat.com/",
-          "https://www.vesc-project.com/"
-        ]
-      },
-      {
-        "repository_identity": {
-          "manufacturer": "Veteran/LeaperKim/NOSFET family",
-          "model": "unresolved or unregistered family members",
-          "support_tier": "family_only_or_provisional_read_only"
-        },
-        "reason": "The repository implements the shared Veteran/LeaperKim/NOSFET protocol family, but the bundled static model registry contains only NOSFET Aero (wire model ID 43). Family-only identification and unknown model IDs do not establish a stock model/variant, so no advertised capacity is assigned.",
-        "sources_consulted": [
-          "repository:crates/cutout-protocols/registry/models.json",
-          "repository:crates/cutout-protocols/src/identification.rs"
+          "https://www.murata.com/en-us/products/batteries/cylindrical",
+          "https://www.murata.com/-/media/webrenewal/products/batteries/cylindrical/pdf-sds/us18650vtc6-sds.ashx?cvid=20250131010000000000&la=en-SG"
         ]
       },
       {
@@ -228,13 +1475,921 @@
           "repository:docs/begode-falcon-protocol-evidence.md",
           "https://www.begode.com/products/falcon"
         ]
+      },
+      {
+        "repository_identity": {
+          "manufacturer": "Veteran/LeaperKim/NOSFET family",
+          "model": "unrecognized model ID",
+          "support_tier": "family_only_read_only"
+        },
+        "reason": "Unknown Veteran-family model IDs remain family-only. No model-specific factory capacity is assigned to them.",
+        "sources_consulted": [
+          "repository:crates/cutout-protocols/src/veteran_telemetry.rs",
+          "repository:crates/cutout-protocols/src/identification.rs"
+        ]
       }
-    ]
+    ],
+    "reference_only_inventory_source": "docs/mockups/cutout-site/locales/en.json vehicles.items[].libraryNote",
+    "reference_only_count": 27,
+    "inmotion_v2_model_ids": {
+      "6": "V11",
+      "7": "V12",
+      "8": "V13",
+      "9": "V14"
+    },
+    "backfire_model_identity": "Backfire protocol admission does not identify an exact model; archived Zealot S test vector is reference-only.",
+    "sherman_model_id_note": "IDs 0 and 1 currently collapse to the same protocol profile; they may cover classic Sherman and Sherman Max, but their numeric mapping is not verified. Keep both variants unavailable until a live model banner, firmware mapping, or pack label resolves the generation."
   },
   "exceptions": [
     {
       "model": "Custom VESC build",
       "capacity_source": "That build's configured battery capacity or independently verified pack data; never infer a pack from the controller model or vehicle category."
+    }
+  ],
+  "cell_references": [
+    {
+      "manufacturer": "Murata (Sony cell design)",
+      "cell_model": "US18650VTC6",
+      "nominal_voltage_millivolts": 3600,
+      "sources": [
+        {
+          "url": "https://www.murata.com/en-us/products/batteries/cylindrical",
+          "publisher": "Murata",
+          "source_type": "manufacturer",
+          "supports": [
+            "US18650VTC6 nominal voltage 3.6 V"
+          ],
+          "note": "Manufacturer product table lists nominal voltage as 3.6 V."
+        },
+        {
+          "url": "https://www.murata.com/-/media/webrenewal/products/batteries/cylindrical/pdf-sds/us18650vtc6-sds.ashx?cvid=20250131010000000000&la=en-SG",
+          "publisher": "Murata",
+          "source_type": "manufacturer",
+          "supports": [
+            "US18650VTC6 average operating voltage 3.6 V"
+          ],
+          "note": "Official safety data sheet says 3.6 V average operating voltage."
+        }
+      ],
+      "caveats": [
+        "This is cell-level manufacturer evidence only, not a stock pack spec or a pack capacity. The repository VESC profile is user-configured and must keep its own series/parallel counts and configured capacity."
+      ]
+    }
+  ],
+  "reference_only_models": [
+    {
+      "brand": "Future Motion",
+      "model": "Onewheel Original",
+      "support_tier": "reference_only_no_live_model_identity",
+      "variants": [
+        {
+          "name": "Original",
+          "advertised_wh": 130,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
+              "publisher": "West Virginia University Science Behind the Sport",
+              "source_type": "other",
+              "supports": [
+                "Original Onewheel battery 130 Wh"
+              ],
+              "note": "Secondary educational source; voltage not published."
+            }
+          ],
+          "caveats": [
+            "Public repo names unencrypted Original boards; a specific board model/pack must be identified before mapping capacity."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Future Motion",
+      "model": "Onewheel+",
+      "support_tier": "reference_only_no_live_model_identity",
+      "variants": [
+        {
+          "name": "Plus",
+          "advertised_wh": 130,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
+              "publisher": "West Virginia University Science Behind the Sport",
+              "source_type": "other",
+              "supports": [
+                "Onewheel+ battery 130 Wh"
+              ],
+              "note": "Secondary educational source; voltage not published."
+            }
+          ],
+          "caveats": [
+            "Public repo says locked stock boards are unsupported; no exact model identity in protocol."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Future Motion",
+      "model": "Onewheel+ XR",
+      "support_tier": "reference_only_no_live_model_identity",
+      "variants": [
+        {
+          "name": "XR",
+          "advertised_wh": 324,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": "NMC",
+            "evidence": "Manufacturer manual identifies NMC battery; public secondary source gives 324Wh."
+          },
+          "sources": [
+            {
+              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
+              "publisher": "West Virginia University Science Behind the Sport",
+              "source_type": "other",
+              "supports": [
+                "Onewheel+ XR battery 324 Wh"
+              ],
+              "note": "Secondary educational source; voltage not published."
+            },
+            {
+              "url": "https://manuals.plus/onewheel/onewheel-xr-electric-skateboard-user-manual.pdf#page=27",
+              "publisher": "Future Motion manual mirror",
+              "source_type": "manual",
+              "supports": [
+                "XR NMC battery chemistry"
+              ],
+              "note": "Manual mirror does not give pack Wh in extracted section."
+            }
+          ],
+          "caveats": [
+            "Public repo supports only legacy unencrypted boards; model must be resolved outside current live identity."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Backfire",
+      "model": "Zealot S",
+      "support_tier": "reference_only_protocol_family_does_not_identify_model",
+      "variants": [
+        {
+          "name": "Zealot S original 311Wh pack",
+          "advertised_wh": 311,
+          "voltages": [
+            {
+              "value_v": 50.4,
+              "basis": "marketed"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 12,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": "Manufacturer Zealot S manual identifies 24 cells and 50.4 V charger; archived Zealot S family tests identify no exact board model."
+          },
+          "sources": [
+            {
+              "url": "https://www.backfireboards.com/products/backfire-battery-charger",
+              "publisher": "Backfire",
+              "source_type": "manufacturer",
+              "supports": [
+                "50.4 V charger for Zealot S"
+              ],
+              "note": "Manufacturer charger listing."
+            },
+            {
+              "url": "https://www.youtube.com/watch?v=h6cByZHJpUU",
+              "publisher": "Backfire factory channel",
+              "source_type": "manufacturer",
+              "supports": [
+                "Zealot S battery capacity upgrade from 311 Wh to 346 Wh"
+              ],
+              "note": "Manufacturer video description identifies original and upgraded capacity."
+            }
+          ],
+          "caveats": [
+            "Legacy protocol report family does not identify Zealot S or battery revision; reference only."
+          ]
+        },
+        {
+          "name": "Zealot S upgraded 346Wh pack",
+          "advertised_wh": 346,
+          "voltages": [
+            {
+              "value_v": 50.4,
+              "basis": "marketed"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 12,
+            "parallel_cells": 2,
+            "cell_chemistry": "Samsung 40T per retailer listing",
+            "evidence": "Retailer lists Samsung 40T 12S2P 346Wh upgraded battery; maker states capacity update."
+          },
+          "sources": [
+            {
+              "url": "https://www.youtube.com/watch?v=R6tZMZC0cGw",
+              "publisher": "Backfire factory channel",
+              "source_type": "manufacturer",
+              "supports": [
+                "Zealot S battery update from 311Wh to 346Wh"
+              ],
+              "note": "Manufacturer video description."
+            },
+            {
+              "url": "https://www.ecycleadventures.com/product/backfire-skateboards-backfire-zealot-s-belt-drive-electric-skateboard-5850.htm",
+              "publisher": "E-Cycle Adventures dealer",
+              "source_type": "retailer",
+              "supports": [
+                "346Wh Samsung 40T from June 2022"
+              ],
+              "note": "Dealer gives cell configuration."
+            }
+          ],
+          "caveats": [
+            "Legacy protocol report family does not identify Zealot S or battery revision; reference only."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "KingSong",
+      "model": "KingSong model family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "INMOTION",
+      "model": "InMotion V1 family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Ninebot",
+      "model": "Ninebot One family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Ninebot",
+      "model": "Ninebot One Z family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Tuya",
+      "model": "Tuya BLE board family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "FreeSK8",
+      "model": "FreeSK8 bridge / custom board",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Robogotchi",
+      "model": "Robogotchi bridge / custom board",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Xiaomi",
+      "model": "M365 Classic",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Ninebot",
+      "model": "ES series",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Ninebot",
+      "model": "Max G30 Classic",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Zydtech / ePowerFun",
+      "model": "ePF-1",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "LENZOD",
+      "model": "LENZOD scooter family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "XBOT / LebiTEC",
+      "model": "Variant 3",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Cycling sensor",
+      "model": "CSC / CPS / FTMS / BAS sensor categories",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Shimano",
+      "model": "STEPS / EW-EN100",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Tenways",
+      "model": "CGO600",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Mahle / ebikemotion",
+      "model": "ebikemotion system family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Bosch",
+      "model": "Smart System LDI",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Fiido",
+      "model": "Fiido model family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Cowboy",
+      "model": "Cowboy model family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Stark",
+      "model": "VARG",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "Zero Motorcycles",
+      "model": "Gen3 BLE",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
+    },
+    {
+      "brand": "FarDriver / Nanjing",
+      "model": "controller family",
+      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "variants": [
+        {
+          "name": null,
+          "advertised_wh": null,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown"
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [],
+          "caveats": [
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+          ]
+        }
+      ]
     }
   ]
 }
