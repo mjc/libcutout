@@ -4,11 +4,13 @@ Interactive HTML mockups and PNG renders for the cross-PEV Ride cockpit, multi-v
 
 ## Horizon Social
 
-Open [Social](horizon-apex-echo.html#app/social) or [download the offline walkthrough and eleven screen sheets](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**.
+Open [Social](horizon-apex-echo.html#app/social) or [download the offline walkthrough and thirteen screen sheets](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**.
 
-The phones are independent examples. Stay on one phone to follow a task. Use the screen menu to reset that phone or jump to any of the 38 Community screens. Changing groups resets all examples. On narrow displays, use the screen menu in place of the group buttons.
+The phones are independent examples. Stay on one phone to follow a task. Use the screen menu to reset that phone or jump to any of the 44 Community screens. Changing groups resets all examples. On narrow displays, use the screen menu in place of the group buttons.
 
 - [Social](horizon-apex-echo.html#app/social) opens the feed, a live ride and a club. Tap the heart, add a comment, save the route or use **+** to share your own ride.
+- [Contribute](horizon-apex-echo.html#app/contribute) lets you report a trail rule for a specific device or add a charging spot. Choose a pin, enter an access note and select Free or Paid. Try an offline save, then reconnect. You can also reach these forms from Trail explorer and the charging map.
+- [Reviews](horizon-apex-echo.html#app/reviews) lets you correct a charging spot, track your contributions and simulate an independent review. Try an inconclusive decision, request a second review, then confirm the evidence. Open **Contributor reputation** to see the separate trail and charging totals. Eight verified contributions earn the example Local guide badge. Withdraw a contribution to see the count change.
 - [Progress](horizon-apex-echo.html#app/progress) opens Trail explorer, My progress and the patch collection. In Hollow Creek, choose EUC and finish Glassfern Loop. The fog clears over 1.8 of 5 eligible miles, bringing city coverage to 36%. Tap **City coverage** for the district breakdown. Finish Moonbridge Cut to reach 100%. Switch to Scooter to try the same trails with different access. XP counts each trail once across devices. The city, trail geometry and access decisions are fictional.
 - [Quests](horizon-apex-echo.html#app/quests) lets you complete a weekly quest, inspect XP history and change your goal. Join the friends’ league and review your entries to see how a correction changes the standings.
 - [Rewards](horizon-apex-echo.html#app/rewards) shows a locked patch, a result under review and a customizable year in review. From **My progress**, add a sample ride, open **Patch collection** and pin High country to your profile.
@@ -20,7 +22,7 @@ The phones are independent examples. Stay on one phone to follow a task. Use the
 - [Discover](horizon-apex-echo.html#app/discover) lets you save a route, preview guidance, inspect a segment or bookmark a build and its read-only tune.
 - [Privacy](horizon-apex-echo.html#app/privacy) covers profile visibility, notification choices, muting, reporting and blocking. Try blocking Alex from the shield on the live ride.
 
-Riders, messages, positions and network changes are simulated. The walkthrough runs locally. It never sends messages or notifications, requests GPS or changes a vehicle.
+Riders, messages, positions, source checks, reputation and network changes are simulated. Reports cannot grant permission to ride or use an outlet. The walkthrough runs locally. It never sends messages or notifications, requests GPS or changes a vehicle.
 
 ## Horizon Ride by vehicle type
 
@@ -39,7 +41,7 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 24 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
 
-**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. The original app archive has 71 views. The HTML source and Social archive include those views and 38 Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
+**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. The original app archive has 71 views. The HTML source and Social archive include those views and 44 Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
 
 - On [Devices](horizon-apex-echo.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
 - In [Garage](horizon-apex-echo.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.
