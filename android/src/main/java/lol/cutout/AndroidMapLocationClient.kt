@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -53,7 +54,9 @@ class AndroidMapLocationClient(
             try {
                 val locationManager = manager ?: throw IllegalStateException("Location services are unavailable")
                 val providers = locationManager.getProviders(true).filter { provider ->
-                    provider == LocationManager.NETWORK_PROVIDER || (hasFine && provider == LocationManager.GPS_PROVIDER)
+                    provider == LocationManager.NETWORK_PROVIDER ||
+                        (hasFine && provider == LocationManager.GPS_PROVIDER) ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER)
                 }
                 if (providers.isEmpty()) throw IllegalStateException("No location provider is enabled")
                 providers.forEach { provider ->

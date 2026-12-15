@@ -12,6 +12,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -393,6 +394,10 @@ class MainActivity : Activity() {
             }
             map?.refreshLocation()
         }
+        if (requestCode == BACKGROUND_LOCATION_PERMISSION) {
+            app.locations.refreshEnvironment()
+            map?.refreshLocation()
+        }
         permissionsPanel?.refresh()
         render(latest); maintainForegroundWork()
     }
@@ -410,12 +415,28 @@ class MainActivity : Activity() {
     private fun requestLocation() {
         val granted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (granted) { app.locations.refreshEnvironment(); map?.refreshLocation(); maintainForegroundWork(); return }
-        if (preferences.getBoolean("location.asked", false) &&
-            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
-            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)) { openAppSettings(); return }
-        preferences.edit().putBoolean("location.asked", true).apply()
-        requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_PERMISSION)
+        if (!granted) {
+            if (preferences.getBoolean("location.asked", false) &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)) { openAppSettings(); return }
+            preferences.edit().putBoolean("location.asked", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_PERMISSION)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
+        ) {
+            if (preferences.getBoolean("location.background.asked", false) &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            ) {
+                openAppSettings()
+                return
+            }
+            preferences.edit().putBoolean("location.background.asked", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), BACKGROUND_LOCATION_PERMISSION)
+            return
+        }
+        app.locations.refreshEnvironment(); map?.refreshLocation(); maintainForegroundWork()
     }
     private fun requestNotifications() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -1467,6 +1488,7 @@ class MainActivity : Activity() {
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3
+        private const val BACKGROUND_LOCATION_PERMISSION = 4
         private val DEMO_SESSION_PAGES = setOf(
             R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug, R.string.phone_alarm_title,
         )

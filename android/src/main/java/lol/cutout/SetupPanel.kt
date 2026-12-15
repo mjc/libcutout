@@ -121,7 +121,7 @@ class PermissionsPanel(
             if (hasBluetoothPermission()) onOpenAppSettings() else onBluetooth()
         })
         page.addView(permissionRow("permissions.location", R.string.more_permission_location, locationStatus) {
-            if (hasLocationPermission()) onOpenAppSettings() else onLocation()
+            if (hasLocationPermission() && hasBackgroundLocationPermission()) onOpenAppSettings() else onLocation()
         })
         page.addView(permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
             if (hasNotificationPermission()) onOpenAppSettings() else onNotifications()
@@ -133,7 +133,7 @@ class PermissionsPanel(
 
     fun refresh() {
         bindStatus(bluetoothStatus, hasBluetoothPermission())
-        bindStatus(locationStatus, hasLocationPermission())
+        bindLocationStatus(locationStatus)
         bindStatus(notificationsStatus, hasNotificationPermission())
     }
 
@@ -164,6 +164,16 @@ class PermissionsPanel(
         view.setTextColor(HorizonChromeColors.PEACH)
     }
 
+    private fun bindLocationStatus(view: TextView) {
+        val textRes = when {
+            !hasLocationPermission() -> R.string.more_permission_off
+            hasBackgroundLocationPermission() -> R.string.more_permission_always
+            else -> R.string.more_permission_while_in_use
+        }
+        view.text = context.getString(textRes)
+        view.setTextColor(HorizonChromeColors.PEACH)
+    }
+
     private fun hasBluetoothPermission(): Boolean =
         context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -171,6 +181,10 @@ class PermissionsPanel(
     private fun hasLocationPermission(): Boolean =
         context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasBackgroundLocationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun hasNotificationPermission(): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)

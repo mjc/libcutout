@@ -47,6 +47,8 @@
     <string name="more_privacy_support">Privacy and support</string>
     <string name="more_privacy_support_summary">Privacy policy and help</string>
     <string name="more_permission_allowed">Allowed</string>
+    <string name="more_permission_always">Always</string>
+    <string name="more_permission_while_in_use">While in use</string>
     <string name="more_permission_off">Off</string>
     <string name="more_permission_bluetooth">Nearby Bluetooth</string>
     <string name="more_permission_location">Location</string>
