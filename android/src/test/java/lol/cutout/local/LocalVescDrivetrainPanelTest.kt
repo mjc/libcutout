@@ -125,7 +125,7 @@ class LocalVescDrivetrainPanelTest {
             val speed = checkNotNull(activity.window.decorView.findViewWithTag<TextView>("ride.hero.speed"))
             assertTrue(speed.isShown)
             assertEquals(activity.getString(R.string.unavailable), speed.text.toString())
-            assertEquals(activity.getString(R.string.unavailable), speed.text.toString())
+            assertEquals("—", speed.text.toString())
             NativeSurfaceCapture.save(
                 activity.window.decorView,
                 "host-main-eskate-ride-missing-geometry",
