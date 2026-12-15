@@ -140,8 +140,7 @@ class LocalLightingPanelTest {
                 MobileRgbLightingPresetDto("Desk", MobileMelkLightingRestoreStateDto(false, 255u, 0u, 0u, 64u, MobileLightingPlaybackDto.Solid)),
                 MobileRgbLightingPresetDto("Wave", requested),
             )
-            panel.render(
-                LightingPresentation(
+            val presentation = LightingPresentation(
                     snapshot = MobileMelkLightingSessionSnapshotDto(
                         MobileMelkLightingSessionStateDto.Ready, "melk-1", "LED strip", 1u, true,
                     ),
@@ -154,19 +153,30 @@ class LocalLightingPanelTest {
                     confirmed = confirmed,
                     presets = presets,
                     permissionMissing = false,
-                ),
-            )
+                )
+            panel.render(presentation)
             assertNull(panel.findViewWithTag<View>("lighting.page-picker"))
             assertNotNull(panel.findViewWithTag<Switch>("lighting.power"))
             assertNotNull(panel.findViewWithTag<View>("lighting.sample_strip"))
-            assertNotNull(panel.findViewWithTag<View>("lighting.swatches"))
-            assertNotNull(panel.findViewWithTag<View>("lighting.brightness"))
+            assertNull(panel.findViewWithTag<View>("lighting.swatches"))
             assertNotNull(panel.findViewWithTag<View>("lighting.effect.selector"))
             assertNotNull(panel.findViewWithTag<View>("lighting.mode.selector"))
             assertNotNull(panel.findViewWithTag<View>("lighting.effect.family"))
             listOf(1, 16, 22, 75).forEach { id ->
                 assertNotNull(panel.findViewWithTag<View>("lighting.effect.quick.$id"))
             }
+            assertEquals(127, panel.findViewWithTag<SeekBar>("lighting.effect.speed")?.progress)
+            assertEquals(
+                activity.getString(R.string.lighting_preview_unavailable),
+                panel.findViewWithTag<View>("lighting.sample_strip")?.contentDescription,
+            )
+            assertNotNull(panel.findViewWithTag<View>("lighting.schedule.row"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.preview_notice"))
+            val solid = MobileMelkLightingRestoreStateDto(
+                true, 255u, 138u, 80u, 85u, MobileLightingPlaybackDto.Solid,
+            )
+            panel.render(presentation.copy(requested = solid))
+            assertNotNull(panel.findViewWithTag<View>("lighting.swatches"))
             assertNotNull(panel.findViewWithTag<View>("lighting.swatch.white"))
             mapOf(
                 "peach" to Color.rgb(255, 142, 83),
@@ -181,13 +191,13 @@ class LocalLightingPanelTest {
                 val background = checkNotNull(swatch.background as? GradientDrawable)
                 assertEquals(expectedColor, background.color?.defaultColor)
             }
-            assertEquals(127, panel.findViewWithTag<SeekBar>("lighting.effect.speed")?.progress)
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.custom_color_toggle")).performClick())
+            assertNotNull(panel.findViewWithTag<View>("lighting.color_wheel"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.brightness"))
             assertEquals(
-                activity.getString(R.string.lighting_preview_unavailable),
+                activity.getString(R.string.lighting_sample_strip_description),
                 panel.findViewWithTag<View>("lighting.sample_strip")?.contentDescription,
             )
-            assertNotNull(panel.findViewWithTag<View>("lighting.schedule.row"))
-            assertNotNull(panel.findViewWithTag<View>("lighting.preview_notice"))
             assertEquals(
                 activity.getString(R.string.lighting_status_pending),
                 panel.findViewWithTag<TextView>("lighting.brightness.status")?.text?.toString(),

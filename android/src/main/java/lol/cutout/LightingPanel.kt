@@ -80,6 +80,7 @@ class LightingPanel(
     private var current: LightingPresentation? = null
     private var selectedMode: LightingMode? = null
     private var lastRenderedPlayback: MobileLightingPlaybackDto? = null
+    private var hasRenderedPlayback = false
     private var showCustomColorWheel = false
     private var showScheduleEditor = false
     private var scheduleDraft = ScheduleDraft()
@@ -143,10 +144,11 @@ class LightingPanel(
 
     fun render(value: LightingPresentation) {
         val nextPlayback = value.requested?.playback ?: value.confirmed?.playback
-        if (lastRenderedPlayback != null && nextPlayback != lastRenderedPlayback) {
+        if (hasRenderedPlayback && nextPlayback != lastRenderedPlayback) {
             selectedMode = null
         }
         lastRenderedPlayback = nextPlayback
+        hasRenderedPlayback = true
         current = value
         if (Looper.myLooper() != Looper.getMainLooper()) {
             post { render(value) }
@@ -480,14 +482,27 @@ class LightingPanel(
 
         val quickPicks = listOf(1, 16, 22, 75).mapNotNull { id -> patterns.firstOrNull { it.id.toInt() == id } }
         if (quickPicks.isNotEmpty()) {
-            parent.addView(ui.space(8))
+            parent.addView(ui.space(10))
+            parent.addView(ui.text(context.getString(R.string.lighting_quick_picks), 13f, true, color = ui.muted))
+            parent.addView(ui.space(4))
             val quickRow = ui.row().apply { tag = "lighting.effect.quick-picks" }
             quickPicks.forEachIndexed { index, pattern ->
                 if (index > 0) quickRow.addView(View(context), LinearLayout.LayoutParams(ui.dp(6), 1))
-                quickRow.addView(ui.action(pattern.name) {
-                    selectedMode = LightingMode.EFFECTS
-                    client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, playback?.speed ?: 0u))
-                }.apply { tag = "lighting.effect.quick.${pattern.id}" })
+                quickRow.addView(ui.text(pattern.name, 13f, true, color = HorizonChromeColors.PEACH).apply {
+                    tag = "lighting.effect.quick.${pattern.id}"
+                    setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+                    minHeight = ui.dp(44)
+                    background = HorizonScreenChrome.roundedDrawable(
+                        context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 18f,
+                    )
+                    isClickable = true
+                    isFocusable = true
+                    accessibilityDelegate = buttonRole(activePattern?.id == pattern.id)
+                    setOnClickListener {
+                        selectedMode = LightingMode.EFFECTS
+                        client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, playback?.speed ?: 0u))
+                    }
+                })
             }
             parent.addView(HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false

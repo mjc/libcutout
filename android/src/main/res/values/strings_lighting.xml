@@ -25,6 +25,7 @@
     <string name="lighting_effect_family">Effect family</string>
     <string name="lighting_all_patterns">All patterns</string>
     <string name="lighting_pattern_label">Pattern</string>
+    <string name="lighting_quick_picks">Quick picks</string>
     <string name="lighting_custom_color">Custom color</string>
     <string name="lighting_hide_wheel">Hide wheel</string>
     <string name="lighting_status_pending">Pending</string>
