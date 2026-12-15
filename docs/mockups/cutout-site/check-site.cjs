@@ -47,6 +47,10 @@ async function main() {
     });
 
     for (const lang of ["en", "es"]) {
+      const copy = readFileSync(resolve(__dirname, "locales", lang + ".json"), "utf8");
+      assert.doesNotMatch(copy, /\b(?:Horizon|Veteran|decoders?|decodificadores?)\b/i);
+      assert.match(copy, /LeaperKim \(NOSFET\)/);
+      assert.match(copy, /Begode \(Gotway\)/);
       for (const route of [
         "home",
         "guide",
@@ -66,6 +70,7 @@ async function main() {
           /undefined|\[object Object\]|\bdemo\b/i,
         );
         assert.equal(await page.locator('a[href*="/demo"]').count(), 0);
+        assert.doesNotMatch(await page.content(), /\b(?:Horizon|Veteran)\b/i);
         await page.evaluate(() =>
           Promise.all(
             Array.from(document.images, (image) => {
@@ -80,6 +85,17 @@ async function main() {
           assert.ok(overflow <= 1, [route, lang, width, overflow].join(" "));
         }
         if (route === "home") {
+          const models = page.locator("#vehicles details");
+          assert.equal(await models.count(), 6);
+          for (const row of await models.all()) {
+            await row.locator("summary").click();
+            const note = row.locator("p");
+            assert.ok(await note.isVisible());
+            assert.ok((await note.innerText()).trim());
+          }
+          const coverage = await page.locator("#vehicles").innerText();
+          assert.match(coverage, /LeaperKim \(NOSFET\)/);
+          assert.match(coverage, /Begode \(Gotway\)/);
           const vehicles = page.locator("[data-vehicle]");
           assert.equal(await vehicles.count(), 6);
           for (const button of await vehicles.all()) {
@@ -89,6 +105,9 @@ async function main() {
               (await page.locator("#ride-screen img").getAttribute("src")).includes("/" + name + ".jpg"),
             );
             await page.locator("#ride-screen img").evaluate((img) => img.decode());
+            const ride = page.locator("#ride-screen img");
+            assert.equal(await ride.getAttribute("alt"), (await button.innerText()).trim() + " · Ride");
+            assert.ok((await ride.getAttribute("src")).startsWith("/assets/screens/"));
           }
           for (const width of [1360, 390]) {
             await page.setViewportSize({ width, height: 880 });
