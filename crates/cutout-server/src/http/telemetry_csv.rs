@@ -1,5 +1,6 @@
 //! Authenticated telemetry CSV drop receiver and readback endpoints.
 
+use super::{constant_time_eq, sha256_bytes};
 use crate::{
     Error, Store,
     store::telemetry_csv::{
@@ -16,7 +17,6 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{fmt, future::poll_fn, pin::Pin, time::Duration};
 
 pub(crate) const TOKEN_ENV: &str = "CUTOUT_TELEMETRY_CSV_TOKEN";
@@ -384,18 +384,6 @@ fn merge_field(
         (Some(query_val), _) => Ok(Some(query_val)),
         (None, header_val) => Ok(header_val),
     }
-}
-
-fn sha256_bytes(value: &[u8]) -> [u8; 32] {
-    Sha256::digest(value).into()
-}
-
-fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
-    let mut diff = 0_u8;
-    for (a, b) in left.iter().zip(right.iter()) {
-        diff |= std::hint::black_box(a ^ b);
-    }
-    diff == 0
 }
 
 #[cfg(test)]

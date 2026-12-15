@@ -679,7 +679,7 @@ impl Store {
     }
 }
 
-fn source_key(source: IpAddr) -> String {
+pub(crate) fn source_key(source: IpAddr) -> String {
     match source.to_canonical() {
         IpAddr::V4(address) => format!("v4:{address}"),
         IpAddr::V6(address) => format!(

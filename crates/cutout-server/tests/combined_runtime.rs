@@ -19,6 +19,132 @@ const SITE_HOST: &str = "cutout.lol";
 const ACCESS_TOKEN: &str = "cached-mobile-access-token";
 
 #[tokio::test]
+async fn demo_is_password_protected_only_on_the_website() {
+    let fixture = RuntimeFixture::new();
+    std::fs::write(
+        fixture.credentials_directory.join("demo-password"),
+        "example for the demo test\n",
+    )
+    .expect("demo credential");
+    let address = SocketAddr::from(([127, 0, 0, 1], reserve_port()));
+    let mut server = start_server(
+        address,
+        &fixture.database_path,
+        None,
+        &fixture.credentials_directory,
+        &fixture.state_path,
+    );
+    let client = cutout_core::http::client_builder()
+        .expect("platform verifier")
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .expect("client");
+    wait_until_ready(&mut server, &client).await;
+    for host in [MUSIC_HOST, RIDES_HOST] {
+        assert_eq!(
+            request(&client, address, host, "/demo").await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let login = request(&client, address, SITE_HOST, "/demo").await;
+    assert_eq!(login.status(), StatusCode::OK);
+    assert!(
+        login
+            .text()
+            .await
+            .expect("login page")
+            .contains("type=\"password\"")
+    );
+    let post = |path: &str| {
+        client
+            .post(format!("http://{address}{path}"))
+            .header(HOST, SITE_HOST)
+            .header("x-real-ip", "192.0.2.10")
+            .header("content-type", "application/x-www-form-urlencoded")
+    };
+    let denied = post("/demo")
+        .body("password=wrong")
+        .send()
+        .await
+        .expect("denied");
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert!(!denied.headers().contains_key("set-cookie"));
+    let allowed = post("/demo")
+        .body("password=example+for+the+demo+test")
+        .send()
+        .await
+        .expect("login");
+    assert_eq!(allowed.status(), StatusCode::SEE_OTHER);
+    assert_eq!(allowed.headers()["location"], "/demo");
+    let set = allowed.headers()["set-cookie"].to_str().expect("cookie");
+    for flag in [
+        "HttpOnly",
+        "Secure",
+        "SameSite=Lax",
+        "Path=/demo",
+        "Max-Age=",
+    ] {
+        assert!(set.contains(flag));
+    }
+    let cookie = set.split(';').next().expect("session");
+    let get = |path: &str| {
+        client
+            .get(format!("http://{address}{path}"))
+            .header(HOST, SITE_HOST)
+            .header("cookie", cookie)
+    };
+    for path in [
+        "/demo/catalog.js",
+        "/demo/ride-cockpit/horizon-drive.html",
+        "/demo/ride-cockpit/horizon-app.html",
+        "/demo/watch/index.html",
+        "/demo/charging-spots/index.html",
+        "/demo/ride-competition/index.html",
+        "/demo/ride-competition/refined.css",
+        "/demo/cutout-site/testflight.html",
+    ] {
+        let blocked = request(&client, address, SITE_HOST, path).await;
+        assert_eq!(blocked.status(), StatusCode::UNAUTHORIZED, "{path}");
+        let page = get(path).send().await.expect("demo");
+        assert_eq!(page.status(), StatusCode::OK, "{path}");
+        assert_eq!(page.headers()["cache-control"], "private, no-store");
+    }
+    assert!(
+        get("/demo")
+            .send()
+            .await
+            .expect("library")
+            .text()
+            .await
+            .expect("body")
+            .contains("<iframe")
+    );
+    assert_eq!(
+        get("/demo/ios-test-ui/v3/index.html")
+            .send()
+            .await
+            .expect("archive")
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let logout = post("/demo/logout")
+        .header("cookie", cookie)
+        .send()
+        .await
+        .expect("logout");
+    assert_eq!(logout.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        get("/demo/catalog.js")
+            .send()
+            .await
+            .expect("signed out")
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
 async fn combined_server_opens_the_ride_database_in_process() {
     let fixture = RuntimeFixture::new();
     let address = SocketAddr::from(([127, 0, 0, 1], reserve_port()));
@@ -40,6 +166,10 @@ async fn combined_server_opens_the_ride_database_in_process() {
         let response = request(&client, address, host, "/readyz").await;
         assert_eq!(response.status(), StatusCode::OK);
     }
+    assert_eq!(
+        request(&client, address, SITE_HOST, "/demo").await.status(),
+        StatusCode::NOT_FOUND
+    );
     let ride_database =
         rusqlite::Connection::open(&fixture.ride_database_path).expect("ride database");
     let rides: i64 = ride_database

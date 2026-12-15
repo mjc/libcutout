@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#121019">
+<title>CutOut · Enter the demo library</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; min-height:100svh; display:grid; place-items:center; color:#fff6eb; background:radial-gradient(ellipse at 45% 15%,#2c2034,transparent 62%),#100f16; font:16px/1.5 system-ui,sans-serif; color-scheme:dark; padding:24px }
+main { width:min(100%,900px); display:grid; grid-template-columns:1.05fr 1fr; background:#1b1822; border-radius:30px; overflow:hidden; box-shadow:0 28px 120px #07040c66; border:1px solid #ffffff1c }
+.scene { position:relative; min-height:530px; isolation:isolate }
+.scene svg { position:absolute; inset:0; width:100%; height:100%; z-index:-1 }
+.brand { display:flex; align-items:center; gap:11px; margin:32px; font-size:24px; font-weight:740; letter-spacing:-1px }
+.brand img { width:39px; border-radius:11px }
+form { align-self:center; padding:clamp(30px,5vw,62px) }
+h1 { font-size:clamp(30px,3.2vw,42px); letter-spacing:-.055em; line-height:1.08; font-weight:630; margin:0 }
+p { margin:14px 0 30px; color:#c9bfce; font-size:15px }
+label { display:block; font-size:14px; font-weight:600 }
+input,button { width:100%; font:inherit; border-radius:14px; padding:14px 16px; min-height:52px }
+input { border:1px solid #65556d; background:#13111a; margin-top:8px }
+button { display:flex; align-items:center; justify-content:space-between; margin-top:18px; border:0; background:#ffb17d; color:#22121c; font-weight:650; cursor:pointer }
+button:hover { background:#ffc297 }
+:focus-visible { outline:3px solid #98dfce; outline-offset:3px }
+[role=alert] { font-size:14px; color:#ffb5a9; margin:10px 0 0 }
+[role=alert]:empty { display:none }
+@media(max-width:690px) {
+ body {padding:14px} main {max-width:440px; grid-template-columns:1fr; border-radius:24px}
+ .scene {min-height:0; height:clamp(145px,29svh,250px)} .brand{margin:20px;font-size:20px} .brand img{width:32px}
+ form {padding:28px 24px 34px} p{margin:10px 0 22px}
+}
+</style>
+</head>
+<body>
+<main>
+<div class="scene">
+  <div class="brand"><img src="/assets/app-icon.png" alt="">CutOut</div>
+  <svg aria-hidden="true" viewBox="0 0 440 530" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#251a3c"/><stop offset=".24" stop-color="#64446b"/><stop offset=".48" stop-color="#d58077"/><stop offset=".61" stop-color="#ffb874"/></linearGradient>
+      <radialGradient id="glow"><stop stop-color="#ffd395" stop-opacity=".9"/><stop offset="1" stop-color="#ff9b6e" stop-opacity="0"/></radialGradient>
+      <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fff0c2"/><stop offset="1" stop-color="#ffad75"/></linearGradient>
+    </defs>
+    <path fill="url(#sky)" d="M0 0h440v530H0z"/>
+    <circle fill="url(#glow)" cx="268" cy="255" r="178"/>
+    <circle fill="url(#sun)" cx="268" cy="255" r="68"/>
+    <path fill="none" stroke="#ffe9dd" stroke-linecap="round" stroke-width="2" opacity=".68" d="M62 144h0m48-32h0m48 35h0m34-94h0m29 64h0m47-76h0m58 59h0m62-37h0m21 90h0m-266-83h0"/>
+    <path fill="#894e63" d="M0 250l62-34 38 23 24-6 35 21 53-26 33 31 38 8 51-29 15 4 54-32 46 12v310H0z"/>
+    <path fill="#643852" d="M0 214l70 44 34 8 78 33 94-20 33 3 58-24 73-20v293H0z"/>
+    <path fill="#432842" d="M0 275l51-10 108 36 59-8 43 21 92-25 87-42v283H0z"/>
+    <path fill="#2d2037" d="M0 254q87 8 151 62l81 23 99-31 109-5v227H0z"/>
+    <path fill="#191522" d="M0 310q125 39 237 44l121-25 82-43v244H0z"/>
+    <path fill="#ffae78" d="M269 309c-184 35 97 27-64 66C54 412 229 439 93 530h48c104-104-83-111 70-150 168-43-109-37 58-71"/>
+  </svg>
+</div>
+<form method="post" action="/demo">
+  <h1>Demo library</h1>
+  <p>Enter the shared password to try CutOut with simulated rides.</p>
+  <label for="password">Demo password</label>
+  <input id="password" name="password" type="password" required autocomplete="current-password" maxlength="256" aria-describedby="error">
+  <p role="alert" id="error"><!-- error --></p>
+  <button type="submit">Explore demos <span aria-hidden="true">→</span></button>
+</form>
+</main>
+<script>
+  // Keep the requested demo in the browser when a shared link needs a login.
+  document.querySelector('form').action = '/demo' + location.hash;
+</script>
+</body>
+</html>

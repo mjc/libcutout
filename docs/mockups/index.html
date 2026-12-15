@@ -44,27 +44,10 @@
   <iframe title="Interactive mockup"></iframe>
   <noscript>Enable JavaScript or open <a href="ride-cockpit/horizon-drive.html">Ride</a> and <a href="ride-cockpit/horizon-app.html#app">the app</a> directly.</noscript>
 </main>
+<script src="catalog.js"></script>
 <script>
-  const app = "ride-cockpit/horizon-app.html";
-  const ride = "ride-cockpit/horizon-drive.html";
-  const walkthrough = names => names.map(name => [name, app + "#app/" + name.toLowerCase()]);
   const collections = [
-    ["Ride", "Use this interactive HTML for Ride instruments, artwork and motion. Select a phone to enlarge it.", [
-      ["Balance and Drive", ride + "#compare"], ["All six vehicles", ride + "#vehicles"],
-      ["Pressure", ride + "#pressure"], ["Footpads", ride + "#pads"], ["Power flow", ride + "#power"],
-      ["Warnings", ride + "#alerts"], ["Missing data", ride + "#gaps"], ["Stopped and charging", ride + "#idle"]
-    ]],
-    ["App", "Copy the live walkthrough for navigation and controls. Use the menu above each phone to jump to a screen.",
-      walkthrough(["Explore","Connect","Map","Charging","Tune","Pack","Drivetrain","Controls","More","Media","Phone","Captures","Reports","Recovery"])],
-    ["Community", "Follow a task on one phone. Use the screen menu to restart an example.",
-      walkthrough(["Social","People","Meetups","Invites","Calendar","Sharing","Groups","Clubs","Discover","Progress","Quests","Rewards","Reminders","Contribute","Reviews","Privacy"])],
-    ["Watch", "Copy this interactive reference for Apple Watch. The phone pairing screens are in App → Media.", [
-      ["Apple Watch", "watch/index.html"]
-    ]],
-    ["Specialist flows", "Use these interactions for details outside the walkthrough. Follow Horizon for shared phone layouts and styling.", [
-      ["Charging · outlets and voting", "charging-spots/index.html?theme=dark"],
-      ["Leaderboards · providers and submissions", "ride-competition/index.html?theme=dark"]
-    ]],
+    ...demoCollections,
     ["Website", "Website material only. Open the site through the local preview described in the guide.", [
       ["Screenshot gallery", "cutout-site/assets/screenshots/en/index.html"],
       ["Screenshot source", "cutout-site/assets/screenshots/en/mockup-source/index.html"]

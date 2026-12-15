@@ -19,6 +19,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::net::IpAddr;
 
 mod capture_submissions;
@@ -189,7 +190,10 @@ fn rides_ready(ride: libcutout_persistence::RideDatabase) -> axum::routing::Meth
     })
 }
 
-async fn deadline(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+pub(crate) async fn deadline(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
     let mut response =
         match tokio::time::timeout(std::time::Duration::from_secs(5), next.run(request)).await {
             Ok(response) => response,
@@ -205,6 +209,18 @@ async fn deadline(request: axum::extract::Request, next: axum::middleware::Next)
 pub(crate) async fn actor(store: &Store, headers: &HeaderMap) -> Result<Actor, Error> {
     let token = bearer_token(headers)?;
     store.authenticate(token).await
+}
+
+pub(crate) fn sha256_bytes(value: &[u8]) -> [u8; 32] {
+    Sha256::digest(value).into()
+}
+
+pub(crate) fn constant_time_eq(left: &[u8; 32], right: &[u8; 32]) -> bool {
+    let mut diff = 0_u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= std::hint::black_box(a ^ b);
+    }
+    diff == 0
 }
 
 pub(crate) fn bearer_token(headers: &HeaderMap) -> Result<&str, Error> {

@@ -1,3 +1,5 @@
+mod demo;
+
 use axum::{
     Router,
     http::{HeaderValue, header},
@@ -94,7 +96,7 @@ pub(crate) fn router() -> Router {
         let asset = *asset;
         router = router.route(asset.path, get(move || async move { serve(asset) }));
     }
-    router
+    router.merge(demo::router())
 }
 
 fn serve(asset: Asset) -> Response {
