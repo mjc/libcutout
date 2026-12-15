@@ -30,7 +30,7 @@ struct PickerDeviceRow: View {
                     } label: {
                         Image(systemName: "info.circle")
                             .font(.title3)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                             .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel(localizedAppText("picker.details_for_device", row.title))
@@ -46,11 +46,13 @@ struct PickerDeviceRow: View {
             } else {
                 Text(row.subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(row.secondaryTextColor)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                 Text(row.detail)
                     .font(.subheadline)
-                    .foregroundStyle(row.secondaryTextColor)
-                PevDashboardStatusPill(devicePickerState: row.state)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                Text(row.state.actionTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(row.state.isSupported ? RideHorizonTheme.mint : RideHorizonTheme.peach)
             }
         }
         .padding(.vertical, 8)
@@ -75,7 +77,7 @@ struct PickerDeviceRow: View {
                 if let identity = row.secondaryIdentity {
                     Text(identity)
                         .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .accessibilityIdentifier("device-picker.identity.\(row.id)")
                 }
             }
@@ -114,7 +116,7 @@ private struct PickerDeviceDetails: View {
                 }
             }
         }
-        .tint(PevColors.yellow)
+        .tint(RideHorizonTheme.peach)
         .accessibilityIdentifier("device-picker.device-details")
     }
 }
@@ -131,21 +133,21 @@ struct ManualPickerRow: View {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 10) {
                     title
-                    PevDashboardStatusPill(devicePickerState: row.state)
+                    statusLabel
                 }
             } else {
                 HStack {
                     title
                     Spacer()
-                    PevDashboardStatusPill(devicePickerState: row.state)
+                    statusLabel
                 }
             }
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 4)
         .padding(.vertical, 10)
         .frame(minHeight: 64)
         .frame(maxWidth: .infinity)
-        .background(PevDashboardCardBackground(cornerRadius: 24))
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
         .padding(.top, 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabelText)
@@ -155,7 +157,13 @@ struct ManualPickerRow: View {
     private var title: some View {
         Text(row.title)
             .font(.body.weight(.semibold))
-            .foregroundStyle(PevColors.muted)
+            .foregroundStyle(RideHorizonTheme.ink)
+    }
+
+    private var statusLabel: some View {
+        Text(row.state.actionTitle)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(row.state.isSupported ? RideHorizonTheme.mint : RideHorizonTheme.peach)
     }
 }
 
@@ -172,11 +180,8 @@ struct DevicePickerGarageSection: View {
     var body: some View {
         if !vehicles.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                PevDashboardSectionLabel(
-                    title: localizedAppText("garage.section.title"),
-                    font: .headline.weight(.semibold)
-                )
-                .accessibilityIdentifier("device-picker.garage-header")
+                HorizonSectionLabel(localizedAppText("garage.section.title"))
+                    .accessibilityIdentifier("device-picker.garage-header")
 
                 ForEach(Array(vehicles.enumerated()), id: \.element.platformIdentifier) { index, vehicle in
                     GarageVehicleCard(

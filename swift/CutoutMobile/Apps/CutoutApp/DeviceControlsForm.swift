@@ -127,7 +127,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
         }
         .scrollPosition($scrollPosition)
         .background(RideHorizonTheme.canvas.ignoresSafeArea())
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
         .horizonScreenCanvas()
         .sheet(item: $pendingReview) { review in
@@ -155,55 +155,44 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(PevColors.muted)
-                .accessibilityHidden(true)
-            TextField(
-                controlsLocalizedFallback("controls.search.placeholder", fallback: "Search settings"),
-                text: $searchQuery
-            )
-            .focused($searchFocused)
-            .autocorrectionDisabled()
-            #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-            #endif
-            .onSubmit { searchFocused = false }
-            .accessibilityIdentifier("settings.search")
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(PevColors.muted)
-                        .frame(minWidth: 32, minHeight: 32)
-                        .contentShape(Rectangle())
+        HorizonInputBox {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(RideHorizonTheme.mutedInk)
+                    .accessibilityHidden(true)
+                TextField(
+                    controlsLocalizedFallback("controls.search.placeholder", fallback: "Search settings"),
+                    text: $searchQuery
+                )
+                .focused($searchFocused)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                #endif
+                .onSubmit { searchFocused = false }
+                .accessibilityIdentifier("settings.search")
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(RideHorizonTheme.mutedInk)
+                            .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search"))
+                    .accessibilityIdentifier("settings.search.inline-clear")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search"))
-                .accessibilityIdentifier("settings.search.inline-clear")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 48)
-        .background(RideHorizonTheme.inputFill, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(RideHorizonTheme.inputBorder, lineWidth: 1))
     }
 
     private var emptyControllerCard: some View {
-        Text(
+        HorizonInfoBox(
             controlsLocalizedFallback(
                 "controls.empty.explanation",
                 fallback: "No controller settings available. You can still change phone alarms and the Ride display."
             )
         )
-        .font(.subheadline)
-        .foregroundStyle(PevColors.muted)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 18))
         .accessibilityIdentifier("settings.empty")
     }
 
@@ -211,32 +200,19 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(controlsLocalizedFallback("controls.search.no_match.title", fallback: "No matching settings"))
                 .font(.headline)
-            Text(
+            HorizonInfoBox(
                 controlsLocalizedFallback(
                     "controls.search.no_match.body",
                     fallback: "No settings or groups matched \"%@\".",
                     searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
             )
-            .font(.subheadline)
-            .foregroundStyle(PevColors.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            Button {
+            HorizonPrimaryButton(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search")) {
                 searchQuery = ""
                 searchFocused = false
-            } label: {
-                Text(controlsLocalizedFallback("controls.search.clear", fallback: "Clear search"))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 12))
             }
-            .buttonStyle(.plain)
             .accessibilityIdentifier("settings.search.clear")
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 22))
         .accessibilityIdentifier("settings.search.empty")
     }
 
@@ -250,7 +226,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
     private func settingRows(_ descriptors: [DeviceSettingDescriptor]) -> some View {
         ForEach(descriptors, id: \.id) { descriptor in
             VStack(spacing: 0) {
-                if descriptor.id != descriptors.first?.id { Divider() }
+                if descriptor.id != descriptors.first?.id { Divider().overlay(RideHorizonTheme.divider) }
                 DeviceSettingRow(
                     descriptor: descriptor,
                     state: snapshot.setting(for: descriptor.id),
@@ -285,7 +261,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
     private func actionRows(_ descriptors: [DeviceActionDescriptor]) -> some View {
         ForEach(descriptors, id: \.id) { descriptor in
             VStack(spacing: 0) {
-                if descriptor.id != descriptors.first?.id { Divider() }
+                if descriptor.id != descriptors.first?.id { Divider().overlay(RideHorizonTheme.divider) }
                 DeviceActionRow(
                     descriptor: descriptor,
                     state: snapshot.actions.first { $0.id == descriptor.id },
@@ -346,21 +322,21 @@ private struct DeviceSettingReviewSheet: View {
                             Spacer(minLength: 12)
                             Text(DeviceControlPresentation.value(review.value, control: review.descriptor.control))
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(PevColors.yellow)
+                                .foregroundStyle(RideHorizonTheme.peach)
                                 .monospacedDigit()
                         }
                         .padding(.vertical, 14)
 
                         if let currentValue = review.currentValue {
-                            Divider()
+                            Divider().overlay(RideHorizonTheme.divider)
                             HStack {
                                 Text(controlsLocalizedFallback("controls.review.current", fallback: "Current value"))
                                     .font(.subheadline)
-                                    .foregroundStyle(PevColors.muted)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
                                 Spacer(minLength: 12)
                                 Text(DeviceControlPresentation.value(currentValue, control: review.descriptor.control))
                                     .font(.subheadline)
-                                    .foregroundStyle(PevColors.muted)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
                                     .monospacedDigit()
                             }
                             .padding(.vertical, 12)
@@ -372,27 +348,21 @@ private struct DeviceSettingReviewSheet: View {
                     if let effect = DeviceControlPresentation.applyEffectLabel(review.descriptor.applyEffect) {
                         Text(effect)
                             .font(.footnote)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
 
-                    Text(
+                    HorizonInfoBox(
                         controlsLocalizedFallback(
                             "controls.review.preview_notice",
                             fallback: "Preview only. No command has been sent."
                         )
                     )
-                    .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PevDashboardCardBackground(cornerRadius: 16))
                     .accessibilityIdentifier("settings.review.notice")
 
                     if let submissionError {
                         Text(submissionError)
                             .font(.footnote)
-                            .foregroundStyle(PevColors.red)
+                            .foregroundStyle(RideHorizonTheme.coral)
                             .accessibilityIdentifier("settings.review.error")
                     }
 
@@ -422,14 +392,14 @@ private struct DeviceSettingReviewSheet: View {
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(PevColors.red)
+                        .foregroundStyle(RideHorizonTheme.coral)
                         .accessibilityIdentifier("settings.review.discard")
                     }
                 }
                 .padding(24)
             }
-            .background(PevColors.pageBackground)
-            .foregroundStyle(PevColors.primaryText)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .horizonScreenCanvas()
         }
     }
 }
@@ -544,13 +514,13 @@ private struct DeviceSettingRow: View {
                 }
             }
             if let helpKey = descriptor.helpKey {
-                Text(localizedAppText(helpKey)).font(.footnote).foregroundStyle(PevColors.muted)
+                Text(localizedAppText(helpKey)).font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
             }
             if let semanticsKey = descriptor.valueSemanticsKey {
-                Text(localizedAppText(semanticsKey)).font(.footnote).foregroundStyle(PevColors.muted)
+                Text(localizedAppText(semanticsKey)).font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
             }
             if let effect = DeviceControlPresentation.applyEffectLabel(descriptor.applyEffect) {
-                Text(effect).font(.footnote).foregroundStyle(PevColors.muted)
+                Text(effect).font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
             }
             if let feedback = DeviceControlPresentation.feedback(
                 state,
@@ -558,7 +528,7 @@ private struct DeviceSettingRow: View {
                 draft: draft
             ) {
                 Text(feedback.text).font(.footnote)
-                    .foregroundStyle(feedback.isError ? PevColors.red : PevColors.muted)
+                    .foregroundStyle(feedback.isError ? RideHorizonTheme.coral : RideHorizonTheme.mutedInk)
                     .accessibilityIdentifier("settings.\(feedback.isError ? "error" : "status").\(descriptor.id)")
             }
         }
@@ -608,7 +578,7 @@ private struct DeviceSettingRow: View {
         HStack(spacing: 4) {
             Text(label)
                 .font(.caption)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
             Text(DeviceControlPresentation.value(value, control: descriptor.control))
                 .monospacedDigit()
         }
@@ -699,18 +669,14 @@ private struct DeviceSettingRow: View {
 
     @ViewBuilder private var applyButton: some View {
         if editing.canApply(state) {
-            Button {
+            HorizonPrimaryButton(
+                reviewHandler == nil
+                    ? localizedAppText("controls.apply")
+                    : controlsLocalizedFallback("controls.review.cta", fallback: "Review change")
+            ) {
                 guard let draft else { return }
                 send(draft)
-            } label: {
-                Text(
-                    reviewHandler == nil
-                        ? localizedAppText("controls.apply")
-                        : controlsLocalizedFallback("controls.review.cta", fallback: "Review change")
-                )
-                .frame(minWidth: 44, minHeight: 44)
             }
-            .buttonStyle(.borderless)
             .accessibilityLabel(
                 localizedAppText("controls.apply.accessibility", localizedAppText(descriptor.labelKey))
             )
@@ -841,11 +807,11 @@ private struct DeviceActionRow: View {
             )
             .accessibilityIdentifier("settings.action.\(descriptor.id)")
             if let submissionError {
-                Text(submissionError).foregroundStyle(.red)
+                Text(submissionError).foregroundStyle(RideHorizonTheme.coral)
             } else if let refusal = state?.refusal {
-                Text(DeviceControlPresentation.refusal(refusal)).foregroundStyle(PevColors.red)
+                Text(DeviceControlPresentation.refusal(refusal)).foregroundStyle(RideHorizonTheme.coral)
             } else if let state, let text = DeviceControlPresentation.actionStatus(state.status) {
-                Text(text).foregroundStyle(.secondary)
+                Text(text).foregroundStyle(RideHorizonTheme.mutedInk)
             }
         }
         .confirmationDialog(localizedAppText(descriptor.labelKey), isPresented: $confirmsDestructiveAction) {

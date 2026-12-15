@@ -35,11 +35,11 @@ struct CaptureDeviceSelectionView: View {
                         }
                     }
             }
-            .tint(PevColors.yellow)
+            .tint(RideHorizonTheme.peach)
             .accessibilityIdentifier("captures.device-selection")
         } else {
             selectionList
-                .tint(PevColors.yellow)
+                .tint(RideHorizonTheme.peach)
                 .accessibilityIdentifier("captures.device-selection")
         }
     }
@@ -83,6 +83,7 @@ struct CaptureDeviceSelectionView: View {
                 Text(localizedAppText("captures.choose_device.footer"))
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.choose_device"))
@@ -121,7 +122,7 @@ private struct CaptureStartView: View {
     }
 
     var body: some View {
-        Form {
+        List {
             Section {
                 HorizonScreenHeader(
                     style: .detail(onBack: nil),
@@ -137,7 +138,7 @@ private struct CaptureStartView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(localizedAppText("captures.status.label"))
                             .font(.caption)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                         Text(localizedAppText("captures.status.ready"))
                             .font(.headline)
                             .foregroundStyle(RideHorizonTheme.peach)
@@ -147,7 +148,7 @@ private struct CaptureStartView: View {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(localizedAppText("captures.time.label"))
                             .font(.caption)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                         Text("00:00")
                             .font(.headline.monospacedDigit())
                             .accessibilityIdentifier("captures.new.time")
@@ -184,6 +185,7 @@ private struct CaptureStartView: View {
 
             Section {
                 TextField(localizedAppText("captures.description"), text: $description, axis: .vertical)
+                    .textFieldStyle(HorizonTextFieldStyle())
                     .lineLimit(2...5)
                     .accessibilityIdentifier("captures.description")
             } footer: {
@@ -191,22 +193,20 @@ private struct CaptureStartView: View {
             }
 
             Section {
-                Text(localizedAppText("captures.new.privacy_note"))
-                    .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
+                HorizonInfoBox(localizedAppText("captures.new.privacy_note"))
+                HorizonInfoBox(localizedAppText("captures.read_only"))
                 HorizonPrimaryButton(localizedAppText("captures.start"), isEnabled: true) {
                     startFailed = !start(row, description)
                 }
                 .accessibilityIdentifier("captures.start")
                 if startFailed {
                     Label(localizedAppText("captures.start_failed"), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(PevColors.warningText)
+                        .foregroundStyle(RideHorizonTheme.coral)
                         .accessibilityIdentifier("captures.start-error")
                 }
-            } footer: {
-                Text(localizedAppText("captures.read_only"))
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.new"))

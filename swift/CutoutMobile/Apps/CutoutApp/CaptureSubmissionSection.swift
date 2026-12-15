@@ -69,16 +69,18 @@ struct CaptureSubmissionSection: View {
 
     private var submissionSection: some View {
         Section {
-            Text("Send this recording privately to the CutOut maintainer to add or verify device and protocol support.")
-                .confirmationDialog(
-                    "Send this capture privately?", isPresented: $showsSendConfirmation, titleVisibility: .visible
-                ) {
-                    Button("Send to CutOut maintainer") { Task { await sendConfirmed() } }
-                        .accessibilityIdentifier("captures.send.confirm")
-                    Button("Not now", role: .cancel) {}
-                } message: {
-                    Text(confirmationText)
-                }
+            HorizonInfoBox(
+                "Send this recording privately to the CutOut maintainer to add or verify device and protocol support."
+            )
+            .confirmationDialog(
+                "Send this capture privately?", isPresented: $showsSendConfirmation, titleVisibility: .visible
+            ) {
+                Button("Send to CutOut maintainer") { Task { await sendConfirmed() } }
+                    .accessibilityIdentifier("captures.send.confirm")
+                Button("Not now", role: .cancel) {}
+            } message: {
+                Text(confirmationText)
+            }
             if let status = model.status {
                 disclosure(status)
                 actions(status)
@@ -105,11 +107,11 @@ struct CaptureSubmissionSection: View {
                 ProgressView(model.isSending ? "Sending privately…" : "Preparing…")
             }
             if let error = model.error {
-                Text(error).foregroundStyle(PevColors.warningText)
+                Text(error).foregroundStyle(RideHorizonTheme.coral)
                     .accessibilityIdentifier("captures.send.error")
             }
             if let failure = model.failureMessage {
-                Text(failure).foregroundStyle(PevColors.warningText)
+                Text(failure).foregroundStyle(RideHorizonTheme.coral)
             }
         } header: {
             Text("Private protocol support")
@@ -138,7 +140,7 @@ struct CaptureSubmissionSection: View {
                 "This recording lost \(status.droppedMessages.formatted()) messages. The maintainer will receive that loss information.",
                 systemImage: "exclamationmark.triangle"
             )
-            .foregroundStyle(PevColors.warningText)
+            .foregroundStyle(RideHorizonTheme.coral)
         }
         if let receipt = status.receipt {
             LabeledContent("Receipt", value: receipt.operationId)
@@ -190,10 +192,10 @@ struct CaptureSubmissionSection: View {
     private func sentOutcome(_ status: MobileCaptureSubmissionStatusDto) -> some View {
         if status.localPayloadState == .removed {
             Label(localizedAppText("capture.history.local_deleted"), systemImage: "checkmark.circle.fill")
-                .foregroundStyle(PevColors.green)
+                .foregroundStyle(RideHorizonTheme.mint)
         } else if status.receipt != nil {
             Label(localizedAppText("capture.submission.received"), systemImage: "checkmark.circle.fill")
-                .foregroundStyle(PevColors.green)
+                .foregroundStyle(RideHorizonTheme.mint)
         }
     }
 
@@ -202,7 +204,12 @@ struct CaptureSubmissionSection: View {
             showsSendConfirmation = true
         } label: {
             Label(title, systemImage: "paperplane")
+                .frame(maxWidth: .infinity, minHeight: 54)
         }
+        .buttonStyle(.plain)
+        .font(.headline.weight(.bold))
+        .foregroundStyle(RideHorizonTheme.bannerInk)
+        .background(RideHorizonTheme.peach, in: RoundedRectangle(cornerRadius: 14))
         .disabled(
             model.isWorking || model.isSending
                 || !captureSubmissionEvidenceIsReviewable(
@@ -221,6 +228,11 @@ struct CaptureSubmissionSection: View {
 
     private var cancelButton: some View {
         Button("Cancel Send", role: .cancel) { Task { await model.cancel() } }
+            .buttonStyle(.plain)
+            .font(.headline.weight(.bold))
+            .foregroundStyle(RideHorizonTheme.ink)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(RideHorizonTheme.secondaryButtonFill, in: RoundedRectangle(cornerRadius: 14))
             .disabled(model.isCancelling || (model.isWorking && !model.isSending))
             .accessibilityIdentifier("captures.send.cancel")
     }
@@ -366,12 +378,13 @@ private struct CaptureEvidenceSection: View {
     var body: some View {
         Section {
             TextField("Add a note", text: $model.note, axis: .vertical)
+                .textFieldStyle(HorizonTextFieldStyle())
                 .lineLimit(3...6)
                 .disabled(!editable || !model.isLoaded || model.isWorking)
                 .accessibilityIdentifier("captures.evidence.note")
             Text("\(model.note.utf8.count) / \(model.noteLimit) bytes")
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(model.note.utf8.count > model.noteLimit ? PevColors.warningText : .secondary)
+                .foregroundStyle(model.note.utf8.count > model.noteLimit ? RideHorizonTheme.coral : .secondary)
                 .accessibilityIdentifier("captures.evidence.noteCount")
             ForEach(model.screenshots.indices, id: \.self) { index in
                 HStack {
@@ -412,6 +425,11 @@ private struct CaptureEvidenceSection: View {
                 Button("Save note and screenshots") {
                     Task { if await model.save() { await onSaved() } }
                 }
+                .buttonStyle(.plain)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(RideHorizonTheme.bannerInk)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(RideHorizonTheme.peach, in: RoundedRectangle(cornerRadius: 14))
                 .disabled(
                     !model.isLoaded || !model.isDirty || model.isWorking || model.note.utf8.count > model.noteLimit
                 )
@@ -419,7 +437,7 @@ private struct CaptureEvidenceSection: View {
             }
             if model.isWorking { ProgressView() }
             if let error = model.error {
-                Text(error).foregroundStyle(PevColors.warningText)
+                Text(error).foregroundStyle(RideHorizonTheme.coral)
                 if !model.isLoaded {
                     Button(localizedAppText("capture.evidence.retry")) { Task { await model.refresh() } }
                         .disabled(model.isWorking)

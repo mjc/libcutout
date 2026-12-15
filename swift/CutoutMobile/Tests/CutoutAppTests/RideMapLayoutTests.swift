@@ -97,7 +97,7 @@ import XCTest
             for textSize in [DynamicTypeSize.large, .accessibility3] {
                 let marker = RideMapRouteMarker(
                     title: "Latest recorded point with a long accessible caption",
-                    color: PevColors.green
+                    color: RideHorizonTheme.mint
                 )
                 let size = try renderedSize(
                     marker,
@@ -228,7 +228,7 @@ import XCTest
                 content
                 .environment(\.dynamicTypeSize, textSize)
                 .environment(\.colorScheme, .dark)
-                .background(PevColors.pageBackground)
+                .background(RideHorizonTheme.canvas)
             let view = constrainWidth ? AnyView(measuredContent.frame(width: width)) : AnyView(measuredContent)
             let host = NSHostingView(rootView: view)
             let size = host.fittingSize

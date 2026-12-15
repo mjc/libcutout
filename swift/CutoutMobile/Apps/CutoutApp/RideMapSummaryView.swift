@@ -5,22 +5,9 @@ import SwiftUI
 
 struct RideMapSummaryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
     let snapshot: MobileRideMapSnapshotDto?
     let speed: SpeedReadout
     let vehicleName: String?
-
-    private var palette: RideCockpitPaletteTokens {
-        paletteTokens
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
 
     enum IndicatorState: Equatable {
         case associatedFresh
@@ -90,7 +77,7 @@ struct RideMapSummaryView: View {
                         .accessibilityHidden(true)
                     Text(vehicleName ?? Self.vehicleLabel(for: snapshot.associatedVehicle))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.mutedInk)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -98,11 +85,7 @@ struct RideMapSummaryView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            .background(palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
-            }
+            .background(RideHorizonTheme.elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("ride-map.summary")
         } else {
@@ -119,11 +102,11 @@ struct RideMapSummaryView: View {
     private func indicatorColor(for state: IndicatorState) -> Color {
         switch state {
         case .associatedFresh:
-            palette.safe
+            RideHorizonTheme.mint
         case .associatedWithoutTelemetry, .associatedStale:
-            palette.caution
+            RideHorizonTheme.peach
         case .gpsOnly, .terminal, .unavailable:
-            palette.mutedInk
+            RideHorizonTheme.mutedInk
         }
     }
 
@@ -144,22 +127,22 @@ struct RideMapSummaryView: View {
         RideMapMetric(
             value: distanceText(for: snapshot),
             label: localizedAppText("ride_map.metric_distance"),
-            ink: palette.ink,
-            mutedInk: palette.mutedInk
+            ink: RideHorizonTheme.peach,
+            mutedInk: RideHorizonTheme.mutedInk
         )
         RideMapMetric(
             value: RideMapMetricFormatting.elapsedTimeText(for: snapshot.summary),
             label: localizedAppText("ride_map.metric_elapsed_time"),
             spokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary),
-            ink: palette.ink,
-            mutedInk: palette.mutedInk
+            ink: RideHorizonTheme.ink,
+            mutedInk: RideHorizonTheme.mutedInk
         )
         RideMapMetric(
             value: RideMapMetricFormatting.movingTimeText(for: snapshot.summary),
             label: localizedAppText("ride_map.metric_moving_time"),
             spokenValue: RideMapMetricFormatting.movingTimeSpokenValue(for: snapshot.summary),
-            ink: palette.ink,
-            mutedInk: palette.mutedInk
+            ink: RideHorizonTheme.ink,
+            mutedInk: RideHorizonTheme.mutedInk
         )
         RideMapMetric(
             value: speed.millimetersPerSecond == nil ? speed.displayValue : Self.speedText(for: speed),
@@ -169,8 +152,8 @@ struct RideMapSummaryView: View {
                     : "ride_map.metric_speed"
             ),
             spokenValue: Self.speedText(for: speed),
-            ink: palette.ink,
-            mutedInk: palette.mutedInk
+            ink: RideHorizonTheme.ink,
+            mutedInk: RideHorizonTheme.mutedInk
         )
     }
 }

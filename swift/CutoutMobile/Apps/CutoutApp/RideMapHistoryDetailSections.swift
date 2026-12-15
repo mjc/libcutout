@@ -201,7 +201,7 @@ struct RideMapHistoryDetailMap: View {
             if state == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
-                        .tint(PevColors.yellow)
+                        .tint(RideHorizonTheme.peach)
                     Text(localizedAppText("ride_map.history_loading"))
                         .font(.subheadline.weight(.semibold))
                 }
@@ -246,8 +246,8 @@ struct RideMapHistoryDetailUnavailableState: View {
             )
             if hasError {
                 Button(localizedAppText("ride_map.history_retry"), action: retry)
-                    .buttonStyle(.borderedProminent)
-                    .tint(PevColors.yellow)
+                    .buttonStyle(HorizonPeachActionStyle())
+                    .tint(RideHorizonTheme.peach)
                     .accessibilityIdentifier("ride-map.detail-retry")
             }
         }
@@ -380,10 +380,10 @@ struct RideMapHistoryDetailSummary: View {
             if state == .loading {
                 HStack(spacing: 8) {
                     ProgressView()
-                        .tint(PevColors.yellow)
+                        .tint(RideHorizonTheme.peach)
                     Text(localizedAppText("ride_map.history_loading"))
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 .accessibilityIdentifier("ride-map.detail-summary-loading")
             } else {
@@ -393,7 +393,7 @@ struct RideMapHistoryDetailSummary: View {
                         systemImage: "exclamationmark.triangle"
                     )
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityIdentifier("ride-map.detail-error")
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -401,7 +401,7 @@ struct RideMapHistoryDetailSummary: View {
                         .font(.subheadline.weight(.semibold))
                     Text(vehicle)
                         .font(.caption)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 .accessibilityElement(children: .combine)
                 RideMapDetailMetrics(
@@ -452,7 +452,7 @@ struct RideMapHistoryDetailSummary: View {
                         if musicTimelineUnavailable && musicHistoryError == nil {
                             Text(localizedAppText("music.history.unavailable"))
                                 .font(.caption)
-                                .foregroundStyle(PevColors.muted)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
                         } else {
                             musicHistoryContent
                         }
@@ -493,7 +493,7 @@ struct RideMapHistoryDetailSummary: View {
                             action: showRoutePreview
                         )
                         .buttonStyle(.bordered)
-                        .tint(PevColors.primaryText)
+                        .tint(RideHorizonTheme.ink)
                     }
 
                     Button {
@@ -503,7 +503,7 @@ struct RideMapHistoryDetailSummary: View {
                             localizedAppText("ride_map.share"), systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.bordered)
-                    .tint(PevColors.primaryText)
+                    .tint(RideHorizonTheme.ink)
                     .accessibilityIdentifier("ride-map.detail-share")
                 }
             }
@@ -536,7 +536,7 @@ struct RideMapHistoryDetailSummary: View {
         case .unavailable(let error):
             Text(error.musicHistoryAccessibilityText)
                 .font(.caption)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
         case .status(let state):
             Label(state.detailTitle, systemImage: state.detailSymbol)
                 .font(.caption.weight(.semibold))
@@ -608,7 +608,7 @@ struct RideMapDetailMetric: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

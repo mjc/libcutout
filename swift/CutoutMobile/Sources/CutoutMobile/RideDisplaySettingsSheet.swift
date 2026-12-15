@@ -346,7 +346,6 @@ public struct RideDisplaySettingsView: View {
                 .accessibilityIdentifier("ride.display.reset")
             }
         }
-        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .horizonScreenCanvas()

@@ -2,7 +2,15 @@ import CutoutMobile
 import CutoutMobileFFI
 import SwiftUI
 
-func captureSessionDetailRows(progress: CaptureProgress) -> [PevDashboardKeyValueRow] {
+struct CaptureSessionMetric: Identifiable {
+    let id: String
+    let label: String
+    let metricValue: PevDashboardMetricValue
+    var value: String { metricValue.displayText }
+    var accessibilityValueText: String { metricValue.accessibilityText }
+}
+
+func captureSessionDetailRows(progress: CaptureProgress) -> [CaptureSessionMetric] {
     let writerHealth =
         switch progress.writerHealth {
         case .healthy:
@@ -11,27 +19,27 @@ func captureSessionDetailRows(progress: CaptureProgress) -> [PevDashboardKeyValu
             localizedAppText("capture.detail.writer.failed")
         }
     let rows = [
-        PevDashboardKeyValueRow(
+        CaptureSessionMetric(
             id: "capture-elapsed",
             label: localizedAppText("capture.detail.elapsed"),
             metricValue: progress.elapsedMetricValue
         ),
-        PevDashboardKeyValueRow(
+        CaptureSessionMetric(
             id: "capture-packets",
             label: localizedAppText("capture.detail.packets"),
             metricValue: progress.notificationCountMetricValue
         ),
-        PevDashboardKeyValueRow(
+        CaptureSessionMetric(
             id: "capture-file-size",
             label: localizedAppText("capture.detail.file_size"),
             metricValue: progress.fileSizeMetricValue
         ),
-        PevDashboardKeyValueRow(
+        CaptureSessionMetric(
             id: "capture-queued-messages",
             label: localizedAppText("capture.detail.pending_writes"),
             metricValue: progress.queuedMessageCountMetricValue
         ),
-        PevDashboardKeyValueRow(
+        CaptureSessionMetric(
             id: "capture-writer-health",
             label: localizedAppText("capture.detail.writer"),
             metricValue: progress.writerHealth.metricValue(display: writerHealth)
@@ -40,11 +48,16 @@ func captureSessionDetailRows(progress: CaptureProgress) -> [PevDashboardKeyValu
     return rows
 }
 
+enum CaptureStatusTone {
+    case nominal
+    case critical
+}
+
 struct CaptureRecordingScreen: View {
     let deviceKind: String?
     let advertisedName: String?
     let captureStatusText: String?
-    let captureStatusTone: PevStatusStripTone
+    let captureStatusTone: CaptureStatusTone
     let captureProgress: CaptureProgress?
     let activeLabels: Set<CaptureQuickLabel>
     let annotationErrorText: String?
@@ -67,23 +80,39 @@ struct CaptureRecordingScreen: View {
     var body: some View {
         List {
             Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("captures.new"),
+                    subtitle: deviceKind ?? localizedAppText("capture.session")
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+            Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(deviceKind ?? localizedAppText("capture.session"))
-                        .font(.title2.weight(.semibold))
                     if let advertisedName {
-                        Text(advertisedName).foregroundStyle(.secondary)
+                        Text(advertisedName).font(.subheadline).foregroundStyle(RideHorizonTheme.mutedInk)
                     }
-                    Text(captureProgress?.elapsedMetricValue.displayText ?? "—")
-                        .font(.largeTitle.monospacedDigit())
-                        .accessibilityLabel(localizedAppText("capture.detail.elapsed"))
-                        .accessibilityValue(captureProgress?.elapsedMetricValue.accessibilityText ?? "—")
-                    PevStatusStrip(
-                        text: captureStatusText ?? localizedAppText("captures.starting"),
-                        tone: captureStatusTone
-                    )
-                    .accessibilityIdentifier("capture.status")
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(localizedAppText("captures.status.label"))
+                                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+                            Text(captureStatusText ?? localizedAppText("captures.starting"))
+                                .font(.title3.bold()).foregroundStyle(RideHorizonTheme.peach)
+                                .accessibilityIdentifier("capture.status")
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text(localizedAppText("captures.time.label"))
+                                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+                            Text(captureProgress?.elapsedMetricValue.displayText ?? "00:00")
+                                .font(.title3.bold().monospacedDigit())
+                                .accessibilityLabel(localizedAppText("capture.detail.elapsed"))
+                                .accessibilityValue(captureProgress?.elapsedMetricValue.accessibilityText ?? "00:00")
+                        }
+                    }
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, 4)
             }
 
             Section(localizedAppText("captures.observed_activity")) {
@@ -99,7 +128,7 @@ struct CaptureRecordingScreen: View {
                 Button("Record settings values") { showingWorksheet = true }
                     .disabled(!canAnnotate).accessibilityIdentifier("capture.settings.record")
                 if let settingsError {
-                    Text(settingsError).foregroundStyle(PevColors.warningText)
+                    Text(settingsError).foregroundStyle(RideHorizonTheme.coral)
                         .accessibilityIdentifier("capture.settings.load-error")
                     Button(localizedAppText("capture.settings.retry_load"), action: refreshSettingsObservations)
                         .accessibilityIdentifier("capture.settings.retry-load")
@@ -127,7 +156,13 @@ struct CaptureRecordingScreen: View {
             if let captureProgress {
                 Section {
                     DisclosureGroup {
-                        PevDashboardKeyValueRows(rows: captureSessionDetailRows(progress: captureProgress))
+                        ForEach(captureSessionDetailRows(progress: captureProgress)) { metric in
+                            HorizonFlatRow(title: metric.label) {
+                                EmptyView()
+                            } trailing: {
+                                Text(metric.value).foregroundStyle(RideHorizonTheme.mutedInk)
+                            }
+                        }
                     } label: {
                         Text(localizedAppText("captures.technical"))
                             .accessibilityIdentifier("captures.technical")
@@ -136,20 +171,14 @@ struct CaptureRecordingScreen: View {
             }
 
         }
+        .listStyle(.plain)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 if canFinish {
-                    Button(action: finishCapture) {
-                        HStack {
-                            if isFinishing { ProgressView().tint(.black) }
-                            Text(localizedAppText(isFinishing ? "captures.saving" : "capture.stop"))
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(PevColors.yellow)
-                    .foregroundStyle(.black)
-                    .disabled(isFinishing)
+                    HorizonPrimaryButton(
+                        localizedAppText(isFinishing ? "captures.saving" : "capture.stop"), isEnabled: !isFinishing,
+                        action: finishCapture
+                    )
                     .accessibilityIdentifier("capture.stop")
                 } else {
                     Text(localizedAppText("captures.automatic_hint")).foregroundStyle(.secondary)
@@ -159,7 +188,7 @@ struct CaptureRecordingScreen: View {
                     .foregroundStyle(.secondary)
             }
             .padding(18)
-            .background(PevColors.pageBackground)
+            .background(RideHorizonTheme.canvas)
         }
         .sheet(isPresented: $showingWorksheet) {
             NavigationStack {
@@ -168,9 +197,9 @@ struct CaptureRecordingScreen: View {
         }
         .onAppear(perform: refreshSettingsObservations)
         .scrollContentBackground(.hidden)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.active"))
-        .tint(PevColors.yellow)
+        .tint(RideHorizonTheme.peach)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("capture.screen")
         .alert(
@@ -198,9 +227,9 @@ enum CaptureActionButtonTone: Equatable, Sendable {
 
     fileprivate var tint: Color {
         switch self {
-        case .start: PevColors.yellow
-        case .stop: PevColors.orange
-        case .finish: PevColors.yellow
+        case .start: RideHorizonTheme.peach
+        case .stop: RideHorizonTheme.amber
+        case .finish: RideHorizonTheme.peach
         }
     }
 }
@@ -217,7 +246,7 @@ struct CaptureLabelControls: View {
     ]
 
     var body: some View {
-        PevDashboardGrid(columns: compact ? [GridItem(.adaptive(minimum: 140), spacing: 10)] : columns, spacing: 10) {
+        LazyVGrid(columns: compact ? [GridItem(.adaptive(minimum: 140), spacing: 10)] : columns, spacing: 10) {
             ForEach(labels) { label in
                 if compact {
                     Button {
@@ -226,7 +255,7 @@ struct CaptureLabelControls: View {
                         Text(label.title).frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.bordered)
-                    .tint(activeLabels.contains(label) ? PevColors.orange : PevColors.yellow)
+                    .tint(activeLabels.contains(label) ? RideHorizonTheme.peach : RideHorizonTheme.segmentedActive)
                     .accessibilityLabel(label.actionTitle(isActive: activeLabels.contains(label)))
                     .accessibilityValue(
                         localizedAppText(activeLabels.contains(label) ? "capture.label.active" : "capture.label.idle")
@@ -265,7 +294,7 @@ private struct CaptureLabelControlRow: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 8, fill: .black))
+        .background(RideHorizonTheme.inputFill, in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("capture.label.\(label.id)")
     }

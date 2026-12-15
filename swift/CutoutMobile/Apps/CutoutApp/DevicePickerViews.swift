@@ -122,7 +122,7 @@ struct DevicePickerView: View {
                         Button(action: onOpenMap) {
                             HStack(spacing: 12) {
                                 Image(systemName: "map")
-                                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                                    .foregroundStyle(RideHorizonTheme.peach)
                                     .accessibilityHidden(true)
                                 Text(localizedAppText("picker.open_map"))
                                     .font(.body.weight(.semibold))
@@ -134,7 +134,8 @@ struct DevicePickerView: View {
                             }
                             .padding(.horizontal, 16)
                             .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                            .background(PevDashboardCardBackground(cornerRadius: 18))
+                            .background(RideHorizonTheme.canvas)
+                            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -153,7 +154,7 @@ struct DevicePickerView: View {
         }
         .foregroundStyle(RideHorizonTheme.ink)
         .buttonStyle(.plain)
-        .tint(palette.accent)
+        .tint(RideHorizonTheme.peach)
         .task {
             await onLoadDevicesData()
         }
@@ -253,12 +254,12 @@ struct DevicePickerView: View {
                     )
                 )
                 .font(.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(RideHorizonTheme.peach)
                 .accessibilityIdentifier("setup.ride-autostart.error")
                 if rideAutostartEnabled == nil {
                     Button(localizedAppText("setup.ride_autostart.retry"), action: onRetryRideAutostart)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                        .foregroundStyle(RideHorizonTheme.peach)
                         .disabled(rideAutostartBusy)
                 }
             }
@@ -308,7 +309,7 @@ struct DevicePickerView: View {
         HStack(spacing: 10) {
             if connectionPresentation.showsActivity {
                 ProgressView()
-                    .tint(palette.accent)
+                    .tint(RideHorizonTheme.peach)
                     .accessibilityHidden(true)
             } else if let symbol = connectionPresentation.symbolName {
                 Image(systemName: symbol)
@@ -350,10 +351,10 @@ struct DevicePickerView: View {
                     } else {
                         Image(systemName: "map")
                             .font(.title3)
-                            .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                            .foregroundStyle(RideHorizonTheme.peach)
                             .frame(width: 48, height: 48)
                             .background(
-                                PevDashboardCardBackground(cornerRadius: 10)
+                                RoundedRectangle(cornerRadius: 10).fill(RideHorizonTheme.secondaryButtonFill)
                             )
                             .accessibilityHidden(true)
                     }
@@ -389,7 +390,7 @@ struct DevicePickerView: View {
         action: @escaping (DevicePickerRow) -> Void
     ) -> some View {
         if !rows.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: 0) {
                 ForEach(rows) { row in
                     PickerDeviceRow(row: row, action: { action(row) })
                 }
@@ -474,7 +475,7 @@ struct GarageRouteView: View {
                 if vehicles.isEmpty {
                     HorizonInfoBox(localizedAppText("garage.empty"))
                 } else {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 0) {
                         ForEach(Array(vehicles.enumerated()), id: \.element.platformIdentifier) { index, vehicle in
                             GarageVehicleCard(
                                 vehicle: vehicle,
@@ -493,7 +494,7 @@ struct GarageRouteView: View {
 
                     Text(localizedAppText("garage.tap_to_connect"))
                         .font(.caption)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
 
                 HorizonPrimaryButton(localizedAppText("picker.find_another_vehicle"), action: onFindAnotherVehicle)
@@ -614,7 +615,7 @@ struct GarageVehicleDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(localizedAppText("garage.detail.nickname_label"))
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                     HorizonInputBox {
                         TextField(vehicle.displayName, text: $draftNickname).textFieldStyle(HorizonTextFieldStyle())
                     }
@@ -643,15 +644,15 @@ struct GarageVehicleDetailView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "xmark")
-                            .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                            .foregroundStyle(RideHorizonTheme.peach)
                             .accessibilityHidden(true)
                         Text(localizedAppText("garage.detail.remove"))
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(PevColors.primaryText)
+                            .foregroundStyle(RideHorizonTheme.ink)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                             .accessibilityHidden(true)
                     }
                     .padding(.vertical, 12)
@@ -659,9 +660,10 @@ struct GarageVehicleDetailView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
                 .accessibilityIdentifier("garage.detail.remove")
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
         .horizonScreenCanvas()

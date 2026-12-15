@@ -75,7 +75,7 @@ struct BmsNoDataLayout: View {
         .safeAreaPadding(.bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RideHorizonTheme.canvas.ignoresSafeArea())
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
         .horizonScreenCanvas()
     }
 }

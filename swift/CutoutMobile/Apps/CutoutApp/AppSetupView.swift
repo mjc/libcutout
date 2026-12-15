@@ -41,7 +41,16 @@ struct AppSetupView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            Form {
+            List {
+                Section {
+                    HorizonScreenHeader(
+                        style: .root(),
+                        title: "More",
+                        subtitle: "EUC"
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
                 Section {
                     if let enabled = model.rideAutostartEnabled {
                         Toggle(
@@ -177,12 +186,14 @@ struct AppSetupView: View {
                     }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas)
             .task { await model.loadRideAutostartSetting() }
             .task { await model.loadDiagnosticRecordingSetting() }
             .task { model.loadRideDisplayPreferencesForSetup() }
             .task { await accountDeletion.refresh() }
-            .formStyle(.grouped)
-            .navigationTitle(localizedAppText("picker.section.setup"))
+            .navigationTitle("")
             .accessibilityIdentifier("setup.screen")
             .toolbar { doneToolbar }
             .navigationDestination(for: Destination.self) { destination in
@@ -258,7 +269,7 @@ struct AppSetupView: View {
         }
         .sheet(isPresented: $confirmsAccountDeletion) {
             NavigationStack {
-                Form {
+                List {
                     Section {
                         Text(localizedAppText("setup.account.confirm_message"))
                         Text(localizedAppText("setup.account.before_delete"))
@@ -275,6 +286,9 @@ struct AppSetupView: View {
                         .accessibilityIdentifier("setup.account.confirm-delete")
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(RideHorizonTheme.canvas)
                 .navigationTitle(localizedAppText("setup.account.confirm_title"))
                 .accessibilityIdentifier("setup.account.confirmation")
                 .toolbar {
@@ -287,7 +301,7 @@ struct AppSetupView: View {
                 }
             }
         }
-        .tint(PevDashboardColors.yellow)
+        .tint(RideHorizonTheme.peach)
     }
 
     @ToolbarContentBuilder
@@ -639,7 +653,7 @@ struct PhoneRideAlarmSettingsView: View {
             guard supported, isPaired, watchAppInstalled,
                 activation == .activated || hasKnownAssociation
             else { return .secondary }
-            return isReachable ? .green : .orange
+            return isReachable ? RideHorizonTheme.mint : RideHorizonTheme.peach
         }
 
         private func refresh() {
@@ -820,7 +834,7 @@ struct CommunityAccountView: View {
     }
 
     var body: some View {
-        Form {
+        List {
             Section(localizedAppText("setup.account.section")) {
                 switch accountDeletion.state {
                 case .loading:
@@ -897,7 +911,9 @@ struct CommunityAccountView: View {
                 .accessibilityIdentifier("more.account.sync-issues")
             }
         }
-        .formStyle(.grouped)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("setup.account.section"))
         .navigationBarBackButtonHidden(false)
         #if os(iOS)
@@ -912,7 +928,7 @@ struct CommunityAccountView: View {
         }
         .sheet(isPresented: $confirmsAccountDeletion) {
             NavigationStack {
-                Form {
+                List {
                     Section {
                         Text(localizedAppText("setup.account.confirm_message"))
                         Text(localizedAppText("setup.account.before_delete"))
@@ -956,7 +972,16 @@ struct CommunityAccountView: View {
 
 struct PrivacySupportView: View {
     var body: some View {
-        Form {
+        List {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("more.help.title"),
+                    subtitle: "Cutout"
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             Section {
                 Link(destination: URL(string: "https://cutout.lol/privacy-policy")!) {
                     Label(localizedAppText("setup.privacy_policy"), systemImage: "hand.raised")
@@ -971,7 +996,9 @@ struct PrivacySupportView: View {
                 Text(localizedAppText("more.help.privacy_summary"))
             }
         }
-        .formStyle(.grouped)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("more.help.title"))
         .navigationBarBackButtonHidden(false)
         #if os(iOS)

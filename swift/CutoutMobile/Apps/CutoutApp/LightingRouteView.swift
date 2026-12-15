@@ -149,7 +149,7 @@ private struct LightingScreenHeader: View {
     var body: some View {
         Text(localizedAppText("lighting.title"))
             .font(.largeTitle.weight(.bold))
-            .foregroundStyle(PevColors.primaryText)
+            .foregroundStyle(RideHorizonTheme.ink)
             .accessibilityHeading(.h1)
     }
 }
@@ -299,9 +299,9 @@ private struct LightingConnectionCard: View {
 
     private var connectionStatusColor: Color {
         switch model.connectionState {
-        case .ready: PevColors.green
-        case .failed: PevColors.red
-        default: PevColors.yellow
+        case .ready: RideHorizonTheme.mint
+        case .failed: RideHorizonTheme.coral
+        default: RideHorizonTheme.peach
         }
     }
 }
@@ -314,7 +314,7 @@ private struct LightingUnreadyView: View {
         LightingCard {
             Text(localizedAppText("lighting.pair.guidance"))
                 .font(.subheadline)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("lighting.pair.guidance")
 
@@ -329,7 +329,7 @@ private struct LightingUnreadyView: View {
                         )
                         .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(LightingPrimaryButtonStyle())
                     .tint(RideHorizonTheme.peach)
                     .foregroundStyle(RideHorizonTheme.bannerInk)
                     .accessibilityIdentifier("lighting.choose-accessory")
@@ -339,7 +339,7 @@ private struct LightingUnreadyView: View {
                             .controlSize(.small)
                         Text(model.connectionState.displayText)
                             .font(.subheadline)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                     .accessibilityIdentifier("lighting.reconnecting-status")
 
@@ -358,7 +358,7 @@ private struct LightingUnreadyView: View {
                     )
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(LightingPrimaryButtonStyle())
                 .tint(RideHorizonTheme.peach)
                 .foregroundStyle(RideHorizonTheme.bannerInk)
                 .accessibilityIdentifier("lighting.choose-accessory")
@@ -369,7 +369,7 @@ private struct LightingUnreadyView: View {
                             .controlSize(.small)
                         Text(localizedAppText("lighting.scanning"))
                             .font(.footnote)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                 }
 
@@ -389,7 +389,7 @@ private struct LightingUnreadyView: View {
                                 Spacer()
                                 Text(localizedAppText("lighting.dbm", Int64(candidate.rssi)))
                                     .monospacedDigit()
-                                    .foregroundStyle(PevColors.muted)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
                             }
                             .frame(minHeight: 44)
                         }
@@ -598,11 +598,11 @@ private struct LightingBrightnessControl: View {
                 Spacer()
                 Text(localizedAppText("lighting.percent", Int64(brightness)))
                     .monospacedDigit()
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
             HStack(spacing: 10) {
                 Image(systemName: "sun.min")
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .accessibilityHidden(true)
                 Slider(value: $brightness, in: 0...100, step: 1) { editing in
                     if !editing, isEnabled { onCommit() }
@@ -613,7 +613,7 @@ private struct LightingBrightnessControl: View {
                 .accessibilityLabel(localizedAppText("lighting.brightness"))
                 .accessibilityValue(localizedAppText("lighting.percent_accessibility", Int64(brightness)))
                 Image(systemName: "sun.max")
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .accessibilityHidden(true)
             }
         }
@@ -695,7 +695,7 @@ private struct LightingScheduleCard: View {
                         )
                     )
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(savedSchedule == nil ? RideHorizonTheme.peach : PevColors.muted)
+                    .foregroundStyle(savedSchedule == nil ? RideHorizonTheme.peach : RideHorizonTheme.mutedInk)
                     Spacer()
                     if let statusText = scheduleStatusText {
                         Text(statusText)
@@ -728,7 +728,7 @@ private struct LightingScheduleCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(localizedAppText("lighting.schedule.repeat"))
                         .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                     HStack(spacing: 6) {
                         ForEach(weekdayLabels, id: \.mask) { day in
                             let selected = (draftDaysMask & day.mask) != 0
@@ -739,19 +739,19 @@ private struct LightingScheduleCard: View {
                                     .font(.caption.weight(.semibold))
                                     .frame(maxWidth: .infinity, minHeight: 36)
                                     .background(
-                                        selected ? RideHorizonTheme.peach.opacity(0.24) : PevColors.cardFill,
+                                        selected ? RideHorizonTheme.peach.opacity(0.24) : RideHorizonTheme.cardSurface,
                                         in: RoundedRectangle(cornerRadius: 8)
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8)
                                             .stroke(
-                                                selected ? RideHorizonTheme.peach : PevColors.cardStroke,
+                                                selected ? RideHorizonTheme.peach : RideHorizonTheme.divider,
                                                 lineWidth: 1
                                             )
                                     )
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(selected ? RideHorizonTheme.peach : PevColors.primaryText)
+                            .foregroundStyle(selected ? RideHorizonTheme.peach : RideHorizonTheme.ink)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("lighting.schedule.day.\(day.mask)")
                         }
@@ -759,7 +759,7 @@ private struct LightingScheduleCard: View {
                     if draftDaysMask == 0 {
                         Text(localizedAppText("lighting.schedule.once"))
                             .font(.caption)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                 }
 
@@ -773,7 +773,7 @@ private struct LightingScheduleCard: View {
                     Text(localizedAppText("lighting.schedule.send"))
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(LightingPrimaryButtonStyle())
                 .tint(RideHorizonTheme.peach)
                 .foregroundStyle(RideHorizonTheme.bannerInk)
                 .disabled(!model.isReady || (!draftHasChosenTime && savedSchedule == nil))
@@ -819,9 +819,9 @@ private struct LightingScheduleCard: View {
 
     private var scheduleStatusColor: Color {
         switch confirmationState {
-        case .confirmed: PevColors.green
-        case .unconfirmed: PevColors.warningText
-        case .unknown, nil: PevColors.muted
+        case .confirmed: RideHorizonTheme.mint
+        case .unconfirmed: RideHorizonTheme.coral
+        case .unknown, nil: RideHorizonTheme.mutedInk
         }
     }
 
@@ -877,14 +877,14 @@ private struct LightingCommandStatusBanner: View {
                         .controlSize(.small)
                 case .confirmed:
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(PevColors.green)
+                        .foregroundStyle(RideHorizonTheme.mint)
                 case .idle, .unconfirmed:
                     Image(systemName: "info.circle")
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 Text(statusMessage)
                     .font(.footnote)
-                    .foregroundStyle(status == .confirmed ? PevColors.green : PevColors.muted)
+                    .foregroundStyle(status == .confirmed ? RideHorizonTheme.mint : RideHorizonTheme.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lighting.command-status")
             }
@@ -928,7 +928,7 @@ private struct LightingPresetsCard: View {
                                 }
                                 Text(sceneSummary(for: preset.requested))
                                     .font(.caption)
-                                    .foregroundStyle(PevColors.muted)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
                             }
                         }
                         .buttonStyle(.bordered)
@@ -955,7 +955,7 @@ private struct LightingPresetsCard: View {
                     .submitLabel(.done)
                     .onSubmit { isPresetNameFocused = false }
                 Button(localizedAppText("lighting.save"), action: save)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(LightingPrimaryButtonStyle())
                     .tint(RideHorizonTheme.peach)
                     .foregroundStyle(RideHorizonTheme.bannerInk)
                     .disabled(
@@ -1017,7 +1017,7 @@ private struct LightingErrorBanner: View {
         if let error {
             Label(error, systemImage: "exclamationmark.triangle")
                 .font(.footnote)
-                .foregroundStyle(PevColors.orange)
+                .foregroundStyle(RideHorizonTheme.amber)
                 .accessibilityIdentifier("lighting.control-error")
         }
     }
@@ -1032,7 +1032,7 @@ private struct LightingCard<Content: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 20))
+        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -1084,7 +1084,15 @@ private struct LightingColorWheel: View {
             Circle()
                 .fill(
                     AngularGradient(
-                        gradient: Gradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red]),
+                        gradient: Gradient(colors: [
+                            Color(red: 0.95, green: 0.18, blue: 0.22),
+                            Color(red: 1.0, green: 0.68, blue: 0.16),
+                            Color(red: 0.45, green: 0.82, blue: 0.34),
+                            Color(red: 0.18, green: 0.78, blue: 0.78),
+                            Color(red: 0.25, green: 0.48, blue: 0.95),
+                            Color(red: 0.68, green: 0.35, blue: 0.92),
+                            Color(red: 0.95, green: 0.18, blue: 0.22),
+                        ]),
                         center: .center
                     ))
             Circle()
@@ -1095,7 +1103,7 @@ private struct LightingColorWheel: View {
                         startRadius: 0,
                         endRadius: radius
                     ))
-            Circle().stroke(PevColors.cardStroke, lineWidth: 1)
+            Circle().stroke(RideHorizonTheme.divider, lineWidth: 1)
             Circle()
                 .fill(Color(hue: hue, saturation: saturation, brightness: 1))
                 .frame(width: size * 0.44, height: size * 0.44)
@@ -1196,7 +1204,7 @@ private struct LightingPairingSheet: View {
                             Label(localizedAppText("lighting.retry"), systemImage: "arrow.clockwise")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(LightingPrimaryButtonStyle())
                         .accessibilityIdentifier("lighting.pairing.connect")
                     }
 
@@ -1215,7 +1223,7 @@ private struct LightingPairingSheet: View {
                                         Spacer()
                                         Text(localizedAppText("lighting.dbm", Int64(candidate.rssi)))
                                             .monospacedDigit()
-                                            .foregroundStyle(PevColors.muted)
+                                            .foregroundStyle(RideHorizonTheme.mutedInk)
                                     }
                                 }
                                 .buttonStyle(.bordered)
@@ -1250,7 +1258,7 @@ private struct LightingPairingSheet: View {
                 }
                 .padding(20)
             }
-            .background(PevColors.pageBackground.ignoresSafeArea())
+            .background(RideHorizonTheme.canvas.ignoresSafeArea())
             .navigationTitle(localizedAppText("lighting.add"))
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -1295,7 +1303,7 @@ private struct LightingPairingSheet: View {
                             ? localizedAppText("lighting.connection.connected") : model.connectionState.displayText
                     )
                     .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
             }
         }
@@ -1317,5 +1325,20 @@ private struct LightingPairingSheet: View {
             .disabled(!model.canEditMetadata)
             .accessibilityIdentifier("lighting.save-accessory-details")
         }
+    }
+}
+
+private struct LightingPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline.weight(.bold))
+            .foregroundStyle(RideHorizonTheme.bannerInk)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 54)
+            .frame(maxWidth: .infinity)
+            .background(
+                RideHorizonTheme.peach.opacity(configuration.isPressed ? 0.82 : 1),
+                in: RoundedRectangle(cornerRadius: 14)
+            )
     }
 }

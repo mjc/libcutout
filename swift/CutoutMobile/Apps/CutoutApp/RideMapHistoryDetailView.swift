@@ -314,8 +314,8 @@ struct RideMapHistoryDetailView: View {
                                         hasError: routeError != nil || historyError != nil
                                     ) {
                                         Button(localizedAppText("ride_map.history_retry"), action: retry)
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(PevColors.yellow)
+                                            .buttonStyle(HorizonPeachActionStyle())
+                                            .tint(RideHorizonTheme.peach)
                                             .padding(12)
                                             .accessibilityIdentifier("ride-map.detail-retained-route-retry")
                                     }

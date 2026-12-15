@@ -119,11 +119,11 @@ public struct GarageVehicleSilhouette: View {
     private var accentColor: Color {
         switch vehicleKind {
         case .onewheel:
-            PevDashboardColors.purple
+            RideHorizonTheme.peach
         case .scooter:
-            PevDashboardColors.teal
+            RideHorizonTheme.mint
         case .electricUnicycle, .eskate, .ebike, .emoto, .unknown:
-            PevDashboardColors.yellow
+            RideHorizonTheme.peach
         }
     }
 
@@ -152,7 +152,7 @@ public struct GarageVehicleSilhouette: View {
                             .stroke(accentColor, lineWidth: stroke * 0.85)
                             .frame(width: side * 0.78, height: side * 0.28)
                         Circle()
-                            .fill(PevDashboardColors.cardFill)
+                            .fill(RideHorizonTheme.canvas)
                             .frame(width: side * 0.38, height: side * 0.38)
                         Circle()
                             .stroke(accentColor, lineWidth: stroke)
@@ -337,7 +337,7 @@ public struct GarageVehicleCard: View {
                 Button(action: onEdit) {
                     Image(systemName: "pencil")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(resolvedPalette.mutedInk)
+                        .foregroundStyle(RideHorizonTheme.peach)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -376,13 +376,13 @@ public struct GarageVehicleCard: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(primaryTitle)
                 .font(.body.weight(.bold))
-                .foregroundStyle(palette.ink)
+                .foregroundStyle(RideHorizonTheme.ink)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .fixedSize(horizontal: false, vertical: true)
             if let secondaryLine {
                 Text(secondaryLine)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.mutedInk)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -396,7 +396,7 @@ public struct GarageVehicleCard: View {
         if let batterySummary {
             Text("\(batterySummary.readingText) · \(batterySummary.ageText)")
                 .font(.caption.weight(.medium).monospacedDigit())
-                .foregroundStyle(palette.mutedInk)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("garage.battery.\(vehicle.platformIdentifier)")
@@ -408,7 +408,7 @@ public struct GarageVehicleCard: View {
                 )
             )
             .font(.caption.weight(.medium))
-            .foregroundStyle(palette.mutedInk)
+            .foregroundStyle(RideHorizonTheme.mutedInk)
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }
     }
@@ -425,29 +425,20 @@ public struct GarageVehicleCard: View {
             HStack(spacing: 6) {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(palette.ink)
+                    .tint(RideHorizonTheme.peach)
                     .accessibilityHidden(true)
                 Text(actionState.title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.ink)
+                    .foregroundStyle(RideHorizonTheme.peach)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(palette.elevatedCard, in: Capsule())
         case .connected, .saved:
             Text(actionState.title)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(actionState == .connected ? palette.accent : palette.mutedInk)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(palette.elevatedCard, in: Capsule())
+                .foregroundStyle(actionState == .connected ? RideHorizonTheme.mint : RideHorizonTheme.mutedInk)
         case .retry:
             Text(actionState.title)
                 .font(.caption.weight(.bold))
-                .foregroundStyle(palette.staleInk)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(palette.staleFill, in: Capsule())
+                .foregroundStyle(RideHorizonTheme.peach)
         }
     }
 

@@ -18,11 +18,11 @@ struct BmsNoDataMetric: View {
                     .monospacedDigit()
                 Text(unit)
                     .font(.headline.weight(.bold))
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
             Text(label)
                 .font(.caption)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)

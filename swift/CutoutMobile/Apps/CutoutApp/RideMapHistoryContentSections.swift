@@ -56,10 +56,10 @@ struct RideMapHistoryFilterBar: View {
         .buttonStyle(.plain)
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 14))
+        .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14))
         .overlay {
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(PevColors.cardStroke.opacity(0.5), lineWidth: 1)
+                .strokeBorder(RideHorizonTheme.divider.opacity(0.5), lineWidth: 1)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride-map.history-filters")
@@ -111,7 +111,7 @@ struct RideMapHistoryFilterBar: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .foregroundStyle(hasActiveFilters ? PevColors.brand : Color.secondary)
+        .foregroundStyle(hasActiveFilters ? RideHorizonTheme.peach : Color.secondary)
         .disabled(!hasActiveFilters)
         .accessibilityLabel(localizedAppText("ride_map.history_clear_filters"))
         .accessibilityIdentifier("ride-map.history-clear-filters")
@@ -133,7 +133,7 @@ struct RideMapHistoryFilterBar: View {
                 .accessibilityHidden(true)
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(minHeight: 44)
@@ -197,10 +197,10 @@ struct RideMapHistoryRouteSection: View {
                         systemImage: "exclamationmark.triangle"
                     )
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(PevColors.cardFill, in: Capsule())
+                    .background(RideHorizonTheme.cardSurface, in: Capsule())
                     .accessibilityIdentifier("ride-map.history-map-error")
                 } else if state == .empty {
                     ContentUnavailableView(
@@ -216,7 +216,7 @@ struct RideMapHistoryRouteSection: View {
             if pointsTruncated || segmentsOmittedByBudget {
                 Text(localizedAppText("ride_map.history_map_preview"))
                     .font(.caption)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -235,7 +235,7 @@ struct RideMapHistorySearchField: View {
         HorizonInputBox {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .accessibilityHidden(true)
                 TextField(localizedAppText("ride_map.history_search"), text: $searchText)
                     .textFieldStyle(.plain)
@@ -247,7 +247,7 @@ struct RideMapHistorySearchField: View {
                         searchText = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                             .frame(minWidth: 32, minHeight: 32)
                             .contentShape(Rectangle())
                     }
@@ -271,7 +271,7 @@ struct RideMapHistoryRecordingStatus: View {
         Button(action: returnToLive) {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(isPaused ? PevColors.brand : PevColors.green)
+                    .fill(isPaused ? RideHorizonTheme.peach : RideHorizonTheme.mint)
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
                 Text(localizedAppText(isPaused ? "ride_map.history_paused" : "ride_map.history_recording_continues"))
@@ -286,7 +286,7 @@ struct RideMapHistoryRecordingStatus: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
         .accessibilityHint(localizedAppText("ride_map.return_live"))
         .accessibilityIdentifier("ride-map.return-live")
     }
@@ -348,21 +348,21 @@ struct RideMapHistoryEmptyState: View {
                     )
                 )
                 .font(.subheadline)
-                .foregroundStyle(PevColors.primaryText)
+                .foregroundStyle(RideHorizonTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
                 if !hasActiveFilters && !includeShortRides {
                     Text(localizedAppText("ride_map.history_empty_short_rides_hint"))
                         .font(.caption)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PevColors.cardFill, in: cardShape)
+            .background(RideHorizonTheme.cardSurface, in: cardShape)
             .overlay {
-                cardShape.strokeBorder(PevColors.cardStroke.opacity(0.5), lineWidth: 1)
+                cardShape.strokeBorder(RideHorizonTheme.divider.opacity(0.5), lineWidth: 1)
             }
 
             if hasActiveFilters {
@@ -412,15 +412,15 @@ struct RideMapHistoryErrorState: View {
         VStack(alignment: .leading, spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.largeTitle)
-                .foregroundStyle(.orange)
+                .foregroundStyle(RideHorizonTheme.peach)
                 .accessibilityHidden(true)
             Text(localizedAppText("ride_map.history_error_title"))
                 .font(.title2.weight(.semibold))
             Text(localizedAppText("ride_map.history_error_detail"))
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
             Button(localizedAppText("ride_map.history_retry"), action: load)
-                .buttonStyle(.borderedProminent)
-                .tint(PevColors.yellow)
+                .buttonStyle(HorizonPeachActionStyle())
+                .tint(RideHorizonTheme.peach)
                 .accessibilityIdentifier("ride-map.history-retry")
         }
         .padding(24)
@@ -436,7 +436,7 @@ struct RideMapHistoryLoadingSurface: View {
     var body: some View {
         HStack(spacing: 8) {
             ProgressView()
-                .tint(PevColors.yellow)
+                .tint(RideHorizonTheme.peach)
             Text(localizedAppText("ride_map.history_loading"))
                 .font(.subheadline.weight(.semibold))
         }

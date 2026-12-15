@@ -131,11 +131,11 @@ func vescDebugTiles(_ snapshot: VescRideSnapshot) -> [PevDashboardTile] {
 }
 
 func vescDebugRows(_ snapshot: VescRideSnapshot?, phase: SessionConnectionPhase, notificationCount: UInt64)
-    -> [PevDashboardKeyValueRow]
+    -> [RideKeyValueRow]
 {
     guard let snapshot else {
         return [
-            PevDashboardKeyValueRow(
+            RideKeyValueRow(
                 id: "phase", label: localizedAppText("vesc.debug.row.session"),
                 metricValue: .status(display: phase.displayText, accessibility: phase.displayText))
         ]
@@ -145,28 +145,28 @@ func vescDebugRows(_ snapshot: VescRideSnapshot?, phase: SessionConnectionPhase,
     let stateText = vescOperatingStateText(snapshot)
     let notificationText = notificationCount.formatted()
     return [
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "phase", label: localizedAppText("vesc.debug.row.session"),
             metricValue: .status(display: phaseText, accessibility: phaseText)),
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "protocol", label: localizedAppText("vesc.debug.row.protocol"),
             metricValue: .status(display: protocolText, accessibility: protocolText)),
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "state", label: localizedAppText("vesc.debug.row.state"),
             metricValue: .status(display: stateText, accessibility: stateText)),
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "notifications", label: localizedAppText("vesc.debug.row.notifications"),
             metricValue: .status(display: notificationText, accessibility: notificationText)),
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "voltage", label: localizedAppText("vesc.debug.row.pack_voltage"),
             metricValue: vescDebugMetricValue(snapshot.batteryVoltageMetricValue, format: "vesc.debug.value.voltage")),
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "battery-current", label: localizedAppText("vesc.debug.row.battery_current"),
             metricValue: snapshot.batteryCurrentMetricValue),
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "motor-current", label: localizedAppText("vesc.debug.row.motor_current"),
             metricValue: vescDebugMetricValue(snapshot.motorCurrentMetricValue, format: "vesc.debug.value.current")),
-        PevDashboardKeyValueRow(
+        RideKeyValueRow(
             id: "footpad", label: localizedAppText("vesc.debug.row.footpad"), metricValue: snapshot.footpadMetricValue),
     ]
 }

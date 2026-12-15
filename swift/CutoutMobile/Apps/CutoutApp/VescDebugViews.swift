@@ -8,32 +8,37 @@ struct VescDebugScreenView: View {
     let captureStatusText: String?
     let connectionStatusText: String?
 
-    private var tiles: [PevDashboardTile] {
-        snapshot.map(vescDebugTiles) ?? []
-    }
-
-    private var rows: [PevDashboardKeyValueRow] {
+    private var rows: [RideKeyValueRow] {
         vescDebugRows(snapshot, phase: phase, notificationCount: notificationCount)
     }
 
     var body: some View {
-        PevDashboardScaffold(
-            sectionTitle: localizedAppText("vesc.debug.section"), bottomPadding: 20, showsHeader: false
-        ) {
-            PevScreenTitleBlock(
-                title: snapshot?.title ?? localizedAppText("vesc.debug.title"),
-                subtitle: captureStatusText ?? connectionStatusText ?? phase.displayText
-            )
-
-            PevDashboardGrid(spacing: 20) {
-                ForEach(tiles) { tile in
-                    PevDashboardMetricTile(tile, prominence: .dashboard)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil), title: snapshot?.title ?? localizedAppText("vesc.debug.title"),
+                    subtitle: captureStatusText ?? connectionStatusText ?? phase.displayText
+                )
+                VStack(spacing: 0) {
+                    ForEach(rows) { row in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(row.label).foregroundStyle(RideHorizonTheme.mutedInk)
+                            Spacer(minLength: 8)
+                            Text(row.value).foregroundStyle(RideHorizonTheme.ink).monospacedDigit()
+                        }
+                        .font(.subheadline)
+                        .padding(.vertical, 13)
+                        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(row.label)
+                        .accessibilityValue(row.accessibilityValueText)
+                        .accessibilityIdentifier("dashboard.key-value.\(row.id)")
+                    }
                 }
+                .padding(.horizontal, 20)
             }
-            .padding(.top, 8)
-
-            PevDashboardKeyValueRows(rows: rows)
         }
+        .horizonScreenCanvas()
         .accessibilityElement(children: .contain)
     }
 }

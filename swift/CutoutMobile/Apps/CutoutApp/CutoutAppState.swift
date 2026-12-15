@@ -63,7 +63,7 @@ enum CaptureStatus: Equatable {
         }
     }
 
-    var statusStripTone: PevStatusStripTone {
+    var statusStripTone: CaptureStatusTone {
         switch self {
         case .failed: .critical
         default: .nominal

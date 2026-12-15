@@ -49,7 +49,7 @@ public struct MusicCompactPlayer: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 44)
-        .tint(PevDashboardColors.brand)
+        .tint(RideHorizonTheme.peach)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("music.compact-player")
         .onChange(of: nowPlaying) { _, nowPlaying in
@@ -99,7 +99,7 @@ private struct MusicTrackButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(PevDashboardColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
         // The compact title may truncate. Expose its complete metadata once as
         // the button value; the detail sheet honors the full Dynamic Type size.
         .accessibilityElement(children: .ignore)
@@ -177,10 +177,10 @@ private struct MusicPlayerIconButton: View {
             Image(systemName: systemImage)
                 .font(.body.weight(.semibold))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(isProminent ? PevDashboardColors.brand : PevDashboardColors.primaryText)
+                .foregroundStyle(isProminent ? RideHorizonTheme.peach : RideHorizonTheme.ink)
                 .frame(minWidth: 44, minHeight: 44)
                 .background(
-                    isProminent ? PevDashboardColors.brand.opacity(0.12) : .clear,
+                    isProminent ? RideHorizonTheme.peach.opacity(0.12) : .clear,
                     in: Circle()
                 )
                 .contentShape(Rectangle())
@@ -243,10 +243,10 @@ private struct MusicTimelineRow: View {
         .background {
             if isActive {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(PevDashboardColors.brand.opacity(0.14))
+                    .fill(RideHorizonTheme.peach.opacity(0.14))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(PevDashboardColors.brand.opacity(0.55), lineWidth: 1)
+                            .stroke(RideHorizonTheme.peach.opacity(0.55), lineWidth: 1)
                     )
             }
         }
@@ -259,7 +259,7 @@ private struct MusicTimelineRow: View {
             if isActive {
                 Image(systemName: "music.note")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(PevDashboardColors.brand)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -274,7 +274,7 @@ private struct MusicTimelineRow: View {
                 Spacer(minLength: 4)
                 Text(pevLocalizedText("music.timeline.playing_at_cursor"))
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(PevDashboardColors.brand)
+                    .foregroundStyle(RideHorizonTheme.peach)
             }
         }
     }
@@ -364,7 +364,7 @@ public struct MusicExpandedPlayer: View {
 
     public var body: some View {
         NavigationStack {
-            Form {
+            List {
                 Section {
                     HorizonScreenHeader(
                         style: .detail(onBack: nil),
@@ -427,7 +427,10 @@ public struct MusicExpandedPlayer: View {
                     }
                 }
             }
-            .formStyle(.grouped)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
             .navigationTitle(pevLocalizedText("music.expand"))
@@ -515,7 +518,7 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                             .accessibilityIdentifier("music.open-settings")
                         }
                 } else if let nowPlaying {
-                    Form {
+                    List {
                         Section {
                             MusicExpandedHero(nowPlaying: nowPlaying)
                             if !nowPlaying.availableTransportCommands.isEmpty {
@@ -566,10 +569,9 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                             }
                         }
                     }
-                    .formStyle(.grouped)
                     .navigationTitle(pevLocalizedText("music.expand"))
                 } else {
-                    Form {
+                    List {
                         Section(selectedProvider.title) {
                             Text(pevLocalizedText("music.state.not_connected"))
                                 .foregroundStyle(.secondary)
@@ -592,6 +594,9 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                             .accessibilityIdentifier("music.open-settings")
                         }
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(RideHorizonTheme.canvas)
                     .navigationTitle(pevLocalizedText("music.settings.title"))
                 }
             }
@@ -609,7 +614,7 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                 }
             }
         }
-        .tint(PevDashboardColors.brand)
+        .tint(RideHorizonTheme.peach)
     }
 
     private var doneButton: some View {
@@ -682,7 +687,7 @@ public struct MusicSettingsView: View {
     }
 
     public var body: some View {
-        Form {
+        List {
             Section {
                 HorizonScreenHeader(
                     style: .detail(onBack: nil),
@@ -798,7 +803,7 @@ public struct MusicSettingsView: View {
         .alert(pevLocalizedText("music.spotify.disconnect.failed"), isPresented: $spotifyDisconnectFailed) {
             Button(pevLocalizedText("music.done"), role: .cancel) {}
         }
-        .formStyle(.grouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
         .tint(RideHorizonTheme.peach)
@@ -1085,7 +1090,7 @@ extension View {
             )
             .padding(12)
             .frame(width: 360)
-            .background(PevDashboardColors.pageBackground)
+            .background(RideHorizonTheme.canvas)
         }
     }
 

@@ -39,21 +39,17 @@
 		30000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift */; };
 		30000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift */; };
 		300000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift */; };
-		300000000000000000000012 /* Apps/CutoutApp/PevScreenTitleBlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000012 /* Apps/CutoutApp/PevScreenTitleBlock.swift */; };
-		300000000000000000000013 /* Apps/CutoutApp/PevDashboardScaffoldViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000013 /* Apps/CutoutApp/PevDashboardScaffoldViews.swift */; };
+		300000000000000000000013 /* Apps/CutoutApp/RideHorizonAppShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000013 /* Apps/CutoutApp/RideHorizonAppShell.swift */; };
 		300000000000000000000014 /* Apps/CutoutApp/CameraRouteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000014 /* Apps/CutoutApp/CameraRouteView.swift */; };
 		CA8500000000000000000001 /* Apps/CutoutApp/CameraControlModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA8500000000000000000011 /* Apps/CutoutApp/CameraControlModel.swift */; };
 		CA8500000000000000000002 /* Apps/CutoutApp/CameraMediaModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA8500000000000000000012 /* Apps/CutoutApp/CameraMediaModel.swift */; };
 		CA8500000000000000000003 /* Apps/CutoutApp/CameraDiscoveryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA8500000000000000000013 /* Apps/CutoutApp/CameraDiscoveryModel.swift */; };
-		300000000000000000000015 /* Apps/CutoutApp/PevScreenTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000015 /* Apps/CutoutApp/PevScreenTheme.swift */; };
+		300000000000000000000015 /* Apps/CutoutApp/RideHorizonAppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000015 /* Apps/CutoutApp/RideHorizonAppTheme.swift */; };
 		300000000000000000000016 /* Apps/CutoutApp/VescDebugViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000016 /* Apps/CutoutApp/VescDebugViews.swift */; };
 		300000000000000000000017 /* Apps/CutoutApp/VescRideViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000017 /* Apps/CutoutApp/VescRideViews.swift */; };
 		3000000000000000000001D1 /* Apps/CutoutApp/PhoneDriveModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4000000000000000000001D1 /* Apps/CutoutApp/PhoneDriveModel.swift */; };
 		3000000000000000000001D2 /* Apps/CutoutApp/PhoneDriveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4000000000000000000001D2 /* Apps/CutoutApp/PhoneDriveViews.swift */; };
 		3000000000000000000001C0 /* Apps/CutoutApp/VescDrivetrainEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4000000000000000000001C0 /* Apps/CutoutApp/VescDrivetrainEditorView.swift */; };
-		300000000000000000000018 /* Apps/CutoutApp/PevRideHeroSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000018 /* Apps/CutoutApp/PevRideHeroSection.swift */; };
-		300000000000000000000019 /* Apps/CutoutApp/PevRideDashboardShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000019 /* Apps/CutoutApp/PevRideDashboardShell.swift */; };
-		30000000000000000000019A /* Apps/CutoutApp/EucRideInstruments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000019A /* Apps/CutoutApp/EucRideInstruments.swift */; };
 		30000000000000000000001A /* Apps/CutoutApp/CutoutUITestSessionFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000001A /* Apps/CutoutApp/CutoutUITestSessionFixture.swift */; };
 		E80F770012C649CCAE09F054 /* Apps/CutoutApp/CutoutWebsiteScreenshotFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80F770012C649CCAE09F056 /* Apps/CutoutApp/CutoutWebsiteScreenshotFixture.swift */; };
 		30000000000000000000001B /* Apps/CutoutApp/CutoutAppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000001B /* Apps/CutoutApp/CutoutAppState.swift */; };
@@ -95,9 +91,6 @@
 		A6FD381C839A4BD98A66DDD6 /* Apps/CutoutApp/DeviceControlsForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC7F605A4BE4DD590E4C995 /* Apps/CutoutApp/DeviceControlsForm.swift */; };
 		AABBCC000000000000000001 /* Apps/CutoutApp/LightingPlaybackControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABBCC000000000000000002 /* Apps/CutoutApp/LightingPlaybackControls.swift */; };
 		AABBCC000000000000000003 /* Apps/CutoutApp/LightingRouteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABBCC000000000000000004 /* Apps/CutoutApp/LightingRouteView.swift */; };
-		C00100000000000000000001 /* Apps/CutoutApp/TabAccentColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00100000000000000000011 /* Apps/CutoutApp/TabAccentColors.swift */; };
-		C00100000000000000000002 /* Apps/CutoutApp/TabAccentColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00100000000000000000011 /* Apps/CutoutApp/TabAccentColors.swift */; };
-		C00100000000000000000003 /* UITests/TabAccentColorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00100000000000000000012 /* UITests/TabAccentColorTests.swift */; };
 		D65100000000000000000001 /* MusicFeatureModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65100000000000000000002 /* MusicFeatureModelTests.swift */; };
 		3000000000000000000001D3 /* PhoneDriveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4000000000000000000001D3 /* PhoneDriveTests.swift */; };
 		D88100000000000000000001 /* RideBackgroundTaskTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D88100000000000000000002 /* RideBackgroundTaskTests.swift */; };
@@ -239,21 +232,17 @@
 		40000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/DevicePickerViews.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CaptureDeviceSelectionView.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/EucRideViews.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000012 /* Apps/CutoutApp/PevScreenTitleBlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/PevScreenTitleBlock.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000013 /* Apps/CutoutApp/PevDashboardScaffoldViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/PevDashboardScaffoldViews.swift; sourceTree = SOURCE_ROOT; };
+		400000000000000000000013 /* Apps/CutoutApp/RideHorizonAppShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/RideHorizonAppShell.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000014 /* Apps/CutoutApp/CameraRouteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CameraRouteView.swift; sourceTree = SOURCE_ROOT; };
 		CA8500000000000000000011 /* Apps/CutoutApp/CameraControlModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CameraControlModel.swift; sourceTree = SOURCE_ROOT; };
 		CA8500000000000000000012 /* Apps/CutoutApp/CameraMediaModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CameraMediaModel.swift; sourceTree = SOURCE_ROOT; };
 		CA8500000000000000000013 /* Apps/CutoutApp/CameraDiscoveryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CameraDiscoveryModel.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000015 /* Apps/CutoutApp/PevScreenTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/PevScreenTheme.swift; sourceTree = SOURCE_ROOT; };
+		400000000000000000000015 /* Apps/CutoutApp/RideHorizonAppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/RideHorizonAppTheme.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000016 /* Apps/CutoutApp/VescDebugViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/VescDebugViews.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000017 /* Apps/CutoutApp/VescRideViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/VescRideViews.swift; sourceTree = SOURCE_ROOT; };
 		4000000000000000000001D1 /* Apps/CutoutApp/PhoneDriveModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/PhoneDriveModel.swift; sourceTree = SOURCE_ROOT; };
 		4000000000000000000001D2 /* Apps/CutoutApp/PhoneDriveViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/PhoneDriveViews.swift; sourceTree = SOURCE_ROOT; };
 		4000000000000000000001C0 /* Apps/CutoutApp/VescDrivetrainEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/VescDrivetrainEditorView.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000018 /* Apps/CutoutApp/PevRideHeroSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/PevRideHeroSection.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000019 /* Apps/CutoutApp/PevRideDashboardShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/PevRideDashboardShell.swift; sourceTree = SOURCE_ROOT; };
-		40000000000000000000019A /* Apps/CutoutApp/EucRideInstruments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/EucRideInstruments.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000001A /* Apps/CutoutApp/CutoutUITestSessionFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CutoutUITestSessionFixture.swift; sourceTree = SOURCE_ROOT; };
 		E80F770012C649CCAE09F056 /* Apps/CutoutApp/CutoutWebsiteScreenshotFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CutoutWebsiteScreenshotFixture.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000001B /* Apps/CutoutApp/CutoutAppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CutoutAppState.swift; sourceTree = SOURCE_ROOT; };
@@ -305,8 +294,6 @@
 		5EC7F605A4BE4DD590E4C995 /* Apps/CutoutApp/DeviceControlsForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/DeviceControlsForm.swift; sourceTree = SOURCE_ROOT; };
 		AABBCC000000000000000002 /* Apps/CutoutApp/LightingPlaybackControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/LightingPlaybackControls.swift; sourceTree = SOURCE_ROOT; };
 		AABBCC000000000000000004 /* Apps/CutoutApp/LightingRouteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/LightingRouteView.swift; sourceTree = SOURCE_ROOT; };
-		C00100000000000000000011 /* Apps/CutoutApp/TabAccentColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/TabAccentColors.swift; sourceTree = SOURCE_ROOT; };
-		C00100000000000000000012 /* UITests/TabAccentColorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/TabAccentColorTests.swift; sourceTree = SOURCE_ROOT; };
 		C89200000000000000000002 /* PhoneLocationAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/CutoutMobileTests/PhoneLocationAdapterTests.swift; sourceTree = SOURCE_ROOT; };
 		C89200000000000000000004 /* LockedRideMainThreadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/CutoutAppTests/LockedRideMainThreadTests.swift; sourceTree = SOURCE_ROOT; };
 		C61700000000000000000002 /* RideSessionMarkerNonblockingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/CutoutAppTests/RideSessionMarkerNonblockingTests.swift; sourceTree = SOURCE_ROOT; };
@@ -437,7 +424,6 @@
 			children = (
 				111111111111111111111121 /* Apps/CutoutApp/CutoutApp.swift */,
 				111111111111111111111122 /* Apps/CutoutApp/ContentView.swift */,
-				C00100000000000000000011 /* Apps/CutoutApp/TabAccentColors.swift */,
 				111111111111111111111123 /* Apps/CutoutApp/CutoutAppModel.swift */,
 				400000000000000000000014 /* Apps/CutoutApp/CameraRouteView.swift */,
 				CA8500000000000000000011 /* Apps/CutoutApp/CameraControlModel.swift */,
@@ -513,18 +499,14 @@
 				40000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift */,
 				40000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift */,
 				400000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift */,
-				400000000000000000000012 /* Apps/CutoutApp/PevScreenTitleBlock.swift */,
-				400000000000000000000013 /* Apps/CutoutApp/PevDashboardScaffoldViews.swift */,
-				400000000000000000000015 /* Apps/CutoutApp/PevScreenTheme.swift */,
+				400000000000000000000013 /* Apps/CutoutApp/RideHorizonAppShell.swift */,
+				400000000000000000000015 /* Apps/CutoutApp/RideHorizonAppTheme.swift */,
 				400000000000000000000016 /* Apps/CutoutApp/VescDebugViews.swift */,
 				400000000000000000000017 /* Apps/CutoutApp/VescRideViews.swift */,
 				4000000000000000000001D1 /* Apps/CutoutApp/PhoneDriveModel.swift */,
 				4000000000000000000001D2 /* Apps/CutoutApp/PhoneDriveViews.swift */,
 				4000000000000000000001C0 /* Apps/CutoutApp/VescDrivetrainEditorView.swift */,
 				400000000000000000000023 /* Apps/CutoutApp/VescRideScreenPresentation.swift */,
-				400000000000000000000018 /* Apps/CutoutApp/PevRideHeroSection.swift */,
-				400000000000000000000019 /* Apps/CutoutApp/PevRideDashboardShell.swift */,
-				40000000000000000000019A /* Apps/CutoutApp/EucRideInstruments.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -578,7 +560,6 @@
 			children = (
 				444444444444444444444411 /* UITests/CutoutAppUITests.swift */,
 				E80F770012C649CCAE09F057 /* UITests/CutoutWebsiteScreenshotTests.swift */,
-				C00100000000000000000012 /* UITests/TabAccentColorTests.swift */,
 			);
 			path = UITests;
 			sourceTree = "<group>";
@@ -862,7 +843,6 @@
 				ACCE0000000000000000000B /* WatchSnapshot.swift in Sources */,
 				ACCF0000000000000000000B /* WatchSpeedPanel.swift in Sources */,
 				111111111111111111111112 /* Apps/CutoutApp/ContentView.swift in Sources */,
-				C00100000000000000000001 /* Apps/CutoutApp/TabAccentColors.swift in Sources */,
 				111111111111111111111113 /* Apps/CutoutApp/CutoutAppModel.swift in Sources */,
 				300000000000000000000014 /* Apps/CutoutApp/CameraRouteView.swift in Sources */,
 				CA8500000000000000000001 /* Apps/CutoutApp/CameraControlModel.swift in Sources */,
@@ -938,18 +918,14 @@
 				30000000000000000000000E /* Apps/CutoutApp/DevicePickerViews.swift in Sources */,
 				30000000000000000000000F /* Apps/CutoutApp/CaptureDeviceSelectionView.swift in Sources */,
 				300000000000000000000011 /* Apps/CutoutApp/EucRideViews.swift in Sources */,
-				300000000000000000000012 /* Apps/CutoutApp/PevScreenTitleBlock.swift in Sources */,
-				300000000000000000000013 /* Apps/CutoutApp/PevDashboardScaffoldViews.swift in Sources */,
-				300000000000000000000015 /* Apps/CutoutApp/PevScreenTheme.swift in Sources */,
+				300000000000000000000013 /* Apps/CutoutApp/RideHorizonAppShell.swift in Sources */,
+				300000000000000000000015 /* Apps/CutoutApp/RideHorizonAppTheme.swift in Sources */,
 				300000000000000000000016 /* Apps/CutoutApp/VescDebugViews.swift in Sources */,
 				300000000000000000000017 /* Apps/CutoutApp/VescRideViews.swift in Sources */,
 				3000000000000000000001D1 /* Apps/CutoutApp/PhoneDriveModel.swift in Sources */,
 				3000000000000000000001D2 /* Apps/CutoutApp/PhoneDriveViews.swift in Sources */,
 				3000000000000000000001C0 /* Apps/CutoutApp/VescDrivetrainEditorView.swift in Sources */,
 				300000000000000000000023 /* Apps/CutoutApp/VescRideScreenPresentation.swift in Sources */,
-				300000000000000000000018 /* Apps/CutoutApp/PevRideHeroSection.swift in Sources */,
-				300000000000000000000019 /* Apps/CutoutApp/PevRideDashboardShell.swift in Sources */,
-				30000000000000000000019A /* Apps/CutoutApp/EucRideInstruments.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -968,8 +944,6 @@
 			files = (
 				444444444444444444444401 /* UITests/CutoutAppUITests.swift in Sources */,
 				E80F770012C649CCAE09F055 /* UITests/CutoutWebsiteScreenshotTests.swift in Sources */,
-				C00100000000000000000002 /* Apps/CutoutApp/TabAccentColors.swift in Sources */,
-				C00100000000000000000003 /* UITests/TabAccentColorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

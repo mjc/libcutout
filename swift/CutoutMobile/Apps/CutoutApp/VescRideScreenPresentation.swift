@@ -33,7 +33,7 @@ struct VescRideScreenPresentation {
         return vescRideSubtitle(snapshot)
     }
 
-    var statusTone: PevDashboardStatusPillTone {
+    var statusTone: RideStatusTone {
         guard phase == .live else { return .warning }
         return warningCard == nil ? .vescRide : .warning
     }

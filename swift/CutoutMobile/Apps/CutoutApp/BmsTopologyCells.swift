@@ -42,13 +42,14 @@ struct BmsStripCell: View {
                     BmsAlertIndicator(alertLevel: group.alertLevel)
                 }
                 .font(.caption2)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 Text(group.voltageMetricValue.displayText)
                     .font(.callout.weight(.semibold))
                     .monospacedDigit()
             }
             .frame(maxWidth: .infinity, minHeight: minimumHeight)
-            .background(PevDashboardCardBackground(cornerRadius: 8, stroke: strokeColor, lineWidth: 1.2))
+            .background(RideHorizonTheme.inputFill, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(strokeColor, lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if isHighlighted {
                     Image(systemName: "scope")
@@ -63,13 +64,14 @@ struct BmsStripCell: View {
     }
 
     private var strokeColor: Color {
-        switch group.alertLevel {
+        if isHighlighted { return RideHorizonTheme.peach }
+        return switch group.alertLevel {
         case .critical:
-            PevColors.warningStroke
+            Color(red: 0xFF / 255, green: 0x7D / 255, blue: 0x74 / 255)
         case .warning:
-            PevColors.orange
+            Color(red: 0xFF / 255, green: 0xC0 / 255, blue: 0x72 / 255)
         case .nominal, .unknown:
-            PevColors.muted.opacity(0.2)
+            RideHorizonTheme.inputBorder.opacity(0.5)
         }
     }
 }
@@ -102,7 +104,17 @@ struct BmsAlertIndicator: View {
             differentiateWithoutColor: differentiateWithoutColor
         ) {
             Image(systemName: systemImageName)
+                .foregroundStyle(alertColor)
                 .accessibilityHidden(true)
+        }
+    }
+
+    private var alertColor: Color {
+        switch alertLevel {
+        case .critical: Color(red: 0xFF / 255, green: 0x7D / 255, blue: 0x74 / 255)
+        case .warning: Color(red: 0xFF / 255, green: 0xC0 / 255, blue: 0x72 / 255)
+        case .unknown: RideHorizonTheme.mutedInk
+        case .nominal: RideHorizonTheme.mint
         }
     }
 }

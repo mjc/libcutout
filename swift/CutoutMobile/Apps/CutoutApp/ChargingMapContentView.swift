@@ -1124,7 +1124,7 @@ struct ChargingMapContentView: View {
             .overlay {
                 if selected {
                     ChargingPinShape(tailHeight: pinTailHeight)
-                        .stroke(Color.yellow, lineWidth: 3)
+                        .stroke(RideHorizonTheme.peach, lineWidth: 3)
                         .padding(-4)
                 }
             }

@@ -230,7 +230,7 @@ struct VescDrivetrainEditorView: View {
                 Section {
                     Text(drivetrainSubtitle)
                         .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 }
@@ -252,7 +252,7 @@ struct VescDrivetrainEditorView: View {
                                 Spacer()
                                 if let effectiveVehicleKind {
                                     Text(vescVehicleKindText(effectiveVehicleKind))
-                                        .foregroundStyle(PevColors.muted)
+                                        .foregroundStyle(RideHorizonTheme.mutedInk)
                                 }
                             }
                             .frame(minHeight: 44)
@@ -335,7 +335,7 @@ struct VescDrivetrainEditorView: View {
                 Section {
                     Text(localizedAppText("vesc.drivetrain.title"))
                         .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 }
@@ -396,7 +396,8 @@ struct VescDrivetrainEditorView: View {
                             Text(drivetrainLocalizedFallback("vesc.drivetrain.review.edit", fallback: "Edit values"))
                                 .font(.body.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: 48)
-                                .background(PevDashboardCardBackground(cornerRadius: 12))
+                                .background(
+                                    RideHorizonTheme.secondaryButtonFill, in: RoundedRectangle(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
                         .disabled(editor.isSaving)
@@ -441,7 +442,7 @@ struct VescDrivetrainEditorView: View {
             Spacer(minLength: 12)
             Text(value)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(PevColors.yellow)
+                .foregroundStyle(RideHorizonTheme.peach)
                 .monospacedDigit()
         }
         .accessibilityElement(children: .combine)
@@ -503,7 +504,7 @@ private struct VescInlineVehicleTypePicker: View {
                             Spacer()
                             if currentKind == kind {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(PevColors.yellow)
+                                    .foregroundStyle(RideHorizonTheme.peach)
                                     .accessibilityHidden(true)
                             }
                         }
@@ -531,6 +532,10 @@ private struct VescInlineVehicleTypePicker: View {
             }
         }
         .navigationTitle(localizedAppText("device.type.edit"))
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
+        .tint(RideHorizonTheme.peach)
+        .horizonScreenCanvas()
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif

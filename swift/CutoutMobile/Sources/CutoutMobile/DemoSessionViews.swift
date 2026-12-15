@@ -64,9 +64,6 @@ public enum DemoVehicleProfileCatalog {
 
 /// Picker section on Connect / Garage allowing riders to preview any demo vehicle profile.
 public struct DevicePickerDemoSection: View {
-    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public let onSelectProfile: (MobileDemoVehicleProfileDto) -> Void
@@ -75,27 +72,13 @@ public struct DevicePickerDemoSection: View {
         self.onSelectProfile = onSelectProfile
     }
 
-    private var palette: RideCockpitPaletteTokens {
-        environmentPalette
-            ?? RideCockpitPaletteTokens.resolve(
-                palette: .systemAdaptive,
-                colorScheme: colorScheme,
-                contrast: colorSchemeContrast
-            )
-    }
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(pevLocalizedText("demo.section.title"))
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(RideHorizonTheme.peach)
-                    .accessibilityAddTraits(.isHeader)
-                Text(pevLocalizedText("demo.section.subtitle"))
-                    .font(.subheadline)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            HorizonSectionLabel(pevLocalizedText("demo.section.title"))
+            Text(pevLocalizedText("demo.section.subtitle"))
+                .font(.subheadline)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
+                .fixedSize(horizontal: false, vertical: true)
 
             ForEach(DemoVehicleProfileCatalog.allProfiles, id: \.self) { profile in
                 let kind = DemoVehicleProfileCatalog.vehicleKind(for: profile)
@@ -119,19 +102,12 @@ public struct DevicePickerDemoSection: View {
                             }
                         }
                     }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(RideHorizonTheme.elevatedSurface)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .stroke(RideHorizonTheme.divider, lineWidth: 1)
-                            )
-                    )
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(title)
                 .accessibilityValue(subtitle)
@@ -230,7 +206,7 @@ public struct DemoSessionHeaderStrip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RideHorizonTheme.cardSurface)
+        .background(RideHorizonTheme.canvas)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(RideHorizonTheme.divider)
@@ -249,7 +225,7 @@ public struct DemoSessionHeaderStrip: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Capsule().fill(RideHorizonTheme.amber))
+            .background(Capsule().fill(RideHorizonTheme.peach))
             .accessibilityLabel(pevLocalizedText("demo.accessibility.badge"))
             .accessibilityIdentifier("demo.badge")
     }
@@ -307,7 +283,7 @@ public struct DemoSessionHeaderStrip: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, horizontalPadding)
                 .frame(minHeight: 34)
-                .background(Capsule().fill(isParked ? RideHorizonTheme.amber : Color.white.opacity(0.14)))
+                .background(Capsule().fill(isParked ? RideHorizonTheme.peach : RideHorizonTheme.secondaryButtonFill))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -331,7 +307,7 @@ public struct DemoSessionHeaderStrip: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, horizontalPadding)
                     .frame(minHeight: 34)
-                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .background(Capsule().fill(RideHorizonTheme.secondaryButtonFill))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -352,7 +328,7 @@ public struct DemoSessionHeaderStrip: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, horizontalPadding)
                 .frame(minHeight: 34)
-                .background(Capsule().fill(RideHorizonTheme.amber))
+                .background(Capsule().fill(RideHorizonTheme.peach))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

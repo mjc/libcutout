@@ -1,4 +1,22 @@
+import CutoutMobile
 import SwiftUI
+
+struct HorizonPeachActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(isEnabled ? RideHorizonTheme.bannerInk : RideHorizonTheme.mutedInk)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(
+                RideHorizonTheme.peach.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.3),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+    }
+}
 
 enum RideViewportLayout {
     // Map content uses its proposed bounds. Fixed Ride controls also supply the
@@ -34,8 +52,8 @@ struct RideMapLoadingSurface: ViewModifier {
             content.glassEffect(.regular, in: .capsule)
         } else {
             content
-                .background(PevColors.cardFill, in: Capsule())
-                .overlay { Capsule().stroke(PevColors.cardStroke, lineWidth: 1) }
+                .background(RideHorizonTheme.elevatedSurface, in: Capsule())
+                .overlay { Capsule().stroke(RideHorizonTheme.divider, lineWidth: 1) }
         }
     }
 }

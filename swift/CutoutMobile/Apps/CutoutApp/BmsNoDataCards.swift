@@ -29,7 +29,7 @@ struct BmsNoDataMeasuredReadingsCard: View {
                 }
             }
             RideHorizonTheme.divider.frame(height: 1)
-            PevDashboardGrid(adaptiveMinimumColumnWidth: 100, columnSpacing: 16, spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 16)], alignment: .leading, spacing: 14) {
                 if case .available = rideSag {
                     BmsNoDataMetric(
                         metricValue: rideSag,
@@ -118,11 +118,13 @@ struct BmsNoDataFaultsSection: View {
             ForEach(faults) { fault in
                 Label(fault.label, systemImage: "exclamationmark.triangle")
                     .font(.body)
-                    .foregroundStyle(fault.level == .critical ? PevColors.red : PevColors.orange)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PevDashboardCardBackground(cornerRadius: 18))
+                    .foregroundStyle(
+                        fault.level == .critical
+                            ? Color(red: 0xFF / 255, green: 0x7D / 255, blue: 0x74 / 255)
+                            : Color(red: 0xFF / 255, green: 0xC0 / 255, blue: 0x72 / 255)
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
             }
         }
     }

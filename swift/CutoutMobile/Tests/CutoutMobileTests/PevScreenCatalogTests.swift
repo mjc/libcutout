@@ -49,25 +49,6 @@ final class PevScreenCatalogTests: XCTestCase {
         XCTAssertNil(row.secondaryIdentity)
     }
 
-    func testAdaptiveDashboardGridWidensOnlyForAccessibilityTextSizes() {
-        XCTAssertEqual(
-            PevDashboardGrid<EmptyView>.adaptiveMinimumColumnWidth(
-                for: .large,
-                default: 150,
-                accessibility: 240
-            ),
-            150
-        )
-        XCTAssertEqual(
-            PevDashboardGrid<EmptyView>.adaptiveMinimumColumnWidth(
-                for: .accessibility3,
-                default: 150,
-                accessibility: 240
-            ),
-            240
-        )
-    }
-
     func testDashboardMetricAccessibilityKeepsUnavailableTyped() {
         let unavailable = pevLocalizedText("metric.availability.unavailable")
 

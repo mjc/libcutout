@@ -13,19 +13,20 @@ struct DeviceGlyph: View {
             ZStack {
                 switch row.glyphKind {
                 case .electricUnicycle:
-                    EucGlyph(color: row.glyphColor, lineWidth: line, size: size)
+                    EucGlyph(color: RideHorizonTheme.peach, lineWidth: line, size: size)
                 case .onewheel:
-                    OnewheelGlyph(color: row.glyphColor, accent: PevColors.purple, lineWidth: line, size: size)
+                    OnewheelGlyph(
+                        color: RideHorizonTheme.peach, accent: RideHorizonTheme.mint, lineWidth: line, size: size)
                 case .scooter:
-                    ScooterGlyph(color: row.glyphColor, lineWidth: line, size: size)
+                    ScooterGlyph(color: RideHorizonTheme.mint, lineWidth: line, size: size)
                 case .hoverboard:
-                    HoverboardGlyph(color: row.glyphColor, lineWidth: line, size: size)
+                    HoverboardGlyph(color: RideHorizonTheme.peach, lineWidth: line, size: size)
                 case .systemSymbol:
                     Circle()
-                        .fill(row.glyphBackground)
+                        .fill(RideHorizonTheme.secondaryButtonFill)
                     Image(systemName: row.symbolName)
                         .font(.system(size: side * 0.42, weight: .bold))
-                        .foregroundStyle(row.glyphColor)
+                        .foregroundStyle(RideHorizonTheme.peach)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -42,11 +43,11 @@ struct EucGlyph: View {
         let side = min(size.width, size.height)
         ZStack {
             Circle()
-                .fill(PevColors.iconFill)
+                .fill(RideHorizonTheme.secondaryButtonFill)
             Circle()
                 .stroke(color, lineWidth: lineWidth)
             Circle()
-                .fill(PevColors.cardFill)
+                .fill(RideHorizonTheme.canvas)
                 .frame(width: side * 0.42, height: side * 0.42)
             ForEach(0..<8, id: \.self) { index in
                 Circle()
@@ -76,7 +77,7 @@ struct OnewheelGlyph: View {
                 .stroke(accent, lineWidth: lineWidth * 0.8)
                 .frame(width: side * 0.92, height: side * 0.34)
             Circle()
-                .fill(PevColors.iconFill)
+                .fill(RideHorizonTheme.canvas)
                 .frame(width: side * 0.46, height: side * 0.46)
             Circle()
                 .stroke(color, lineWidth: lineWidth)

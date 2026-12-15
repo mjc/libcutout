@@ -680,15 +680,10 @@ struct DeviceTuneRouteView: View {
             Button {
                 vehicleKindChoice = VehicleKindChoice(token: token, kind: kind)
             } label: {
-                HStack {
-                    Label(localizedAppText("device.type.edit"), systemImage: "tag")
-                    Spacer()
-                    Text(vescVehicleKindText(kind)).foregroundStyle(PevColors.muted)
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(PevColors.muted)
-                }
-                .padding(16)
-                .background(PevDashboardCardBackground(cornerRadius: 22))
+                tuneNavigationRow(
+                    title: localizedAppText("device.type.edit"),
+                    subtitle: vescVehicleKindText(kind),
+                    systemImage: "tag")
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("device.type.edit")
@@ -727,10 +722,7 @@ struct DeviceTuneRouteView: View {
 
     private var onThisPhoneSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(localizedAppText("tune.section.on_this_phone"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
-                .accessibilityAddTraits(.isHeader)
+            HorizonSectionLabel(localizedAppText("tune.section.on_this_phone"))
 
             NavigationLink {
                 PhoneRideAlarmSettingsView(model: model)
@@ -759,34 +751,18 @@ struct DeviceTuneRouteView: View {
     }
 
     private func tuneNavigationRow(title: String, subtitle: String?, systemImage: String) -> some View {
-        HStack(spacing: 12) {
+        HorizonFlatRow(title: title, subtitle: subtitle) {
             Image(systemName: systemImage)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                .foregroundStyle(RideHorizonTheme.peach)
                 .frame(width: 24)
                 .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(PevColors.primaryText)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(PevColors.muted)
-                }
-            }
-
-            Spacer(minLength: 8)
-
+        } trailing: {
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 .accessibilityHidden(true)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 22))
         .contentShape(Rectangle())
     }
 }
@@ -811,8 +787,7 @@ struct VescRideRouteView: View {
                 Text(localizedAppText("device.type.discovery_failed"))
                     .multilineTextAlignment(.center)
                 if let disconnect {
-                    Button(localizedAppText("device.type.back_to_connect"), action: disconnect)
-                        .frame(minHeight: 44)
+                    HorizonPrimaryButton(localizedAppText("device.type.back_to_connect"), action: disconnect)
                 }
             default:
                 ProgressView()
@@ -821,8 +796,8 @@ struct VescRideRouteView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundStyle(PevColors.primaryText)
-        .background(PevColors.pageBackground)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .horizonScreenCanvas()
         .accessibilityIdentifier("device.type.application-check")
     }
 
@@ -934,46 +909,44 @@ private struct DeviceVehicleKindChoiceView: View {
     @State private var saveFailed = false
 
     var body: some View {
-        PevDashboardScaffold(
-            sectionTitle: localizedAppText("picker.section.setup"), bottomPadding: 24,
-            allowsVerticalScroll: true, contentSpacing: 20, horizontalPadding: 24, showsHeader: false
-        ) {
-            PevScreenTitleBlock(
-                title: localizedAppText("device.type.choose"),
-                subtitle: localizedAppText("device.type.choose.explanation")
-            )
-            ForEach(userSelectableVehicleKinds(), id: \.self) { kind in
-                Button {
-                    isSaving = true
-                    saveFailed = false
-                    Task {
-                        defer { isSaving = false }
-                        do { try await select(kind, token) } catch { saveFailed = true }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("device.type.choose"),
+                    subtitle: localizedAppText("device.type.choose.explanation"))
+                HorizonSectionLabel(localizedAppText("picker.section.setup"))
+                ForEach(userSelectableVehicleKinds(), id: \.self) { kind in
+                    Button {
+                        isSaving = true
+                        saveFailed = false
+                        Task {
+                            defer { isSaving = false }
+                            do { try await select(kind, token) } catch { saveFailed = true }
+                        }
+                    } label: {
+                        HorizonFlatRow(title: vescVehicleKindText(kind)) {
+                            EmptyView()
+                        } trailing: {
+                            Image(systemName: currentKind == kind ? "checkmark" : "chevron.right")
+                                .foregroundStyle(RideHorizonTheme.mutedInk).accessibilityHidden(true)
+                        }
                     }
-                } label: {
-                    HStack {
-                        Text(vescVehicleKindText(kind))
-                        Spacer()
-                        Image(systemName: currentKind == kind ? "checkmark" : "chevron.right")
-                            .accessibilityHidden(true)
-                    }
-                    .padding(16)
-                    .frame(minHeight: 52)
-                    .background(PevDashboardCardBackground(cornerRadius: 22))
-                    .contentShape(Rectangle())
+                    .disabled(isSaving)
+                    .accessibilityAddTraits(currentKind == kind ? .isSelected : [])
+                    .accessibilityIdentifier("device.type.choice.\(kind)")
                 }
-                .disabled(isSaving)
-                .accessibilityAddTraits(currentKind == kind ? .isSelected : [])
-                .accessibilityIdentifier("device.type.choice.\(kind)")
+                if isSaving { ProgressView().tint(RideHorizonTheme.peach) }
+                if saveFailed {
+                    HorizonInfoBox(localizedAppText("device.type.save_failed"))
+                        .accessibilityIdentifier("device.type.save-failed")
+                }
             }
-            if isSaving { ProgressView() }
-            if saveFailed {
-                Text(localizedAppText("device.type.save_failed"))
-                    .foregroundStyle(PevColors.muted)
-                    .accessibilityIdentifier("device.type.save-failed")
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
         }
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .horizonScreenCanvas()
         .buttonStyle(.plain)
         .accessibilityIdentifier("device.type.selection")
     }

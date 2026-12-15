@@ -101,6 +101,11 @@ struct ChargingContentReportView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas)
+            .listRowBackground(RideHorizonTheme.elevatedSurface)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .tint(RideHorizonTheme.peach)
             .navigationTitle(localizedAppText("charging.report.title"))
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -160,11 +165,11 @@ struct ChargingCommunityStatusView: View {
                                     )
                             )
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PevColors.primaryText)
+                            .foregroundStyle(RideHorizonTheme.ink)
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(PevColors.muted)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
                                 .accessibilityHidden(true)
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -293,6 +298,8 @@ struct ChargingSyncIssuesView: View {
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
             .listRowBackground(RideHorizonTheme.canvas)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .tint(RideHorizonTheme.peach)
             .safeAreaInset(edge: .top, spacing: 0) {
                 HorizonScreenHeader(
                     style: .detail(onBack: { dismiss() }),

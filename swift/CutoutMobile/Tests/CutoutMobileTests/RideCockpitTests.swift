@@ -7,58 +7,6 @@ import XCTest
 
 @MainActor
 final class RideCockpitTests: XCTestCase {
-    func testHorizonCockpitFacesRenderAcrossStatesAndSchemes() throws {
-        let projections: [(String, MobileHeadroomTraceProjectionDto, Bool, String?)] = [
-            ("healthy", makeSampleProjection(permille: 580, trend: .steady, isStale: false), false, nil),
-            ("caution", makeSampleProjection(permille: 240, trend: .dipping, isStale: false), false, nil),
-            ("alarm", makeSampleProjection(permille: 110, trend: .nearLimit, isStale: false), false, nil),
-            (
-                "warning", makeSampleProjection(permille: 250, trend: .dipping, isStale: false), false,
-                "Reduce acceleration"
-            ),
-            ("stale", makeSampleProjection(permille: 580, trend: .unavailable, isStale: true), true, nil),
-        ]
-        for style in RideDisplayPreferencesCatalog.allFaceStyles {
-            XCTAssertEqual(style, .horizon)
-            for (label, projection, isStale, warningTitle) in projections {
-                for scheme in [ColorScheme.dark, ColorScheme.light] {
-                    let palette = RideCockpitPaletteTokens.resolve(
-                        palette: .trailPine,
-                        colorScheme: scheme
-                    )
-                    let instrument = RideCockpitHeadroomInstrument(
-                        faceStyle: style,
-                        palette: palette,
-                        projection: projection,
-                        isStale: isStale,
-                        warningTitle: warningTitle,
-                        heroSpeed: RideCockpitHeroSpeed(
-                            valueText: isStale ? "—" : "108.4",
-                            unitText: "km/h",
-                            captionText: "Speed",
-                            accessibilityValue: isStale ? "unavailable" : "108.4 km/h",
-                            isUnavailableOrStale: isStale
-                        ),
-                        showsFootpads: label == "healthy"
-                    )
-                    .frame(width: 320)
-                    .padding(8)
-                    .background(palette.canvas)
-                    .environment(\.colorScheme, scheme)
-
-                    let renderer = ImageRenderer(content: instrument)
-                    renderer.scale = 2
-                    let renderedImage = try XCTUnwrap(
-                        renderer.cgImage,
-                        "Expected rendered image for \(style) (\(label)) in \(scheme)"
-                    )
-                    XCTAssertGreaterThan(renderedImage.width, 0)
-                    XCTAssertGreaterThan(renderedImage.height, 0)
-                }
-            }
-        }
-    }
-
     func testHorizonCockpitScreenRendersPortraitLandscapeAndPreservesTripOnStale() throws {
         let telemetry = TelemetrySnapshot(
             at: MonotonicMilliseconds(5_000),
@@ -249,21 +197,6 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertTrue(staleProjection.isStale)
         XCTAssertNil(staleProjection.latestHeadroomPermille)
         XCTAssertEqual(staleProjection.trend, .unavailable)
-
-        let palette = RideCockpitPaletteTokens.resolve(palette: .graphiteSignal, colorScheme: .dark)
-        let staleInstrument = RideCockpitHeadroomInstrument(
-            faceStyle: .horizon,
-            palette: palette,
-            projection: makeSampleProjection(isStale: false),
-            isStale: true
-        )
-        .frame(width: 320)
-        .background(palette.canvas)
-
-        let renderer = ImageRenderer(content: staleInstrument)
-        renderer.scale = 2
-        let renderedImage = try XCTUnwrap(renderer.cgImage)
-        XCTAssertGreaterThan(renderedImage.height, 0)
 
         let staleReadings = RideCockpitTelemetryFormatter.tileReadings(
             for: [.packVoltage, .batteryCurrent, .power, .controllerTemperature],

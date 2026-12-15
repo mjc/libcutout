@@ -327,7 +327,7 @@ struct RideMapHistoryContentView: View {
                             }
                             if isLoading && rides.isEmpty && !hasWeeklyActivity && selectedWeekBucket == nil {
                                 ProgressView(localizedAppText("ride_map.history_loading"))
-                                    .tint(PevColors.yellow)
+                                    .tint(RideHorizonTheme.peach)
                                     .frame(maxWidth: .infinity, alignment: .top)
                                     .padding(24)
                             } else if rides.isEmpty && !hasWeeklyActivity,
@@ -538,9 +538,9 @@ struct RideMapHistoryContentView: View {
             EmptyView()
         case .loading:
             ProgressView()
-                .tint(PevColors.yellow)
+                .tint(RideHorizonTheme.peach)
                 .padding(10)
-                .background(PevColors.cardFill, in: Circle())
+                .background(RideHorizonTheme.cardSurface, in: Circle())
                 .padding(12)
                 .accessibilityLabel(localizedAppText("ride_map.history_loading"))
                 .accessibilityIdentifier("ride-map.history-refreshing")
@@ -561,7 +561,7 @@ struct RideMapHistoryContentView: View {
                     }
                 }
                 .padding(10)
-                .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 12))
+                .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .fixedSize(horizontal: false, vertical: true)
@@ -580,13 +580,13 @@ struct RideMapHistoryContentView: View {
                             systemImage: "exclamationmark.triangle"
                         )
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(RideHorizonTheme.peach)
                         .fixedSize(horizontal: false, vertical: true)
                     }
                     retryButton
                 }
                 .padding(10)
-                .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 12))
+                .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
                 .padding(12)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ride-map.history-refresh-error")
@@ -596,8 +596,8 @@ struct RideMapHistoryContentView: View {
 
     private var retryButton: some View {
         Button(localizedAppText("ride_map.history_retry"), action: load)
-            .buttonStyle(.borderedProminent)
-            .tint(PevColors.yellow)
+            .buttonStyle(HorizonPeachActionStyle())
+            .tint(RideHorizonTheme.peach)
             .frame(minHeight: 44)
             .accessibilityIdentifier("ride-map.history-refresh-retry")
     }
@@ -615,7 +615,7 @@ struct RideMapHistoryContentView: View {
             )
         )
         .font(.caption.weight(.semibold))
-        .foregroundStyle(.orange)
+        .foregroundStyle(RideHorizonTheme.peach)
         .fixedSize(horizontal: false, vertical: true)
     }
 

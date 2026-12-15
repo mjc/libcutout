@@ -42,7 +42,7 @@ struct BmsScreenView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(RideHorizonTheme.canvas.ignoresSafeArea())
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
         .horizonScreenCanvas()
         .onChange(of: content.kind) { _, newKind in
             if newKind != .overview {

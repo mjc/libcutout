@@ -60,6 +60,7 @@ struct ChargingSpotEditorView: View {
             }
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
+            .listRowBackground(RideHorizonTheme.elevatedSurface)
             .foregroundStyle(RideHorizonTheme.ink)
             .textFieldStyle(HorizonTextFieldStyle())
             #if os(iOS)
@@ -84,7 +85,7 @@ struct ChargingSpotEditorView: View {
                             }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(HorizonPeachActionStyle())
                     .tint(model.canSave ? RideHorizonTheme.peach : .gray)
                     .disabled(!model.canSave || isSaving)
                     .accessibilityIdentifier("charging.editor.save")

@@ -233,7 +233,16 @@ struct CaptureSettingsWorksheet: View {
     }
 
     var body: some View {
-        Form {
+        List {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: "Record settings",
+                    subtitle: draft.catalog?.model ?? "Settings values"
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             Section {
                 Text("Settings values").font(.title2.bold())
                 if let catalog = draft.catalog { LabeledContent("PEV type", value: catalog.pevCategory.uppercased()) }
@@ -252,6 +261,7 @@ struct CaptureSettingsWorksheet: View {
                 if draft.useEarlierTime {
                     HStack {
                         TextField("Observed at", text: $draft.earlierTime)
+                            .textFieldStyle(HorizonTextFieldStyle())
                             #if os(iOS)
                                 .keyboardType(.decimalPad)
                             #endif
@@ -282,17 +292,22 @@ struct CaptureSettingsWorksheet: View {
                 }
                 Section("Note") {
                     TextField("Optional", text: $draft.note, axis: .vertical)
+                        .textFieldStyle(HorizonTextFieldStyle())
                         .focused($focusedField, equals: "observation-note")
                         .lineLimit(2...5).accessibilityIdentifier("capture.settings.note")
                 }
             }
             if let error = draft.error {
                 Section {
-                    Text(error).foregroundStyle(PevColors.warningText).accessibilityIdentifier("capture.settings.error")
+                    Text(error).foregroundStyle(RideHorizonTheme.coral).accessibilityIdentifier(
+                        "capture.settings.error")
                 }
             }
         }
         .accessibilityIdentifier("capture.settings.worksheet")
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas)
         .disabled(isSaving)
         .searchable(text: $search, prompt: "Find a setting")
         .scrollDismissesKeyboard(.interactively)
@@ -321,15 +336,18 @@ struct CaptureSettingsWorksheet: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .disabled(isSaving)
-                .buttonStyle(.borderedProminent).tint(RideHorizonTheme.peach).foregroundStyle(
-                    RideHorizonTheme.bannerInk
-                )
+                .buttonStyle(.plain)
+                .foregroundStyle(RideHorizonTheme.bannerInk)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 54)
+                .frame(maxWidth: .infinity)
+                .background(RideHorizonTheme.peach, in: RoundedRectangle(cornerRadius: 14))
                 .accessibilityIdentifier("capture.settings.save")
             }
             .padding()
-            .background(PevColors.pageBackground)
+            .background(RideHorizonTheme.canvas)
         }
-        .tint(PevColors.yellow)
+        .tint(RideHorizonTheme.peach)
         .interactiveDismissDisabled(isSaving)
     }
 
@@ -414,7 +432,8 @@ struct CaptureSettingsWorksheet: View {
     }
     private func entry(_ field: MobileCaptureResearchFieldDto) -> some View {
         HStack {
-            TextField("Unknown", text: value(field.id)).multilineTextAlignment(.trailing)
+            TextField("Unknown", text: value(field.id)).textFieldStyle(HorizonTextFieldStyle())
+                .multilineTextAlignment(.trailing)
                 .focused($focusedField, equals: field.id)
                 .accessibilityLabel(localizedAppText(field.labelKey))
                 .accessibilityIdentifier("capture.settings.value.\(field.id)")
@@ -476,6 +495,9 @@ struct CaptureSettingsObservationReview: View {
                 }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle("Settings observations")
         .accessibilityIdentifier("capture.settings.review")
         .task(id: observationKeys) { await loadReadback() }
@@ -527,7 +549,7 @@ private struct CaptureSettingsObservationRows: View {
                 if isLoading {
                     ProgressView("Reading captured packets…").font(.caption)
                 } else if let error {
-                    Text(error).font(.caption).foregroundStyle(PevColors.warningText)
+                    Text(error).font(.caption).foregroundStyle(RideHorizonTheme.coral)
                 } else if let decodedValue {
                     if let reported = decodedValue.value {
                         LabeledContent(
@@ -535,7 +557,7 @@ private struct CaptureSettingsObservationRows: View {
                         if captureResearchValuesDiffer(
                             profileId: observation.profile.profileId, reported: value, decoded: reported) == true
                         {
-                            Text("Values differ.").font(.caption).foregroundStyle(PevColors.warningText)
+                            Text("Values differ.").font(.caption).foregroundStyle(RideHorizonTheme.coral)
                         }
                     } else {
                         LabeledContent("CutOut decoded", value: localizedAppText("settings.empty"))
@@ -547,7 +569,7 @@ private struct CaptureSettingsObservationRows: View {
                         .foregroundStyle(.secondary)
                 }
                 if unusual.contains(value.settingId) {
-                    Text("Outside the usual range.").font(.caption).foregroundStyle(PevColors.warningText)
+                    Text("Outside the usual range.").font(.caption).foregroundStyle(RideHorizonTheme.coral)
                 }
             }.padding(.vertical, 4)
         }
@@ -564,7 +586,7 @@ struct CaptureSavedSettingsSection: View {
     var body: some View {
         Section {
             if isLoading { ProgressView(localizedAppText("app.startup.loading")) }
-            if let error { Text(error).foregroundStyle(PevColors.warningText) }
+            if let error { Text(error).foregroundStyle(RideHorizonTheme.coral) }
             if !observations.isEmpty {
                 NavigationLink {
                     CaptureSettingsObservationReview(observations: observations) { requests in

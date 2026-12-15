@@ -1,62 +1,6 @@
 import CutoutMobile
 import SwiftUI
 
-struct PevDashboardScaffold<Content: View>: View {
-    let sectionTitle: String
-    let bottomPadding: CGFloat
-    let allowsVerticalScroll: Bool
-    let contentSpacing: CGFloat
-    let horizontalPadding: CGFloat
-    let showsHeader: Bool
-    private let content: Content
-
-    init(
-        sectionTitle: String,
-        bottomPadding: CGFloat,
-        allowsVerticalScroll: Bool = true,
-        contentSpacing: CGFloat = 16,
-        horizontalPadding: CGFloat = 24,
-        showsHeader: Bool = true,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.sectionTitle = sectionTitle
-        self.bottomPadding = bottomPadding
-        self.allowsVerticalScroll = allowsVerticalScroll
-        self.contentSpacing = contentSpacing
-        self.horizontalPadding = horizontalPadding
-        self.showsHeader = showsHeader
-        self.content = content()
-    }
-
-    var body: some View {
-        Group {
-            if allowsVerticalScroll {
-                ScrollView(.vertical, showsIndicators: false) {
-                    scaffoldContent
-                }
-            } else {
-                scaffoldContent
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(PevColors.pageBackground)
-        .foregroundStyle(PevColors.primaryText)
-    }
-
-    private var scaffoldContent: some View {
-        VStack(alignment: .leading, spacing: contentSpacing) {
-            if showsHeader {
-                PevDashboardHeader(sectionTitle: sectionTitle)
-            }
-
-            content
-        }
-        .padding(.horizontal, horizontalPadding)
-        .padding(.bottom, bottomPadding)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-}
-
 struct PevAppShell<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -106,10 +50,10 @@ struct PevAppShell<Content: View>: View {
                         }
                     }
                     .font(.callout.weight(.bold))
-                    .foregroundStyle(PevDashboardColors.primaryText)
+                    .foregroundStyle(RideHorizonTheme.ink)
                     .padding(.horizontal, 12)
                     .frame(minWidth: 44, minHeight: 44)
-                    .background(PevDashboardCardBackground(cornerRadius: 8))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(RideHorizonTheme.cardSurface))
                     .buttonStyle(.plain)
                     .accessibilityLabel(localizedAppText("ride.action.disconnect"))
                     .accessibilityIdentifier("dashboard.disconnect")
@@ -125,7 +69,7 @@ struct PevAppShell<Content: View>: View {
         }
         .padding(.top, verticalSizeClass == .compact ? 8 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas)
     }
 }
 
@@ -171,7 +115,7 @@ struct PevDashboardHeader<LeadingAccessory: View>: View {
     private var section: some View {
         Text(sectionTitle)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(PevColors.primaryText)
+            .foregroundStyle(RideHorizonTheme.ink)
     }
 }
 
@@ -187,6 +131,6 @@ struct PevDashboardBrand: View {
     var body: some View {
         Text("CutOut")
             .font(.headline.weight(.bold))
-            .foregroundStyle(PevColors.primaryText)
+            .foregroundStyle(RideHorizonTheme.ink)
     }
 }

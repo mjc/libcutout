@@ -313,7 +313,7 @@ struct RideMapCanvasView: View {
                     Annotation("", coordinate: currentLocation) {
                         RideMapRouteMarker(
                             title: localizedAppText("ride_map.current_marker"),
-                            color: PevColors.green,
+                            color: RideHorizonTheme.mint,
                             captionOffset: .zero,
                             captionWidth: markerCaptionWidth
                         )
@@ -323,7 +323,7 @@ struct RideMapCanvasView: View {
                 ForEach(contextSegmentPaths) { segment in
                     MapPolyline(coordinates: segment.coordinates)
                         .stroke(
-                            PevColors.muted.opacity(0.72),
+                            RideHorizonTheme.mutedInk.opacity(0.72),
                             style: StrokeStyle(
                                 lineWidth: 3,
                                 lineCap: .round,
@@ -335,7 +335,7 @@ struct RideMapCanvasView: View {
                     ForEach(segmentPaths) { segment in
                         MapPolyline(coordinates: segment.coordinates)
                             .stroke(
-                                PevColors.yellow,
+                                RideHorizonTheme.amber,
                                 style: StrokeStyle(
                                     lineWidth: 4,
                                     lineCap: .round,
@@ -390,7 +390,7 @@ struct RideMapCanvasView: View {
                     ) {
                         RideMapRouteMarker(
                             title: localizedAppText("ride_map.start_marker"),
-                            color: PevColors.yellow,
+                            color: RideHorizonTheme.amber,
                             captionOffset: endpointOffsets.start,
                             captionWidth: markerCaptionWidth
                         )
@@ -403,7 +403,7 @@ struct RideMapCanvasView: View {
                     ) {
                         RideMapRouteMarker(
                             title: localizedAppText("ride_map.end_marker"),
-                            color: PevColors.red,
+                            color: RideHorizonTheme.coral,
                             captionOffset: endpointOffsets.end,
                             captionWidth: markerCaptionWidth
                         )
@@ -416,7 +416,7 @@ struct RideMapCanvasView: View {
                     ) {
                         RideMapRouteMarker(
                             title: localizedAppText("ride_map.current_marker"),
-                            color: PevColors.green,
+                            color: RideHorizonTheme.mint,
                             captionOffset: endpointOffsets.end,
                             captionWidth: markerCaptionWidth
                         )
@@ -686,7 +686,7 @@ private struct RideMapRetainedSingletonSegmentMarker: View {
 
     var body: some View {
         Circle()
-            .fill(startReason.isBackgroundGap ? PevColors.orange : PevColors.cyan)
+            .fill(startReason.isBackgroundGap ? RideHorizonTheme.amber : RideHorizonTheme.peach)
             .frame(width: 14, height: 14)
             .overlay {
                 Circle()
@@ -750,12 +750,12 @@ private struct RideMapScrubCursorPin: View {
                 .frame(width: 24, height: 24)
             Circle()
                 .stroke(
-                    inGap ? PevColors.orange : PevColors.cyan,
+                    inGap ? RideHorizonTheme.amber : RideHorizonTheme.peach,
                     style: StrokeStyle(lineWidth: 3, dash: inGap ? [4, 3] : [])
                 )
                 .frame(width: 20, height: 20)
             Circle()
-                .fill(inGap ? PevColors.orange : .white)
+                .fill(inGap ? RideHorizonTheme.amber : .white)
                 .frame(width: 9, height: 9)
         }
         .shadow(color: .black.opacity(0.45), radius: 3, y: 1)

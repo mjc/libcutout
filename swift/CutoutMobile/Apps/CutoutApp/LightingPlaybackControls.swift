@@ -137,7 +137,7 @@ struct LightingPlaybackControls: View {
                     Text(localizedAppText("lighting.faster"))
                 }
                 .font(.caption)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
             } else {
                 Label(localizedAppText("lighting.page.music"), systemImage: "waveform")
                     .font(.headline)
@@ -179,14 +179,14 @@ struct LightingPlaybackControls: View {
                 } else {
                     Text(localizedAppText("lighting.music.reference"))
                         .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .accessibilityIdentifier("lighting.music-unavailable")
                 }
             }
         }
         .disabled(!model.isReady)
         .padding(16)
-        .background(PevDashboardCardBackground(cornerRadius: 20))
+        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
         .onChange(of: model.requestedPlayback, initial: true) { _, playback in
             switch playback {
             case .effect(let selected, let selectedSpeed):

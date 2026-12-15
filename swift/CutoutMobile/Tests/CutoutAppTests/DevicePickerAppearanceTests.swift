@@ -19,16 +19,16 @@ final class DevicePickerAppearanceTests: XCTestCase {
         XCTAssertTrue(row.isProbeRecommended)
         XCTAssertNil(row.electricUnicycleModel)
         XCTAssertTrue(row.state.isSupported || row.isProbeRecommended)
-        XCTAssertEqual(row.titleColor, PevColors.primaryText)
-        XCTAssertEqual(row.secondaryTextColor, PevColors.muted)
+        XCTAssertEqual(row.titleColor, RideHorizonTheme.ink)
+        XCTAssertEqual(row.secondaryTextColor, RideHorizonTheme.mutedInk)
     }
 
     func testUnavailableAndManualRowsRetainDisabledColors() {
         for state in [DevicePickerRowState.unsupported(action: "Record"), .manual(action: "Later")] {
             let row = DevicePickerRow(
                 title: "Device", subtitle: "", detail: "", state: state, symbolName: "circle")
-            XCTAssertEqual(row.titleColor, PevColors.disabledText)
-            XCTAssertEqual(row.secondaryTextColor, PevColors.disabledSecondaryText)
+            XCTAssertEqual(row.titleColor, RideHorizonTheme.mutedInk)
+            XCTAssertEqual(row.secondaryTextColor, RideHorizonTheme.mutedInk)
         }
     }
 

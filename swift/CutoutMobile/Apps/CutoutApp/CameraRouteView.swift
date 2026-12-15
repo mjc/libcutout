@@ -357,19 +357,12 @@ struct CameraRouteView: View {
     }
 
     var body: some View {
-        PevDashboardScaffold(
-            sectionTitle: localizedAppText("navigation.section.camera"),
-            bottomPadding: 32,
-            horizontalPadding: 20,
-            showsHeader: false
-        ) {
-            if #available(iOS 26, macOS 26, *) {
-                GlassEffectContainer(spacing: 16) {
-                    cameraCards
-                }
-            } else {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
                 cameraCards
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
         }
         .horizonScreenCanvas()
         .accessibilityElement(children: .contain)
@@ -465,19 +458,19 @@ private struct CameraMediaEntryRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.headline)
-                    .foregroundStyle(PevColors.primaryText)
+                    .foregroundStyle(RideHorizonTheme.ink)
                 Text(subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
             Spacer(minLength: 8)
             Image(systemName: "chevron.right")
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 .accessibilityHidden(true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 20))
+        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -496,7 +489,7 @@ private struct CameraMediaDestinationView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(localizedAppText("camera.media.title"))
                         .font(.largeTitle.weight(.bold))
-                        .foregroundStyle(PevColors.primaryText)
+                        .foregroundStyle(RideHorizonTheme.ink)
                         .accessibilityHeading(.h1)
                     Text(
                         isOffline
@@ -504,7 +497,7 @@ private struct CameraMediaDestinationView: View {
                             : localizedAppText("camera.media.clip_count", Int64(media.count))
                     )
                     .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
 
                 CameraMediaEvidenceList(
@@ -516,7 +509,7 @@ private struct CameraMediaDestinationView: View {
                     model: model
                 )
                 .padding(20)
-                .cameraSurface(tint: PevColors.cyan)
+                .cameraSurface(tint: RideHorizonTheme.peach)
 
                 Button {
                     dismiss()
@@ -530,7 +523,7 @@ private struct CameraMediaDestinationView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
         }
-        .background(PevColors.pageBackground.ignoresSafeArea())
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .navigationTitle(localizedAppText("camera.media.title"))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -554,7 +547,8 @@ private struct CameraStatusCard: View {
                 Image(systemName: isConnectionLost ? "wifi.exclamationmark" : "video.fill")
                     .foregroundStyle(
                         presentation.connection == .connected
-                            ? PevColors.green : (isConnectionLost ? RideHorizonTheme.amber : PevColors.cyan)
+                            ? RideHorizonTheme.mint
+                            : (isConnectionLost ? RideHorizonTheme.amber : RideHorizonTheme.peach)
                     )
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -564,7 +558,8 @@ private struct CameraStatusCard: View {
                         .font(.subheadline)
                         .foregroundStyle(
                             presentation.connection == .connected
-                                ? PevColors.green : (isConnectionLost ? RideHorizonTheme.amber : PevColors.muted)
+                                ? RideHorizonTheme.mint
+                                : (isConnectionLost ? RideHorizonTheme.amber : RideHorizonTheme.mutedInk)
                         )
                         .accessibilityIdentifier("camera.connection-state")
                 }
@@ -574,14 +569,14 @@ private struct CameraStatusCard: View {
                 if isConnectionLost {
                     Text(localizedAppText("camera.connection.lost_detail"))
                         .font(.subheadline)
-                        .foregroundStyle(PevColors.primaryText)
+                        .foregroundStyle(RideHorizonTheme.ink)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 16))
+                        .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16))
                         .accessibilityIdentifier("camera.connection.lost-detail")
                 } else if readErrorKey == nil {
                     Text(connectionDetail)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
 
                 if let readErrorKey {
@@ -602,7 +597,7 @@ private struct CameraStatusCard: View {
                         )
                         .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(CameraPrimaryButtonStyle())
                     .tint(RideHorizonTheme.peach)
                     .foregroundStyle(RideHorizonTheme.bannerInk)
                     .disabled(isReading || presentation.connection.blocksReadOnlyDiscovery)
@@ -640,7 +635,7 @@ private struct CameraStatusCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
-        .cameraSurface(tint: PevColors.cyan)
+        .cameraSurface(tint: RideHorizonTheme.peach)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.setup.card")
     }
@@ -704,7 +699,7 @@ private struct CameraMediaEvidenceList: View {
             if media.isEmpty {
                 Text(localizedAppText("camera.evidence.metadata_only"))
                     .font(.footnote)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             } else {
                 Text(localizedAppText("camera.evidence.media_title"))
                     .font(.subheadline.weight(.semibold))
@@ -726,7 +721,7 @@ private struct CameraMediaEvidenceList: View {
                 }
                 Text(localizedAppText("camera.evidence.media_local_only"))
                     .font(.footnote)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
 
             if let mediaErrorKey = model.mediaErrorKey {
@@ -754,7 +749,7 @@ private struct CameraMediaEvidenceList: View {
                         .lineLimit(1)
                     Text(media.time)
                         .font(.caption)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 Spacer(minLength: 8)
                 if model.downloadingMediaPath == media.path {
@@ -790,7 +785,7 @@ private struct CameraMediaEvidenceList: View {
                 HStack(spacing: 12) {
                     Text(localizedAppText("camera.evidence.media_saved"))
                         .font(.caption)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                     ShareLink(item: downloadedMediaURL) {
                         Label(
                             localizedAppText("camera.evidence.media_export"),
@@ -888,7 +883,7 @@ private struct CameraCaptureCard: View {
                     .foregroundStyle(RideHorizonTheme.amber)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 14))
+                    .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14))
             }
 
             CameraTruthRow(
@@ -930,7 +925,7 @@ private struct CameraCaptureCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
-        .cameraSurface(tint: PevColors.purple)
+        .cameraSurface(tint: RideHorizonTheme.peach)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.truth.card")
     }
@@ -998,7 +993,7 @@ private struct CameraRecordingControls: View {
                                 systemImage: isRequestingRecording ? "arrow.triangle.2.circlepath" : "record.circle"
                             )
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(CameraPrimaryButtonStyle())
                         .tint(RideHorizonTheme.peach)
                         .foregroundStyle(RideHorizonTheme.bannerInk)
                         .disabled(isRequestingRecording || isRequestingStill)
@@ -1013,12 +1008,12 @@ private struct CameraRecordingControls: View {
                     if let recordingRequestKey {
                         Text(localizedAppText(recordingRequestKey))
                             .font(.footnote)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                 } else {
                     Text(localizedAppText("camera.recording.unavailable"))
                         .font(.footnote)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 if let requestStillCapture {
                     if supportsStillCapture {
@@ -1035,12 +1030,12 @@ private struct CameraRecordingControls: View {
                         if let stillRequestKey {
                             Text(localizedAppText(stillRequestKey))
                                 .font(.footnote)
-                                .foregroundStyle(PevColors.muted)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
                         }
                     } else {
                         Text(localizedAppText("camera.still.unavailable"))
                             .font(.footnote)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                 }
             }
@@ -1077,7 +1072,7 @@ private struct CameraPreviewControls: View {
                     Button(action: savePreview) {
                         Label(localizedAppText("camera.preview.save"), systemImage: "arrow.down.to.line")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(CameraPrimaryButtonStyle())
                     .tint(RideHorizonTheme.peach)
                     .foregroundStyle(RideHorizonTheme.bannerInk)
                     .accessibilityIdentifier("camera.preview.save")
@@ -1085,13 +1080,13 @@ private struct CameraPreviewControls: View {
 
                 Text(localizedAppText("camera.preview.saved_detail"))
                     .font(.footnote)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
 
                 if let savedFileURL {
                     HStack(spacing: 12) {
                         Text(savedFileURL.lastPathComponent)
                             .font(.footnote.monospaced())
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                             .accessibilityIdentifier("camera.preview.saved-file")
                         ShareLink(item: savedFileURL) {
                             Label(
@@ -1119,7 +1114,7 @@ private struct CameraTruthRow: View {
                 Text(title)
                 Spacer(minLength: 12)
                 Text(value)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
         } icon: {
             Image(systemName: systemImage)
@@ -1131,13 +1126,23 @@ private struct CameraTruthRow: View {
 }
 
 extension View {
-    @ViewBuilder
     fileprivate func cameraSurface(tint: Color) -> some View {
-        if #available(iOS 26, macOS 26, *) {
-            self.glassEffect(.regular.tint(tint.opacity(0.18)), in: .rect(cornerRadius: 24))
-        } else {
-            self.background(PevDashboardCardBackground(cornerRadius: 24))
-        }
+        self.background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+private struct CameraPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline.weight(.bold))
+            .foregroundStyle(RideHorizonTheme.bannerInk)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 54)
+            .frame(maxWidth: .infinity)
+            .background(
+                RideHorizonTheme.peach.opacity(configuration.isPressed ? 0.82 : 1),
+                in: RoundedRectangle(cornerRadius: 14)
+            )
     }
 }
 

@@ -76,7 +76,7 @@ struct BmsPackLayout: View {
                     )
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                .foregroundStyle(group.alertLevel == .critical ? PevColors.red : PevColors.orange)
+                .foregroundStyle(RideHorizonTheme.peach)
                 .buttonStyle(.plain)
                 .bmsPanel()
             }
@@ -86,7 +86,9 @@ struct BmsPackLayout: View {
                     Text(localizedAppText("bms.pack.temperatures"))
                         .font(.headline)
                         .accessibilityHeading(.h2)
-                    PevDashboardGrid(adaptiveMinimumColumnWidth: 90, columnSpacing: 12, spacing: 16) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 90), spacing: 12)], alignment: .leading, spacing: 16
+                    ) {
                         // Sensor position is its identity; temperatures may repeat or change.
                         ForEach(Array(zip(1..., snapshot.temperatureReadings)), id: \.0) { sensor, temperature in
                             BmsReadingMetric(
@@ -103,7 +105,7 @@ struct BmsPackLayout: View {
             ForEach(snapshot.faults) { fault in
                 Label(fault.label, systemImage: "exclamationmark.triangle")
                     .font(.body)
-                    .foregroundStyle(fault.level == .critical ? PevColors.red : PevColors.orange)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .bmsPanel()
             }
 
@@ -111,9 +113,9 @@ struct BmsPackLayout: View {
                 Button(action: returnToRide) {
                     Text(bmsLocalizedFallback("bms.action.return_to_ride", fallback: "Return to Ride"))
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(RideHorizonTheme.bannerInk)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
+                        .background(RideHorizonTheme.peach, in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("bms.pack.return_to_ride")
@@ -237,7 +239,9 @@ struct BmsPackLayout: View {
     }
 
     private func barColor(for group: BmsGroupSnapshot, lowestIndex: Int) -> Color {
-        if group.index == lowestIndex || group.alertLevel == .warning || group.alertLevel == .critical {
+        if group.index == lowestIndex || group.index == snapshot.highestGroupIndex
+            || group.alertLevel == .warning || group.alertLevel == .critical
+        {
             return RideHorizonTheme.peach
         }
         return RideHorizonTheme.mint
@@ -302,7 +306,7 @@ struct BmsPackLayout: View {
                 )
             )
             .font(.subheadline)
-            .foregroundStyle(PevColors.muted)
+            .foregroundStyle(RideHorizonTheme.mutedInk)
             .fixedSize(horizontal: false, vertical: true)
         }
         .bmsPanel()
@@ -382,7 +386,7 @@ struct BmsUnknownTopologyLayout: View {
             ForEach(snapshot.faults) { fault in
                 Label(fault.label, systemImage: "exclamationmark.triangle")
                     .font(.body)
-                    .foregroundStyle(fault.level == .critical ? PevColors.red : PevColors.orange)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .bmsPanel()
             }
 
@@ -486,7 +490,7 @@ struct BmsCellMapLayout: View {
 
             if slots.count > 24 {
                 TextField(localizedAppText("bms.pack.find_reading"), text: $readingQuery)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(HorizonTextFieldStyle())
                     .focused($searchFocused)
                     .onSubmit { searchFocused = false }
                     .accessibilityIdentifier("bms.pack.search")
@@ -496,10 +500,11 @@ struct BmsCellMapLayout: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(bmsLocalizedFallback("bms.cell_map.no_match", fallback: "No matching groups"))
                         .font(.headline)
-                    Button(bmsLocalizedFallback("controls.search.clear", fallback: "Clear search")) {
+                    HorizonSecondaryButton(
+                        bmsLocalizedFallback("controls.search.clear", fallback: "Clear search")
+                    ) {
                         readingQuery = ""
                     }
-                    .buttonStyle(.bordered)
                 }
                 .bmsPanel()
             } else {
@@ -538,7 +543,7 @@ struct BmsCellMapLayout: View {
                     if packNumber > 0 {
                         Text(localizedAppText("bms.pack.pack_number", packNumber))
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                     slotGrid(packSlots)
                 }
@@ -549,12 +554,7 @@ struct BmsCellMapLayout: View {
     }
 
     private func slotGrid(_ slots: [CellMapSlot]) -> some View {
-        PevDashboardGrid(
-            adaptiveMinimumColumnWidth: 66,
-            accessibilityMinimumColumnWidth: 160,
-            columnSpacing: 8,
-            spacing: 8
-        ) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 8)], alignment: .leading, spacing: 8) {
             ForEach(slots) { slot in
                 switch slot {
                 case .reported(let group):
@@ -585,7 +585,9 @@ private struct BmsHorizonCellTile: View {
 
     private var barColor: Color {
         if !hasVoltage { return RideHorizonTheme.inputBorder.opacity(0.5) }
-        if isLowest || group.alertLevel == .warning || group.alertLevel == .critical { return RideHorizonTheme.peach }
+        if isLowest || isHighest || group.alertLevel == .warning || group.alertLevel == .critical {
+            return RideHorizonTheme.peach
+        }
         return RideHorizonTheme.mint
     }
 
@@ -601,14 +603,14 @@ private struct BmsHorizonCellTile: View {
                     if !hasVoltage {
                         Image(systemName: "questionmark.circle")
                             .font(.caption2)
-                            .foregroundStyle(PevColors.muted)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                             .accessibilityHidden(true)
                     } else {
                         BmsAlertIndicator(alertLevel: group.alertLevel)
                     }
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(PevColors.primaryText)
+                .foregroundStyle(RideHorizonTheme.ink)
 
                 Text(hasVoltage ? group.voltageMetricValue.displayText : "—")
                     .font(.caption.weight(.medium))
@@ -618,7 +620,7 @@ private struct BmsHorizonCellTile: View {
                 if !hasVoltage {
                     Text(bmsLocalizedFallback("bms.cell_map.badge.missing", fallback: "Missing"))
                         .font(.caption2)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
 
                 RoundedRectangle(cornerRadius: 2)
@@ -631,7 +633,8 @@ private struct BmsHorizonCellTile: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: minimumHeight)
-            .background(RideHorizonTheme.inputFill, in: RoundedRectangle(cornerRadius: 8))
+            .background(RideHorizonTheme.segmentedTrack, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(RideHorizonTheme.inputBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -648,7 +651,7 @@ private struct BmsHorizonCellTile: View {
         } else if isHighest {
             parts.append(localizedAppText("bms.pack.highest"))
         }
-        return pevDashboardAccessibilityValue(parts)
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -665,19 +668,19 @@ private struct BmsMissingCellTile: View {
                     .accessibilityHidden(true)
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(PevColors.muted)
+            .foregroundStyle(RideHorizonTheme.mutedInk)
 
             Text("—")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 .monospacedDigit()
 
             Text(bmsLocalizedFallback("bms.cell_map.badge.missing", fallback: "Missing"))
                 .font(.caption2)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
 
             RoundedRectangle(cornerRadius: 2)
-                .fill(PevColors.muted.opacity(0.2))
+                .fill(RideHorizonTheme.inputBorder)
                 .frame(height: 3)
                 .padding(.horizontal, 6)
                 .padding(.top, 2)
@@ -687,13 +690,9 @@ private struct BmsMissingCellTile: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, minHeight: minimumHeight)
         .background(
-            PevDashboardCardBackground(
-                cornerRadius: 10,
-                fill: PevColors.disabledFill,
-                stroke: PevColors.muted.opacity(0.35),
-                lineWidth: 1,
-                dashPattern: [4, 3]
-            )
+            RoundedRectangle(cornerRadius: 8)
+                .fill(RideHorizonTheme.segmentedTrack)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(RideHorizonTheme.inputFill, lineWidth: 1))
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(pevLocalizedText("bms.accessibility.group", Int64(index)))
@@ -744,9 +743,9 @@ struct BmsReadingMetric: View {
 
 extension View {
     func bmsPanel() -> some View {
-        padding(18)
+        padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PevDashboardCardBackground(cornerRadius: 20))
+            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
     }
 }
 

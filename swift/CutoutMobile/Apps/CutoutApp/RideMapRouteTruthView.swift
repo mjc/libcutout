@@ -45,7 +45,7 @@ struct RideMapRouteTruthView: View {
             ) {
                 Text(localizedAppText("ride_map.route_interrupted"))
                     .font(.caption)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
             if Self.shouldShowRoutePreview(
                 routeIsPresent: routeIsPresent,
@@ -57,7 +57,7 @@ struct RideMapRouteTruthView: View {
                     systemImage: "exclamationmark.triangle"
                 )
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(RideHorizonTheme.peach)
                 .accessibilityIdentifier("ride-map.segments-omitted")
             }
         }

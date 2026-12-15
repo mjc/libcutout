@@ -1345,7 +1345,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         guard !parts.isEmpty else {
             return pevLocalizedText("metric.availability.unavailable")
         }
-        return pevDashboardAccessibilityValue(parts)
+        return rideAccessibilityValue(parts)
     }
 
     private func secondaryMetricsRow(compact: Bool) -> some View {

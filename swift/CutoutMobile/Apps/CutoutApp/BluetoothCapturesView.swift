@@ -37,7 +37,7 @@ struct BluetoothCapturesView: View {
                             }
                         } icon: {
                             Image(systemName: "record.circle")
-                                .foregroundStyle(PevColors.yellow)
+                                .foregroundStyle(RideHorizonTheme.peach)
                         }
                     }
                     .accessibilityIdentifier("captures.active")
@@ -84,13 +84,12 @@ struct BluetoothCapturesView: View {
                     Button("Load more recordings") { Task { await library.loadMore() } }
                 }
                 if let error = library.error {
-                    Text(error).foregroundStyle(PevColors.warningText)
+                    Text(error).foregroundStyle(RideHorizonTheme.coral)
                     Button("Retry") { Task { await library.refresh() } }
                 }
+                HorizonInfoBox(localizedAppText("captures.home.privacy_note"))
             } header: {
                 Text(localizedAppText("captures.saved_on_phone"))
-            } footer: {
-                Text(localizedAppText("captures.home.privacy_note"))
             }
             // Session failures and file-only recordings have no durable database row.
             let local = model.capture.completed.filter { artifact in
@@ -111,10 +110,11 @@ struct BluetoothCapturesView: View {
                 }
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.title"))
-        .tint(PevColors.yellow)
+        .tint(RideHorizonTheme.peach)
         .accessibilityIdentifier("captures.home")
         .task { await library.refresh() }
         .refreshable { await library.refresh() }
@@ -177,7 +177,7 @@ private struct CaptureSubmissionBatchReviewView: View {
                     if model.isReviewing { ProgressView(localizedAppText("capture.batch.reviewing")) }
                     if let error = model.error {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(PevColors.warningText)
+                            .foregroundStyle(RideHorizonTheme.coral)
                         if !model.isSending {
                             Button(localizedAppText("capture.batch.retry_review")) { Task { await model.review() } }
                                 .disabled(model.isReviewing)
@@ -237,7 +237,7 @@ private struct CaptureSubmissionBatchReviewView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(
                                         candidate.isEligible || candidate.isChecking
-                                            ? .secondary : PevColors.warningText)
+                                            ? .secondary : RideHorizonTheme.coral)
                                 }
                             }
                             .disabled(!candidate.isEligible || model.isSending)
@@ -248,7 +248,7 @@ private struct CaptureSubmissionBatchReviewView: View {
                                     systemImage: item.isFailure ? "exclamationmark.triangle" : "checkmark.circle"
                                 )
                                 .font(.subheadline)
-                                .foregroundStyle(item.isFailure ? PevColors.warningText : PevColors.green)
+                                .foregroundStyle(item.isFailure ? RideHorizonTheme.coral : RideHorizonTheme.mint)
                             }
                         }
                         .padding(.vertical, 4)
@@ -302,9 +302,12 @@ private struct CaptureSubmissionBatchReviewView: View {
                                 model.sendCoversEligible
                                     ? "capture.batch.send" : "capture.batch.send_selected")
                         ) { showsSendConfirmation = true }
-                        .buttonStyle(.borderedProminent)
-                        .tint(PevColors.yellow)
-                        .foregroundStyle(.black)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(RideHorizonTheme.bannerInk)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 54)
+                        .frame(maxWidth: .infinity)
+                        .background(RideHorizonTheme.peach, in: RoundedRectangle(cornerRadius: 14))
                         .disabled(!model.canSend)
                         .accessibilityIdentifier("captures.batch.confirm")
                     }
@@ -363,7 +366,7 @@ private struct CaptureSubmissionBatchReviewView: View {
                 "capture.batch.evidence", candidate.noteBytes.formatted(), candidate.screenshotCount))
         if let receipt = candidate.receipt {
             Label(localizedAppText("capture.batch.sent_receipt", receipt), systemImage: "checkmark.circle.fill")
-                .foregroundStyle(PevColors.green)
+                .foregroundStyle(RideHorizonTheme.mint)
         }
     }
 }
@@ -978,13 +981,13 @@ private struct CaptureArtifactRow: View {
                     .foregroundStyle(.secondary)
             case .incomplete:
                 Label(localizedAppText("captures.incomplete"), systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(PevColors.warningText)
+                    .foregroundStyle(RideHorizonTheme.coral)
             case .integrityUnknown:
                 Label(localizedAppText("captures.integrity_unknown"), systemImage: "questionmark.folder")
                     .foregroundStyle(.secondary)
             case .failed:
                 Label(localizedAppText("captures.incomplete"), systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(PevColors.warningText)
+                    .foregroundStyle(RideHorizonTheme.coral)
             }
         }
         .padding(.vertical, 4)
@@ -1084,7 +1087,7 @@ struct CaptureArtifactDetailView: View {
                     ProgressView(localizedAppText("captures.preparing"))
                 } else {
                     if let error = export.error {
-                        Text(error).foregroundStyle(PevColors.warningText)
+                        Text(error).foregroundStyle(RideHorizonTheme.coral)
                     }
                     Button(localizedAppText("captures.share")) {
                         Task { await prepareExport() }
@@ -1106,7 +1109,13 @@ struct CaptureArtifactDetailView: View {
                         Text(identifier).font(.footnote.monospaced()).textSelection(.enabled)
                     }
                     if let progress = artifact.progress {
-                        PevDashboardKeyValueRows(rows: captureSessionDetailRows(progress: progress))
+                        ForEach(captureSessionDetailRows(progress: progress)) { metric in
+                            HorizonFlatRow(title: metric.label) {
+                                EmptyView()
+                            } trailing: {
+                                Text(metric.value).foregroundStyle(RideHorizonTheme.mutedInk)
+                            }
+                        }
                     }
                 }
             }
@@ -1136,8 +1145,9 @@ struct CaptureArtifactDetailView: View {
                 }
             }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText(detailTitleKey))
         .accessibilityIdentifier("captures.detail")
     }
@@ -1181,13 +1191,13 @@ private struct DatabaseCaptureRow: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             if capture.interrupted {
                 Label("Recording interrupted", systemImage: "exclamationmark.triangle").foregroundStyle(
-                    PevColors.warningText)
+                    RideHorizonTheme.coral)
             } else {
                 switch capture.integrity {
                 case .complete: EmptyView()
                 case .incomplete:
                     Label(localizedAppText("captures.incomplete"), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(PevColors.warningText)
+                        .foregroundStyle(RideHorizonTheme.coral)
                 case .unknown:
                     Label(localizedAppText("captures.integrity_unknown"), systemImage: "questionmark.folder")
                         .foregroundStyle(.secondary)
@@ -1199,7 +1209,7 @@ private struct DatabaseCaptureRow: View {
                         ? localizedAppText("capture.history.local_deleted")
                         : localizedAppText("capture.history.sent"), systemImage: "checkmark.circle.fill"
                 )
-                .foregroundStyle(PevColors.green)
+                .foregroundStyle(RideHorizonTheme.mint)
                 .accessibilityIdentifier("captures.history.\(capture.liveCaptureId).sent")
             }
         }.padding(.vertical, 4).accessibilityElement(children: .combine)
@@ -1283,7 +1293,7 @@ private struct DatabaseCaptureDetailView: View {
                         }
                     }.disabled(export.isExporting || !localPayloadAvailable)
                 }
-                if let error = export.error { Text(error).foregroundStyle(PevColors.warningText) }
+                if let error = export.error { Text(error).foregroundStyle(RideHorizonTheme.coral) }
             } footer: {
                 Text("Export creates a shareable file from locally retained capture data.")
             }
@@ -1313,8 +1323,9 @@ private struct DatabaseCaptureDetailView: View {
             }
         }
         .navigationTitle(localizedAppText("captures.saved"))
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(PevColors.pageBackground)
-        .tint(PevColors.yellow)
+        .background(RideHorizonTheme.canvas)
+        .tint(RideHorizonTheme.peach)
     }
 }

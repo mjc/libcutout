@@ -92,7 +92,7 @@ final class GarageAndRideAnalyticsTests: XCTestCase {
             )
             .frame(width: 340)
             .padding(8)
-            .background(PevDashboardColors.pageBackground)
+            .background(RideHorizonTheme.canvas)
 
             let renderer = ImageRenderer(content: card)
             renderer.scale = 2

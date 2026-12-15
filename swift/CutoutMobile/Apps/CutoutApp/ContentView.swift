@@ -68,7 +68,7 @@ struct ContentView: View {
         primaryTabs
             .background { PhoneDriveWindowContactObservations(model: model.phoneDrive) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(PevColors.pageBackground.ignoresSafeArea())
+            .background(RideHorizonTheme.canvas.ignoresSafeArea())
             .sheet(item: $presentedSheet) { destination in
                 switch destination {
                 case .music(let opensSettings):
@@ -226,7 +226,7 @@ struct ContentView: View {
             .frame(minHeight: 44)
         }
         .padding(16)
-        .background(PevColors.cardFill)
+        .background(RideHorizonTheme.cardSurface)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("charging.stop.prompt")
         .onAppear {
@@ -248,7 +248,7 @@ struct ContentView: View {
     private func liveActivityFailureBanner(_ presentation: LiveActivityFailurePresentation) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(PevColors.warningText)
+                .foregroundStyle(RideHorizonTheme.coral)
             Text(presentation.message)
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,10 +259,10 @@ struct ContentView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(PevColors.warningFill)
+        .background(RideHorizonTheme.coral.opacity(0.18))
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(PevColors.warningStroke)
+                .fill(RideHorizonTheme.coral.opacity(0.55))
                 .frame(height: 1)
         }
         .accessibilityIdentifier("live-activity.failure")
@@ -498,7 +498,7 @@ struct ContentView: View {
         if usesNativeNavigationBar(destination) {
             routedContent(for: destination)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(PevColors.pageBackground.ignoresSafeArea())
+                .background(RideHorizonTheme.canvas.ignoresSafeArea())
                 .accessibilityFocused($focusedRoute, equals: destination)
         } else {
             destinationSurface(for: destination)
@@ -607,7 +607,7 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(PevColors.pageBackground.ignoresSafeArea())
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(appSectionTitle(for: destination))
         .accessibilityFocused($focusedRoute, equals: destination)
@@ -678,7 +678,8 @@ struct ContentView: View {
             CaptureRouteView(capture: model.capture)
         case .camera:
             VStack(alignment: .leading, spacing: 0) {
-                PevScreenTitleBlock(
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
                     title: localizedAppText("navigation.section.camera"),
                     subtitle: localizedAppText("camera.action_camera")
                 )
@@ -904,9 +905,9 @@ struct ContentView: View {
                 vehicleKind: model.device.deviceSessionSnapshot?.identity?.vehicleKind
             ) {
             case .purple?:
-                return Color(uiColor: TabAccentColors.purple)
+                return RideHorizonTheme.peach
             case .yellow?:
-                return Color(uiColor: TabAccentColors.yellow)
+                return RideHorizonTheme.peach
             default:
                 return .primary
             }
@@ -1139,12 +1140,12 @@ private struct MoreToolsView: View {
                                     .accessibilityHidden(true)
                                 Text(pevLocalizedText("music.restore"))
                                     .font(.body.weight(.semibold))
-                                    .foregroundStyle(PevColors.primaryText)
+                                    .foregroundStyle(RideHorizonTheme.ink)
                                 Spacer()
                             }
                             .padding(.horizontal, 16)
                             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            .background(PevDashboardCardBackground(cornerRadius: 18))
+                            .background(RoundedRectangle(cornerRadius: 18).fill(RideHorizonTheme.cardSurface))
                         }
                         .buttonStyle(.plain)
                         .id("more.restore-music")
@@ -1217,7 +1218,7 @@ private struct MoreToolsView: View {
                 )
             )
             .font(.subheadline)
-            .foregroundStyle(PevColors.muted)
+            .foregroundStyle(RideHorizonTheme.mutedInk)
             .fixedSize(horizontal: false, vertical: true)
 
             Button {

@@ -27,10 +27,10 @@ struct RideMapHistoryListView: View {
                 Spacer(minLength: 8)
                 Text("\(rides.count)")
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(PevColors.pageBackground, in: Capsule())
+                    .background(RideHorizonTheme.canvas, in: Capsule())
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -39,7 +39,7 @@ struct RideMapHistoryListView: View {
             if rides.isEmpty, let emptyMessage {
                 Text(emptyMessage)
                     .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 12)
                     .accessibilityIdentifier("ride-map.history-week-empty")
@@ -130,7 +130,7 @@ struct RideMapHistoryRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(vehicle)
                         .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
                     if dynamicTypeSize.isAccessibilitySize {
                         measurements
@@ -143,7 +143,7 @@ struct RideMapHistoryRow: View {
                 }
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 4)
@@ -154,7 +154,7 @@ struct RideMapHistoryRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(PevColors.primaryText)
+        .foregroundStyle(RideHorizonTheme.ink)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(RideMapHistoryListView.selectionAccessibilityValue(isSelected: isSelected))
@@ -165,10 +165,10 @@ struct RideMapHistoryRow: View {
         VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 6) {
             Text(distance).font(.subheadline.weight(.bold)).foregroundStyle(RideHorizonTheme.ink)
             Text(localizedAppText("ride_map.elapsed_time", elapsedTime))
-                .font(.caption).foregroundStyle(PevColors.muted)
+                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
                 .accessibilityLabel(localizedAppText("ride_map.elapsed_time", elapsedTimeSpokenValue ?? elapsedTime))
             Text(localizedAppText("ride_map.moving_time", movingTime))
-                .font(.caption).foregroundStyle(PevColors.muted)
+                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
                 .accessibilityLabel(localizedAppText("ride_map.moving_time", movingTimeSpokenValue ?? movingTime))
         }
         .monospacedDigit()

@@ -148,7 +148,7 @@ public enum PevDashboardMetricValue: Equatable, Hashable, Sendable {
     public func accessibilityValue(unit: String, detail: String) -> String {
         switch self {
         case .available, .status:
-            pevDashboardAccessibilityValue([accessibilityText, unit, detail])
+            rideAccessibilityValue([accessibilityText, unit, detail])
         case .unavailable:
             accessibilityText
         }

@@ -42,19 +42,22 @@ struct BmsDetailLayout: View {
             .accessibilityIdentifier("bms.detail.back")
 
             if let group = selectedGroup {
-                Text(group.label ?? localizedAppText("bms.detail.group", Int64(group.index)))
-                    .font(.largeTitle.bold())
-                    .accessibilityHeading(.h1)
-                    .accessibilityIdentifier("bms.detail.selected-group")
+                VStack(spacing: 8) {
+                    Text(group.label ?? localizedAppText("bms.detail.group", Int64(group.index)))
+                        .font(.largeTitle.bold())
+                        .accessibilityHeading(.h1)
+                        .accessibilityIdentifier("bms.detail.selected-group")
 
-                Text("\(group.voltageMetricValue.displayText) V")
-                    .font(.system(size: 44, weight: .bold, design: .default))
-                    .monospacedDigit()
-                    .foregroundStyle(RideHorizonTheme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(localizedAppText("bms.detail.voltage"))
-                    .accessibilityValue(group.accessibilityValue)
-                    .accessibilityIdentifier("bms.detail.voltage")
+                    Text("\(group.voltageMetricValue.displayText) V")
+                        .font(.system(size: 44, weight: .bold, design: .default))
+                        .monospacedDigit()
+                        .foregroundStyle(RideHorizonTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(localizedAppText("bms.detail.voltage"))
+                        .accessibilityValue(group.accessibilityValue)
+                        .accessibilityIdentifier("bms.detail.voltage")
+                }
+                .frame(maxWidth: .infinity)
 
                 VStack(spacing: 0) {
                     if let aboveLowestText = deltaAboveLowestText(for: group) {
@@ -82,7 +85,7 @@ struct BmsDetailLayout: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if group.alertLevel == .critical || group.alertLevel == .warning {
                             Label(localizedAppText("bms.pack.cell_warning"), systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(group.alertLevel == .critical ? PevColors.red : PevColors.orange)
+                                .foregroundStyle(RideHorizonTheme.peach)
                         }
                         if group.isBalancing == true {
                             Label(localizedAppText("bms.pack.balancing"), systemImage: "equal")
@@ -200,19 +203,19 @@ struct BmsDetailLayout: View {
                     x: .value(localizedAppText("bms.pack.sample"), sample.offset + 1),
                     y: .value("V", sample.element)
                 )
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(RideHorizonTheme.peach)
                 PointMark(
                     x: .value(localizedAppText("bms.pack.sample"), sample.offset + 1),
                     y: .value("V", sample.element)
                 )
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(RideHorizonTheme.peach)
             }
             .chartYScale(domain: (low - 0.005)...(high + 0.005))
             .chartXAxis(.hidden)
             .frame(height: 120)
             .accessibilityLabel(localizedAppText("bms.pack.recent_history_accessibility", group.recentVoltages.count))
 
-            PevDashboardGrid(adaptiveMinimumColumnWidth: 120, columnSpacing: 16, spacing: 16) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 16)], alignment: .leading, spacing: 16) {
                 BmsReadingMetric(
                     title: localizedAppText("bms.pack.recent_range"),
                     value:
@@ -229,7 +232,7 @@ struct BmsDetailLayout: View {
             }
             Text(localizedAppText("bms.pack.stabilized_explanation"))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
         }
     }
 }

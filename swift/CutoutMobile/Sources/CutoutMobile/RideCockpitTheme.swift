@@ -326,14 +326,14 @@ public struct RideCockpitPaletteTokens: Equatable, Sendable {
                     ? semanticInk.opacity(0.85)
                     : Color(uiColor: .separator)
             #else
-                let semanticCanvas = PevDashboardColors.pageBackground
-                let semanticCard = PevDashboardColors.cardFill
-                let semanticElevated = PevDashboardColors.cardFill
-                let semanticInk = PevDashboardColors.primaryText
+                let semanticCanvas = RideHorizonTheme.canvas
+                let semanticCard = RideHorizonTheme.cardSurface
+                let semanticElevated = RideHorizonTheme.cardSurface
+                let semanticInk = RideHorizonTheme.ink
                 let semanticMuted = contrast == .increased ? semanticInk : Color.secondary
-                let semanticSafe = isDark ? PevDashboardColors.green : Color(red: 0.0, green: 0.42, blue: 0.18)
-                let semanticCaution = isDark ? PevDashboardColors.orange : Color(red: 0.70, green: 0.36, blue: 0.0)
-                let semanticAlert = PevDashboardColors.red
+                let semanticSafe = isDark ? RideHorizonTheme.mint : Color(red: 0.0, green: 0.42, blue: 0.18)
+                let semanticCaution = isDark ? RideHorizonTheme.amber : Color(red: 0.70, green: 0.36, blue: 0.0)
+                let semanticAlert = RideHorizonTheme.coral
                 let semanticTrack = Color.secondary.opacity(0.28)
                 adaptiveBorder =
                     contrast == .increased
@@ -351,7 +351,7 @@ public struct RideCockpitPaletteTokens: Equatable, Sendable {
                 border: adaptiveBorder,
                 ink: semanticInk,
                 mutedInk: semanticMuted,
-                accent: isDark ? PevDashboardColors.yellow : semanticInk,
+                accent: isDark ? RideHorizonTheme.amber : semanticInk,
                 accentInk: isDark ? .black : semanticCanvas,
                 safe: semanticSafe,
                 caution: semanticCaution,
@@ -364,8 +364,8 @@ public struct RideCockpitPaletteTokens: Equatable, Sendable {
                     ? Color(red: 0.28, green: 0.08, blue: 0.08) : Color(red: 0.99, green: 0.90, blue: 0.90),
                 warningInk: isDark ? .white : semanticAlert,
                 warningBorder: semanticAlert,
-                controlFill: PevDashboardColors.rideControlFill,
-                controlInk: isDark ? PevDashboardColors.rideAccent : semanticCanvas,
+                controlFill: Color.white.opacity(0.14),
+                controlInk: isDark ? RideHorizonTheme.peach : semanticCanvas,
                 borderWidth: contrast == .increased ? 2.5 : 1.5,
                 canvasRgba: nil,
                 cardRgba: nil,
@@ -401,4 +401,8 @@ extension EnvironmentValues {
         get { self[RideCockpitPaletteTokensEnvironmentKey.self] }
         set { self[RideCockpitPaletteTokensEnvironmentKey.self] = newValue }
     }
+}
+
+func rideAccessibilityValue(_ parts: [String]) -> String {
+    parts.filter { !$0.isEmpty }.formatted(.list(type: .and))
 }

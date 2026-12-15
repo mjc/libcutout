@@ -33,14 +33,12 @@ struct PhoneDriveRideSurface<Content: View>: View {
     let model: PhoneDriveModel
     let content: Content
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
-    @Environment(\.rideCockpitPaletteTokens) private var paletteTokens
-
-    private var rideInk: Color { paletteTokens?.ink ?? PevDashboardColors.rideInk }
-    private var rideCanvas: Color { paletteTokens?.canvas ?? PevDashboardColors.rideCanvas }
-    private var rideAccent: Color { paletteTokens?.accent ?? PevDashboardColors.rideAccent }
-    private var rideControlFill: Color { paletteTokens?.controlFill ?? PevDashboardColors.rideControlFill }
-    private var rideControlInk: Color { paletteTokens?.controlInk ?? PevDashboardColors.rideAccent }
-    private var rideMuted: Color { paletteTokens?.mutedInk ?? PevDashboardColors.rideMuted }
+    private var rideInk: Color { RideHorizonTheme.ink }
+    private var rideCanvas: Color { RideHorizonTheme.canvas }
+    private var rideAccent: Color { RideHorizonTheme.peach }
+    private var rideControlFill: Color { RideHorizonTheme.peach }
+    private var rideControlInk: Color { RideHorizonTheme.bannerInk }
+    private var rideMuted: Color { RideHorizonTheme.mutedInk }
 
     init(model: PhoneDriveModel, @ViewBuilder content: () -> Content) {
         self.model = model
@@ -152,13 +150,13 @@ struct PhoneDriveRideSurface<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(throttle ? rideControlInk : rideInk)
             .background(
-                throttle ? rideControlFill : rideCanvas,
+                throttle ? rideControlFill : RideHorizonTheme.secondaryButtonFill,
                 in: RoundedRectangle(cornerRadius: 24)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 24)
                     .strokeBorder(
-                        throttle ? rideControlFill : rideInk,
+                        throttle ? rideControlFill : RideHorizonTheme.divider,
                         lineWidth: 2
                     )
                 if pressed {
@@ -223,21 +221,18 @@ struct PhoneDriveSettingsSheet: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
-                Form {
-                    if model.activationError || model.limitsError || model.settingsError {
-                        Section {
-                            // Form only exposes rows near the viewport. These
-                            // failures stay in the first section, and each
-                            // rejection scrolls here from Activate or Save.
-                            VStack(alignment: .leading, spacing: 8) {
-                                phoneDriveSettingsFailures
-                            }
-                            .id(Self.settingsFailureID)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        HorizonScreenHeader(
+                            style: .detail(onBack: { dismiss() }),
+                            title: localizedAppText("phone_control.title"))
+                        if model.activationError || model.limitsError || model.settingsError {
+                            VStack(alignment: .leading, spacing: 8) { phoneDriveSettingsFailures }
+                                .id(Self.settingsFailureID)
                         }
-                    }
-                    if model.settingsMode != .disabled, model.settingsLoaded {
-                        Section {
-                            Button(localizedAppText("phone_control.arm")) {
+                        if model.settingsMode != .disabled, model.settingsLoaded {
+                            HorizonPrimaryButton(localizedAppText("phone_control.arm"), isEnabled: !model.settingsBusy)
+                            {
                                 Task {
                                     if let request = await model.saveSettingsAndRequestActivation() {
                                         requestActivation(request)
@@ -246,17 +241,16 @@ struct PhoneDriveSettingsSheet: View {
                                     }
                                 }
                             }
-                            .disabled(model.settingsBusy)
                             .accessibilityIdentifier("ride.phone-control.activate")
                         }
+                        settingsFields { revealCurrentSettingsFailure(proxy) }
+                        HorizonInfoBox(localizedAppText("phone_control.limitations"))
+                        HorizonSecondaryButton(localizedAppText("music.done")) { dismiss() }
+                            .accessibilityIdentifier("ride.phone-control.done")
                     }
-                    settingsFields { revealCurrentSettingsFailure(proxy) }
-                    Section {
-                        Text(localizedAppText("phone_control.limitations"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    .padding(20)
                 }
+                .horizonScreenCanvas()
                 .onChange(of: model.activationError) { _, failed in
                     revealSettingsFailure(failed, proxy: proxy)
                 }
@@ -270,13 +264,6 @@ struct PhoneDriveSettingsSheet: View {
                     // A repeated rejection leaves the same flag true, so the
                     // count is what brings this section back into view.
                     revealSettingsFailure(count > 0, proxy: proxy)
-                }
-                .navigationTitle(localizedAppText("phone_control.title"))
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(localizedAppText("music.done")) { dismiss() }
-                            .accessibilityIdentifier("ride.phone-control.done")
-                    }
                 }
             }
         }
@@ -303,12 +290,12 @@ struct PhoneDriveSettingsSheet: View {
     @ViewBuilder private var phoneDriveSettingsFailures: some View {
         if model.activationError {
             Text(localizedAppText("phone_control.activation_failed"))
-                .foregroundStyle(.red)
+                .foregroundStyle(RideHorizonTheme.coral)
                 .accessibilityIdentifier("ride.phone-control.activation-error")
         }
         if model.limitsError {
             Text(localizedAppText("phone_control.limits_failed"))
-                .foregroundStyle(.red)
+                .foregroundStyle(RideHorizonTheme.coral)
                 .accessibilityIdentifier("ride.phone-control.limits-error")
         }
         if model.settingsError {
@@ -316,26 +303,24 @@ struct PhoneDriveSettingsSheet: View {
                 localizedAppText(
                     model.settingsLoaded ? "phone_control.save_failed" : "phone_control.load_failed")
             )
-            .foregroundStyle(.red)
+            .foregroundStyle(RideHorizonTheme.coral)
             .accessibilityIdentifier("ride.phone-control.error")
         }
     }
 
     private func settingsFields(revealFailure: @escaping () -> Void) -> some View {
-        Section {
-            Picker(
-                localizedAppText("phone_control.input_mode"),
-                selection: Binding(
-                    get: { model.settingsMode },
-                    set: { model.updateSettingsMode($0) }
-                )
-            ) {
-                ForEach([MobilePhoneControlModeDto.disabled, .buttons, .area], id: \.self) { mode in
-                    Text(mode.phoneControlTitle).tag(mode)
-                }
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            HorizonSectionLabel(localizedAppText("phone_control.input_mode"))
+            HorizonSegmentedControl(
+                [
+                    .init(MobilePhoneControlModeDto.disabled.phoneControlTitle, value: .disabled),
+                    .init(MobilePhoneControlModeDto.buttons.phoneControlTitle, value: .buttons),
+                    .init(MobilePhoneControlModeDto.area.phoneControlTitle, value: .area),
+                ], selection: Binding(get: { model.settingsMode }, set: { model.updateSettingsMode($0) })
+            )
             .disabled(model.settingsBusy || !model.settingsLoaded)
             .accessibilityIdentifier("ride.phone-control.mode")
+            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
             phoneDriveCurrentField(
                 "phone_control.throttle_current",
                 text: Binding(
@@ -352,24 +337,25 @@ struct PhoneDriveSettingsSheet: View {
                 ),
                 identifier: "ride.phone-control.brake-current"
             )
-            Button(localizedAppText("phone_control.save_limits")) {
+            HorizonPrimaryButton(
+                localizedAppText("phone_control.save_limits"),
+                isEnabled: !model.settingsBusy && model.settingsLoaded
+            ) {
                 Task {
                     _ = await model.saveSettings()
                     revealFailure()
                 }
             }
-            .disabled(model.settingsBusy || !model.settingsLoaded)
             .accessibilityIdentifier("ride.phone-control.save")
             if !model.settingsLoaded && model.settingsBusy {
                 ProgressView(localizedAppText("phone_control.input_mode"))
             } else if !model.settingsLoaded {
-                Button(localizedAppText("phone_control.retry")) {
+                HorizonSecondaryButton(localizedAppText("phone_control.retry"), isEnabled: !model.settingsBusy) {
                     Task {
                         await model.loadSettings()
                         revealFailure()
                     }
                 }
-                .disabled(model.settingsBusy)
             }
         }
     }
@@ -380,18 +366,20 @@ struct PhoneDriveSettingsSheet: View {
         identifier: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(localizedAppText(labelKey))
-            TextField(localizedAppText(labelKey), text: text)
-                .labelsHidden()
-                .frame(minHeight: 44)
-                .disabled(model.settingsBusy || !model.settingsLoaded)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.numbersAndPunctuation)
-                #endif
-                .accessibilityLabel(localizedAppText(labelKey))
-                .accessibilityIdentifier(identifier)
+            HorizonSectionLabel(localizedAppText(labelKey))
+            HorizonInputBox {
+                TextField(localizedAppText(labelKey), text: text)
+                    .labelsHidden()
+                    .disabled(model.settingsBusy || !model.settingsLoaded)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.numbersAndPunctuation)
+                    #endif
+                    .accessibilityLabel(localizedAppText(labelKey))
+                    .accessibilityIdentifier(identifier)
+            }
+            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
         }
     }
 }
