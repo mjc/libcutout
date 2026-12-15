@@ -71,11 +71,15 @@ final class CutoutAppModel {
     var isDemoParked: Bool { demoDriver?.isParked ?? false }
     @ObservationIgnored private var lastLivePhase = SessionConnectionPhase.starting
     private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
+    private(set) var horizonScenePreferences = MobileHorizonScenePreferencesDto(season: .summer, skyTime: .sunset)
+    let rideEfficiencyTracker = MobileRideEfficiencyTrackerHandle()
     private(set) var isRideDisplayPreferencesLoading = false
     private(set) var rideDisplayPreferencesLoadError: String?
     private(set) var rideDisplayPreferencesError: String?
     @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
     @ObservationIgnored private var rideDisplayPreferencesSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var horizonScenePreferencesSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var horizonScenePreferencesSaveGeneration: UInt64 = 0
     @ObservationIgnored private var rideDisplayPreferencesSavingIdentity: String?
     @ObservationIgnored private var committedRideDisplayPreferencesByIdentity:
         [String: MobileRideDisplayPreferencesDto] = [:]
@@ -496,6 +500,7 @@ final class CutoutAppModel {
         driver.onDisplayStateChange = { [weak self, weak driver] displayState in
             guard let self, let driver, self.demoDriver === driver else { return }
             self.device.displayState = displayState
+            self.observeCockpitTelemetry(from: displayState)
         }
         driver.onDeviceSessionSnapshotChange = { [weak self, weak driver] snapshot in
             guard let self, let driver, self.demoDriver === driver else { return }
@@ -534,6 +539,8 @@ final class CutoutAppModel {
         rideDisplayPreferencesError = nil
         activeCockpitDeviceIdentity = driver.token.platformIdentifier
         activeCockpitVehicleKind = kind
+        rideEfficiencyTracker.reset()
+        horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
         rideDisplayPreferences = defaultPreferences
 
         device.protocolIdentityCandidate = nil
@@ -550,6 +557,7 @@ final class CutoutAppModel {
 
     func exitDemoSession(restorePickerState: Bool = true) {
         guard let driver = demoDriver else { return }
+        rideEfficiencyTracker.reset()
         driver.stop()
         demoDriver = nil
         sessionProxy.current = core
@@ -618,6 +626,49 @@ final class CutoutAppModel {
 
     func saveRideDisplayPreferences(_ preferences: MobileRideDisplayPreferencesDto) {
         saveRideDisplayPreferences(preferences, expectedDeviceIdentity: nil)
+    }
+
+    func saveHorizonScenePreferences(
+        _ preferences: MobileHorizonScenePreferencesDto,
+        expectedDeviceIdentity: String? = nil
+    ) {
+        let identity = effectiveRideDisplayDeviceIdentity
+        guard expectedDeviceIdentity == nil || expectedDeviceIdentity == identity else { return }
+        horizonScenePreferences = preferences
+        guard !isDemoActive else { return }
+        horizonScenePreferencesSaveGeneration &+= 1
+        let generation = horizonScenePreferencesSaveGeneration
+        let priorSave = horizonScenePreferencesSaveTask
+        let databaseOverride = garageDatabaseOverride
+        let usesDefaultStore = usesDefaultPersistenceStore
+        let saveTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await priorSave?.value
+            guard !Task.isCancelled, self.horizonScenePreferencesSaveGeneration == generation else { return }
+            do {
+                let database: RideDatabaseHandle?
+                if let databaseOverride {
+                    database = databaseOverride
+                } else if usesDefaultStore {
+                    database = try await RustPersistenceStore.open()
+                } else {
+                    database = nil
+                }
+                guard let database else { return }
+                let saved = try await Task.detached(priority: .userInitiated) {
+                    try database.saveHorizonScenePreferences(deviceIdentity: identity, preferences: preferences)
+                }.value
+                guard self.effectiveRideDisplayDeviceIdentity == identity,
+                    self.horizonScenePreferencesSaveGeneration == generation
+                else { return }
+                self.horizonScenePreferences = saved
+            } catch {
+                guard self.horizonScenePreferencesSaveGeneration == generation else { return }
+                // Keep the optimistic scene visible; the display preferences error surface reports persistence failures.
+                self.rideDisplayPreferencesError = error.localizedDescription
+            }
+        }
+        horizonScenePreferencesSaveTask = saveTask
     }
 
     func saveRideDisplayPreferences(
@@ -725,9 +776,12 @@ final class CutoutAppModel {
         guard force || identity != activeCockpitDeviceIdentity || kind != activeCockpitVehicleKind else { return }
 
         let previousIdentity = activeCockpitDeviceIdentity
+        let previousKind = activeCockpitVehicleKind
         let identityChanged = previousIdentity != identity
+        let vehicleChanged = previousKind != kind
         activeCockpitDeviceIdentity = identity
         activeCockpitVehicleKind = kind
+        if identityChanged || vehicleChanged { rideEfficiencyTracker.reset() }
 
         if !identityChanged,
             rideDisplayPreferencesSaveTask != nil,
@@ -744,6 +798,7 @@ final class CutoutAppModel {
             rideDisplayPreferences =
                 committedRideDisplayPreferencesByIdentity[identity]
                 ?? mobileDefaultRideDisplayPreferences(vehicleKind: kind)
+            horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
         }
         rideDisplayPreferencesError = nil
         rideDisplayPreferencesLoadError = nil
@@ -782,6 +837,9 @@ final class CutoutAppModel {
                         vehicleKind: kind
                     )
                 }.value
+                let loadedScene = try? await Task.detached(priority: .userInitiated) {
+                    try database.horizonScenePreferences(deviceIdentity: identity)
+                }.value
                 guard !Task.isCancelled,
                     self.rideDisplayPreferencesGeneration == generation,
                     self.activeCockpitDeviceIdentity == identity,
@@ -789,6 +847,7 @@ final class CutoutAppModel {
                 else { return }
                 self.committedRideDisplayPreferencesByIdentity[identity] = loaded
                 self.rideDisplayPreferences = loaded
+                self.horizonScenePreferences = loadedScene ?? .init(season: .summer, skyTime: .sunset)
                 self.rideDisplayPreferencesError = nil
                 self.rideDisplayPreferencesLoadError = nil
                 self.isRideDisplayPreferencesLoading = false
@@ -801,7 +860,7 @@ final class CutoutAppModel {
     }
 
     private func observeCockpitTelemetry(from displayState: RideDisplayState) {
-        guard !isDemoActive, phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
+        guard phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
         else {
             return
         }
@@ -810,7 +869,20 @@ final class CutoutAppModel {
             values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry),
             observedAtMs: observedAt
         )
-        maybePersistGarageSnapshot(from: displayState, force: false)
+        if let power = telemetry.powerPresentation.power?.value ?? telemetry.power?.value,
+            let speed = telemetry.speed?.value
+        {
+            rideEfficiencyTracker.recordSample(
+                timestampMs: observedAt,
+                powerMw: power,
+                speedMmPerS: UInt32(clamping: speed),
+                batteryPercent: (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated).map {
+                    UInt8(clamping: $0.value)
+                },
+                packCapacityWh: nil
+            )
+        }
+        if !isDemoActive { maybePersistGarageSnapshot(from: displayState, force: false) }
     }
 
     @discardableResult
@@ -2056,6 +2128,7 @@ final class CutoutAppModel {
                 connectionGeneration: connectionGeneration
             )
             rideMapCheckpointError = nil
+            rideEfficiencyTracker.reset()
         } catch let error as MobileRideMapError {
             rideMapCheckpointError = error
             return false

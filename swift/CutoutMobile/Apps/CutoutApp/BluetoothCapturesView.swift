@@ -3,6 +3,232 @@ import CutoutMobileFFI
 import Observation
 import SwiftUI
 
+enum BluetoothReportKind: String, CaseIterable, Identifiable {
+    case appBug = "App bug"
+    case deviceSupport = "Device support"
+    var id: String { rawValue }
+}
+
+struct BluetoothReportFlowView: View {
+    let model: CutoutAppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var library = CaptureLibraryModel()
+    @State private var kind: BluetoothReportKind = .appBug
+    @State private var happened = ""
+    @State private var expected = ""
+    @State private var selectedCapture: MobileLiveCaptureHistoryEntryDto?
+    @State private var showingSaved = false
+    @State private var showingRecorder = false
+    @State private var showingDevicePicker = false
+    @State private var showingReview = false
+    @State private var reportError: String?
+
+    var body: some View {
+        List {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }), title: "Report a bug", subtitle: "Private report to Cutout"
+                )
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
+            Section {
+                HorizonSegmentedControl(
+                    BluetoothReportKind.allCases.map { .init($0.rawValue, value: $0) }, selection: $kind
+                )
+                reportInput("What happened?", text: $happened, placeholder: "Describe what you saw.")
+                if kind == .appBug {
+                    reportInput(
+                        "What did you expect? (optional)", text: $expected, placeholder: "What did you expect?",
+                        compact: true)
+                }
+            }
+            Section {
+                if let selectedCapture {
+                    HorizonFlatRow(
+                        title: selectedCapture.recording?.advertisedName ?? "Bluetooth capture",
+                        subtitle: "Attached to report"
+                    ) {
+                        Image(systemName: "waveform.path").foregroundStyle(RideHorizonTheme.peach)
+                    } trailing: {
+                        Button("Remove") { self.selectedCapture = nil }.foregroundStyle(RideHorizonTheme.peach)
+                    }
+                } else {
+                    Button {
+                        showingDevicePicker = true
+                    } label: {
+                        HorizonFlatRow(title: "Record a Bluetooth capture", subtitle: "Works with unknown devices") {
+                            Image(systemName: "waveform.path").foregroundStyle(RideHorizonTheme.peach)
+                        } trailing: {
+                            Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk)
+                        }
+                    }.buttonStyle(.plain)
+                    Button {
+                        showingSaved = true
+                    } label: {
+                        HorizonFlatRow(title: "Choose a saved capture") {
+                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(RideHorizonTheme.peach)
+                        } trailing: {
+                            Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk)
+                        }
+                    }.buttonStyle(.plain)
+                }
+                if let reportError { Text(reportError).foregroundStyle(RideHorizonTheme.coral) }
+                HorizonPrimaryButton("Review report") {
+                    guard
+                        kind == .deviceSupport
+                            ? selectedCapture != nil : !happened.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    else {
+                        reportError =
+                            kind == .deviceSupport
+                            ? "Attach a Bluetooth capture to request device support."
+                            : "Describe what happened before reviewing."
+                        return
+                    }
+                    reportError = nil
+                    showingReview = true
+                }
+            } header: {
+                HorizonSectionLabel("Bluetooth capture · Optional")
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(RideHorizonTheme.canvas)
+        .tint(RideHorizonTheme.peach)
+        .task { await library.refresh() }
+        .sheet(isPresented: $showingSaved) {
+            NavigationStack {
+                List(library.captures, id: \.liveCaptureId) { capture in
+                    Button {
+                        selectedCapture = capture
+                        showingSaved = false
+                    } label: {
+                        DatabaseCaptureRow(capture: capture)
+                    }
+                }
+                .navigationTitle("Choose a saved capture")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSaved = false } } }
+                .scrollContentBackground(.hidden).background(RideHorizonTheme.canvas)
+            }
+        }
+        .sheet(isPresented: $showingDevicePicker) {
+            NavigationStack {
+                CaptureDeviceSelectionView(
+                    sections: (model.device.scanState ?? DevicePickerScanState(status: .idle, rows: [])).sections,
+                    researchDraft: model.capture.researchDraft,
+                    embedsInNavigationStack: false,
+                    start: { row, description in
+                        guard model.recordOnly(platformIdentifier: row.id, deviceKind: description) else {
+                            return false
+                        }
+                        showingDevicePicker = false
+                        showingRecorder = true
+                        return true
+                    }
+                )
+            }
+        }
+        .navigationDestination(isPresented: $showingRecorder) {
+            CaptureRouteView(capture: model.capture)
+                .onChange(of: model.capture.completed.count) { _, _ in
+                    if model.capture.completed.contains(where: { $0.id == model.capture.latestGeneration }) {
+                        Task {
+                            await library.refresh()
+                            selectedCapture = library.captures.first
+                        }
+                    }
+                }
+        }
+        .navigationDestination(isPresented: $showingReview) {
+            BluetoothReportReviewView(kind: kind, happened: happened, expected: expected, capture: selectedCapture)
+        }
+    }
+
+    private func reportInput(_ title: String, text: Binding<String>, placeholder: String, compact: Bool = false)
+        -> some View
+    {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.ink)
+            TextField(placeholder, text: text, axis: .vertical)
+                .lineLimit(compact ? 1...2 : 3...5)
+                .padding(12).background(RideHorizonTheme.inputFill, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(RideHorizonTheme.inputBorder, lineWidth: 1))
+        }.listRowBackground(Color.clear)
+    }
+}
+
+private struct BluetoothReportReviewView: View {
+    let kind: BluetoothReportKind
+    let happened: String
+    let expected: String
+    let capture: MobileLiveCaptureHistoryEntryDto?
+    @Environment(\.dismiss) private var dismiss
+    @State private var submissionStatus: MobileCaptureSubmissionStatusDto?
+
+    var body: some View {
+        List {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }), title: "Review report",
+                    subtitle: "\(kind.rawValue) · Private"
+                )
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
+            Section {
+                HorizonSectionLabel(kind == .deviceSupport ? "Device notes" : "What happened")
+                Text(happened).foregroundStyle(RideHorizonTheme.ink)
+                if kind == .appBug && !expected.isEmpty {
+                    Text("Expected: \(expected)").foregroundStyle(RideHorizonTheme.mutedInk)
+                }
+                HorizonFlatRow(title: "App and system") {
+                    EmptyView()
+                } trailing: {
+                    Text("Cutout · iOS").foregroundStyle(RideHorizonTheme.peach)
+                }
+                HorizonFlatRow(title: "Bluetooth traffic") {
+                    EmptyView()
+                } trailing: {
+                    Text(capture == nil ? "Not included" : "Included").foregroundStyle(RideHorizonTheme.peach)
+                }
+                HorizonFlatRow(title: "Location") {
+                    EmptyView()
+                } trailing: {
+                    Text(capture == nil ? "Not recorded" : "Review capture").foregroundStyle(RideHorizonTheme.peach)
+                }
+                HorizonFlatRow(title: "Settings observations") {
+                    EmptyView()
+                } trailing: {
+                    Text("Review capture").foregroundStyle(RideHorizonTheme.peach)
+                }
+                if let capture {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Bluetooth capture").font(.headline).foregroundStyle(RideHorizonTheme.peach)
+                        Text(
+                            "\(capture.recording?.advertisedName ?? capture.recording?.model?.value ?? "Bluetooth device") · \(capture.eventCount.formatted()) events · \(ByteCountFormatter.string(fromByteCount: Int64(clamping: capture.storedBytes), countStyle: .file))"
+                        )
+                        .font(.subheadline).foregroundStyle(RideHorizonTheme.mutedInk)
+                    }
+                }
+                Text(
+                    "Cutout maintainers will see your report privately. Bluetooth captures can contain device identifiers."
+                )
+                .font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
+                if let capture {
+                    CaptureSubmissionSection(
+                        source: capture.submission.source, onStatusChange: { submissionStatus = $0 })
+                } else {
+                    HorizonInfoBox(
+                        "Private report submission requires a recorded or saved Bluetooth capture. Return to Edit report to attach one."
+                    )
+                }
+                Button("Edit report") { dismiss() }.foregroundStyle(RideHorizonTheme.peach).frame(maxWidth: .infinity)
+            }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(RideHorizonTheme.canvas)
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
+    }
+}
+
 /// Navigation and presentation only. Recording survives the lifetime of every view here.
 struct BluetoothCapturesView: View {
     @Environment(\.dismiss) private var dismiss

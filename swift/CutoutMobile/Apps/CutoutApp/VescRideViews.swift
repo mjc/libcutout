@@ -152,6 +152,8 @@ struct VescRideScreenView: View {
         snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
     )
     var displayPreferences: MobileRideDisplayPreferencesDto? = nil
+    var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
     var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
     var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
         maxSpeedMmPerS: nil,
@@ -170,6 +172,7 @@ struct VescRideScreenView: View {
     var forceTelemetryStale: Bool = false
     var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
+    var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
     @State private var showsRefloatReadings = false
     @State private var showsPhoneDriveSettings = false
     @State private var showsDisplaySettings = false
@@ -293,6 +296,13 @@ struct VescRideScreenView: View {
 
         return RideHorizonCockpitView(
             heroSpeed: heroSpeed,
+            vehicleKind: liveSnapshot?.vehicleKind ?? .unknown,
+            vehicleContext: liveSnapshot?.controllerTemperatureMetricValue.accessibilityText,
+            powerMilliwatts: telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value,
+            speedMmPerS: telemetry?.speed.map { UInt32(clamping: $0.value) },
+            isCharging: liveSnapshot?.operatingState == .charging,
+            scenePreferences: scenePreferences,
+            efficiencyProjection: efficiencyProjection,
             projection: projection,
             isStale: isTelemetryStale,
             warningTitle: presentation.warningCard?.title,
@@ -379,7 +389,9 @@ struct VescRideScreenView: View {
                     loadError: displayPreferencesLoadError,
                     saveError: displayPreferencesError,
                     onRetryLoad: onRetryLoadDisplayPreferences,
-                    onUpdate: onSaveDisplayPreferences
+                    onUpdate: onSaveDisplayPreferences,
+                    scenePreferences: scenePreferences,
+                    onUpdateScene: onSaveScenePreferences
                 )
             }
         }

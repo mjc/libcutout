@@ -30,6 +30,8 @@ public struct RideDisplaySettingsView: View {
     let saveError: String?
     let onRetryLoad: (() -> Void)?
     let onUpdate: (MobileRideDisplayPreferencesDto) -> Void
+    let scenePreferences: MobileHorizonScenePreferencesDto
+    let onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)?
 
     public init(
         vehicleKind: MobileVehicleKindDto,
@@ -38,7 +40,9 @@ public struct RideDisplaySettingsView: View {
         loadError: String? = nil,
         saveError: String? = nil,
         onRetryLoad: (() -> Void)? = nil,
-        onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void
+        onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void,
+        scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
+        onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
     ) {
         self.vehicleKind = vehicleKind
         self.preferences = preferences
@@ -47,6 +51,8 @@ public struct RideDisplaySettingsView: View {
         self.saveError = saveError
         self.onRetryLoad = onRetryLoad
         self.onUpdate = onUpdate
+        self.scenePreferences = scenePreferences
+        self.onUpdateScene = onUpdateScene
     }
 
     private var editsDisabled: Bool {
@@ -73,7 +79,7 @@ public struct RideDisplaySettingsView: View {
                 )
                 Section {
                     ZStack(alignment: .topLeading) {
-                        RideHorizonBackdrop()
+                        RideHorizonBackdrop(scene: scenePreferences)
                         Text("28.4 mph").font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
                             RideHorizonTheme.ink
                         ).padding(14)
@@ -83,6 +89,43 @@ public struct RideDisplaySettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .accessibilityIdentifier("ride.display.preview")
                 }
+                Section("Horizon scene") {
+                    Picker(
+                        "Season",
+                        selection: Binding(
+                            get: { scenePreferences.season },
+                            set: {
+                                onUpdateScene?(
+                                    MobileHorizonScenePreferencesDto(season: $0, skyTime: scenePreferences.skyTime))
+                            }
+                        )
+                    ) {
+                        Text("Spring").tag(MobileHorizonSeasonDto.spring)
+                        Text("Summer").tag(MobileHorizonSeasonDto.summer)
+                        Text("Autumn").tag(MobileHorizonSeasonDto.autumn)
+                        Text("Winter").tag(MobileHorizonSeasonDto.winter)
+                    }
+                    Picker(
+                        "Sky",
+                        selection: Binding(
+                            get: { scenePreferences.skyTime },
+                            set: {
+                                onUpdateScene?(
+                                    MobileHorizonScenePreferencesDto(season: scenePreferences.season, skyTime: $0))
+                            }
+                        )
+                    ) {
+                        Text("Dawn").tag(MobileHorizonSkyTimeDto.dawn)
+                        Text("Sunrise").tag(MobileHorizonSkyTimeDto.sunrise)
+                        Text("Morning").tag(MobileHorizonSkyTimeDto.morning)
+                        Text("Noon").tag(MobileHorizonSkyTimeDto.noon)
+                        Text("Afternoon").tag(MobileHorizonSkyTimeDto.afternoon)
+                        Text("Sunset").tag(MobileHorizonSkyTimeDto.sunset)
+                        Text("Dusk").tag(MobileHorizonSkyTimeDto.dusk)
+                        Text("Night").tag(MobileHorizonSkyTimeDto.night)
+                    }
+                }
+                .disabled(editsDisabled)
                 if isLoading {
                     Section {
                         HStack(spacing: 10) {
@@ -309,6 +352,8 @@ public struct RideDisplaySettingsSheet: View {
     let saveError: String?
     let onRetryLoad: (() -> Void)?
     let onUpdate: (MobileRideDisplayPreferencesDto) -> Void
+    let scenePreferences: MobileHorizonScenePreferencesDto
+    let onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)?
 
     public init(
         vehicleKind: MobileVehicleKindDto,
@@ -317,7 +362,9 @@ public struct RideDisplaySettingsSheet: View {
         loadError: String? = nil,
         saveError: String? = nil,
         onRetryLoad: (() -> Void)? = nil,
-        onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void
+        onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void,
+        scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
+        onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
     ) {
         self.vehicleKind = vehicleKind
         self.preferences = preferences
@@ -326,6 +373,8 @@ public struct RideDisplaySettingsSheet: View {
         self.saveError = saveError
         self.onRetryLoad = onRetryLoad
         self.onUpdate = onUpdate
+        self.scenePreferences = scenePreferences
+        self.onUpdateScene = onUpdateScene
     }
 
     public var body: some View {
@@ -337,7 +386,9 @@ public struct RideDisplaySettingsSheet: View {
                 loadError: loadError,
                 saveError: saveError,
                 onRetryLoad: onRetryLoad,
-                onUpdate: onUpdate
+                onUpdate: onUpdate,
+                scenePreferences: scenePreferences,
+                onUpdateScene: onUpdateScene
             )
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

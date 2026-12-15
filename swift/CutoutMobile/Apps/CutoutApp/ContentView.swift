@@ -28,9 +28,11 @@ struct ContentView: View {
 
     private enum Sheet: Identifiable {
         case music(opensSettings: Bool)
-        var id: Bool {
+        case report
+        var id: String {
             switch self {
-            case .music(let opensSettings): opensSettings
+            case .music(let opensSettings): "music-\(opensSettings)"
+            case .report: "report"
             }
         }
     }
@@ -73,6 +75,8 @@ struct ContentView: View {
                 switch destination {
                 case .music(let opensSettings):
                     AppMusicPlayerView(model: model, opensSettingsInitially: opensSettings)
+                case .report:
+                    NavigationStack { BluetoothReportFlowView(model: model) }
                 }
             }
             .safeAreaInset(edge: .top) {
@@ -638,6 +642,9 @@ struct ContentView: View {
                         protocolFamily: model.device.selectedProtocolFamily
                     )
                     pushRoute(lightingDestination)
+                },
+                onOpenReport: {
+                    presentedSheet = .report
                 }
             )
         case .eucRide:
@@ -929,6 +936,7 @@ private struct MoreToolsView: View {
     let onPush: (CutoutAppRoute) -> Void
     let onOpenMusic: () -> Void
     let onOpenLighting: () -> Void
+    let onOpenReport: () -> Void
 
     @FocusState private var isSearchFieldFocused: Bool
 
@@ -947,6 +955,7 @@ private struct MoreToolsView: View {
         case permissions
         case account
         case help
+        case report
 
         var id: String { rawValue }
     }
@@ -1047,6 +1056,7 @@ private struct MoreToolsView: View {
                     "help", "privacy", "support", "policy", "contact",
                 ]
             ),
+            (.report, ["report a bug", "bug", "issue", "feedback"]),
         ]
         return all.compactMap { kind, keywords in
             matchesSearch(keywords: keywords) ? kind : nil
@@ -1286,6 +1296,11 @@ private struct MoreToolsView: View {
             subtitle = nil
             systemImage = "ellipsis"
             identifier = "more.help"
+        case .report:
+            title = "Report a bug"
+            subtitle = nil
+            systemImage = "ladybug"
+            identifier = "more.report-bug"
         }
 
         return Button {
@@ -1297,6 +1312,7 @@ private struct MoreToolsView: View {
             case .permissions: onPush(.permissions)
             case .account: onPush(.account)
             case .help: onPush(.help)
+            case .report: onOpenReport()
             }
         } label: {
             HorizonFlatRow(title: title, subtitle: subtitle) {

@@ -291,6 +291,18 @@ struct EucRideRouteView: View {
                     disconnect: disconnect,
                     bmsSnapshot: model.bmsSnapshot,
                     displayPreferences: model.rideDisplayPreferences,
+                    scenePreferences: model.horizonScenePreferences,
+                    efficiencyProjection: model.rideEfficiencyTracker.projection(
+                        nowMs: now.rawValue,
+                        isStale: model.isDemoTelemetryLost
+                            || currentState.map {
+                                $0.phase != .live
+                                    || $0.updateAge(
+                                        at: now,
+                                        staleAfter: RideTelemetryFreshnessPolicy.staleAfter
+                                    ).freshness == .stale
+                            } ?? true
+                    ),
                     headroomProjection: projection,
                     sessionPeaks: model.cockpitSessionPeaks,
                     rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
@@ -304,6 +316,9 @@ struct EucRideRouteView: View {
                             updated,
                             expectedDeviceIdentity: targetIdentity
                         )
+                    },
+                    onSaveScenePreferences: { [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
+                        model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
                     }
                 )
             }
@@ -627,6 +642,10 @@ struct DeviceTuneRouteView: View {
                         updated,
                         expectedDeviceIdentity: targetIdentity
                     )
+                },
+                scenePreferences: model.horizonScenePreferences,
+                onUpdateScene: { updated in
+                    model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
                 }
             )
         }
@@ -847,6 +866,15 @@ struct VescRideRouteView: View {
                             bmsSnapshot: model.bmsSnapshot,
                             phoneLocationReadback: model.device.phoneLocationReadback,
                             displayPreferences: model.rideDisplayPreferences,
+                            scenePreferences: model.horizonScenePreferences,
+                            efficiencyProjection: model.rideEfficiencyTracker.projection(
+                                nowMs: now.rawValue,
+                                isStale: model.isDemoTelemetryLost || model.device.phase != .live
+                                    || !RideDisplayPolicy.telemetryIsFresh(
+                                        observedAt: model.displayState.telemetry?.at ?? model.displayState.lastUpdate,
+                                        now: now
+                                    )
+                            ),
                             headroomProjection: resolvedVescProjection(for: snapshot, at: now),
                             sessionPeaks: model.cockpitSessionPeaks,
                             rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
@@ -861,6 +889,10 @@ struct VescRideRouteView: View {
                                     updated,
                                     expectedDeviceIdentity: targetIdentity
                                 )
+                            },
+                            onSaveScenePreferences: {
+                                [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
+                                model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
                             }
                         )
                     }

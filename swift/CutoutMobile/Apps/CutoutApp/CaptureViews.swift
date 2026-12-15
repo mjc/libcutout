@@ -76,43 +76,70 @@ struct CaptureRecordingScreen: View {
     let readSettingsReadback:
         ([MobileCaptureResearchReadbackRequestDto]) async throws -> [MobileCaptureResearchReadbackDto]
     @State private var showingWorksheet = false
+    @State private var activityBuckets = Array(repeating: 0, count: 30)
+    @State private var lastNotificationCount: UInt64 = 0
 
     var body: some View {
         List {
             Section {
                 HorizonScreenHeader(
                     style: .detail(onBack: nil),
-                    title: localizedAppText("captures.new"),
-                    subtitle: deviceKind ?? localizedAppText("capture.session")
+                    title: "Recording Bluetooth",
+                    subtitle: "\(advertisedName ?? deviceKind ?? "Unknown device") · Read only"
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let advertisedName {
-                        Text(advertisedName).font(.subheadline).foregroundStyle(RideHorizonTheme.mutedInk)
+                VStack(alignment: .leading, spacing: 17) {
+                    HStack(spacing: 7) {
+                        Circle().fill(RideHorizonTheme.mint).frame(width: 7, height: 7)
+                        Text("Recording on this phone").font(.subheadline).foregroundStyle(RideHorizonTheme.mint)
                     }
-                    HStack(alignment: .firstTextBaseline) {
+                    HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(localizedAppText("captures.status.label"))
-                                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
-                            Text(captureStatusText ?? localizedAppText("captures.starting"))
-                                .font(.title3.bold()).foregroundStyle(RideHorizonTheme.peach)
-                                .accessibilityIdentifier("capture.status")
+                            Text("Elapsed").font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+                            Text(captureProgress?.elapsedMetricValue.displayText ?? "00:00")
+                                .font(.title2.bold().monospacedDigit()).foregroundStyle(RideHorizonTheme.peach)
+                                .accessibilityLabel("Elapsed")
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 4) {
-                            Text(localizedAppText("captures.time.label"))
-                                .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
-                            Text(captureProgress?.elapsedMetricValue.displayText ?? "00:00")
-                                .font(.title3.bold().monospacedDigit())
-                                .accessibilityLabel(localizedAppText("capture.detail.elapsed"))
-                                .accessibilityValue(captureProgress?.elapsedMetricValue.accessibilityText ?? "00:00")
+                            Text("Notifications").font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+                            Text(captureProgress?.notificationCountMetricValue.displayText ?? "0")
+                                .font(.title2.bold().monospacedDigit()).foregroundStyle(RideHorizonTheme.ink)
+                                .accessibilityLabel("Notifications")
                         }
                     }
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .bottom, spacing: 3) {
+                            ForEach(Array(activityBuckets.enumerated()), id: \.offset) { _, count in
+                                Capsule().fill(RideHorizonTheme.mint)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: CGFloat(5 + min(count, 8) * 4))
+                            }
+                        }
+                        .frame(height: 40, alignment: .bottom)
+                        Text("Bluetooth activity · Last 30 seconds")
+                            .font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+                    }
                 }
-                .padding(.vertical, 4)
+                .padding(15)
+                .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14))
+            }
+
+            Section {
+                Button {
+                    showingWorksheet = true
+                } label: {
+                    HorizonFlatRow(title: "Record settings", subtitle: "Add an observation") {
+                        Image(systemName: "pencil").foregroundStyle(RideHorizonTheme.peach)
+                    } trailing: {
+                        Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk)
+                    }
+                }
+                .buttonStyle(.plain).disabled(!canAnnotate)
+                HorizonInfoBox("Stop when you’ve captured the behavior. You can review the file before attaching it.")
             }
 
             Section(localizedAppText("captures.observed_activity")) {
@@ -176,7 +203,7 @@ struct CaptureRecordingScreen: View {
             VStack(spacing: 8) {
                 if canFinish {
                     HorizonPrimaryButton(
-                        localizedAppText(isFinishing ? "captures.saving" : "capture.stop"), isEnabled: !isFinishing,
+                        isFinishing ? localizedAppText("captures.saving") : "Stop and save", isEnabled: !isFinishing,
                         action: finishCapture
                     )
                     .accessibilityIdentifier("capture.stop")
@@ -196,6 +223,16 @@ struct CaptureRecordingScreen: View {
             }
         }
         .onAppear(perform: refreshSettingsObservations)
+        .task {
+            while !Task.isCancelled {
+                let current = captureProgress?.notificationCount ?? 0
+                let delta = current >= lastNotificationCount ? current - lastNotificationCount : 0
+                activityBuckets.append(Int(clamping: delta))
+                if activityBuckets.count > 30 { activityBuckets.removeFirst(activityBuckets.count - 30) }
+                lastNotificationCount = current
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.active"))

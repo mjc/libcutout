@@ -15,6 +15,8 @@ struct EucRideScreenView: View {
     var disconnect: (() -> Void)? = nil
     var bmsSnapshot: BmsSnapshot? = nil
     var displayPreferences: MobileRideDisplayPreferencesDto? = nil
+    var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
     var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
     var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
         maxSpeedMmPerS: nil,
@@ -33,6 +35,7 @@ struct EucRideScreenView: View {
     var forceTelemetryStale: Bool = false
     var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
+    var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
 
     private var speedReadout: RideHeroReadout {
         .euc(state: rideState, now: now)
@@ -176,36 +179,63 @@ struct EucRideScreenView: View {
             clearsVisualValue: isTelemetryStale
         )
 
+        let telemetry = rideState?.telemetry
+        let vehicleContext: String? = telemetry?.controllerTemperature.map {
+            "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))"
+        }
+        let powerMilliwatts: Int64? = telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
+        let speedMmPerS: UInt32? = telemetry?.speed.map { UInt32(clamping: $0.value) }
+        let isCharging: Bool = telemetry?.operatingState == .charging
+        let headroomAccessibilityValue: String =
+            if headroomIsStale {
+                PevDashboardMetricValue.unavailable.accessibilityText
+            } else if let text = safetyBars.first?.metricValue.accessibilityText {
+                text
+            } else if let latest = projection.latestHeadroomPermille {
+                RideUnits.permillePercentText(Int(latest)) + "%"
+            } else {
+                PevDashboardMetricValue.unavailable.accessibilityText
+            }
+        let batteryPercent: Int? =
+            telemetry?.batteryLevelReported.map { Int($0.value) }
+            ?? telemetry?.batteryLevelEstimated.map { Int($0.value) }
+            ?? rideState?.controllerOnlyEstimatePercent.map { Int($0.value) }
+        let isBatteryEstimated: Bool =
+            telemetry?.batteryLevelReported == nil && telemetry?.batteryLevelEstimated != nil
+        let packVoltageText: String? = telemetry?.voltage.map {
+            RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
+        }
+        let additionalTiles = readings.filter {
+            $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
+        }
+        let resolvedRideDistanceMm: UInt64? =
+            isTelemetryStale ? nil : (rideDistanceMillimetres ?? telemetry?.tripDistance?.value)
+
         RideHorizonCockpitView(
             heroSpeed: heroSpeed,
+            vehicleKind: .electricUnicycle,
+            vehicleContext: vehicleContext,
+            powerMilliwatts: powerMilliwatts,
+            speedMmPerS: speedMmPerS,
+            isCharging: isCharging,
+            scenePreferences: scenePreferences,
+            efficiencyProjection: efficiencyProjection,
             projection: projection,
             isStale: isTelemetryStale,
             warningTitle: warningTitle,
             headroomLabel: localizedAppText("ride.safety.pwm_headroom"),
-            headroomAccessibilityValue: headroomIsStale
-                ? PevDashboardMetricValue.unavailable.accessibilityText
-                : safetyBars.first?.metricValue.accessibilityText
-                    ?? projection.latestHeadroomPermille.map { RideUnits.permillePercentText(Int($0)) + "%" }
-                    ?? PevDashboardMetricValue.unavailable.accessibilityText,
+            headroomAccessibilityValue: headroomAccessibilityValue,
             headroomAccessibilityIdentifier: "euc.ride.headroom",
-            batteryPercent: rideState?.telemetry?.batteryLevelReported.map { Int($0.value) }
-                ?? rideState?.telemetry?.batteryLevelEstimated.map { Int($0.value) }
-                ?? rideState?.controllerOnlyEstimatePercent.map { Int($0.value) },
-            isBatteryEstimated: rideState?.telemetry?.batteryLevelReported == nil
-                && rideState?.telemetry?.batteryLevelEstimated != nil,
-            packVoltageText: rideState?.telemetry?.voltage.map {
-                RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
-            },
+            batteryPercent: batteryPercent,
+            isBatteryEstimated: isBatteryEstimated,
+            packVoltageText: packVoltageText,
             cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
             tripMetric: summary.trip,
             powerMetric: summary.power,
             temperatureMetric: summary.temperature,
-            additionalTiles: readings.filter {
-                $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
-            },
+            additionalTiles: additionalTiles,
             showSessionStrip: preferences.showSessionStrip,
-            rideDistanceMillimetres: isTelemetryStale
-                ? nil : (rideDistanceMillimetres ?? rideState?.telemetry?.tripDistance?.value),
+            rideDistanceMillimetres: resolvedRideDistanceMm,
             sessionPeaks: sessionPeaks,
             speedUnit: speedUnit,
             onOpenReadings: { showsReadings = true }
@@ -232,7 +262,9 @@ struct EucRideScreenView: View {
                     loadError: displayPreferencesLoadError,
                     saveError: displayPreferencesError,
                     onRetryLoad: onRetryLoadDisplayPreferences,
-                    onUpdate: onSaveDisplayPreferences
+                    onUpdate: onSaveDisplayPreferences,
+                    scenePreferences: scenePreferences,
+                    onUpdateScene: onSaveScenePreferences
                 )
             }
         }

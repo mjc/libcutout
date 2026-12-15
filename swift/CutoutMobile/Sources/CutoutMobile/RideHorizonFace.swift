@@ -348,9 +348,13 @@ struct HorizonPortraitLayout: Sendable {
 /// Deterministic cached sunset backdrop for the Horizon cockpit face.
 public struct RideHorizonBackdrop: View, Equatable {
     public var isStale: Bool
+    public var scene: MobileHorizonScenePreferencesDto
 
-    public init(isStale: Bool = false) {
+    public init(
+        isStale: Bool = false, scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    ) {
         self.isStale = isStale
+        self.scene = scene
     }
 
     public var body: some View {
@@ -380,7 +384,7 @@ public struct RideHorizonBackdrop: View, Equatable {
             context.fill(
                 Path(skyRect),
                 with: .linearGradient(
-                    Gradient(stops: RideHorizonTheme.skyStops),
+                    Gradient(colors: skyColors),
                     startPoint: CGPoint(x: 0, y: 0),
                     endPoint: CGPoint(x: 0, y: skyRect.maxY)
                 )
@@ -398,7 +402,7 @@ public struct RideHorizonBackdrop: View, Equatable {
             context.fill(
                 Path(ellipseIn: haloRect),
                 with: .radialGradient(
-                    Gradient(colors: [RideHorizonTheme.haloInner, RideHorizonTheme.haloOuter]),
+                    Gradient(colors: [skyColors[1].opacity(0.34), skyColors[2].opacity(0)]),
                     center: haloCenter,
                     startRadius: 0,
                     endRadius: haloRadius
@@ -434,7 +438,10 @@ public struct RideHorizonBackdrop: View, Equatable {
             context.fill(
                 Path(ellipseIn: sunRect),
                 with: .linearGradient(
-                    Gradient(colors: RideHorizonTheme.sunColors),
+                    Gradient(
+                        colors: scene.skyTime == .night
+                            ? [Color(red: 0.76, green: 0.82, blue: 0.94), Color(red: 0.37, green: 0.45, blue: 0.64)]
+                            : RideHorizonTheme.sunColors),
                     startPoint: CGPoint(x: sunCenter.x, y: sunRect.minY),
                     endPoint: CGPoint(x: sunCenter.x, y: sunRect.maxY)
                 )
@@ -495,8 +502,8 @@ public struct RideHorizonBackdrop: View, Equatable {
                 )
             }
 
-            // 18 deterministic summer fireflies scattered across the valley as delicate sparkles.
-            for firefly in geometry.fireflies {
+            // Seasonal particles are deterministic and stop moving with Reduce Motion.
+            for (index, firefly) in geometry.fireflies.enumerated() where scene.season == .summer {
                 let cx = firefly.x * scaleX
                 let cy = mapY(firefly.y)
                 let glowR = max(1.2, 2.6 * uniformScale)
@@ -518,6 +525,22 @@ public struct RideHorizonBackdrop: View, Equatable {
                     Path(ellipseIn: CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)),
                     with: .color(RideHorizonTheme.fireflyCore.opacity(0.80))
                 )
+            }
+            if scene.season != .summer {
+                for (index, particle) in geometry.foregroundDots.enumerated().prefix(24) {
+                    let point = CGPoint(x: particle.x * scaleX, y: mapY(particle.y) - CGFloat(index % 5) * 4)
+                    let radius = max(1.1, particle.radius * uniformScale * (scene.season == .winter ? 1.25 : 1.8))
+                    let color: Color =
+                        scene.season == .winter
+                        ? .white
+                        : (scene.season == .autumn
+                            ? Color(red: 0.94, green: 0.55, blue: 0.25) : Color(red: 1, green: 0.72, blue: 0.76))
+                    context.fill(
+                        Path(
+                            ellipseIn: CGRect(
+                                x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)),
+                        with: .color(color.opacity(0.58)))
+                }
             }
 
             // Warm glowing S-shaped light trail.
@@ -571,6 +594,47 @@ public struct RideHorizonBackdrop: View, Equatable {
         }
         .saturation(isStale ? 0.18 : 1.0)
         .accessibilityHidden(true)
+    }
+
+    private var skyColors: [Color] {
+        switch scene.skyTime {
+        case .dawn:
+            [
+                Color(red: 0.12, green: 0.10, blue: 0.24), Color(red: 0.44, green: 0.26, blue: 0.43),
+                Color(red: 0.91, green: 0.48, blue: 0.38),
+            ]
+        case .sunrise:
+            [
+                Color(red: 0.22, green: 0.20, blue: 0.40), Color(red: 0.74, green: 0.38, blue: 0.40),
+                Color(red: 1.0, green: 0.68, blue: 0.40),
+            ]
+        case .morning:
+            [
+                Color(red: 0.24, green: 0.48, blue: 0.66), Color(red: 0.48, green: 0.68, blue: 0.76),
+                Color(red: 0.95, green: 0.76, blue: 0.57),
+            ]
+        case .noon:
+            [
+                Color(red: 0.19, green: 0.43, blue: 0.68), Color(red: 0.44, green: 0.66, blue: 0.79),
+                Color(red: 0.97, green: 0.85, blue: 0.65),
+            ]
+        case .afternoon:
+            [
+                Color(red: 0.26, green: 0.35, blue: 0.61), Color(red: 0.66, green: 0.43, blue: 0.52),
+                Color(red: 0.98, green: 0.66, blue: 0.39),
+            ]
+        case .sunset: RideHorizonTheme.skyStops.map(\.color)
+        case .dusk:
+            [
+                Color(red: 0.08, green: 0.09, blue: 0.23), Color(red: 0.26, green: 0.19, blue: 0.43),
+                Color(red: 0.61, green: 0.30, blue: 0.48),
+            ]
+        case .night:
+            [
+                Color(red: 0.025, green: 0.04, blue: 0.12), Color(red: 0.07, green: 0.11, blue: 0.25),
+                Color(red: 0.17, green: 0.20, blue: 0.34),
+            ]
+        }
     }
 }
 
@@ -873,6 +937,199 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
 }
 
 /// Full Horizon Ride cockpit screen composition shared by EUC, VESC/Refloat, and Demo.
+private struct HorizonPowerFlowInstrument: View {
+    let projection: MobileHorizonPowerFlowDto
+    let compact: Bool
+
+    private var color: Color {
+        projection.state == .regen || projection.state == .charging
+            ? Color(red: 0x7B / 255, green: 0xE4 / 255, blue: 0xC3 / 255) : RideHorizonTheme.peach
+    }
+
+    private var title: String {
+        switch projection.state {
+        case .draw: "Power →"
+        case .coasting: "Coasting"
+        case .regen: "← Regen"
+        case .charging: "Charging"
+        case .idle: "Idle"
+        case .unavailable: "Power"
+        }
+    }
+
+    private var value: String {
+        guard let mw = projection.powerMilliwatts else { return "—" }
+        let absValue = RideUnits.powerText(milliwatts: abs(mw), fractionDigits: abs(mw) >= 1_000_000 ? 1 : 2)
+        guard mw < 0 else { return absValue }
+        return "−\(absValue)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            Text(title).font(compact ? .caption.weight(.medium) : .system(size: 16, weight: .medium)).foregroundStyle(
+                color
+            ).lineLimit(1)
+            Text(value).font(.system(size: compact ? 34 : 48, weight: .semibold)).monospacedDigit().foregroundStyle(
+                color
+            ).lineLimit(1).minimumScaleFactor(0.55)
+            GeometryReader { proxy in
+                let width = max(0, proxy.size.width)
+                let center = width / 2
+                let amount = width * min(1, Double(projection.normalizedMagnitudePermille) / 1000) / 2
+                ZStack {
+                    Capsule().fill(RideHorizonTheme.elevatedSurface)
+                    if projection.state == .draw {
+                        Rectangle().fill(Color.clear).overlay(alignment: .leading) {
+                            Rectangle().fill(RideHorizonTheme.peach).frame(width: amount).offset(x: center)
+                        }.clipShape(Capsule())
+                    } else if projection.state == .regen {
+                        Rectangle().fill(RideHorizonTheme.mint).frame(width: amount).position(
+                            x: center - amount / 2, y: 3)
+                    }
+                    Rectangle().fill(RideHorizonTheme.ink.opacity(0.8)).frame(width: 1, height: 9).position(
+                        x: center, y: 3)
+                }
+            }
+            .frame(height: 6)
+            .accessibilityLabel("Power flow")
+            .accessibilityValue("\(title), \(value)")
+        }
+    }
+}
+
+private struct HorizonFootpadRidgeOverlay: View {
+    let vehicleKind: MobileVehicleKindDto
+    let footpad: FootpadTelemetry?
+    let isStale: Bool
+
+    private var projection: MobileHorizonFootpadRidgeDto {
+        let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
+            switch state {
+            case .none: .none
+            case .left: .left
+            case .right: .right
+            case .both: .both
+            }
+        }
+        let dto = footpad.map {
+            MobileFootpadTelemetryDto(
+                state: $0.state,
+                contactState: contact,
+                adc1Milliunits: $0.adc1Milliunits,
+                adc2Milliunits: $0.adc2Milliunits
+            )
+        }
+        return mobileProjectHorizonFootpadRidge(vehicleKind: vehicleKind, footpad: dto, isStale: isStale)
+    }
+
+    var body: some View {
+        let state = projection
+        if state.mode == .hidden {
+            EmptyView()
+        } else {
+            GeometryReader { _ in
+                ZStack {
+                    if state.mode == .analog {
+                        Canvas { context, size in
+                            let scaleX = size.width / HorizonArtworkGeometry.referenceWidth
+                            let scaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
+                            let transform = CGAffineTransform(
+                                a: scaleX, b: 0, c: 0, d: scaleY, tx: 0,
+                                ty: size.height - HorizonArtworkGeometry.referenceHeight * scaleY)
+                            var left = Path()
+                            left.move(to: CGPoint(x: 0, y: 346))
+                            left.addCurve(
+                                to: CGPoint(x: 139, y: 381), control1: CGPoint(x: 35, y: 361),
+                                control2: CGPoint(x: 91, y: 380))
+                            var right = Path()
+                            right.move(to: CGPoint(x: 390, y: 337))
+                            right.addCurve(
+                                to: CGPoint(x: 250, y: 370), control1: CGPoint(x: 347, y: 357),
+                                control2: CGPoint(x: 298, y: 369))
+                            for (path, permille) in [(left, state.leftGlowPermille), (right, state.rightGlowPermille)] {
+                                let level = min(1, Double(permille) / 1000)
+                                guard level > 0 else { continue }
+                                let activePath = path.trimmedPath(from: 0, to: level).applying(transform)
+                                context.drawLayer { layer in
+                                    layer.addFilter(.blur(radius: 8 * scaleX * level))
+                                    layer.stroke(
+                                        activePath,
+                                        with: .color(
+                                            Color(red: 0xF2 / 255.0, green: 0xA7 / 255.0, blue: 0x74 / 255.0).opacity(
+                                                0.9 * level)),
+                                        style: StrokeStyle(lineWidth: 13 * scaleX * level, lineCap: .round)
+                                    )
+                                }
+                                context.stroke(
+                                    activePath,
+                                    with: .color(
+                                        Color(red: 0xFF / 255.0, green: 0xF1 / 255.0, blue: 0xD6 / 255.0).opacity(level)
+                                    ),
+                                    style: StrokeStyle(lineWidth: 3.5 * scaleX * level, lineCap: .round)
+                                )
+                            }
+                        }
+                        .accessibilityHidden(true)
+                    }
+                    VStack {
+                        Spacer()
+                        HStack(alignment: .center) {
+                            badge(
+                                "L", active: state.leftContact, unavailable: state.mode == .unavailable,
+                                glow: state.leftGlowPermille)
+                            Spacer()
+                            Text(contactText(state.contactSummary))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(RideHorizonTheme.ink)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Color.black.opacity(0.4), in: Capsule())
+                                .accessibilityLabel(contactText(state.contactSummary))
+                            Spacer()
+                            badge(
+                                "R", active: state.rightContact, unavailable: state.mode == .unavailable,
+                                glow: state.rightGlowPermille)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 12)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func badge(_ title: String, active: Bool, unavailable: Bool, glow: UInt16) -> some View {
+        Text(unavailable ? "?" : title)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(active ? RideHorizonTheme.canvas : RideHorizonTheme.ink)
+            .frame(width: 28, height: 28)
+            .background(active ? RideHorizonTheme.ink : Color.black.opacity(0.42), in: Circle())
+            .overlay(
+                Circle().stroke(
+                    unavailable ? RideHorizonTheme.mutedInk : RideHorizonTheme.ink.opacity(0.65),
+                    style: StrokeStyle(lineWidth: 1.2, dash: unavailable ? [3, 2] : []))
+            )
+            .shadow(
+                color: active && !isStale ? RideHorizonTheme.peach.opacity(Double(glow) / 1500) : .clear,
+                radius: CGFloat(glow) / 90
+            )
+            .accessibilityLabel(
+                unavailable
+                    ? "Footpad \(title == "L" ? "left" : "right") unavailable"
+                    : "Footpad \(title == "L" ? "left" : "right"), \(active ? "active" : "inactive")")
+    }
+
+    private func contactText(_ state: MobileHorizonFootpadContactSummaryDto) -> String {
+        switch state {
+        case .bothActive: "Both active"
+        case .leftOnly: "Left only"
+        case .rightOnly: "Right only"
+        case .noContact: "No contact"
+        case .unavailable: "Footpad unavailable"
+        }
+    }
+}
+
 public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
@@ -880,6 +1137,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     @Environment(\.horizonHostOwnsWarningEdge) private var hostOwnsWarningEdge
 
     let heroSpeed: RideCockpitHeroSpeed
+    let vehicleKind: MobileVehicleKindDto
+    let vehicleContext: String?
+    let powerMilliwatts: Int64?
+    let speedMmPerS: UInt32?
+    let isCharging: Bool
     let projection: MobileHeadroomTraceProjectionDto
     let isStale: Bool
     let warningTitle: String?
@@ -900,6 +1162,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let sessionPeaks: MobileRideSessionPeaksDto
     let speedUnit: String
     let footpad: FootpadTelemetry?
+    let scenePreferences: MobileHorizonScenePreferencesDto
+    let efficiencyProjection: MobileRideEfficiencyProjectionDto?
     let showsFootpads: Bool
     let tilesAccessibilityIdentifier: String?
     let sessionStripAccessibilityIdentifier: String?
@@ -912,6 +1176,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     public init(
         heroSpeed: RideCockpitHeroSpeed,
+        vehicleKind: MobileVehicleKindDto = .unknown,
+        vehicleContext: String? = nil,
+        powerMilliwatts: Int64? = nil,
+        speedMmPerS: UInt32? = nil,
+        isCharging: Bool = false,
+        scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
+        efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil,
         projection: MobileHeadroomTraceProjectionDto,
         isStale: Bool,
         warningTitle: String?,
@@ -940,6 +1211,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         @ViewBuilder footer: () -> Footer
     ) {
         self.heroSpeed = heroSpeed
+        self.vehicleKind = vehicleKind
+        self.vehicleContext = vehicleContext
+        self.powerMilliwatts = powerMilliwatts
+        self.speedMmPerS = speedMmPerS
+        self.isCharging = isCharging
+        self.scenePreferences = scenePreferences
+        self.efficiencyProjection = efficiencyProjection
         self.projection = projection
         self.isStale = isStale
         self.warningTitle = warningTitle
@@ -1049,7 +1327,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             )
 
             VStack(alignment: .leading, spacing: 0) {
-                headroomBatteryPair(compact: compact)
+                primaryInstrumentPair(compact: compact)
 
                 Rectangle()
                     .fill(RideHorizonTheme.divider)
@@ -1111,7 +1389,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 10) {
-                    headroomBatteryPair(compact: true)
+                    primaryInstrumentPair(compact: true)
 
                     Rectangle()
                         .fill(RideHorizonTheme.divider)
@@ -1154,10 +1432,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let bannerTop = (scenicHeight * (240.0 / 470.0)).rounded()
         return ZStack(alignment: .top) {
             ZStack {
-                RideHorizonBackdrop(isStale: effectivelyStale)
+                RideHorizonBackdrop(isStale: effectivelyStale, scene: scenePreferences)
                 RideHorizonWarningWashOverlay(alert: statusState.visualAlert, includeBottomFade: false)
             }
             .frame(height: scenicHeight)
+
+            HorizonFootpadRidgeOverlay(vehicleKind: vehicleKind, footpad: footpad, isStale: effectivelyStale)
+                .frame(height: scenicHeight)
 
             VStack(spacing: 0) {
                 if includesTopBar {
@@ -1210,6 +1491,16 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     y: 1
                 )
                 .lineLimit(1)
+
+            if let vehicleContext, !effectivelyStale {
+                Text(vehicleContext)
+                    .font(.system(size: compact ? 10 : 11, weight: .medium))
+                    .foregroundStyle(RideHorizonTheme.ink.opacity(0.86))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.35), in: Capsule())
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity)
         .transaction { $0.animation = nil }
@@ -1328,6 +1619,37 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
     }
 
+    @ViewBuilder
+    private func primaryInstrumentPair(compact: Bool) -> some View {
+        if mobileHorizonRideMode(vehicleKind: vehicleKind) == .drive {
+            HStack(alignment: .top, spacing: 18) {
+                HorizonPowerFlowInstrument(
+                    projection: mobileProjectHorizonPowerFlow(
+                        powerMilliwatts: effectivelyStale ? nil : powerMilliwatts,
+                        speedMmPerS: effectivelyStale ? nil : speedMmPerS,
+                        isCharging: isCharging,
+                        isStale: effectivelyStale
+                    ), compact: compact
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
+                    Text(isBatteryEstimated ? "Est. Battery" : "Battery")
+                        .font(compact ? .caption.weight(.medium) : .system(size: 16, weight: .medium))
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                    Text(
+                        isStale ? "—" : batteryPercent.map { "\(RideUnits.percentText(max(0, min(100, $0))))%" } ?? "—"
+                    )
+                    .font(.system(size: compact ? 40 : 54, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(RideHorizonTheme.ink).lineLimit(1).minimumScaleFactor(0.6)
+                    RideHorizonBatteryTrack(batteryPercent: isStale ? nil : batteryPercent)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        } else {
+            headroomBatteryPair(compact: compact)
+        }
+    }
+
     private func buildBatteryAccessibilityValue(activeBattery: Int?) -> String {
         var parts: [String] = []
         if let activeBattery {
@@ -1349,14 +1671,18 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private func secondaryMetricsRow(compact: Bool) -> some View {
+        let balance = mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance
+        let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
+        let efficiency = efficiencyMetric(compact: compact, distanceUnit: distanceUnit)
+        let range = rangeMetric(compact: compact, distanceUnit: distanceUnit)
+        let metrics = balance ? [tripMetric, powerMetric, efficiency, range] : [tripMetric, efficiency, range]
         let row = GeometryReader { geometry in
             HStack(alignment: .top, spacing: 0) {
-                secondaryMetricColumn(tripMetric, alignment: .leading, compact: compact)
-                    .frame(width: geometry.size.width * 0.36, alignment: .leading)
-                secondaryMetricColumn(powerMetric, alignment: .leading, compact: compact)
-                    .frame(width: geometry.size.width * 0.38, alignment: .leading)
-                secondaryMetricColumn(temperatureMetric, alignment: .leading, compact: compact)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
+                    secondaryMetricColumn(metric, alignment: .leading, compact: compact)
+                        .frame(width: geometry.size.width / CGFloat(metrics.count), alignment: .leading)
+                        .accessibilityIdentifier("ride.horizon.metric.\(index)")
+                }
             }
         }
         // 15pt label + 5pt gap + 28pt value line, with a little line-height room.
@@ -1376,6 +1702,49 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 row
             }
         }
+    }
+
+    private func efficiencyMetric(compact: Bool, distanceUnit: String) -> RideHorizonSummaryMetric {
+        let projection = efficiencyProjection
+        let value: String
+        let accessible: String
+        if effectivelyStale {
+            value = "—"
+            accessible = value
+        } else if projection?.status == .learning {
+            value = "Learning…"
+            accessible = value
+        } else if projection?.status == .unavailable || projection == nil {
+            value = "—"
+            accessible = value
+        } else if distanceUnit == RideUnits.distanceUnitMetric, let tenths = projection?.whPerKmTenths {
+            value = String(format: "%.1f Wh/km", Double(tenths) / 10)
+            accessible = value
+        } else if let tenths = projection?.whPerMileTenths {
+            value = String(format: "%.1f Wh/mi", Double(tenths) / 10)
+            accessible = value
+        } else {
+            value = "—"
+            accessible = value
+        }
+        return RideHorizonSummaryMetric(
+            label: "Efficiency", value: value, unit: "", accessibilityValue: accessible
+        )
+    }
+
+    private func rangeMetric(compact: Bool, distanceUnit: String) -> RideHorizonSummaryMetric {
+        let value: String
+        if !effectivelyStale, let meters = efficiencyProjection?.estimatedRangeMeters {
+            let distance = RideUnits.distanceText(
+                millimetres: UInt64(meters) * 1000,
+                unit: distanceUnit,
+                fractionDigits: 1
+            )
+            value = "\(distance) \(distanceUnit)"
+        } else {
+            value = "—"
+        }
+        return RideHorizonSummaryMetric(label: "Est. range", value: value, unit: "", accessibilityValue: value)
     }
 
     private func secondaryMetricColumn(
@@ -1450,6 +1819,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                                 .stroke(RideHorizonTheme.divider, lineWidth: 1)
                         )
                 )
+
             }
 
             if !additionalTiles.isEmpty {
@@ -1657,6 +2027,13 @@ struct RideHorizonBatteryTrack: View {
 extension RideHorizonCockpitView where Footer == EmptyView {
     public init(
         heroSpeed: RideCockpitHeroSpeed,
+        vehicleKind: MobileVehicleKindDto = .unknown,
+        vehicleContext: String? = nil,
+        powerMilliwatts: Int64? = nil,
+        speedMmPerS: UInt32? = nil,
+        isCharging: Bool = false,
+        scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
+        efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil,
         projection: MobileHeadroomTraceProjectionDto,
         isStale: Bool,
         warningTitle: String?,
@@ -1685,6 +2062,13 @@ extension RideHorizonCockpitView where Footer == EmptyView {
     ) {
         self.init(
             heroSpeed: heroSpeed,
+            vehicleKind: vehicleKind,
+            vehicleContext: vehicleContext,
+            powerMilliwatts: powerMilliwatts,
+            speedMmPerS: speedMmPerS,
+            isCharging: isCharging,
+            scenePreferences: scenePreferences,
+            efficiencyProjection: efficiencyProjection,
             projection: projection,
             isStale: isStale,
             warningTitle: warningTitle,
