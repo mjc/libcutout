@@ -4039,6 +4039,12 @@
                   `${Math.min(8, areas)} of 8 · 25 XP${areas >= 8 ? " earned" : ""}`,
                 ) +
                 row("weekGoal", "date", "Set a weekly goal", "Complete · 10 XP included") +
+                "<h3>XP history</h3>" +
+                pair("Previous progress", "450 XP") +
+                pair("Weekly goal", "+10 XP") +
+                (g.sample ? pair("Three rides", "+40 XP") : "") +
+                (fogXP(g) ? pair("New trails", "+" + fogXP(g) + " XP") : "") +
+                (areas >= 8 ? pair("Eight trail segments", "+25 XP") : "") +
                 note(
                   "Only the first completion pays XP. Missed weeks cost nothing. Sample rides stay out of standings.",
                 ) +
@@ -4140,7 +4146,7 @@
             return page(
               "Daily reminder",
               "One push a day · Local time",
-              `<label class="pair">Daily push<input type="checkbox" data-daily ${n.on ? "checked" : ""}></label>` +
+              `<label class="pair">Daily push<input type="checkbox" data-daily ${n.on || n.ask ? "checked" : ""} ${n.denied ? "disabled" : ""}></label>` +
                 (n.ask
                   ? note("Allow CutOut to send notifications on this phone?") +
                     cta("game-allow", "Allow notifications") +
@@ -4389,7 +4395,9 @@
           `<div class="${state === "allowed" ? "status" : "hot"}" role="status">${status[state]}</div>` +
           (state === "allowed" && !visited
             ? cta("fog-ride", earned ? "Reveal for " + device + " · 0 XP" : "Finish demo ride · +10 XP")
-            : cta("fog-next", "Find another trail", true)) +
+            : total > 0 && done === total
+              ? cta("journey", "City complete · View progress")
+              : cta("fog-next", "Find another trail", true)) +
           "<p>Each trail earns XP once across all devices. City coverage tracks each device separately.</p>" +
           row("journey", "peak", "My progress", progressStats(g).xp + " XP") +
           row("quests", "medal", "Weekly quests") +
@@ -4408,10 +4416,8 @@
         if (action === "detail") g.detail = !g.detail;
         if (action === "next") {
           const { eligible, seen } = cityCoverage(g);
-          g.trail = (
-            eligible.find((x) => !seen.has(x.id)) ||
-            fogTrails[(fogTrails.findIndex((x) => x.id === (g.trail || fogTrails[0].id)) + 1) % fogTrails.length]
-          ).id;
+          const next = eligible.find((x) => !seen.has(x.id));
+          if (next) g.trail = next.id;
         }
         if (action === "ride") {
           const t = fogTrails.find((x) => x.id === g.trail) || fogTrails[0],
