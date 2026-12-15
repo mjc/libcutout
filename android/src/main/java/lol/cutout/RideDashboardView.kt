@@ -80,6 +80,7 @@ import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidge
+import uniffi.cutout_mobile_ffi.mobileRideShowsFootpadStop
 import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
 import uniffi.cutout_mobile_ffi.rideSpeedDisplay
@@ -543,7 +544,18 @@ class RideDashboardView(
             cancelStalenessRefresh()
         }
 
-        val activeVescWarning = if (displayKind == DisplayKind.VESC && liveSnapshot != null) vescWarningTitle(liveSnapshot) else null
+        val activeVescWarning = if (displayKind == DisplayKind.VESC && liveSnapshot != null) {
+            val isFootpadStop = liveSnapshot.vescWarning == MobileVescRideWarningDto.NONE &&
+                liveSnapshot.vescStopReason in setOf(
+                    MobileVescRideStopReasonDto.SWITCH_HALF,
+                    MobileVescRideStopReasonDto.SWITCH_FULL,
+                )
+            val shouldShowFootpadStop = mobileRideShowsFootpadStop(
+                liveSnapshot.operatingState,
+                liveSnapshot.speed?.value?.value,
+            )
+            vescWarningTitle(liveSnapshot).takeUnless { isFootpadStop && !shouldShowFootpadStop }
+        } else null
         warningStatus = activeVescWarning != null || isStaleTelemetry ||
             (activeDemo != null && !activeDemo.inDropout && activeDemo.frame.warningActive)
 

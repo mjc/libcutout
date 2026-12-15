@@ -16,6 +16,7 @@ import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
 import lol.cutout.HorizonTokens
+import lol.cutout.HorizonAlertLevel
 import lol.cutout.MainActivity
 import lol.cutout.R
 import lol.cutout.RideCockpitPalette
@@ -94,6 +95,104 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideCockpitTest {
+
+    @Test
+    fun parkedRefloatFootpadStopDoesNotAlarmAndHeadroomKeepsRemainingSemantics() {
+        val app = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        try {
+            val context = configuredContext(app, dark = true)
+            val ride = RideDashboardView(context, {}, {})
+            activity.setContentView(ride)
+            controller.visible()
+            ride.applyDisplayPreferences(
+                mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ONEWHEEL).copy(alarmHeadroomPermille = 200u),
+            )
+
+            fun refloat(
+                state: RideOperatingState,
+                speedMmPerS: Int,
+                pwmPermille: Short?,
+                stop: MobileVescRideStopReasonDto,
+                warning: MobileVescRideWarningDto = MobileVescRideWarningDto.NONE,
+            ): lol.cutout.BlePresentation {
+                val base = freshReplay()
+                val session = checkNotNull(base.session)
+                val telemetry = checkNotNull(base.telemetry)
+                val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+                return base.copy(
+                    session = session.copy(
+                        connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
+                        identity = checkNotNull(session.identity).copy(
+                            protocol = MobileProtocolFamilyDto.VESC,
+                            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+                            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                        ),
+                    ),
+                    telemetry = telemetry.copy(
+                        atMs = MobileMonotonicMillisDto(now),
+                        speedObservedAtMs = MobileMonotonicMillisDto(now),
+                        speed = SpeedReading(
+                            Speed(speedMmPerS), MobileValueSourceDto.REPORTED, MobileValueQualityDto.KNOWN,
+                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                        pwm = pwmPermille?.let(::DutyCycle),
+                        operatingState = state,
+                        vescWarning = warning,
+                        vescStopReason = stop,
+                        vescOperatingMode = MobileVescRideOperatingModeDto.NORMAL,
+                    ),
+                )
+            }
+
+            ride.render(refloat(
+                RideOperatingState.PARKED, 0, 0, MobileVescRideStopReasonDto.SWITCH_FULL,
+            ))
+            layoutView(ride, 1080, 2200)
+            assertEquals(HorizonAlertLevel.NONE, ride.horizonAlertLevel())
+            assertEquals(View.GONE, tagged<View>(ride, "ride.cockpit.warning").visibility)
+            assertTrue(ride.contentDescription.toString().contains(CutoutUi(context).label("vesc.stop.switch_full")))
+            val healthyHeadroom = children(tagged<View>(ride, "euc.ride.headroom"))
+                .filterIsInstance<TextView>().first { it.text.toString() == "100%" }
+            assertEquals(HorizonTokens.PEACH, healthyHeadroom.currentTextColor)
+
+            ride.render(refloat(
+                RideOperatingState.RIDING, 5_000, 0, MobileVescRideStopReasonDto.SWITCH_FULL,
+            ))
+            layoutView(ride, 1080, 2200)
+            assertEquals(HorizonAlertLevel.ALARM, ride.horizonAlertLevel())
+            assertTrue(hasText(tagged<View>(ride, "ride.cockpit.warning"), CutoutUi(context).label("vesc.stop.switch_full")))
+
+            ride.render(refloat(
+                RideOperatingState.RIDING, 5_000, 900, MobileVescRideStopReasonDto.NONE,
+            ))
+            layoutView(ride, 1080, 2200)
+            assertEquals(HorizonAlertLevel.ALARM, ride.horizonAlertLevel())
+            assertTrue(hasText(tagged<View>(ride, "ride.cockpit.warning"), CutoutUi(context).label("euc.warning.reduce_acceleration")))
+
+            ride.render(refloat(
+                RideOperatingState.PARKED, 0, null, MobileVescRideStopReasonDto.SWITCH_FULL,
+            ))
+            layoutView(ride, 1080, 2200)
+            assertEquals(HorizonAlertLevel.NONE, ride.horizonAlertLevel())
+            val unavailableHeadroom = children(tagged<View>(ride, "euc.ride.headroom"))
+                .filterIsInstance<TextView>().first { it.text.toString() == "--" }
+            assertEquals(HorizonTokens.MUTED, unavailableHeadroom.currentTextColor)
+
+            ride.render(refloat(
+                RideOperatingState.PARKED, 0, 0, MobileVescRideStopReasonDto.SWITCH_FULL,
+                MobileVescRideWarningDto.LOW_VOLTAGE,
+            ))
+            layoutView(ride, 1080, 2200)
+            assertEquals(HorizonAlertLevel.ALARM, ride.horizonAlertLevel())
+            assertTrue(hasText(tagged<View>(ride, "ride.cockpit.warning"), CutoutUi(context).label("vesc.warning.low_voltage")))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
 
     @Test
     fun horizonFaceRendersCleanlyInDarkAndDaylightAcrossSavedPaletteChoices() {
