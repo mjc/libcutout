@@ -303,6 +303,12 @@ class Run:
         self.receipt["test_status"] = "passed"
 
     def build(self, abi: str = "arm64-v8a") -> list[Path]:
+        configured_keystore = self.env.get("CUTOUT_ANDROID_DEBUG_KEYSTORE", "").strip()
+        if configured_keystore and not Path(configured_keystore).is_file():
+            raise ValueError(
+                f"CUTOUT_ANDROID_DEBUG_KEYSTORE does not exist: {configured_keystore} "
+                "(refusing to generate a throwaway debug keystore)"
+            )
         self.receipt["build_status"] = "running"
         self.receipt["android_abi"] = abi
         library = self.prepare(True, abi)
@@ -342,7 +348,28 @@ class Run:
             self.receipt["packaged_libraries"] = {n: hashlib.sha256(apk.read(n)).hexdigest() for n in natives}
         if f"lib/{abi}/libcutout_mobile_ffi.so" not in natives:
             raise ValueError("APK lacks the selected Rust JNI library")
+        self.check_apk_signers(apks)
         self.receipt["artifacts"] = [{"path": str(apk.relative_to(ROOT)), "sha256": digest(apk)} for apk in apks]
+
+    def check_apk_signers(self, apks: list[Path]) -> None:
+        apksigner = Path(self.env["ANDROID_HOME"]) / "build-tools" / self.env["CUTOUT_ANDROID_BUILD_TOOLS"] / "apksigner"
+        signers: list[str] = []
+        for apk in apks:
+            output = self.command([str(apksigner), "verify", "--print-certs", str(apk)], "apk-signer")
+            matches = re.findall(r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)", output)
+            if not matches:
+                raise ValueError(f"Could not determine signing certificate SHA-256 for {apk}")
+            signers.append(matches[0].replace(":", "").lower())
+        if len(set(signers)) != 1:
+            raise ValueError(f"APK signing certificates disagree across outputs: {signers}")
+        signer = signers[0]
+        self.receipt["apk_signer_sha256"] = signer
+        expected = self.env.get("CUTOUT_ANDROID_DEBUG_KEYSTORE_SHA256", "").replace(":", "").strip().lower()
+        if expected and signer != expected:
+            raise ValueError(
+                f"APK signer SHA-256 {signer} does not match CUTOUT_ANDROID_DEBUG_KEYSTORE_SHA256 {expected}; "
+                "refusing to deploy an APK signed by the wrong debug keystore"
+            )
 
     def artifacts(self, abi: str, receipt_path: str | None) -> list[Path]:
         if receipt_path is None:

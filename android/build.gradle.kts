@@ -23,6 +23,21 @@ require(nativeAbi in setOf("arm64-v8a", "x86_64")) { "Unsupported Cutout JNI ABI
 val repository = rootDir.parentFile
 val androidApi = providers.environmentVariable("CUTOUT_ANDROID_API").get().toInt()
 val androidMinorApi = providers.environmentVariable("CUTOUT_ANDROID_API_MINOR").get().toInt()
+val configuredDebugKeystore = providers.gradleProperty("cutout.android.debugKeystore")
+    .orElse(providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEYSTORE"))
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+val resolvedDebugKeystore = when {
+    configuredDebugKeystore != null -> file(configuredDebugKeystore).also { candidate ->
+        require(candidate.isFile) {
+            "CUTOUT_ANDROID_DEBUG_KEYSTORE does not exist: ${candidate.path} " +
+                "(refusing to generate a throwaway debug keystore)"
+        }
+    }
+    else -> file("${System.getProperty("user.home")}/.config/secrets/android-debug.keystore")
+        .takeIf { it.isFile }
+}
 
 abstract class RustlsPlatformVerifierVersion : ValueSource<String, RustlsPlatformVerifierVersion.Parameters> {
     interface Parameters : ValueSourceParameters {
@@ -56,6 +71,19 @@ android {
     }
     buildToolsVersion = providers.environmentVariable("CUTOUT_ANDROID_BUILD_TOOLS").get()
     ndkPath = providers.environmentVariable("ANDROID_NDK_ROOT").get()
+    signingConfigs {
+        getByName("debug") {
+            if (resolvedDebugKeystore != null) {
+                storeFile = resolvedDebugKeystore
+                storePassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_STORE_PASSWORD")
+                    .orElse("android").get()
+                keyAlias = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_ALIAS")
+                    .orElse("androiddebugkey").get()
+                keyPassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_PASSWORD")
+                    .orElse("android").get()
+            }
+        }
+    }
     defaultConfig {
         applicationId = "lol.cutout"
         minSdk = providers.environmentVariable("CUTOUT_ANDROID_MIN_API").get().toInt()
