@@ -1106,6 +1106,80 @@ mod tests {
     }
 
     #[test]
+    fn stock_vesc_requests_motor_setup_through_native_read_admission() {
+        use crate::MobileSessionInputKindDto::{LinkUp, Tick};
+        let handle = CutoutSessionStateHandle::new();
+        let token = handle
+            .begin_connection_attempt("stock VESC".into(), 0)
+            .token
+            .unwrap();
+        handle.connection_link_established(token.clone());
+        handle.observe_connection_notification(token.clone(), VESC_IDENTITY_REPLY.to_vec());
+        handle.resolve_device_session(token.clone(), false, 1);
+        let query = handle
+            .ingest_device_session(token.clone(), input(LinkUp, 2, vec![]))
+            .unwrap()
+            .result
+            .outputs
+            .into_iter()
+            .find_map(|out| out.application_query)
+            .unwrap();
+        assert!(handle.mark_application_query_transport(
+            token.clone(),
+            query.query_id,
+            0,
+            1,
+            crate::MobileApplicationQueryTransportStatusDto::Submitted,
+            2
+        ));
+        let (operation_id, at) = (2_100..=4_000)
+            .step_by(100)
+            .find_map(|at| {
+                let step = handle
+                    .ingest_device_session(token.clone(), input(Tick, at, vec![]))
+                    .unwrap();
+                step.result
+                    .outputs
+                    .into_iter()
+                    .find(|out| out.bytes == vesc_frame(&[14]))
+                    .map(|out| {
+                        (
+                            out.operation_id.expect("automatic read has a transport ID"),
+                            at,
+                        )
+                    })
+            })
+            .expect("stock VESC requests a setup after Refloat discovery");
+        assert!(handle.setting_read_transport_is_current(token.clone(), operation_id, at));
+        assert!(handle.mark_setting_read_transport(
+            token.clone(),
+            operation_id,
+            MobileSettingTransportStatusDto::Submitted,
+            at
+        ));
+        let response = controller_setup_reply(471_314_414, 456, 492, 10.5);
+        ingest(&handle, &token, at + 1, &vesc_frame(&response));
+        assert_eq!(
+            handle
+                .connection_telemetry_snapshot(token.clone())
+                .unwrap()
+                .pack_capacity_wh,
+            Some(777)
+        );
+        assert_eq!(
+            handle
+                .connection_vesc_motor_configuration(token.clone())
+                .unwrap()
+                .drivetrain_draft
+                .unwrap()
+                .wheel_diameter_mm,
+            "279.125"
+        );
+        assert!(handle.connection_vesc_drivetrain(token.clone()).is_none());
+        assert!(!handle.setting_read_transport_is_current(token, operation_id, at + 2));
+    }
+
+    #[test]
     fn refloat_keeps_independent_tire_facts_when_energy_is_unavailable() {
         for (chemistry, series, ah) in [
             (0, 20, 0.0),
