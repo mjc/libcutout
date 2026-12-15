@@ -17,9 +17,9 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 ## Horizon app walkthrough
 
-Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 22 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
+Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 24 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
 
-**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. On a phone, use the screen menu to jump to any of the 65 views. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
+**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. On a phone, use the screen menu to jump to any of the 71 views. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
 
 - On [Devices](horizon-apex-echo.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
 - In [Garage](horizon-apex-echo.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.
@@ -27,6 +27,14 @@ Open [the interactive app](horizon-apex-echo.html#app) or [download the offline 
 - Open [More](horizon-apex-echo.html#app/more) for accessories, permissions, your community account and support. Music preferences live inside the player. Try [camera controls](horizon-apex-echo.html#app/camera), [music and watches](horizon-apex-echo.html#app/media), [Bluetooth captures](horizon-apex-echo.html#app/captures) and [recovery states](horizon-apex-echo.html#app/recovery).
 
 The screen and group menus reset the selected example. In-app navigation keeps the current session’s draft values and searches. All vehicles, rides, maps, permissions and transfers are simulated. The prototype makes no device changes, requests no permissions and saves nothing after reload. Privacy and support links open the website.
+
+### Report a bug or an unknown device
+
+Open [Reports](horizon-apex-echo.html#app/reports) or choose **More → Report a bug**. Describe what happened, then review and send a text-only report. For an unrecognized device, choose **Device support**. You can leave the description blank and send a Bluetooth capture.
+
+Select **Record a Bluetooth capture → Unknown device → Start read-only recording**. Add a settings observation if useful, then **Stop and save**. Check the file and choose **Attach to report**. Removing it from the draft leaves it in [Bluetooth captures](horizon-apex-echo.html#app/captures). You can also start either report from a saved file.
+
+The [review](horizon-apex-echo.html#app/screen-reviewBug) shows a sample file that includes location. Try [retrying offline](horizon-apex-echo.html#app/screen-pendingBug) to see the simulated receipt. The preview records no Bluetooth traffic and sends nothing.
 
 ### Configure a vehicle
 
