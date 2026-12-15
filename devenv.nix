@@ -27,6 +27,11 @@ let
     '';
     after = [ "check:xcode-ios" ];
   };
+  iosSimulatorTestDestination =
+    "$"
+    + "{CUTOUT_IOS_TEST_DESTINATION:-"
+    + "$"
+    + "{CUTOUT_IOS_SIMULATOR_DESTINATION:-platform=iOS Simulator,name=Cutout iPhone 15 iOS 27,OS=latest}}";
   nightlyRust = pkgs.rust-bin.nightly.latest.default;
   androidMinApi = "33";
   androidApi = "37";
@@ -347,7 +352,7 @@ in
   };
   tasks."test:ios-music-monitor" = {
     exec = ''
-      destination="''${CUTOUT_IOS_TEST_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=latest}"
+      destination="${iosSimulatorTestDestination}"
       cargo cutout xcodebuild -- \
         -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
         -scheme CutoutAppIOSUnitTests \
@@ -383,7 +388,7 @@ in
     cargo cutout xcodebuild -- \
       -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
       -scheme CutoutAppIOSUnitTests \
-      -destination "''${CUTOUT_IOS_TEST_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=latest}" \
+      -destination "${iosSimulatorTestDestination}" \
       -only-testing:CutoutAppIOSUnitTests/PhoneDriveTests \
       -parallel-testing-enabled NO \
       -collect-test-diagnostics never \
@@ -391,7 +396,7 @@ in
   '';
   tasks."test:ios-locked-ride" = {
     exec = ''
-      destination="''${CUTOUT_IOS_TEST_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=latest}"
+      destination="${iosSimulatorTestDestination}"
       cargo cutout xcodebuild -- \
         -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
         -scheme CutoutAppIOSUnitTests \
@@ -410,7 +415,7 @@ in
     cargo cutout xcodebuild -- \
       -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
       -scheme CutoutMobileIOSRuntimeTests \
-      -destination "''${CUTOUT_IOS_TEST_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=latest}" \
+      -destination "${iosSimulatorTestDestination}" \
       -only-testing:CutoutMobileIOSRuntimeTests \
       -parallel-testing-enabled NO \
       -collect-test-diagnostics never \
