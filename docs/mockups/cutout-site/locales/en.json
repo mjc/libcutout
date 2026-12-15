@@ -13,10 +13,10 @@
   },
   "hero": {
     "eyebrow": "Open-source PEV ride app · Alpha",
-    "title": "Know",
-    "accent": "your ride.",
-    "fullTitle": "Know your ride",
-    "body": "Watch live gauges and battery cells, record rides on your phone, find community charging spots, and tune supported PEVs.",
+    "title": "Take the",
+    "accent": "long way.",
+    "fullTitle": "Take the long way",
+    "body": "Hear when it’s time to ease off. Find a place to plug in when a quick loop turns into an afternoon. CutOut records your route on your phone, even without cell service.",
     "note": "Ride · Pack · Map · Tune · More · Six PEV types · iPhone TestFlight alpha & Android",
     "stampTitle": "Made by a rider.",
     "stampBody": "Built with the PEV community."
@@ -116,17 +116,17 @@
     "link": "Help add or verify support for your PEV",
     "provisional": "Provisional read-only support"
   },
-  "featuresTag": "Working in the alpha",
-  "featuresTitle": "Ride, Pack, Map, Tune, and More.",
-  "featuresBody": "One local-first app for live gauges, battery cell health, GPS ride history, community charging spots, vehicle settings, and accessories.",
+  "featuresTag": "Explore features",
+  "featuresTitle": "Same speed. Steeper hill.",
+  "featuresBody": "Your speedometer tells you how fast you’re going. It can’t tell you how hard the motor is working. CutOut can sound a warning as you approach your controller’s limit. You choose how early.",
   "features": [
     {
       "title": "Ride & Pack",
-      "body": "Watch speed, battery, power, PWM headroom, temperatures, and smart-BMS cell-group voltages while riding, backed by phone PWM and controller-fault alarms and iOS Lock Screen Live Activities."
+      "body": "See your speed and battery at a glance. Check how much energy you’re using per mile or kilometer, then compare the climb with the cruise home. Choose which readings come first for each vehicle."
     },
     {
-      "title": "Live Map, history & charging spots",
-      "body": "Record GPS routes and vehicle telemetry locally without an account, review speed-colored paths and synced charts, or find and edit community charging spots offline with automatic sync on reconnect."
+      "title": "Routes & charging spots",
+      "body": "Find an outlet other riders have used and check the plug type and access notes before you detour. Add a spot offline and it’ll sync when you reconnect. Back home, trace your ride on a map colored by speed and see how your readings changed along the way."
     },
     {
       "title": "Tune your vehicle",
@@ -140,7 +140,7 @@
     "items": [
       {
         "title": "Ride",
-        "body": "Watch speed, battery, power, PWM headroom, temperatures, and smart-BMS cell-group voltages while riding, backed by phone PWM and controller-fault alarms and iOS Lock Screen Live Activities. Reorder telemetry tiles, choose your units, set PWM headroom alarm thresholds, and pick a background for the season and time of day."
+        "body": "See your speed and battery at a glance. Check how much energy you’re using per mile or kilometer, then compare the climb with the cruise home. Choose which readings come first for each vehicle."
       },
       {
         "title": "Smart-BMS cell maps",
@@ -326,8 +326,8 @@
       },
       {
         "short": "During the ride",
-        "title": "Live cockpit, alarms, and charging map",
-        "body": "Use Ride for live instruments, Map for your route and community charging spots, and compact controls for your music.",
+        "title": "Let your phone do the watching",
+        "body": "Set your alerts before you roll. If you decide to stay out longer, check the map for a place to charge at your next stop.",
         "points": [
           "Glance at speed, battery, power, PWM headroom, temperature, and Onewheel footpad state, or check Lock Screen Live Activities on iPhone.",
           "Get phone sound, haptic, and notification alerts when PWM headroom drops below your threshold or the controller reports a warning.",
@@ -560,7 +560,7 @@
     "accent": "Request an invite.",
     "intro": "CutOut is getting ready for TestFlight. Request an invitation and we’ll email you once if we select your request and a place is available. Joining the list does not provide immediate access.",
     "benefits": [
-      "Live telemetry, smart-BMS cell maps, and phone alarms",
+      "See how hard your vehicle is working and hear when to ease off",
       "Local ride recording, synced charts, and community charging spots",
       "Supported vehicle Tune controls, MELK RGB lights, and FreedConn Wi-Fi cameras",
       "Live music controls with optional on-device listening history"

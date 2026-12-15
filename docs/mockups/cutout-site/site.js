@@ -1,4 +1,4 @@
-import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-public-4';
+import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-public-5';
 
 const assetVersion = new URL(import.meta.url).search;
 const dictionaries = await Promise.all(['en', 'es'].map(async language => {

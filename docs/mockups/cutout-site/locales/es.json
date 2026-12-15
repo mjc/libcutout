@@ -13,10 +13,10 @@
   },
   "hero": {
     "eyebrow": "App de código abierto para PEV · Alfa",
-    "title": "Conoce",
-    "accent": "tu recorrido.",
-    "fullTitle": "Conoce tu recorrido",
-    "body": "Consulta indicadores y celdas de batería en directo, graba tus recorridos en el teléfono, encuentra puntos de carga de la comunidad y ajusta los PEV compatibles.",
+    "title": "Una vuelta",
+    "accent": "más.",
+    "fullTitle": "Una vuelta más",
+    "body": "Recibe un aviso cuando toque aflojar. Si sales a dar una vuelta y se te pasa la tarde, busca dónde cargar. CutOut graba la ruta en tu teléfono, incluso sin cobertura.",
     "note": "Ride · Pack · Map · Tune · More · Seis tipos de PEV · Alfa en iPhone TestFlight y Android",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."
@@ -116,17 +116,17 @@
     "link": "Ayuda a añadir o verificar soporte para tu PEV",
     "provisional": "Soporte provisional de solo lectura"
   },
-  "featuresTag": "Disponible en la alfa",
-  "featuresTitle": "Ride, Pack, Map, Tune y More.",
-  "featuresBody": "Una aplicación local para instrumentos en directo, estado de celdas de la batería, historial GPS, puntos de carga de la comunidad, ajustes del vehículo y accesorios.",
+  "featuresTag": "Ver funciones",
+  "featuresTitle": "Misma velocidad. Más pendiente.",
+  "featuresBody": "El velocímetro te dice a qué velocidad vas, pero no cuánto le cuesta al motor mantenerla. CutOut puede avisarte cuando te acerques al límite del controlador. Tú eliges con cuánto margen.",
   "features": [
     {
       "title": "Ride y Pack",
-      "body": "Consulta velocidad, batería, potencia, margen PWM, temperaturas y voltajes por grupo de celdas del BMS mientras ruedas, con alarmas en el teléfono por PWM y fallos y Actividades en directo en iOS."
+      "body": "De un vistazo ves la velocidad y la batería que te queda. Consulta cuánta energía consumes por kilómetro o por milla y compara la subida con la vuelta a casa. Elige qué datos ver primero en cada vehículo."
     },
     {
-      "title": "Live Map, historial y puntos de carga",
-      "body": "Graba rutas GPS y telemetría en local sin cuenta, revisa recorridos coloreados por velocidad y gráficas sincronizadas, o busca y edita puntos de carga de la comunidad sin conexión con sincronización al reconectar."
+      "title": "Rutas y puntos de carga",
+      "body": "Busca un enchufe que hayan usado otros riders y consulta el tipo de toma y las indicaciones de acceso antes de desviarte. Si añades un punto sin conexión, se sincroniza al recuperar la cobertura. En casa, repasa tu ruta en el mapa con colores según la velocidad y consulta los datos de cada tramo."
     },
     {
       "title": "Ajusta tu vehículo en Tune",
@@ -140,7 +140,7 @@
     "items": [
       {
         "title": "Ride",
-        "body": "Consulta velocidad, batería, potencia, margen PWM, temperaturas y voltajes por grupo de celdas del BMS mientras ruedas, con alarmas en el teléfono por PWM y fallos y Actividades en directo en iOS. Reordena bloques de telemetría, elige unidades, fija tu umbral de alarma PWM y cambia el paisaje según la estación y la hora del día."
+        "body": "De un vistazo ves la velocidad y la batería que te queda. Consulta cuánta energía consumes por kilómetro o por milla y compara la subida con la vuelta a casa. Elige qué datos ver primero en cada vehículo."
       },
       {
         "title": "Mapas de celdas de BMS inteligente",
@@ -326,8 +326,8 @@
       },
       {
         "short": "Durante el recorrido",
-        "title": "Cockpit en directo, alarmas y mapa de carga",
-        "body": "Usa Ride para los instrumentos en directo, Map para tu ruta y puntos de carga de la comunidad, y controles compactos para la música.",
+        "title": "Deja que el teléfono te avise",
+        "body": "Configura los avisos antes de salir. Si decides alargar la ruta, aprovecha la próxima parada para buscar un punto de carga en el mapa.",
         "points": [
           "Consulta velocidad, batería, potencia, margen PWM, temperatura y estado de los footpads en Onewheel, o mira la Actividad en directo en pantalla bloqueada en iPhone.",
           "Recibe alertas con sonido, vibración y notificación si el margen PWM baja de tu umbral o el controlador emite un aviso.",
@@ -560,7 +560,7 @@
     "accent": "Solicita una invitación.",
     "intro": "Estamos preparando CutOut para TestFlight. Solicita una invitación y te escribiremos una vez si seleccionamos tu solicitud y hay un lugar disponible. Apuntarte a la lista no te da acceso inmediato.",
     "benefits": [
-      "Telemetría en directo, mapas de celdas BMS y alarmas en el teléfono",
+      "Consulta cuánto esfuerzo hace el motor y recibe un aviso cuando toque aflojar",
       "Grabación local de recorridos, gráficas sincronizadas y puntos de carga de la comunidad",
       "Controles Tune compatibles, luces RGB MELK y cámaras Wi-Fi FreedConn",
       "Controles de música en directo con historial musical local opcional"

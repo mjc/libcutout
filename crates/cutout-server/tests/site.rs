@@ -96,13 +96,7 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
         homepage.headers()[header::CONTENT_TYPE],
         "text/html; charset=utf-8"
     );
-    assert!(
-        homepage
-            .text()
-            .await
-            .expect("homepage body")
-            .contains("CutOut — Know your ride.")
-    );
+    let homepage = homepage.text().await.expect("homepage body");
 
     for (path, content_type) in [
         ("/site.css", "text/css; charset=utf-8"),
@@ -135,6 +129,14 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
         if path == "/locales/en.json" || path == "/locales/es.json" {
             let locale: serde_json::Value =
                 serde_json::from_slice(&body).expect("valid locale JSON");
+            if path == "/locales/en.json" {
+                let title = locale["hero"]["fullTitle"].as_str().expect("hero title");
+                let description = locale["hero"]["body"].as_str().expect("hero copy");
+                assert!(homepage.contains(&format!("<title>CutOut — {title}.</title>")));
+                assert!(homepage.contains(&format!(
+                    r#"<meta name="description" content="{description}">"#
+                )));
+            }
             assert!(locale["signup"]["privacyTitle"].is_string(), "{path}");
             assert!(locale["signup"]["privacyRetention"].is_string(), "{path}");
             assert!(locale["signup"]["removeRequestLink"].is_string(), "{path}");
