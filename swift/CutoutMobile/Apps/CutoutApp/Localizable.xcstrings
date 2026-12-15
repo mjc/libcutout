@@ -20415,6 +20415,16 @@
         }
       }
     },
+    "lighting.swatch.white": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "White"
+          }
+        }
+      }
+    },
     "lighting.swatch.pink": {
       "localizations": {
         "en": {

@@ -54,19 +54,16 @@ struct LightingPlaybackControls: View {
     @State private var speed = 128.0
     @State private var musicEffect = 0
     @State private var sensitivity = 50.0
+    @State private var selectedFamily = "Flow"
 
-    private let capabilities = mobileMelkLightingCapabilities()
-
-    private var supportedPatternIDs: [Int] {
-        var ids = capabilities.verifiedEffectIds.map(Int.init)
-        if ids.isEmpty {
-            ids = LightingPatternCatalog.groups.first?.ids ?? [1]
-        }
-        if !ids.contains(pattern) {
-            ids.append(pattern)
-        }
-        return ids
+    private var activeFamily: LightingPatternCatalog.Group {
+        LightingPatternCatalog.groups.first(where: { $0.name == selectedFamily })
+            ?? LightingPatternCatalog.groups.first
+            ?? LightingPatternCatalog.Group(name: "Basic", ids: Array(0...227))
     }
+
+    private var quickPickIDs: [Int] { [1, 16, 22, 75] }
+    private var protocolPatternIDs: [Int] { LightingPatternCatalog.groups.flatMap(\.ids).sorted() }
 
     private let musicNames = [
         "lighting.music.effect.flow_flash",
@@ -84,20 +81,95 @@ struct LightingPlaybackControls: View {
             if page == .effects {
                 Label(localizedAppText("lighting.patterns"), systemImage: "sparkles")
                     .font(.headline)
-                Picker(
-                    localizedAppText("lighting.pattern"),
-                    selection: Binding(
-                        get: { pattern },
-                        set: { selectPattern($0, speed: UInt8(speed)) }
-                    )
+                HorizonFlatRow(
+                    title: localizedAppText("lighting.pattern_group"),
+                    subtitle: LightingPatternCatalog.groupName(for: activeFamily.name)
                 ) {
-                    ForEach(supportedPatternIDs, id: \.self) { id in
-                        Text(LightingPatternCatalog.name(for: id))
-                            .tag(id)
+                    EmptyView()
+                } trailing: {
+                    Menu {
+                        ForEach(LightingPatternCatalog.groups, id: \.name) { group in
+                            Button {
+                                selectedFamily = group.name
+                            } label: {
+                                if group.name == activeFamily.name {
+                                    Label(LightingPatternCatalog.groupName(for: group.name), systemImage: "checkmark")
+                                } else {
+                                    Text(LightingPatternCatalog.groupName(for: group.name))
+                                }
+                            }
+                        }
+                    } label: {
+                        modeChevronLabel
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                 }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("lighting.pattern")
+                .accessibilityIdentifier("lighting.effect-family")
+
+                HorizonFlatRow(
+                    title: localizedAppText("lighting.pattern"),
+                    subtitle: LightingPatternCatalog.name(for: pattern)
+                ) {
+                    EmptyView()
+                } trailing: {
+                    Menu {
+                        Section(localizedAppText("lighting.quick_picks")) {
+                            ForEach(quickPickIDs, id: \.self) { id in
+                                Button {
+                                    selectPattern(id, speed: UInt8(speed))
+                                } label: {
+                                    if pattern == id {
+                                        Label(LightingPatternCatalog.name(for: id), systemImage: "checkmark")
+                                    } else {
+                                        Text(LightingPatternCatalog.name(for: id))
+                                    }
+                                }
+                                .disabled(!protocolPatternIDs.contains(id))
+                                .accessibilityAddTraits(pattern == id ? .isSelected : [])
+                                .accessibilityIdentifier("lighting.effect.\(id)")
+                            }
+                        }
+                        Section(LightingPatternCatalog.groupName(for: activeFamily.name)) {
+                            ForEach(activeFamily.ids, id: \.self) { id in
+                                Button {
+                                    selectPattern(id, speed: UInt8(speed))
+                                } label: {
+                                    if pattern == id {
+                                        Label(LightingPatternCatalog.name(for: id), systemImage: "checkmark")
+                                    } else {
+                                        Text(LightingPatternCatalog.name(for: id))
+                                    }
+                                }
+                                .accessibilityIdentifier("lighting.effect.\(id)")
+                                .accessibilityAddTraits(pattern == id ? .isSelected : [])
+                            }
+                        }
+                        Section(localizedAppText("lighting.patterns")) {
+                            ForEach(LightingPatternCatalog.groups, id: \.name) { group in
+                                Menu(LightingPatternCatalog.groupName(for: group.name)) {
+                                    ForEach(group.ids, id: \.self) { id in
+                                        Button(LightingPatternCatalog.name(for: id)) {
+                                            selectedFamily = group.name
+                                            selectPattern(id, speed: UInt8(speed))
+                                        }
+                                        .accessibilityIdentifier("lighting.effect.\(id)")
+                                        .accessibilityAddTraits(pattern == id ? .isSelected : [])
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Text(LightingPatternCatalog.name(for: pattern))
+                                .lineLimit(1)
+                            modeChevronLabel
+                        }
+                        .foregroundStyle(RideHorizonTheme.peach)
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("lighting.pattern")
+                }
 
                 HStack {
                     Label(localizedAppText("lighting.speed"), systemImage: "speedometer")
@@ -141,57 +213,51 @@ struct LightingPlaybackControls: View {
             } else {
                 Label(localizedAppText("lighting.page.music"), systemImage: "waveform")
                     .font(.headline)
-                if capabilities.controllerMicrophone {
-                    Picker(
-                        localizedAppText("lighting.music.effect"),
-                        selection: Binding(
-                            get: { musicEffect },
-                            set: {
-                                musicEffect = $0
-                                applyMusic()
-                            }
-                        )
-                    ) {
-                        ForEach(musicNames.indices, id: \.self) { index in
-                            Text(localizedAppText(musicNames[index])).tag(index)
+                Picker(
+                    localizedAppText("lighting.music.effect"),
+                    selection: Binding(
+                        get: { musicEffect },
+                        set: {
+                            musicEffect = $0
+                            applyMusic()
                         }
+                    )
+                ) {
+                    ForEach(musicNames.indices, id: \.self) { index in
+                        Text(localizedAppText(musicNames[index])).tag(index)
                     }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("lighting.music-effect")
-                    HStack {
-                        Label(localizedAppText("lighting.sensitivity"), systemImage: "mic")
-                        Spacer()
-                        Text(localizedAppText("lighting.percent", Int64(sensitivity)))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: $sensitivity, in: 0...100, step: 1) {
-                        Text(localizedAppText("lighting.microphone_sensitivity"))
-                    } onEditingChanged: { editing in
-                        if !editing, case .music = model.requestedPlayback { applyMusic() }
-                    }
-                    .tint(RideHorizonTheme.peach)
-                    .accessibilityIdentifier("lighting.music-sensitivity")
-                    Button(localizedAppText("lighting.stop_music")) { model.stopMusic() }
-                        .buttonStyle(.bordered)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("lighting.stop-music")
-                } else {
-                    Text(localizedAppText("lighting.music.reference"))
-                        .font(.subheadline)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                        .accessibilityIdentifier("lighting.music-unavailable")
                 }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("lighting.music-effect")
+                HStack {
+                    Label(localizedAppText("lighting.sensitivity"), systemImage: "mic")
+                    Spacer()
+                    Text(localizedAppText("lighting.percent", Int64(sensitivity)))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $sensitivity, in: 0...100, step: 1) {
+                    Text(localizedAppText("lighting.microphone_sensitivity"))
+                } onEditingChanged: { editing in
+                    if !editing, case .music = model.requestedPlayback { applyMusic() }
+                }
+                .tint(RideHorizonTheme.peach)
+                .accessibilityIdentifier("lighting.music-sensitivity")
+                Button(localizedAppText("lighting.stop_music")) { model.stopMusic() }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("lighting.stop-music")
             }
         }
         .disabled(!model.isReady)
-        .padding(16)
-        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
         .onChange(of: model.requestedPlayback, initial: true) { _, playback in
             switch playback {
             case .effect(let selected, let selectedSpeed):
                 pattern = Int(selected)
                 speed = Double(selectedSpeed)
+                if let group = LightingPatternCatalog.groups.first(where: { $0.ids.contains(Int(selected)) }) {
+                    selectedFamily = group.name
+                }
             case .music(let selected, let gain):
                 musicEffect = Int(selected)
                 sensitivity = Double(gain)
@@ -203,10 +269,19 @@ struct LightingPlaybackControls: View {
 
     func selectPattern(_ id: Int, speed: UInt8) {
         pattern = id
+        if let group = LightingPatternCatalog.groups.first(where: { $0.ids.contains(id) }) {
+            selectedFamily = group.name
+        }
         model.setPlayback(.effect(pattern: UInt8(id), speed: speed))
     }
 
     private func applyMusic() {
         model.setPlayback(.music(effect: UInt8(musicEffect), sensitivity: UInt8(sensitivity)))
+    }
+
+    private var modeChevronLabel: some View {
+        Image(systemName: "chevron.up.chevron.down")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(RideHorizonTheme.peach)
     }
 }

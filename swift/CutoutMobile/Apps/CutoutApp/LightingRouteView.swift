@@ -41,8 +41,22 @@ struct LightingRouteView: View {
                 HorizonScreenHeader(
                     style: .detail(onBack: onBack),
                     title: localizedAppText("lighting.title"),
-                    subtitle: model.isReady ? "LED strip · Connected" : "LED strip"
-                )
+                    subtitle: model.isReady
+                        ? "\(model.accessoryAlias ?? model.peripheralName ?? localizedAppText("lighting.led_strip")) · \(localizedAppText("lighting.connection.connected"))"
+                        : localizedAppText("lighting.led_strip")
+                ) {
+                    Button {
+                        showsPairing = true
+                    } label: {
+                        Image(systemName: "info.circle")
+                            .font(.title3)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localizedAppText("lighting.accessory.details"))
+                    .accessibilityIdentifier("lighting.accessory-details")
+                }
                 .padding(.horizontal, -20)
                 if model.isReady {
                     readyControls
@@ -93,6 +107,7 @@ struct LightingRouteView: View {
     private var readyControls: some View {
         VStack(alignment: .leading, spacing: 0) {
             LightingPowerToggle(model: model)
+            LightingModeRow(selection: $page)
             LightingControlSurface(model: model, page: page, hue: $hue, saturation: $saturation)
             LightingBrightnessControl(brightness: $brightness, isEnabled: model.isReady, onCommit: commitBrightness)
             LightingScheduleCard(
@@ -140,20 +155,6 @@ private struct LightingScreenHeader: View {
     }
 }
 
-private struct LightingPagePicker: View {
-    @Binding var selection: LightingControlPage
-
-    var body: some View {
-        Picker(localizedAppText("lighting.controls"), selection: $selection) {
-            ForEach(LightingControlPage.allCases, id: \.self) { page in
-                Text(page.title).tag(page)
-            }
-        }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("lighting.control-page")
-    }
-}
-
 private struct LightingControlSurface: View {
     let model: LightingRouteModel
     let page: LightingControlPage
@@ -166,9 +167,6 @@ private struct LightingControlSurface: View {
             case .color:
                 LightingColorControls(model: model, hue: $hue, saturation: $saturation)
             case .effects, .music:
-                LightingCard {
-                    LightingPowerToggle(model: model)
-                }
                 LightingPlaybackControls(model: model, page: page)
             }
         }
@@ -194,6 +192,39 @@ private struct LightingPowerToggle: View {
             .tint(RideHorizonTheme.peach)
             .disabled(!model.isReady)
             .accessibilityIdentifier("lighting.power")
+        }
+    }
+}
+
+private struct LightingModeRow: View {
+    @Binding var selection: LightingControlPage
+
+    var body: some View {
+        HorizonFlatRow(title: selection.title) {
+            EmptyView()
+        } trailing: {
+            Menu {
+                ForEach(LightingControlPage.allCases, id: \.self) { page in
+                    Button {
+                        selection = page
+                    } label: {
+                        if selection == page {
+                            Label(page.title, systemImage: "checkmark")
+                        } else {
+                            Text(page.title)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.peach)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(localizedAppText("lighting.controls"))
+            .accessibilityValue(selection.title)
+            .accessibilityIdentifier("lighting.control-page")
         }
     }
 }
@@ -405,6 +436,7 @@ private struct LightingQuickSwatch: Identifiable, Equatable {
     }
 
     static let defaults: [LightingQuickSwatch] = [
+        LightingQuickSwatch(id: "white", labelKey: "lighting.swatch.white", red: 255, green: 255, blue: 255),
         LightingQuickSwatch(id: "amber", labelKey: "lighting.swatch.amber", red: 255, green: 142, blue: 83),
         LightingQuickSwatch(id: "pink", labelKey: "lighting.swatch.pink", red: 255, green: 158, blue: 187),
         LightingQuickSwatch(id: "lilac", labelKey: "lighting.swatch.lilac", red: 193, green: 158, blue: 255),

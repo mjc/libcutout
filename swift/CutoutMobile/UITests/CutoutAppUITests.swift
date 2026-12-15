@@ -4236,16 +4236,20 @@ final class CutoutAppUITests: XCTestCase {
         XCTAssertTrue(app.buttons["lighting.quick-preset.blue"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["lighting.quick-preset.night"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["lighting.mark-confirmed"].exists)
-        app.segmentedControls["lighting.control-page"].buttons["Effects"].tap()
+        app.buttons["lighting.control-page"].tap()
+        app.buttons["Effects"].tap()
+        XCTAssertTrue(app.buttons["lighting.effect-family"].waitForExistence(timeout: 5))
+        app.buttons["lighting.pattern"].tap()
         let effect = app.buttons.matching(identifier: "lighting.effect.1").firstMatch
         if !effect.isHittable { app.swipeUp() }
         XCTAssertTrue(effect.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(effect.isEnabled)
         XCTAssertTrue(effect.isSelected, "The active effect must expose its selection state to VoiceOver")
         XCTAssertTrue(app.descendants(matching: .any)["lighting.effect-speed"].exists)
-        app.segmentedControls["lighting.control-page"].buttons["Music"].tap()
+        app.buttons["lighting.control-page"].tap()
+        app.buttons["Music"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["lighting.music-sensitivity"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.segmentedControls["lighting.control-page"].buttons["Schedule"].exists)
+        XCTAssertFalse(app.buttons["lighting.control-page"].buttons["Schedule"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["lighting.schedule"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["melk.validation"].exists)
     }
