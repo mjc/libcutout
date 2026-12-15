@@ -1,4 +1,4 @@
-import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-horizon';
+import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-public-2';
 
 const assetVersion = new URL(import.meta.url).search;
 const dictionaries = await Promise.all(['en', 'es'].map(async language => {
@@ -7,7 +7,8 @@ const dictionaries = await Promise.all(['en', 'es'].map(async language => {
   return [language, await response.json()];
 }));
 const copy = Object.fromEntries(dictionaries);
-const pages = new Set(['home', 'guide', 'support', 'about', 'signup', 'privacy', 'remove-request']);
+const pages = new Set(['home', 'roadmap', 'guide', 'support', 'about', 'signup', 'privacy', 'remove-request']);
+let selectedVehicle = 'euc';
 let selectedFeature = 0;
 let state = readLocation();
 let signupValues = { email: '', pev_type: '', pev_model: '', requested_accessories: '' };
@@ -55,38 +56,79 @@ const href = page => `?page=${page}&lang=${state.language}`;
 const link = (page, label, className = '') => `<a href="${href(page)}" data-page="${page}" class="${className}"${state.page === page ? ' aria-current="page"' : ''}>${escape(label)}</a>`;
 function readLocation() {
   const query = new URLSearchParams(location.search);
-  return { page: pages.has(query.get('page')) ? query.get('page') : 'home', language: copy[query.get('lang')] ? query.get('lang') : 'en' };
+  return { page: pages.has(query.get('page')) ? query.get('page') : 'home', language: Object.hasOwn(copy,query.get('lang')) ? query.get('lang') : 'en' };
 }
-function screenshot(file, alt, className = '', loading = 'lazy') {
-  return `<figure class="screen-shot ${className}"><img src="/assets/screenshots/en/${file}${assetVersion}" alt="${escape(alt)}" loading="${loading}" decoding="async"></figure>`;
+function horizon() {
+  // Keep the foreground trail and ridgelines in the same coordinate space as the sunset.
+  const ridge = (points, color) => {
+    let d = 'M0 660';
+    for (let i = 1; i < points.length; i++) {
+      const [x0, y0] = points[i-1];
+      const [x1, y1] = points[i];
+      for (let x = x0; x < x1; x += 3) {
+        const slope = y0 + (y1-y0) * (x-x0)/(x1-x0);
+        const y = slope + 3*Math.sin(x/13 + y0) + 2*Math.sin(x/4) + Math.sin(x*3);
+        d += 'L'+x+' '+Math.round(y);
+      }
+    }
+    return '<path fill="'+color+'" d="'+d+'L1440 '+points.at(-1)[1]+'V660Z"/>';
+  };
+  const stars = Array.from({length:115}, (_,i) =>
+    '<circle cx="'+((i*919)%1440)+'" cy="'+((i*i*173)%275)+'" r="'+(i%7===0?1.4:0.8)+'"/>'
+  ).join('');
+  return `<svg class="vista" viewBox="0 0 1440 660" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x2="0" y2="1">
+        <stop stop-color="#151322"/><stop offset=".28" stop-color="#49335d"/>
+        <stop offset=".52" stop-color="#b75d76"/><stop offset=".68" stop-color="#ffae75"/>
+      </linearGradient>
+      <radialGradient id="glow"><stop stop-color="#ffda92"/><stop offset="1" stop-color="#ff8d60" stop-opacity="0"/></radialGradient>
+      <linearGradient id="road" x2="0" y2="1">
+        <stop stop-color="#ffefc1"/><stop offset="1" stop-color="#fa755e"/>
+      </linearGradient>
+      <path id="trail" d="M877 481 C745 490 980 499 842 518 C624 548 650 570 798 591 C937 612 881 646 734 675 L805 675 C939 632 925 603 798 584 C663 565 640 550 844 520 C984 500 758 491 877 481"/>
+      <filter id="bloom" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
+    </defs>
+    <path fill="url(#sky)" d="M0 0H1440V660H0Z"/>
+    <g fill="#fff1da" opacity=".6">${stars}</g>
+    <ellipse cx="851" cy="405" rx="430" ry="335" fill="url(#glow)"/>
+    <circle cx="823" cy="405" r="73" fill="#fff1be"/>
+    <path d="M610 311h140m-48 12h98m-75 37h63m400-65h153m-55 11h111" stroke="#ffecce" stroke-opacity=".33" stroke-width="2"/>
+    ${ridge([[0,345],[445,292],[574,362],[683,312],[780,386],[872,407],[1048,320],[1163,367],[1288,303],[1361,344],[1440,318]],'#d57268')}
+    ${ridge([[0,380],[499,343],[651,404],[716,372],[853,442],[907,403],[997,389],[1199,398],[1344,366],[1440,295]],'#9a4d64')}
+    ${ridge([[0,340],[430,381],[585,359],[785,451],[844,446],[948,464],[1101,424],[1192,421],[1328,374],[1440,335]],'#663952')}
+    ${ridge([[0,340],[485,380],[611,438],[728,452],[877,482],[1095,459],[1316,410],[1440,368]],'#39253f')}
+    ${ridge([[0,391],[460,399],[641,472],[772,497],[1013,486],[1113,514],[1298,445],[1440,416]],'#191422')}
+    <use href="#trail" fill="#ff805b" filter="url(#bloom)"/><use href="#trail" fill="url(#road)"/>
+  </svg>`;
 }
-function featureScreenshot(index, t) {
-  const screenshots = [
-    ['euc-main.png', t.screenshots.live],
-    ['ride-tracking.png', t.screenshots.history],
-    ['charging-map.png', t.screenshots.charging]
-  ];
-  const [file, alt] = screenshots[index];
-  return screenshot(file, alt);
+
+function screen(name, alt = '', eager = false) {
+  return `<img class="product-screen" src="/assets/horizon/${name}.jpg${assetVersion}" alt="${escape(alt)}" width="390" height="814" loading="${eager ? 'eager' : 'lazy'}" decoding="async">`;
 }
-function guideScreenshot(index, t) {
-  if (index === 0) return '';
-  const screenshots = [
-    ['euc-main.png', t.screenshots.live],
-    ['ride-tracking.png', t.screenshots.history]
-  ];
-  const [file, alt] = screenshots[index - 1];
-  return screenshot(file, alt);
+function vehicleSelector(t) {
+  const items = t.vehicles.items;
+  return `<div class="vehicle-picker wrap" role="group" aria-label="${escape(t.vehicles.title)}">
+    ${items.map(({ kind, name }) => `<button type="button" data-vehicle="${kind}" aria-pressed="${kind === selectedVehicle}" aria-controls="ride-screen">
+      ${vehicleIcon(kind)}<span>${escape(name)}</span></button>`).join('')}
+  </div>`;
 }
-function header(t) {
-  return `<a class="skip" href="#main">${escape(t.skip)}</a><header class="site-header"><div class="wrap header-inner"><a class="brand" data-page="home" href="${href('home')}"><img src="assets/app-icon.png" alt="" width="40" height="40">CutOut</a><nav class="nav" id="site-navigation" aria-label="${escape(t.navigation)}">${link('home',t.nav.app)}${link('guide',t.nav.guide)}${link('support',t.nav.support)}</nav><div class="header-actions"><label class="language">${icon('globe')}<select id="language" aria-label="${escape(t.language)}"><option value="en"${state.language === 'en' ? ' selected' : ''}>English</option><option value="es"${state.language === 'es' ? ' selected' : ''}>Español</option></select></label>${link('signup',t.signup.join,'button header-signup') }<button class="menu-toggle" aria-label="${escape(t.menu)}" aria-controls="site-navigation" aria-expanded="false">${icon('menu')}</button></div></div></header>`;
+function hero(t) {
+  const vehicle = t.vehicles.items.find(v => v.kind === selectedVehicle);
+  return `<section class="hero">
+    ${horizon()}
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">${escape(t.hero.eyebrow)}</p>
+        <h1>${escape(t.hero.title)} <span>${escape(t.hero.accent)}</span></h1>
+        <p class="lead">${escape(t.hero.body)}</p>
+        <div class="actions">${link('signup', t.signup.join,'button')}<a class="button secondary" href="#features">${escape(t.featuresTag)} ${icon('arrow')}</a></div>
+      </div>
+      <div id="ride-screen">${screen(vehicle.kind, vehicle.name + ' · Horizon Ride', true)}</div>
+    </div>
+  </section>${vehicleSelector(t)}`;
 }
-function footer(t) {
-  return `<footer class="site-footer"><div class="wrap"><div class="footer-top"><div><a class="brand" href="${href('home')}" data-page="home">CutOut<span aria-hidden="true" style="color:var(--yellow)">↗</span></a><p>${escape(t.footer.description)}</p></div><div class="footer-links">${link('about',t.nav.about)}${link('guide',t.nav.guide)}${link('support',t.nav.support)}${link('privacy',t.footer.signupPrivacy)}<a href="https://cutout.lol/privacy-policy/">${escape(t.footer.privacy)}</a><a href="https://github.com/mjc/libcutout">GitHub ${icon('arrow')}</a></div></div><div class="footer-bottom"><span>© 2026 CutOut</span><span>${escape(t.footer.built)}</span></div></div></footer>`;
-}
-function routeArt() {
-  return `<svg class="route-art" viewBox="0 0 780 670" aria-hidden="true"><defs><pattern id="grid" width="68" height="68" patternTransform="rotate(-22)" patternUnits="userSpaceOnUse"><path d="M68 0H0v68" fill="none" stroke="#49394b" stroke-width="1"/></pattern></defs><rect width="780" height="670" fill="url(#grid)"/><path d="M160 85c150-80 170 125 320 20s260 65 185 155-20 130-140 170S180 650 75 490 45 145 160 85Z" fill="none" stroke="#60445c" stroke-width="1"/><path d="M205 140c140-65 100 140 245 25s195 65 120 150 5 90-110 135S210 580 130 450 115 190 205 140Z" fill="none" stroke="#60445c" stroke-width="1"/><path d="M90 545c90-30 160 25 190-105s-5-120 100-180 100 30 170-30 10-100 130-120" stroke="#7C4764" stroke-width="20" fill="none"/><path d="M90 545c90-30 160 25 190-105s-5-120 100-180 100 30 170-30 10-100 130-120" stroke="#FFAD83" stroke-width="3" stroke-dasharray="1 9" stroke-linecap="round" fill="none"/><circle cx="90" cy="545" r="7" fill="#FFC248"/><circle cx="680" cy="110" r="7" fill="#FFAD83"/></svg>`;
-}
+
 function vehicleIcon(kind) {
   const shapes = {
     onewheel:'<circle cx="32" cy="28" r="12"/><path d="M8 27h12m24 0h12M7 31h13m24 0h13M28 20v16m8-16v16"/>',
@@ -98,24 +140,135 @@ function vehicleIcon(kind) {
   };
   return `<svg class="vehicle-icon" viewBox="0 0 64 52" aria-hidden="true">${shapes[kind]}</svg>`;
 }
+function brand() {
+  return `<a class="brand" data-page="home" href="${href('home')}">
+    <svg viewBox="0 0 27 26" aria-hidden="true"><path d="M27 1H12L0 13V25H15L22 18H8V15L15 8H21Z M27 10L12 25H20L27 18Z"/></svg>CutOut</a>`;
+}
+function header(t) {
+  const navigation = ['home','guide','roadmap','support'];
+  return `<a class="skip" href="#main">${escape(t.skip)}</a>
+    <header class="site-header"><div class="wrap header-inner">
+      ${brand()}
+      <nav class="nav" id="site-navigation" aria-label="${escape(t.navigation)}">
+        ${navigation.map(key => link(key,key === 'home' ? t.nav.app : t.nav[key])).join('')}
+        ${link('signup',t.signup.join,'menu-signup')}
+      </nav>
+      <div class="header-actions">
+        <label class="language">${icon('globe')}<select id="language" aria-label="${escape(t.language)}">
+          <option value="en"${state.language === 'en' ? ' selected' : ''}>English</option>
+          <option value="es"${state.language === 'es' ? ' selected' : ''}>Español</option>
+        </select></label>
+        ${link('signup',t.signup.join,'button header-signup')}
+        <button class="menu-toggle" aria-label="${escape(t.menu)}" aria-controls="site-navigation" aria-expanded="false">${icon('menu')}</button>
+      </div>
+    </div></header>`;
+}
+function footer(t) {
+  return `<footer class="site-footer"><div class="wrap">
+    <div class="footer-top">
+      <div>${brand()}<p>${escape(t.footer.description)}</p></div>
+      <div class="footer-links">
+        ${['about','guide','roadmap','support'].map(page=>link(page,t.nav[page])).join('')}
+        ${link('privacy',t.footer.signupPrivacy)}
+        <a href="https://cutout.lol/privacy-policy/">${escape(t.footer.privacy)}</a>
+        <a href="https://github.com/mjc/libcutout">GitHub ${icon('arrow')}</a>
+      </div>
+    </div>
+    <div class="footer-bottom"><span>© 2026 CutOut</span><span>${escape(t.footer.built)}</span></div>
+  </div></footer>`;
+}
+
 function vehicles(t) {
-  return `<section class="section vehicles-section wrap" id="vehicles"><div class="section-heading"><div><p class="eyebrow">${escape(t.vehicles.tag)}</p><h2>${escape(t.vehicles.title)}</h2></div><p>${escape(t.vehicles.body)}</p></div><div class="vehicle-grid">${t.vehicles.items.map(vehicle=>`<article class="vehicle-card">${vehicleIcon(vehicle.kind)}<h3>${escape(vehicle.name)}</h3><p>${escape(vehicle.detail)}</p><span class="coverage-label ${vehicle.owned ? 'owned' : 'needed'}">${vehicle.owned ? icon('check') : icon('plus')}${escape(vehicle.owned ? t.vehicles.owned : t.vehicles.needed)}</span></article>`).join('')}</div>${link('support',t.vehicles.link,'text-link')}</section>`;
+  const v = t.vehicles;
+  return `<section class="band" id="vehicles"><div class="section wrap">
+    <div class="section-heading"><p class="eyebrow">${escape(v.tag)}</p><h2>${escape(v.title)}</h2><p class="lead">${escape(v.body)}</p></div>
+    <ul class="vehicle-list">${v.items.map(item=>`<li>${vehicleIcon(item.kind)}
+      <div><h3>${escape(item.name)}</h3><p>${escape(item.alphaStatus)}</p>
+      <small class="${item.owned ? 'owned' : 'needed'}">${escape(item.owned ? v.owned : v.needed)}</small><details><summary>${escape(item.detail)}</summary><p>${escape(item.libraryNote)}</p></details></div>
+    </li>`).join('')}</ul>
+    ${link('support',v.link,'text-link')}
+  </div></section>`;
+}
+function featureList(t) {
+  return [
+
+    {...t.capabilities.items[0], image:'euc'},
+    {...t.capabilities.items[1], image:'pack'},
+    {...t.features[1], image:'map'},
+    {...t.features[2], image:'tune', points:t.tune.points},
+    {...t.accessories[0],title:t.accessories[0].tag,image:'lighting'},
+    {...t.accessories[1],title:t.accessories[1].tag,image:'camera'},
+    {...t.soundtrack,title:t.soundtrack.tag,image:'detail'}
+  ];
+}
+function features(t) {
+  const items = featureList(t);
+  return `<section class="section wrap" id="features">
+    <div class="section-heading"><p class="eyebrow">${escape(t.featuresTag)}</p>
+      <h2>${escape(t.featuresTitle)}</h2><p class="lead">${escape(t.featuresBody)}</p></div>
+    <div class="feature-stage">
+      <div class="feature-tabs">
+        ${items.map(({title,body,image,points},index)=>`<h3>
+          <button class="feature-tab" data-feature="${index}" aria-expanded="${selectedFeature===index}" aria-controls="feature-${index}">
+            ${escape(title)}${icon('plus')}
+          </button></h3>
+          <div class="feature-body" id="feature-${index}" ${selectedFeature===index?'':'hidden'}>
+            <p>${escape(body)}</p>
+            ${points ? '<ul>'+points.map(point=>`<li>${escape(point)}</li>`).join('')+'</ul>' : ''}
+            ${screen(image,title)}
+          </div>`).join('')}
+      </div>
+      <div class="feature-preview" aria-hidden="true">${screen(items[selectedFeature].image)}</div>
+    </div>
+    ${link('guide',t.stepsLink,'text-link')}
+  </section>`;
+}
+function platforms(t) {
+  return `<section class="section wrap">
+    <div class="section-heading"><h2>${escape(t.platforms.tag)}</h2></div>
+    <div class="steps-grid">${t.platforms.items.map(({title,body,status})=>`<article>
+      <h3>${escape(title)}</h3><strong>${escape(status)}</strong><p>${escape(body)}</p>
+    </article>`).join('')}</div></section>`;
 }
 function home(t) {
-  return `<section class="hero"><div class="wrap hero-grid"><div class="hero-copy"><p class="eyebrow">${escape(t.hero.eyebrow)}</p><h1>${escape(t.hero.title)}<br><span>${escape(t.hero.accent)}</span></h1><p class="lead">${escape(t.hero.body)}</p><div class="actions">${link('signup',t.signup.join,'button')}${link('guide',t.nav.guide,'button secondary')}</div><p class="hero-note">${escape(t.hero.note)}</p></div><div class="hero-art">${routeArt()}${screenshot('euc-main.png',t.screenshots.live,'hero-screenshot','eager')}</div></div></section><div class="feature-strip"><div class="wrap strip-inner">${t.features.map((feature,index) => `<div class="strip-item">${icon(['ride','map','plug'][index])}${escape(feature.title)}</div>`).join('')}</div></div>${vehicles(t)}<section class="section wrap" id="features"><div class="section-heading"><div><p class="eyebrow">${escape(t.featuresTag)}</p><h2>${escape(t.featuresTitle)}</h2></div><p>${escape(t.featuresBody)}</p></div><div class="feature-stage"><div class="feature-tabs">${t.features.map((feature,index) => `<button class="feature-tab" data-feature="${index}" aria-pressed="${selectedFeature === index}" aria-controls="feature-preview">${icon(['ride','map','plug'][index])}<span><span class="feature-title">${escape(feature.title)}</span><span class="feature-body">${escape(feature.body)}</span></span><span class="arrow">${icon('arrow')}</span></button>`).join('')}</div><div><div class="feature-preview" id="feature-preview">${featureScreenshot(selectedFeature,t)}</div></div></div></section>${accessories(t)}${tuneMarketing(t)}<section class="section steps-section wrap"><div class="steps-grid">${t.steps.map((step,index) => `<article><span class="step-number">0${index+1}</span><h3>${escape(step.title)}</h3><p>${escape(step.body)}</p></article>`).join('')}</div>${link('guide',t.stepsLink,'text-link')}</section><section class="section soundtrack-section"><div class="wrap soundtrack-grid"><div><p class="eyebrow">${escape(t.soundtrack.tag)}</p><h2>${escape(t.soundtrack.title)}</h2><p class="lead">${escape(t.soundtrack.body)}</p></div>${screenshot('ride-music-history.png',t.screenshots.musicHistory)}</div></section><section class="section wrap"><div class="section-heading"><div><p class="eyebrow">${escape(t.openSource.tag)}</p><h2>${escape(t.openSource.title)}</h2></div><p>${escape(t.openSource.body)}</p></div>${link('about',t.openSource.link,'text-link')}</section>${cta(t)}`;
+  return `${hero(t)}${features(t)}${vehicles(t)}${platforms(t)}
+    <section class="band"><div class="section wrap split">
+      <div><p class="eyebrow">${escape(t.nav.roadmap)}</p><h2>${escape(t.roadmap.title)}</h2>
+        <p class="lead">${escape(t.roadmap.body)}</p>${link('roadmap',t.nav.roadmap,'text-link')}</div>
+      ${screen('community', t.nav.roadmap + ' · Community')}
+    </div></section>
+    <section><div class="section wrap split">
+      <div><p class="eyebrow">${escape(t.openSource.tag)}</p><h2>${escape(t.openSource.title)}</h2></div>
+      <div><p class="lead">${escape(t.openSource.body)}</p>${link('about',t.openSource.link,'text-link')}</div>
+    </div></section>${cta(t)}`;
 }
-function accessories(t) {
-  return t.accessories.map((accessory,index) => `<section class="section wrap"><div class="soundtrack-grid ${index === 1 ? 'without-preview' : ''}"><div><p class="eyebrow">${escape(accessory.tag)}</p><h2>${escape(accessory.title)}</h2><p class="lead">${escape(accessory.body)}</p>${link('support',accessory.link,'text-link')}</div>${index === 0 ? screenshot('rgb.jpg',t.screenshots.rgb) : ''}</div></section>`).join('');
+function roadmap(t) {
+  const plan = t.roadmap;
+  return `<section class="page-intro"><div class="wrap">
+    <p class="eyebrow">${escape(t.nav.roadmap)}</p><h1>${escape(plan.title)}</h1>
+    <p class="lead">${escape(plan.body)}</p>
+  </div></section>
+  <div class="section wrap">
+    ${plan.items.map((item,index)=>`<article class="roadmap-item">
+      <div><span class="step-number">${String(index+1).padStart(2,'0')}</span><h2>${escape(item.title)}</h2></div>
+      <p>${escape(item.body)}</p></article>`).join('')}
+  </div>${cta(t)}`;
 }
-function tuneMarketing(t) {
-  return `<section class="section tune-section"><div class="wrap soundtrack-grid"><div><p class="eyebrow">${escape(t.tune.tag)}</p><h2>${escape(t.tune.title)}</h2><p class="lead">${escape(t.tune.body)}</p></div>${screenshot('tune.png',t.screenshots.tune)}</div></section>`;
+function guideScreenshot(index, t) {
+  const image = ['tune','charging','detail'][index];
+  return image ? screen(image,t.guide.sections[index].short) : '';
 }
+
 function about(t) {
-  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.about)}</p><h1>${escape(t.about.title)}</h1><p class="lead">${escape(t.about.body)}</p></div></section><section class="section wrap"><div class="steps-grid">${t.about.sections.map(section => `<article><h2 class="about-heading">${escape(section.title)}</h2><p>${escape(section.body)}</p></article>`).join('')}</div><div class="actions"><a class="button" href="https://github.com/mjc/libcutout">${escape(t.about.source)}${icon('arrow')}</a>${link('support',t.about.faq,'text-link')}</div></section>${cta(t)}`;
+  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.about)}</p><h1>${escape(t.about.title)}</h1><p class="lead">${escape(t.about.body)}</p></div></section><section class="section wrap"><div class="steps-grid about-sections">${t.about.sections.map(section => `<article><h2 class="about-heading">${escape(section.title)}</h2><p>${escape(section.body)}</p></article>`).join('')}</div><div class="actions"><a class="button" href="https://github.com/mjc/libcutout">${escape(t.about.source)}${icon('arrow')}</a>${link('support',t.about.faq,'text-link')}</div></section>${cta(t)}`;
 }
 function cta(t) { return `<section class="cta-section"><div class="wrap cta-inner"><h2>${escape(t.cta)}</h2>${link('signup',t.signup.join,'button')}</div></section>`; }
 function guide(t) {
-  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.guide)}</p><h1>${escape(t.guide.title)}</h1><p class="lead">${escape(t.guide.body)}</p></div></section><div class="wrap guide-layout"><nav class="guide-nav" aria-label="${escape(t.guide.contents)}">${t.guide.sections.map((section,index) => `<a href="#step-${index}"><span>0${index+1}</span>${escape(section.short)}</a>`).join('')}</nav><div>${t.guide.sections.map((section,index) => `<section class="guide-section${index === 0 ? ' guide-section-copy-only' : ''}" id="step-${index}"><div><span class="step-number">0${index+1}</span><h2>${escape(section.title)}</h2><p>${escape(section.body)}</p><ul>${section.points.map(point=>`<li>${escape(point)}</li>`).join('')}</ul></div>${guideScreenshot(index,t)}</section>`).join('')}<aside class="callout"><h3>${escape(t.guide.compatibilityTitle)}</h3><p>${escape(t.guide.compatibilityBody)}</p>${link('support',t.guide.compatibilityLink,'text-link')}</aside></div></div>${cta(t)}`;
+  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.guide)}</p><h1>${escape(t.guide.title)}</h1><p class="lead">${escape(t.guide.body)}</p></div></section><div class="wrap guide-layout"><nav class="guide-nav" aria-label="${escape(t.guide.contents)}">${t.guide.sections.map((section,index) => `<a href="#step-${index}"><span>0${index+1}</span>${escape(section.short)}</a>`).join('')}</nav><div>${t.guide.sections.map((section,index) => `<section class="guide-section" id="step-${index}"><div><span class="step-number">0${index+1}</span><h2>${escape(section.title)}</h2><p>${escape(section.body)}</p><ul>${section.points.map(point=>`<li>${escape(point)}</li>`).join('')}</ul></div>${guideScreenshot(index,t)}</section>`).join('')}<aside class="callout"><h3>${escape(t.guide.compatibilityTitle)}</h3><p>${escape(t.guide.compatibilityBody)}</p>${link('support',t.guide.compatibilityLink,'text-link')}</aside></div></div>
+  <section class="section band"><div class="wrap">
+    <h2>${escape(t.capabilities.tag)}</h2>
+    <div class="guide-more">${t.capabilities.items.slice(2).map(item=>`<article><h3>${escape(item.title)}</h3><p>${escape(item.body)}</p></article>`).join('')}</div>
+  </div></section>${cta(t)}`;
 }
 function support(t) {
   return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.support)}</p><h1>${escape(t.support.title)}</h1><p class="lead">${escape(t.support.body)}</p></div></section><div class="wrap support-layout"><section><label class="search">${icon('search')}<input type="search" id="faq-search" placeholder="${escape(t.support.search)}" aria-label="${escape(t.support.search)}"></label><h2 class="faq-heading">${escape(t.support.faq)}</h2><div class="faq">${t.support.questions.map((question,index)=>`<details data-faq="${index}"><summary>${escape(question.title)}${icon('plus')}</summary><p>${escape(question.body)}</p>${question.items ? `<ul>${question.items.map(item => `<li><strong>${escape(item.title)}</strong><br>${escape(item.body)} <a href="${escape(item.url)}">${escape(item.link)}</a></li>`).join('')}</ul>` : ''}</details>`).join('')}</div><p class="no-results" hidden>${escape(t.support.empty)}</p></section><aside class="support-aside">${icon('help')}<h2>${escape(t.support.contactTitle)}</h2><p>${escape(t.support.contactBody)}</p><a class="button" href="https://github.com/mjc/libcutout/issues/new?title=CutOut%20support%20request">${escape(t.support.contactLink)}${icon('arrow')}</a><p class="small">${escape(t.support.publicNote)}</p><hr style="border:0;border-top:1px solid #cbd1bf;margin:24px 0"><p class="small">${escape(t.support.reportNote)}</p></aside></div>`;
@@ -515,8 +668,9 @@ function render() {
   const t = copy[state.language];
   document.documentElement.lang = state.language;
   const title = state.page === 'home' ? t.hero.fullTitle : state.page === 'signup' ? t.signup.join : state.page === 'privacy' ? t.signup.privacyTitle : state.page === 'remove-request' ? t.signup.removeTitle : t.nav[state.page];
+  document.querySelector('meta[name="description"]').content = t[state.page]?.body ?? t.hero.body;
   document.title = `${title} — CutOut`;
-  app.innerHTML = `${header(t)}<main id="main" tabindex="-1">${({home,guide,support,about,signup,privacy:signupPrivacy,'remove-request':removalRequest})[state.page](t)}</main>${footer(t)}`;
+  app.innerHTML = `${header(t)}<main id="main" tabindex="-1">${({home,roadmap,guide,support,about,signup,privacy:signupPrivacy,'remove-request':removalRequest})[state.page](t)}</main>${footer(t)}`;
   if (['signup', 'remove-request'].includes(state.page)) initializeSignup();
 }
 function navigate(page) {
@@ -530,16 +684,35 @@ function navigate(page) {
 app.addEventListener('click', event => {
   if (event.target.closest('#signup-retry-setup')) { retrySignupSetup(); return; }
   const route = event.target.closest('a[data-page]');
-  if (route && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) { event.preventDefault(); navigate(route.dataset.page); }
+  if (route && !event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.shiftKey && event.button === 0) { event.preventDefault(); navigate(route.dataset.page); }
   const menu = event.target.closest('.menu-toggle');
   if (menu) { const open = menu.getAttribute('aria-expanded') !== 'true'; menu.setAttribute('aria-expanded',String(open)); document.querySelector('#site-navigation').dataset.open = String(open); }
+  const vehicle = event.target.closest('[data-vehicle]');
+  if (vehicle) {
+    selectedVehicle = vehicle.dataset.vehicle;
+    document.querySelectorAll('[data-vehicle]').forEach(button => button.setAttribute('aria-pressed',String(button === vehicle)));
+    document.querySelector('#ride-screen').innerHTML = screen(selectedVehicle,vehicle.textContent.trim()+' · Horizon Ride',true);
+  }
   const feature = event.target.closest('[data-feature]');
   if (feature) {
-    selectedFeature = Number(feature.dataset.feature);
-    document.querySelectorAll('[data-feature]').forEach(button => button.setAttribute('aria-pressed',String(button === feature)));
-    document.querySelector('#feature-preview').innerHTML = featureScreenshot(selectedFeature,copy[state.language]);
+    const index = Number(feature.dataset.feature);
+    const expanded = feature.getAttribute('aria-expanded') === 'true';
+    document.querySelectorAll('[data-feature]').forEach(button => {
+      const show = !expanded && button === feature;
+      button.setAttribute('aria-expanded',String(show));
+      document.getElementById(button.getAttribute('aria-controls')).hidden = !show;
+    });
+    selectedFeature = index;
+    document.querySelector('.feature-preview').innerHTML = screen(featureList(copy[state.language])[index].image);
+    if (feature.getBoundingClientRect().top < 0) feature.scrollIntoView({block:'start'});
   }
 });
+app.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  const button = app.querySelector('.menu-toggle[aria-expanded=true]');
+  if (button) { button.click(); button.focus(); }
+});
+
 app.addEventListener('change', event => {
   if (event.target.id === 'language') { if (['signup', 'remove-request'].includes(state.page)) destroySignupWidget(); state.language = event.target.value; history.replaceState(null,'',href(state.page)); render(); document.querySelector('#language').focus(); }
   if (event.target.closest('#alpha-signup-form')) readSignupForm(event.target.form);
