@@ -353,6 +353,80 @@ class LocalMapAndChargingDrawerTest {
     }
 
     @Test
+    fun idleLiveMapShowsMapSurfaceBehindDrawerAndRecoversAcrossSubmodeSwitches() {
+        for (dark in listOf(false, true)) {
+            val host = Robolectric.buildActivity(Activity::class.java).setup()
+            val activity = host.get()
+            val context = configuredContext(activity, dark)
+            val runtime = RideMapRuntime(context)
+            val charging = AndroidChargingClient(context, runtime)
+            var mapSurface: FakeMapSurface? = null
+            val panel = RideMapPanel(
+                context,
+                runtime,
+                charging,
+                onRequestLocation = {},
+                onExport = {},
+                mapSurfaceFactory = { FakeMapSurface(it).also { surface -> mapSurface = surface } },
+            )
+            activity.setContentView(panel)
+            panel.onHostStart()
+            panel.onHostResume()
+            panel.setActive(true)
+            try {
+                assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+                shadowOf(activity.mainLooper).idle()
+                layoutPanel(panel)
+
+                val slot = checkNotNull(panel.findViewWithTag<View>("ride_map_surface_slot"))
+                val drawer = checkNotNull(panel.findViewWithTag<View>("ride_map_live_drawer"))
+                val recenter = checkNotNull(panel.findViewWithTag<ImageButton>("ride_map_recenter"))
+
+                assertEquals("Idle Live must show the map canvas instead of a blank void", View.VISIBLE, slot.visibility)
+                assertEquals(panel.width, slot.width)
+                assertEquals(panel.height, slot.bottom)
+                assertTrue("Map canvas must extend well above the idle bottom drawer", slot.height > drawer.height)
+                assertEquals(View.VISIBLE, drawer.visibility)
+                assertEquals(panel.height, drawer.bottom)
+                assertEquals(View.VISIBLE, recenter.visibility)
+                assertTrue("Recenter must sit above the idle bottom drawer", recenter.bottom <= drawer.top)
+                assertFalse("Recenter starts disabled before a route or location fix arrives", recenter.isEnabled)
+
+                val fixSample = sample(40.0150, -105.2705, System.currentTimeMillis().toULong())
+                panel.updatePhoneLocation(fixSample)
+                shadowOf(activity.mainLooper).idle()
+                assertEquals(LatLng(40.0150, -105.2705), mapSurface?.lastCurrentLocation)
+                assertTrue("Recenter must enable once a location fix is available", recenter.isEnabled)
+                assertTrue(recenter.performClick())
+                assertEquals(LatLng(40.0150, -105.2705), mapSurface?.lastCenteredPoint)
+
+                assertTrue(panel.findViewWithTag<Button>("ride_map_mode_history").performClick())
+                shadowOf(activity.mainLooper).idle()
+                layoutPanel(panel)
+
+                assertTrue(panel.findViewWithTag<Button>("ride_map_mode_charging").performClick())
+                shadowOf(activity.mainLooper).idle()
+                layoutPanel(panel)
+                assertEquals(View.VISIBLE, slot.visibility)
+
+                assertTrue(panel.findViewWithTag<Button>("ride_map_mode_live").performClick())
+                shadowOf(activity.mainLooper).idle()
+                layoutPanel(panel)
+                assertEquals(View.VISIBLE, slot.visibility)
+                assertEquals(panel.height, slot.bottom)
+                assertTrue(slot.height > drawer.height)
+            } finally {
+                cleanupRide(runtime)
+                shadowOf(activity.mainLooper).idle()
+                panel.onHostDestroy()
+                charging.close()
+                runtime.close()
+                host.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
     fun chargingMapDrawerControlsAreFiftySixDpAndRecenterSitsAboveOpaqueDrawer() {
         for (dark in listOf(false, true)) {
             val host = Robolectric.buildActivity(Activity::class.java).setup()
@@ -597,11 +671,14 @@ class LocalMapAndChargingDrawerTest {
     private class FakeMapSurface(context: Context) : FrameLayout(context), RideMapSurface {
         var lastPopup: View? = null
         var lastCenteredPoint: LatLng? = null
+        var lastCurrentLocation: LatLng? = null
         override val view: View get() = this
         override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
         override var onChargingSpotSelected: ((String) -> Unit)? = null
         override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
-        override fun showCurrentLocation(latitude: Double, longitude: Double) = Unit
+        override fun showCurrentLocation(latitude: Double, longitude: Double) {
+            lastCurrentLocation = LatLng(latitude, longitude)
+        }
         override fun centerOn(latitude: Double, longitude: Double) {
             lastCenteredPoint = LatLng(latitude, longitude)
         }

@@ -948,6 +948,14 @@ class RideMapPanel(
     private var followsLatestPoint = true
     private var liveRideId: String? = null
     private var latestLiveProjection: MobileRideMapRouteProjectionDto? = null
+    private var liveLocationFix: MobileChargingLocationFixDto? = null
+    private val liveLocationClient = AndroidMapLocationClient(context, onFix = { fix ->
+        liveLocationFix = fix
+        if (activePage && mode == Mode.LIVE) {
+            mapView.showCurrentLocation(fix.latitudeDegrees, fix.longitudeDegrees)
+            updateCameraControl()
+        }
+    })
     private val recenter = ImageButton(context).apply {
         id = recenterId
         tag = "ride_map_recenter"
@@ -959,9 +967,14 @@ class RideMapPanel(
         setOnClickListener {
             if (mode == Mode.CHARGING) {
                 chargingPage.centerOnUserLocation()
-            } else if (mode == Mode.LIVE && supportsFollow()) {
+            } else if (mode == Mode.LIVE && supportsFollow() && latestLiveProjection?.points?.isNotEmpty() == true) {
                 followsLatestPoint = true
                 mapView.followLatestPoint()
+            } else if (mode == Mode.LIVE && latestLiveProjection?.points?.isNotEmpty() != true) {
+                liveLocationFix?.let { fix ->
+                    mapView.showCurrentLocation(fix.latitudeDegrees, fix.longitudeDegrees)
+                    mapView.centerOn(fix.latitudeDegrees, fix.longitudeDegrees)
+                } ?: liveLocationClient.refresh()
             } else mapView.recenter()
             updateCameraControl()
         }
@@ -1083,6 +1096,7 @@ class RideMapPanel(
     fun onHostDestroy() {
         closeObserver.close()
         history.onChanged = null
+        liveLocationClient.close()
         historyPage.dispose()
         chargingPage.dispose()
         mapView.onViewportChanged = null
@@ -1092,7 +1106,10 @@ class RideMapPanel(
     }
     fun onHostLowMemory() = mapView.onHostLowMemory()
     fun showCurrentLocation(latitude: Double, longitude: Double) = mapView.showCurrentLocation(latitude, longitude)
-    fun updatePhoneLocation(sample: uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto?) = chargingPage.updateLocation(sample)
+    fun updatePhoneLocation(sample: uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto?) {
+        if (sample != null) liveLocationClient.observe(sample)
+        chargingPage.updateLocation(sample)
+    }
     fun saveUiState(): android.os.Bundle = android.os.Bundle().apply {
         putString("mode", mode.name)
         putBoolean("finish_review_collapsed", finishReviewCollapsed)
@@ -1118,11 +1135,23 @@ class RideMapPanel(
     fun setActive(value: Boolean) {
         activePage = value
         mapView.setActive(value)
-        if (value && mode == Mode.CHARGING) chargingPage.refreshLocation()
-        else if (!value) chargingPage.deactivate()
+        if (value && mode == Mode.CHARGING) {
+            liveLocationClient.cancel()
+            chargingPage.refreshLocation()
+        } else if (value && mode == Mode.LIVE) {
+            liveLocationClient.refresh()
+        } else if (!value) {
+            liveLocationClient.cancel()
+            chargingPage.deactivate()
+        }
     }
     fun refreshLocation() {
-        if (activePage && mode == Mode.CHARGING) chargingPage.refreshLocation()
+        if (!activePage) return
+        when (mode) {
+            Mode.LIVE -> liveLocationClient.refresh()
+            Mode.CHARGING -> chargingPage.refreshLocation()
+            Mode.HISTORY -> Unit
+        }
     }
     fun handleBack(): Boolean = when (mode) {
         Mode.HISTORY -> historyPage.handleBack()
@@ -1133,6 +1162,7 @@ class RideMapPanel(
     private fun setMode(value: Mode) {
         if (mode == value) return
         mapView.currentCameraPosition()?.let { cameraPositions[mode] = it }
+        if (mode == Mode.LIVE) liveLocationClient.cancel()
         if (mode == Mode.CHARGING) chargingPage.deactivate()
         mode = value
         updatePresentationOrder()
@@ -1142,6 +1172,7 @@ class RideMapPanel(
                 lastProjectionRevision = null
                 lastProjectedRideId = null
                 render(lastPresentation)
+                if (activePage) liveLocationClient.refresh()
             }
             Mode.HISTORY -> {
                 mapView.clearRoute()
@@ -1293,8 +1324,8 @@ class RideMapPanel(
     }
 
     private fun shouldShowMap(): Boolean = when (mode) {
-        Mode.LIVE -> latestLiveProjection?.points?.isNotEmpty() == true
-        Mode.HISTORY -> history.state.rides.isNotEmpty() || history.state.selectedWeek != null
+        Mode.LIVE -> true
+        Mode.HISTORY -> history.state.rides.isNotEmpty() || history.state.selected != null || history.state.selectedWeek != null
         Mode.CHARGING -> chargingPage.isMapMode
     }
 
@@ -1681,9 +1712,10 @@ class RideMapPanel(
     private fun supportsFollow(): Boolean = lastPresentation.snapshot?.state in listOf(MobileRideLifecycleStateDto.ACTIVE, MobileRideLifecycleStateDto.PAUSED)
 
     private fun updateCameraControl() {
+        val hasLiveRoute = latestLiveProjection?.points?.isNotEmpty() == true
         val title = when {
             mode == Mode.CHARGING -> R.string.charging_location_center
-            mode == Mode.LIVE && !supportsFollow() -> R.string.live_map_show_full_ride
+            mode == Mode.LIVE && hasLiveRoute && !supportsFollow() -> R.string.live_map_show_full_ride
             else -> R.string.ride_map_recenter
         }
         recenter.contentDescription = context.getString(title)
@@ -1691,8 +1723,9 @@ class RideMapPanel(
         val border = if (recenter.isSelected) HorizonChromeColors.PEACH else Color.TRANSPARENT
         val iconColor = if (recenter.isSelected) HorizonChromeColors.PEACH else HorizonChromeColors.INK
         recenter.background = ui.opaqueFloatingSurface(radiusDp = 28, fill = HorizonChromeColors.ELEVATED_SURFACE, borderColor = border, borderWidthDp = 1f)
-        recenter.setImageDrawable(CutoutIcon(if (mode == Mode.LIVE && !supportsFollow()) CutoutSymbol.FIT_ROUTE else CutoutSymbol.POSITION, iconColor))
-        recenter.isEnabled = mode != Mode.LIVE || latestLiveProjection?.points?.isNotEmpty() == true
+        val icon = if (mode == Mode.LIVE && hasLiveRoute && !supportsFollow()) CutoutSymbol.FIT_ROUTE else CutoutSymbol.POSITION
+        recenter.setImageDrawable(CutoutIcon(icon, iconColor))
+        recenter.isEnabled = mode != Mode.LIVE || hasLiveRoute || liveLocationFix != null
         recenter.alpha = if (recenter.isEnabled) 1f else 0.55f
     }
 

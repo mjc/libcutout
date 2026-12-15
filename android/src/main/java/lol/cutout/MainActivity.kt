@@ -723,6 +723,9 @@ class MainActivity : Activity() {
             vehicleKind = target.vehicleKind,
             initialPreferences = if (demoActive) ride.currentDisplayPreferences() else null,
             persistChanges = !demoActive,
+            onScenePreferencesSaved = { saved ->
+                ride.applyScenePreferences(saved, target.deviceIdentity)
+            },
             onPreferencesSaved = { saved ->
                 if (demoController.isActive) {
                     ride.applyDisplayPreferences(saved)
@@ -1024,6 +1027,8 @@ class MainActivity : Activity() {
         val symbol: CutoutSymbol,
         val keywords: List<String>,
         val isMusic: Boolean = false,
+        val titleOverride: String? = null,
+        val subtitleOverride: String? = null,
         val onClick: () -> Unit,
     )
 
@@ -1070,8 +1075,8 @@ class MainActivity : Activity() {
     }
 
     private fun buildMoreListRow(spec: MoreListRowSpec): LinearLayout {
-        val title = getString(spec.titleRes)
-        val subtitle = spec.subtitleRes?.let(::getString)
+        val title = spec.titleOverride ?: getString(spec.titleRes)
+        val subtitle = spec.subtitleOverride ?: spec.subtitleRes?.let(::getString)
         return ui.row().apply {
             tag = spec.tag
             minimumHeight = ui.dp(56)
@@ -1210,13 +1215,25 @@ class MainActivity : Activity() {
                 keywords = listOf("privacy", "support", "help", "policy"),
                 onClick = { showPage(R.string.more_privacy_support) },
             ),
+            MoreListRowSpec(
+                tag = "more.report_bug",
+                titleRes = R.string.captures,
+                subtitleRes = null,
+                symbol = CutoutSymbol.SETTINGS,
+                keywords = listOf("report", "bug", "device support", "feedback"),
+                titleOverride = "Report a bug",
+                onClick = {
+                    showPage(R.string.captures)
+                    captures?.openReport()
+                },
+            ),
         )
 
         val matchingPrimary = primaryRows.filter {
             moreMatches(query, getString(it.titleRes), it.subtitleRes?.let(::getString), it.keywords)
         }
         val matchingSecondary = secondaryRows.filter {
-            moreMatches(query, getString(it.titleRes), it.subtitleRes?.let(::getString), it.keywords)
+            moreMatches(query, it.titleOverride ?: getString(it.titleRes), it.subtitleOverride ?: it.subtitleRes?.let(::getString), it.keywords)
         }
 
         if (matchingPrimary.isNotEmpty()) {

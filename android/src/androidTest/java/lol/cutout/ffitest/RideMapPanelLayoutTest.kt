@@ -82,8 +82,9 @@ open class RideMapPanelLayoutTest {
                 }
                 layout()
                 val idleSlot = checkNotNull(root.findViewWithTag<View>("ride_map_surface_slot"))
-                check(idleSlot.visibility == View.GONE) {
-                    "Idle Live must not reserve an empty map above the recording controls"
+                val idleDrawer = checkNotNull(root.findViewWithTag<View>("ride_map_live_drawer"))
+                check(idleSlot.visibility == View.VISIBLE && idleSlot.height > idleDrawer.height) {
+                    "Idle Live must render the map canvas behind the bottom recording drawer"
                 }
                 root.findViewWithTag<Button>("ride_map_mode_charging").performClick()
                 layout()

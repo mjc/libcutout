@@ -17,10 +17,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
 import uniffi.cutout_mobile_ffi.mobileAllRideTelemetryTiles
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
@@ -38,6 +43,7 @@ object RideDisplaySettingsDialog {
         initialPreferences: MobileRideDisplayPreferencesDto? = null,
         persistChanges: Boolean = true,
         onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
+        onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit = {},
     ): AlertDialog {
         val session = DialogSession(
             context = context,
@@ -47,6 +53,7 @@ object RideDisplaySettingsDialog {
             initialPreferences = initialPreferences,
             persistChanges = persistChanges,
             onPreferencesSaved = onPreferencesSaved,
+            onScenePreferencesSaved = onScenePreferencesSaved,
         )
         return session.show()
     }
@@ -81,6 +88,11 @@ object RideDisplaySettingsDialog {
             backdrop.release()
             super.onDetachedFromWindow()
         }
+
+        fun setScene(season: MobileHorizonSeasonDto, skyTime: MobileHorizonSkyTimeDto) {
+            backdrop.setScene(season, skyTime)
+            invalidate()
+        }
     }
 
     private class DialogSession(
@@ -91,6 +103,7 @@ object RideDisplaySettingsDialog {
         private val initialPreferences: MobileRideDisplayPreferencesDto?,
         private val persistChanges: Boolean,
         private val onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
+        private val onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit,
     ) {
         private val ui = CutoutUi(context)
         private var draft: MobileRideDisplayPreferencesDto =
@@ -101,6 +114,12 @@ object RideDisplaySettingsDialog {
         private var loadFailed = false
         private var loadGeneration = 0
         private var binding = false
+        private var sceneReady = false
+        private var sceneDraft = MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.SUMMER, MobileHorizonSkyTimeDto.SUNSET)
+        private var originalScenePreferences = sceneDraft
+        private var previewSwatch: HorizonPreviewSwatch? = null
+        private lateinit var seasonPicker: Spinner
+        private lateinit var skyPicker: Spinner
 
         private val root = ui.column().apply {
             setPadding(ui.dp(20), ui.dp(14), ui.dp(20), ui.dp(14))
@@ -128,7 +147,7 @@ object RideDisplaySettingsDialog {
                         outline.setRoundRect(0, 0, view.width, view.height, ui.dp(16).toFloat())
                     }
                 }
-                addView(HorizonPreviewSwatch(context), FrameLayout.LayoutParams(-1, -1))
+                previewSwatch = HorizonPreviewSwatch(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
                 addView(ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK).apply {
                     setShadowLayer(ui.dp(4).toFloat(), 0f, ui.dp(1).toFloat(), 0x990A0710.toInt())
                 }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
@@ -136,6 +155,18 @@ object RideDisplaySettingsDialog {
                 })
             }
             root.addView(horizonPreview, LinearLayout.LayoutParams(-1, ui.dp(155)).apply { bottomMargin = ui.dp(14) })
+            root.addView(ui.text("Season", 13f, true, ui.muted))
+            seasonPicker = scenePicker(MobileHorizonSeasonDto.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { index ->
+                sceneDraft = MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.entries[index], sceneDraft.skyTime)
+                previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
+            }.apply { tag = "ride.display.horizon.season"; contentDescription = "Season" }
+            root.addView(seasonPicker, LinearLayout.LayoutParams(-1, ui.dp(48)))
+            root.addView(ui.text("Sky", 13f, true, ui.muted))
+            skyPicker = scenePicker(MobileHorizonSkyTimeDto.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { index ->
+                sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, MobileHorizonSkyTimeDto.entries[index])
+                previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
+            }.apply { tag = "ride.display.horizon.sky_time"; contentDescription = "Sky time" }
+            root.addView(skyPicker, LinearLayout.LayoutParams(-1, ui.dp(48)))
             root.addView(statusMessage)
 
             root.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
@@ -299,7 +330,38 @@ object RideDisplaySettingsDialog {
             if (initialPreferences == null) {
                 startLoad()
             }
+            startLoadScene()
             return dialog
+        }
+
+        private fun scenePicker(labels: List<String>, selected: (Int) -> Unit) = Spinner(context).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, labels)
+            setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (!binding && position >= 0) selected(position)
+                }
+            })
+        }
+
+        private fun startLoadScene() {
+            app.rides.withDatabase({ db -> db.horizonScenePreferences(normalizedIdentity) }) { result ->
+                if (dismissed) return@withDatabase
+                result.onSuccess { loaded ->
+                    sceneDraft = loaded
+                    originalScenePreferences = loaded
+                    binding = true
+                    seasonPicker.setSelection(loaded.season.ordinal)
+                    skyPicker.setSelection(loaded.skyTime.ordinal)
+                    binding = false
+                    previewSwatch?.setScene(loaded.season, loaded.skyTime)
+                    sceneReady = true
+                    refreshUi()
+                }.onFailure {
+                    sceneReady = true
+                    refreshUi()
+                }
+            }
         }
 
         private fun resetToDefaults() {
@@ -340,13 +402,14 @@ object RideDisplaySettingsDialog {
         }
 
         private fun save(dialog: AlertDialog) {
-            if (saving || !readyToEdit) return
+            if (saving || !readyToEdit || !sceneReady) return
             saving = true
             statusMessage.visibility = View.GONE
             val toSave = mobileNormalizeRideDisplayPreferences(draft)
             if (!persistChanges) {
                 saving = false
                 onPreferencesSaved(toSave)
+                onScenePreferencesSaved(sceneDraft)
                 if (!dismissed) {
                     dialog.dismiss()
                 }
@@ -356,25 +419,39 @@ object RideDisplaySettingsDialog {
             app.rides.withDatabase({ db ->
                 db.saveRideDisplayPreferences(normalizedIdentity, toSave)
             }) { result ->
-                saving = false
                 result.onSuccess { saved ->
-                    onPreferencesSaved(saved)
-                    if (!dismissed) {
-                        dialog.dismiss()
+                    if (sceneDraft == originalScenePreferences) {
+                        completeSave(dialog, saved, sceneDraft)
+                    } else app.rides.withDatabase({ db -> db.saveHorizonScenePreferences(normalizedIdentity, sceneDraft) }) { sceneResult ->
+                        sceneResult.onSuccess { sceneSaved -> completeSave(dialog, saved, sceneSaved) }
+                            .onFailure { failSave() }
                     }
                 }.onFailure {
-                    if (!dismissed) {
-                        statusMessage.text = context.getString(R.string.ride_display_save_failed)
-                        statusMessage.visibility = View.VISIBLE
-                        refreshUi()
-                    }
+                    failSave()
                 }
+            }
+        }
+
+        private fun completeSave(dialog: AlertDialog, saved: MobileRideDisplayPreferencesDto, sceneSaved: MobileHorizonScenePreferencesDto) {
+            saving = false
+            onPreferencesSaved(saved)
+            onScenePreferencesSaved(sceneSaved)
+            refreshUi()
+            if (!dismissed) dialog.dismiss()
+        }
+
+        private fun failSave() {
+            saving = false
+            if (!dismissed) {
+                statusMessage.text = context.getString(R.string.ride_display_save_failed)
+                statusMessage.visibility = View.VISIBLE
+                refreshUi()
             }
         }
 
         private fun refreshUi() {
             binding = true
-            val interactive = readyToEdit && !saving
+            val interactive = readyToEdit && sceneReady && !saving
             faceRows.forEach { (face, row) ->
                 val selected = face == draft.faceStyle
                 row.container.isSelected = selected
@@ -392,6 +469,8 @@ object RideDisplaySettingsDialog {
             alarmSeekBar.isEnabled = interactive
             sessionStripSwitch.isChecked = draft.showSessionStrip
             sessionStripSwitch.isEnabled = interactive
+            seasonPicker.isEnabled = interactive
+            skyPicker.isEnabled = interactive
             saveButton?.isEnabled = interactive
             resetButton.isEnabled = !saving && (readyToEdit || loadFailed)
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE

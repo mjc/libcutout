@@ -2,6 +2,8 @@ package lol.cutout
 
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -110,7 +112,7 @@ class DiagnosticCapturePanel(
         (MobileCaptureSettingsDraftDto, (Result<MobileCaptureSettingsObservationDto>) -> Unit) -> Unit
     )? = null,
 ) : ScrollView(context) {
-    private enum class ScreenMode { HOME, NEW_CAPTURE_WORKSHEET, RECORD_SETTINGS_WORKSHEET }
+    private enum class ScreenMode { HOME, NEW_CAPTURE_WORKSHEET, RECORD_SETTINGS_WORKSHEET, REPORT_FORM, REPORT_CAPTURE, REPORT_SAVED_CAPTURES, REPORT_REVIEW }
 
     private data class RecordedSettingEntry(
         val settingTitle: String,
@@ -129,6 +131,16 @@ class DiagnosticCapturePanel(
     private var batchReview: CaptureSubmissionBatchDialog? = null
 
     private var screenMode = ScreenMode.HOME
+    private var reportSupport = false
+    private var reportCaptureRequested = false
+    private var reportDescription = ""
+    private var reportExpected = ""
+    private var reportAttachedCapture: MobileLiveCaptureHistoryEntryDto? = null
+    private var reportObservationCount = 0
+    private var reportCaptureRequiredMessage: String? = null
+    private var reportStatus: TextView? = null
+    private val spectrumBuckets = LongArray(30)
+    private var lastSpectrumNotifications = captureState.notificationCount
     private var settingsReturnMode = ScreenMode.HOME
     private var draftDevice: NearbyPev? = null
     private var draftNote = ""
@@ -137,15 +149,19 @@ class DiagnosticCapturePanel(
     private var activeStartedElapsedMs: Long? = null
     private val elapsedTicker = object : Runnable {
         override fun run() {
-            if (disposed || screenMode != ScreenMode.HOME) return
+            if (disposed || screenMode !in setOf(ScreenMode.HOME, ScreenMode.REPORT_CAPTURE)) return
             val stage = captureState.lifecycle.attempt?.stage
             if (stage == MobileCaptureStageDto.RECORDING) {
+                for (index in 0 until spectrumBuckets.lastIndex) spectrumBuckets[index] = spectrumBuckets[index + 1]
+                spectrumBuckets[spectrumBuckets.lastIndex] = 0L
                 activeTimeLabel?.text = formatElapsed(activeElapsedSeconds())
+                activeSpectrumView?.setBuckets(spectrumBuckets)
                 renderHandler.postDelayed(this, 1000L)
             }
         }
     }
     private var activeTimeLabel: TextView? = null
+    private var activeSpectrumView: BluetoothSpectrumView? = null
 
     // Record settings worksheet draft retained across validation failures and screen transitions.
     private val catalogs: List<MobileCaptureResearchCatalogDto> = captureResearchCatalogs()
@@ -165,11 +181,24 @@ class DiagnosticCapturePanel(
             val nextStage = next.lifecycle.attempt?.stage
             if (nextStage == MobileCaptureStageDto.RECORDING && previousStage != MobileCaptureStageDto.RECORDING) {
                 activeStartedElapsedMs = SystemClock.elapsedRealtime()
+                spectrumBuckets.fill(0L)
+                lastSpectrumNotifications = next.notificationCount
             } else if (nextStage == null || nextStage in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)) {
                 activeStartedElapsedMs = null
                 activeObservations.clear()
             }
+            val newNotifications = next.notificationCount
+            if (newNotifications >= lastSpectrumNotifications) {
+                spectrumBuckets[spectrumBuckets.lastIndex] += (newNotifications - lastSpectrumNotifications).toLong()
+            }
+            lastSpectrumNotifications = newNotifications
             captureState = next
+            if (nextStage == MobileCaptureStageDto.SAVED && reportCaptureRequested) {
+                reportAttachedCapture = next.captures.firstOrNull()
+                reportObservationCount = activeObservations.size
+                screenMode = ScreenMode.REPORT_FORM
+                reportCaptureRequested = false
+            }
             scheduleRender()
         }
     }
@@ -215,6 +244,7 @@ class DiagnosticCapturePanel(
         if (disposed) return
         renderHandler.removeCallbacks(elapsedTicker)
         activeTimeLabel = null
+        activeSpectrumView = null
         content.removeAllViews()
         content.setPadding(0, 0, 0, ui.dp(28))
 
@@ -222,6 +252,253 @@ class DiagnosticCapturePanel(
             ScreenMode.HOME -> renderHome()
             ScreenMode.NEW_CAPTURE_WORKSHEET -> renderNewCaptureWorksheet()
             ScreenMode.RECORD_SETTINGS_WORKSHEET -> renderRecordSettingsWorksheet()
+            ScreenMode.REPORT_FORM -> renderReportForm()
+            ScreenMode.REPORT_CAPTURE -> renderReportCapture()
+            ScreenMode.REPORT_SAVED_CAPTURES -> renderReportSavedCaptures()
+            ScreenMode.REPORT_REVIEW -> renderReportReview()
+        }
+    }
+
+    fun openReport() {
+        reportSupport = false
+        reportCaptureRequested = false
+        reportCaptureRequiredMessage = null
+        screenMode = ScreenMode.REPORT_FORM
+        render()
+    }
+
+    private fun renderReportForm() {
+        content.tag = "reports.form"
+        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
+        content.addView(HorizonScreenChrome.buildHeader(context, if (reportSupport) "Add device support" else "Report a bug", "Private report to Cutout", HorizonHeaderStyle.DETAIL))
+        content.addView(ui.space(8))
+        val segments = ui.row().apply {
+            tag = "reports.type"
+            background = HorizonScreenChrome.roundedDrawable(context, 0xFF211C2C.toInt(), radiusDp = 12f)
+            setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4))
+        }
+        listOf(false to "App bug", true to "Device support").forEach { (support, label) ->
+            val selected = reportSupport == support
+            segments.addView(ui.text(label, 14f, true, if (selected) HorizonChromeColors.INK else ui.muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(ui.dp(8), ui.dp(11), ui.dp(8), ui.dp(11))
+                background = if (selected) HorizonScreenChrome.roundedDrawable(context, 0xFF463849.toInt(), radiusDp = 10f) else null
+                tag = if (support) "reports.type.device_support" else "reports.type.app_bug"
+                isClickable = true
+                setOnClickListener { reportSupport = support; render() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        content.addView(segments)
+        content.addView(ui.space(12))
+        content.addView(reportInput(if (reportSupport) "What device is it? (optional)" else "What happened?", "reports.description", reportDescription, multiLine = true) { reportDescription = it })
+        if (!reportSupport) {
+            content.addView(ui.space(10))
+            content.addView(reportInput("What did you expect? (optional)", "reports.expected", reportExpected, multiLine = false) { reportExpected = it })
+        }
+        content.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Bluetooth capture required" else "Bluetooth capture · Optional"))
+        reportAttachedCapture?.let { entry ->
+            content.addView(HorizonScreenChrome.buildFlatRow(context, entry.recording?.advertisedName ?: entry.platformIdentifier,
+                "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
+                trailingText = "Remove", showBottomDivider = true, tag = "reports.capture.remove") {
+                reportAttachedCapture = null; render()
+            })
+        } ?: run {
+            content.addView(HorizonScreenChrome.buildFlatRow(context, "Record a Bluetooth capture", "Works with unknown devices",
+                leadingIcon = CutoutIcon(CutoutSymbol.BLUETOOTH, HorizonChromeColors.PEACH),
+                showChevron = true, tag = "reports.capture.record") { beginReportCapture() })
+            content.addView(HorizonScreenChrome.buildFlatRow(context, "Choose a saved capture",
+                leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
+                showChevron = true, showBottomDivider = false, tag = "reports.capture.saved") {
+                bluetooth.diagnostics.refreshHistory()
+                screenMode = ScreenMode.REPORT_SAVED_CAPTURES
+                render()
+            })
+        }
+        reportCaptureRequiredMessage?.let { content.addView(ui.text(it, 13f, color = HorizonChromeColors.PEACH).apply { tag = "reports.error" }) }
+        content.addView(ui.space(16))
+        content.addView(HorizonScreenChrome.buildPrimaryButton(context, "Review report", tag = "reports.review") {
+            if (reportSupport && reportAttachedCapture == null) {
+                reportCaptureRequiredMessage = "Record or choose a capture to help identify this device."
+                render()
+                return@buildPrimaryButton
+            }
+            reportCaptureRequiredMessage = null
+            screenMode = ScreenMode.REPORT_REVIEW
+            render()
+        })
+    }
+
+    private fun reportInput(label: String, tagValue: String, value: String, multiLine: Boolean, onChanged: (String) -> Unit): LinearLayout {
+        val column = ui.column()
+        column.addView(ui.text(label, 14f, true))
+        column.addView(ui.space(6))
+        val input = EditText(context).apply {
+            tag = tagValue
+            hint = when (tagValue) {
+                "reports.description" -> if (reportSupport) "Make, model or what you saw on the display" else "Describe what happened"
+                else -> "I expected to see Ride."
+            }
+            setTextColor(HorizonChromeColors.INK)
+            setHintTextColor(HorizonChromeColors.MUTED_INK)
+            background = HorizonScreenChrome.roundedDrawable(context, 0xFF221C2D.toInt(), 0xFF3B3147.toInt(), 12f, 1f)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                (if (multiLine) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
+            minLines = if (multiLine) 3 else 1
+            maxLines = if (multiLine) 5 else 2
+            setText(value)
+        }
+        column.addView(input)
+        input.addTextChangedListener(reportWatcher(onChanged))
+        return column
+    }
+
+    private fun reportWatcher(update: (String) -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { update(s?.toString().orEmpty()) }
+        override fun afterTextChanged(s: Editable?) = Unit
+    }
+
+    private fun beginReportCapture() {
+        reportCaptureRequiredMessage = null
+        val active = captureState.lifecycle.attempt
+        if (active?.stage == MobileCaptureStageDto.RECORDING) {
+            reportCaptureRequested = true
+            screenMode = ScreenMode.REPORT_CAPTURE
+            render()
+            return
+        }
+        reportCaptureRequested = true
+        if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth() else chooseDevice(captureState.lifecycle)
+    }
+
+    private fun renderReportCapture() {
+        content.tag = "reports.recording"
+        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
+        val device = captureState.deviceName?.takeIf(String::isNotBlank) ?: "Unknown device"
+        content.addView(HorizonScreenChrome.buildHeader(context, "Recording Bluetooth", "$device · Read only", HorizonHeaderStyle.DETAIL))
+        content.addView(ui.space(12))
+        val card = ui.column().apply {
+            tag = "reports.recording.card"
+            background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
+            setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(12))
+        }
+        card.addView(ui.text("●  Recording on this phone", 14f, true, HorizonChromeColors.MINT))
+        card.addView(ui.space(14))
+        val metrics = ui.row()
+        val elapsed = ui.text(formatElapsed(activeElapsedSeconds()), 22f, true, HorizonChromeColors.PEACH).apply { tag = "reports.recording.elapsed" }
+        activeTimeLabel = elapsed
+        metrics.addView(ui.column().apply { addView(ui.text("Elapsed", 12f, color = ui.muted)); addView(elapsed) }, LinearLayout.LayoutParams(0, -2, 1f))
+        metrics.addView(ui.column().apply { gravity = Gravity.END; addView(ui.text("Notifications", 12f, color = ui.muted)); addView(ui.text(captureState.notificationCount.toString(), 22f, true).apply { tag = "reports.recording.notifications" }) })
+        card.addView(metrics)
+        card.addView(ui.space(14))
+        card.addView(BluetoothSpectrumView(context, spectrumBuckets.copyOf()).apply {
+            tag = "reports.recording.spectrum"
+            activeSpectrumView = this
+        })
+        card.addView(ui.text("Bluetooth activity · Last 30 seconds", 12f, color = ui.muted))
+        content.addView(card)
+        content.addView(ui.space(8))
+        content.addView(HorizonScreenChrome.buildFlatRow(context, "Record settings", "Add an observation", showChevron = true, tag = "reports.recording.settings") {
+            settingsReturnMode = ScreenMode.REPORT_CAPTURE
+            screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
+            render()
+        })
+        content.addView(ui.space(10))
+        content.addView(ui.column().apply {
+            background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+            addView(ui.text("Stop when you’ve captured the behavior. You can review the file before attaching it.", 13f, color = ui.muted))
+        })
+        content.addView(ui.space(14))
+        content.addView(HorizonScreenChrome.buildPrimaryButton(context, "Stop and save", tag = "reports.recording.stop") {
+            bluetooth.finishManualCapture { saved ->
+                if (!saved) {
+                    Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
+                } else {
+                    screenMode = ScreenMode.REPORT_FORM
+                }
+                refresh()
+                render()
+            }
+        })
+        renderHandler.postDelayed(elapsedTicker, 1000L)
+    }
+
+    private fun renderReportSavedCaptures() {
+        content.tag = "reports.saved_captures"
+        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
+        content.addView(HorizonScreenChrome.buildHeader(context, "Saved captures", "Select one PEVCAP to review", HorizonHeaderStyle.DETAIL, onBack = { screenMode = ScreenMode.REPORT_FORM; render() }))
+        captureState.captures.forEach { entry ->
+            content.addView(HorizonScreenChrome.buildFlatRow(context, entry.recording?.advertisedName ?: entry.platformIdentifier,
+                "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", showChevron = true,
+                tag = "reports.saved_capture.${entry.liveCaptureId}") { reportAttachedCapture = entry; screenMode = ScreenMode.REPORT_FORM; render() })
+        }
+    }
+
+    private fun renderReportReview() {
+        content.tag = "reports.review"
+        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
+        content.addView(HorizonScreenChrome.buildHeader(context, "Review report", if (reportSupport) "Device support · Private" else "App bug · Private", HorizonHeaderStyle.DETAIL))
+        content.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Device notes" else "What happened"))
+        content.addView(ui.text(reportDescription, 15f, color = HorizonChromeColors.INK).apply { tag = "reports.review.description" })
+        if (reportExpected.isNotBlank() && !reportSupport) {
+            content.addView(HorizonScreenChrome.buildSectionLabel(context, "Expected"))
+            content.addView(ui.text(reportExpected, 15f, color = HorizonChromeColors.INK))
+        }
+        listOf("App and system" to "Included", "Bluetooth traffic" to if (reportAttachedCapture == null) "None" else "Included",
+            "Location" to if (reportAttachedCapture == null) "Not included" else "See capture details",
+            "Settings observations" to if (reportObservationCount == 0) "None" else "$reportObservationCount saved").forEach { (label, value) ->
+            content.addView(HorizonScreenChrome.buildFlatRow(context, label, trailingText = value, trailingColor = HorizonChromeColors.PEACH, tag = "reports.review.${label.lowercase().replace(' ', '_')}"))
+        }
+        reportAttachedCapture?.let { entry ->
+            content.addView(ui.space(8))
+            content.addView(ui.column().apply {
+                background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 12f)
+                setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                addView(ui.text("Bluetooth capture · PEVCAP", 13f, true, HorizonChromeColors.PEACH))
+                addView(ui.text("${entry.recording?.advertisedName ?: entry.platformIdentifier} · ${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", 13f, color = ui.muted))
+            })
+        }
+        content.addView(ui.space(8))
+        content.addView(ui.text("Cutout maintainers will see your report in a private ticket. The private capture may identify your device.", 13f, color = ui.muted))
+        content.addView(ui.space(12))
+        val sendLabel = if (reportAttachedCapture == null) "Send report" else "Send report and capture"
+        content.addView(HorizonScreenChrome.buildPrimaryButton(context, sendLabel, tag = "reports.submit") {
+            reportStatus?.text = "Report submission is unavailable on this build. Your draft remains on this screen."
+        })
+        content.addView(ui.text("Edit report", 14f, true, HorizonChromeColors.PEACH).apply {
+            tag = "reports.edit"
+            gravity = Gravity.CENTER
+            setPadding(0, ui.dp(14), 0, ui.dp(8))
+            isClickable = true
+            setOnClickListener { screenMode = ScreenMode.REPORT_FORM; render() }
+        })
+        reportStatus = ui.text("", 13f, color = ui.muted)
+        content.addView(reportStatus)
+    }
+
+    private class BluetoothSpectrumView(context: Context, private var buckets: LongArray) : View(context) {
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = HorizonChromeColors.MINT }
+        fun setBuckets(value: LongArray) {
+            buckets = value.copyOf()
+            invalidate()
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val width = width.toFloat()
+            val height = height.toFloat()
+            val gap = width / 120f
+            val barWidth = (width - gap * 29f) / 30f
+            val max = buckets.maxOrNull()?.coerceAtLeast(1L)?.toFloat() ?: 1f
+            buckets.forEachIndexed { index, value ->
+                val barHeight = height * .9f * value / max
+                val left = index * (barWidth + gap)
+                canvas.drawRoundRect(left, height - barHeight, left + barWidth, height, barWidth / 2f, barWidth / 2f, barPaint)
+            }
+        }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (24 * resources.displayMetrics.density).toInt())
         }
     }
 
@@ -480,7 +757,7 @@ class DiagnosticCapturePanel(
                 addView(
                     ui.action(context.getString(R.string.back)) {
                         worksheetError = null
-                        screenMode = ScreenMode.HOME
+                        screenMode = if (reportCaptureRequested) ScreenMode.REPORT_FORM else ScreenMode.HOME
                         render()
                     }.apply { tag = "captures.worksheet.cancel" },
                 )
@@ -745,7 +1022,7 @@ class DiagnosticCapturePanel(
                 draftDevice = null
                 draftNote = ""
                 worksheetError = null
-                screenMode = ScreenMode.HOME
+                screenMode = if (reportCaptureRequested) ScreenMode.REPORT_CAPTURE else ScreenMode.HOME
                 render()
             }
             refresh()

@@ -256,7 +256,7 @@ class LocalRideCockpitTest {
             assertEquals(View.VISIBLE, warning.visibility)
             assertTrue(hasText(warning, CutoutUi(context).label("euc.warning.reduce_acceleration")))
 
-            // 4. Stale / Telemetry lost: Trip preserved, Power and Temp cleared to '—'
+            // 4. Stale / Telemetry lost: Trip is preserved and live-only metrics clear.
             org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(3_500))
             ride.render(sampleAt(pwmPermille = 890, speedMmPerS = 18_240).let {
                 val oldTs = MobileMonotonicMillisDto((SystemClock.elapsedRealtime() - 3_500L).toULong())
@@ -268,7 +268,8 @@ class LocalRideCockpitTest {
             assertEquals(cruiseTrip, tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
             val unavailable = context.getString(R.string.unavailable)
             assertEquals(unavailable, tagged<TextView>(ride, "ride.horizon.metric.power").text.toString())
-            assertEquals(unavailable, tagged<TextView>(ride, "ride.horizon.metric.temp").text.toString())
+            assertEquals("—", tagged<TextView>(ride, "ride.horizon.metric.efficiency").text.toString())
+            assertEquals("—", tagged<TextView>(ride, "ride.horizon.metric.range").text.toString())
 
             // 5. Landscape 2-column split measures cleanly
             ride.render(sampleAt(pwmPermille = 420, speedMmPerS = 12_700))
@@ -546,6 +547,9 @@ class LocalRideCockpitTest {
 
             ShadowLooper.idleMainLooper()
             val decor = checkNotNull(dialog.window?.decorView)
+            assertTrue("Timed out waiting for scene preferences", awaitCondition {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled
+            })
             assertTrue(hasText(decor, activity.getString(R.string.ride_face_horizon)))
             assertFalse(hasText(decor, activity.getString(R.string.ride_display_palette_horizon_note)))
             assertFalse(children(decor).any { it.tag == "ride.display.palette.trail_pine" })
@@ -1016,6 +1020,9 @@ class LocalRideCockpitTest {
             ShadowLooper.idleMainLooper()
             val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             val decor = checkNotNull(dialog.window?.decorView)
+            check(awaitCondition { dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled }) {
+                "Scene preferences did not finish loading before the display settings were edited"
+            }
             tagged<View>(decor, "ride.display.face.horizon").performClick()
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
 

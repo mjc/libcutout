@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -30,6 +31,13 @@ import android.widget.Space
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileFootpadContactState
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadContactSummaryDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
@@ -350,6 +358,8 @@ internal fun cockpitTileLabel(
 internal class HorizonBackdropDrawable(
     context: Context? = null,
     private val showWarningWash: Boolean = true,
+    private var season: MobileHorizonSeasonDto = MobileHorizonSeasonDto.SUMMER,
+    private var skyTime: MobileHorizonSkyTimeDto = MobileHorizonSkyTimeDto.SUNSET,
 ) : Drawable() {
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val staleFilter: ColorMatrixColorFilter by lazy {
@@ -362,6 +372,21 @@ internal class HorizonBackdropDrawable(
     private var cachedBitmap: Bitmap? = null
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
+    private var footpadRidge: MobileHorizonFootpadRidgeDto? = null
+
+    fun setScene(newSeason: MobileHorizonSeasonDto, newSkyTime: MobileHorizonSkyTimeDto) {
+        if (season == newSeason && skyTime == newSkyTime) return
+        season = newSeason
+        skyTime = newSkyTime
+        release()
+        invalidateSelf()
+    }
+
+    fun setFootpadRidge(projection: MobileHorizonFootpadRidgeDto?) {
+        if (footpadRidge == projection) return
+        footpadRidge = projection
+        invalidateSelf()
+    }
 
     fun setAlertLevel(level: HorizonAlertLevel) {
         if (alertLevel != level) {
@@ -378,6 +403,7 @@ internal class HorizonBackdropDrawable(
         if (width <= 0 || height <= 0) return
         val bitmap = ensureBitmap(width, height)
         canvas.drawBitmap(bitmap, bounds.left.toFloat(), bounds.top.toFloat(), bitmapPaint)
+        drawFootpadRidges(canvas, width, height)
         washDrawable?.let { wash ->
             wash.bounds = bounds
             wash.draw(canvas)
@@ -413,6 +439,106 @@ internal class HorizonBackdropDrawable(
         cachedWidth = width
         cachedHeight = height
         return created
+    }
+
+    private fun skyPalette(): IntArray = when (skyTime) {
+        MobileHorizonSkyTimeDto.DAWN -> intArrayOf(0xFF25213F.toInt(), 0xFF684B77.toInt(), 0xFFDA826F.toInt(), 0xFFFFC58D.toInt(), 0xFFFFD9A4.toInt())
+        MobileHorizonSkyTimeDto.SUNRISE -> intArrayOf(0xFF32436C.toInt(), 0xFF7589A7.toInt(), 0xFFEBA58A.toInt(), 0xFFFFD394.toInt(), 0xFFFFE6AE.toInt())
+        MobileHorizonSkyTimeDto.MORNING -> intArrayOf(0xFF386B9A.toInt(), 0xFF6E9FC1.toInt(), 0xFF9BC5D1.toInt(), 0xFFFFD7A0.toInt(), 0xFFFFE6B4.toInt())
+        MobileHorizonSkyTimeDto.NOON -> intArrayOf(0xFF27639A.toInt(), 0xFF4C8CBC.toInt(), 0xFF84B9CE.toInt(), 0xFFE5D1AA.toInt(), 0xFFFFE1A8.toInt())
+        MobileHorizonSkyTimeDto.AFTERNOON -> intArrayOf(0xFF315A8B.toInt(), 0xFF6C7FA5.toInt(), 0xFFC28D89.toInt(), 0xFFF0B282.toInt(), 0xFFFFD09A.toInt())
+        MobileHorizonSkyTimeDto.SUNSET -> SKY_COLORS
+        MobileHorizonSkyTimeDto.DUSK -> intArrayOf(0xFF101427.toInt(), 0xFF282746.toInt(), 0xFF56385A.toInt(), 0xFF8A4E68.toInt(), 0xFFD07870.toInt())
+        MobileHorizonSkyTimeDto.NIGHT -> intArrayOf(0xFF080F22.toInt(), 0xFF101D3C.toInt(), 0xFF1D3151.toInt(), 0xFF354562.toInt(), 0xFF596477.toInt())
+    }
+
+    private fun drawSeasonParticles(
+        canvas: Canvas, width: Int, height: Int,
+        px: (Float) -> Float, py: (Float) -> Float, pr: (Float) -> Float, paint: Paint,
+    ) {
+        if (season == MobileHorizonSeasonDto.SUMMER && skyTime !in setOf(MobileHorizonSkyTimeDto.DUSK, MobileHorizonSkyTimeDto.NIGHT)) return
+        var seed = INITIAL_SEED + season.ordinal * 37L + skyTime.ordinal * 13L
+        fun next(): Float { seed = (seed * PRNG_MULTIPLIER) % PRNG_MODULUS; return seed.toFloat() / PRNG_MODULUS }
+        val count = if (season == MobileHorizonSeasonDto.WINTER) 34 else 18
+        val color = when (season) {
+            MobileHorizonSeasonDto.SPRING -> 0xBFFFC2D7.toInt()
+            MobileHorizonSeasonDto.SUMMER -> FIREFLY_CORE_COLOR
+            MobileHorizonSeasonDto.AUTUMN -> 0xCCF2A774.toInt()
+            MobileHorizonSeasonDto.WINTER -> 0xD8EAF7FF.toInt()
+        }
+        paint.color = color
+        for (i in 0 until count) {
+            val x = next() * width
+            val y = next() * height * 0.76f
+            val radius = pr(if (season == MobileHorizonSeasonDto.WINTER) 1.4f else 1.8f).coerceAtLeast(1f)
+            if (season == MobileHorizonSeasonDto.SPRING || season == MobileHorizonSeasonDto.AUTUMN) {
+                canvas.save()
+                canvas.rotate(next() * 90f, x, y)
+                canvas.drawOval(x - radius, y - radius * 0.45f, x + radius, y + radius * 0.45f, paint)
+                canvas.restore()
+            } else canvas.drawCircle(x, y, radius, paint)
+        }
+        if (season == MobileHorizonSeasonDto.WINTER && skyTime in setOf(MobileHorizonSkyTimeDto.DAWN, MobileHorizonSkyTimeDto.DUSK, MobileHorizonSkyTimeDto.NIGHT)) {
+            paint.shader = RadialGradient(width * 0.58f, height * 0.23f, width * 0.48f, intArrayOf(0x2D70E8C8, 0x0070E8C8), null, Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, 0f, width.toFloat(), height * 0.55f, paint)
+            paint.shader = null
+        }
+    }
+
+    private fun drawFootpadRidges(canvas: Canvas, width: Int, height: Int) {
+        val projection = footpadRidge ?: return
+        if (projection.mode == MobileHorizonFootpadRidgeModeDto.HIDDEN) return
+        val sx = width / REF_W
+        val sy = height / REF_H
+        val leftPath = Path().apply {
+            moveTo(0f, height * 0.78f)
+            cubicTo(width * 0.20f, height * 0.75f, width * 0.34f, height * 0.83f, width * 0.50f, height * 0.81f)
+        }
+        val rightPath = Path().apply {
+            moveTo(width * 0.50f, height * 0.81f)
+            cubicTo(width * 0.67f, height * 0.80f, width * 0.81f, height * 0.76f, width.toFloat(), height * 0.73f)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 3f * minOf(sx, sy) }
+        if (projection.mode == MobileHorizonFootpadRidgeModeDto.ANALOG) {
+            paint.color = cockpitColorWithAlpha(0xFFFFD9AD.toInt(), projection.leftGlowPermille.toFloat() / 1800f)
+            paint.strokeWidth *= 3f
+            canvas.drawPath(leftPath, paint)
+            paint.color = cockpitColorWithAlpha(0xFFFFA879.toInt(), projection.rightGlowPermille.toFloat() / 1800f)
+            canvas.drawPath(rightPath, paint)
+        }
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; textAlign = Paint.Align.CENTER; textSize = 12f * minOf(sx, sy) }
+        val labels = when (projection.contactSummary) {
+            MobileHorizonFootpadContactSummaryDto.BOTH_ACTIVE -> "Both active"
+            MobileHorizonFootpadContactSummaryDto.LEFT_ONLY -> "Left only"
+            MobileHorizonFootpadContactSummaryDto.RIGHT_ONLY -> "Right only"
+            MobileHorizonFootpadContactSummaryDto.NO_CONTACT -> "No contact"
+            MobileHorizonFootpadContactSummaryDto.UNAVAILABLE -> "Footpad unavailable"
+        }
+        val cx = width * 0.5f
+        badgePaint.color = 0xDD121019.toInt()
+        val baseline = height * 0.80f
+        canvas.drawRoundRect(cx - 54f * sx, baseline - 10f * sy, cx + 54f * sx, baseline + 9f * sy, 9f * sx, 9f * sx, badgePaint)
+        badgePaint.color = HorizonTokens.INK
+        canvas.drawText(labels, cx, baseline + 4f * sy, badgePaint)
+        listOf(width * 0.18f to (if (projection.mode == MobileHorizonFootpadRidgeModeDto.UNAVAILABLE) "?" else "L"), width * 0.82f to (if (projection.mode == MobileHorizonFootpadRidgeModeDto.UNAVAILABLE) "?" else "R")).forEachIndexed { index, (x, label) ->
+            badgePaint.color = when {
+                projection.mode == MobileHorizonFootpadRidgeModeDto.UNAVAILABLE -> 0xCC121019.toInt()
+                index == 0 && projection.leftContact || index == 1 && projection.rightContact -> 0xE8F2A774.toInt()
+                else -> 0xAA25232D.toInt()
+            }
+            canvas.drawCircle(x, baseline, 13f * minOf(sx, sy), badgePaint)
+            if (projection.mode == MobileHorizonFootpadRidgeModeDto.UNAVAILABLE) {
+                badgePaint.style = Paint.Style.STROKE
+                badgePaint.strokeWidth = 1.4f * minOf(sx, sy)
+                badgePaint.color = 0xBFF5F4F6.toInt()
+                badgePaint.pathEffect = DashPathEffect(floatArrayOf(3f * sx, 2f * sx), 0f)
+                canvas.drawCircle(x, baseline, 12f * minOf(sx, sy), badgePaint)
+                badgePaint.pathEffect = null
+                badgePaint.style = Paint.Style.FILL
+            }
+            badgePaint.color = HorizonTokens.INK
+            canvas.drawText(label, x, baseline + 4f * sy, badgePaint)
+        }
     }
 
     private fun renderSunsetBitmap(width: Int, height: Int): Bitmap {
@@ -452,13 +578,16 @@ internal class HorizonBackdropDrawable(
 
         // 1. Sky gradient from top edge to horizon floor.
         val skyBottom = py(358f).coerceAtLeast(1f)
+        val skyColors = skyPalette()
         fillPaint.shader = LinearGradient(
             0f, 0f, 0f, skyBottom,
-            SKY_COLORS, SKY_STOPS,
+            skyColors, SKY_STOPS,
             Shader.TileMode.CLAMP,
         )
         canvas.drawRect(0f, 0f, width.toFloat(), skyBottom, fillPaint)
         fillPaint.shader = null
+
+        drawSeasonParticles(canvas, width, height, { px(it) }, { py(it) }, { pr(it) }, fillPaint)
 
         // 2. Sun halo behind stars/sun/ridges.
         val haloCx = px(270f)
@@ -739,6 +868,62 @@ internal class HorizonBackdropDrawable(
                 rough = 1.1f,
             ),
         )
+    }
+}
+
+/** Canvas power instrument with a stable zero point and Rust-projected signed magnitude. */
+internal class HorizonPowerFlowView(context: Context) : View(context) {
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private var projection: MobileHorizonPowerFlowDto? = null
+    private var summary = "Power"
+    private var reading = "—"
+
+    fun update(value: MobileHorizonPowerFlowDto?, text: String) {
+        projection = value
+        summary = when (value?.state) {
+            MobileHorizonPowerFlowStateDto.DRAW -> "Power →"
+            MobileHorizonPowerFlowStateDto.COASTING -> "Coasting"
+            MobileHorizonPowerFlowStateDto.REGEN -> "← Regen"
+            MobileHorizonPowerFlowStateDto.CHARGING -> "Charging"
+            MobileHorizonPowerFlowStateDto.IDLE -> "Idle"
+            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Power"
+        }
+        reading = text
+        contentDescription = "$summary, $reading"
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val trackY = height * 0.77f
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 14f * resources.displayMetrics.scaledDensity
+        textPaint.color = when (projection?.state) {
+            MobileHorizonPowerFlowStateDto.DRAW -> 0xFFF2A774.toInt()
+            MobileHorizonPowerFlowStateDto.REGEN, MobileHorizonPowerFlowStateDto.CHARGING -> 0xFF7BE4C3.toInt()
+            else -> HorizonTokens.MUTED
+        }
+        canvas.drawText(summary, cx, height * 0.24f, textPaint)
+        textPaint.textSize = 25f * resources.displayMetrics.scaledDensity
+        textPaint.color = HorizonTokens.INK
+        canvas.drawText(reading, cx, height * 0.56f, textPaint)
+        trackPaint.color = HorizonTokens.TRACK
+        trackPaint.strokeWidth = 7f * resources.displayMetrics.density
+        canvas.drawLine(width * 0.08f, trackY, width * 0.92f, trackY, trackPaint)
+        val p = projection
+        val magnitude = (p?.normalizedMagnitudePermille?.toFloat()?.div(1000f) ?: 0f).coerceIn(0f, 1f)
+        fillPaint.strokeWidth = trackPaint.strokeWidth
+        when (p?.state) {
+            MobileHorizonPowerFlowStateDto.DRAW -> { fillPaint.color = 0xFFF2A774.toInt(); canvas.drawLine(cx, trackY, cx + (width * 0.42f * magnitude), trackY, fillPaint) }
+            MobileHorizonPowerFlowStateDto.REGEN -> { fillPaint.color = 0xFF7BE4C3.toInt(); canvas.drawLine(cx, trackY, cx - (width * 0.42f * magnitude), trackY, fillPaint) }
+            else -> Unit
+        }
+        trackPaint.color = HorizonTokens.INK
+        trackPaint.strokeWidth = 2f * resources.displayMetrics.density
+        canvas.drawLine(cx, trackY - 9f, cx, trackY + 9f, trackPaint)
     }
 }
 
