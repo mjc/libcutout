@@ -49,6 +49,48 @@ final class BatteryCapacitySessionTests: XCTestCase {
         XCTAssertNil(state.connectionTelemetrySnapshot(token: token))
     }
 
+    func testStandaloneJbdReportsSeriesTopologyWithoutVehiclePackCapacity() throws {
+        let state = CutoutSessionStateHandle()
+        let token = try XCTUnwrap(
+            state.beginConnectionAttempt(platformIdentifier: "standalone-jbd", nowMs: 0).token)
+        _ = state.connectionLinkEstablished(token: token)
+
+        let service = BluetoothUuid.bluetooth16(0xff00).bytes
+        let notify = BluetoothUuid.bluetooth16(0xff01).bytes
+        let fingerprint = MobileGattFingerprintDto(
+            service: service,
+            characteristic: notify,
+            roles: [.notify],
+            verification: .sourceVerified
+        )
+        _ = state.observeConnectionGatt(token: token, fingerprints: [fingerprint])
+
+        let frame = jbdSummaryFrame()
+        _ = state.observeConnectionNotificationOnChannel(
+            token: token, channel: notify, service: service, bytes: frame
+        )
+        _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: 10)
+        _ = state.ingestDeviceSession(
+            token: token,
+            input: MobileSessionInputDto(
+                kind: .linkUp, monotonicMs: .init(milliseconds: 10), maxWriteLen: nil,
+                channel: Data(), service: Data(), bytes: Data()
+            ))
+
+        let step = try XCTUnwrap(
+            state.ingestDeviceSession(
+                token: token,
+                input: MobileSessionInputDto(
+                    kind: .notification, monotonicMs: .init(milliseconds: 120), maxWriteLen: nil,
+                    channel: notify, service: service, bytes: frame
+                )))
+        let bmsDTO = try XCTUnwrap(step.result.outputs.compactMap(\.bmsSnapshot).last)
+        let bms = BmsSnapshot(bmsDTO)
+
+        XCTAssertEqual(bms.topology.seriesGroupCount, 14)
+        XCTAssertNil(TelemetrySnapshot(step.telemetry).packCapacityWh)
+    }
+
     /// The Aero path uses the captured live frame from the protocol tests. Other IDs use
     /// the compact model-ID frame from the Rust FFI capacity regression.
     private func liveTelemetry(modelID: UInt16) throws -> (
@@ -98,6 +140,23 @@ final class BatteryCapacitySessionTests: XCTestCase {
                 )))
         return (state, token, TelemetrySnapshot(received.telemetry))
     }
+}
+
+private func jbdSummaryFrame() -> Data {
+    var frame = [UInt8](repeating: 0, count: 34)
+    frame[0] = 0xdd
+    frame[1] = 0x03
+    frame[3] = 27
+    frame[4] = UInt8(5_040 >> 8)
+    frame[5] = UInt8(truncatingIfNeeded: 5_040)
+    frame[23] = 85
+    frame[25] = 14
+    let sum = frame[2..<31].reduce(0) { $0 + Int($1) }
+    let checksum = UInt16(truncatingIfNeeded: (0x1_0000 - sum) & 0xffff)
+    frame[31] = UInt8(checksum >> 8)
+    frame[32] = UInt8(truncatingIfNeeded: checksum)
+    frame[33] = 0x77
+    return Data(frame)
 }
 
 extension Data {
