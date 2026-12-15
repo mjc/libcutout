@@ -28,6 +28,9 @@ nav a { display:block; border-radius:9px; padding:9px 8px 9px 28px; color:var(--
 nav a:hover,summary:hover,.action:hover { background:#302c39; color:white }
 nav [aria-current=page] { background:#473134; color:#ffc59e; font-weight:600 }
 form { border-top:1px solid var(--line); padding:11px 15px; display:flex; justify-content:space-between; align-items:center; color:var(--quiet); font-size:13px }
+#revision { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; min-height:44px }
+#revision small { font:12px/1.5 ui-monospace,monospace; color:var(--peach) }
+#revision:hover small { text-decoration:underline }
 main { min-width:0; min-height:0; display:flex; flex-direction:column }
 header { padding:18px clamp(14px,2.5vw,40px); display:flex; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid var(--line) }
 .heading { flex:1; min-width:190px }
@@ -69,7 +72,10 @@ iframe { display:block; width:100%; flex:1; border:0; min-height:0 }
   <div class="brand"><img src="/assets/app-icon.png" alt="">CutOut<span>Demos</span><button id="close" aria-label="Close library">×</button></div>
   <input type="search" id="find" placeholder="Find a demo" aria-label="Find a demo" autocomplete="off">
   <nav aria-label="Demos"></nav>
-  <form method="post" action="/demo/logout"><span>Simulated data</span><button class="action">Sign out</button></form>
+  <form method="post" action="/demo/logout">
+    <button type="button" id="revision" title="Reload this demo"><span>Simulated data</span><small></small></button>
+    <button class="action">Sign out</button>
+  </form>
 </aside>
 <main>
   <header>
@@ -126,6 +132,11 @@ document.addEventListener('keydown',event=>{
 const views=[];
 if(typeof demoCatalog!=='undefined'){
   const root = new URL('.', document.querySelector('script[src$="/catalog.js"]').src);
+  const commit = root.pathname.match(/^\/demo\/v\/([a-f0-9]{40})\/$/)?.[1];
+  const version = commit ? 'main · ' + commit.slice(0,7) : 'Bundled demos';
+  pick('#revision small').textContent = version + ' ↻';
+  pick('#revision').setAttribute('aria-label','Simulated data. ' + version + '. Reload this demo');
+  pick('#revision').onclick = () => location.reload();
   for(const [group,tip,items] of demoCatalog.collections) {
     const details=document.createElement('details');
     const heading=document.createElement('summary');

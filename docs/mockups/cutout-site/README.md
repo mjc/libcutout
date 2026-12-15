@@ -9,11 +9,20 @@ Supply a randomly generated password in a private file outside the repository. U
 ```ini
 [Service]
 LoadCredential=demo-password:/var/lib/cutout-rides/secrets/demo-password
+Environment=CUTOUT_DEMO_GITHUB_MAIN=1
 ```
 
 The server reads `$CREDENTIALS_DIRECTORY/demo-password` at startup. A missing or invalid credential leaves the library disabled and its routes return 404. Use HTTPS. Sessions expire after eight hours or when the visitor signs out. To rotate access, replace the file and restart the service. Restarting clears all sessions.
 
-Edit [the shared catalog](../catalog.js) to update both libraries. When adding a new file, include it and its dependencies in [the server allowlist](../../../crates/cutout-server/src/site/demo.rs). Rebuild and deploy the server to publish changes. The archive and screenshot collections stay in the checkout. The signup demo uses sample data and sends no requests to the signup API.
+### Publish an update
+
+Push the demo changes to [main](https://github.com/mjc/libcutout/tree/main/docs/mockups). The hosted library checks GitHub at startup and every three minutes when `CUTOUT_DEMO_GITHUB_MAIN=1`. Reload the library to see the latest available version. The bottom of the sidebar shows the short commit ID. The password protects the hosted viewer. Files published in the GitHub repository are public.
+
+For a new example, add its label and relative HTML path to a collection in [catalog.js](../catalog.js). Add any supporting files under `assets`. Paths start at `docs/mockups/` and can include a query or fragment on the HTML link. Keep the catalog as a JSON object assigned to `const demoCatalog` so the local library can read it directly from disk. Open [the local library](../index.html) to check the interaction before pushing.
+
+The server fetches the viewer, catalog and listed files from one commit. It keeps the current version in memory if a file is missing, the catalog is invalid or GitHub is unavailable. The preceding revision remains available to open tabs. After a restart the server uses the bundled demos until the first successful refresh. The authenticated response header `X-Cutout-Demo-Revision` contains the full commit ID or `bundled`. Check service logs for refresh failures.
+
+Changes to the sign-in page, password handling or server code still require a deployment. The signup demo uses sample data and sends no requests to the signup API.
 
 ## Public website preview
 
