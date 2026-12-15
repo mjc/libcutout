@@ -215,14 +215,27 @@ struct VescRideScreenPresentation {
     }
 
     private var stopWarningCard: PevWarningCard? {
-        guard let stopReason = snapshot?.stopReason else { return nil }
+        guard let snapshot else { return nil }
+        let stopReason = snapshot.stopReason
         let titleKey: String
         switch stopReason {
         case .none: return nil
         case .pitch: titleKey = "vesc.stop.pitch"
         case .roll: titleKey = "vesc.stop.roll"
-        case .switchHalf: titleKey = "vesc.stop.switch_half"
-        case .switchFull: titleKey = "vesc.stop.switch_full"
+        case .switchHalf:
+            guard
+                mobileRideShowsFootpadStop(
+                    operatingState: snapshot.operatingState, speedMmPerS: snapshot.boardSpeed?.value
+                )
+            else { return nil }
+            titleKey = "vesc.stop.switch_half"
+        case .switchFull:
+            guard
+                mobileRideShowsFootpadStop(
+                    operatingState: snapshot.operatingState, speedMmPerS: snapshot.boardSpeed?.value
+                )
+            else { return nil }
+            titleKey = "vesc.stop.switch_full"
         case .reverse: titleKey = "vesc.stop.reverse"
         case .quickStop: titleKey = "vesc.stop.quick_stop"
         }

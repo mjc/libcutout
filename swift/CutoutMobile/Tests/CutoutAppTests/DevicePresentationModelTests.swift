@@ -88,6 +88,43 @@ final class DevicePresentationModelTests: XCTestCase {
     }
 
     @MainActor
+    func testControllerConfigurationDeliveryIsRevisionAndAttemptBoundAndCanClear() throws {
+        let model = DevicePresentationModel()
+        let state = CutoutSessionStateHandle()
+        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "first", nowMs: 1).token)
+        let identity = MobileDeviceIdentityDto(
+            protocol: .vesc, vehicleKind: .eskate, classificationProvenance: .protocol,
+            classificationRequirement: .resolved, vescApplication: .absent,
+            vescApplicationQuery: .resolved, model: nil)
+        model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
+            connection: state.connectionAttemptSnapshot(), identity: identity,
+            vescMotorConfigurationRevision: 1)
+        let configuration = MobileVescMotorConfigurationDto(
+            batteryType: .liIon, seriesCells: 20, configuredCapacityMah: 10_500,
+            nominalPackVoltageMv: 74_000, ratedPackEnergyWh: 777,
+            wheelDiameterMicrometres: 279_125, motorPoles: 30, gearRatioMilli: 1_250,
+            drivetrainDraft: MobileVescDrivetrainDraft(
+                wheelDiameterMm: "279.125", motorPolePairs: "15", motorToWheelRatio: "1.25"))
+        model.applyVescMotorConfiguration(configuration, token: token, revision: 1)
+        XCTAssertEqual(model.vescMotorConfiguration, configuration)
+
+        model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
+            connection: state.connectionAttemptSnapshot(), identity: identity,
+            vescMotorConfigurationRevision: 2)
+        model.applyVescMotorConfiguration(nil, token: token, revision: 2)
+        XCTAssertNil(model.vescMotorConfiguration, "A newer empty controller readback clears old facts")
+
+        let replacement = try XCTUnwrap(
+            state.beginConnectionAttempt(platformIdentifier: "replacement", nowMs: 2).token)
+        model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
+            connection: state.connectionAttemptSnapshot(), identity: identity,
+            vescMotorConfigurationRevision: 1)
+        model.applyVescMotorConfiguration(configuration, token: token, revision: 1)
+        XCTAssertNil(model.vescMotorConfiguration, "A late reply from the previous attempt is rejected")
+        XCTAssertEqual(replacement, model.deviceSessionSnapshot?.connection.token)
+    }
+
+    @MainActor
     func testNewPairClearsPreviousProtocolIdentityBeforeStartingTransport() {
         for identifier in ["previous-wheel", "replacement-wheel"] {
             let previous = CutoutUITestSessionFixture.euc.candidate

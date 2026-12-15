@@ -1,0 +1,98 @@
+import CutoutMobile
+import CutoutMobileFFI
+import XCTest
+
+@testable import CutoutApp
+@testable import CutoutMobile
+
+final class VescRideScreenPresentationTests: XCTestCase {
+    func testReverseMountedRefloatShowsForwardRideSpeedMagnitude() {
+        let snapshot = VescRideSnapshot(
+            title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .running, boardSpeed: Speed(value: -10_500),
+            speedObservedAt: MonotonicMilliseconds(100), lastUpdate: MonotonicMilliseconds(100))
+        let readout = RideHeroReadout.vesc(snapshot: snapshot, now: MonotonicMilliseconds(100))
+        guard case .available(let value, _, _, _) = readout else {
+            return XCTFail("Fresh reverse-mounted Refloat speed should be available")
+        }
+        XCTAssertEqual(value, RideUnits.speedText(millimetersPerSecond: 10_500))
+    }
+
+    func testNonRefloatVescRetainsDirectionalSpeedPresentation() {
+        let snapshot = VescRideSnapshot(
+            title: "VESC", vehicleKind: .eskate, application: .absent,
+            controllerState: .running, boardSpeed: Speed(value: -10_500),
+            speedObservedAt: MonotonicMilliseconds(100), lastUpdate: MonotonicMilliseconds(100))
+        let readout = RideHeroReadout.vesc(snapshot: snapshot, now: MonotonicMilliseconds(100))
+        guard case .available(let value, _, _, _) = readout else {
+            return XCTFail("Fresh VESC speed should be available")
+        }
+        XCTAssertEqual(value, RideUnits.speedText(millimetersPerSecond: -10_500))
+    }
+
+    func testControllerReadingsKeepPackEnergyAndGeometryUnitsExplicit() {
+        let configuration = MobileVescMotorConfigurationDto(
+            batteryType: .liIon, seriesCells: 20, configuredCapacityMah: 10_500,
+            nominalPackVoltageMv: 74_000, ratedPackEnergyWh: 777,
+            wheelDiameterMicrometres: 279_125, motorPoles: 30, gearRatioMilli: 1_250,
+            drivetrainDraft: MobileVescDrivetrainDraft(
+                wheelDiameterMm: "279.125", motorPolePairs: "15", motorToWheelRatio: "1.25"))
+        let rows = vescMotorConfigurationRows(configuration)
+
+        XCTAssertEqual(rows.first(where: { $0.id == "configured-pack-capacity" })?.value, "10.5 Ah · 777 Wh")
+        XCTAssertEqual(rows.first(where: { $0.id == "configured-pack-series" })?.value, "20S")
+        XCTAssertEqual(rows.first(where: { $0.id == "configured-wheel-diameter" })?.value, "279.125 mm")
+        XCTAssertEqual(rows.first(where: { $0.id == "configured-gear-ratio" })?.value, "1.25")
+    }
+
+    func testParkedRetainedFootpadStopDoesNotBecomeRideWarning() {
+        for reason in [VescRideStopReason.switchHalf, .switchFull] {
+            let snapshot = VescRideSnapshot(
+                title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+                controllerState: .running, operatingState: .parked,
+                stopReason: reason, boardSpeed: Speed(value: 0),
+                lastUpdate: MonotonicMilliseconds(100))
+            let presentation = VescRideScreenPresentation(
+                snapshot: snapshot, phase: .live, now: MonotonicMilliseconds(100), connectionStatusText: nil)
+
+            XCTAssertNil(presentation.warningCard)
+            XCTAssertEqual(snapshot.stopReason, reason, "The diagnostic reason remains available")
+        }
+    }
+
+    func testFootpadStopWhileMovingAndOtherStopReasonsRemainWarnings() {
+        let movingRefloat = VescRideSnapshot(
+            title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .running, operatingState: .riding,
+            stopReason: .switchFull, boardSpeed: Speed(value: 1_000),
+            lastUpdate: MonotonicMilliseconds(100))
+        XCTAssertNotNil(
+            VescRideScreenPresentation(
+                snapshot: movingRefloat, phase: .live, now: MonotonicMilliseconds(100),
+                connectionStatusText: nil
+            ).warningCard
+        )
+
+        let independentFault = VescRideSnapshot(
+            title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .running, operatingState: .parked,
+            warning: .lowVoltage, stopReason: .switchFull, boardSpeed: Speed(value: 0),
+            lastUpdate: MonotonicMilliseconds(100))
+        let faultPresentation = VescRideScreenPresentation(
+            snapshot: independentFault, phase: .live, now: MonotonicMilliseconds(100), connectionStatusText: nil)
+        XCTAssertNotNil(faultPresentation.warningCard, "Independent live faults remain visible")
+        XCTAssertEqual(faultPresentation.warningCard?.title, localizedAppText("vesc.warning.low_voltage"))
+
+        let pitchStop = VescRideSnapshot(
+            title: "VESC", vehicleKind: .eskate, application: .absent,
+            controllerState: .running, operatingState: .parked,
+            stopReason: .pitch, boardSpeed: Speed(value: 0),
+            lastUpdate: MonotonicMilliseconds(100))
+        XCTAssertNotNil(
+            VescRideScreenPresentation(
+                snapshot: pitchStop, phase: .live, now: MonotonicMilliseconds(100),
+                connectionStatusText: nil
+            ).warningCard
+        )
+    }
+}

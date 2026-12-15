@@ -97,6 +97,7 @@ struct PevRideReadingsDetail: View {
     @Environment(\.dismiss) private var dismiss
     let tiles: [PevDashboardTile]
     let footpadText: String?
+    var controllerRows: [RideKeyValueRow] = []
 
     var body: some View {
         NavigationStack {
@@ -104,6 +105,20 @@ struct PevRideReadingsDetail: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(tiles) { tile in
                         RideHorizonReadingTile(tile: tile)
+                    }
+                    ForEach(controllerRows) { row in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(row.label).foregroundStyle(RideHorizonTheme.mutedInk)
+                            Spacer(minLength: 8)
+                            Text(row.value).foregroundStyle(RideHorizonTheme.peach).monospacedDigit()
+                        }
+                        .font(.subheadline)
+                        .padding(.vertical, 13)
+                        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(row.label)
+                        .accessibilityValue(row.accessibilityValueText)
+                        .accessibilityIdentifier("ride.readings.controller.\(row.id)")
                     }
                     if let footpadText {
                         Text(footpadText)
@@ -154,6 +169,7 @@ struct VescRideScreenView: View {
     var displayPreferences: MobileRideDisplayPreferencesDto? = nil
     var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
     var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
+    var vescMotorConfiguration: MobileVescMotorConfigurationDto? = nil
     var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
     var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
         maxSpeedMmPerS: nil,
@@ -262,7 +278,7 @@ struct VescRideScreenView: View {
             guard case .available(_, _, .fresh, _) = presentation.speedReadout,
                 let boardSpeed = liveSnapshot?.boardSpeed
             else { return nil }
-            return UInt32(clamping: boardSpeed.value)
+            return boardSpeed.value.magnitude
         }()
         let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
             telemetry: telemetry,
@@ -322,7 +338,7 @@ struct VescRideScreenView: View {
                     if let makeDrivetrainEditor { drivetrainEditor = makeDrivetrainEditor() }
                 } : nil,
             powerMilliwatts: telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value,
-            speedMmPerS: telemetry?.speed.map { UInt32(clamping: $0.value) }
+            speedMmPerS: telemetry?.speed.map { $0.value.magnitude }
                 ?? freshSnapshotSpeedMmPerS,
             isCharging: liveSnapshot?.operatingState == .charging,
             scenePreferences: scenePreferences,
@@ -370,7 +386,8 @@ struct VescRideScreenView: View {
         .sheet(isPresented: $showsRefloatReadings) {
             PevRideReadingsDetail(
                 tiles: dashboardTiles,
-                footpadText: resolvedRefloatReadingsFootpadText
+                footpadText: resolvedRefloatReadingsFootpadText,
+                controllerRows: vescMotorConfigurationRows(vescMotorConfiguration)
             )
         }
     }

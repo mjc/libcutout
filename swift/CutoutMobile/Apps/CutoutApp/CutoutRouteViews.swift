@@ -875,6 +875,7 @@ struct VescRideRouteView: View {
                                         now: now
                                     )
                             ),
+                            vescMotorConfiguration: model.device.vescMotorConfiguration,
                             headroomProjection: resolvedVescProjection(for: snapshot, at: now),
                             sessionPeaks: model.cockpitSessionPeaks,
                             rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,

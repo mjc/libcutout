@@ -113,7 +113,38 @@ final class DevicePresentationModel {
     }
 
     var deviceSessionSnapshot: MobileDeviceSessionSnapshotDto? {
-        didSet { syncVehicleRoute() }
+        didSet {
+            if oldValue?.connection.token != deviceSessionSnapshot?.connection.token {
+                vescMotorConfiguration = nil
+                vescMotorConfigurationToken = nil
+                vescMotorConfigurationRevision = nil
+            }
+            syncVehicleRoute()
+        }
+    }
+    private(set) var vescMotorConfiguration: MobileVescMotorConfigurationDto?
+    private var vescMotorConfigurationToken: ConnectionAttemptToken?
+    private var vescMotorConfigurationRevision: UInt64?
+
+    func applyVescMotorConfiguration(
+        _ configuration: MobileVescMotorConfigurationDto?, token: ConnectionAttemptToken, revision: UInt64
+    ) {
+        guard deviceSessionSnapshot?.connection.token == token,
+            deviceSessionSnapshot?.vescMotorConfigurationRevision == revision
+        else { return }
+        vescMotorConfiguration = configuration
+        vescMotorConfigurationToken = token
+        vescMotorConfigurationRevision = revision
+    }
+
+    func needsVescMotorConfiguration(token: ConnectionAttemptToken, revision: UInt64) -> Bool {
+        vescMotorConfigurationToken != token || vescMotorConfigurationRevision != revision
+    }
+
+    func clearVescMotorConfiguration() {
+        vescMotorConfiguration = nil
+        vescMotorConfigurationToken = nil
+        vescMotorConfigurationRevision = nil
     }
 
     /// Only a resolved user association has a vehicle-type edit control in Tune.

@@ -57,15 +57,23 @@ final class VescDrivetrainEditor: Identifiable {
 
     let id = UUID()
     let token: ConnectionAttemptToken
-    var wheelDiameterMm = "" { didSet { if oldValue != wheelDiameterMm { clearFailure() } } }
-    var motorPolePairs = "" { didSet { if oldValue != motorPolePairs { clearFailure() } } }
-    var motorToWheelRatio = "" { didSet { if oldValue != motorToWheelRatio { clearFailure() } } }
+    var wheelDiameterMm = "" {
+        didSet { if oldValue != wheelDiameterMm { markEdited(.wheelDiameter) } }
+    }
+    var motorPolePairs = "" {
+        didSet { if oldValue != motorPolePairs { markEdited(.motorPolePairs) } }
+    }
+    var motorToWheelRatio = "" {
+        didSet { if oldValue != motorToWheelRatio { markEdited(.reduction) } }
+    }
     private(set) var stage = Stage.unloaded
     private(set) var hasLoaded = false
     @ObservationIgnored private let decimalSeparator: String
     @ObservationIgnored private let loadDraft: VescDrivetrainLoad
     @ObservationIgnored private let saveDraft: VescDrivetrainSave
     @ObservationIgnored private let currentConnectionToken: (@MainActor @Sendable () -> ConnectionAttemptToken?)?
+    @ObservationIgnored private var editedFields = Set<Field>()
+    @ObservationIgnored private var applyingDraft = false
 
     init(
         token: ConnectionAttemptToken, locale: Locale = .current,
@@ -146,10 +154,39 @@ final class VescDrivetrainEditor: Identifiable {
         failure == .field(field) ? field.errorKey : nil
     }
 
+    func applySuggestion(_ suggestion: MobileVescDrivetrainDraft?) {
+        guard let suggestion else { return }
+        applyingDraft = true
+        defer { applyingDraft = false }
+        if !editedFields.contains(.wheelDiameter), wheelDiameterMm.isEmpty,
+            !suggestion.wheelDiameterMm.isEmpty
+        {
+            wheelDiameterMm = displayedDecimalText(suggestion.wheelDiameterMm)
+        }
+        if !editedFields.contains(.motorPolePairs), motorPolePairs.isEmpty,
+            !suggestion.motorPolePairs.isEmpty
+        {
+            motorPolePairs = suggestion.motorPolePairs
+        }
+        if !editedFields.contains(.reduction), motorToWheelRatio.isEmpty,
+            !suggestion.motorToWheelRatio.isEmpty
+        {
+            motorToWheelRatio = displayedDecimalText(suggestion.motorToWheelRatio)
+        }
+    }
+
     private func apply(_ draft: MobileVescDrivetrainDraft) {
+        applyingDraft = true
+        defer { applyingDraft = false }
         wheelDiameterMm = displayedDecimalText(draft.wheelDiameterMm)
         motorPolePairs = draft.motorPolePairs
         motorToWheelRatio = displayedDecimalText(draft.motorToWheelRatio)
+    }
+
+    private func markEdited(_ field: Field) {
+        guard !applyingDraft else { return }
+        editedFields.insert(field)
+        clearFailure()
     }
 
     private func canonicalDecimalText(_ text: String) -> String {

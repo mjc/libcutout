@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 
 func liveSafetyBars(for state: EucRideScreenState) -> [PevSafetyBar] {
     guard let telemetry = state.telemetry else { return [] }
@@ -169,6 +170,90 @@ func vescDebugRows(_ snapshot: VescRideSnapshot?, phase: SessionConnectionPhase,
         RideKeyValueRow(
             id: "footpad", label: localizedAppText("vesc.debug.row.footpad"), metricValue: snapshot.footpadMetricValue),
     ]
+}
+
+func vescMotorConfigurationRows(_ configuration: MobileVescMotorConfigurationDto?) -> [RideKeyValueRow] {
+    guard let configuration else { return [] }
+    var rows = [RideKeyValueRow]()
+    if configuration.configuredCapacityMah != nil || configuration.ratedPackEnergyWh != nil {
+        var values = [String]()
+        if let capacity = configuration.configuredCapacityMah {
+            values.append("\(rideDecimalText(Double(capacity) / 1_000)) Ah")
+        }
+        if let energy = configuration.ratedPackEnergyWh {
+            values.append("\(energy) Wh")
+        }
+        rows.append(
+            RideKeyValueRow(
+                id: "configured-pack-capacity",
+                label: localizedAppText("vesc.configuration.mc.si_battery_ah"),
+                metricValue: .status(
+                    display: values.joined(separator: " · "), accessibility: values.joined(separator: ", "))
+            ))
+    }
+    if let series = configuration.seriesCells {
+        let value = "\(series)S"
+        rows.append(
+            RideKeyValueRow(
+                id: "configured-pack-series",
+                label: localizedAppText("vesc.configuration.mc.si_battery_cells"),
+                metricValue: .status(display: value, accessibility: value)
+            ))
+    }
+    let chemistryKey: String? =
+        switch configuration.batteryType {
+        case .liIon: "vesc.configuration.choice.mc.si_battery_type.0"
+        case .liIron: "vesc.configuration.choice.mc.si_battery_type.1"
+        case .leadAcid: "vesc.configuration.choice.mc.si_battery_type.2"
+        case .other: nil
+        }
+    if let chemistryKey {
+        let value = localizedAppText(chemistryKey)
+        rows.append(
+            RideKeyValueRow(
+                id: "configured-pack-chemistry",
+                label: localizedAppText("vesc.configuration.mc.si_battery_type"),
+                metricValue: .status(display: value, accessibility: value)
+            ))
+    }
+    if let diameter = configuration.wheelDiameterMicrometres {
+        let value = "\(rideDecimalText(Double(diameter) / 1_000)) mm"
+        rows.append(
+            RideKeyValueRow(
+                id: "configured-wheel-diameter",
+                label: localizedAppText("vesc.drivetrain.wheel_diameter"),
+                metricValue: .status(display: value, accessibility: value)
+            ))
+    }
+    if let poles = configuration.motorPoles {
+        let value = String(poles)
+        rows.append(
+            RideKeyValueRow(
+                id: "configured-motor-poles",
+                label: localizedAppText("vesc.configuration.mc.si_motor_poles"),
+                metricValue: .status(display: value, accessibility: value)
+            ))
+    }
+    if let ratio = configuration.gearRatioMilli {
+        let value = rideDecimalText(Double(ratio) / 1_000)
+        rows.append(
+            RideKeyValueRow(
+                id: "configured-gear-ratio",
+                label: localizedAppText("vesc.configuration.mc.si_gear_ratio"),
+                metricValue: .status(display: value, accessibility: value)
+            ))
+    }
+    return rows
+}
+
+private func rideDecimalText(_ value: Double) -> String {
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.locale = .current
+    formatter.usesGroupingSeparator = false
+    formatter.minimumFractionDigits = 0
+    formatter.maximumFractionDigits = 3
+    return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.3f", value)
 }
 
 private func vescDebugMetricValue(_ metricValue: PevDashboardMetricValue, format key: String) -> PevDashboardMetricValue

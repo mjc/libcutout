@@ -33,6 +33,11 @@ public struct RideCockpitTileReading: Identifiable, Equatable, Sendable {
 public enum RideCockpitTelemetryFormatter {
     public static let unavailablePlaceholder = "—"
 
+    /// Converts directional controller speed to nonnegative ride distance speed without signed overflow.
+    public static func unsignedSpeedMagnitude(from speedMmPerS: Int32) -> UInt32 {
+        speedMmPerS.magnitude
+    }
+
     public static func title(for kind: MobileRideTelemetryTileKindDto) -> String {
         switch kind {
         case .packVoltage: pevLocalizedText("ride.cockpit.tile.pack_voltage")

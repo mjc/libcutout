@@ -49,6 +49,29 @@ final class BatteryCapacitySessionTests: XCTestCase {
         XCTAssertNil(state.connectionTelemetrySnapshot(token: token))
     }
 
+    func testReverseSignedVescSpeedFeedsPositiveDistanceAndRange() {
+        XCTAssertEqual(RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: -10_000), 10_000)
+        XCTAssertEqual(
+            RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: .min),
+            2_147_483_648,
+            "The signed minimum must convert without overflow"
+        )
+
+        let tracker = MobileRideEfficiencyTrackerHandle()
+        let speed = RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: -10_000)
+        for second in 0...30 {
+            tracker.recordSample(
+                timestampMs: UInt64(second * 1_000), powerMw: 720_000,
+                speedMmPerS: speed, batteryPercent: 50, packCapacityWh: 900,
+                batteryObservedAtMs: UInt64(second * 1_000)
+            )
+        }
+        let projection = tracker.projection(nowMs: 30_000, isStale: false)
+        XCTAssertEqual(projection.status, .ready)
+        XCTAssertNotNil(projection.whPerKmTenths)
+        XCTAssertGreaterThan(projection.estimatedRangeMeters ?? 0, 0)
+    }
+
     func testStandaloneJbdReportsSeriesTopologyWithoutVehiclePackCapacity() throws {
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(

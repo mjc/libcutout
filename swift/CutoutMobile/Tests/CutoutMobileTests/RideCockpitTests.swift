@@ -41,6 +41,30 @@ final class RideCockpitTests: XCTestCase {
         )
         XCTAssertEqual(
             RideHorizonStatusState.resolve(
+                isStale: false, warningTitle: nil, headroomPermille: 1_000,
+                trend: .steady, alarmThresholdPermille: 200
+            ),
+            .healthy,
+            "100% remaining headroom is healthy"
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false, warningTitle: nil, headroomPermille: nil,
+                trend: .steady, alarmThresholdPermille: 200
+            ),
+            .unavailable,
+            "Missing headroom is unavailable, not an alarm"
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false, warningTitle: "Low battery", headroomPermille: 1_000,
+                trend: .steady, alarmThresholdPermille: 200
+            ),
+            .alarm(title: "Low battery"),
+            "A separate real warning remains visible at 100% headroom"
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
                 isStale: false,
                 warningTitle: nil,
                 headroomPermille: 300,

@@ -80,6 +80,25 @@ final class VescDrivetrainEditorTests: XCTestCase {
         XCTAssertEqual(editor.motorToWheelRatio, "2.5")
     }
 
+    func testLateControllerSuggestionFillsOnlyUntouchedBlankFields() async throws {
+        let editor = VescDrivetrainEditor(
+            token: try makeToken(), load: { _ in nil }, save: { _, draft in draft })
+        await editor.load()
+        editor.motorPolePairs = "8"
+        editor.applySuggestion(
+            MobileVescDrivetrainDraft(wheelDiameterMm: "279.125", motorPolePairs: "15", motorToWheelRatio: "1.25"))
+        XCTAssertEqual(editor.wheelDiameterMm, "279.125")
+        XCTAssertEqual(editor.motorPolePairs, "8")
+        XCTAssertEqual(editor.motorToWheelRatio, "1.25")
+
+        editor.wheelDiameterMm = ""
+        editor.applySuggestion(
+            MobileVescDrivetrainDraft(wheelDiameterMm: "300", motorPolePairs: "16", motorToWheelRatio: "1.5"))
+        XCTAssertEqual(editor.wheelDiameterMm, "", "A rider's deliberate clear must not be refilled")
+        XCTAssertEqual(editor.motorPolePairs, "8")
+        XCTAssertEqual(editor.motorToWheelRatio, "1.25")
+    }
+
     func testSavePassesTextUnchangedAndUsesRustReturnedDraft() async throws {
         let token = try makeToken()
         let canonical = MobileVescDrivetrainDraft(wheelDiameterMm: "90", motorPolePairs: "7", motorToWheelRatio: "2.5")

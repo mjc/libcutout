@@ -2458,7 +2458,11 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
         guard let boardSpeed = snapshot?.boardSpeed else {
             return .unavailable(freshness: speedFreshness, severity: severity)
         }
-        let readout = SpeedReadout(millimetersPerSecond: boardSpeed.value)
+        let displayedSpeed =
+            snapshot?.application == .refloat
+            ? Int32(clamping: boardSpeed.value.magnitude)
+            : boardSpeed.value
+        let readout = SpeedReadout(millimetersPerSecond: displayedSpeed)
         return .available(
             value: readout.displayValue,
             unit: readout.displayUnit,

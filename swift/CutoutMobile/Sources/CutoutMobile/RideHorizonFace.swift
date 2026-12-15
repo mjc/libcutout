@@ -1222,6 +1222,7 @@ enum RideHorizonStatusState: Equatable {
     case caution
     case alarm(title: String)
     case stale
+    case unavailable
 
     static func resolve(
         isStale: Bool,
@@ -1236,11 +1237,12 @@ enum RideHorizonStatusState: Equatable {
         if let warningTitle, !warningTitle.isEmpty {
             return .alarm(title: warningTitle)
         }
+        guard let headroomPermille else { return .unavailable }
         let alarmThreshold = Int(alarmThresholdPermille)
-        if let headroomPermille, headroomPermille <= alarmThreshold {
+        if headroomPermille <= alarmThreshold {
             return .alarm(title: pevLocalizedText("ride.cockpit.horizon.headroom_alarm"))
         }
-        if trend == .dipping || (headroomPermille.map { $0 <= alarmThreshold + 120 } ?? false) {
+        if trend == .dipping || headroomPermille <= alarmThreshold + 120 {
             return .caution
         }
         return .healthy
@@ -1252,6 +1254,7 @@ enum RideHorizonStatusState: Equatable {
         case .caution: .caution
         case .alarm: .alarm
         case .stale: .stale
+        case .unavailable: .none
         }
     }
 
@@ -1261,6 +1264,7 @@ enum RideHorizonStatusState: Equatable {
         case .caution: RideHorizonTheme.amber
         case .alarm: RideHorizonTheme.coral
         case .stale: RideHorizonTheme.mutedInk
+        case .unavailable: RideHorizonTheme.mutedInk
         }
     }
 
@@ -1282,6 +1286,8 @@ enum RideHorizonStatusState: Equatable {
                 RideHorizonTheme.stalePlate,
                 "ride.cockpit.stale"
             )
+        case .unavailable:
+            nil
         }
     }
 }
@@ -1733,6 +1739,16 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
     }
 
+    private var headroomState: RideHorizonStatusState {
+        RideHorizonStatusState.resolve(
+            isStale: effectivelyStale,
+            warningTitle: nil,
+            headroomPermille: activeHeadroomPermille,
+            trend: projection.trend,
+            alarmThresholdPermille: projection.alarmThresholdPermille
+        )
+    }
+
     private var hasExtraReadings: Bool {
         !additionalTiles.isEmpty
             || showSessionStrip
@@ -1990,7 +2006,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 .font(.system(size: valuePointSize, weight: .semibold))
                 .monospacedDigit()
                 .tracking(-valuePointSize * 0.048)
-                .foregroundStyle(statusState.headroomColor)
+                .foregroundStyle(headroomState.headroomColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .contentTransition(.identity)
@@ -1998,7 +2014,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             RideHorizonHeadroomTrack(
                 headroomPermille: activeHeadroomPermille,
                 alarmThresholdPermille: projection.alarmThresholdPermille,
-                fillColor: statusState.headroomColor
+                fillColor: headroomState.headroomColor
             )
             .padding(.top, 2)
         }

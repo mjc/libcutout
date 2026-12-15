@@ -875,7 +875,7 @@ final class CutoutAppModel {
             rideEfficiencyTracker.recordSample(
                 timestampMs: observedAt,
                 powerMw: power,
-                speedMmPerS: UInt32(clamping: speed),
+                speedMmPerS: RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: speed),
                 batteryPercent: (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated).map {
                     UInt8(clamping: $0.value)
                 },
@@ -1153,11 +1153,52 @@ final class CutoutAppModel {
             let token = snapshot.connection.token
         else { return nil }
         let driver = activeCore
-        return VescDrivetrainEditor(
+        let editor = VescDrivetrainEditor(
             token: token,
-            load: { token in try await driver.loadVescDrivetrain(token: token) },
+            currentConnectionToken: { [weak self] in self?.device.deviceSessionSnapshot?.connection.token },
+            load: { [weak self] token in
+                if let saved = try await driver.loadVescDrivetrain(token: token) { return saved }
+                guard let self, self.device.deviceSessionSnapshot?.connection.token == token,
+                    self.device.deviceSessionSnapshot?.identity?.vescApplication == .absent
+                else { return nil }
+                return self.device.vescMotorConfiguration?.drivetrainDraft
+            },
             save: { token, draft in try await driver.saveVescDrivetrain(draft, token: token) }
         )
+        activeVescDrivetrainEditor = editor
+        if let configuration = device.vescMotorConfiguration,
+            device.deviceSessionSnapshot?.connection.token == token
+        {
+            editor.applySuggestion(configuration.drivetrainDraft)
+        }
+        return editor
+    }
+
+    @ObservationIgnored private var activeVescDrivetrainEditor: VescDrivetrainEditor?
+
+    private func refreshVescMotorConfiguration(for snapshot: MobileDeviceSessionSnapshotDto) {
+        guard snapshot.identity?.protocol == .vesc, let token = snapshot.connection.token else {
+            device.clearVescMotorConfiguration()
+            activeVescDrivetrainEditor = nil
+            return
+        }
+        let revision = snapshot.vescMotorConfigurationRevision
+        guard snapshot.identity?.vescApplication == .absent else {
+            activeVescDrivetrainEditor = nil
+            if device.needsVescMotorConfiguration(token: token, revision: revision) {
+                let configuration = activeCore.rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
+                device.applyVescMotorConfiguration(configuration, token: token, revision: revision)
+            }
+            return
+        }
+        guard device.needsVescMotorConfiguration(token: token, revision: revision) else { return }
+        let configuration = activeCore.rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
+        device.applyVescMotorConfiguration(configuration, token: token, revision: revision)
+        if activeVescDrivetrainEditor?.token == token {
+            activeVescDrivetrainEditor?.applySuggestion(configuration?.drivetrainDraft)
+        } else {
+            activeVescDrivetrainEditor = nil
+        }
     }
 
     func annotateCapture(key: String, value: String) {
@@ -1571,6 +1612,7 @@ final class CutoutAppModel {
                 deviceSession: { [weak self] snapshot in
                     guard let self, !self.isDemoActive else { return }
                     self.device.deviceSessionSnapshot = snapshot
+                    self.refreshVescMotorConfiguration(for: snapshot)
                     self.refreshRideDisplayPreferencesForActiveDevice()
                     self.phoneDrive.refresh()
                     self.syncLiveActivity()
@@ -1592,6 +1634,9 @@ final class CutoutAppModel {
                 }
             )
         )
+        if let snapshot = device.deviceSessionSnapshot {
+            refreshVescMotorConfiguration(for: snapshot)
+        }
         syncPhoneAlarmPreferences()
         drainPhoneAlarmActions()
         refreshPhoneAlarmAuthorization()
