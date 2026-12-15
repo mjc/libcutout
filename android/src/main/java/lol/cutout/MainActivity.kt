@@ -60,6 +60,10 @@ class MainActivity : Activity() {
     private var scanned = false
     private var resumed = false
     private var hostStarted = false
+    private var windowLeftInset = 0
+    private var windowTopInset = 0
+    private var windowRightInset = 0
+    private var windowBottomInset = 0
     private lateinit var rootContainer: LinearLayout
     private lateinit var horizonWashDrawable: HorizonWarningWashDrawable
     private lateinit var horizonWarningEdgeView: HorizonWarningEdgeView
@@ -115,7 +119,11 @@ class MainActivity : Activity() {
         rootContainer.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
-            view.setPadding(bars.left, bars.top + ui.dp(8), bars.right, maxOf(bars.bottom, keyboard) + ui.dp(8))
+            windowLeftInset = bars.left
+            windowTopInset = bars.top
+            windowRightInset = bars.right
+            windowBottomInset = maxOf(bars.bottom, keyboard)
+            applyWindowPadding()
             bottomNavigation.visibility = if (insets.isVisible(WindowInsets.Type.ime())) View.GONE else View.VISIBLE
             insets
         }
@@ -768,8 +776,25 @@ class MainActivity : Activity() {
     private fun updateCompactPlayer(value: AndroidMusicPresentation) {
         compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page != R.string.music && page != R.string.music_settings && page != R.string.music_soundcloud_brand) View.VISIBLE else View.GONE
     }
+    private fun applyWindowPadding() {
+        val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
+        if (horizonChrome) {
+            rootContainer.setPadding(windowLeftInset, 0, windowRightInset, windowBottomInset)
+            ride.setHorizonTopInset(windowTopInset)
+        } else {
+            rootContainer.setPadding(
+                windowLeftInset,
+                windowTopInset + ui.dp(8),
+                windowRightInset,
+                windowBottomInset + ui.dp(8),
+            )
+            ride.setHorizonTopInset(0)
+        }
+    }
+
     private fun updateNavigation() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
+        applyWindowPadding()
         val horizonAlert = if (horizonChrome) ride.horizonAlertLevel() else HorizonAlertLevel.NONE
         horizonWashDrawable.setAlertLevel(horizonAlert)
         horizonWarningEdgeView.setAlertLevel(horizonAlert)

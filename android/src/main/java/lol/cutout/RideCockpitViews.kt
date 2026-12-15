@@ -740,11 +740,75 @@ internal class HorizonBackdropDrawable(
     }
 }
 
+internal enum class HorizonHeaderIconKind {
+    SLIDERS,
+    CLOSE,
+}
+
+/** Crisp 1.9-stroke icon vector matching the Horizon mockup top bar (`24 x 24` reference grid). */
+internal class HorizonHeaderIconDrawable(
+    private val kind: HorizonHeaderIconKind,
+    color: Int = HorizonTokens.INK,
+    private val iconSizePx: Int = 0,
+) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        this.color = color
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        this.color = color
+    }
+
+    override fun draw(canvas: Canvas) {
+        val bw = bounds.width().toFloat()
+        val bh = bounds.height().toFloat()
+        if (bw <= 0f || bh <= 0f) return
+        val size = if (iconSizePx > 0) minOf(iconSizePx.toFloat(), bw, bh) else minOf(bw, bh)
+        val ox = bounds.left + (bw - size) / 2f
+        val oy = bounds.top + (bh - size) / 2f
+        val s = size / 24f
+
+        paint.strokeWidth = 1.9f * s
+        when (kind) {
+            HorizonHeaderIconKind.SLIDERS -> {
+                // M2 6h10m5 0h5M2 18h4m5 0h11M12 6a2.5 2.5 0 1 0 5 0...M6 18a2.5 2.5 0 1 0 5 0...
+                canvas.drawLine(ox + 2f * s, oy + 6f * s, ox + 12f * s, oy + 6f * s, paint)
+                canvas.drawLine(ox + 17f * s, oy + 6f * s, ox + 22f * s, oy + 6f * s, paint)
+                canvas.drawCircle(ox + 14.5f * s, oy + 6f * s, 2.5f * s, paint)
+
+                canvas.drawLine(ox + 2f * s, oy + 18f * s, ox + 6f * s, oy + 18f * s, paint)
+                canvas.drawLine(ox + 11f * s, oy + 18f * s, ox + 22f * s, oy + 18f * s, paint)
+                canvas.drawCircle(ox + 8.5f * s, oy + 18f * s, 2.5f * s, paint)
+            }
+            HorizonHeaderIconKind.CLOSE -> {
+                canvas.drawLine(ox + 5f * s, oy + 5f * s, ox + 19f * s, oy + 19f * s, paint)
+                canvas.drawLine(ox + 19f * s, oy + 5f * s, ox + 5f * s, oy + 19f * s, paint)
+            }
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        fillPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter
+        fillPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
 internal fun cockpitSemiboldTypeface(): Typeface =
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-        Typeface.create(Typeface.SANS_SERIF, 600, false)
+        Typeface.create(Typeface.SANS_SERIF, 650, false)
     } else {
-        Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        Typeface.DEFAULT_BOLD
     }
 
 /**
@@ -832,7 +896,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredIntegratedHeightDp = 114f
+        val desiredIntegratedHeightDp = 104f
         val desiredWidth = dp(if (integratedInHero) 160f else 320f).roundToInt()
         val desiredHeightDp = when (faceStyle) {
             MobileRideFaceStyleDto.HORIZON -> if (integratedInHero) desiredIntegratedHeightDp else 156f
@@ -968,7 +1032,7 @@ class HeadroomCockpitView(context: Context) : View(context) {
         valuePaint.color = activeColor
         valuePaint.textAlign = Paint.Align.LEFT
         val valueTopLimit = labelBaseline + dp(4f)
-        val valueBottom = (trackTop - dp(8f)).coerceAtLeast(valueTopLimit + sp(18f))
+        val valueBottom = (trackTop - dp(4f)).coerceAtLeast(valueTopLimit + sp(18f))
         val valueBaseline = valueBottom - valuePaint.fontMetrics.descent
         canvas.drawText(valueText, left, valueBaseline, valuePaint)
     }
@@ -1138,13 +1202,13 @@ internal class HorizonBatteryView(
             percentView,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                 topMargin = 0
-                bottomMargin = ui.dp(2)
+                bottomMargin = 0
             },
         )
         addView(
             trackView,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(6)).apply {
-                topMargin = ui.dp(6)
+                topMargin = ui.dp(2)
             },
         )
     }
