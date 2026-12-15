@@ -1571,6 +1571,26 @@ impl VescNotificationDecoder {
         let mut generic_bytes = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
         let mut source_len = bytes.len();
         let feed_generic = if self.generic_stream_pending {
+            // A BLE notification can finish a values/config frame and begin INFO.
+            // Only the bytes belonging to the pending frame go to the generic decoder.
+            let bytes = if let Some(remaining) = self.stream.pending_frame_bytes()
+                && let Some((head, tail)) = bytes.split_at_checked(remaining)
+                && !tail.is_empty()
+            {
+                if !self.enqueue_notification_tail(
+                    pending,
+                    bytes,
+                    borrowed_source,
+                    remaining,
+                    output,
+                ) {
+                    return;
+                }
+                source_len = remaining;
+                head
+            } else {
+                bytes
+            };
             if generic_bytes.try_extend_from_slice(bytes).is_err() {
                 self.reject_oversized_notification(output);
                 return;
@@ -1599,71 +1619,29 @@ impl VescNotificationDecoder {
             match generic_frame_kind(&generic_bytes) {
                 Some(is_generic) => {
                     self.generic_prefix.clear();
-                    if is_generic && take_len < bytes.len() {
-                        if let Some(frame_len) = complete_vesc_frame_len(&generic_bytes)
-                            && let Some(consumed_from_bytes) =
-                                frame_len.checked_sub(prefix_len).filter(|n| *n > 0)
-                        {
-                            generic_bytes.truncate(frame_len);
-                            source_len = consumed_from_bytes;
-                            if consumed_from_bytes < bytes.len()
-                                && !self.enqueue_notification_tail(
-                                    pending,
-                                    bytes,
-                                    borrowed_source,
-                                    consumed_from_bytes,
-                                    output,
-                                )
-                            {
-                                return;
-                            }
-                        } else {
+                    if let Some(frame_len) = complete_vesc_frame_len(&generic_bytes) {
+                        let Some(consumed) = frame_len.checked_sub(prefix_len) else {
                             self.reject_oversized_notification(output);
                             return;
-                        }
-                    } else if !is_generic {
-                        if let Some(frame_len) =
-                            complete_vesc_frame_len(&generic_bytes).filter(|frame_len| {
-                                *frame_len < generic_bytes.len() || take_len < bytes.len()
-                            })
-                        {
-                            let Some(consumed_from_bytes) = frame_len.checked_sub(prefix_len)
-                            else {
-                                self.reject_oversized_notification(output);
-                                return;
-                            };
-                            let mut refloat_frame = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
-                            let Some(refloat_bytes) = generic_bytes.get(..frame_len) else {
-                                return;
-                            };
-                            if refloat_frame.try_extend_from_slice(refloat_bytes).is_err() {
-                                self.reject_oversized_notification(output);
-                                return;
-                            }
-                            self.handle_refloat_notification(
-                                metadata.family,
-                                metadata.channel,
-                                &refloat_frame,
-                                metadata.monotonic_ms,
+                        };
+                        generic_bytes.truncate(frame_len);
+                        source_len = consumed;
+                        if consumed < bytes.len()
+                            && !self.enqueue_notification_tail(
+                                pending,
+                                bytes,
+                                borrowed_source,
+                                consumed,
                                 output,
-                            );
-                            if consumed_from_bytes < bytes.len()
-                                && !self.enqueue_notification_tail(
-                                    pending,
-                                    bytes,
-                                    borrowed_source,
-                                    consumed_from_bytes,
-                                    output,
-                                )
-                            {
-                                return;
-                            }
+                            )
+                        {
                             return;
                         }
-                        if take_len < bytes.len() {
-                            self.reject_oversized_notification(output);
-                            return;
-                        }
+                    } else if take_len < bytes.len() {
+                        self.reject_oversized_notification(output);
+                        return;
+                    }
+                    if !is_generic {
                         refloat_handled = self.handle_refloat_notification(
                             metadata.family,
                             metadata.channel,
@@ -1983,15 +1961,7 @@ impl VescNotificationDecoder {
 }
 
 fn complete_vesc_frame_len(bytes: &[u8]) -> Option<usize> {
-    let (header_len, payload_len) = match bytes.first().copied()? {
-        2 => (2_usize, usize::from(*bytes.get(1)?)),
-        3 => (
-            3_usize,
-            usize::from(u16::from_be_bytes([*bytes.get(1)?, *bytes.get(2)?])),
-        ),
-        _ => return None,
-    };
-    let total_len = header_len.checked_add(payload_len)?.checked_add(3)?;
+    let total_len = crate::vesc_codec::uart_frame_len(bytes)?;
     (bytes.len() >= total_len && bytes.get(total_len - 1) == Some(&3)).then_some(total_len)
 }
 

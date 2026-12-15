@@ -2095,6 +2095,68 @@ fn generic_vesc_session_keeps_noisy_split_vesc_frame() {
 }
 
 #[test]
+fn application_query_recovers_info_sharing_a_notification_with_fragmented_values() {
+    let values = live_vesc_values_ble_uart_chunks().concat();
+    let info = refloat_info_frame();
+    for split in [1, 2, 4, values.len() - 1] {
+        for info_bytes in [1, 2, 3, 8, info.len()] {
+            let (mut decoder, query) = queued_application_query();
+            assert!(decoder.record_application_query_transport(
+                query.id,
+                0,
+                1,
+                cutout_core::ApplicationQueryTransportStatus::Submitted,
+                ms(1),
+            ));
+            let shared = [&values[split..], &info[..info_bytes]].concat();
+            let mut output = Vec::new();
+            for chunk in [&values[..split], &shared, &info[info_bytes..]] {
+                if !chunk.is_empty() {
+                    decoder.handle_notification(
+                        ProtocolFamily::Vesc,
+                        VESC_NOTIFY_CHANNEL,
+                        chunk,
+                        ms(20),
+                        &mut output,
+                    );
+                }
+            }
+            decoder.advance_application_query_deadlines(ms(2_001));
+            assert_eq!(
+                decoder.refloat_discovery.application(),
+                VescApplicationDiscovery::Refloat,
+                "values split at {split}, shared {info_bytes} INFO bytes"
+            );
+            assert_eq!(
+                decoder.application_query_state(),
+                VescApplicationQueryState::Resolved
+            );
+            assert!(
+                read_only_response_events(&output)
+                    .iter()
+                    .any(|response| matches!(response, ReadOnlyResponse::RawTelemetry(_)))
+            );
+        }
+    }
+}
+
+#[test]
+fn split_long_motor_config_preserves_following_refloat_frames() {
+    let config = vesc_battery_motor_config_frame(0, 10);
+    let ids = refloat_realtime_ids_frame();
+    let data = refloat_realtime_data_frame();
+    for split in [1, 3, 20, config.len() - 1] {
+        let shared = [&config[split..], &ids, &data].concat();
+        let output = vesc_output_for_notification_chunks(&[&config[..split], &shared]);
+        assert!(
+            telemetry_events(&output)
+                .iter()
+                .any(|delta| delta.speed.is_some() && delta.pitch.is_some())
+        );
+    }
+}
+
+#[test]
 fn generic_vesc_session_keeps_split_vesc_frame_before_refloat_reply() {
     let vesc = vesc_selective_values_frame();
     let refloat_ids = refloat_realtime_ids_frame();

@@ -1045,6 +1045,14 @@ impl VescReadOnlyStreamDecoder {
         self.last_hardware_identity.as_ref()
     }
 
+    /// Remaining bytes of a split UART frame, excluding any following application frame.
+    pub(crate) fn pending_frame_bytes(&self) -> Option<usize> {
+        let buffered = self.buffer.get(self.read_position..self.write_position)?;
+        uart_frame_len(buffered)?
+            .checked_sub(buffered.len())
+            .filter(|n| *n > 0)
+    }
+
     /// Feeds bytes into the stream decoder and returns a typed parser result.
     ///
     /// # Errors
@@ -1652,19 +1660,23 @@ fn extended_frame_discard_plan(bytes: &[u8]) -> (usize, usize) {
     }
 }
 
-fn recoverable_frame_len(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn uart_frame_len(bytes: &[u8]) -> Option<usize> {
     let (header_len, payload_len): (usize, usize) = match bytes.first().copied()? {
         VESC_FRAME_START_SHORT => (2, usize::from(*bytes.get(1)?)),
         VESC_FRAME_START_LONG => {
             let length = bytes.get(1..3)?.try_into().ok()?;
             (3, usize::from(u16::from_be_bytes(length)))
         }
-        VESC_FRAME_START_EXTENDED_24 => {
-            return Some(extended_frame_discard_plan(bytes).0);
-        }
         _ => return None,
     };
-    let total_len = header_len.checked_add(payload_len)?.checked_add(3)?;
+    header_len.checked_add(payload_len)?.checked_add(3)
+}
+
+fn recoverable_frame_len(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() == Some(&VESC_FRAME_START_EXTENDED_24) {
+        return Some(extended_frame_discard_plan(bytes).0);
+    }
+    let total_len = uart_frame_len(bytes)?;
     (total_len <= VESC_MAX_FRAME_LEN
         && bytes.len() >= total_len
         && bytes.get(total_len - 1) == Some(&VESC_FRAME_END))
