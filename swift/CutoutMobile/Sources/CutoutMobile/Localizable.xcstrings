@@ -1244,88 +1244,22 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Activo" } }
       }
     },
+    "ride.cockpit.horizon.headroom_alarm" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Headroom alarm" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Alarma de margen" } }
+      }
+    },
+    "ride.cockpit.horizon.low_headroom" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Low headroom" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen bajo" } }
+      }
+    },
     "ride.cockpit.headroom.label" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "PWM headroom" } },
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen PWM" } }
-      }
-    },
-    "ride.cockpit.headroom_alarm_format" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% headroom alarm" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Alarma al %lld%% de margen" } }
-      }
-    },
-    "ride.cockpit.headroom_last_10s" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Headroom (last 10 s)" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Margen (últimos 10 s)" } }
-      }
-    },
-    "ride.cockpit.headroom_remaining_format" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ remaining" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "%@ restante" } }
-      }
-    },
-    "ride.cockpit.headroom_remaining_title" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "HEADROOM REMAINING" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "MARGEN RESTANTE" } }
-      }
-    },
-    "ride.cockpit.load_readout" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Load %@" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Carga %@" } }
-      }
-    },
-    "ride.cockpit.ribbon.alarm" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "ALARM" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "ALARMA" } }
-      }
-    },
-    "ride.cockpit.ribbon.alarm_load_detail" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% headroom alarm (%lld%% load)" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Alarma al %lld%% de margen (%lld%% carga)" } }
-      }
-    },
-    "ride.cockpit.ribbon.cutout" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cutout" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Corte" } }
-      }
-    },
-    "ride.cockpit.ribbon.idle" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Idle" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Reposo" } }
-      }
-    },
-    "ride.cockpit.road_sign.no_signal" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "NO SIGNAL" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "SIN SEÑAL" } }
-      }
-    },
-    "ride.cockpit.road_sign.room" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "ROOM" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "MARGEN" } }
-      }
-    },
-    "ride.cockpit.swept_dial" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Swept reserve dial" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Dial de margen" } }
-      }
-    },
-    "ride.cockpit.trace_caption" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% ALARM · 10S TRACE" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% ALARMA · TRAZA 10S" } }
       }
     },
     "ride.cockpit.session.max_speed" : {
@@ -1350,18 +1284,6 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Used" } },
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Usado" } }
-      }
-    },
-    "ride.cockpit.state.nominal" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nominal" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Normal" } }
-      }
-    },
-    "ride.cockpit.state.unavailable" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unavailable" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "No disponible" } }
       }
     },
     "ride.cockpit.telemetry_lost" : {
@@ -1568,82 +1490,16 @@
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Personalizar pantalla" } }
       }
     },
-    "ride.display.envelope_ribbon" : {
+    "ride.display.face.horizon.description" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show load ribbon" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mostrar barra de carga" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Oversized speed over a sunset mountain horizon with headroom, battery, and trip metrics." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad destacada sobre un horizonte al atardecer con margen, batería y datos del viaje." } }
       }
     },
-    "ride.display.face.envelope_ribbon.description" : {
+    "ride.display.face.horizon.title" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "20-segment load ribbon with red alarm gate and cutout axis." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Barra de carga de 20 segmentos con marca roja de alarma." } }
-      }
-    },
-    "ride.display.face.envelope_ribbon.title" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Envelope ribbon" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Banda de margen" } }
-      }
-    },
-    "ride.display.face.fused.description" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Speed and headroom over the 10s trace and 20-segment load ribbon." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Velocidad y margen sobre traza de 10 s y barra de carga." } }
-      }
-    },
-    "ride.display.face.fused.title" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fused cockpit" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Cabina integrada" } }
-      }
-    },
-    "ride.display.face.mechanical_counter.description" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stacked solid speed and status plates with zero motion." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Placas sólidas apiladas de velocidad y estado sin movimiento." } }
-      }
-    },
-    "ride.display.face.mechanical_counter.title" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mechanical counter" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Contador mecánico" } }
-      }
-    },
-    "ride.display.face.road_sign.description" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Diagonal closing headroom field with high-contrast clipped digits." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Campo diagonal de margen con cifras de alto contraste." } }
-      }
-    },
-    "ride.display.face.road_sign.title" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Road sign" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Señal vial" } }
-      }
-    },
-    "ride.display.face.swept_arc.description" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open 200° reserve dial with red alarm gate tick and crisp endpoints." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Dial abierto de 200° con marca roja de umbral de alarma." } }
-      }
-    },
-    "ride.display.face.swept_arc.title" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Swept arc" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Arco barrido" } }
-      }
-    },
-    "ride.display.face.trail_map.description" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rolling 10s headroom curve with alarm line and signal dropout gaps." } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Curva de margen de 10 s con línea de alarma y huecos de señal." } }
-      }
-    },
-    "ride.display.face.trail_map.title" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Trail map" } },
-        "es" : { "stringUnit" : { "state" : "translated", "value" : "Mapa de ruta" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Horizon" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Horizonte" } }
       }
     },
     "ride.display.palette.graphite_signal.description" : {
@@ -1656,6 +1512,12 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Graphite signal" } },
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Señal grafito" } }
+      }
+    },
+    "ride.display.palette.horizon_note" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Horizon uses its illustrated sunset palette on the Ride screen while saving your palette choice for other screens." } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Horizonte usa su paleta ilustrada de atardecer en la pantalla de viaje y conserva tu paleta para otras pantallas." } }
       }
     },
     "ride.display.palette.system_adaptive.description" : {
@@ -1740,6 +1602,12 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Ride display" } },
         "es" : { "stringUnit" : { "state" : "translated", "value" : "Pantalla de viaje" } }
+      }
+    },
+    "ride.horizon.more_readings" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "More readings" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "Más lecturas" } }
       }
     },
     "garage.section.title" : {

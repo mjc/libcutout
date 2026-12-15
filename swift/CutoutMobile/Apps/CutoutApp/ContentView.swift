@@ -16,6 +16,7 @@ struct ContentView: View {
     @AccessibilityFocusState private var focusedRoute: CutoutAppRoute?
     @State private var connectionAnnouncements = ConnectionAccessibilityAnnouncements()
     @State private var presentedSheet: Sheet?
+    @State private var horizonVisualAlert: RideHorizonVisualAlert = .none
     @Environment(\.openURL) private var openURL
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -434,19 +435,30 @@ struct ContentView: View {
             colorScheme: colorScheme,
             contrast: colorSchemeContrast
         )
+        let horizonTabActive = isHorizonRideTabActive
         let styledTabs =
             tabs
-            .tint(tabAccent)
+            .tint(horizonTabActive ? horizonVisualAlert.tabAccent : tabAccent)
             .environment(\.rideCockpitPaletteTokens, activePaletteTokens)
+            .environment(\.horizonHostOwnsWarningEdge, horizonTabActive)
+            .onPreferenceChange(RideHorizonAlertPreferenceKey.self) { horizonVisualAlert = $0 }
             .appMusicCompactPlayer(
                 model: model,
                 showsRidePhoneSettings: availableTabs.first(where: \.isSelected)?.id == .ride,
                 onOpenDetails: openMusicPlayer,
                 onOpenSettings: { presentedSheet = .musicSettings }
             )
+            .overlay {
+                if horizonTabActive {
+                    RideHorizonWarningEdgeOverlay(alert: horizonVisualAlert)
+                }
+            }
         #if os(iOS)
             styledTabs
-                .toolbarBackground(activePaletteTokens.canvas, for: .tabBar)
+                .toolbarBackground(
+                    horizonTabActive ? RideHorizonTheme.canvas : activePaletteTokens.canvas,
+                    for: .tabBar
+                )
                 .toolbarBackgroundVisibility(.visible, for: .tabBar)
         #else
             styledTabs
@@ -726,6 +738,26 @@ struct ContentView: View {
                 selectTarget(target)
             }
         )
+    }
+
+    private var isHorizonRideTabActive: Bool {
+        guard !dynamicTypeSize.isAccessibilitySize,
+            let selectedTab = availableTabs.first(where: \.isSelected),
+            selectedTab.id == .ride
+        else { return false }
+        let tabDestination = rootRoute.destination(
+            for: selectedTab,
+            connectionRoute: model.device.selectedConnectionRoute,
+            protocolFamily: model.device.selectedProtocolFamily
+        )
+        switch tabDestination {
+        case .eucRide:
+            return true
+        case .vescRide:
+            return model.vescRideSnapshot?.application != .absent
+        default:
+            return false
+        }
     }
 
     private var tabAccent: Color {

@@ -502,23 +502,19 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
             "demo.profile.euc.title",
             "demo.profile.vesc.title",
             "demo.profile.eskate.title",
-            "ride.cockpit.headroom_last_10s",
-            "ride.cockpit.headroom_remaining_title",
-            "ride.cockpit.ribbon.idle",
-            "ride.cockpit.ribbon.cutout",
-            "ride.cockpit.ribbon.alarm",
-            "ride.cockpit.road_sign.no_signal",
-            "ride.cockpit.road_sign.room",
-            "ride.cockpit.swept_dial",
+            "ride.display.face.horizon.title",
+            "ride.display.face.horizon.description",
+            "ride.display.palette.horizon_note",
+            "ride.cockpit.horizon.low_headroom",
+            "ride.cockpit.horizon.headroom_alarm",
+            "ride.horizon.more_readings",
+            "ride.cockpit.telemetry_lost",
         ]
         for key in keys {
             let resolved = pevLocalizedText(key)
             XCTAssertNotEqual(resolved, key, "Missing localization for \(key)")
             XCTAssertFalse(resolved.isEmpty)
         }
-        XCTAssertTrue(pevLocalizedText("ride.cockpit.headroom_remaining_format", "42%").contains("42%"))
-        XCTAssertTrue(pevLocalizedText("ride.cockpit.headroom_alarm_format", Int64(20)).contains("20"))
-        XCTAssertTrue(pevLocalizedText("ride.cockpit.trace_caption", Int64(20)).contains("20"))
     }
 
     func testRustBackgroundGapRunsStaySeparateAndDashed() {

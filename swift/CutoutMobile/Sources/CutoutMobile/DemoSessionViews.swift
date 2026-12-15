@@ -404,79 +404,121 @@ public struct DemoSessionView: View {
             isUnavailableOrStale: model.isTelemetryLost
         )
 
-        VStack(spacing: 0) {
-            demoHeader(palette: resolvedPalette, frame: frame)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if model.supportsHeadroom {
-                        RideCockpitHeadroomInstrument(
-                            faceStyle: model.displayPreferences.faceStyle,
-                            palette: resolvedPalette,
-                            projection: model.headroomProjection,
-                            showEnvelopeRibbon: model.displayPreferences.showEnvelopeRibbon,
-                            isStale: model.isTelemetryLost,
-                            warningTitle: model.warningTitle,
-                            compact: false,
-                            accessibilityLabelText: model.headroomAccessibilityLabel,
-                            heroSpeed: heroSpeed
-                        )
-                        .accessibilityIdentifier("demo.headroom")
-                    } else {
-                        speedHero(palette: resolvedPalette, frame: frame)
-                        if model.isTelemetryLost {
-                            RideCockpitStatusBanner(
-                                kind: .stale,
-                                palette: resolvedPalette
-                            )
-                            .accessibilityIdentifier("demo.stale")
-                        } else if let warningTitle = model.warningTitle {
-                            RideCockpitStatusBanner(
-                                kind: .warning(title: warningTitle),
-                                palette: resolvedPalette
-                            )
-                            .accessibilityIdentifier("demo.warning")
-                        }
-                    }
-
-                    RideCockpitBatteryBar(
-                        batteryPercent: Int(frame.batteryPercent),
-                        isEstimated: false,
-                        packVoltageText: packVoltageText,
-                        cellSpreadMillivolts: nil,
-                        isStale: model.isTelemetryLost,
-                        palette: resolvedPalette,
-                        compact: false
-                    )
-                    .accessibilityIdentifier("demo.battery")
-
-                    RideCockpitTileDeck(
-                        readings: model.tileReadings,
-                        palette: resolvedPalette,
-                        compact: false
-                    )
-                    .accessibilityIdentifier("demo.tiles")
-
-                    if model.displayPreferences.showSessionStrip {
-                        RideCockpitSessionStrip(
-                            rideDistanceMillimetres: model.isTelemetryLost ? nil : frame.tripDistanceMm,
-                            sessionPeaks: model.sessionPeaks,
-                            palette: resolvedPalette,
-                            compact: false,
-                            speedUnit: speedUnit
-                        )
-                        .accessibilityIdentifier("demo.session-strip")
-                    }
-
-                    actionControls(palette: resolvedPalette)
+        Group {
+            if model.supportsHeadroom {
+                let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+                    telemetry: model.telemetrySnapshot,
+                    rideDistanceMillimetres: frame.tripDistanceMm,
+                    isStale: model.isTelemetryLost,
+                    speedUnit: speedUnit
+                )
+                let extraTiles = model.tileReadings.filter {
+                    $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                let headroomAccessibilityValue: String = {
+                    if model.isTelemetryLost {
+                        return
+                            "\(pevLocalizedText("ride.cockpit.telemetry_lost")), \(pevLocalizedText("metric.availability.unavailable"))"
+                    }
+                    guard let permille = model.headroomProjection.latestHeadroomPermille else {
+                        return pevLocalizedText("metric.availability.unavailable")
+                    }
+                    let base = RideUnits.permillePercentText(permille) + "%"
+                    if let warningTitle = model.warningTitle {
+                        return "\(warningTitle), \(base)"
+                    }
+                    return base
+                }()
+
+                RideHorizonCockpitView(
+                    heroSpeed: heroSpeed,
+                    projection: model.headroomProjection,
+                    isStale: model.isTelemetryLost,
+                    warningTitle: model.warningTitle,
+                    headroomLabel: model.headroomAccessibilityLabel,
+                    headroomAccessibilityValue: headroomAccessibilityValue,
+                    headroomAccessibilityIdentifier: "demo.headroom",
+                    batteryPercent: Int(frame.batteryPercent),
+                    isBatteryEstimated: false,
+                    packVoltageText: packVoltageText,
+                    cellSpreadMillivolts: nil,
+                    batteryAccessibilityIdentifier: "demo.battery",
+                    tripMetric: summary.trip,
+                    powerMetric: summary.power,
+                    temperatureMetric: summary.temperature,
+                    additionalTiles: extraTiles,
+                    showSessionStrip: model.displayPreferences.showSessionStrip,
+                    rideDistanceMillimetres: model.isTelemetryLost ? nil : frame.tripDistanceMm,
+                    sessionPeaks: model.sessionPeaks,
+                    speedUnit: speedUnit,
+                    tilesAccessibilityIdentifier: "demo.tiles",
+                    sessionStripAccessibilityIdentifier: "demo.session-strip"
+                ) {
+                    demoHorizonHeader(frame: frame)
+                } footer: {
+                    actionControls(palette: RideHorizonTheme.cockpitPalette)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    demoHeader(palette: resolvedPalette, frame: frame)
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            speedHero(palette: resolvedPalette, frame: frame)
+                            if model.isTelemetryLost {
+                                RideCockpitStatusBanner(
+                                    kind: .stale,
+                                    palette: resolvedPalette
+                                )
+                                .accessibilityIdentifier("demo.stale")
+                            } else if let warningTitle = model.warningTitle {
+                                RideCockpitStatusBanner(
+                                    kind: .warning(title: warningTitle),
+                                    palette: resolvedPalette
+                                )
+                                .accessibilityIdentifier("demo.warning")
+                            }
+
+                            RideCockpitBatteryBar(
+                                batteryPercent: Int(frame.batteryPercent),
+                                isEstimated: false,
+                                packVoltageText: packVoltageText,
+                                cellSpreadMillivolts: nil,
+                                isStale: model.isTelemetryLost,
+                                palette: resolvedPalette,
+                                compact: false
+                            )
+                            .accessibilityIdentifier("demo.battery")
+
+                            RideCockpitTileDeck(
+                                readings: model.tileReadings,
+                                palette: resolvedPalette,
+                                compact: false
+                            )
+                            .accessibilityIdentifier("demo.tiles")
+
+                            if model.displayPreferences.showSessionStrip {
+                                RideCockpitSessionStrip(
+                                    rideDistanceMillimetres: model.isTelemetryLost ? nil : frame.tripDistanceMm,
+                                    sessionPeaks: model.sessionPeaks,
+                                    palette: resolvedPalette,
+                                    compact: false,
+                                    speedUnit: speedUnit
+                                )
+                                .accessibilityIdentifier("demo.session-strip")
+                            }
+
+                            actionControls(palette: resolvedPalette)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 24)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(resolvedPalette.canvas.ignoresSafeArea())
+                .foregroundStyle(resolvedPalette.ink)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(resolvedPalette.canvas.ignoresSafeArea())
-        .foregroundStyle(resolvedPalette.ink)
         .sheet(isPresented: $showsDisplaySettings) {
             RideDisplaySettingsSheet(
                 vehicleKind: DemoVehicleProfileCatalog.vehicleKind(for: model.profile),
@@ -494,6 +536,61 @@ public struct DemoSessionView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("demo.screen")
+    }
+
+    private func demoHorizonHeader(frame: MobileDemoTelemetryFrameDto) -> some View {
+        HStack(spacing: 8) {
+            Text(pevLocalizedText("demo.badge"))
+                .font(.caption2.weight(.black))
+                .foregroundStyle(RideHorizonTheme.bannerInk)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(RideHorizonTheme.amber))
+                .accessibilityLabel(pevLocalizedText("demo.accessibility.badge"))
+                .accessibilityIdentifier("demo.badge")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(DemoVehicleProfileCatalog.displayName(for: frame.profile))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(RideHorizonTheme.ink)
+                    .lineLimit(1)
+                Text(
+                    "\(pevLocalizedText("demo.status.isolated")) · \(RideUnits.durationText(milliseconds: model.elapsedMs))"
+                )
+                .font(.caption2.weight(.medium).monospacedDigit())
+                .foregroundStyle(RideHorizonTheme.mutedInk)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                showsDisplaySettings = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.ink)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(pevLocalizedText("ride.display.customize"))
+            .accessibilityIdentifier("demo.customize")
+
+            Button(action: onExit) {
+                Text(pevLocalizedText("demo.action.exit"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(RideHorizonTheme.ink)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 34)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("demo.exit")
+        }
+        .frame(minHeight: 40)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dashboard.top.navigation")
     }
 
     private func demoHeader(

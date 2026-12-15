@@ -7,36 +7,203 @@ import XCTest
 
 @MainActor
 final class RideCockpitTests: XCTestCase {
-    func testAllFiveCockpitFacesRenderWithoutCrash() throws {
-        let projection = makeSampleProjection(isStale: false)
+    func testHorizonCockpitFacesRenderAcrossStatesAndSchemes() throws {
+        let projections: [(String, MobileHeadroomTraceProjectionDto, Bool, String?)] = [
+            ("healthy", makeSampleProjection(permille: 580, trend: .steady, isStale: false), false, nil),
+            ("caution", makeSampleProjection(permille: 240, trend: .dipping, isStale: false), false, nil),
+            ("alarm", makeSampleProjection(permille: 110, trend: .nearLimit, isStale: false), false, nil),
+            (
+                "warning", makeSampleProjection(permille: 250, trend: .dipping, isStale: false), false,
+                "Reduce acceleration"
+            ),
+            ("stale", makeSampleProjection(permille: 580, trend: .unavailable, isStale: true), true, nil),
+        ]
         for style in RideDisplayPreferencesCatalog.allFaceStyles {
-            for scheme in [ColorScheme.dark, ColorScheme.light] {
-                let palette = RideCockpitPaletteTokens.resolve(
-                    palette: .trailPine,
-                    colorScheme: scheme
-                )
-                let instrument = RideCockpitHeadroomInstrument(
-                    faceStyle: style,
-                    palette: palette,
-                    projection: projection,
-                    showEnvelopeRibbon: true,
-                    isStale: false
-                )
-                .frame(width: 320)
-                .padding(8)
-                .background(palette.canvas)
-                .environment(\.colorScheme, scheme)
+            XCTAssertEqual(style, .horizon)
+            for (label, projection, isStale, warningTitle) in projections {
+                for scheme in [ColorScheme.dark, ColorScheme.light] {
+                    let palette = RideCockpitPaletteTokens.resolve(
+                        palette: .trailPine,
+                        colorScheme: scheme
+                    )
+                    let instrument = RideCockpitHeadroomInstrument(
+                        faceStyle: style,
+                        palette: palette,
+                        projection: projection,
+                        isStale: isStale,
+                        warningTitle: warningTitle,
+                        heroSpeed: RideCockpitHeroSpeed(
+                            valueText: isStale ? "—" : "108.4",
+                            unitText: "km/h",
+                            captionText: "Speed",
+                            accessibilityValue: isStale ? "unavailable" : "108.4 km/h",
+                            isUnavailableOrStale: isStale
+                        ),
+                        showsFootpads: label == "healthy"
+                    )
+                    .frame(width: 320)
+                    .padding(8)
+                    .background(palette.canvas)
+                    .environment(\.colorScheme, scheme)
 
-                let renderer = ImageRenderer(content: instrument)
-                renderer.scale = 2
-                let renderedImage = try XCTUnwrap(
-                    renderer.cgImage,
-                    "Expected rendered image for \(style) in \(scheme)"
-                )
-                XCTAssertGreaterThan(renderedImage.width, 0)
-                XCTAssertGreaterThan(renderedImage.height, 0)
+                    let renderer = ImageRenderer(content: instrument)
+                    renderer.scale = 2
+                    let renderedImage = try XCTUnwrap(
+                        renderer.cgImage,
+                        "Expected rendered image for \(style) (\(label)) in \(scheme)"
+                    )
+                    XCTAssertGreaterThan(renderedImage.width, 0)
+                    XCTAssertGreaterThan(renderedImage.height, 0)
+                }
             }
         }
+    }
+
+    func testHorizonCockpitScreenRendersPortraitLandscapeAndPreservesTripOnStale() throws {
+        let telemetry = TelemetrySnapshot(
+            at: MonotonicMilliseconds(5_000),
+            speed: Speed(value: 12_700),
+            voltage: Voltage(value: 84_000),
+            power: Power(value: 1_420_000),
+            controllerTemperature: Temperature(value: 41_000),
+            pwm: DutyCycle(permille: 420),
+            tripDistance: Distance(value: 27_198_000),
+            batteryLevelReported: BatteryLevel(value: 78)
+        )
+        let staleSummary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            rideDistanceMillimetres: 27_198_000,
+            isStale: true,
+            speedUnit: "mph"
+        )
+        XCTAssertEqual(staleSummary.trip.value, "16.9")
+        XCTAssertEqual(staleSummary.trip.unit, "mi")
+        XCTAssertEqual(staleSummary.power.value, "—")
+        XCTAssertEqual(staleSummary.temperature.value, "—")
+
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false,
+                warningTitle: nil,
+                headroomPermille: 580,
+                trend: .steady,
+                alarmThresholdPermille: 200
+            ),
+            .healthy
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false,
+                warningTitle: nil,
+                headroomPermille: 300,
+                trend: .steady,
+                alarmThresholdPermille: 200
+            ),
+            .caution
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false,
+                warningTitle: nil,
+                headroomPermille: 200,
+                trend: .nearLimit,
+                alarmThresholdPermille: 200
+            ),
+            .alarm(title: "Headroom alarm")
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: true,
+                warningTitle: "Ignored",
+                headroomPermille: 100,
+                trend: .nearLimit,
+                alarmThresholdPermille: 200
+            ),
+            .stale
+        )
+
+        let freshSummary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            rideDistanceMillimetres: 27_198_000,
+            isStale: false,
+            speedUnit: "mph"
+        )
+
+        for size in [CGSize(width: 390, height: 814), CGSize(width: 814, height: 390)] {
+            let screen = RideHorizonCockpitView(
+                heroSpeed: RideCockpitHeroSpeed(
+                    valueText: "28.4",
+                    unitText: "mph",
+                    captionText: "Speed",
+                    accessibilityValue: "28.4 mph"
+                ),
+                projection: makeSampleProjection(permille: 580, trend: .steady, isStale: false),
+                isStale: false,
+                warningTitle: nil,
+                headroomLabel: "PWM headroom",
+                headroomAccessibilityValue: "58%",
+                batteryPercent: 78,
+                isBatteryEstimated: false,
+                packVoltageText: "84.0",
+                cellSpreadMillivolts: 12,
+                tripMetric: freshSummary.trip,
+                powerMetric: freshSummary.power,
+                temperatureMetric: freshSummary.temperature,
+                additionalTiles: [],
+                showSessionStrip: true,
+                rideDistanceMillimetres: 27_198_000,
+                sessionPeaks: MobileRideSessionPeaksDto(
+                    maxSpeedMmPerS: 14_500,
+                    minHeadroomPermille: 320,
+                    peakPwmPermille: 680,
+                    startBatteryPercent: 90,
+                    latestBatteryPercent: 78,
+                    batteryUsedPercent: 12,
+                    maxPowerMilliwatts: 2_400_000,
+                    maxTemperatureMillicelsius: 45_000
+                ),
+                speedUnit: "mph",
+                showsFootpads: true,
+                onOpenReadings: {}
+            ) {
+                RideHorizonTopBar(
+                    title: "NOSFET Aero",
+                    statusText: "Riding",
+                    onOpenDisplaySettings: {},
+                    onDisconnect: {}
+                )
+            }
+            .frame(width: size.width, height: size.height)
+
+            let renderer = ImageRenderer(content: screen)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertGreaterThan(image.width, 0)
+            XCTAssertGreaterThan(image.height, 0)
+        }
+    }
+
+    func testHorizonBackdropGeometryIsDeterministic() throws {
+        let geometry = HorizonArtworkGeometry.shared
+        XCTAssertEqual(geometry.stars.count, 61)
+        XCTAssertEqual(geometry.cloudStreaks.count, 13)
+        XCTAssertEqual(geometry.ridgePaths.count, 5)
+        XCTAssertEqual(geometry.foregroundDots.count, 55)
+        XCTAssertFalse(geometry.trailGlowPath.isEmpty)
+        XCTAssertFalse(geometry.trailFillPath.isEmpty)
+
+        func renderBackdropBytes() throws -> Data {
+            let renderer = ImageRenderer(
+                content: RideHorizonBackdrop().frame(width: 390, height: 470)
+            )
+            renderer.scale = 1
+            let cgImage = try XCTUnwrap(renderer.cgImage)
+            let dataProvider = try XCTUnwrap(cgImage.dataProvider)
+            let cfData = try XCTUnwrap(dataProvider.data)
+            return cfData as Data
+        }
+
+        XCTAssertEqual(try renderBackdropBytes(), try renderBackdropBytes())
     }
 
     func testStaleTelemetryClearsHeadroomAndTilesTruthfully() throws {
@@ -54,7 +221,7 @@ final class RideCockpitTests: XCTestCase {
 
         let palette = RideCockpitPaletteTokens.resolve(palette: .graphiteSignal, colorScheme: .dark)
         let staleInstrument = RideCockpitHeadroomInstrument(
-            faceStyle: .fused,
+            faceStyle: .horizon,
             palette: palette,
             projection: makeSampleProjection(isStale: false),
             isStale: true
@@ -138,22 +305,20 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(vescDefaults, mobileDefaultRideDisplayPreferences(vehicleKind: .onewheel))
 
         let custom = MobileRideDisplayPreferencesDto(
-            faceStyle: .roadSign,
+            faceStyle: .horizon,
             palette: .graphiteSignal,
             tiles: [.power, .packVoltage, .power, .controllerTemperature],
             showSessionStrip: false,
-            showEnvelopeRibbon: false,
             alarmHeadroomPermille: 900
         )
         let saved = try database.saveRideDisplayPreferences(
             deviceIdentity: deviceID,
             preferences: custom
         )
-        XCTAssertEqual(saved.faceStyle, .roadSign)
+        XCTAssertEqual(saved.faceStyle, .horizon)
         XCTAssertEqual(saved.palette, .graphiteSignal)
         XCTAssertEqual(saved.tiles, [.power, .packVoltage, .controllerTemperature])
         XCTAssertFalse(saved.showSessionStrip)
-        XCTAssertFalse(saved.showEnvelopeRibbon)
         XCTAssertEqual(saved.alarmHeadroomPermille, 500)
 
         let reloaded = try database.rideDisplayPreferences(
@@ -220,20 +385,33 @@ final class RideCockpitTests: XCTestCase {
     }
 
     func testCockpitLocalizationKeysResolveFromPackageCatalog() {
+        XCTAssertEqual(RideDisplayPreferencesCatalog.allFaceStyles, [.horizon])
         XCTAssertEqual(pevLocalizedText("ride.display.title"), "Ride display")
         XCTAssertEqual(pevLocalizedText("ride.display.customize"), "Customize ride display")
         XCTAssertEqual(pevLocalizedText("ride.readings.open"), "Show all ride readings")
         XCTAssertEqual(
-            RideDisplayPreferencesCatalog.title(for: MobileRideFaceStyleDto.fused),
-            "Fused cockpit"
+            RideDisplayPreferencesCatalog.title(for: MobileRideFaceStyleDto.horizon),
+            "Horizon"
+        )
+        XCTAssertNotEqual(
+            RideDisplayPreferencesCatalog.description(for: MobileRideFaceStyleDto.horizon),
+            "ride.display.face.horizon.description"
+        )
+        XCTAssertNotEqual(
+            pevLocalizedText("ride.display.palette.horizon_note"),
+            "ride.display.palette.horizon_note"
         )
         XCTAssertEqual(
-            RideDisplayPreferencesCatalog.title(for: MobileRideFaceStyleDto.sweptArc),
-            "Swept arc"
+            pevLocalizedText("ride.cockpit.horizon.low_headroom"),
+            "Low headroom"
         )
         XCTAssertEqual(
-            pevLocalizedText("ride.display.envelope_ribbon"),
-            "Show load ribbon"
+            pevLocalizedText("ride.cockpit.horizon.headroom_alarm"),
+            "Headroom alarm"
+        )
+        XCTAssertEqual(
+            pevLocalizedText("ride.horizon.more_readings"),
+            "More readings"
         )
         XCTAssertEqual(
             RideDisplayPreferencesCatalog.title(for: MobileRidePaletteDto.trailPine),
@@ -348,18 +526,22 @@ final class RideCockpitTests: XCTestCase {
         }
     }
 
-    private func makeSampleProjection(isStale: Bool) -> MobileHeadroomTraceProjectionDto {
+    private func makeSampleProjection(
+        permille: UInt16 = 480,
+        trend: MobileHeadroomTrendDto = .dipping,
+        isStale: Bool
+    ) -> MobileHeadroomTraceProjectionDto {
         MobileHeadroomTraceProjectionDto(
             windowMs: 10_000,
             points: [
                 MobileHeadroomTracePointDto(offsetMs: 2_000, headroomPermille: 640, connectedToPrevious: false),
                 MobileHeadroomTracePointDto(offsetMs: 6_000, headroomPermille: 520, connectedToPrevious: true),
-                MobileHeadroomTracePointDto(offsetMs: 10_000, headroomPermille: 480, connectedToPrevious: true),
+                MobileHeadroomTracePointDto(offsetMs: 10_000, headroomPermille: permille, connectedToPrevious: true),
             ],
-            latestHeadroomPermille: isStale ? nil : 480,
+            latestHeadroomPermille: isStale ? nil : permille,
             trailingGapMs: isStale ? 5_000 : nil,
             isStale: isStale,
-            trend: isStale ? .unavailable : .dipping,
+            trend: isStale ? .unavailable : trend,
             alarmThresholdPermille: 200
         )
     }

@@ -141,10 +141,6 @@ extension PevRidePrimaryInstruments where Accessory == EmptyView {
 
 /// Presentation only: values and PWM applicability come from the existing ride projection.
 struct EucRideInstruments: View {
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var showsReadings = false
     @State private var showsDisplaySettings = false
 
@@ -187,11 +183,10 @@ struct EucRideInstruments: View {
     private var effectivePreferences: MobileRideDisplayPreferencesDto {
         displayPreferences
             ?? MobileRideDisplayPreferencesDto(
-                faceStyle: .fused,
+                faceStyle: .horizon,
                 palette: .graphiteSignal,
                 tiles: [.packVoltage, .power, .temperature, .gpsSpeed],
                 showSessionStrip: false,
-                showEnvelopeRibbon: true,
                 alarmHeadroomPermille: 200
             )
     }
@@ -270,132 +265,55 @@ struct EucRideInstruments: View {
 
     var body: some View {
         let prefs = effectivePreferences
-        let palette = RideCockpitPaletteTokens.resolve(
-            palette: prefs.palette,
-            colorScheme: colorScheme,
-            contrast: colorSchemeContrast
+        let speedUnit = speed.displayUnit ?? RideUnits.speedUnit
+        let gpsText: String? = gpsSpeed.metricValue != .unavailable ? gpsSpeed.value : nil
+        let heroSpeed = RideCockpitHeroSpeed.from(
+            readout: speed,
+            captionText: localizedAppText("euc.speed.caption"),
+            gpsText: gpsText,
+            clearsVisualValue: isStale
         )
-        GeometryReader { geometry in
-            let bounds = geometry.frame(in: .global)
-            let obstruction = musicCompactPlayerFrame?.intersection(bounds)
-            let visibleHeight =
-                obstruction.map {
-                    $0.isNull || $0.isEmpty ? geometry.size.height : max(0, $0.minY - bounds.minY - 12)
-                } ?? geometry.size.height
-            let landscape =
-                verticalSizeClass == .compact
-                || (verticalSizeClass == nil && geometry.size.width > geometry.size.height)
-            let fullPortraitLayoutHeight: CGFloat = 580
-            let scaleBasis = visibleHeight >= fullPortraitLayoutHeight ? fullPortraitLayoutHeight : visibleHeight
-            let compact = !landscape && scaleBasis < 560
-            let spacing: CGFloat = compact ? 5 : 7
-            let gpsText: String? = gpsSpeed.metricValue != .unavailable ? gpsSpeed.value : nil
-            let heroSpeed = RideCockpitHeroSpeed.from(
-                readout: speed,
-                captionText: localizedAppText("euc.speed.caption"),
-                gpsText: gpsText,
-                clearsVisualValue: isStale
-            )
-
-            VStack(spacing: spacing) {
-                header(palette: palette)
-                if landscape {
-                    HStack(alignment: .top, spacing: 18) {
-                        RideCockpitHeadroomInstrument(
-                            faceStyle: prefs.faceStyle,
-                            palette: palette,
-                            projection: effectiveProjection,
-                            showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                            isStale: headroomIsStale,
-                            warningTitle: warningTitle,
-                            compact: true,
-                            accessibilityLabelText: localizedAppText("ride.safety.pwm_headroom"),
-                            accessibilityValueOverride: headroomAccessibilityValue,
-                            heroSpeed: heroSpeed
-                        )
-                        .accessibilityIdentifier("euc.ride.headroom")
-                        .frame(maxWidth: .infinity)
-
-                        VStack(spacing: 6) {
-                            RideCockpitBatteryBar(
-                                batteryPercent: batteryPercentValue,
-                                isEstimated: isBatteryEstimated,
-                                packVoltageText: packVoltageText,
-                                cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                                isStale: isStale,
-                                palette: palette,
-                                compact: true,
-                                onTap: { showsReadings = true }
-                            )
-                            RideCockpitTileDeck(
-                                readings: tileReadings,
-                                palette: palette,
-                                compact: true,
-                                tileMinHeight: 34
-                            )
-                            if prefs.showSessionStrip {
-                                RideCockpitSessionStrip(
-                                    rideDistanceMillimetres: rideDistanceMillimetres ?? telemetry?.tripDistance?.value,
-                                    sessionPeaks: sessionPeaks,
-                                    palette: palette,
-                                    compact: true,
-                                    speedUnit: speed.displayUnit ?? RideUnits.speedUnit
-                                )
-                            }
-                        }
-                        .frame(width: min(360, geometry.size.width * 0.48))
-                    }
-                } else {
-                    RideCockpitHeadroomInstrument(
-                        faceStyle: prefs.faceStyle,
-                        palette: palette,
-                        projection: effectiveProjection,
-                        showEnvelopeRibbon: prefs.showEnvelopeRibbon,
-                        isStale: headroomIsStale,
-                        warningTitle: warningTitle,
-                        compact: compact,
-                        accessibilityLabelText: localizedAppText("ride.safety.pwm_headroom"),
-                        accessibilityValueOverride: headroomAccessibilityValue,
-                        heroSpeed: heroSpeed
-                    )
-                    .accessibilityIdentifier("euc.ride.headroom")
-
-                    RideCockpitBatteryBar(
-                        batteryPercent: batteryPercentValue,
-                        isEstimated: isBatteryEstimated,
-                        packVoltageText: packVoltageText,
-                        cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
-                        isStale: isStale,
-                        palette: palette,
-                        compact: compact,
-                        onTap: { showsReadings = true }
-                    )
-
-                    RideCockpitTileDeck(
-                        readings: tileReadings,
-                        palette: palette,
-                        compact: compact,
-                        tileMinHeight: compact ? 32 : 42
-                    )
-
-                    if prefs.showSessionStrip {
-                        RideCockpitSessionStrip(
-                            rideDistanceMillimetres: rideDistanceMillimetres ?? telemetry?.tripDistance?.value,
-                            sessionPeaks: sessionPeaks,
-                            palette: palette,
-                            compact: compact,
-                            speedUnit: speed.displayUnit ?? RideUnits.speedUnit
-                        )
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, landscape ? 8 : 0)
-            .padding(.bottom, compact ? 6 : 10)
-            .frame(width: geometry.size.width, height: visibleHeight, alignment: .top)
-            .foregroundStyle(palette.ink)
+        let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            legacyTiles: tiles,
+            rideDistanceMillimetres: rideDistanceMillimetres,
+            isStale: isStale,
+            speedUnit: speedUnit
+        )
+        let additionalTiles = tileReadings.filter {
+            $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
         }
-        .background(palette.canvas.ignoresSafeArea())
+
+        RideHorizonCockpitView(
+            heroSpeed: heroSpeed,
+            projection: effectiveProjection,
+            isStale: headroomIsStale,
+            warningTitle: warningTitle,
+            headroomLabel: localizedAppText("ride.safety.pwm_headroom"),
+            headroomAccessibilityValue: headroomAccessibilityValue,
+            batteryPercent: batteryPercentValue,
+            isBatteryEstimated: isBatteryEstimated,
+            packVoltageText: packVoltageText,
+            cellSpreadMillivolts: bmsSnapshot?.cellDelta?.value,
+            tripMetric: summary.trip,
+            powerMetric: summary.power,
+            temperatureMetric: summary.temperature,
+            additionalTiles: additionalTiles,
+            showSessionStrip: prefs.showSessionStrip,
+            rideDistanceMillimetres: isStale ? nil : (rideDistanceMillimetres ?? telemetry?.tripDistance?.value),
+            sessionPeaks: sessionPeaks,
+            speedUnit: speedUnit,
+            onOpenReadings: { showsReadings = true }
+        ) {
+            RideHorizonTopBar(
+                title: title,
+                statusText: captureStatusText ?? subtitle,
+                isWarning: statusTone == .warning,
+                isRecordingOrLive: statusTone != .warning,
+                onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
+                onDisconnect: disconnect
+            )
+        }
         .sheet(isPresented: $showsReadings) {
             PevRideReadingsDetail(tiles: tiles + [gpsSpeed], footpadText: nil)
         }
@@ -425,18 +343,6 @@ struct EucRideInstruments: View {
             return RideUnits.permillePercentText(latest) + "%"
         }
         return PevDashboardMetricValue.unavailable.accessibilityText
-    }
-
-    private func header(palette: RideCockpitPaletteTokens) -> some View {
-        RideCockpitHeaderBar(
-            title: title,
-            statusText: captureStatusText ?? subtitle,
-            isWarning: statusTone == .warning,
-            isRecordingOrLive: statusTone != .warning,
-            palette: palette,
-            onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
-            onDisconnect: disconnect
-        )
     }
 
     private func tile(_ kind: PevDashboardTileKind) -> PevDashboardTile? {

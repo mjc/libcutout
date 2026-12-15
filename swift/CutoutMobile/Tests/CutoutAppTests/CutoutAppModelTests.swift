@@ -5034,11 +5034,10 @@ extension CutoutAppModelTests {
         model1.start()
 
         let customized = MobileRideDisplayPreferencesDto(
-            faceStyle: .roadSign,
+            faceStyle: .horizon,
             palette: .trailPine,
             tiles: [.power, .packVoltage, .batteryCurrent, .controllerTemperature],
             showSessionStrip: false,
-            showEnvelopeRibbon: true,
             alarmHeadroomPermille: 200
         )
         model1.saveRideDisplayPreferences(customized)
@@ -5081,11 +5080,10 @@ extension CutoutAppModelTests {
         XCTAssertEqual(model3.rideDisplayPreferences, customized)
 
         let updatedForDevice = MobileRideDisplayPreferencesDto(
-            faceStyle: .fused,
+            faceStyle: .horizon,
             palette: .graphiteSignal,
             tiles: [.packVoltage, .batteryCurrent, .motorCurrent, .controllerTemperature],
             showSessionStrip: true,
-            showEnvelopeRibbon: false,
             alarmHeadroomPermille: 250
         )
         model3.saveRideDisplayPreferences(updatedForDevice)
