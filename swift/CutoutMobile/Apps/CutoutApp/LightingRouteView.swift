@@ -58,10 +58,14 @@ struct LightingRouteView: View {
                     .accessibilityIdentifier("lighting.accessory-details")
                 }
                 .padding(.horizontal, -20)
+                .accessibilityIdentifier("lighting.header")
+                #if DEBUG && targetEnvironment(simulator)
+                    .accessibilityValue(model.uiTestBrightnessWriteReceipt ?? "")
+                #endif
                 if model.isReady {
                     readyControls
                 } else {
-                    LightingConnectionCard(model: model) { showsPairing = true }
+                    LightingConnectionCard(model: model)
                     LightingUnreadyView(
                         model: model,
                         onOpenDetails: { showsPairing = true }
@@ -231,7 +235,6 @@ private struct LightingModeRow: View {
 
 private struct LightingConnectionCard: View {
     let model: LightingRouteModel
-    let onDetails: () -> Void
 
     var body: some View {
         LightingCard {
@@ -258,21 +261,9 @@ private struct LightingConnectionCard: View {
                             .font(.subheadline)
                             .foregroundStyle(connectionStatusColor)
                             .accessibilityIdentifier("lighting.connection-state")
-                            #if DEBUG && targetEnvironment(simulator)
-                                .accessibilityValue(model.uiTestBrightnessWriteReceipt ?? "")
-                            #endif
                     }
                 }
                 Spacer(minLength: 8)
-                Button(action: onDetails) {
-                    Image(systemName: "info.circle")
-                        .font(.title3)
-                }
-                .buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                .accessibilityLabel(localizedAppText("lighting.accessory.details"))
-                .accessibilityIdentifier("lighting.accessory-details")
             }
         }
     }
@@ -452,6 +443,7 @@ private struct LightingIllustrativeColorStrip: View {
     let green: UInt8
     let blue: UInt8
     let brightness: UInt8
+    let isPoweredOn: Bool
 
     private var sampleColor: Color {
         Color(
@@ -468,6 +460,7 @@ private struct LightingIllustrativeColorStrip: View {
             let dotCount = 24
             let horizontalInset: CGFloat = 10
             let usableWidth = max(width - horizontalInset * 2, 1)
+            let outputOpacity = isPoweredOn ? Double(brightness) / 100 : 0
 
             ZStack {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -477,7 +470,7 @@ private struct LightingIllustrativeColorStrip: View {
                             colors: [sampleColor.opacity(0.30), sampleColor.opacity(0.02), .clear], center: .center,
                             startRadius: 2, endRadius: width * 0.55
                         )
-                        .opacity(Double(brightness) / 100)
+                        .opacity(outputOpacity)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
                 ForEach(0..<dotCount, id: \.self) { index in
@@ -488,6 +481,7 @@ private struct LightingIllustrativeColorStrip: View {
                         .fill(sampleColor)
                         .frame(width: 8, height: 8)
                         .shadow(color: sampleColor.opacity(0.78), radius: 5)
+                        .opacity(outputOpacity)
                         .position(x: x, y: y)
                 }
             }
@@ -510,7 +504,8 @@ private struct LightingColorControls: View {
                 red: model.requestedRed,
                 green: model.requestedGreen,
                 blue: model.requestedBlue,
-                brightness: model.requestedBrightness
+                brightness: model.requestedBrightness,
+                isPoweredOn: model.requestedPowerOn
             )
             HStack(spacing: 12) {
                 ForEach(LightingQuickSwatch.defaults) { swatch in
@@ -560,10 +555,17 @@ private struct LightingColorControls: View {
                         .accessibilityLabel(localizedAppText("lighting.set_white"))
                         .accessibilityIdentifier("lighting.color-picker.reset")
                     }
-                    LightingColorWheel(hue: $hue, saturation: $saturation, onUpdate: updateColor)
-                        .frame(maxWidth: .infinity)
-                        .disabled(!model.isReady)
-                        .accessibilityIdentifier("lighting.color-wheel")
+                    LightingColorWheel(
+                        hue: $hue,
+                        saturation: $saturation,
+                        red: model.requestedRed,
+                        green: model.requestedGreen,
+                        blue: model.requestedBlue,
+                        onUpdate: updateColor
+                    )
+                    .frame(maxWidth: .infinity)
+                    .disabled(!model.isReady)
+                    .accessibilityIdentifier("lighting.color-wheel")
                 }
                 .padding(.top, 8)
             }
@@ -1054,6 +1056,9 @@ private struct LightingCard<Content: View>: View {
 private struct LightingColorWheel: View {
     @Binding var hue: Double
     @Binding var saturation: Double
+    let red: UInt8
+    let green: UInt8
+    let blue: UInt8
     let onUpdate: (UInt8, UInt8, UInt8, Bool) -> Void
 
     var body: some View {
@@ -1120,7 +1125,13 @@ private struct LightingColorWheel: View {
                     ))
             Circle().stroke(RideHorizonTheme.divider, lineWidth: 1)
             Circle()
-                .fill(Color(hue: hue, saturation: saturation, brightness: 1))
+                .fill(
+                    Color(
+                        red: Double(red) / 255.0,
+                        green: Double(green) / 255.0,
+                        blue: Double(blue) / 255.0
+                    )
+                )
                 .frame(width: size * 0.44, height: size * 0.44)
                 .overlay(Circle().stroke(.white.opacity(0.35), lineWidth: 1))
             Circle()

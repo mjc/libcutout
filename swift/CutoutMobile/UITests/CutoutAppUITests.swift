@@ -4178,7 +4178,7 @@ final class CutoutAppUITests: XCTestCase {
         let percentage = try XCTUnwrap(UInt8(spoken.split(separator: " ").first ?? ""))
         XCTAssertGreaterThan(percentage, 0)
         XCTAssertLessThan(percentage, 100)
-        let receipt = app.staticTexts["lighting.connection-state"]
+        let receipt = app.descendants(matching: .any)["lighting.header"]
         let expectedPayload = "7e0401" + String(format: "%02x", percentage) + "ff00ff00ef"
         let written = XCTNSPredicateExpectation(
             predicate: NSPredicate(
@@ -4205,52 +4205,69 @@ final class CutoutAppUITests: XCTestCase {
         let lighting = app.descendants(matching: .any)["dashboard.screen.lighting"]
         XCTAssertTrue(lighting.waitForExistence(timeout: 5), app.debugDescription)
         for identifier in [
-            "lighting.connection-state",
+            "lighting.header",
             "lighting.control-page",
             "lighting.power",
-            "lighting.color-wheel",
+            "lighting.custom-color",
             "lighting.brightness",
             "lighting.accessory-details",
-            "lighting.choose-accessory",
         ] {
             let element = app.descendants(matching: .any)[identifier]
             XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing live Lighting control: \(identifier)")
         }
+        XCTAssertTrue(
+            app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "MELK-OC21")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["lighting.choose-accessory"].exists)
+        XCTAssertTrue(app.switches["lighting.power"].isEnabled)
+        let power = app.switches["lighting.power"]
+        let initialPower = power.value as? String
+        power.tap()
+        XCTAssertNotEqual(power.value as? String, initialPower)
+        power.tap()
+        XCTAssertEqual(power.value as? String, initialPower)
         XCTAssertEqual(app.sliders["lighting.brightness"].label, "Brightness")
-        for label in ["Hue", "Saturation"] {
-            let slider = app.sliders.matching(NSPredicate(format: "label == %@", label)).firstMatch
-            XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertFalse(slider.isEnabled, "Disconnected color adjustment must be unavailable to VoiceOver")
-        }
-        XCTAssertFalse(app.staticTexts["MELK-OC21 6A"].exists)
+        XCTAssertTrue(app.sliders["lighting.brightness"].isEnabled)
+        let white = app.buttons["lighting.swatch.white"]
+        XCTAssertTrue(white.waitForExistence(timeout: 5), app.debugDescription)
+        white.tap()
+        XCTAssertTrue(white.isSelected, "White must use the exact neutral swatch channels")
+        let customColor = app.buttons["lighting.custom-color"]
+        XCTAssertTrue(customColor.exists)
+        customColor.tap()
+        let colorWheel = app.descendants(matching: .any)["lighting.color-wheel"]
+        XCTAssertTrue(colorWheel.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["lighting.command-evidence"].exists)
-        app.buttons["lighting.choose-accessory"].tap()
-        let addLighting = app.navigationBars["Add lighting"]
-        XCTAssertTrue(addLighting.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.textFields["lighting.vehicle-association"].exists)
-        XCTAssertFalse(app.buttons["lighting.use-current-ride"].exists)
-        XCTAssertFalse(app.staticTexts["Other connected apps"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["lighting.restore-toggle"].exists)
-        addLighting.buttons["Back"].tap()
-        XCTAssertTrue(app.buttons["lighting.quick-preset.red"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["lighting.quick-preset.blue"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["lighting.quick-preset.night"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["lighting.mark-confirmed"].exists)
+        XCTAssertTrue(app.textFields["lighting.preset.name"].exists)
+        XCTAssertTrue(app.buttons["lighting.preset.save"].exists)
+
         app.buttons["lighting.control-page"].tap()
         app.buttons["Effects"].tap()
         XCTAssertTrue(app.buttons["lighting.effect-family"].waitForExistence(timeout: 5))
+        app.buttons["lighting.effect-family"].tap()
+        app.buttons["Water"].tap()
+        XCTAssertTrue(
+            app.buttons["lighting.pattern"].label.contains("Choose pattern"),
+            "Changing the pattern family must not send an effect command")
         app.buttons["lighting.pattern"].tap()
         let effect = app.buttons.matching(identifier: "lighting.effect.1").firstMatch
         if !effect.isHittable { app.swipeUp() }
         XCTAssertTrue(effect.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(effect.isEnabled)
-        XCTAssertTrue(effect.isSelected, "The active effect must expose its selection state to VoiceOver")
-        XCTAssertTrue(app.descendants(matching: .any)["lighting.effect-speed"].exists)
+        XCTAssertTrue(effect.isEnabled)
+        XCTAssertFalse(effect.isSelected, "Solid playback must not mark a pattern as selected")
+        effect.tap()
+        XCTAssertTrue(app.buttons["lighting.pattern"].label.contains("Magic Forward"))
+        XCTAssertTrue(app.descendants(matching: .any)["lighting.effect-speed"].isEnabled)
+        XCTAssertFalse(
+            app.descendants(matching: .any)["lighting.illustrative-strip"].exists,
+            "An effect must not show the previous solid color as its palette")
         app.buttons["lighting.control-page"].tap()
         app.buttons["Music"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["lighting.music-sensitivity"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["lighting.control-page"].buttons["Schedule"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["lighting.schedule"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["lighting.music-sensitivity"].isEnabled)
+        XCTAssertFalse(
+            app.descendants(matching: .any)["lighting.illustrative-strip"].exists,
+            "Music mode must not show the previous solid color as its palette")
+        XCTAssertTrue(app.descendants(matching: .any)["lighting.schedule"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["melk.validation"].exists)
     }
 
@@ -7106,7 +7123,7 @@ final class CutoutAppUITests: XCTestCase {
         if fixture.usesSystemLiveActivity || name.contains("AcrossAccessibilityCategories") {
             arguments += ["-CUTOUT_UI_TEST_ENVIRONMENT_READBACK", "YES", "--ui-test-live-activity-readback"]
         }
-        if name.contains("LightingBrightnessSliderCommits") {
+        if name.contains("LightingBrightnessSliderCommits") || name.contains("LightingRouteUsesProductionControls") {
             arguments += ["--ui-test-connected-lighting"]
         }
         if name.contains("AccessibleReadingsPreserveAvailableSecondaryValues") {

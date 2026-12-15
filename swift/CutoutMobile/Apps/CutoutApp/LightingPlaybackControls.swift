@@ -64,6 +64,10 @@ struct LightingPlaybackControls: View {
 
     private var quickPickIDs: [Int] { [1, 16, 22, 75] }
     private var protocolPatternIDs: [Int] { LightingPatternCatalog.groups.flatMap(\.ids).sorted() }
+    private var selectedEffectID: Int? {
+        guard case .effect(let activePattern, _) = model.requestedPlayback else { return nil }
+        return Int(activePattern)
+    }
 
     private let musicNames = [
         "lighting.music.effect.flow_flash",
@@ -104,12 +108,11 @@ struct LightingPlaybackControls: View {
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
+                    .accessibilityIdentifier("lighting.effect-family")
                 }
-                .accessibilityIdentifier("lighting.effect-family")
 
                 HorizonFlatRow(
-                    title: localizedAppText("lighting.pattern"),
-                    subtitle: LightingPatternCatalog.name(for: pattern)
+                    title: localizedAppText("lighting.pattern")
                 ) {
                     EmptyView()
                 } trailing: {
@@ -119,14 +122,14 @@ struct LightingPlaybackControls: View {
                                 Button {
                                     selectPattern(id, speed: UInt8(speed))
                                 } label: {
-                                    if pattern == id {
+                                    if selectedEffectID == id {
                                         Label(LightingPatternCatalog.name(for: id), systemImage: "checkmark")
                                     } else {
                                         Text(LightingPatternCatalog.name(for: id))
                                     }
                                 }
                                 .disabled(!protocolPatternIDs.contains(id))
-                                .accessibilityAddTraits(pattern == id ? .isSelected : [])
+                                .accessibilityAddTraits(selectedEffectID == id ? .isSelected : [])
                                 .accessibilityIdentifier("lighting.effect.\(id)")
                             }
                         }
@@ -135,14 +138,14 @@ struct LightingPlaybackControls: View {
                                 Button {
                                     selectPattern(id, speed: UInt8(speed))
                                 } label: {
-                                    if pattern == id {
+                                    if selectedEffectID == id {
                                         Label(LightingPatternCatalog.name(for: id), systemImage: "checkmark")
                                     } else {
                                         Text(LightingPatternCatalog.name(for: id))
                                     }
                                 }
                                 .accessibilityIdentifier("lighting.effect.\(id)")
-                                .accessibilityAddTraits(pattern == id ? .isSelected : [])
+                                .accessibilityAddTraits(selectedEffectID == id ? .isSelected : [])
                             }
                         }
                         Section(localizedAppText("lighting.patterns")) {
@@ -154,15 +157,18 @@ struct LightingPlaybackControls: View {
                                             selectPattern(id, speed: UInt8(speed))
                                         }
                                         .accessibilityIdentifier("lighting.effect.\(id)")
-                                        .accessibilityAddTraits(pattern == id ? .isSelected : [])
+                                        .accessibilityAddTraits(selectedEffectID == id ? .isSelected : [])
                                     }
                                 }
                             }
                         }
                     } label: {
                         HStack(spacing: 7) {
-                            Text(LightingPatternCatalog.name(for: pattern))
-                                .lineLimit(1)
+                            Text(
+                                selectedEffectID.map { LightingPatternCatalog.name(for: $0) }
+                                    ?? localizedAppText("lighting.pattern.choose")
+                            )
+                            .lineLimit(1)
                             modeChevronLabel
                         }
                         .foregroundStyle(RideHorizonTheme.peach)
