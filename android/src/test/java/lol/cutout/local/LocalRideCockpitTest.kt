@@ -328,7 +328,7 @@ class LocalRideCockpitTest {
             ride.render(fresh)
             layoutView(ride, 1080, 2200)
 
-            check(speed.text.toString() == CutoutUi(context).label("ride.hero.value.unavailable")) {
+            check(speed.text.toString() == context.getString(R.string.unavailable)) {
                 "Stale telemetry did not clear speed readout, got ${speed.text}"
             }
             val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
@@ -773,7 +773,7 @@ class LocalRideCockpitTest {
             val cellSpreadTile = tagged<TextView>(ride, "ride.metric.tile.cell_spread")
             val gpsTile = tagged<TextView>(ride, "ride.metric.tile.gps_speed")
 
-            check(speed.text.toString() != CutoutUi(context).label("ride.hero.value.unavailable"))
+            check(speed.text.toString() != context.getString(R.string.unavailable))
             assertTrue(hasText(batteryCard, "78%"))
             assertTrue(batteryCard.contentDescription.toString().contains("63.2 V"))
             assertTrue(
@@ -819,7 +819,7 @@ class LocalRideCockpitTest {
             val currentMotorCurrentTile = tagged<TextView>(ride, "ride.metric.tile.motor_current")
             val currentCellSpreadTile = tagged<TextView>(ride, "ride.metric.tile.cell_spread")
             val currentGpsTile = tagged<TextView>(ride, "ride.metric.tile.gps_speed")
-            check(currentSpeed.text.toString() == CutoutUi(context).label("ride.hero.value.unavailable")) {
+            check(currentSpeed.text.toString() == context.getString(R.string.unavailable)) {
                 "Expected cleared speed after staleness timer, got ${currentSpeed.text}"
             }
             val warningBanner = tagged<View>(ride, "ride.cockpit.warning")

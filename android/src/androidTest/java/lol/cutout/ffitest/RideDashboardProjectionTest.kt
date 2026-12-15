@@ -115,7 +115,7 @@ open class RideDashboardProjectionTest {
         check(tagged<View>(ride, "ride.horizon.more_readings") === gauge) {
             "Pending Rust readiness replaced the identified EUC headroom instrument"
         }
-        check(speed.text.toString() == "--") {
+        check(speed.text.toString() == activity.getString(lol.cutout.R.string.unavailable)) {
             "Unverified readiness retained a previously verified speed reading"
         }
         check(speed.text.toString() != verifiedSpeed)
@@ -411,7 +411,7 @@ open class RideDashboardProjectionTest {
         val ui = CutoutUi(activity)
         activity.setContentView(ride)
         ride.render(replay)
-        check(tagged<TextView>(ride, "ride.hero.speed").text.toString() == "--") {
+        check(tagged<TextView>(ride, "ride.hero.speed").text.toString() == activity.getString(lol.cutout.R.string.unavailable)) {
             "Standard VESC without Rust drivetrain speed must remain unavailable"
         }
         val voltage = checkNotNull(replay.telemetry?.voltage).value.value

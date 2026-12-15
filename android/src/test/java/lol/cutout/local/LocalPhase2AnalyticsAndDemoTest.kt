@@ -624,12 +624,12 @@ class LocalPhase2AnalyticsAndDemoTest {
             layoutAtPhoneSize(activity, root)
             val lostText = activity.getString(R.string.ride_cockpit_telemetry_lost)
             assertTrue(hasText(warningBanner, lostText))
-            assertEquals(ui.label("ride.hero.value.unavailable"), tagged<TextView>(root, "ride.hero.speed").text.toString())
+            assertEquals(activity.getString(R.string.unavailable), tagged<TextView>(root, "ride.hero.speed").text.toString())
 
             // Advance past dropout end -> resumes with explicit trace discontinuity.
             demoCtrl.stepBy(3_000uL)
             layoutAtPhoneSize(activity, root)
-            assertTrue(tagged<TextView>(root, "ride.hero.speed").text.toString() != ui.label("ride.hero.value.unavailable"))
+            assertTrue(tagged<TextView>(root, "ride.hero.speed").text.toString() != activity.getString(R.string.unavailable))
 
             assertTrue(exitBtn.performClick())
             shadowOf(activity.mainLooper).idle()
@@ -678,7 +678,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertTrue(rideNav.performClick())
             shadowOf(activity.mainLooper).idle()
             assertTrue(tagged<TextView>(root, "demo_trigger_dropout").performClick())
-            assertEquals(ui.label("ride.hero.value.unavailable"), tagged<TextView>(root, "ride.hero.speed").text.toString())
+            assertEquals(activity.getString(R.string.unavailable), tagged<TextView>(root, "ride.hero.speed").text.toString())
             assertTrue(tagged<TextView>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()
             assertFalse(demoCtrl.isActive)

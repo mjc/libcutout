@@ -218,7 +218,7 @@ class NativeProductionSurfaceScreenshotTest {
                             "host-standard-vesc-ride-$state-${mode(dark)}-$textSize",
                             widthDp = 430, heightDp = 932)
                         val speed = checkNotNull(ride.findViewWithTag<android.widget.TextView>("ride.hero.speed"))
-                        check((speed.text.toString() != "--") == knownSpeed) {
+                        check((speed.text.toString() != context.getString(R.string.unavailable)) == knownSpeed) {
                             "$state capture did not display the intended speed availability"
                         }
                         check((presentation.telemetry?.vescDrivetrainContext != null) == knownSpeed)
