@@ -1430,6 +1430,142 @@
     .phone .scroll[data-screen="community"] .pad h2 {
       margin-bottom: 1cqw;
     }
+    .phone .levelLine {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 3cqw;
+      margin: 3cqw 0;
+    }
+    .phone .levelLine > div {
+      flex: 1;
+    }
+    .phone .levelLine > b {
+      color: var(--accent);
+      font-size: 4.9cqw;
+    }
+    .phone .levelBadge {
+      width: 18cqw;
+    }
+    .phone .xpMeter {
+      height: 2.3cqw;
+      overflow: hidden;
+      border-radius: 2cqw;
+      background: #423948;
+      margin: 2cqw 0;
+    }
+    .phone .xpMeter > div {
+      background: linear-gradient(90deg, #579aa8, var(--mint));
+      height: 100%;
+      border-radius: inherit;
+    }
+    .phone .patches {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4cqw 1.5cqw;
+      margin: 3cqw 0;
+    }
+    .phone .patch {
+      text-align: center;
+      font-size: 3.6cqw;
+    }
+    .phone .patch svg {
+      width: 23cqw;
+      margin: 0 auto 1.4cqw;
+    }
+    .phone .patch small {
+      font-size: 3.2cqw;
+    }
+    .phone .locked svg {
+      filter: grayscale(0.85);
+      opacity: 0.55;
+    }
+    .phone .enamelCase {
+      padding: 7cqw 16cqw;
+      background: radial-gradient(ellipse, #563955, transparent 70%);
+    }
+    .phone .weekDots {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      text-align: center;
+      font-size: 3.4cqw;
+      margin: 3cqw auto;
+    }
+    .phone .weekDots b {
+      display: block;
+      width: 7cqw;
+      border-radius: 1.5cqw;
+      margin-bottom: 2cqw;
+    }
+    .phone .placing {
+      padding: 3cqw 2cqw;
+      border-bottom: 1px solid var(--hair);
+      gap: 4cqw;
+    }
+    .phone .placing.me {
+      background: #262132;
+      border-radius: 3cqw;
+      color: var(--mint);
+    }
+    .phone .placing .xpMeter {
+      height: 1.4cqw;
+      margin-bottom: 0;
+    }
+    .phone .placing b {
+      width: 3cqw;
+      color: var(--dim);
+    }
+    .phone .leagueTitle {
+      margin: 3cqw 0;
+      gap: 4cqw;
+    }
+    .phone .leagueTitle .badgeArt {
+      margin: 0;
+    }
+    .phone .previewSky {
+      position: relative;
+      isolation: isolate;
+      min-height: 111cqw;
+      padding-bottom: 6cqw;
+    }
+    .phone .lockTime {
+      text-align: center;
+      font-size: 14cqw;
+      font-weight: 560;
+      letter-spacing: -0.7cqw;
+      margin: 7cqw 0 0;
+    }
+    .phone .pushCard {
+      display: block;
+      width: 90%;
+      margin: 12cqw auto 0;
+      background: #211b30d9;
+      backdrop-filter: blur(12px);
+      padding: 4cqw;
+      border-radius: 5cqw;
+      box-shadow: inset 0 0 0 1px #ffffff1a;
+    }
+    .phone .pushCard .groupLine {
+      margin-bottom: 2cqw;
+    }
+    .phone input[data-clock] {
+      width: 42cqw;
+      margin: 0;
+    }
+    .phone .pair[aria-pressed="false"] strong {
+      color: var(--dim);
+    }
+    .phone [data-screen="journey"] .hero {
+      min-height: 43cqw;
+    }
+    .phone [data-screen="journey"] .levelLine {
+      margin-top: 1cqw;
+    }
+    .phone [data-screen="journey"] .row {
+      min-height: 12cqw;
+    }
+
   </style>
   <main id="app"></main>
   <!-- prettier-ignore -->
@@ -2893,6 +3029,10 @@
       const app = $("app");
       const communitySets = {
         Social: ["community", "together", "club"],
+        Progress: ["journey", "patches", "standings"],
+        Quests: ["quests", "areas", "weekGoal"],
+        Rewards: ["patchDetail", "entryReview", "recap"],
+        Reminders: ["dailyPush", "lockPreview", "digest"],
         People: ["friends", "rider", "messages"],
         Meetups: ["events", "meet", "together"],
         Sharing: ["compose", "published", "comments"],
@@ -2900,7 +3040,22 @@
         Discover: ["discover", "trail", "build"],
         Privacy: ["profile", "activity", "safety"],
       };
+      const progressTitles = {
+        journey: "My progress",
+        patches: "Patch collection",
+        standings: "Ride day league",
+        quests: "Weekly quests",
+        areas: "Trail explorer",
+        weekGoal: "Weekly goal",
+        patchDetail: "Patch details",
+        entryReview: "League entries",
+        recap: "Year in review",
+        dailyPush: "Daily reminder",
+        lockPreview: "Lock Screen preview",
+        digest: "Daily update",
+      };
       const communityTitles = {
+        ...progressTitles,
         community: "Community",
         together: "Ride together",
         club: "Foothills club",
@@ -3026,6 +3181,7 @@
         receivedBug: "Report received",
       };
       const glyphs = {
+        medal: "M8 11 3 2h6l3 6 3-6h6l-5 9M18 16a6 6 0 1 1-12 0 6 6 0 1 1 12 0M12 14v4m-2-2h4",
         people: "M2 21v-2a7 6 0 0 1 14 0v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7M18 14q4 1 4 7",
         chat: "M4 18a10 9 0 1 1 5 2l-6 2zM8 11h8M8 14h5",
         heart: "M12 21 3 12C-3 4 8-1 12 7 16-1 27 4 21 12Z",
@@ -3547,6 +3703,7 @@
       // Each slot is an independent example. The screen menu can start midway through a task.
       function socialModel(id) {
         return {
+          progress: progressModel(id),
           joined: ["together", "locationShare"].includes(id),
           checked: ["together", "locationShare"].includes(id),
           live: id === "together",
@@ -3651,7 +3808,419 @@
         );
       }
 
+      // Personal progress and the opt-in standings use independent sample records.
+      const patchBook = [
+        ["First light", "Save your first ride.", "#ffae80", "#924561"],
+        ["Three paths", "Ride three different paths.", "#8de4ce", "#286574"],
+        ["Night sky", "Reach level 3.", "#c7adff", "#61469e"],
+        ["Trailhead", "Visit four areas.", "#b1dc86", "#42705e"],
+        ["Switchback", "Save ten rides.", "#ff8f96", "#8f3865"],
+        ["High country", "Reach level 5.", "#ffd27a", "#a95c30"],
+        ["Atlas", "Discover eight trail segments.", "#8bcfff", "#365598"],
+        ["Steady", "Log eight active weeks.", "#f89aca", "#754299"],
+        ["Summit", "Reach level 6.", "#ffd087", "#974c3b"],
+      ];
+      function enamel(i) {
+        const [, , light, dark] = patchBook[i],
+          key = "enamel" + artSerial++;
+        const face = [
+          "M48 3L84 19 89 58 72 80 48 94 24 80 7 58 12 19Z",
+          "M48 3A45 45 0 1 1 47.99 3Z",
+          "M48 3L87 26V70L48 93 9 70V26Z",
+        ][i % 3];
+        const ridge = "M12 62L30 30 41 43 54 22 84 61 70 74 48 86 27 75Z";
+        const snow = "M39 46L54 22 67 41 56 36 52 41 48 36Z";
+        const drawings = [
+          dot(48, 44, 20, "#ffe9a9") +
+            path("M14 54Q28 42 52 52L79 45 77 62 48 84 19 64Z", dark) +
+            path("M35 73Q72 61 43 59T51 52Q19 57 42 61T29 68Z", light),
+          path("M27 66C0 35 70 61 44 35S95 22 66 62", "none", light, 5, 'stroke-linecap="round"') +
+            dot(27, 66, 7, "#fff3d9") +
+            dot(66, 62, 7, "#fff3d9"),
+          path("M57 20A27 27 0 1 0 76 55Q39 62 57 20Z", "#ffdfaa") +
+            path("M67 24L70 32 77 35 70 38 67 46 64 38 57 35 64 32Z", light),
+          [28, 48, 68]
+            .map((x, j) =>
+              group(
+                `translate(${x} ${j === 1 ? 21 : 34})`,
+                path("M0 0L-12 20H-6L-15 33H15L6 20H12Z", j === 1 ? "#fff2bd" : light) + rect(-2, 32, 4, 10, light),
+              ),
+            )
+            .join(""),
+          path("M27 68L64 54Q73 48 61 46L35 43Q24 40 39 33L62 24", "none", light, 7, 'stroke-linecap="round"') +
+            dot(62, 24, 5, "#fffada"),
+          dot(66, 31, 14, "#ffdc91") +
+            path(ridge, dark) +
+            path(snow, "#fff4c8") +
+            path("M27 71L46 50 55 59 66 47 79 62 48 82Z", "#332334"),
+          seq(3, (k) =>
+            group(
+              `translate(${[33, 63, 48][k]} ${[38, 38, 63][k]})`,
+              path("M0 -15L13 -8V8L0 15 -13 8V-8Z", k === 2 ? light : dark, light, 2),
+            ),
+          ),
+          seq(4, (k) => rect(22 + k * 14, 54 - k * 10, 10, 13 + k * 10, k === 3 ? "#ffdebb" : light, 4)),
+          path(ridge, dark) +
+            path(snow, "#ffffff") +
+            path("M51 19L55 27 64 28 57 35 59 44 51 40 43 44 45 35 38 28 47 27Z", light),
+        ];
+        return svg(
+          96,
+          98,
+          grad(key, [dark, "#241d38", "#171326"]) +
+            path(face, "#181322", light, 3) +
+            group("translate(5 5) scale(.895)", path(face, `url(#${key})`, light, 1.5)) +
+            drawings[i] +
+            dot(28, 23, 1.7, "white") +
+            dot(36, 19, 1, light),
+        );
+      }
+      function progressModel(id) {
+        return {
+          sample: false,
+          selected: id === "patchDetail" ? 5 : 2,
+          pin: null,
+          goal: 3,
+          showWeeks: true,
+          fields: [true, true, false],
+          entered: id === "entryReview",
+          review: false,
+          notice: { time: "18:00", on: false, ask: false, denied: false, allowed: false, topic: "both" },
+        };
+      }
+      function progressStats(g) {
+        const visits = 6 + fogCount(g);
+        const xp = 460 + (g.sample ? 40 : 0) + fogXP(g) + (visits >= 8 ? 25 : 0);
+        const earned = [true, true, true, true, true, xp >= 500, visits >= 8, false, xp >= 600];
+        return { xp, earned, level: Math.floor(xp / 100), days: g.sample ? 3 : 2, areas: visits };
+      }
+      function progressScreen(s) {
+        const g = s.social.progress,
+          { xp, level, earned, days, areas } = progressStats(g);
+        const meter = (n, total) =>
+          `<div class="xpMeter" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}"><div style="width:${(100 * n) / total}%"></div></div>`;
+        const showPatch = (i) =>
+          btn(
+            "game-patch" + i,
+            enamel(i) +
+              `<b>${patchBook[i][0]}</b><small>${!earned[i] ? "Locked" : g.pin === i ? "Pinned" : "Earned"}</small>`,
+            "patch" + (!earned[i] ? " locked" : ""),
+          );
+        const goHome = round("journey", "peak", "My progress");
+        const sample = cta("game-ride", g.sample ? "Undo sample ride" : "Add a sample ride", g.sample);
+        const progressLine = row("journey", "peak", "My progress", `Level ${level} · ${xp} XP`);
+        const weekly = row("weekGoal", "date", "Weekly goal", `${days} of ${g.goal} days`);
+        const book = row("patches", "medal", "Patch collection", `${earned.filter(Boolean).length} of 9 earned`);
+        const rank = row("standings", "people", "Ride day league", "Friends · Invitation only");
+        const labels = ["Distance", "Rides", "Patches"];
+        const tally = [g.sample ? "426.8 mi" : "412 mi", g.sample ? "32" : "31", earned.filter(Boolean).length];
+        switch (s.id) {
+          case "journey":
+            return page(
+              "My progress",
+              "December · Private",
+              `<div class="levelLine">${btn("game-patch" + (level >= 5 ? 5 : 2), enamel(level >= 5 ? 5 : 2), "levelBadge", 'aria-label="View level patch"')}<div><small>Level ${level}</small><h2>${level >= 5 ? "High country" : "Trail scout"}</h2></div><b>${xp} XP</b></div>` +
+                meter(xp % 100, 100) +
+                `<small>${level >= 5 ? "High country unlocked · " + (600 - xp) + " XP to level 6" : 500 - xp + " XP to level 5 · High country"}</small>` +
+                `<h3>This week</h3>` +
+                row(
+                  "quests",
+                  g.sample ? "check" : "peak",
+                  "Three rides",
+                  g.sample ? "Complete · 40 XP earned" : "2 of 3 rides · 40 XP",
+                ) +
+                sample +
+                row("areas", "map", "Trail explorer", fogXP(g) + " XP · Fog of war") +
+                book +
+                row("dailyPush", "bell", "Daily reminder", scheduleLine(g.notice)) +
+                weekly +
+                rank +
+                row("recap", "history", "Year in review") +
+                row("community", "people", "Community"),
+              round("profile", "gear", "My profile"),
+              true,
+            );
+          case "patches":
+            return page(
+              "Patch collection",
+              `${earned.filter(Boolean).length} of 9 earned · Private`,
+              `<div class="patches">${patchBook.map((_, i) => showPatch(i)).join("")}</div>` +
+                progressLine +
+                row("recap", "history", "Year in review"),
+              goHome,
+            );
+          case "patchDetail": {
+            const i = g.selected;
+            return page(
+              patchBook[i][0],
+              earned[i] ? "Earned · Private" : "Locked",
+              `<div class="enamelCase ${earned[i] ? "" : "locked"}">${enamel(i)}</div>` +
+                note(patchBook[i][1]) +
+                (earned[i]
+                  ? cta("game-pin", g.pin === i ? "Unpin from profile" : "Pin to my profile", g.pin === i) +
+                    "<p>Only friends see your pinned patch. Pinning another replaces it.</p>" +
+                    row("profile", "people", "View profile")
+                  : i === 5
+                    ? cta("quests", "See available XP")
+                    : i === 6
+                      ? row("areas", "map", "My exploration")
+                      : i === 7
+                        ? weekly
+                        : progressLine) +
+                book,
+              goHome,
+            );
+          }
+          case "quests":
+            return page(
+              "Weekly quests",
+              "Dec 14–20 · Personal progress",
+              `<h2>Three rides</h2>${meter(days, 3)}<small>${days} of 3 saved rides · 40 XP</small>` +
+                sample +
+                (level >= 5 ? row("game-patch5", "medal", "High country unlocked", "Level 5 · View patch") : "") +
+                "<h3>More quests</h3>" +
+                row(
+                  "areas",
+                  "map",
+                  "Visit eight areas",
+                  `${Math.min(8, areas)} of 8 · 25 XP${areas >= 8 ? " earned" : ""}`,
+                ) +
+                row("weekGoal", "date", "Set a weekly goal", "Complete · 10 XP included") +
+                note(
+                  "Only the first completion pays XP. Missed weeks cost nothing. Sample rides stay out of standings.",
+                ) +
+                progressLine,
+              goHome,
+            );
+          case "weekGoal":
+            return page(
+              "Weekly goal",
+              "Choose how often you want to ride.",
+              segment(
+                [1, 3, 5].map((n) => ["game-goal" + n, n + (n === 1 ? " day" : " days")]),
+                "game-goal" + g.goal,
+              ) +
+                `<div class="recap"><h2>${days} active days</h2>${meter(Math.min(days, g.goal), g.goal)}<small>${days >= g.goal ? "Goal reached" : "Your goal is " + g.goal + " days this week"}</small></div>` +
+                (g.showWeeks
+                  ? `<h3>Recent weeks</h3><div class="weekDots">${[3, 0, 1, 4, 0, 2, 3, days].map((n, i) => `<span><b style="height:${4 + 3 * n}cqw; background:${n ? "var(--mint)" : "#51465d"}"></b>${n}</span>`).join("")}</div><small>6 active weeks out of 8 · Days per week</small>`
+                  : "") +
+                cta("game-history", g.showWeeks ? "Hide weekly history" : "Show weekly history", true) +
+                row("quests", "peak", "Weekly quests") +
+                row("dailyPush", "bell", "Daily reminder") +
+                progressLine,
+              goHome,
+            );
+          case "standings": {
+            const riders = [
+              [2, "Jo", 5],
+              [0, "Alex", 4],
+              [3, "Sam", 2],
+            ];
+            if (s.social.blocked || !s.social.friend) riders.splice(1, 1);
+            if (g.entered) riders.push([1, "You", g.review ? 4 : 3]);
+            riders.sort((a, b) => b[2] - a[2]);
+            const table = riders
+              .map(
+                ([i, name, count]) =>
+                  `<div class="groupLine placing ${i === 1 ? "me" : ""}"><b>${1 + riders.findIndex((r) => r[2] === count)}</b>${portrait(i)}<span>${name}${meter(count, 5)}</span><strong>${count} d</strong></div>`,
+              )
+              .join("");
+            return page(
+              "Ride day league",
+              "Friends · Dec 14–20 · Provisional",
+              `<div class="groupLine leagueTitle">${clubMark()}<span><h2>Five day challenge</h2><small>One point per active day · Five max</small></span></div>` +
+                table +
+                (g.entered
+                  ? row(
+                      "entryReview",
+                      "history",
+                      "My entries",
+                      g.review ? "Correction approved" : "One ride needs review",
+                    )
+                  : "") +
+                cta("game-enter", g.entered ? "Leave league" : "Join friends’ league", g.entered) +
+                "<p>Joining shares your name and eligible day count with this group. Ties share a place. Demo rides never count.</p>" +
+                progressLine,
+              goHome,
+            );
+          }
+          case "entryReview":
+            return page(
+              "My entries",
+              "Ride day league · Dec 14–20",
+              g.entered
+                ? pair("Confirmed days", g.review ? "4" : "3") +
+                    pair("Second ride on Tuesday", "Daily cap") +
+                    pair("Imported track", "Excluded") +
+                    "<h3>Wednesday · Creek Path</h3>" +
+                    note(
+                      g.review
+                        ? "Correction accepted. The original ride record confirms one more day."
+                        : "The original recording was missing. Request a review with the saved ride record. Your route stays private.",
+                    ) +
+                    (g.review ? "" : cta("game-review", "Simulate approved review")) +
+                    rank
+                : note("Join to see your entries.") + rank,
+              goHome,
+            );
+          case "recap":
+            return page(
+              "Year in review",
+              "2026 · Private preview",
+              `<div class="recap">${logoMark()} &nbsp; @${s.social.handle} · 2026${labels.map((l, i) => (g.fields[i] ? `<div class="levelLine"><b>${l}</b><h2>${tally[i]}</h2></div>` : "")).join("")}</div>` +
+                labels
+                  .map((l, i) =>
+                    btn(
+                      "game-field" + i,
+                      `<span>${l}</span><strong>${g.fields[i] ? "Included" : "Hidden"}</strong>`,
+                      "pair",
+                      `aria-pressed="${g.fields[i]}"`,
+                    ),
+                  )
+                  .join("") +
+                note("Choose the totals for your card. Routes and music stay private.") +
+                progressLine,
+              goHome,
+            );
+          case "dailyPush": {
+            const n = g.notice;
+            return page(
+              "Daily reminder",
+              "One push a day · Local time",
+              `<label class="pair">Daily push<input type="checkbox" data-daily ${n.on ? "checked" : ""}></label>` +
+                (n.ask
+                  ? note("Allow CutOut to send notifications on this phone?") +
+                    cta("game-allow", "Allow notifications") +
+                    cta("game-deny", "Don’t allow", true)
+                  : (n.denied
+                      ? note("Notifications are blocked on this phone.") +
+                        cta("game-restore", "Simulate enabling in Settings", true)
+                      : "") +
+                    `<label class="pair">Delivery time<input type="time" aria-label="Delivery time" data-clock required value="${n.time}"></label>` +
+                    `<div class="status" role="status" data-schedule>${scheduleLine(n)}</div>` +
+                    "<h3>Daily update</h3>" +
+                    segment(
+                      [
+                        ["game-goals", "Goals"],
+                        ["game-news", "Community"],
+                        ["game-both", "Both"],
+                      ],
+                      "game-" + n.topic,
+                    ) +
+                    note("Quiet hours run from 10 PM to 8 AM. During a ride, reminders wait until you stop.") +
+                    cta("lockPreview", "Preview notification", true) +
+                    row("digest", "bell", "Open daily update") +
+                    progressLine),
+              goHome,
+            );
+          }
+          case "lockPreview": {
+            const n = g.notice;
+            return (
+              `<div class="previewSky">${sky(145, 385)}<div class="bar">${round("back", "back", "Back")}<b>Lock Screen preview</b></div>
+          <div class="lockTime">${clockLabel(n)}</div><div style="text-align:center">Tuesday, December 15</div>` +
+              btn(
+                "digest",
+                `<div class="groupLine">${logoMark()}<span>CutOut</span><small>now</small></div><b>Your daily update is ready</b><small>Open CutOut to see what’s new.</small>`,
+                "pushCard",
+              ) +
+              `</div><div class="pad"><h3>${n.on ? "Daily push is on" : "Preview only · Daily push is off"}</h3>` +
+              note("Names, routes and goals stay hidden until you open CutOut.") +
+              row("dailyPush", "bell", "Reminder settings", scheduleLine(n)) +
+              row("digest", "next", "Open daily update") +
+              "</div>"
+            );
+          }
+          case "digest": {
+            const n = g.notice;
+            return page(
+              "Daily update",
+              "Tuesday, Dec 15 · Only you",
+              (n.topic === "news"
+                ? ""
+                : "<h3>Your goals</h3>" +
+                  row("quests", "peak", level >= 5 ? "High country unlocked" : "One ride to level 5", xp + " XP") +
+                  weekly +
+                  book) +
+                (n.topic === "goals"
+                  ? ""
+                  : "<h3>Community</h3>" +
+                    (s.social.blocked || s.prefs["Ride changes"] === false
+                      ? ""
+                      : row("meet", "date", "Saturday ride", "Check the latest meeting details")) +
+                    (s.social.member
+                      ? row("club", "peak", "Foothills", "December distance")
+                      : row("activity", "bell", "Activity"))) +
+                row("dailyPush", "bell", "Daily reminder", scheduleLine(n)),
+              goHome,
+            );
+          }
+          case "areas":
+            return fogScreen(s);
+        }
+      }
+      function clockLabel(n) {
+        const [hour, min] = n.time.split(":").map(Number);
+        if (hour >= 22 || hour < 8) return "8:00 AM";
+        return `${hour % 12 || 12}:${String(min).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+      }
+      function scheduleLine(n) {
+        const label = clockLabel(n);
+        const hour = Number(n.time.split(":")[0]);
+        return (
+          (n.on ? "Daily" : "Off · Preview") + " at " + label + (hour >= 22 || hour < 8 ? " after quiet hours" : "")
+        );
+      }
+      function gameAction(s, action) {
+        const g = s.social.progress,
+          n = g.notice;
+        if (action.startsWith("patch")) {
+          g.selected = Number(action.slice(5));
+          return "patchDetail";
+        }
+        if (action.startsWith("goal") && action !== "goals") g.goal = Number(action.slice(4));
+        if (action.startsWith("field")) {
+          const i = Number(action.slice(5));
+          g.fields[i] = !g.fields[i];
+        }
+        switch (action) {
+          case "ride":
+            g.sample = !g.sample;
+            if (!progressStats(g).earned[g.pin]) g.pin = null;
+            break;
+          case "pin":
+            g.pin = g.pin === g.selected ? null : g.selected;
+            break;
+          case "history":
+            g.showWeeks = !g.showWeeks;
+            break;
+          case "enter":
+            g.entered = !g.entered;
+            break;
+          case "review":
+            g.review = true;
+            break;
+          case "allow":
+          case "restore":
+            n.on = n.allowed = true;
+            n.denied = n.ask = false;
+            break;
+          case "deny":
+            n.denied = true;
+            n.ask = n.on = false;
+            break;
+          case "goals":
+          case "news":
+          case "both":
+            n.topic = action;
+            break;
+        }
+      }
+
+      function fogXP(){return 0} function fogCount(){return 0} function fogScreen(){return ""}
+
       function socialScreen(s, search) {
+        if (Object.hasOwn(progressTitles, s.id)) return progressScreen(s);
         const a = s.social,
           id = s.id;
         const person = (to, i, name, detail) =>
@@ -3661,6 +4230,7 @@
             ["community", "Feed"],
             ["events", "Rides"],
             ["discover", "Discover"],
+            ["journey", "Progress"],
           ],
           id,
         );
@@ -4114,6 +4684,11 @@
                 a.handle +
                 '"></label>' +
                 cta("social-handle", "Save handle") +
+                (a.progress.pin === null
+                  ? row("patches", "medal", "Choose a profile patch")
+                  : btn("game-patch" + a.progress.pin, '<div style="width:13cqw">' + enamel(a.progress.pin) +
+                      "</div><span>" + patchBook[a.progress.pin][0] + "<small>Pinned for friends</small></span>" + ic("next"), "row")) +
+                row("journey", "peak", "My progress") +
                 check("Allow handle search", false) +
                 privacy +
                 row("compose", "plus", "Share a ride") +
@@ -4132,6 +4707,7 @@
                 (a.posted ? row("published", "heart", "View your post") : "") +
                 clubLink +
                 "<h3>Notifications</h3>" +
+                row("dailyPush", "bell", "Daily reminder", scheduleLine(a.progress.notice)) +
                 check("Ride changes", true) +
                 check("Messages", true) +
                 check("Weekly digest") +
@@ -5205,6 +5781,19 @@
           if (!button) return;
           let to = button.dataset.to;
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (to?.startsWith("game-") || to?.startsWith("fog-")) {
+            if (to.startsWith("fog-")) {
+              fogAction(s, to.slice(4));
+              const g = s.social.progress;
+              if (!progressStats(g).earned[g.pin]) g.pin = null;
+            } else {
+              const target = gameAction(s, to.slice(5));
+              if (target) return open(target);
+            }
+            render(top);
+            phone.querySelector(`[data-to="${to}"]`)?.focus({ preventScroll: true });
+            return;
+          }
           if (to?.startsWith("social-")) {
             const action = to.slice(7);
             const target = socialAction(s, action, phone);
@@ -5442,6 +6031,28 @@
           open(to, 0, replace);
         };
         phone.oninput = ({ target: el }) => {
+          if (el.matches("[data-clock]")) {
+            const n = s.social.progress.notice;
+            if (el.value) n.time = el.value;
+            phone.querySelector("[data-schedule]").textContent = el.value ? scheduleLine(n) : "Choose a time.";
+            return;
+          }
+          if (el.matches("[data-daily]")) {
+            const n = s.social.progress.notice;
+            n.ask = el.checked && !n.allowed && !n.denied;
+            n.on = el.checked && n.allowed;
+            render();
+            phone.querySelector(n.ask ? '[data-to="game-allow"]' : "[data-daily]")?.focus({ preventScroll: true });
+            return;
+          }
+          if (["fogDevice", "fogTrail"].includes(el.dataset.pref)) {
+            const key = el.dataset.pref;
+            fogAction(s, (key === "fogDevice" ? "device:" : "trail:") + el.value);
+            render(phone.querySelector(".scroll").scrollTop);
+            phone.querySelector(`[data-pref="${key}"]`)?.focus({ preventScroll: true });
+            return;
+          }
+
           if (el.dataset.report) {
             s.issue[el.dataset.report] = el.value;
             phone.querySelector('[role="alert"]').textContent = "";
