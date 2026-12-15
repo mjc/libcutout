@@ -330,6 +330,10 @@ struct VescRideScreenView: View {
                 statusText: captureStatusText ?? presentation.subtitle,
                 isWarning: presentation.statusTone == .warning,
                 isRecordingOrLive: presentation.statusTone != .warning,
+                inkColor: RideHorizonSceneColors.resolve(scenePreferences).ink,
+                logoColor: RideHorizonSceneColors.resolve(scenePreferences).isDay
+                    ? RideHorizonSceneColors.resolve(scenePreferences).ink
+                    : RideHorizonSceneColors.resolve(scenePreferences).accent,
                 onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
                 onDisconnect: disconnect
             )

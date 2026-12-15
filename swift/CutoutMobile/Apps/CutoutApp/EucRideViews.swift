@@ -245,6 +245,10 @@ struct EucRideScreenView: View {
                 statusText: captureStatusText ?? phaseText,
                 isWarning: statusTone == .warning,
                 isRecordingOrLive: statusTone != .warning,
+                inkColor: RideHorizonSceneColors.resolve(scenePreferences).ink,
+                logoColor: RideHorizonSceneColors.resolve(scenePreferences).isDay
+                    ? RideHorizonSceneColors.resolve(scenePreferences).ink
+                    : RideHorizonSceneColors.resolve(scenePreferences).accent,
                 onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
                 onDisconnect: disconnect
             )

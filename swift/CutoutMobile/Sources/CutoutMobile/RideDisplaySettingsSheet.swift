@@ -81,7 +81,7 @@ public struct RideDisplaySettingsView: View {
                     ZStack(alignment: .topLeading) {
                         RideHorizonBackdrop(scene: scenePreferences)
                         Text("28.4 mph").font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
-                            RideHorizonTheme.ink
+                            RideHorizonSceneColors.resolve(scenePreferences).ink
                         ).padding(14)
                     }
                     .aspectRatio(16 / 9, contentMode: .fill)

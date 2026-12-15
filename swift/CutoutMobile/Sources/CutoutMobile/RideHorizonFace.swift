@@ -2,6 +2,110 @@ import CutoutMobileFFI
 import Foundation
 import SwiftUI
 
+/// Exact palette data for the eight Horizon skies and four seasonal landscapes.
+public enum RideHorizonSceneColors {
+    public struct Palette {
+        public let sky: [Color]
+        public let hills: [Color]
+        public let accent: Color
+        public let trailHighlight: Color
+        public let tint: Color
+        public let ink: Color
+        public let stars: Int
+        public let celestial: (x: CGFloat, y: CGFloat, radius: CGFloat)
+        public let isDay: Bool
+        public let isNight: Bool
+        public let isOriginal: Bool
+    }
+
+    public static func color(hex: String) -> Color {
+        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        return Color(
+            red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255,
+            blue: Double(value & 255) / 255)
+    }
+
+    private static func blend(_ from: String, _ to: String, _ amount: Double) -> String {
+        func channels(_ value: String) -> [Int] {
+            let hex = Array(value.dropFirst())
+            return stride(from: 0, to: 6, by: 2).map { Int(String(hex[$0..<($0 + 2)]), radix: 16) ?? 0 }
+        }
+        let a = channels(from)
+        let b = channels(to)
+        return "#"
+            + zip(a, b).map { pair in
+                String(format: "%02x", Int((Double(pair.0) + (Double(pair.1) - Double(pair.0)) * amount).rounded()))
+            }.joined()
+    }
+
+    public static func resolve(_ scene: MobileHorizonScenePreferencesDto) -> Palette {
+        let skyData: ([String], [String], Int, (CGFloat, CGFloat, CGFloat))
+        switch scene.skyTime {
+        case .dawn:
+            skyData = (
+                ["#0e193c", "#253467", "#665494", "#e69ca7", "#ffdfab"],
+                ["#b37798", "#755782", "#423d68", "#282744", "#1f1b36"], 84, (82, 228, 17)
+            )
+        case .sunrise:
+            skyData = (
+                ["#201936", "#5c385b", "#a0505f", "#ffac66", "#fff5ac"],
+                ["#f09a62", "#b55857", "#773850", "#4a2748", "#2c1f35"], 18, (113, 301, 49)
+            )
+        case .morning:
+            skyData = (
+                ["#79b9e4", "#a9def1", "#f7eadb", "#fff6d6", "#fff2cf"],
+                ["#a2b9b9", "#779b9c", "#466e80", "#2f485f", "#1b293e"], 0, (61, 231, 32)
+            )
+        case .noon:
+            skyData = (
+                ["#59b9f4", "#7dd4f9", "#a8e4f7", "#ccf6ff", "#e3f9ff"],
+                ["#7bb3cf", "#528fae", "#376387", "#263f63", "#142038"], 0, (211, 58, 20)
+            )
+        case .afternoon:
+            skyData = (
+                ["#84becc", "#a5d0ce", "#ffdfa6", "#ffcd78", "#ffaf5b"],
+                ["#db9e65", "#a27059", "#725055", "#44364b", "#251d34"], 0, (327, 232, 37)
+            )
+        case .sunset:
+            skyData = (
+                ["#161326", "#3c2e54", "#9b5873", "#ff966e", "#ffcc82"],
+                ["#dc7565", "#a54f5e", "#733b56", "#452a47", "#261d34"], 61, (270, 303, 57)
+            )
+        case .dusk:
+            skyData = (
+                ["#0a0b29", "#262154", "#54347f", "#a2539c", "#ff906c"],
+                ["#995897", "#663d80", "#392862", "#211c42", "#181630"], 112, (314, 227, 21)
+            )
+        case .night:
+            skyData = (
+                ["#030918", "#07122c", "#0d2050", "#214576", "#3d7399"],
+                ["#34557e", "#243862", "#19254b", "#121932", "#101527"], 180, (286, 242, 32)
+            )
+        }
+        let land: ([String], String, String)
+        switch scene.season {
+        case .spring: land = (["#ecc3d5", "#92657c", "#624052", "#3b2b46", "#26182e"], "#ffadca", "#ffafce")
+        case .summer: land = (["#95cebf", "#429e8b", "#1d736c", "#115253", "#122e38"], "#ffad83", "#ffdc89")
+        case .autumn: land = (["#ffb946", "#d67022", "#993916", "#622021", "#301a27"], "#ffc066", "#ffb95d")
+        case .winter: land = (["#d0ebff", "#90b7de", "#537eaf", "#2b507e", "#172c51"], "#a4e4ff", "#8bddff")
+        }
+        let day = skyData.2 == 0
+        let night = scene.skyTime == .night
+        let original = scene.season == .summer && scene.skyTime == .sunset
+        let weight = original ? 0.0 : night ? 0.24 : day ? 0.75 : scene.skyTime == .dusk ? 0.35 : 0.5
+        var sky = skyData.0.enumerated().map {
+            blend($0.element, land.2, original ? 0 : Double($0.offset + 1) * (night ? 0.009 : 0.042))
+        }
+        if !day { sky[2] = blend(sky[2], "#191035", 0.24) }
+        let hills = zip(skyData.1, land.0).map { blend($0.0, $0.1, weight) }
+        return Palette(
+            sky: sky.map { color(hex: $0) }, hills: hills.map { color(hex: $0) }, accent: color(hex: land.1),
+            trailHighlight: color(hex: blend(land.1, "#ffffff", 0.2)), tint: color(hex: land.2),
+            ink: color(hex: day ? "#102238" : "#fff5e8"), stars: skyData.2,
+            celestial: (skyData.3.0, skyData.3.1, skyData.3.2), isDay: day, isNight: night, isOriginal: original)
+    }
+}
+
 /// Fixed illustrated sunset palette for the Horizon Ride cockpit face.
 public enum RideHorizonTheme {
     public static let canvas = Color(red: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x19 / 255.0)
@@ -347,6 +451,7 @@ struct HorizonPortraitLayout: Sendable {
 
 /// Deterministic cached sunset backdrop for the Horizon cockpit face.
 public struct RideHorizonBackdrop: View, Equatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var isStale: Bool
     public var scene: MobileHorizonScenePreferencesDto
 
@@ -357,240 +462,469 @@ public struct RideHorizonBackdrop: View, Equatable {
         self.scene = scene
     }
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isStale == rhs.isStale && lhs.scene == rhs.scene
+    }
+
     public var body: some View {
-        Canvas(rendersAsynchronously: false) { context, size in
-            guard size.width > 0, size.height > 0 else { return }
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || isStale)) { timeline in
+            Canvas(rendersAsynchronously: false) { context, size in
+                guard size.width > 0, size.height > 0 else { return }
 
-            let geometry = HorizonArtworkGeometry.shared
-            let scaleX = size.width / HorizonArtworkGeometry.referenceWidth
-            let ridgeScaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
-            let uniformScale = min(scaleX, ridgeScaleY)
+                let geometry = HorizonArtworkGeometry.shared
+                let palette = RideHorizonSceneColors.resolve(scene)
+                let phase = timeline.date.timeIntervalSinceReferenceDate
+                let scaleX = size.width / HorizonArtworkGeometry.referenceWidth
+                let ridgeScaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
+                let uniformScale = min(scaleX, ridgeScaleY)
 
-            func mapY(_ refY: Double) -> Double {
-                size.height - (HorizonArtworkGeometry.referenceHeight - refY) * ridgeScaleY
-            }
-
-            func mapPoint(_ point: CGPoint) -> CGPoint {
-                CGPoint(x: point.x * scaleX, y: mapY(point.y))
-            }
-
-            let horizonBottomY = mapY(HorizonArtworkGeometry.skyHeight)
-
-            // Base near-black plum canvas.
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RideHorizonTheme.canvas))
-
-            // Sky gradient filling from top down to the horizon behind the ridges.
-            let skyRect = CGRect(x: 0, y: 0, width: size.width, height: max(1, horizonBottomY))
-            context.fill(
-                Path(skyRect),
-                with: .linearGradient(
-                    Gradient(colors: skyColors),
-                    startPoint: CGPoint(x: 0, y: 0),
-                    endPoint: CGPoint(x: 0, y: skyRect.maxY)
-                )
-            )
-
-            // Sun halo radial gradient.
-            let haloCenter = mapPoint(HorizonArtworkGeometry.haloCenter)
-            let haloRadius = HorizonArtworkGeometry.haloRadius * uniformScale
-            let haloRect = CGRect(
-                x: haloCenter.x - haloRadius,
-                y: haloCenter.y - haloRadius,
-                width: haloRadius * 2,
-                height: haloRadius * 2
-            )
-            context.fill(
-                Path(ellipseIn: haloRect),
-                with: .radialGradient(
-                    Gradient(colors: [skyColors[1].opacity(0.34), skyColors[2].opacity(0)]),
-                    center: haloCenter,
-                    startRadius: 0,
-                    endRadius: haloRadius
-                )
-            )
-
-            // 61 deterministic stars in the upper sky above the horizon.
-            let starAreaHeight = max(0, mapY(225.0))
-            let starScaleY = starAreaHeight / 225.0
-            for star in geometry.stars {
-                let r = max(0.35, star.radius * uniformScale)
-                let rect = CGRect(
-                    x: star.x * scaleX - r,
-                    y: star.y * starScaleY - r,
-                    width: r * 2,
-                    height: r * 2
-                )
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .color(Color.white.opacity(star.opacity))
-                )
-            }
-
-            // Pale sun circle behind the mountain ridges.
-            let sunCenter = mapPoint(HorizonArtworkGeometry.sunCenter)
-            let sunRadius = HorizonArtworkGeometry.sunRadius * uniformScale
-            let sunRect = CGRect(
-                x: sunCenter.x - sunRadius,
-                y: sunCenter.y - sunRadius,
-                width: sunRadius * 2,
-                height: sunRadius * 2
-            )
-            context.fill(
-                Path(ellipseIn: sunRect),
-                with: .linearGradient(
-                    Gradient(
-                        colors: scene.skyTime == .night
-                            ? [Color(red: 0.76, green: 0.82, blue: 0.94), Color(red: 0.37, green: 0.45, blue: 0.64)]
-                            : RideHorizonTheme.sunColors),
-                    startPoint: CGPoint(x: sunCenter.x, y: sunRect.minY),
-                    endPoint: CGPoint(x: sunCenter.x, y: sunRect.maxY)
-                )
-            )
-
-            // 13 faint cloud streaks in front of the sun glow and behind the ridges.
-            for streak in geometry.cloudStreaks {
-                let rect = CGRect(
-                    x: streak.x * scaleX,
-                    y: mapY(streak.y),
-                    width: streak.width * scaleX,
-                    height: max(0.5, streak.height * ridgeScaleY)
-                )
-                context.fill(
-                    Path(roundedRect: rect, cornerRadius: max(0.5, 1.0 * uniformScale)),
-                    with: .color(RideHorizonTheme.cloudStreak.opacity(0.28))
-                )
-            }
-
-            // Transform for mountain ridges and foreground trail mapped cleanly to the bottom of the scenic band.
-            let ridgeTransform = CGAffineTransform(
-                a: scaleX,
-                b: 0,
-                c: 0,
-                d: ridgeScaleY,
-                tx: 0,
-                ty: size.height - HorizonArtworkGeometry.referenceHeight * ridgeScaleY
-            )
-
-            for (index, color) in RideHorizonTheme.ridgeColors.enumerated() {
-                let transformed = geometry.ridgePaths[index].applying(ridgeTransform)
-                context.fill(transformed, with: .color(color))
-            }
-
-            let nearRidge = geometry.ridgePaths[4].applying(ridgeTransform)
-            let nearBounds = nearRidge.boundingRect
-            context.fill(
-                nearRidge,
-                with: .linearGradient(
-                    Gradient(colors: [RideHorizonTheme.nearRidgeTop, RideHorizonTheme.canvas]),
-                    startPoint: CGPoint(x: nearBounds.midX, y: nearBounds.minY),
-                    endPoint: CGPoint(x: nearBounds.midX, y: size.height)
-                )
-            )
-
-            // 55 foreground valley dots.
-            for dot in geometry.foregroundDots {
-                let r = max(0.35, dot.radius * uniformScale)
-                let rect = CGRect(
-                    x: dot.x * scaleX - r,
-                    y: mapY(dot.y) - r,
-                    width: r * 2,
-                    height: r * 2
-                )
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .color(RideHorizonTheme.foregroundDot.opacity(dot.opacity))
-                )
-            }
-
-            // Seasonal particles are deterministic and stop moving with Reduce Motion.
-            for (index, firefly) in geometry.fireflies.enumerated() where scene.season == .summer {
-                let cx = firefly.x * scaleX
-                let cy = mapY(firefly.y)
-                let glowR = max(1.2, 2.6 * uniformScale)
-                let coreR = max(0.6, 0.95 * uniformScale)
-                let center = CGPoint(x: cx, y: cy)
-                context.fill(
-                    Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR, width: glowR * 2, height: glowR * 2)),
-                    with: .radialGradient(
-                        Gradient(colors: [
-                            RideHorizonTheme.fireflyGlow.opacity(0.16),
-                            RideHorizonTheme.fireflyGlow.opacity(0.0),
-                        ]),
-                        center: center,
-                        startRadius: 0,
-                        endRadius: glowR
-                    )
-                )
-                context.fill(
-                    Path(ellipseIn: CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)),
-                    with: .color(RideHorizonTheme.fireflyCore.opacity(0.80))
-                )
-            }
-            if scene.season != .summer {
-                for (index, particle) in geometry.foregroundDots.enumerated().prefix(24) {
-                    let point = CGPoint(x: particle.x * scaleX, y: mapY(particle.y) - CGFloat(index % 5) * 4)
-                    let radius = max(1.1, particle.radius * uniformScale * (scene.season == .winter ? 1.25 : 1.8))
-                    let color: Color =
-                        scene.season == .winter
-                        ? .white
-                        : (scene.season == .autumn
-                            ? Color(red: 0.94, green: 0.55, blue: 0.25) : Color(red: 1, green: 0.72, blue: 0.76))
-                    context.fill(
-                        Path(
-                            ellipseIn: CGRect(
-                                x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)),
-                        with: .color(color.opacity(0.58)))
+                func mapY(_ refY: Double) -> Double {
+                    size.height - (HorizonArtworkGeometry.referenceHeight - refY) * ridgeScaleY
                 }
-            }
 
-            // Warm glowing S-shaped light trail.
-            let glowPath = geometry.trailGlowPath.applying(ridgeTransform)
-            context.drawLayer { layerContext in
-                layerContext.addFilter(.blur(radius: 5.0 * uniformScale))
-                layerContext.stroke(
-                    glowPath,
-                    with: .color(RideHorizonTheme.trailGlow.opacity(0.65)),
-                    style: StrokeStyle(lineWidth: 6.0 * uniformScale, lineCap: .round, lineJoin: .round)
+                func mapPoint(_ point: CGPoint) -> CGPoint {
+                    CGPoint(x: point.x * scaleX, y: mapY(point.y))
+                }
+
+                func refRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+                    CGRect(x: x * scaleX, y: mapY(Double(y + h)), width: w * scaleX, height: h * ridgeScaleY)
+                }
+                func ellipse(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> Path {
+                    let center = mapPoint(CGPoint(x: x, y: y))
+                    let r = radius * uniformScale
+                    return Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+                }
+                func polygon(_ points: [CGPoint]) -> Path {
+                    var path = Path()
+                    guard let first = points.first else { return path }
+                    path.move(to: mapPoint(first))
+                    for point in points.dropFirst() { path.addLine(to: mapPoint(point)) }
+                    path.closeSubpath()
+                    return path
+                }
+                func seeded(_ seed: inout UInt64) -> Double {
+                    seed = (seed &* 16807) % 2_147_483_647
+                    return Double(seed) / 2_147_483_647
+                }
+
+                context.fill(
+                    Path(CGRect(origin: .zero, size: size)),
+                    with: .color(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255)))
+
+                let skyRect = CGRect(x: 0, y: 0, width: size.width, height: max(1, mapY(358)))
+                context.fill(
+                    Path(skyRect),
+                    with: .linearGradient(
+                        Gradient(
+                            stops: zip(palette.sky, [0.0, 0.25, 0.61, 0.82, 1.0]).map {
+                                .init(color: $0.0, location: $0.1)
+                            }),
+                        startPoint: CGPoint(x: 0, y: 0),
+                        endPoint: CGPoint(x: 0, y: skyRect.maxY)
+                    )
+                )
+
+                if palette.isNight && scene.season == .winter {
+                    let auroraColors = [
+                        Color(red: 0x63 / 255, green: 1, blue: 0xee / 255).opacity(0),
+                        Color(red: 0x58 / 255, green: 1, blue: 0xd9 / 255).opacity(0.58),
+                        Color(red: 0xb2 / 255, green: 1, blue: 0xe3 / 255).opacity(0.58),
+                    ]
+                    let aurora = Gradient(colors: auroraColors)
+                    var first = Path()
+                    first.move(to: mapPoint(CGPoint(x: -15, y: 75)))
+                    first.addQuadCurve(to: mapPoint(CGPoint(x: 146, y: 115)), control: mapPoint(CGPoint(x: 70, y: 52)))
+                    first.addQuadCurve(to: mapPoint(CGPoint(x: 404, y: 38)), control: mapPoint(CGPoint(x: 270, y: 178)))
+                    first.addLine(to: mapPoint(CGPoint(x: 402, y: 156)))
+                    first.addCurve(
+                        to: mapPoint(CGPoint(x: 194, y: 205)), control1: mapPoint(CGPoint(x: 310, y: 172)),
+                        control2: mapPoint(CGPoint(x: 267, y: 218)))
+                    first.addQuadCurve(to: mapPoint(CGPoint(x: -15, y: 164)), control: mapPoint(CGPoint(x: 98, y: 98)))
+                    first.closeSubpath()
+                    var second = Path()
+                    second.move(to: mapPoint(CGPoint(x: -10, y: 114)))
+                    second.addCurve(
+                        to: mapPoint(CGPoint(x: 400, y: 126)), control1: mapPoint(CGPoint(x: 119, y: 50)),
+                        control2: mapPoint(CGPoint(x: 141, y: 255)))
+                    second.addLine(to: mapPoint(CGPoint(x: 400, y: 194)))
+                    second.addQuadCurve(
+                        to: mapPoint(CGPoint(x: 154, y: 208)), control: mapPoint(CGPoint(x: 279, y: 267)))
+                    second.addQuadCurve(
+                        to: mapPoint(CGPoint(x: -10, y: 213)), control: mapPoint(CGPoint(x: 40, y: 180)))
+                    second.closeSubpath()
+                    context.drawLayer { layer in
+                        layer.addFilter(.blur(radius: 13 * uniformScale))
+                        layer.fill(
+                            first,
+                            with: .linearGradient(
+                                aurora, startPoint: mapPoint(CGPoint(x: 0, y: 75)),
+                                endPoint: mapPoint(CGPoint(x: 0, y: 205))))
+                        layer.fill(
+                            second,
+                            with: .linearGradient(
+                                aurora, startPoint: mapPoint(CGPoint(x: 0, y: 114)),
+                                endPoint: mapPoint(CGPoint(x: 0, y: 213))))
+                    }
+                }
+
+                let (cx, cy, celestialRadius) = palette.celestial
+                let celestialCenter = mapPoint(CGPoint(x: cx, y: cy + (palette.isOriginal ? 11 : 0)))
+                let haloCenter = celestialCenter
+                let haloRadius = (palette.isOriginal ? 176 : celestialRadius * 3.1) * uniformScale
+                let haloRect = CGRect(
+                    x: haloCenter.x - haloRadius,
+                    y: haloCenter.y - haloRadius,
+                    width: haloRadius * 2,
+                    height: haloRadius * 2
+                )
+                let haloColors =
+                    (palette.isNight || scene.skyTime == .dawn || scene.skyTime == .dusk)
+                    ? [Color(red: 0x98 / 255, green: 0xc9 / 255, blue: 1).opacity(0.43), Color.clear]
+                    : palette.isDay
+                        ? [Color(red: 1, green: 1, blue: 0xed / 255).opacity(0.87), Color.clear]
+                        : [
+                            Color(red: 1, green: 0xe9 / 255, blue: 0x97 / 255).opacity(0.87),
+                            Color(red: 0xff / 255, green: 0x93 / 255, blue: 0x45 / 255).opacity(0),
+                        ]
+                context.fill(
+                    Path(ellipseIn: haloRect),
+                    with: .radialGradient(
+                        Gradient(colors: haloColors),
+                        center: haloCenter,
+                        startRadius: 0,
+                        endRadius: haloRadius
+                    )
+                )
+
+                var randomSeed: UInt64 = 177
+                let starMaxY = palette.isNight ? 310.0 : 225.0
+                for starIndex in 0..<palette.stars {
+                    let x = seeded(&randomSeed) * 390
+                    let y = seeded(&randomSeed) * starMaxY
+                    let radius = 0.35 + seeded(&randomSeed) * (palette.isNight ? 1.0 : 0.66)
+                    let opacity = 0.1 + seeded(&randomSeed) * (palette.isNight ? 0.84 : 0.5)
+                    let r = max(0.35, radius * uniformScale)
+                    let rect = CGRect(
+                        x: x * scaleX - r,
+                        y: mapY(y) - r,
+                        width: r * 2,
+                        height: r * 2
+                    )
+                    context.fill(
+                        Path(ellipseIn: rect),
+                        with: .color(
+                            Color.white.opacity(opacity * (0.78 + 0.22 * sin(phase * 1.8 + Double(starIndex)))))
+                    )
+                }
+
+                let isCrescent = scene.skyTime == .dawn || scene.skyTime == .dusk
+                if isCrescent {
+                    var moon = Path()
+                    let r = celestialRadius * uniformScale
+                    moon.move(to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - r))
+                    moon.addArc(
+                        center: celestialCenter, radius: r, startAngle: .degrees(-90), endAngle: .degrees(180),
+                        clockwise: false)
+                    moon.addQuadCurve(
+                        to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - r),
+                        control: CGPoint(x: celestialCenter.x + r * 0.4, y: celestialCenter.y + r * 0.15))
+                    if scene.skyTime == .dawn {
+                        moon = moon.applying(
+                            CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * celestialCenter.x, ty: 0))
+                    }
+                    context.fill(moon, with: .color(Color(red: 0xff / 255, green: 0xf7 / 255, blue: 0xdf / 255)))
+                } else {
+                    let radius = celestialRadius * uniformScale
+                    let rect = CGRect(
+                        x: celestialCenter.x - radius, y: celestialCenter.y - radius, width: radius * 2,
+                        height: radius * 2)
+                    let colors: [Color] =
+                        palette.isNight
+                        ? [
+                            .white, Color(red: 0xd4 / 255, green: 0xed / 255, blue: 1),
+                            Color(red: 0xb5 / 255, green: 0xd6 / 255, blue: 1),
+                        ]
+                        : palette.isDay
+                            ? [.white, Color(red: 1, green: 0xfd / 255, blue: 0xe5 / 255)] : RideHorizonTheme.sunColors
+                    context.fill(
+                        Path(ellipseIn: rect),
+                        with: .linearGradient(
+                            Gradient(colors: colors), startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                            endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+                }
+
+                if palette.isDay {
+                    for i in 0..<6 {
+                        let drift = (phase.truncatingRemainder(dividingBy: 80) * 0.4).truncatingRemainder(
+                            dividingBy: 390)
+                        let x =
+                            CGFloat(-93 + i * 81)
+                            + (scene.skyTime == .morning ? 65 : scene.skyTime == .afternoon ? -80 : 0) + drift
+                        let y = CGFloat(235 + (i * 37 % 55))
+                        for (dx, dy, rx, ry) in [(0, 0, 28, 10), (18, -7, 24, 14), (42, -2, 35, 11), (65, 0, 25, 8)] {
+                            context.fill(
+                                ellipse(x + CGFloat(dx), y + CGFloat(dy), CGFloat(max(rx, ry))),
+                                with: .color(Color.white.opacity(0.77)))
+                        }
+                    }
+                    for i in 0..<5 {
+                        var bird = Path()
+                        let x = CGFloat((scene.skyTime == .morning ? 256 : 91) + i * 13)
+                        let y = CGFloat(245 + abs(2 - i) * 5)
+                        bird.move(to: mapPoint(CGPoint(x: x - 7, y: y - 2)))
+                        bird.addQuadCurve(
+                            to: mapPoint(CGPoint(x: x, y: y + 2)), control: mapPoint(CGPoint(x: x - 2, y: y - 3)))
+                        bird.addQuadCurve(
+                            to: mapPoint(CGPoint(x: x + 8, y: y - 2)), control: mapPoint(CGPoint(x: x + 3, y: y - 3)))
+                        context.stroke(
+                            bird, with: .color(Color(red: 0x29 / 255, green: 0x41 / 255, blue: 0x5a / 255)),
+                            lineWidth: 1.4 * scaleX)
+                    }
+                } else if !palette.isNight {
+                    for i in 0..<13 {
+                        let x = CGFloat(Int(seeded(&randomSeed) * 350))
+                        let y = CGFloat(236 + Int(seeded(&randomSeed) * 81))
+                        let w = CGFloat(32 + Int(seeded(&randomSeed) * 98))
+                        let h = CGFloat(0.45 + seeded(&randomSeed) * 1.4)
+                        let driftX = CGFloat(8 * sin(phase / 8 + Double(i)))
+                        context.fill(
+                            Path(roundedRect: refRect(x + driftX, y, w, h), cornerRadius: 1),
+                            with: .color(Color(red: 1, green: 0xf1 / 255, blue: 0xbe / 255).opacity(0.28)))
+                    }
+                }
+
+                // Transform for mountain ridges and foreground trail mapped cleanly to the bottom of the scenic band.
+                let ridgeTransform = CGAffineTransform(
+                    a: scaleX,
+                    b: 0,
+                    c: 0,
+                    d: ridgeScaleY,
+                    tx: 0,
+                    ty: size.height - HorizonArtworkGeometry.referenceHeight * ridgeScaleY
+                )
+
+                for (index, color) in palette.hills.prefix(4).enumerated() {
+                    let transformed = geometry.ridgePaths[index].applying(ridgeTransform)
+                    context.fill(transformed, with: .color(color))
+                }
+
+                if scene.season == .winter {
+                    let snow =
+                        palette.isNight
+                        ? Color(red: 0x90 / 255, green: 0xb2 / 255, blue: 0xda)
+                        : Color(red: 0xf4 / 255, green: 0xf8 / 255, blue: 1)
+                    context.fill(
+                        polygon([
+                            CGPoint(x: -8, y: 325), CGPoint(x: 89, y: 245), CGPoint(x: 125, y: 283),
+                            CGPoint(x: 145, y: 268), CGPoint(x: 208, y: 333), CGPoint(x: 300, y: 272),
+                            CGPoint(x: 321, y: 290), CGPoint(x: 361, y: 244), CGPoint(x: 405, y: 292),
+                            CGPoint(x: 405, y: 360), CGPoint(x: -8, y: 360),
+                        ]), with: .color(palette.hills[0]))
+                    context.fill(
+                        polygon([
+                            CGPoint(x: 42, y: 284), CGPoint(x: 89, y: 245), CGPoint(x: 125, y: 283),
+                            CGPoint(x: 100, y: 271), CGPoint(x: 106, y: 284), CGPoint(x: 82, y: 260),
+                            CGPoint(x: 78, y: 279), CGPoint(x: 73, y: 270), CGPoint(x: 125, y: 283),
+                            CGPoint(x: 145, y: 268), CGPoint(x: 176, y: 300), CGPoint(x: 145, y: 281),
+                            CGPoint(x: 137, y: 293), CGPoint(x: 139, y: 281), CGPoint(x: 272, y: 291),
+                            CGPoint(x: 300, y: 272), CGPoint(x: 321, y: 290), CGPoint(x: 296, y: 282),
+                            CGPoint(x: 292, y: 292), CGPoint(x: 288, y: 286), CGPoint(x: 321, y: 290),
+                            CGPoint(x: 361, y: 244), CGPoint(x: 392, y: 278), CGPoint(x: 365, y: 259),
+                            CGPoint(x: 358, y: 278), CGPoint(x: 354, y: 264),
+                        ]), with: .color(snow))
+                }
+
+                let nearRidge = geometry.ridgePaths[4].applying(ridgeTransform)
+                let nearBounds = nearRidge.boundingRect
+                context.fill(
+                    nearRidge,
+                    with: .linearGradient(
+                        Gradient(colors: [
+                            palette.hills[4], Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255),
+                        ]),
+                        startPoint: CGPoint(x: nearBounds.midX, y: nearBounds.minY),
+                        endPoint: CGPoint(x: nearBounds.midX, y: size.height)
+                    )
+                )
+
+                // Seasonal edge framing: flowering branches in spring/autumn, evergreens otherwise.
+                if !palette.isOriginal {
+                    let branchColor = Color(red: 0x21 / 255, green: 0x16 / 255, blue: 0x2a / 255)
+                    for side in 0..<2 {
+                        var branch = Path()
+                        branch.move(to: mapPoint(CGPoint(x: side == 0 ? -8 : 398, y: 453)))
+                        branch.addQuadCurve(
+                            to: mapPoint(CGPoint(x: side == 0 ? 13 : 377, y: 357)),
+                            control: mapPoint(CGPoint(x: side == 0 ? 23 : 367, y: 390)))
+                        branch.addQuadCurve(
+                            to: mapPoint(CGPoint(x: side == 0 ? 34 : 356, y: 312)),
+                            control: mapPoint(CGPoint(x: side == 0 ? 15 : 375, y: 336)))
+                        context.stroke(
+                            branch, with: .color(branchColor),
+                            style: StrokeStyle(lineWidth: 15 * scaleX, lineCap: .round))
+                        if scene.season == .spring || scene.season == .autumn {
+                            let shades =
+                                scene.season == .spring
+                                ? ["#ffdfeb", "#f9a5c1", "#c45e88", "#963e69"]
+                                : ["#ffd876", "#ff972a", "#e84919", "#a32217"]
+                            for i in 0..<38 {
+                                let x = CGFloat(8 + (i * 19 % 82))
+                                let y = CGFloat(310 + (i * 29 % 67))
+                                let r = CGFloat(2 + i % 4)
+                                context.fill(
+                                    ellipse(side == 0 ? x : 390 - x, y, r),
+                                    with: .color(RideHorizonSceneColors.color(hex: shades[i % 4])))
+                            }
+                        } else {
+                            for i in 0..<8 {
+                                let x = CGFloat(8 + i * 9)
+                                let y = CGFloat(377 + i % 3 * 12)
+                                var pine = Path()
+                                pine.move(to: mapPoint(CGPoint(x: x, y: y - 40)))
+                                pine.addLine(to: mapPoint(CGPoint(x: x - 13, y: y)))
+                                pine.addLine(to: mapPoint(CGPoint(x: x + 13, y: y)))
+                                pine.closeSubpath()
+                                context.fill(pine, with: .color(palette.hills[3]))
+                                if scene.season == .winter {
+                                    context.stroke(
+                                        pine,
+                                        with: .color(
+                                            palette.isNight
+                                                ? Color(red: 0x75 / 255, green: 0x9b / 255, blue: 0xbb / 255)
+                                                : Color(red: 0xd9 / 255, green: 0xef / 255, blue: 1)),
+                                        lineWidth: 1.3 * scaleX)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Foreground fireflies and seasonal particles share the deterministic reference distribution.
+                for (index, dot) in geometry.foregroundDots.enumerated() where !palette.isDay {
+                    let drift = (phase * (scene.season == .winter ? 2.0 : 0.4) + Double(index * 7)).truncatingRemainder(
+                        dividingBy: 390)
+                    let x = (dot.x + drift).truncatingRemainder(dividingBy: 390)
+                    let r = max(0.35, dot.radius * uniformScale)
+                    let rect = CGRect(
+                        x: x * scaleX - r,
+                        y: mapY(dot.y) - r,
+                        width: r * 2,
+                        height: r * 2
+                    )
+                    context.fill(
+                        Path(ellipseIn: rect),
+                        with: .color(
+                            (scene.season == .winter ? Color.white : RideHorizonTheme.foregroundDot).opacity(
+                                dot.opacity))
+                    )
+                }
+
+                // Seasonal particles are deterministic and stop moving with Reduce Motion.
+                for (index, firefly) in geometry.fireflies.enumerated()
+                where scene.season == .summer && !palette.isOriginal {
+                    let cx = firefly.x * scaleX
+                    let cy = mapY(firefly.y)
+                    let glowR = max(1.2, 2.6 * uniformScale)
+                    let coreR = max(0.6, 0.95 * uniformScale)
+                    let center = CGPoint(x: cx, y: cy)
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR, width: glowR * 2, height: glowR * 2)),
+                        with: .radialGradient(
+                            Gradient(colors: [
+                                RideHorizonTheme.fireflyGlow.opacity(0.16),
+                                RideHorizonTheme.fireflyGlow.opacity(0.0),
+                            ]),
+                            center: center,
+                            startRadius: 0,
+                            endRadius: glowR
+                        )
+                    )
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)),
+                        with: .color(RideHorizonTheme.fireflyCore.opacity(0.80))
+                    )
+                }
+                if scene.season != .summer || !palette.isNight {
+                    for (index, particle) in geometry.foregroundDots.enumerated().prefix(24) {
+                        let fall = CGFloat((phase * 7 + Double(index * 17)).truncatingRemainder(dividingBy: 48))
+                        let point = CGPoint(
+                            x: particle.x * scaleX, y: mapY(particle.y) + fall * ridgeScaleY - CGFloat(index % 5) * 4)
+                        let radius = max(1.1, particle.radius * uniformScale * (scene.season == .winter ? 1.25 : 1.8))
+                        let color: Color =
+                            scene.season == .winter
+                            ? .white
+                            : (scene.season == .autumn
+                                ? Color(red: 0.94, green: 0.55, blue: 0.25) : Color(red: 1, green: 0.72, blue: 0.76))
+                        context.fill(
+                            Path(
+                                ellipseIn: CGRect(
+                                    x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)),
+                            with: .color(color.opacity(0.58)))
+                    }
+                }
+
+                // Seasonal S-shaped road trail.
+                let glowPath = geometry.trailGlowPath.applying(ridgeTransform)
+                context.drawLayer { layerContext in
+                    layerContext.addFilter(.blur(radius: 5.0 * uniformScale))
+                    layerContext.stroke(
+                        glowPath,
+                        with: .color(palette.accent.opacity(0.65 + 0.12 * sin(phase * 1.2))),
+                        style: StrokeStyle(lineWidth: 6.0 * uniformScale, lineCap: .round, lineJoin: .round)
+                    )
+                }
+                let travelerProgress = (phase.truncatingRemainder(dividingBy: 12) / 12)
+                let traveler = geometry.trailGlowPath.trimmedPath(
+                    from: travelerProgress, to: min(1, travelerProgress + 0.025)
+                ).applying(ridgeTransform)
+                context.stroke(
+                    traveler, with: .color(Color(red: 1, green: 0xfc / 255, blue: 0xe8 / 255).opacity(0.8)),
+                    style: StrokeStyle(lineWidth: 2 * uniformScale, lineCap: .round))
+
+                let fillPath = geometry.trailFillPath.applying(ridgeTransform)
+                let trailBounds = fillPath.boundingRect
+                context.fill(
+                    fillPath,
+                    with: .linearGradient(
+                        Gradient(
+                            colors: palette.isOriginal
+                                ? RideHorizonTheme.trailColors
+                                : [
+                                    Color(red: 1, green: 0xf6 / 255, blue: 0xdc / 255), palette.accent,
+                                    palette.trailHighlight,
+                                ]),
+                        startPoint: CGPoint(x: trailBounds.midX, y: trailBounds.minY),
+                        endPoint: CGPoint(x: trailBounds.midX, y: trailBounds.maxY)
+                    )
+                )
+
+                // Glowing endpoint dot.
+                let endpoint = mapPoint(HorizonArtworkGeometry.trailEndpoint)
+                let outerRadius = 11.0 * uniformScale
+                let innerRadius = 5.0 * uniformScale
+                context.fill(
+                    Path(
+                        ellipseIn: CGRect(
+                            x: endpoint.x - outerRadius,
+                            y: endpoint.y - outerRadius,
+                            width: outerRadius * 2,
+                            height: outerRadius * 2
+                        )
+                    ),
+                    with: .color(palette.accent.opacity(0.25))
+                )
+                context.fill(
+                    Path(
+                        ellipseIn: CGRect(
+                            x: endpoint.x - innerRadius,
+                            y: endpoint.y - innerRadius,
+                            width: innerRadius * 2,
+                            height: innerRadius * 2
+                        )
+                    ),
+                    with: .color(palette.ink)
                 )
             }
-
-            let fillPath = geometry.trailFillPath.applying(ridgeTransform)
-            let trailBounds = fillPath.boundingRect
-            context.fill(
-                fillPath,
-                with: .linearGradient(
-                    Gradient(colors: RideHorizonTheme.trailColors),
-                    startPoint: CGPoint(x: trailBounds.midX, y: trailBounds.minY),
-                    endPoint: CGPoint(x: trailBounds.midX, y: trailBounds.maxY)
-                )
-            )
-
-            // Glowing endpoint dot.
-            let endpoint = mapPoint(HorizonArtworkGeometry.trailEndpoint)
-            let outerRadius = 11.0 * uniformScale
-            let innerRadius = 5.0 * uniformScale
-            context.fill(
-                Path(
-                    ellipseIn: CGRect(
-                        x: endpoint.x - outerRadius,
-                        y: endpoint.y - outerRadius,
-                        width: outerRadius * 2,
-                        height: outerRadius * 2
-                    )
-                ),
-                with: .color(RideHorizonTheme.trailEndpointGlow.opacity(0.25))
-            )
-            context.fill(
-                Path(
-                    ellipseIn: CGRect(
-                        x: endpoint.x - innerRadius,
-                        y: endpoint.y - innerRadius,
-                        width: innerRadius * 2,
-                        height: innerRadius * 2
-                    )
-                ),
-                with: .color(RideHorizonTheme.ink)
-            )
         }
         .saturation(isStale ? 0.18 : 1.0)
         .accessibilityHidden(true)
@@ -648,8 +982,8 @@ public enum RideHorizonVisualAlert: Equatable, Sendable {
     public var tabAccent: Color {
         switch self {
         case .none: RideHorizonTheme.peach
-        case .caution: RideHorizonTheme.amber
-        case .alarm: RideHorizonTheme.coral
+        case .caution: Color(red: 0xff / 255, green: 0x9f / 255, blue: 0x16 / 255)
+        case .alarm: Color(red: 0xff / 255, green: 0x36 / 255, blue: 0x26 / 255)
         case .stale: RideHorizonTheme.mutedInk
         }
     }
@@ -783,7 +1117,7 @@ public struct RideHorizonWarningEdgeOverlay: View {
 
     public var body: some View {
         if let edgeColor = alert.edgeColor, alert.edgeWidth > 0 {
-            Rectangle()
+            RoundedRectangle(cornerRadius: 29, style: .continuous)
                 .strokeBorder(edgeColor, lineWidth: alert.edgeWidth)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -905,8 +1239,9 @@ struct RideHorizonStatusBanner: View {
                 .minimumScaleFactor(0.75)
         }
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: compact ? 28 : 34, alignment: .center)
-        .background(fill)
+        .padding(.vertical, compact ? 6 : 8)
+        .background(fill, in: Capsule())
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
     }
@@ -938,6 +1273,7 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
 
 /// Full Horizon Ride cockpit screen composition shared by EUC, VESC/Refloat, and Demo.
 private struct HorizonPowerFlowInstrument: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let projection: MobileHorizonPowerFlowDto
     let compact: Bool
 
@@ -972,22 +1308,43 @@ private struct HorizonPowerFlowInstrument: View {
             Text(value).font(.system(size: compact ? 34 : 48, weight: .semibold)).monospacedDigit().foregroundStyle(
                 color
             ).lineLimit(1).minimumScaleFactor(0.55)
-            GeometryReader { proxy in
-                let width = max(0, proxy.size.width)
-                let center = width / 2
-                let amount = width * min(1, Double(projection.normalizedMagnitudePermille) / 1000) / 2
-                ZStack {
-                    Capsule().fill(RideHorizonTheme.elevatedSurface)
-                    if projection.state == .draw {
-                        Rectangle().fill(Color.clear).overlay(alignment: .leading) {
-                            Rectangle().fill(RideHorizonTheme.peach).frame(width: amount).offset(x: center)
-                        }.clipShape(Capsule())
-                    } else if projection.state == .regen {
-                        Rectangle().fill(RideHorizonTheme.mint).frame(width: amount).position(
-                            x: center - amount / 2, y: 3)
+            TimelineView(
+                .animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || projection.state == .unavailable)
+            ) { timeline in
+                GeometryReader { proxy in
+                    let width = max(0, proxy.size.width)
+                    let center = width / 2
+                    let amount = width * min(1, Double(projection.normalizedMagnitudePermille) / 1000) / 2
+                    let tint =
+                        projection.state == .regen || projection.state == .charging
+                        ? Color(red: 0x69 / 255, green: 0xe7 / 255, blue: 0xd0 / 255)
+                        : Color(red: 0xff / 255, green: 0xac / 255, blue: 0x76 / 255)
+                    let direction: CGFloat = projection.state == .regen ? -1 : 1
+                    let endX = center + direction * amount
+                    ZStack {
+                        Capsule().fill(Color(red: 0x40 / 255, green: 0x39 / 255, blue: 0x4c / 255))
+                        if projection.state == .draw || projection.state == .regen || projection.state == .charging {
+                            Capsule().fill(tint).frame(width: amount).position(
+                                x: center + direction * amount / 2, y: proxy.size.height / 2)
+                            Capsule().fill(Color.white.opacity(0.44)).frame(width: max(5, amount * 0.18), height: 2)
+                                .position(
+                                    x: center + direction
+                                        * CGFloat(
+                                            timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(
+                                                dividingBy: max(1, Double(amount)))), y: proxy.size.height / 2)
+                        }
+                        Rectangle().fill(Color.white).frame(width: 1, height: 9).position(
+                            x: center, y: proxy.size.height / 2)
+                        if amount > 0 {
+                            Circle().fill(tint.opacity(0.22)).frame(width: 24, height: 24).position(
+                                x: endX, y: proxy.size.height / 2)
+                            Circle().fill(Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)).frame(
+                                width: 10, height: 10
+                            )
+                            .overlay(Circle().stroke(tint, lineWidth: 2)).position(x: endX, y: proxy.size.height / 2)
+                        }
                     }
-                    Rectangle().fill(RideHorizonTheme.ink.opacity(0.8)).frame(width: 1, height: 9).position(
-                        x: center, y: 3)
+                    .clipShape(Capsule())
                 }
             }
             .frame(height: 6)
@@ -1001,6 +1358,7 @@ private struct HorizonFootpadRidgeOverlay: View {
     let vehicleKind: MobileVehicleKindDto
     let footpad: FootpadTelemetry?
     let isStale: Bool
+    var scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
 
     private var projection: MobileHorizonFootpadRidgeDto {
         let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
@@ -1037,36 +1395,67 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 a: scaleX, b: 0, c: 0, d: scaleY, tx: 0,
                                 ty: size.height - HorizonArtworkGeometry.referenceHeight * scaleY)
                             var left = Path()
-                            left.move(to: CGPoint(x: 0, y: 346))
+                            left.move(to: CGPoint(x: 0, y: 382))
+                            left.addQuadCurve(to: CGPoint(x: 65, y: 414), control: CGPoint(x: 32, y: 390))
                             left.addCurve(
-                                to: CGPoint(x: 139, y: 381), control1: CGPoint(x: 35, y: 361),
-                                control2: CGPoint(x: 91, y: 380))
-                            var right = Path()
-                            right.move(to: CGPoint(x: 390, y: 337))
-                            right.addCurve(
-                                to: CGPoint(x: 250, y: 370), control1: CGPoint(x: 347, y: 357),
-                                control2: CGPoint(x: 298, y: 369))
-                            for (path, permille) in [(left, state.leftGlowPermille), (right, state.rightGlowPermille)] {
-                                let level = min(1, Double(permille) / 1000)
+                                to: CGPoint(x: 183, y: 464), control1: CGPoint(x: 98, y: 438),
+                                control2: CGPoint(x: 134, y: 441))
+                            var bank = left
+                            bank.addLine(to: CGPoint(x: 184, y: 471))
+                            bank.addLine(to: CGPoint(x: -4, y: 471))
+                            bank.closeSubpath()
+                            let rightTransform = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 390, ty: 0)
+                            let right = left.applying(rightTransform)
+                            context.fill(
+                                bank.applying(transform),
+                                with: .color(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255)))
+                            context.fill(
+                                bank.applying(rightTransform).applying(transform),
+                                with: .color(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255)))
+                            let crest = Color(red: 0x71 / 255, green: 0x66 / 255, blue: 0x7a / 255)
+                            for (index, path) in [left, right].enumerated() {
+                                let unknown = state.mode == .unavailable
+                                context.stroke(
+                                    path.applying(transform), with: .color(crest),
+                                    style: StrokeStyle(
+                                        lineWidth: 1.5 * scaleX, dash: unknown ? [4 * scaleX, 6 * scaleX] : []))
+                                let level = min(
+                                    1, Double(index == 0 ? state.leftGlowPermille : state.rightGlowPermille) / 1000)
                                 guard level > 0 else { continue }
                                 let activePath = path.trimmedPath(from: 0, to: level).applying(transform)
+                                let palette = RideHorizonSceneColors.resolve(scene)
+                                let glow = Gradient(stops: [
+                                    .init(
+                                        color: Color(red: 0xef / 255, green: 0x60 / 255, blue: 0x3e / 255), location: 0),
+                                    .init(color: palette.accent, location: 0.6),
+                                    .init(color: Color(red: 1, green: 0xf5 / 255, blue: 0xcc / 255), location: 1),
+                                ])
                                 context.drawLayer { layer in
-                                    layer.addFilter(.blur(radius: 8 * scaleX * level))
+                                    layer.addFilter(.blur(radius: 5 * scaleX))
                                     layer.stroke(
                                         activePath,
-                                        with: .color(
-                                            Color(red: 0xF2 / 255.0, green: 0xA7 / 255.0, blue: 0x74 / 255.0).opacity(
-                                                0.9 * level)),
-                                        style: StrokeStyle(lineWidth: 13 * scaleX * level, lineCap: .round)
-                                    )
+                                        with: .linearGradient(
+                                            glow,
+                                            startPoint: CGPoint(
+                                                x: activePath.boundingRect.minX, y: activePath.boundingRect.midY),
+                                            endPoint: CGPoint(
+                                                x: activePath.boundingRect.maxX, y: activePath.boundingRect.midY)),
+                                        style: StrokeStyle(lineWidth: (12 + 18 * level) * scaleX, lineCap: .round))
                                 }
                                 context.stroke(
                                     activePath,
-                                    with: .color(
-                                        Color(red: 0xFF / 255.0, green: 0xF1 / 255.0, blue: 0xD6 / 255.0).opacity(level)
-                                    ),
-                                    style: StrokeStyle(lineWidth: 3.5 * scaleX * level, lineCap: .round)
-                                )
+                                    with: .linearGradient(
+                                        glow, startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: size.width, y: 0)),
+                                    style: StrokeStyle(lineWidth: (3 + 8 * level) * scaleX, lineCap: .round))
+                                for (ripple, offset) in [(0.90, 10.0), (0.81, 17.0), (0.72, 24.0)] {
+                                    let echo = path.trimmedPath(from: 0, to: min(1, level * ripple)).applying(
+                                        CGAffineTransform(translationX: 0, y: offset).concatenating(transform))
+                                    context.stroke(
+                                        echo,
+                                        with: .linearGradient(
+                                            glow, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)),
+                                        style: StrokeStyle(lineWidth: 2 * scaleX, lineCap: .round))
+                                }
                             }
                         }
                         .accessibilityHidden(true)
@@ -1080,7 +1469,7 @@ private struct HorizonFootpadRidgeOverlay: View {
                             Spacer()
                             Text(contactText(state.contactSummary))
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(RideHorizonTheme.ink)
+                                .foregroundStyle(RideHorizonSceneColors.resolve(scene).ink)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(Color.black.opacity(0.4), in: Capsule())
                                 .accessibilityLabel(contactText(state.contactSummary))
@@ -1089,8 +1478,8 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 "R", active: state.rightContact, unavailable: state.mode == .unavailable,
                                 glow: state.rightGlowPermille)
                         }
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 12)
+                        .padding(.horizontal, 19)
+                        .padding(.bottom, 18)
                     }
                 }
             }
@@ -1101,13 +1490,24 @@ private struct HorizonFootpadRidgeOverlay: View {
     private func badge(_ title: String, active: Bool, unavailable: Bool, glow: UInt16) -> some View {
         Text(unavailable ? "?" : title)
             .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(active ? RideHorizonTheme.canvas : RideHorizonTheme.ink)
-            .frame(width: 28, height: 28)
-            .background(active ? RideHorizonTheme.ink : Color.black.opacity(0.42), in: Circle())
+            .foregroundStyle(
+                active
+                    ? Color(red: 0x21 / 255, green: 0x15 / 255, blue: 0x22 / 255)
+                    : Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)
+            )
+            .frame(width: 32, height: 32)
+            .background(
+                active
+                    ? Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)
+                    : Color(red: 0x18 / 255, green: 0x16 / 255, blue: 0x22 / 255), in: Circle()
+            )
             .overlay(
                 Circle().stroke(
-                    unavailable ? RideHorizonTheme.mutedInk : RideHorizonTheme.ink.opacity(0.65),
-                    style: StrokeStyle(lineWidth: 1.2, dash: unavailable ? [3, 2] : []))
+                    active
+                        ? Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)
+                        : unavailable
+                            ? RideHorizonTheme.mutedInk : Color(red: 0xc4 / 255, green: 0xbc / 255, blue: 0xcf / 255),
+                    style: StrokeStyle(lineWidth: unavailable ? 1.5 : 2, dash: unavailable ? [3, 4] : []))
             )
             .shadow(
                 color: active && !isStale ? RideHorizonTheme.peach.opacity(Double(glow) / 1500) : .clear,
@@ -1437,8 +1837,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             }
             .frame(height: scenicHeight)
 
-            HorizonFootpadRidgeOverlay(vehicleKind: vehicleKind, footpad: footpad, isStale: effectivelyStale)
-                .frame(height: scenicHeight)
+            HorizonFootpadRidgeOverlay(
+                vehicleKind: vehicleKind, footpad: footpad, isStale: effectivelyStale, scene: scenePreferences
+            )
+            .frame(height: scenicHeight)
 
             VStack(spacing: 0) {
                 if includesTopBar {
@@ -1475,7 +1877,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 .font(.system(size: pointSize, weight: .semibold))
                 .monospacedDigit()
                 .tracking(-pointSize * 0.06)
-                .foregroundStyle(RideHorizonTheme.ink)
+                .foregroundStyle(RideHorizonSceneColors.resolve(scenePreferences).ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
                 .allowsTightening(true)
@@ -1485,7 +1887,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
             Text(heroSpeed.unitText)
                 .font(.system(size: compact ? 17 : 22, weight: .semibold))
-                .foregroundStyle(RideHorizonTheme.ink)
+                .foregroundStyle(RideHorizonSceneColors.resolve(scenePreferences).ink)
                 .shadow(
                     color: Color(red: 0x16 / 255.0, green: 0x10 / 255.0, blue: 0x23 / 255.0).opacity(0.8), radius: 3,
                     y: 1
@@ -1890,6 +2292,8 @@ public struct RideHorizonTopBar: View {
     let statusText: String
     let isWarning: Bool
     let isRecordingOrLive: Bool
+    let inkColor: Color
+    let logoColor: Color
     var onOpenDisplaySettings: (() -> Void)?
     var onDisconnect: (() -> Void)?
 
@@ -1898,6 +2302,8 @@ public struct RideHorizonTopBar: View {
         statusText: String,
         isWarning: Bool = false,
         isRecordingOrLive: Bool = true,
+        inkColor: Color = RideHorizonTheme.ink,
+        logoColor: Color = RideHorizonTheme.peach,
         onOpenDisplaySettings: (() -> Void)? = nil,
         onDisconnect: (() -> Void)? = nil
     ) {
@@ -1905,6 +2311,8 @@ public struct RideHorizonTopBar: View {
         self.statusText = statusText
         self.isWarning = isWarning
         self.isRecordingOrLive = isRecordingOrLive
+        self.inkColor = inkColor
+        self.logoColor = logoColor
         self.onOpenDisplaySettings = onOpenDisplaySettings
         self.onDisconnect = onDisconnect
     }
@@ -1913,13 +2321,13 @@ public struct RideHorizonTopBar: View {
         HStack(spacing: 8) {
             HStack(spacing: 9) {
                 CutoutBrandMarkShape()
-                    .fill(RideHorizonTheme.peach)
+                    .fill(logoColor)
                     .frame(width: 22, height: 20)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: 18, weight: .semibold))
                     .tracking(-0.4)
-                    .foregroundStyle(RideHorizonTheme.ink)
+                    .foregroundStyle(inkColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -1934,7 +2342,7 @@ public struct RideHorizonTopBar: View {
                 Button(action: onOpenDisplaySettings) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(RideHorizonTheme.ink)
+                        .foregroundStyle(inkColor)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1947,7 +2355,7 @@ public struct RideHorizonTopBar: View {
                 Button(action: onDisconnect) {
                     Image(systemName: "xmark")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(RideHorizonTheme.ink)
+                        .foregroundStyle(inkColor)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
