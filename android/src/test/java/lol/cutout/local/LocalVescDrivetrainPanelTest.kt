@@ -117,7 +117,7 @@ class LocalVescDrivetrainPanelTest {
         session.notification(byteArrayOf(), identity)
         val query = checkNotNull(outputs.first { it.applicationQuery != null }.applicationQuery)
         session.applicationQueryReceipt(query, 0U, 1U, NativeReceipt.SUBMITTED)
-        val firmware = byteArrayOf(157, 7, 0, 0) + "abc123\u0000userhash\u0000".encodeToByteArray()
+        val firmware = byteArrayOf(157.toByte(), 7, 0, 0) + "abc123\u0000userhash\u0000".encodeToByteArray()
         session.notification(byteArrayOf(), vescFrame(firmware))
         session.notification(byteArrayOf(), refloatInfoFrame())
         session.notification(byteArrayOf(), vescFrame(byteArrayOf(
