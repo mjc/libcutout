@@ -6,7 +6,10 @@
     <title>Cutout · Horizon Balance and Drive</title>
     <style>
       :root {
-        color-scheme: light dark;
+        color-scheme: dark;
+        --foreground: #f5f4f6;
+        --background: #121318;
+        --secondary: #25272e;
         font-family: var(--font-sans, system-ui, sans-serif);
         color: var(--foreground, CanvasText);
       }
@@ -15,6 +18,8 @@
       }
       body {
         margin: 0 auto;
+        background: var(--background);
+        padding: 6px 12px;
         max-width: 1120px;
       }
       nav,
@@ -1239,7 +1244,7 @@
           .join("");
       }
 
-      function instruments(v, mode, watts, speed) {
+      function instruments(v, mode, watts, speed, marker) {
         const lost = mode === "lost",
           balance = !!v.balance,
           charging = mode === "charge",
@@ -1268,7 +1273,7 @@
           ? label(24, 493, "PWM headroom") +
             value(23, 550, room + "%", "", col, 51) +
             bar(24, room, col) +
-            line(54, 568, 54, 586, "#ff7464", 2)
+            line(24 + 1.5 * marker, 568, 24 + 1.5 * marker, 586, "#ff7464", 2)
           : label(24, 493, flow, 17, active, "start", 620) +
             value(23, 550, num, unit, active, 47) +
             (off || charging
@@ -1301,10 +1306,8 @@
           (balance ? balanceRow(v, num, unit, distance, mult) : bottomLeft + middle + right)
         );
       }
-      function phone(entry, i) {
-        const [key, mode = "ride"] = entry.split("/"),
-          v = vehicles[key],
-          p = sceneColors(season, time);
+      function rideSvg(v, mode, marker = 20) {
+        const p = sceneColors(season, time);
         const lost = mode === "lost",
           stopped = ["charge", "idle", "park", "clear"].includes(mode);
         const watts =
@@ -1336,7 +1339,6 @@
           lost: "Telemetry lost",
         }[mode];
         const edge = mode === "hot" ? "#ff776d" : warning && !lost ? "#ffc063" : "";
-        const pfx = "ride" + i + "-";
         const header =
           logo(23, 24, p.day ? p.ink : p.accent) +
           label(62, 44, v.name, 19, p.ink, "start", 670) +
@@ -1366,18 +1368,25 @@
           label(195, 223, metric ? "km/h" : "mph", 23, p.ink, "middle", 650) +
           (context ? badge(context, edge) : "") +
           '<g class="instruments">' +
-          instruments(v, mode, watts, speed) +
+          instruments(v, mode, watts, speed, marker) +
           "</g>" +
           tabs(p.accent, muted);
         const severity = mode === "hot" ? 2 : edge ? 1 : 0;
-        const svg =
+        return (
           '<svg aria-hidden="true" viewBox="0 0 390 814" ' +
           (lost ? 'data-stop=""' : "") +
           ">" +
           body +
           warningLight("alert", severity) +
           warningEdge(severity, edge) +
-          "</svg>";
+          "</svg>"
+        );
+      }
+      function phone(entry, i) {
+        const [key, mode = "ride"] = entry.split("/"),
+          v = vehicles[key];
+        const svg = rideSvg(v, mode);
+        const pfx = "ride" + i + "-";
         const caption = v.balance ? "Balance" : "Drive";
         const state = mode === "ride" && v.balance ? "Cruising" : scenario[mode];
         return (
