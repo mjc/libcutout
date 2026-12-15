@@ -985,6 +985,185 @@
     #app .phone .hero .bar > b {
       padding-left: 1cqw;
     }
+    .phone .hero.compact {
+      min-height: 35cqw;
+      padding-bottom: 4cqw;
+    }
+    .phone .compact .sky {
+      opacity: 0.72;
+      mask-image: linear-gradient(100deg, #0004, #000), linear-gradient(#000, transparent);
+      mask-composite: intersect;
+    }
+    .phone .compact h1 {
+      font-size: 7.6cqw;
+      letter-spacing: -0.34cqw;
+      margin: 1.5cqw 5.6cqw;
+    }
+    .phone .mapTarget {
+      position: absolute;
+      width: 13cqw;
+      height: 13cqw;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+    }
+    .phone .vehicleLead {
+      margin-top: -3cqw;
+    }
+    .phone .vehicleLead h2 {
+      font-size: 6.8cqw;
+      letter-spacing: -0.28cqw;
+      margin: 1cqw 0;
+      overflow-wrap: anywhere;
+    }
+    .phone .vehicleLead h3 {
+      margin-top: 0;
+    }
+    .phone .vehicleLead > div:last-child,
+    .phone .round {
+      flex: none;
+    }
+    .phone .inline .row {
+      min-width: 0;
+    }
+    .phone a {
+      color: var(--accent);
+    }
+    .phone .pair strong,
+    .phone .sheet,
+    .phone h1 {
+      overflow-wrap: anywhere;
+    }
+    .phone .pair strong {
+      max-width: 55%;
+    }
+    .phone input[type="checkbox"] {
+      min-width: 11cqw;
+    }
+    .phone .drawer .stats {
+      padding-block: 2.5cqw;
+    }
+    .phone .drawer .switcher .cta,
+    .phone .drawer .switcher .minor {
+      margin: 3cqw 0 1cqw;
+    }
+    .phone .drawer .row {
+      min-height: 12cqw;
+    }
+    #app .phone .row:has(.graphic) > div {
+      flex: none;
+    }
+    .phone .quick {
+      display: flex;
+      gap: 2cqw;
+      margin-bottom: 2cqw;
+    }
+    .phone .quick .shortcut {
+      flex: 1;
+      display: grid;
+      justify-items: center;
+      gap: 1.5cqw;
+      background: var(--surface);
+      border-radius: 3cqw;
+      padding: 2.6cqw 0;
+      font-size: 3.6cqw;
+    }
+    .phone .shortcut .ic {
+      color: var(--accent);
+    }
+    .phone [data-screen="devices"] .hero,
+    .phone [data-screen="more"] .hero {
+      min-height: 46cqw;
+    }
+    .phone [data-screen="devices"],
+    .phone [data-screen="more"] {
+      padding-bottom: 1cqw;
+    }
+    .phone [data-screen="devices"] .row {
+      padding-block: 2cqw;
+      min-height: 12.8cqw;
+    }
+    .phone [data-screen="devices"] .vehicleLead {
+      margin-top: 0;
+    }
+    .phone [data-screen="charging"] .drawer .row {
+      padding-block: 2cqw;
+    }
+    .phone [data-screen="charging"] .drawer {
+      margin-top: -3cqw;
+    }
+    .phone [data-screen="charging"] {
+      padding-bottom: 1cqw;
+    }
+    .phone [data-screen="more"] .row {
+      min-height: 12.5cqw;
+    }
+    .phone input::placeholder {
+      color: #b7aec1;
+    }
+    #app .slotBar {
+      display: flex;
+      gap: 5px;
+      margin: 0 auto 11px;
+    }
+    #app .chooser {
+      margin: 0;
+      min-width: 0;
+    }
+    #app .zoom {
+      width: 38px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      border: 1px solid #8885;
+      border-radius: 10px;
+    }
+    #app .zoom svg {
+      width: 18px;
+      height: 18px;
+    }
+    #app .stage.zoomed {
+      grid-template-columns: 1fr;
+      max-width: 405px;
+      margin: auto;
+    }
+    #app .zoomed .slot:not(.large) {
+      display: none;
+    }
+    @media (max-width: 600px) {
+      #app .slotBar {
+        margin-bottom: 7px;
+      }
+      #app .zoom,
+      #app .toolbar {
+        display: none;
+      }
+      #app .tools {
+        gap: 4px;
+        margin: 0 auto 7px;
+      }
+      #app .tools select,
+      #app .tools button {
+        font-size: 13px;
+        min-width: 0;
+        padding: 5px;
+        flex: auto;
+      }
+      #app .zoomed .slot.large {
+        display: block;
+      }
+      body.appMode {
+        padding: 5px;
+      }
+    }
+    @media (min-width: 601px) and (max-width: 850px) {
+      #app .toolbar {
+        gap: 1px;
+      }
+      #app .toolbar button {
+        padding: 9px 7px;
+        font-size: 13px;
+      }
+    }
   </style>
   <main id="app"></main>
   <header>
@@ -2247,8 +2426,8 @@
     const horizonApp = (() => {
       const app = $("app");
       const sets = {
-        Explore: ["garage", "map", "detail"],
-        Connect: ["devices", "garage", "vehicle"],
+        Explore: ["devices", "map", "detail"],
+        Connect: ["garage", "vehicle", "scan"],
         Map: ["map", "history", "detail"],
         Charging: ["charging", "spot", "editor"],
         Vehicle: ["tune", "pack", "cells"],
@@ -2259,7 +2438,20 @@
         Captures: ["captures", "record", "evidence"],
         Recovery: ["permission", "unknown", "sync"],
       };
+      const spotsData = [
+        ["Creekside plaza", "0.4 mi", "2", "Under the west picnic shelter, beside the drinking fountain."],
+        ["Pearl Street", "0.7 mi", "1", "On the north wall of the parking structure."],
+        ["Canyon Park", "1.1 mi", "3", "Inside the pavilion, near the benches."],
+      ];
       const titles = {
+        auto: "Ride recording",
+        reportReview: "Review report",
+        finishRide: "Finish ride",
+        discard: "Discard ride",
+        share: "Share ride",
+        review: "Review drivetrain",
+        remove: "Remove vehicle",
+        help: "Privacy and support",
         devices: "Devices",
         garage: "Garage",
         vehicle: "Saved vehicle",
@@ -2308,6 +2500,7 @@
         send: "Send capture",
       };
       const glyphs = {
+        expand: "M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6",
         ride: icons[0],
         map: icons[1],
         tune: icons[2],
@@ -2359,11 +2552,15 @@
         "</div>";
       const note = (t) => `<div class="sheet"><p>${t}</p></div>`;
       const field = (label, value) => `<label>${label}<input data-pref="${label}" value="${value}"></label>`;
+      let artSerial = 0;
       const sky = (y = 175, height = 270) =>
-        `<div class="sky"><svg aria-hidden="true" viewBox="0 ${y} 390 ${height}" preserveAspectRatio="none">${landscape(season, time, sceneColors(season, time))}</svg></div>`;
+        scopeSvg(
+          `<div class="sky"><svg aria-hidden="true" viewBox="0 ${y} 390 ${height}" preserveAspectRatio="none">${landscape(season, time, sceneColors(season, time))}</svg></div>`,
+          "art" + artSerial++ + "-",
+        );
       const logoMark = () => `<svg class="ic" viewBox="0 0 27 26">${logo(0, 0, "var(--accent)")}</svg>`;
       function header(title, sub = "", action = "", root = false) {
-        return `<div class="hero">${sky()}<div class="bar">${root ? logoMark() : round("back", "back", "Back")}<b>${root ? "Cutout" : ""}</b>${action}</div><h1>${title}</h1><div class="sub">${sub}</div></div>`;
+        return `<div class="hero${root ? "" : " compact"}">${sky()}<div class="bar">${root ? logoMark() : round("back", "back", "Back")}<b>${root ? "Cutout" : ""}</b>${action}</div><h1>${title}</h1><div class="sub">${sub}</div></div>`;
       }
       const page = (title, sub, content, action = "", root = false) =>
         header(title, sub, action, root) + `<div class="pad">${content}</div>`;
@@ -2380,6 +2577,9 @@
           "report",
           "gps",
           "empty",
+          "finishRide",
+          "share",
+          "discard",
         ].includes(s.id)
           ? "map"
           : ["tune", "board", "kind", "drive", "alarms"].includes(s.id)
@@ -2438,10 +2638,10 @@
         );
       }
       const vehicles = ["NOSFET Aero", "Trail board", "City deck"];
-      const vehicleRow = (j, sub, id = "vehicle") =>
+      const vehicleRow = (j, sub, id = "vehicle", title = vehicles[j]) =>
         btn(
           id,
-          `<div style="width:19cqw">${vehicle(j, ["var(--accent)", "#95e5d9", "#c39afd"][j])}</div><span>${vehicles[j]}<small>${sub}</small></span>${ic("next")}`,
+          `<div style="width:19cqw">${vehicle(j, ["var(--accent)", "#95e5d9", "#c39afd"][j])}</div><span>${escapeText(title)}<small>${sub}</small></span>${ic("next")}`,
           "row",
           `data-vehicle="${j}"`,
         );
@@ -2452,7 +2652,8 @@
       ];
       const route =
         "M60 343C32 304 112 298 102 253S50 195 98 160L161 122Q187 108 194 147L200 181Q206 201 230 185L305 124Q344 101 339 156L314 248Q312 264 290 263L253 261Q228 257 207 287L184 327Q171 347 197 361L252 382";
-      function atlas(mode) {
+      function atlas(mode, trip = 0, active = true) {
+        const course = routes[trip];
         const spots = mode === "charging",
           detail = mode === "detail",
           c = "var(--accent)";
@@ -2488,13 +2689,36 @@
         const marker = (x, y) =>
           dot(x, y, 20, c) + group(`translate(${x - 12} ${y - 12})`, path(glyphs.bolt, "#211b2b"));
         const track =
-          path(route, "none", "#121019", 9) +
-          path(route, "none", c, 5, 'id="course" stroke-linecap="round"') +
-          dot(60, 343, 7, "#121019", 'stroke="white" stroke-width="3"') +
-          dot(252, 382, 13, c, 'class="locator"') +
-          dot(252, 382, 9, c, 'stroke="white" stroke-width="3"') +
+          path(course, "none", "#121019", 9) +
+          path(course, "none", c, 5, 'id="course" stroke-linecap="round"') +
+          dot([60, 40, 14][trip], [343, 183, 300][trip], 7, "#121019", 'stroke="white" stroke-width="3"') +
+          dot(
+            [252, 40, 68][trip],
+            [382, 183, 309][trip],
+            13,
+            c,
+            detail ? 'opacity=".2"' : 'class="locator"',
+          ) +
+          dot([252, 40, 68][trip], [382, 183, 309][trip], 9, c, 'stroke="white" stroke-width="3"') +
           (detail ? dot(0, 0, 10, "#121019", 'class="cursor" stroke="white" stroke-width="4"') : "");
-        return `<div class="map"><svg class="graphic" aria-hidden="true" viewBox="0 ${detail ? 77 : 0} 390 ${detail ? 334 : 454}">${map}${spots ? marker(173, 215) + marker(305, 141) + marker(77, 344) : track}</svg>${detail ? "" : `<div class="mapbar">${segment(mapModes, mode)}</div>`}${spots ? btn("spot", "", "", 'style="position:absolute;inset:38% 48% 45% 35%" aria-label="Open Creekside plaza"') : ""}</div>`;
+        return `<div class="map"><svg class="graphic" aria-hidden="true" viewBox="0 ${detail ? 77 : 0} 390 ${detail ? 334 : spots ? 384 : 454}">${map}${spots ? marker(173, 215) + marker(305, 141) + marker(77, 344) : active ? track : ""}</svg>${detail ? "" : `<div class="mapbar">${segment(mapModes, mode)}</div>`}${
+          spots
+            ? [
+                [173, 215],
+                [305, 141],
+                [77, 344],
+              ]
+                .map(([x, y], i) =>
+                  btn(
+                    "spot",
+                    "",
+                    "mapTarget",
+                    `data-spot="${i}" style="top:${y / 3.84}%;left:${x / 3.9}%" aria-label="Open ${spotsData[i][0]}"`,
+                  ),
+                )
+                .join("")
+            : ""
+        }</div>`;
       }
       function trace(seed = 0) {
         return Array.from({ length: 61 }, (_, i) =>
@@ -2524,12 +2748,13 @@
             line(0, 0, 0, 96, "white", 2, 'class="needle"'),
         );
       }
+      const routes = [
+        route,
+        "M40 183L145 202 215 84 313 146 294 289 185 345 110 270 40 183",
+        "M14 300Q66 127 165 191T345 104L302 249 190 290 168 209 68 309",
+      ];
       function miniRoute(i) {
-        const d = [
-          route,
-          "M40 183L145 202 215 84 313 146 294 289 185 345 110 270 40 183",
-          "M14 300Q66 127 165 191T345 104L302 249 190 290 168 209 68 309",
-        ][i];
+        const d = routes[i];
         return svg(
           390,
           425,
@@ -2550,30 +2775,68 @@
         );
       }
       const cellValues = Array.from({ length: 40 }, (_, i) => 3968 + ((i * 7) % 17));
+      function escapeText(text) {
+        const span = document.createElement("span");
+        span.textContent = text;
+        return span.innerHTML;
+      }
+      const miniShare = (i) =>
+        stats(["Distance", ["14.8 mi", "10.6 mi", "22.4 mi"][i]], ["Time", ["42:18", "35:02", "1:06:48"][i]]);
       function content(s) {
         const { id, vehicleIndex: j } = s,
-          name = vehicles[j],
+          name = escapeText(s.nicknames[j]),
           c = "var(--accent)";
         const settings = round("setup", "setup", "Setup");
-        const spots = row("spot", "bolt", "Creekside plaza", "2 outlets · 0.4 mi");
+        const [place, distance, outlets, directions] = spotsData[s.spot];
+        const spots = spotsData
+          .map(([t, d, n], i) =>
+            btn(
+              "spot",
+              ic("bolt") +
+                `<span>${t}<small>${n} outlet${n === "1" ? "" : "s"} · ${d}</small></span>` +
+                ic("next"),
+              "row",
+              `data-spot="${i}"`,
+            ),
+          )
+          .join("");
+        const search = (what) =>
+          `<input type="search" aria-label="Search ${what}" placeholder="Search ${what}"><div class="noMatch" hidden>${note("No matches. Try another name.") + cta("clear", "Clear search", true)}</div>`;
+        const list = (ids) =>
+          ids.map(([id, icon, label, subtitle]) => row(id, icon, label, subtitle)).join("");
         const intro = (text) => `<h3>${text}</h3>`;
         switch (id) {
-          case "devices":
-          case "scan":
+          case "devices": {
+            const last = s.removed.includes(j) ? vehicles.findIndex((_, i) => !s.removed.includes(i)) : j;
             return page(
               "Devices",
-              id === "scan" ? "Scanning nearby…" : "Bluetooth on",
-              intro("Saved") +
-                vehicleRow(0, "Electric unicycle · Nearby", "ride") +
-                row("garage", "garage", "Garage", "3 saved vehicles") +
-                intro("Nearby") +
-                (id === "scan"
-                  ? note("Looking for vehicles. Keep yours awake and nearby.")
-                  : vehicleRow(1, "VESC · One wheel", "ride")) +
-                cta(id === "scan" ? "devices" : "scan", id === "scan" ? "Stop scan" : "Scan again") +
+              "Bluetooth on",
+              (last < 0
+                ? ""
+                : `<div class="inline vehicleLead"><div>${intro("Last connected")}<h2>${escapeText(s.nicknames[last])}</h2><div class="badge">Nearby</div></div><div style="width:29cqw">${vehicle(last, c)}</div></div>` +
+                  btn("ride", "Connect", "cta", `data-vehicle="${last}"`) +
+                  check("Record on connect", true)) +
+                row("garage", "garage", "Garage", "Manage saved vehicles") +
+                row("scan", "devices", "Find another vehicle") +
+                intro("Last ride") +
+                btn(
+                  "detail",
+                  `<div style="width:14cqw">${miniRoute(0)}</div><span>Creek Path<small>14.8 mi · 42:18</small></span>${ic("next")}`,
+                  "row",
+                  'data-trip="0"',
+                ) +
                 row("demo", "play", "Try a demo"),
               settings,
               true,
+            );
+          }
+          case "scan":
+            return page(
+              "Nearby",
+              "Scanning for vehicles…",
+              vehicles.map((_, i) => vehicleRow(i, "Tap to connect", "ride")).join("") +
+                cta("devices", "Stop scan", true) +
+                row("permission", "devices", "Can’t find a vehicle?"),
             );
           case "permission":
             return page(
@@ -2594,41 +2857,85 @@
                 )
                 .join(""),
             );
-          case "garage":
+          case "garage": {
+            const saved = vehicles.map((_, i) => i).filter((i) => !s.removed.includes(i));
             return page(
               "Garage",
-              "3 saved vehicles",
-              intro("Last ride") +
-                vehicleRow(0, "Electric unicycle · Today") +
-                stats(["Distance", "14.8 mi"], ["Time", "42:18"], ["Battery", "78%"]) +
-                cta("ride", "Connect to Aero") +
-                intro("Other vehicles") +
-                vehicleRow(1, "VESC · Yesterday") +
-                vehicleRow(2, "E-skate · Dec 8") +
-                row("devices", "plus", "Find a vehicle"),
+              saved.length + " saved " + (saved.length === 1 ? "vehicle" : "vehicles"),
+              saved
+                .map(
+                  (i) =>
+                    `<div class="inline">${vehicleRow(i, ["Electric unicycle", "One wheel", "E-skate"][i], "ride", s.nicknames[i])}${btn("vehicle", ic("edit"), "round", `data-vehicle="${i}" aria-label="Manage ${vehicles[i]}"`)}</div>`,
+                )
+                .join("") +
+                (saved.length
+                  ? "<small>Tap a vehicle to connect.</small>"
+                  : note("Find your first vehicle or try the demo.")) +
+                cta("scan", "Find another vehicle") +
+                row("demo", "play", "Try a demo"),
               settings,
             );
+          }
           case "vehicle":
             return page(
               name,
               "Saved vehicle",
-              `<div style="width:46cqw;margin:0 auto">${vehicle(j, c)}</div>` +
-                field("Nickname", name) +
+              `<div style="width:36cqw;margin:0 auto">${vehicle(j, c)}</div>` +
+                field("Nickname", vehicles[j]) +
                 pair("Type", ["EUC", "One wheel", "E-skate"][j]) +
                 cta("ride", "Connect") +
-                cta("garage", "Back to Garage", true),
+                cta("rename", "Save nickname", true) +
+                row("remove", "x", "Remove from Garage") +
+                '<p role="status"></p>',
+            );
+          case "remove":
+            return page(
+              "Remove vehicle?",
+              name,
+              note("This removes the saved connection. Your ride history stays on this phone.") +
+                cta("back", "Keep vehicle") +
+                cta("forget", "Remove from Garage", true),
             );
           case "ride":
-            return `<div class="rideArt">${horizon()
-              .replace("NOSFET Aero", name)
+            return `${horizon()
+              .replace("NOSFET Aero", () => vehicles[j])
               .replace(
                 "PWM headroom",
                 s.board ? "Headroom" : "PWM headroom",
-              )}${btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}</div>`;
-          case "map":
+              )}${btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}`;
+          case "map": {
+            const live = s.recording === "Recording",
+              idle = s.recording === "Ready";
             return (
-              atlas(id) +
-              `<div class="pad drawer"><div class="inline"><span class="badge">Recording</span><b>42:18</b></div>${stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"])}${row("player", "music", "Afterglow", "Juniper Radio")}${cta("history", "View ride history", true)}</div>`
+              atlas(id, 0, !idle) +
+              `<div class="pad drawer"><div class="inline"><span class="badge">${s.recording}</span><b>${idle ? "00:00" : "42:18"}</b></div>${idle ? cta("resumeRide", "Start ride") + btn("detail", ic("history") + " Last ride · Creek Path", "row", 'data-trip="0"') : stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"]) + `<div class="switcher">${cta(live ? "pauseRide" : "resumeRide", live ? "Pause" : "Resume") + cta("finishRide", "Stop", true)}</div>`}${`<div class="inline">${row("player", "music", s.song ? "Long Way Home" : "Afterglow", "Juniper Radio")}${round("play", s.play ? "pause" : "play", s.play ? "Pause music" : "Play music")}</div>`}</div>`
+            );
+          }
+          case "finishRide":
+            return page(
+              "Finish ride?",
+              "Creek Path",
+              stats(["Distance", "14.8 mi"], ["Time", "42:18"], ["Climb", "612 ft"]) +
+                cta("saveRide", "Save ride") +
+                cta("back", "Back to Map", true) +
+                row("discard", "x", "Discard ride"),
+            );
+          case "discard":
+            return page(
+              "Discard ride?",
+              "Creek Path",
+              note("This removes the route and readings for this ride from your phone.") +
+                cta("back", "Keep ride") +
+                cta("dropRide", "Discard this ride", true),
+            );
+          case "share":
+            return page(
+              "Share ride",
+              "Check what others will see.",
+              miniShare(s.trip) +
+                check("Include route", false) +
+                note("Routes can reveal where you live or work. Listening history stays private.") +
+                cta("back", "Return to ride", true),
             );
           case "gps":
             return page(
@@ -2640,7 +2947,7 @@
                 row("history", "history", "Ride history"),
             );
           case "history":
-            return `<div class="pad">${segment(mapModes, id)}<h2>Last 8 weeks</h2>${stats(["Distance", "182 mi"], ["Rides", "16"], ["Avg speed", "19 mph"])}${svg(345, 106, [18, 24, 11, 28, 19, 35, 26, 21].map((n, i) => rect(i * 44, 93 - n * 2.35, 31, n * 2.35, i === 7 ? c : "#59465b", 5)).join(""))}<input type="search" aria-label="Search rides" placeholder="Search rides">${["Creek Path", "North Loop", "Mesa Trail"].map((t, i) => btn("detail", `<div style="width:16cqw">${miniRoute(i)}</div><span>${t}<small>${["Today · 42:18", "Dec 10 · 35:02", "Dec 8 · 1:06:48"][i]}</small></span><b>${["14.8", "10.6", "22.4"][i]} mi</b>`, "row rideRow", `data-trip="${i}"`)).join("")}<p class="noMatch" hidden>No matching rides. Try another name.</p></div>`;
+            return `<div class="pad">${segment(mapModes, id)}<h2>Last 8 weeks</h2>${stats(["Distance", "182 mi"], ["Rides", "16"], ["Avg speed", "19 mph"])}${svg(345, 106, [18, 24, 11, 28, 19, 35, 26, 21].map((n, i) => rect(i * 44, 93 - n * 2.35, 31, n * 2.35, i === 7 ? c : "#59465b", 5)).join(""))}${search("rides")}${["Creek Path", "North Loop", "Mesa Trail"].map((t, i) => btn("detail", `<div style="width:16cqw">${miniRoute(i)}</div><span>${t}<small>${["Today · 42:18", "Dec 10 · 35:02", "Dec 8 · 1:06:48"][i]}</small></span><b>${["14.8", "10.6", "22.4"][i]} mi</b>`, "row rideRow", `data-trip="${i}"`)).join("")}</div>`;
           case "empty":
             return page(
               "Ride history",
@@ -2650,19 +2957,19 @@
                 cta("map", "Open live map"),
             );
           case "detail":
-            return `<div class="pad"><div class="bar" style="padding-inline:0">${round("history", "back", "Ride history")}<b>${["Creek Path", "North Loop", "Mesa Trail"][s.trip]}</b>${ic("history")}</div></div>${atlas(id)}<div class="pad">${stats(["Distance", ["14.8 mi", "10.6 mi", "22.4 mi"][s.trip]], ["Time", ["42:18", "35:02", "1:06:48"][s.trip]], ["Climb", ["612 ft", "409 ft", "961 ft"][s.trip]])}<div class="inline" style="margin:4cqw 0 1cqw"><h2 class="speed"></h2><b class="elapsed hot"></b></div>${chart(s.trip)}<input aria-label="Ride time" data-scrub type="range" max="60" value="${s.scrub}"><p>Drag to follow the ride.</p></div>`;
+            return `<div class="pad"><div class="bar" style="padding-inline:0">${round("back", "back", "Ride history")}<b>${["Creek Path", "North Loop", "Mesa Trail"][s.trip]}</b>${round("share", "more", "Share ride")}</div></div>${atlas(id, s.trip)}<div class="pad">${stats(["Distance", ["14.8 mi", "10.6 mi", "22.4 mi"][s.trip]], ["Time", ["42:18", "35:02", "1:06:48"][s.trip]], ["Climb", ["612 ft", "409 ft", "961 ft"][s.trip]])}<div class="inline" style="margin:4cqw 0 1cqw"><h2 class="speed"></h2><b class="elapsed hot"></b></div>${chart(s.trip)}<input aria-label="Ride time" data-scrub type="range" max="60" value="${s.scrub}"><p>Drag to follow the ride.</p></div>`;
           case "charging":
             return (
               atlas(id) +
-              `<div class="drawer pad"><div class="inline"><h2>Charging spots</h2>${round("editor", "plus", "Add a spot")}</div>${spots}${row("sync", "signal", "Sync issues", "1 edit needs review")}${row("account", "setup", "Community account")}</div>`
+              `<div class="drawer pad"><div class="inline"><h2>Charging spots</h2>${round("editor", "plus", "Add a spot")}</div>${spots}${row("sync", "signal", "1 edit needs review")}</div>`
             );
           case "spot":
             return page(
-              "Creekside plaza",
-              "0.4 mi · Community spot",
-              stats(["Outlets", "2"], ["Supply", "120 V"], ["Access", "Free"]) +
+              place,
+              distance + " · Community spot",
+              stats(["Outlets", outlets], ["Supply", "120 V"], ["Access", "Free"]) +
                 intro("Finding the outlets") +
-                note("Under the west picnic shelter, beside the drinking fountain.") +
+                note(directions) +
                 pair("Connector", "NEMA 5-15") +
                 pair("Last report", "Dec 8") +
                 cta("editor", "Edit spot") +
@@ -2672,29 +2979,31 @@
             return page(
               s.add ? "Add spot" : "Edit spot",
               "Community map",
-              field("Name", s.add ? "" : "Creekside plaza") +
+              field("Name", s.add ? "" : place) +
                 field("Connector", "NEMA 5-15") +
-                field("Outlets", "2") +
-                field("Directions", "West picnic shelter") +
-                cta("sync", "Review offline edit"),
+                field("Outlets", s.add ? "" : outlets) +
+                field("Directions", s.add ? "" : directions) +
+                cta("previewSpot", "Review offline edit") +
+                '<p role="status"></p>',
             );
           case "report":
             return page(
               "Report spot",
-              "Creekside plaza",
+              place,
               check("Outlet unavailable") +
                 check("Wrong location") +
                 field("Notes", "") +
                 note("Reports go to the community moderators.") +
-                cta("spot", "Cancel", true),
+                cta("previewReport", "Review report") +
+                cta("back", "Cancel", true),
             );
           case "sync":
             return page(
               "Sync issues",
               "1 saved edit",
-              intro("Creekside plaza") +
+              intro(escapeText(s.prefs.Name || place)) +
                 note("The spot changed while you were offline. Review your edit before trying again.") +
-                pair("Your edit", "2 outlets") +
+                pair("Your edit", escapeText(s.prefs.Outlets || outlets) + " outlets") +
                 pair("Community", "1 outlet") +
                 cta("editor", "Review edit") +
                 row("account", "setup", "Community account"),
@@ -2703,7 +3012,7 @@
             return page(
               "Community",
               "Charging spots",
-              pair("Account", "Active") +
+              pair("Account", "Deletion pending") +
                 row("sync", "signal", "Review sync issues") +
                 note("Account deletion is pending. Check the request before trying again.") +
                 cta("setup", "Return to Setup", true),
@@ -2714,8 +3023,18 @@
               "Tune",
               name,
               intro("Ride alerts") +
-                row("alarms", "bell", "Phone alarms", "PWM duty · 80%") +
-                row("display", "screen", "Ride display", "Horizon · 20% headroom") +
+                row(
+                  "alarms",
+                  "bell",
+                  "Phone alarms",
+                  s.prefs["Phone-generated alarms"] === false ? "Off" : "PWM duty · " + s.duty + "%",
+                ) +
+                row(
+                  "display",
+                  "screen",
+                  "Ride display",
+                  "Horizon · " + (s.prefs.Indicator || 20) + "% headroom",
+                ) +
                 intro("Wheel") +
                 note("This wheel hasn’t reported editable settings. You can still adjust phone alerts.") +
                 row("pack", "pack", "Battery pack", "View cell groups") +
@@ -2829,6 +3148,30 @@
                 cta("review", "Review changes") +
                 cta("board", "Cancel", true),
             );
+          case "review":
+            return page(
+              "Review changes",
+              "Drivetrain",
+              Object.entries({
+                "Wheel diameter (mm)": "280",
+                "Motor pole pairs": "15",
+                "Motor to wheel ratio": "1.0",
+              })
+                .map(([field, initial]) => pair(field, escapeText(s.prefs[field] || initial)))
+                .join("") +
+                note("Preview only. No values have been sent to the board.") +
+                cta("back", "Edit values"),
+            );
+          case "reportReview":
+            return page(
+              "Review report",
+              place,
+              pair("Outlet unavailable", s.prefs["Outlet unavailable"] ? "Yes" : "No") +
+                pair("Wrong location", s.prefs["Wrong location"] ? "Yes" : "No") +
+                note(escapeText(s.prefs.Notes || "No notes")) +
+                cta("back", "Edit report") +
+                cta("spot", "Cancel", true),
+            );
           case "kind":
             return page(
               "Vehicle type",
@@ -2864,19 +3207,28 @@
           case "more":
             return page(
               "More",
-              name,
-              row("garage", "garage", "Garage", "Switch or manage vehicles") +
-                intro("On this ride") +
-                (s.board
-                  ? row("debug", "signal")
-                  : row("pack", "pack", "Battery pack", "78% · Group voltages")) +
-                row("lights", "lights") +
-                row("camera", "camera") +
-                row("player", "music", "Music", "Afterglow · Juniper Radio") +
-                row("watch", "watch") +
-                intro("App") +
-                row("setup", "setup") +
-                row("captures", "signal"),
+              s.offline ? "No vehicle connected" : name,
+              search("tools") +
+                `<div class="quick">${[
+                  ["lights", "lights"],
+                  ["camera", "camera"],
+                  ["watch", "watch"],
+                ]
+                  .map(([id, i]) => btn(id, ic(i) + titles[id], "shortcut"))
+                  .join("")}</div>` +
+                list([
+                  ["garage", "garage", "Garage", "Switch or manage vehicles"],
+                  ...(s.offline
+                    ? []
+                    : [
+                        s.board
+                          ? ["debug", "signal"]
+                          : ["pack", "pack", "Battery pack", "78% · Group voltages"],
+                      ]),
+                  ["player", "music", "Music", s.song ? "Long Way Home" : "Afterglow"],
+                  ["setup", "setup"],
+                  ["captures", "signal"],
+                ]),
               settings,
               true,
             );
@@ -2943,7 +3295,7 @@
                   rect(105, 20, 135, 135, "#0b0a12", 34, 'stroke="#6e6177" stroke-width="5"') +
                   txt(172, 82, "28.4", 42, "#fff5e8", 600, "middle", -2) +
                   txt(172, 103, "mph", 14, "#ddd1d0", 500, "middle") +
-                  txt(172, 130, "58% free", 16, c, 600, "middle"),
+                  txt(172, 130, "58% headroom", 16, c, 600, "middle"),
               ) +
                 pair("Apple Watch", "Connected") +
                 pair("Wrist alerts", "Allowed") +
@@ -2954,16 +3306,30 @@
             return page(
               "Setup",
               "App preferences",
-              intro("Riding") +
-                check("Start recording on connect", true) +
-                row("display", "screen") +
-                row("music", "music") +
+              search("settings") +
+                row("display", "screen", "Ride display", "Horizon · Estimated range") +
+                check("Record on connect", true) +
+                row("music", "music", "Music", "Provider and listening history") +
                 row("watch", "watch") +
-                intro("Data and access") +
-                row("access", "bell") +
+                row("access", "bell", "Permissions", "Location and notifications") +
                 row("captures", "signal") +
                 row("account", "bolt") +
                 row("help", "more", "Privacy and support"),
+            );
+          case "auto":
+            return page(
+              "Recording",
+              "Ride preferences",
+              check("Record on connect", true) +
+                note("A ride starts when your vehicle connects. You can pause or stop it on Map.") +
+                row("access", "pin", "Location access") +
+                cta("map", "Open Map"),
+            );
+          case "help":
+            return page(
+              "Help",
+              "Cutout",
+              `<a class="row" href="https://cutout.lol/privacy-policy" target="_blank" rel="noopener">Privacy policy ${ic("next")}</a><a class="row" href="https://cutout.lol/support" target="_blank" rel="noopener">Support ${ic("next")}</a>`,
             );
           case "display":
             return page(
@@ -2972,7 +3338,7 @@
               `<div style="height:38cqw;position:relative;isolation:isolate;overflow:hidden;border-radius:4cqw">${sky()}<div class="big" style="padding:3cqw">28.4 mph</div></div>` +
                 check("Show session strip", true) +
                 check("Estimated range", true) +
-                intro("Headroom indicator") +
+                intro("Headroom indicator · <output>" + (s.prefs.Indicator || 20) + "%</output>") +
                 `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">` +
                 row("alarms", "bell", "Phone alarms", "Adjust notifications separately") +
                 cta("ride", "Preview Ride"),
@@ -2981,7 +3347,7 @@
             return page(
               "Permissions",
               "On this phone",
-              pair("Bluetooth", "Allowed") +
+              pair("Bluetooth", s.stack.at(-1)?.id === "permission" ? "Off" : "Allowed") +
                 pair("Location", "Off") +
                 pair("Notifications", "Allowed") +
                 note("Location is used to draw the route while recording. You can view history without it.") +
@@ -3010,10 +3376,7 @@
             return page(
               s.capturing ? "Recording" : "New capture",
               name,
-              stats(
-                [["Status"][0], s.capturing ? "Active" : "Ready"],
-                ["Time", s.capturing ? "01:16" : "00:00"],
-              ) +
+              stats(["Status", s.capturing ? "Active" : "Ready"], ["Time", s.capturing ? "01:16" : "00:00"]) +
                 row("worksheet", "edit", "Record settings", "Add an observation") +
                 note("This diagnostic capture stays on your phone until you choose to share it.") +
                 cta(s.capturing ? "finish" : "start", s.capturing ? "Stop and review" : "Start capture"),
@@ -3053,6 +3416,14 @@
       }
 
       const parents = {
+        auto: "setup",
+        reportReview: "report",
+        finishRide: "map",
+        discard: "finishRide",
+        share: "detail",
+        review: "drive",
+        remove: "vehicle",
+        help: "setup",
         ride: "devices",
         detail: "history",
         charging: "map",
@@ -3081,7 +3452,7 @@
         demo: "devices",
       };
       function model(id) {
-        const board = ["board", "drive", "kind", "remote", "debug"].includes(id);
+        const board = ["review", "board", "drive", "kind", "remote", "debug"].includes(id);
         return {
           id,
           board,
@@ -3089,6 +3460,11 @@
           offline: ["devices", "scan", "demo", "permission"].includes(id),
           stack: [],
           prefs: {},
+          nicknames: [...vehicles],
+          removed: [],
+          searches: {},
+          spot: 0,
+          recording: id === "devices" ? "Ready" : "Recording",
           trip: 0,
           count: 40,
           cell: 0,
@@ -3120,20 +3496,36 @@
         function render(restore = 0) {
           chooser.value = s.id;
           const ride = s.id === "ride";
+          if (ride) {
+            state = s.alarm ? 2 : 0;
+            rangeIndex = s.prefs["Estimated range"] === false ? 3 : 0;
+            draw();
+          }
           phone.innerHTML = scopeSvg(
             ride
               ? `<div class="rideArt">${content(s)}${dock(s)}</div>`
-              : `<div class="scroll" tabindex="-1">${content(s)}</div>${dock(s)}`,
+              : `<div class="scroll" data-screen="${s.id}" tabindex="-1" aria-label="${titles[s.id]}">${content(s)}</div>${dock(s)}`,
             "pane" + index + "-",
           );
           const scroll = phone.querySelector(".scroll");
           if (scroll) scroll.scrollTop = restore;
           phone.querySelectorAll("[data-pref]").forEach((el) => {
             const key = el.dataset.pref;
+            if (key === "Nickname") {
+              el.value = s.nicknames[s.vehicleIndex];
+              return;
+            }
             if (Object.hasOwn(s.prefs, key)) el[el.type === "checkbox" ? "checked" : "value"] = s.prefs[key];
           });
+          const search = phone.querySelector("input[type=search]");
+          if (search && s.searches[s.id]) {
+            search.value = s.searches[s.id];
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+            scroll.scrollTop = restore;
+          }
           if (s.id === "detail") scrub(phone, s);
-          if (s.id === "lights") phone.querySelector(".lightArt").style.opacity = s.bright / 100;
+          if (s.id === "lights")
+            phone.querySelector(".lightArt").style.opacity = s.prefs.Power === false ? 0 : s.bright / 100;
           if (ride) {
             phone.querySelector("svg").setAttribute("aria-hidden", "false");
             phone
@@ -3152,9 +3544,20 @@
           } else {
             if (s.id !== target)
               s.stack.push({ id: s.id, top: phone.querySelector(".scroll")?.scrollTop || 0 });
-            if (target === "editor") s.add = s.id === "charging";
-            if (target === "devices") s.offline = true;
-            if (target === "ride") s.offline = false;
+            if (target === "editor" && s.id !== "sync") s.add = s.id === "charging";
+            if (target === "devices") {
+              s.offline = true;
+              s.board = false;
+            }
+            if (target === "ride") {
+              if (
+                (s.offline || ["garage", "vehicle", "demo", "scan"].includes(s.id)) &&
+                s.recording === "Ready" &&
+                s.prefs["Record on connect"] !== false
+              )
+                s.recording = "Recording";
+              s.offline = false;
+            }
             s.id = target;
           }
           render(top);
@@ -3165,6 +3568,10 @@
           if (!button) return;
           let to = button.dataset.to;
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (button.dataset.spot && s.spot !== Number(button.dataset.spot)) {
+            s.spot = Number(button.dataset.spot);
+            for (const key of ["Name", "Connector", "Directions", "Outlets"]) delete s.prefs[key];
+          }
           if (button.dataset.vehicle) {
             s.vehicleIndex = Number(button.dataset.vehicle);
             s.board = s.vehicleIndex !== 0;
@@ -3174,11 +3581,64 @@
             s.trip = Number(button.dataset.trip);
             s.scrub = 27;
           }
-          if (to === "ride" && s.id === "garage") {
+          if (to === "rename") {
+            const value = phone.querySelector("input").value.trim();
+            if (!value || value.length > 28) {
+              phone.querySelector("[role=status]").textContent = "Enter a nickname of 1 to 28 characters.";
+              return;
+            }
+            s.nicknames[s.vehicleIndex] = value;
+            to = "garage";
+          }
+          if (to === "forget") {
+            s.removed.push(s.vehicleIndex);
             s.vehicleIndex = 0;
             s.board = false;
+            s.stack = [];
+            to = "garage";
+          }
+          if (to === "previewSpot") {
+            const [label, connector, count] = [...phone.querySelectorAll("input")].map((el) =>
+              el.value.trim(),
+            );
+            if (!label || !connector || !/^\d+$/.test(count) || Number(count) < 1) {
+              phone.querySelector("[role=status]").textContent =
+                "Enter a name, connector and number of outlets.";
+              return;
+            }
+            to = "sync";
+          }
+          if (to === "previewReport") to = "reportReview";
+          if (to === "review") {
+            const fields = [...phone.querySelectorAll("input")];
+            const bad = fields.find(
+              (el, i) =>
+                !Number.isFinite(Number(el.value)) ||
+                Number(el.value) <= 0 ||
+                (i === 1 && !Number.isInteger(Number(el.value))),
+            );
+            if (bad) {
+              bad.setCustomValidity("Enter a positive value. Pole pairs must be whole numbers.");
+              bad.reportValidity();
+              return;
+            }
+          }
+          if (to === "clear") {
+            const input = phone.querySelector("input[type=search]");
+            input.value = "";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.focus();
+            return;
+          }
+          if (to === "saveRide" || to === "dropRide") {
+            s.recording = "Ready";
+            s.stack = [];
+            s.trip = 0;
+            to = to === "saveRide" ? "detail" : "map";
           }
           const actions = {
+            pauseRide: () => (s.recording = "Paused"),
+            resumeRide: () => (s.recording = "Recording"),
             six: () => (s.count = 6),
             forty: () => (s.count = 40),
             next: () => (s.cell = (s.cell + 1) % s.count),
@@ -3201,22 +3661,20 @@
             s.capturing = false;
             to = "evidence";
           }
-          if (to === "ride" && s.id === "alarms") {
-            state = 2;
-            draw();
+          if (to === "ride") {
+            s.alarm = s.id === "alarms";
           }
-          if (to === "help" || to === "refresh" || to === "retry" || to === "review") {
-            button.textContent = {
-              help: "cutout.lol · Privacy policy and support",
-              refresh: "Apple Watch connected",
-              retry: "Offline · Transfer paused",
-              review: "Preview only · No device write",
-            }[to];
+          if (to === "refresh" || to === "retry") {
+            button.textContent = { refresh: "Apple Watch connected", retry: "Offline · Transfer paused" }[to];
             return;
           }
           open(to);
         };
         phone.oninput = ({ target: el }) => {
+          if (el.dataset.pref === "Indicator") phone.querySelector("output").textContent = el.value + "%";
+          if (el.dataset.pref === "Power")
+            phone.querySelector(".lightArt").style.opacity = el.checked ? s.bright / 100 : 0;
+          if (el.dataset.pref) el.setCustomValidity("");
           if (el.dataset.pref) s.prefs[el.dataset.pref] = el.type === "checkbox" ? el.checked : el.value;
           if (el.matches("[data-scrub]")) {
             s.scrub = Number(el.value);
@@ -3229,15 +3687,24 @@
           }
           if (el.matches("[data-bright]")) {
             s.bright = el.value;
-            phone.querySelector(".lightArt").style.opacity = s.bright / 100;
+            phone.querySelector(".lightArt").style.opacity = s.prefs.Power === false ? 0 : s.bright / 100;
           }
           if (el.type === "search") {
-            const rows = [...phone.querySelectorAll(".rideRow")];
+            s.searches[s.id] = el.value;
+            const rows = [...phone.querySelectorAll(".row, .shortcut, label.pair")];
             rows.forEach(
               (row) => (row.hidden = !row.textContent.toLowerCase().includes(el.value.trim().toLowerCase())),
             );
             phone.querySelector(".noMatch").hidden = rows.some((row) => !row.hidden);
           }
+        };
+        const zoom = slot.querySelector(".zoom");
+        zoom.onclick = () => {
+          const large = slot.classList.toggle("large");
+          slot.parentElement.classList.toggle("zoomed", large);
+          zoom.setAttribute("aria-pressed", String(large));
+          zoom.setAttribute("aria-label", large ? "Compare all screens" : "Enlarge screen " + (index + 1));
+          zoom.innerHTML = ic(large ? "x" : "expand");
         };
         chooser.onchange = () => {
           s = model(chooser.value);
@@ -3250,15 +3717,18 @@
       function start(key) {
         const group = Object.keys(sets).find((k) => k.toLowerCase() === key) || "Explore";
         let ids = sets[group];
-        if (Object.hasOwn(titles, key)) ids = [key, ...ids.filter((x) => x !== key)].slice(0, 3);
+        if (key?.startsWith("screen-")) key = key.slice(7);
+        if (Object.hasOwn(titles, key) && group === "Explore")
+          ids = [key, ...ids.filter((x) => x !== key)].slice(0, 3);
         const options = Object.entries(titles)
+          .sort((a, b) => a[1].localeCompare(b[1]))
           .map(([id, t]) => `<option value="${id}">${t}</option>`)
           .join("");
         app.innerHTML = `<div class="toolbar">${Object.keys(sets)
           .map((k) => btn(k, k, "", `aria-pressed="${k === group}"`))
           .join(
             "",
-          )}</div><div class="tools"><select aria-label="Season">${seasons.map((k) => `<option>${k}</option>`).join("")}</select><select aria-label="Time of day">${times.map((k) => `<option>${k}</option>`).join("")}</select><button>${moving ? "Pause motion" : "Play motion"}</button></div><div class="stage">${seq(3, (i) => `<div class="slot"><select class="chooser" aria-label="Screen ${i + 1}">${options}</select><div class="phone"></div></div>`)}</div><div class="hint">Simulated data · Choose a screen or tap through the app. Changes stay in this preview.</div>`;
+          )}</div><div class="tools"><select aria-label="Season">${seasons.map((k) => `<option>${k}</option>`).join("")}</select><select aria-label="Time of day">${times.map((k) => `<option>${k}</option>`).join("")}</select><button>${moving ? "Pause motion" : "Play motion"}</button></div><div class="stage">${seq(3, (i) => `<div class="slot"><div class="slotBar"><select class="chooser" aria-label="Screen ${i + 1}">${options}</select><button class="zoom" aria-label="Enlarge screen ${i + 1}" aria-pressed="false">${ic("expand")}</button></div><div class="phone"></div></div>`)}</div><div class="hint">Simulated data · Choose a screen or tap through the app. Changes stay in this preview.</div>`;
         app.style.setProperty("--accent", sceneColors(season, time).accent);
         refresh = Array.from(app.querySelectorAll(".slot"), (slot, i) => setupSlot(slot, i, ids[i]));
         const [a, b] = app.querySelectorAll(".tools select");
