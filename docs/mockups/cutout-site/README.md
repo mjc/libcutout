@@ -1,4 +1,4 @@
-# CutOut website mockup
+# CutOut website
 
 ## Password-protected demo library
 
@@ -32,11 +32,25 @@ Run the preview from the repository root.
 devenv shell -- python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/mockups/cutout-site
 ```
 
-Open <http://127.0.0.1:4186/?page=home&lang=en>. Routes are `home`, `guide`, `support`, `about`, `signup`, `privacy`, and `remove-request`; languages are `en` and `es`.
+Open <http://127.0.0.1:4186/?page=home&lang=en>. Routes are `home`, `guide`, `roadmap`, `support`, `about`, `signup`, `privacy`, and `remove-request`; languages are `en` and `es`.
 
 Edit copy in `locales/en.json` and `locales/es.json`, layout in `site.js`, and styling in `site.css`. Keep locale keys and array shapes aligned. The preview uses local assets and no package installation. The icon comes from the checked-in iOS app asset catalog.
 
-This interactive site is served by cutout-server and uses the Horizon visual system. The homepage and guide describe Ride, Map, Tune, and More, with six PEV types, Demo mode, battery pack cell maps, charging spots, offline edits, and saved ride history. Five local phone mockups in `assets/screenshots/en/` use synthetic or illustrative data. Their source is in `assets/screenshots/en/mockup-source/`; regenerate them with `node mockup-source/render.cjs` after setting `CUTOUT_BROWSER_EXECUTABLE` to Chrome or Chromium and, when needed, `PLAYWRIGHT_MODULE` to the installed Playwright module. When deploying changes, update the stylesheet and module version in `index.html`; locale and screenshot requests inherit the module version so cached assets stay aligned.
+The public pages ship with `cutout-server`. To publish them, bump the CSS and module version in [index.html](index.html), rebuild the server and deploy it. The same version is applied to the locale files and product images. The protected library refreshes independently.
+
+### Refresh the product images
+
+Use [Horizon Ride](../ride-cockpit/horizon-drive.html#vehicles) and the [app walkthrough](../ride-cockpit/horizon-app.html#app) on main. The [gallery](assets/screenshots/en/index.html) shows the six instrument layouts, ride tools and planned Community screens separately. All screens use sample data. The images are for the website. Open the interactive originals for implementation.
+
+Set `CUTOUT_BROWSER_EXECUTABLE` to the Chrome or Chromium executable and, if needed, `PLAYWRIGHT_MODULE` to the installed Playwright module. Run from the repository root.
+
+```sh
+node docs/mockups/cutout-site/render-horizon.cjs
+node docs/mockups/cutout-site/check-site.cjs
+node --test docs/mockups/cutout-site/signup-contract.test.mjs
+```
+
+The renderer writes the JPEGs in `assets/horizon/` and refreshes the original six image URLs and checksums in `assets/screenshots/en/`. Inspect the gallery before committing. For a new scene, also add its public path in the [server asset list](../../../crates/cutout-server/src/site.rs) and [route test](../../../crates/cutout-server/tests/site.rs).
 
 The production signup page is available at `/?page=signup&lang=en` (or `lang=es`) and is linked from the homepage alpha calls to action. `?page=privacy` shows the signup privacy notice and links to a generic, operator-reviewed removal request at `?page=remove-request`. The signup form calls `/v1/alpha-signup/requests`; the removal form calls `/v1/alpha-signup-removals`. Both are same-origin endpoints. The public page contains no Lific destination or credential.
 

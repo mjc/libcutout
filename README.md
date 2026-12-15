@@ -56,4 +56,4 @@ Open the [interactive mockup library](docs/mockups/index.html) from a local chec
 
 ## Website
 
-The public website mockup lives in [`docs/mockups/cutout-site/`](docs/mockups/cutout-site/). It follows the Horizon design system and describes the Ride, Map, Tune, and More app structure. Its screenshots are rendered from the local source mockups in `docs/mockups/cutout-site/assets/screenshots/en/mockup-source/`. See that directory’s README for preview and screenshot-rendering instructions.
+The [public website](docs/mockups/cutout-site/) describes the current alpha and the roadmap in English and Spanish. See the [site guide](docs/mockups/cutout-site/README.md) to check the signup flow and refresh the [screenshots](docs/mockups/cutout-site/assets/screenshots/en/index.html) from the interactive Horizon walkthroughs.

@@ -1,170 +1,175 @@
 {
-  "schemaVersion": 1,
-  "gallery": "CutOut app screenshots",
+  "schemaVersion": 2,
+  "gallery": "Horizon",
+  "deviceScaleFactor": 2,
   "assets": [
     {
-      "scene": "euc-main",
+      "scene": "euc",
+      "file": "../../horizon/euc.jpg",
+      "sourceFile": "horizon-drive.html#vehicles",
+      "method": "rendered-html-mockup",
+      "sha256": "439c289c2e5dfcee8c40defaa8314f8992330ed42174499f50e25bafeaadf9aa"
+    },
+    {
+      "scene": "euc",
       "file": "euc-main.png",
-      "caption": "Horizon Ride cockpit",
+      "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
-      "label": "Rendered mockup · synthetic data",
-      "dimensionsPixels": {
-        "width": 1290,
-        "height": 2796
-      },
-      "sha256": "362e9330f0e8c7df64866e1e48c7c7a04cdbaf5a30ba61766d72b759ca91da7a",
-      "provenance": {
-        "sourceFile": "mockup-source/index.html",
-        "rendererScript": "mockup-source/render.cjs",
-        "command": "node mockup-source/render.cjs euc-main",
-        "renderer": {
-          "method": "Playwright-rendered HTML mockup",
-          "viewportCssPixels": {
-            "width": 430,
-            "height": 932
-          },
-          "deviceScaleFactor": 3,
-          "headless": true
-        }
-      },
-      "visibleState": "Parked NOSFET Aero EUC with status, battery, voltage, temperature, Demo mode entry, and synthetic 84-cell battery pack map.",
-      "syntheticData": "Parked NOSFET Aero EUC with status, battery, voltage, temperature, Demo mode entry, and synthetic 84-cell battery pack map.",
-      "renderedApproximation": true
+      "sha256": "96d9e48b53573d20c0c4cbc5464f3ee0a87f72e85ce2eaaa02328114a4bec0e6"
     },
     {
-      "scene": "ride-music-history",
-      "file": "ride-music-history.png",
-      "caption": "Horizon Ride History and Music",
+      "scene": "onewheel",
+      "file": "../../horizon/onewheel.jpg",
+      "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
-      "label": "Rendered mockup · synthetic data",
-      "dimensionsPixels": {
-        "width": 1290,
-        "height": 2796
-      },
-      "sha256": "527c7d28aef4efcf2b33e184954c0b7bdb1854f530f501479282cb50ba21addf",
-      "visibleState": "Illustrative saved route and ride summary with a fictional music timeline.",
-      "provenance": {
-        "sourceFile": "mockup-source/index.html",
-        "rendererScript": "mockup-source/render.cjs",
-        "command": "node mockup-source/render.cjs ride-music-history",
-        "renderer": {
-          "method": "Playwright-rendered HTML mockup",
-          "viewportCssPixels": {
-            "width": 430,
-            "height": 932
-          },
-          "deviceScaleFactor": 3,
-          "headless": true
-        }
-      },
-      "syntheticData": "Illustrative saved route and ride summary with a fictional music timeline.",
-      "renderedApproximation": true
+      "sha256": "f8109f8a12ae0504e7d5e6922c948ac8481d8f1cfccc0534af55b6c4683a4630"
     },
     {
-      "scene": "rgb",
-      "file": "rgb.jpg",
-      "caption": "RGB Effects",
-      "method": "user-provided-native-screenshot",
-      "label": "User-provided app screenshot",
-      "dimensionsPixels": {
-        "width": 590,
-        "height": 1280
-      },
-      "visibleState": "Effects tab selected; Flow effect selected.",
-      "provenance": {
-        "source": "User-provided JPEG, used unedited."
-      },
-      "sha256": "4ccd93de00e90a09a6eac9c8805310a5381ff4ddf67860fe9bbff8dc428f1eed",
-      "assetStatus": "reviewed"
+      "scene": "eskate",
+      "file": "../../horizon/eskate.jpg",
+      "sourceFile": "horizon-drive.html#vehicles",
+      "method": "rendered-html-mockup",
+      "sha256": "d88797f3cd1adfb5c7b65095141c3291e27a92dcd469a6d41a8733a0437b1f7e"
+    },
+    {
+      "scene": "scooter",
+      "file": "../../horizon/scooter.jpg",
+      "sourceFile": "horizon-drive.html#vehicles",
+      "method": "rendered-html-mockup",
+      "sha256": "0aff75a7f0c5c3ec043c36c8051e768c1968a54af41d08288c4ada08d1f3cacc"
+    },
+    {
+      "scene": "ebike",
+      "file": "../../horizon/ebike.jpg",
+      "sourceFile": "horizon-drive.html#vehicles",
+      "method": "rendered-html-mockup",
+      "sha256": "9755636a92ce811c29b8d8831c096ff07e8d087f566f98f60244e84958919cdd"
+    },
+    {
+      "scene": "emoto",
+      "file": "../../horizon/emoto.jpg",
+      "sourceFile": "horizon-drive.html#vehicles",
+      "method": "rendered-html-mockup",
+      "sha256": "4c2f7826e32482d1c365336105c6b5f984be0d9ad7774089710f2a7881eb4c56"
+    },
+    {
+      "scene": "map",
+      "file": "../../horizon/map.jpg",
+      "sourceFile": "horizon-app.html#app/map",
+      "method": "rendered-html-mockup",
+      "sha256": "7bcf95867dfb14e76d85b37c3a84167ea1169bf1c9eaebb71a492e668acebdef"
+    },
+    {
+      "scene": "map",
+      "file": "ride-tracking.png",
+      "sourceFile": "horizon-app.html#app/map",
+      "method": "rendered-html-mockup",
+      "sha256": "e072e1ee4c8ba9f7a6eca62ff227acc7e33a7504e92b24b9e6efa39cdbb78cd3"
+    },
+    {
+      "scene": "charging",
+      "file": "../../horizon/charging.jpg",
+      "sourceFile": "horizon-app.html#app/charging",
+      "method": "rendered-html-mockup",
+      "sha256": "4afc67fd995daba3a8cf5ca157c85c384ae9bbcc6897abb3a99b17bb8103f352"
+    },
+    {
+      "scene": "charging",
+      "file": "charging-map.png",
+      "sourceFile": "horizon-app.html#app/charging",
+      "method": "rendered-html-mockup",
+      "sha256": "7058140ed671168894a6a1a7d27b3a2665b8d6c1b5b82d107286bcf90cf1f048"
+    },
+    {
+      "scene": "tune",
+      "file": "../../horizon/tune.jpg",
+      "sourceFile": "horizon-app.html#app/tune",
+      "method": "rendered-html-mockup",
+      "sha256": "6837630503a5015484a3e73fa28591f9c700f9876e34a844f6941f60a36e84b6"
     },
     {
       "scene": "tune",
       "file": "tune.png",
-      "caption": "Horizon Tune",
+      "sourceFile": "horizon-app.html#app/tune",
       "method": "rendered-html-mockup",
-      "label": "Rendered mockup · synthetic data",
-      "dimensionsPixels": {
-        "width": 1290,
-        "height": 2796
-      },
-      "assetStatus": "reviewed",
-      "syntheticData": "Illustrative EUC lights, display, limits, and ride feel settings; values are synthetic and are not wheel readbacks.",
-      "provenance": {
-        "sourceFile": "mockup-source/index.html",
-        "rendererScript": "mockup-source/render.cjs",
-        "command": "node mockup-source/render.cjs tune",
-        "renderer": {
-          "method": "Playwright-rendered HTML mockup",
-          "viewportCssPixels": {
-            "width": 430,
-            "height": 932
-          },
-          "deviceScaleFactor": 3,
-          "headless": true
-        }
-      },
-      "sha256": "58208ae911ef7437fb42d4794520446455743f297cf77fc1fb37a84f9d5597f0",
-      "visibleState": "Illustrative EUC lights, display, limits, and ride feel settings; values are synthetic and are not wheel readbacks.",
-      "renderedApproximation": true
+      "sha256": "a5d82fe583bdcf605d4295502d46908089622601ab75cec4655ba0e620618c82"
     },
     {
-      "scene": "ride-tracking",
-      "file": "ride-tracking.png",
-      "caption": "Horizon Live Map",
+      "scene": "pack",
+      "file": "../../horizon/pack.jpg",
+      "sourceFile": "horizon-app.html#app/pack",
       "method": "rendered-html-mockup",
-      "label": "Rendered mockup · synthetic data",
-      "dimensionsPixels": {
-        "width": 1290,
-        "height": 2796
-      },
-      "syntheticData": "Illustrative live ride route with synthetic ride distance and battery readings.",
-      "provenance": {
-        "sourceFile": "mockup-source/index.html",
-        "rendererScript": "mockup-source/render.cjs",
-        "command": "node mockup-source/render.cjs ride-tracking",
-        "renderer": {
-          "method": "Playwright-rendered HTML mockup",
-          "viewportCssPixels": {
-            "width": 430,
-            "height": 932
-          },
-          "deviceScaleFactor": 3,
-          "headless": true
-        }
-      },
-      "assetStatus": "reviewed",
-      "sha256": "734f9021b55e82a89fe1f451ed87ca2cca47c3b2e009797deaf7115542578413",
-      "visibleState": "Illustrative live ride route with synthetic ride distance and battery readings.",
-      "renderedApproximation": true
+      "sha256": "eadd711081a57724da63b1cdc5a4c639b8c588ab1f9d3a5d0c681aab40d94787"
     },
     {
-      "scene": "charging-map",
-      "file": "charging-map.png",
-      "caption": "Horizon Charging Map",
+      "scene": "lighting",
+      "file": "../../horizon/lighting.jpg",
+      "sourceFile": "horizon-app.html#app/lighting",
       "method": "rendered-html-mockup",
-      "label": "Rendered mockup · synthetic data",
-      "dimensionsPixels": {
-        "width": 1290,
-        "height": 2796
-      },
-      "sha256": "ec66235cb73c9f99f0106879971e27eb780d52920e45f24f3f370fdd01892863",
-      "syntheticData": "Fictional community charging spots, offline edit status, and illustrative map.",
-      "provenance": {
-        "sourceFile": "mockup-source/index.html",
-        "rendererScript": "mockup-source/render.cjs",
-        "command": "node mockup-source/render.cjs charging-map",
-        "renderer": {
-          "method": "Playwright-rendered HTML mockup",
-          "viewportCssPixels": {
-            "width": 430,
-            "height": 932
-          },
-          "deviceScaleFactor": 3,
-          "headless": true
-        }
-      },
-      "visibleState": "Fictional community charging spots, offline edit status, and illustrative map.",
-      "renderedApproximation": true
+      "sha256": "750b7ec28c96a7ddacbf2ff1fefd8db01e6e561318d394e2832925941bbc5aa5"
+    },
+    {
+      "scene": "lighting",
+      "file": "rgb.jpg",
+      "sourceFile": "horizon-app.html#app/lighting",
+      "method": "rendered-html-mockup",
+      "sha256": "750b7ec28c96a7ddacbf2ff1fefd8db01e6e561318d394e2832925941bbc5aa5"
+    },
+    {
+      "scene": "camera",
+      "file": "../../horizon/camera.jpg",
+      "sourceFile": "horizon-app.html#app/camera",
+      "method": "rendered-html-mockup",
+      "sha256": "28a1530cc2e5ab9f311f137f36945c36a6c15f4aa1303a27884544593945568f"
+    },
+    {
+      "scene": "detail",
+      "file": "../../horizon/detail.jpg",
+      "sourceFile": "horizon-app.html#app/detail",
+      "method": "rendered-html-mockup",
+      "sha256": "697b2b3058e01b03a4388926484058e71a7bbd1cd2d46d1d21091bac908dd613"
+    },
+    {
+      "scene": "detail",
+      "file": "ride-music-history.png",
+      "sourceFile": "horizon-app.html#app/detail",
+      "method": "rendered-html-mockup",
+      "sha256": "52ced2d541b98e15893902dc004cdc3a035794b545bfaf5691d3ac58b2d418ae"
+    },
+    {
+      "scene": "music",
+      "file": "../../horizon/music.jpg",
+      "sourceFile": "horizon-app.html#app/music",
+      "method": "rendered-html-mockup",
+      "sha256": "e21a9045d949e4287bc7c74fca9ef6c388cb6baed115dfbdc53abe1abd852ba4"
+    },
+    {
+      "scene": "community",
+      "file": "../../horizon/community.jpg",
+      "sourceFile": "horizon-app.html#app/community",
+      "method": "rendered-html-mockup",
+      "sha256": "6fd1ea9b63a8eeeb3ada809a48dc8a1882c8e90f69ecfa27337685fdd2a47895"
+    },
+    {
+      "scene": "groups",
+      "file": "../../horizon/groups.jpg",
+      "sourceFile": "horizon-app.html#app/groups",
+      "method": "rendered-html-mockup",
+      "sha256": "722100600fabb268a8d27797796141a6b3417dd3a0d96306af0d51e267174553"
+    },
+    {
+      "scene": "progress",
+      "file": "../../horizon/progress.jpg",
+      "sourceFile": "horizon-app.html#app/progress",
+      "method": "rendered-html-mockup",
+      "sha256": "dbbd41f8784beccc2f15baac766a5a4d02ca770cd7731d8c4d060c3c193022bf"
+    },
+    {
+      "scene": "reputation",
+      "file": "../../horizon/reputation.jpg",
+      "sourceFile": "horizon-app.html#app/reputation",
+      "method": "rendered-html-mockup",
+      "sha256": "b722fc0a4da057bf94b84a0878cd6c4c357e3772f2f201ac20dbf5a19dac77d0"
     }
   ]
 }

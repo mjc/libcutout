@@ -43,6 +43,10 @@ const ASSETS: &[Asset] = &[
     horizon_screen!("camera"),
     horizon_screen!("detail"),
     horizon_screen!("community"),
+    horizon_screen!("music"),
+    horizon_screen!("groups"),
+    horizon_screen!("progress"),
+    horizon_screen!("reputation"),
     Asset {
         path: "/",
         body: include_bytes!("../../../docs/mockups/cutout-site/index.html"),

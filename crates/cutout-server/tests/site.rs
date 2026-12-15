@@ -180,6 +180,10 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
         "camera",
         "detail",
         "community",
+        "music",
+        "groups",
+        "progress",
+        "reputation",
     ] {
         let response = server.get(&format!("/assets/horizon/{name}.jpg?v=1")).await;
         assert_eq!(response.status(), StatusCode::OK, "{name}");
