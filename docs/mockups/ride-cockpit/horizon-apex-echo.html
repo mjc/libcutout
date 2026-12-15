@@ -849,6 +849,33 @@
       border-radius: 50%;
       background: currentColor;
     }
+    .phone .editReport {
+      display: block;
+      margin: -3cqw auto 0;
+      min-height: 11.5cqw;
+      color: var(--accent);
+    }
+    .phone .reportText {
+      display: block;
+      resize: vertical;
+      line-height: 1.4;
+    }
+    .phone .reportText::placeholder {
+      color: var(--dim);
+    }
+    .phone .reportCopy {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      margin: 1.7cqw 0 3cqw;
+    }
+    .phone .reportError {
+      color: #ffb19e;
+    }
+    .phone .traffic {
+      margin: 4cqw 0 1cqw;
+      color: var(--mint);
+    }
+    .phone .reportText,
     .phone input:not([type="checkbox"]),
     .phone select {
       width: 100%;
@@ -2706,6 +2733,7 @@
         Media: ["player", "music", "watch"],
         Phone: ["alarms", "display", "access"],
         Captures: ["captures", "record", "evidence"],
+        Reports: ["bug", "capturing", "reviewBug"],
         Recovery: ["permission", "unknown", "sync"],
       };
       const spotsData = [
@@ -2779,6 +2807,12 @@
         worksheet: "Record settings",
         evidence: "Saved capture",
         send: "Send capture",
+        bug: "Report a bug",
+        savedFiles: "Choose a saved capture",
+        capturing: "Recording Bluetooth",
+        reviewBug: "Review private report",
+        pendingBug: "Report offline",
+        receivedBug: "Report received",
       };
       const glyphs = {
         target:
@@ -3313,6 +3347,20 @@
         const list = (ids) =>
           ids.map(([id, icon, label, subtitle]) => row(id, icon, label, subtitle)).join("");
         const intro = (text) => `<h3>${text}</h3>`;
+        const { issue, file } = s;
+        const fileSummary = (item) => `${item.device} · ${item.duration} · ${item.size}`;
+        const files = () =>
+          s.files.map((item, index) =>
+            btn("evidence", ic("signal") + `<span>${item.device}<small>${item.label} · ${item.duration} · ${item.size}</small></span>` + ic("next"), "row", `data-file="${index}"`),
+          ).join("");
+        const disclosure = (item) =>
+          pair("Bluetooth traffic", "Included") +
+          pair("Location", item.location ? "Included" : "Not recorded") +
+          pair("Settings observations", item.observation ? "Included" : "None") +
+          (item.observation ? `<p class="reportCopy">${escapeText(item.observation)}</p>` : "");
+        const captureAction = () => s.capturing
+          ? row("capturing", "signal", "Return to recording", s.device)
+          : row("choose", "devices", "Record a Bluetooth capture", "Works with unknown devices");
         switch (id) {
           case "retryConnect":
             return page(
@@ -3755,6 +3803,7 @@
                   ["captures", "signal"],
                   ["access", "bell"],
                   ["account", "bolt"],
+                  ["bug", "edit"],
                   ["help", "more"],
                 ]),
               "",
@@ -3834,7 +3883,8 @@
             return page(
               "Help",
               "Cutout",
-              `<a class="row" href="https://cutout.lol/privacy-policy" target="_blank" rel="noopener">Privacy policy ${ic("next")}</a><a class="row" href="https://cutout.lol/support" target="_blank" rel="noopener">Support ${ic("next")}</a>`,
+              row("bug", "edit") +
+                `<a class="row" href="https://cutout.lol/privacy-policy" target="_blank" rel="noopener">Privacy policy ${ic("next")}</a><a class="row" href="https://cutout.lol/support" target="_blank" rel="noopener">Support ${ic("next")}</a>`,
             );
           case "display":
             return page(
@@ -3856,62 +3906,133 @@
                 note("Location is used to draw the route while recording. You can view history without it.") +
                 cta("map", "Continue to Map"),
             );
+          case "bug":
+            return page(
+              issue.support ? "Add device support" : "Report a bug",
+              "Private report to Cutout",
+              segment([["defect", "App bug"], ["supportDevice", "Device support"]], issue.support ? "supportDevice" : "defect") +
+                `<label>${issue.support ? "What device is it? (optional)" : "What happened?"}
+                  <textarea class="reportText" data-report="description" rows="3" maxlength="2000" placeholder="${issue.support ? "Make, model or what you saw on the display" : "I tapped Connect. The wheel appeared, then disappeared."}">${escapeText(issue.description)}</textarea>
+                </label>` +
+                (issue.support ? "" : `<label>What did you expect? (optional)
+                  <textarea class="reportText" data-report="expected" rows="1" maxlength="500" placeholder="I expected to see Ride.">${escapeText(issue.expected)}</textarea>
+                </label>`) +
+                intro(issue.support ? "Bluetooth capture required" : "Bluetooth capture · Optional") +
+                (issue.file
+                  ? row("attached", "signal", issue.file.label, fileSummary(issue.file)) +
+                    row("detach", "x", "Remove from report")
+                  : captureAction() + row("savedFiles", "history", "Choose a saved capture")) +
+                '<p role="alert" class="reportError"></p>' +
+                cta("reviewBug", "Review report"),
+            );
+          case "savedFiles":
+            return page("Saved captures", "Select one PEVCAP to review", files() + captureAction());
+          case "reviewBug":
+            return page(
+              "Review report",
+              issue.support ? "Device support · Private" : "App bug · Private",
+              (issue.description.trim() ? intro(issue.support ? "Device notes" : "What happened") +
+                `<div class="reportCopy">${escapeText(issue.description)}</div>` : "") +
+                (!issue.support && issue.expected.trim() ? intro("Expected") +
+                  `<div class="reportCopy">${escapeText(issue.expected)}</div>` : "") +
+                pair("App and system", "Cutout 1.0 · iOS 26") +
+                (issue.file
+                  ? intro(issue.file.label) + `<p>${fileSummary(issue.file)}</p>` + disclosure(issue.file)
+                  : pair("Attachments", "None")) +
+                `<p class="reportCopy">Cutout maintainers will see your report in a private ticket.${issue.file ? " The private capture may identify your device." : ""}</p>` +
+                cta("submitBug", issue.file ? "Send report and capture" : "Send report") +
+                btn("back", "Edit report", "editReport"),
+            );
+          case "pendingBug":
+            return page(
+              "You’re offline",
+              "Report saved on this phone",
+              note("Nothing was sent. Reconnect and try again with the same report.") +
+                (issue.file ? pair("Capture", issue.file.label) : "") +
+                cta("submitBug", "Retry send") +
+                cta("back", "Edit report", true),
+            );
+          case "receivedBug":
+            return page(
+              "Report received",
+              "Private · Cutout",
+              pair("Report reference", "R7K4-M2") +
+                (s.receivedFile ? pair("Capture verified", s.receivedFile.label) : "") +
+                note("Keep this reference if you contact support." +
+                  (s.receivedFile ? " Your original capture is still on this phone." : "")) +
+                cta("more", "Done"),
+            );
           case "captures":
             return page(
               "Bluetooth captures",
               "Device diagnostics",
-              cta("choose", "New capture") +
-                intro("Saved on this phone") +
-                row("evidence", "signal", "EUC", "Today · 01:16 · 482 KB") +
-                note(
-                  "Capture files contain Bluetooth traffic and may include locations and device settings. Review each file before sharing.",
-                ),
+              (s.capturing ? captureAction() : cta("choose", "New capture")) +
+                intro("Saved on this phone") + files() +
+                note("Capture files contain Bluetooth traffic and may include locations and device settings. Review each file before sharing."),
             );
           case "choose":
             return page(
               "Choose device",
-              "Record Bluetooth traffic",
-              vehicleRow(0, "Connected", "record") +
-                vehicleRow(1, "Available", "record") +
-                note("Choose a vehicle to review capture options before recording."),
+              "Nearby Bluetooth devices",
+              row("record", "devices", "Unknown device", "No matching protocol · Nearby") +
+                vehicleRow(0, "Connected", "record") +
+                vehicleRow(1, "Available · Unverified", "record") +
+                note("You can record Bluetooth traffic even if Cutout doesn’t recognize the device."),
             );
           case "record":
             return page(
-              s.capturing ? "Recording" : "New capture",
-              name,
-              stats(["Status", s.capturing ? "Active" : "Ready"], ["Time", s.capturing ? "01:16" : "00:00"]) +
-                row("worksheet", "edit", "Record settings", "Add an observation") +
-                note("This diagnostic capture stays on your phone until you choose to share it.") +
-                cta(s.capturing ? "finish" : "start", s.capturing ? "Stop and review" : "Start capture"),
+              "New capture",
+              s.device,
+              note("Record Bluetooth traffic while you reproduce the problem. Cutout won’t change device settings.") +
+                pair("Format", "PEVCAP") +
+                pair("Destination", "This phone") +
+                cta("start", "Start read-only recording") +
+                cta("back", "Cancel", true),
+            );
+          case "capturing":
+            return page(
+              "Recording Bluetooth",
+              s.device + " · Read only",
+              '<div class="sheet"><div class="badge">Recording on this phone</div>' +
+                stats(["Elapsed", "01:16"], ["Notifications", "1,284"]) +
+                '<div class="traffic">' + svg(312, 48, seq(52, (i) => {
+                  const h = 5 + Math.round(37 * Math.abs(Math.sin(i * 2.6) * Math.cos(i / 8)));
+                  return `<rect fill="currentColor" x="${6*i}" y="${46-h}" width="3" height="${h}" rx="1.5"/>`;
+                })) + '</div><small>Bluetooth activity · Last 30 seconds</small></div>' +
+                row("worksheet", "edit", "Record settings", s.observation ? "Observation saved" : "Add an observation") +
+                note("Stop when you’ve captured the behavior. You can review the file before attaching it.") +
+                cta("finish", "Stop and save"),
             );
           case "worksheet":
             return page(
               "Record settings",
-              name,
+              s.device,
               field("Setting", "Ride mode") +
                 field("Observed value", "") +
                 field("Notes", "") +
-                cta("record", "Return to capture"),
+                cta("observe", "Save observation"),
             );
           case "evidence":
             return page(
               "Saved capture",
-              name,
-              stats(["Duration", "01:16"], ["Size", "482 KB"]) +
-                pair("Format", "PEVCAP 1.5") +
-                pair("Bluetooth traffic", "Included") +
-                pair("Location", "Included") +
-                row("worksheet", "edit", "Settings observations") +
-                cta("send", "Review before sending") +
-                cta("captures", "Keep on this phone", true),
+              file.device + " · " + file.label,
+              stats(["Duration", file.duration], ["Size", file.size]) +
+                disclosure(file) +
+                (s.attaching
+                  ? cta("attach", file === issue.file ? "Return to report" : "Attach to report") +
+                    cta("returnDraft", "Back without attaching", true)
+                  : row("deviceReport", "devices", "Help add device support") +
+                    row("fileBug", "edit", "Report a bug") +
+                    cta("send", "Review before sending") +
+                    cta("captures", "Keep on this phone", true)),
             );
           case "send":
             return page(
               "Send capture",
-              name,
-              note("This file includes Bluetooth traffic and location. Review the contents before sharing.") +
+              file.device,
+              disclosure(file) +
                 pair("Transfer", "Paused") +
-                pair("Uploaded", "172 of 482 KB") +
+                pair("Uploaded", "172 of " + file.size) +
                 cta("retry", "Retry preview") +
                 cta("evidence", "Back to capture", true),
             );
@@ -3949,6 +4070,11 @@
         worksheet: "record",
         evidence: "captures",
         send: "evidence",
+        bug: "more",
+        savedFiles: "bug",
+        reviewBug: "bug",
+        pendingBug: "bug",
+        capturing: "bug",
         choose: "captures",
         record: "choose",
         drive: "deck",
@@ -3967,8 +4093,25 @@
           : id === "debug"
             ? 1
             : Math.max(0, tunePages.indexOf(id));
+        const files = [
+          { device: "Unknown device", label: "BT-014.pevcap", duration: "01:16", size: "482 KB", location: true },
+          { device: "EUC", label: "BT-013.pevcap", duration: "00:42", size: "263 KB", location: false },
+        ];
+        const example = ["reviewBug", "pendingBug"].includes(id);
         return {
           id,
+          files,
+          device: files[0].device,
+          file: files[0],
+          receivedFile: id === "receivedBug" ? files[0] : null,
+          capturing: id === "capturing",
+          attaching: ["savedFiles", "capturing"].includes(id),
+          issue: {
+            support: example,
+            description: example ? "My wheel shows up in Nearby, but Cutout doesn’t recognize it." : "",
+            expected: "",
+            file: example ? files[0] : null,
+          },
           managed: index,
           vehicleIndex: index,
           last: index,
@@ -4062,7 +4205,7 @@
               );
           }
         }
-        function open(target, top = 0) {
+        function open(target, top = 0, replace = false) {
           if (target === "back") {
             s.preview = false;
             const last = s.stack.pop();
@@ -4075,7 +4218,7 @@
             top = last?.top || 0;
           } else {
             if (
-              s.id !== target &&
+              !replace && s.id !== target &&
               (s.preview || ![...tunePages, "more", "devices", "map", "ride"].includes(target))
             )
               s.stack.push({ id: s.id, top: phone.querySelector(".scroll")?.scrollTop || 0 });
@@ -4238,7 +4381,9 @@
             film: () => (s.film = !s.film),
             song: () => (s.song = !s.song),
             play: () => (s.play = !s.play),
-            start: () => (s.capturing = true),
+            defect: () => (s.issue.support = false),
+            supportDevice: () => (s.issue.support = true),
+            detach: () => (s.issue.file = null),
           };
           if (actions[to]) {
             actions[to]();
@@ -4248,9 +4393,74 @@
               ?.focus({ preventScroll: true });
             return;
           }
+          if (to === "reviewBug" && s.id === "bug") {
+            const error = s.issue.support
+              ? !s.issue.file && "Record or choose a capture to help us identify this device."
+              : !s.issue.description.trim() && "Describe what happened before reviewing.";
+            if (error) {
+              phone.querySelector('[role="alert"]').textContent = error;
+              phone.querySelector(s.issue.support ? '[data-to="choose"], [data-to="capturing"]' : "textarea").focus();
+              return;
+            }
+          }
+          if (to === "choose" || to === "savedFiles" || to === "capturing") {
+            s.attaching = s.id === "bug" || s.id === "savedFiles";
+          }
+          if (to === "back" && s.id === "evidence" && s.attaching && !s.stack.length) to = "returnDraft";
+          if (to === "record") {
+            s.device = button.dataset.vehicle == null ? "Unknown device" : vehicles[button.dataset.vehicle];
+            s.observation = "";
+            for (const key of ["Setting", "Observed value", "Notes"]) delete s.prefs[key];
+          }
+          let replace = false;
+          if (to === "start") {
+            replace = true;
+            if (s.stack.at(-1)?.id === "choose") s.stack.pop();
+            s.capturing = true;
+            to = "capturing";
+          }
+          if (to === "observe") {
+            s.observation = [...phone.querySelectorAll("input")].map((el) => el.value.trim()).filter(Boolean).join(" · ");
+            to = "back";
+          }
           if (to === "finish") {
             s.capturing = false;
+            s.file = {
+              device: s.device, label: `BT-${String(13 + s.files.length).padStart(3, "0")}.pevcap`,
+              duration: "01:16", size: "482 KB", location: false, observation: s.observation,
+            };
+            s.files.unshift(s.file);
+            replace = true;
             to = "evidence";
+          }
+          if (button.dataset.file != null) {
+            s.file = s.files[Number(button.dataset.file)];
+            s.attaching = s.id === "savedFiles";
+          }
+          if (to === "attached") {
+            s.file = s.issue.file;
+            s.attaching = true;
+            to = "evidence";
+          }
+          if (to === "deviceReport" || to === "fileBug") {
+            s.issue.support = to === "deviceReport";
+            s.issue.file = s.file;
+            to = "bug";
+          }
+          if (to === "back" && s.id === "bug" && s.stack.at(-1)?.id === "evidence") s.attaching = false;
+          if (to === "attach" || to === "returnDraft") {
+            if (to === "attach") s.issue.file = s.file;
+            const draft = s.stack.findLastIndex(({ id }) => id === "bug");
+            s.stack = draft < 0 ? [] : s.stack.slice(0, draft);
+            replace = true;
+            to = "bug";
+          }
+          if (to === "submitBug") {
+            s.stack = [];
+            s.receivedFile = s.issue.file;
+            s.issue = { support: false, description: "", expected: "", file: null };
+            replace = true;
+            to = "receivedBug";
           }
           if (to === "ride") {
             s.preview = ["alarms", "display"].includes(s.id);
@@ -4263,9 +4473,13 @@
             }[to];
             return;
           }
-          open(to);
+          open(to, 0, replace);
         };
         phone.oninput = ({ target: el }) => {
+          if (el.dataset.report) {
+            s.issue[el.dataset.report] = el.value;
+            phone.querySelector('[role="alert"]').textContent = "";
+          }
           if (el.dataset.pref === "Indicator") phone.querySelector("output").textContent = el.value + "%";
           if (el.dataset.pref === "Power")
             phone.querySelector(".lightArt").style.opacity = el.checked ? s.bright / 100 : 0;
@@ -4293,6 +4507,7 @@
               access: "notifications location bluetooth",
               lights: "lights LED",
               captures: "diagnostics",
+              bug: "feedback support unknown device report problem",
               watch: "wearable",
               player: "playback",
               help: "privacy support",
