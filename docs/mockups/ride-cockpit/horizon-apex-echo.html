@@ -1164,6 +1164,30 @@
         font-size: 13px;
       }
     }
+    .phone .recenter {
+      position: absolute;
+      right: 4cqw;
+      bottom: 10%;
+      background: #15111d;
+      box-shadow: 0 0.5cqw 3cqw #0006;
+      width: 14.4cqw;
+      height: 14.4cqw;
+    }
+    .phone [data-screen="devices"] .cta,
+    .phone [data-screen="map"] .cta,
+    .phone [data-screen="map"] .minor,
+    .phone [data-screen="retryConnect"] .cta {
+      min-height: 14.4cqw;
+    }
+    .phone .drawer .badge {
+      font-weight: 520;
+    }
+    .phone [data-screen="devices"] .cta {
+      margin-block: 3cqw;
+    }
+    .phone [data-screen="devices"] .row {
+      min-height: 12cqw;
+    }
   </style>
   <main id="app"></main>
   <header>
@@ -2444,6 +2468,11 @@
         ["Canyon Park", "1.1 mi", "3", "Inside the pavilion, near the benches."],
       ];
       const titles = {
+        retryConnect: "Connection failed",
+        pairLights: "Pair lighting",
+        cameraOffline: "Camera offline",
+        unsaved: "Ride save failed",
+        accessory: "Watch connections",
         auto: "Ride recording",
         reportReview: "Review report",
         finishRide: "Finish ride",
@@ -2500,6 +2529,8 @@
         send: "Send capture",
       };
       const glyphs = {
+        target:
+          "M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
         expand: "M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6",
         ride: icons[0],
         map: icons[1],
@@ -2652,7 +2683,7 @@
       ];
       const route =
         "M60 343C32 304 112 298 102 253S50 195 98 160L161 122Q187 108 194 147L200 181Q206 201 230 185L305 124Q344 101 339 156L314 248Q312 264 290 263L253 261Q228 257 207 287L184 327Q171 347 197 361L252 382";
-      function atlas(mode, trip = 0, active = true) {
+      function atlas(mode, trip = 0, active = true, follow = false) {
         const course = routes[trip];
         const spots = mode === "charging",
           detail = mode === "detail",
@@ -2701,7 +2732,7 @@
           ) +
           dot([252, 40, 68][trip], [382, 183, 309][trip], 9, c, 'stroke="white" stroke-width="3"') +
           (detail ? dot(0, 0, 10, "#121019", 'class="cursor" stroke="white" stroke-width="4"') : "");
-        return `<div class="map"><svg class="graphic" aria-hidden="true" viewBox="0 ${detail ? 77 : 0} 390 ${detail ? 334 : spots ? 384 : 454}">${map}${spots ? marker(173, 215) + marker(305, 141) + marker(77, 344) : active ? track : ""}</svg>${detail ? "" : `<div class="mapbar">${segment(mapModes, mode)}</div>`}${
+        return `<div class="map"><svg class="graphic" aria-hidden="true" viewBox="${follow ? "122 231 260 302.67" : "0 " + (detail ? 77 : 0) + " 390 " + (detail ? 334 : spots ? 384 : 454)}">${map}${spots ? marker(173, 215) + marker(305, 141) + marker(77, 344) : active ? track : ""}</svg>${detail ? "" : `<div class="mapbar">${segment(mapModes, mode)}</div>`}${mode === "map" && active ? btn("follow", ic(follow ? "map" : "target"), "round recenter", `aria-label="${follow ? "Show full route" : "Recenter map"}"`) : ""}${
           spots
             ? [
                 [173, 215],
@@ -2806,8 +2837,54 @@
           ids.map(([id, icon, label, subtitle]) => row(id, icon, label, subtitle)).join("");
         const intro = (text) => `<h3>${text}</h3>`;
         switch (id) {
+          case "retryConnect":
+            return page(
+              "Devices",
+              "Bluetooth on",
+              vehicleRow(0, "Out of reach · Last connected", "ride") +
+                note("Couldn’t connect to Aero. Check that it’s awake and nearby.") +
+                cta("ride", "Retry") +
+                row("garage", "garage", "Choose another vehicle") +
+                row("map", "map", "Continue with GPS"),
+              settings,
+              true,
+            );
+          case "pairLights":
+            return page(
+              "Lighting",
+              "No accessory connected",
+              note("Power on your lights and keep them close to the phone.") +
+                cta("lights", "Find LED strip") +
+                cta("back", "Cancel", true),
+            );
+          case "cameraOffline":
+            return page(
+              "Camera",
+              "Connection lost",
+              note("The preview stopped. Check recording on the camera while it reconnects.") +
+                cta("camera", "Reconnect camera") +
+                row("media", "camera", "Camera media", "Last known clips"),
+            );
+          case "unsaved":
+            return page(
+              "Ride not saved",
+              "Creek Path",
+              miniShare(0) +
+                note("Storage is full. Free space on your phone, then try saving again.") +
+                cta("saveRide", "Retry save") +
+                cta("back", "Keep ride open", true),
+            );
+          case "accessory":
+            return page(
+              "Watches",
+              "Android",
+              pair("Wear OS", "Connected") +
+                pair("Garmin Connect IQ", "Not connected") +
+                note("Pair in Garmin Connect, then open Cutout on your watch.") +
+                cta("refresh", "Check connections"),
+            );
           case "devices": {
-            const last = s.removed.includes(j) ? vehicles.findIndex((_, i) => !s.removed.includes(i)) : j;
+            const last = s.removed.includes(s.last) ? -1 : s.last;
             return page(
               "Devices",
               "Bluetooth on",
@@ -2907,8 +2984,8 @@
             const live = s.recording === "Recording",
               idle = s.recording === "Ready";
             return (
-              atlas(id, 0, !idle) +
-              `<div class="pad drawer"><div class="inline"><span class="badge">${s.recording}</span><b>${idle ? "00:00" : "42:18"}</b></div>${idle ? cta("resumeRide", "Start ride") + btn("detail", ic("history") + " Last ride · Creek Path", "row", 'data-trip="0"') : stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"]) + `<div class="switcher">${cta(live ? "pauseRide" : "resumeRide", live ? "Pause" : "Resume") + cta("finishRide", "Stop", true)}</div>`}${`<div class="inline">${row("player", "music", s.song ? "Long Way Home" : "Afterglow", "Juniper Radio")}${round("play", s.play ? "pause" : "play", s.play ? "Pause music" : "Play music")}</div>`}</div>`
+              atlas(id, 0, !idle, s.follow && !idle) +
+              `<div class="pad drawer"><div class="inline"><span class="badge">${s.recording} · ${s.offline ? "GPS" : vehicles[j]}</span><b>${idle ? "00:00" : "42:18"}</b></div>${idle ? cta("resumeRide", "Start ride") + btn("detail", ic("history") + " Last ride · Creek Path", "row", 'data-trip="0"') : stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"]) + `<div class="switcher">${cta(live ? "pauseRide" : "resumeRide", live ? "Pause" : "Resume") + cta("finishRide", "Stop", true)}</div>`}${`<div class="inline">${row("player", "music", s.song ? "Long Way Home" : "Afterglow", "Juniper Radio")}${round("play", s.play ? "pause" : "play", s.play ? "Pause music" : "Play music")}</div>`}</div>`
             );
           }
           case "finishRide":
@@ -3249,7 +3326,7 @@
               "Action camera · Connected",
               `<div style="position:relative;isolation:isolate;height:50cqw;border-radius:4cqw;overflow:hidden">${sky(188, 276)}<div style="padding:3cqw">Preview</div></div>` +
                 stats(["Mode", "Video"], ["Resolution", "4K"], ["Frame rate", "30 fps"]) +
-                cta("film", s.film ? "Stop preview recording" : "Record preview") +
+                cta("film", s.film ? "Stop camera recording" : "Record on camera") +
                 row("media", "camera", "Camera media", "2 clips on camera"),
             );
           case "media":
@@ -3299,7 +3376,7 @@
               ) +
                 pair("Apple Watch", "Connected") +
                 pair("Wrist alerts", "Allowed") +
-                note("On Android, check Wear OS or Garmin Connect IQ from Watches.") +
+                row("accessory", "watch", "Android preview", "Wear OS and Garmin Connect IQ") +
                 cta("refresh", "Check connections"),
             );
           case "setup":
@@ -3416,6 +3493,11 @@
       }
 
       const parents = {
+        retryConnect: "devices",
+        pairLights: "more",
+        cameraOffline: "more",
+        unsaved: "map",
+        accessory: "more",
         auto: "setup",
         reportReview: "report",
         finishRide: "map",
@@ -3456,8 +3538,9 @@
         return {
           id,
           board,
+          last: board ? 1 : 0,
           vehicleIndex: board ? 1 : 0,
-          offline: ["devices", "scan", "demo", "permission"].includes(id),
+          offline: ["devices", "scan", "demo", "permission", "retryConnect"].includes(id),
           stack: [],
           prefs: {},
           nicknames: [...vehicles],
@@ -3557,6 +3640,7 @@
               )
                 s.recording = "Recording";
               s.offline = false;
+              s.last = s.vehicleIndex;
             }
             s.id = target;
           }
@@ -3637,6 +3721,7 @@
             to = to === "saveRide" ? "detail" : "map";
           }
           const actions = {
+            follow: () => (s.follow = !s.follow),
             pauseRide: () => (s.recording = "Paused"),
             resumeRide: () => (s.recording = "Recording"),
             six: () => (s.count = 6),
@@ -3665,7 +3750,10 @@
             s.alarm = s.id === "alarms";
           }
           if (to === "refresh" || to === "retry") {
-            button.textContent = { refresh: "Apple Watch connected", retry: "Offline · Transfer paused" }[to];
+            button.textContent = {
+              refresh: s.id === "accessory" ? "Wear OS connected" : "Apple Watch connected",
+              retry: "Offline · Transfer paused",
+            }[to];
             return;
           }
           open(to);

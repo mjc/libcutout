@@ -2,6 +2,17 @@
 
 Interactive HTML mockups and PNG renders for the cross-PEV Ride cockpit, multi-vehicle Garage, Map, and synced Ride Detail screens. All readings are simulated.
 
+## Horizon app walkthrough
+
+Open [the interactive app](horizon-apex-echo.html#app) or choose **Explore the Horizon app** below the Ride comparison. On a phone, the screen menu jumps to any view. On a larger display, the three phones work independently. Use the expand button to follow one flow at full size.
+
+- On [Devices](horizon-apex-echo.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
+- In [Garage](horizon-apex-echo.html#app/connect), tap a vehicle to connect or use the pencil to manage it. The board and unicycle show different tools in Tune and More.
+- On [Map](horizon-apex-echo.html#app/map), pause or stop a ride, search History, then drag the time slider in a saved ride. On [Charging](horizon-apex-echo.html#app/charging), a pin and its list entry open the same spot.
+- Inspect [cell voltages](horizon-apex-echo.html#app/vehicle), review [board settings](horizon-apex-echo.html#app/board), or search [More](horizon-apex-echo.html#app/more) and [Setup](horizon-apex-echo.html#app/setup). Try [camera and music controls](horizon-apex-echo.html#app/media), [Bluetooth captures](horizon-apex-echo.html#app/captures) and [recovery states](horizon-apex-echo.html#app/recovery).
+
+The screen and group menus reset the selected example. In-app navigation keeps the current session’s draft values and searches. All vehicles, rides, maps, permissions and transfers are simulated. The prototype makes no device changes, requests no permissions and saves nothing after reload. Privacy and support links open the website.
+
 ## Horizon, Apex and Echo
 
 Open [the comparison](horizon-apex-echo.html) locally in a browser. The file works offline. Choose a face or tap a screen to zoom, then switch between Cruise, Push, Alarm and Signal lost. Copy the URL fragment to share a specific combination, such as [Echo with a sample estimate](horizon-apex-echo.html#echo/cruise/sample) or [Apex during an alarm](horizon-apex-echo.html#apex/alarm/unavailable).
