@@ -4,16 +4,31 @@ Interactive HTML mockups and PNG renders for the cross-PEV Ride cockpit, multi-v
 
 ## Horizon app walkthrough
 
-Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 21 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
+Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 22 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
 
-**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. The other groups show three examples each. Expand one phone to follow a task at full size. On a phone, use the screen menu to jump to any of the 59 views. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
+**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. On a phone, use the screen menu to jump to any of the 65 views. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
 
 - On [Devices](horizon-apex-echo.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
-- In [Garage](horizon-apex-echo.html#app/connect), tap a vehicle to connect or use the pencil to manage it. The board and unicycle show different tools in Tune and More.
+- In [Garage](horizon-apex-echo.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.
 - On [Map](horizon-apex-echo.html#app/map), pause or stop a ride, search History, then drag the time slider in a saved ride. On [Charging](horizon-apex-echo.html#app/charging), a pin and its list entry open the same spot.
-- Inspect [cell voltages](horizon-apex-echo.html#app/vehicle), review [board settings](horizon-apex-echo.html#app/board), or search [More](horizon-apex-echo.html#app/more) and [Setup](horizon-apex-echo.html#app/setup). Try [camera controls](horizon-apex-echo.html#app/camera), [music and watches](horizon-apex-echo.html#app/media), [Bluetooth captures](horizon-apex-echo.html#app/captures) and [recovery states](horizon-apex-echo.html#app/recovery).
+- Open [More](horizon-apex-echo.html#app/more) for accessories, permissions, your community account and support. Music preferences live inside the player. Try [camera controls](horizon-apex-echo.html#app/camera), [music and watches](horizon-apex-echo.html#app/media), [Bluetooth captures](horizon-apex-echo.html#app/captures) and [recovery states](horizon-apex-echo.html#app/recovery).
 
 The screen and group menus reset the selected example. In-app navigation keeps the current session’s draft values and searches. All vehicles, rides, maps, permissions and transfers are simulated. The prototype makes no device changes, requests no permissions and saves nothing after reload. Privacy and support links open the website.
+
+### Configure a vehicle
+
+[Tune](horizon-apex-echo.html#app/tune) compares EUC, skateboard, Onewheel with Refloat, scooter, e-bike and e-moto. The examples show different connections. The vehicle type describes what you ride. The active connection determines which controls appear.
+
+- On the EUC, open **Pedals**, enter a value for **Pedal hardness**, review it and discard the draft. Compare [another EUC](horizon-apex-echo.html#app/controls) with a pedal mode selector. [Pack](horizon-apex-echo.html#app/pack) shows cell readings for a vehicle reporting them.
+- On the [skateboard](horizon-apex-echo.html#app/screen-deck), open [Drivetrain](horizon-apex-echo.html#app/drivetrain) to review a local speed and distance profile. Change the vehicle type and check that the available controller settings still follow the same connection.
+- On [Onewheel](horizon-apex-echo.html#app/screen-board), search **All Refloat settings**. The [e-bike example](horizon-apex-echo.html#app/screen-ebike) shows a connection without controller settings.
+- [Phone alarms and Ride display](horizon-apex-echo.html#app/phone) belong to the current vehicle. Try changing the phone threshold, closing the preview and switching vehicles through Garage. The display marker and vehicle limits stay independent. **Record on connect** lives beside Connect on Devices.
+
+### Where the controls come from
+
+The HTML embeds a snapshot of Rust descriptors from [device_settings.rs](../../../crates/cutout-protocols/src/device_settings.rs). The [session](../../../crates/cutout-protocols/src/device_session.rs) and [VESC settings session](../../../crates/cutout-protocols/src/vesc_settings_session.rs) select the profile. The [mobile settings interface](../../../crates/cutout-mobile-ffi/src/device_settings.rs) provides descriptors separately from observed values and actions.
+
+The snapshot uses ordinary access with validation off and excludes diagnostic and unverified rows, as both phone apps do. It includes 14 and 8 rows for the two EUC examples, 91 for Refloat with internal lighting, 39 for the motor controller and 35 for the VESC app. The standard VESC examples lack fresh disengagement evidence, so their firmware fields are read only. Labels come from the app’s English strings. The snapshot is static. Recheck it after catalog changes. Sample values are illustrative and the browser never sends a command.
 
 ## Horizon, Apex and Echo
 

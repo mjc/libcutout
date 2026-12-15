@@ -1094,6 +1094,50 @@
     .phone [data-screen="charging"] {
       padding-bottom: 1cqw;
     }
+    .phone [data-screen="deck"] .hero,
+    .phone [data-screen="board"] .hero,
+    .phone [data-screen="scooter"] .hero,
+    .phone [data-screen="emoto"] .hero,
+    .phone [data-screen="tune"] .hero,
+    .phone [data-screen="alternate"] .hero {
+      min-height: 46cqw;
+    }
+    .phone .lamp .minor {
+      width: 16cqw;
+      margin: 0;
+      min-height: 12cqw;
+    }
+    .phone .lamp .ic {
+      color: var(--accent);
+      margin-right: 1.5cqw;
+    }
+    .phone .lamp {
+      padding: 1cqw 0;
+    }
+    .phone .returnPreview {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 11.3%;
+      background: #171423;
+      color: var(--accent);
+      text-align: center;
+      font-weight: 600;
+    }
+    .phone [data-screen="more"] .row,
+    .phone [data-screen="tune"] .row,
+    .phone [data-screen="alternate"] .row,
+    .phone [data-screen="board"] .row,
+    .phone [data-screen="deck"] .row,
+    .phone [data-screen="scooter"] .row,
+    .phone [data-screen="emoto"] .row {
+      padding-block: 1.8cqw;
+    }
+    .phone [data-screen="deck"] {
+      padding-bottom: 1cqw;
+    }
+    .phone [data-screen="deck"] .row,
     .phone [data-screen="more"] .row {
       min-height: 12.5cqw;
     }
@@ -1190,6 +1234,206 @@
     }
   </style>
   <main id="app"></main>
+  <!-- prettier-ignore -->
+  <script type="application/json" id="settings-data">{
+    "aero": [
+      {"id":"HighBeam","label":"Headlight","group":"Interface","submissionOnly":true},
+      {"id":"TiltbackSpeed","label":"Tilt-back speed","group":"Limits","minimum":100,"maximum":2000,"step":10,"precision":1,"editor_step":10,"unit":"KilometresPerHour"},
+      {"id":"PwmTiltback","label":"PWM duty tilt-back","group":"Limits","minimum":30,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"PwmDutyPercent","off":true},
+      {"id":"PedalHardness","label":"Pedal hardness","group":"Riding","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"DisplayBrightness","label":"Display brightness","group":"Interface","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"DisplayUnits","label":"Display units","group":"Interface","choices":[["Metric",true],["Imperial",true]]},
+      {"id":"BeeperVolumePercent","label":"Beeper volume","group":"Interface","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"DynamicAssist","label":"Dynamic assist","group":"Riding","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"PedalDipCompensation","label":"Pedal-dip compensation","group":"Riding","minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"LateralTiltLimit","label":"Lateral tilt limit","group":"Limits","minimum":35,"maximum":75,"step":1,"precision":0,"editor_step":1,"unit":"Degrees"},
+      {"id":"VoltageCorrection","label":"Voltage correction","group":"Modes","minimum":-15,"maximum":15,"step":1,"precision":1,"editor_step":1,"unit":"Percent"},
+      {"id":"SpeedAlarmThreshold","label":"Speed alarm threshold","group":"Limits","minimum":100,"maximum":2000,"step":10,"precision":1,"editor_step":10,"unit":"KilometresPerHour"},
+      {"id":"PedalAngle","label":"Pedal angle","group":"Riding","submissionOnly":true,"minimum":-80,"maximum":80,"step":1,"precision":1,"editor_step":1,"unit":"Degrees"},
+      {"id":"BrakeOverpressureAlarm","label":"Brake alarm","group":"Limits","minimum":90,"maximum":125,"step":1,"precision":0,"editor_step":1,"unit":"Percent"}
+    ],
+    "falcon": [
+      {"id":"Headlight","label":"Headlight","group":"Interface","submissionOnly":true},
+      {"id":"PedalMode","label":"Pedal mode","group":"Riding","choices":[["Hard",true],["Medium",true],["Soft",true]]},
+      {"id":"RollAngleMode","label":"Roll angle","group":"Riding","choices":[["Low",true],["Medium",true],["High",true]]},
+      {"id":"SpeedAlarmMode","label":"Speed alarm behavior","group":"Limits","choices":[["Both alarm stages",true],["First alarm stage",true],["Off",false],["PWM duty tilt-back",false]]},
+      {"id":"MaximumSpeed","label":"Maximum speed","group":"Limits","minimum":0,"maximum":990,"step":10,"precision":1,"editor_step":10,"unit":"KilometresPerHour"},
+      {"id":"BeeperVolumeLevel","label":"Beeper level","group":"Interface","minimum":1,"maximum":9,"step":1,"precision":0,"editor_step":1,"unit":"Level"},
+      {"id":"LightingPattern","label":"Lighting pattern","group":"Interface","readOnly":true,"submissionOnly":true,"choices":[["Device pattern 0",false],["Device pattern 1",false],["Device pattern 2",false],["Device pattern 3",false],["Device pattern 4",false],["Device pattern 5",false],["Device pattern 6",false],["Device pattern 7",false],["Device pattern 8",false],["Device pattern 9",false]]},
+      {"id":"PowerOffDelay","label":"Power-off delay","group":"Modes","readOnly":true,"submissionOnly":true,"minimum":0,"maximum":255,"step":1,"precision":0,"editor_step":1,"unit":"Minutes"}
+    ],
+    "refloat": [
+      {"id":"TiltbackSpeed","label":"Speed Threshold","group":"Limits","minimum":50,"maximum":1000,"step":10,"precision":1,"editor_step":50,"unit":"KilometresPerHour","off":true},
+      {"id":"PwmTiltback","label":"Duty Cycle Threshold","group":"Limits","minimum":0,"maximum":99,"step":1,"precision":0,"editor_step":1,"unit":"PwmDutyPercent","off":true},
+      {"id":"PushbackDutyAngle","label":"Duty · Pushback Angle","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":100,"unit":"Degrees"},
+      {"id":"PushbackDutySpeed","label":"Duty · Pushback Speed","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"PushbackReturnSpeed","label":"Return To Level Speed","group":"Limits","minimum":0,"maximum":1000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"PushbackDutyBeepEnabled","label":"Duty · Beep on Duty Pushback","group":"Limits"},
+      {"id":"PushbackPersistentFatalError","label":"Persistent Fatal Error","group":"Limits"},
+      {"id":"PushbackHighVoltageAngle","label":"High voltage · Pushback Angle","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":100,"unit":"Degrees"},
+      {"id":"PushbackHighVoltageSpeed","label":"High voltage · Speed","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"PushbackLowVoltageAngle","label":"Low voltage · Pushback Angle","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":100,"unit":"Degrees"},
+      {"id":"PushbackLowVoltageSpeed","label":"Low voltage · Speed","group":"Limits","minimum":0,"maximum":3000,"step":1,"precision":2,"editor_step":50,"unit":"DegreesPerSecond"},
+      {"id":"HapticsDutyFrequency","label":"Warning Audible Frequency","group":"Haptics","minimum":300,"maximum":1000,"step":1,"precision":0,"editor_step":20,"unit":"Hertz"},
+      {"id":"HapticsDutyStrength","label":"Warning Audible Strength","group":"Haptics","minimum":0,"maximum":120,"step":1,"precision":1,"editor_step":5,"unit":"Volts"},
+      {"id":"HapticsErrorFrequency","label":"Error Audible Frequency","group":"Haptics","minimum":300,"maximum":1000,"step":1,"precision":0,"editor_step":20,"unit":"Hertz"},
+      {"id":"HapticsErrorStrength","label":"Error Audible Strength","group":"Haptics","minimum":0,"maximum":120,"step":1,"precision":1,"editor_step":5,"unit":"Volts"},
+      {"id":"HapticsVibrateFrequency","label":"Vibrate Frequency","group":"Haptics","minimum":10,"maximum":200,"step":1,"precision":0,"editor_step":5,"unit":"Hertz"},
+      {"id":"HapticsVibrateStrength","label":"Vibrate Strength","group":"Haptics","minimum":0,"maximum":250,"step":1,"precision":1,"editor_step":20,"unit":"Amperes"},
+      {"id":"HapticsDutySolidOffset","label":"Duty Cycle Solid Offset","group":"Haptics","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":100,"unit":"Percent"},
+      {"id":"HapticsCurrentThreshold","label":"Current Threshold","group":"Haptics","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"HapticsMinStrength","label":"Minimum Strength","group":"Haptics","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"HapticsMaxStrengthSpeed","label":"Maximum Strength Speed","group":"Haptics","minimum":10,"maximum":100,"step":1,"precision":0,"editor_step":5,"unit":"KilometresPerHour"},
+      {"id":"HapticsStrengthCurvature","label":"Strength Curvature","group":"Haptics","minimum":0,"maximum":1000,"step":1,"precision":3,"editor_step":100,"unit":"Scalar"},
+      {"id":"RemoteReceiverType","label":"Remote Type","group":"Remote","restart":true,"choices":[["None",true],["UART",true],["PPM",true]]},
+      {"id":"RemoteInputDeadband","label":"Input Deadband","group":"Remote","minimum":0,"maximum":5000,"step":1,"precision":2,"editor_step":100,"unit":"Percent"},
+      {"id":"LightingOn","label":"Lighting enabled at startup","group":"Lighting"},
+      {"id":"LightingHeadlightsOn","label":"Headlights enabled at startup","group":"Lighting"},
+      {"id":"LightingHeadlightsTransition","label":"Headlights Transition","group":"Lighting","choices":[["Fade",true],["Fade Out Fade In",true],["Cipher",true],["Mono Cipher",true]]},
+      {"id":"LightingDirectionTransition","label":"Direction Transition","group":"Lighting","choices":[["Fade",true],["Fade Out Fade In",true],["Cipher",true],["Mono Cipher",true]]},
+      {"id":"LightingLightsOffWhenLifted","label":"Lights Off When Lifted","group":"Lighting"},
+      {"id":"LightingStatusOnFrontWhenLifted","label":"Status On Front When Lifted","group":"Lighting"},
+      {"id":"LightingFrontMode","label":"Front Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingFrontBrightness","label":"Front Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingFrontColor1","label":"Front Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingFrontColor2","label":"Front Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingFrontSpeed","label":"Front Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingRearMode","label":"Rear Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingRearBrightness","label":"Rear Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingRearColor1","label":"Rear Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingRearColor2","label":"Rear Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingRearSpeed","label":"Rear Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingHeadlightsMode","label":"Headlights Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingHeadlightsBrightness","label":"Headlights Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingHeadlightsColor1","label":"Headlights Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingHeadlightsColor2","label":"Headlights Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingHeadlightsSpeed","label":"Headlights Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingTaillightsMode","label":"Taillights Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingTaillightsBrightness","label":"Taillights Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingTaillightsColor1","label":"Taillights Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingTaillightsColor2","label":"Taillights Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingTaillightsSpeed","label":"Taillights Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"LightingStatusBrightnessHeadlightsOff","label":"Status Brightness (Headlights Off)","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusBrightnessHeadlightsOn","label":"Status Brightness (Headlights On)","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusShowSensorsWhileRunning","label":"Show Sensor Indicators While Running","group":"Lighting"},
+      {"id":"LightingStatusMotorUtilizationThreshold","label":"Motor Utilization Threshold","group":"Lighting","minimum":1500,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusRedBarPercentage","label":"Red Color Bar Percentage","group":"Lighting","minimum":0,"maximum":5000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusIdleTimeout","label":"Status Idle Timeout","group":"Lighting","minimum":0,"maximum":300,"step":1,"precision":0,"editor_step":10,"unit":"Scalar"},
+      {"id":"LightingStatusIdleMode","label":"Status Idle Mode","group":"Lighting","choices":[["Solid",true],["Fade",true],["Pulse",true],["Strobe",true],["Knight Rider",true],["Felony",true],["Rainbow Cycle",true],["Rainbow Fade",true],["Rainbow Roll",true]]},
+      {"id":"LightingStatusIdleBrightness","label":"Status Idle Brightness","group":"Lighting","minimum":0,"maximum":10000,"step":1,"precision":2,"editor_step":500,"unit":"Percent"},
+      {"id":"LightingStatusIdleColor1","label":"Status Idle Primary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingStatusIdleColor2","label":"Status Idle Secondary Color","group":"Lighting","choices":[["Black",true],["White (full)",true],["White (rgb)",true],["White (single)",true],["Red",true],["Ferrari",true],["Flame",true],["Coral",true],["Sunset",true],["Sunrise",true],["Gold",true],["Orange",true],["Yellow",true],["Banana",true],["Lime",true],["Acid",true],["Sage",true],["Green",true],["Mint",true],["Tiffany",true],["Cyan",true],["Steel",true],["Sky",true],["Azure",true],["Sapphire",true],["Blue",true],["Violet",true],["Amethyst",true],["Magenta",true],["Pink",true],["Fuchsia",true],["Lavender",true]]},
+      {"id":"LightingStatusIdleSpeed","label":"Status Idle Speed","group":"Lighting","minimum":0,"maximum":15000,"step":1,"precision":3,"editor_step":500,"unit":"Scalar"},
+      {"id":"PackageDisabled","label":"Disable Package","group":"Hardware","readOnly":true},
+      {"id":"PushbackHv","label":"High Voltage Threshold","group":"Limits","readOnly":true,"minimum":0,"maximum":15000,"step":1,"precision":2,"editor_step":5,"unit":"Volts"},
+      {"id":"PushbackLv","label":"Low Voltage Threshold","group":"Limits","readOnly":true,"minimum":0,"maximum":15000,"step":1,"precision":2,"editor_step":5,"unit":"Volts"},
+      {"id":"SensorsAdcchannel1","label":"ADC1 Switch Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":3300,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"SensorsAdcchannel2","label":"ADC2 Switch Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":3300,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"SensorsSwapFootpadAdcs","label":"Swap Footpad ADCs","group":"Hardware","readOnly":true},
+      {"id":"SensorsFootFaultBeepEnabled","label":"Beep on Sensor Fault","group":"Hardware"},
+      {"id":"HardwareBeeperEnabled","label":"Enable Beeper on Servo/PPM","group":"Hardware"},
+      {"id":"LightingHardwareMode","label":"LED Mode","group":"Hardware","readOnly":true,"restart":true,"choices":[["Off",false],["Internal",false],["External",false],["Internal and External",false]]},
+      {"id":"LightingHardwarePin","label":"LED Pin","group":"Hardware","readOnly":true,"restart":true,"choices":[["PPM/Servo pin",false],["Dedicated LED pin",false],["JetFleet F6 v1 pin",false]]},
+      {"id":"LightingHardwarePinConfig","label":"LED Pin Configuration","group":"Hardware","readOnly":true,"restart":true,"choices":[["Pullup to 5V",false],["No Pullup",false]]},
+      {"id":"LightingHardwareStatusOrder","label":"Status LED Strip Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["Not Present",false],["1st",false],["2nd",false],["3rd",false]]},
+      {"id":"LightingHardwareStatusCount","label":"Status LED Strip Length","group":"Hardware","readOnly":true,"restart":true,"minimum":0,"maximum":30,"step":1,"precision":0,"editor_step":1,"unit":"Scalar"},
+      {"id":"LightingHardwareStatusColorOrder","label":"Status LED Color Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["GRB",false],["GRBW",false],["RGB",false],["WRGB",false]]},
+      {"id":"LightingHardwareStatusReverse","label":"Reverse Status LED Direction","group":"Hardware","readOnly":true,"restart":true},
+      {"id":"LightingHardwareFrontOrder","label":"Front LED Strip Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["Not Present",false],["1st",false],["2nd",false],["3rd",false]]},
+      {"id":"LightingHardwareFrontCount","label":"Front LED Strip Length","group":"Hardware","readOnly":true,"restart":true,"minimum":0,"maximum":30,"step":1,"precision":0,"editor_step":1,"unit":"Scalar"},
+      {"id":"LightingHardwareFrontColorOrder","label":"Front LED Color Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["GRB",false],["GRBW",false],["RGB",false],["WRGB",false]]},
+      {"id":"LightingHardwareFrontReverse","label":"Reverse Front LED Direction","group":"Hardware","readOnly":true,"restart":true},
+      {"id":"LightingHardwareRearOrder","label":"Rear LED Strip Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["Not Present",false],["1st",false],["2nd",false],["3rd",false]]},
+      {"id":"LightingHardwareRearCount","label":"Rear LED Strip Length","group":"Hardware","readOnly":true,"restart":true,"minimum":0,"maximum":30,"step":1,"precision":0,"editor_step":1,"unit":"Scalar"},
+      {"id":"LightingHardwareRearColorOrder","label":"Rear LED Color Order","group":"Hardware","readOnly":true,"restart":true,"choices":[["GRB",false],["GRBW",false],["RGB",false],["WRGB",false]]},
+      {"id":"LightingHardwareRearReverse","label":"Reverse Rear LED Direction","group":"Hardware","readOnly":true,"restart":true},
+      {"id":"BmsEnabled","label":"Enable BMS Integration","group":"Battery","restart":true},
+      {"id":"BmsCellLvThreshold","label":"Cell Low Voltage Threshold","group":"Battery","minimum":2500,"maximum":4500,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"BmsCellHvThreshold","label":"Cell High Voltage Threshold","group":"Battery","minimum":2500,"maximum":4500,"step":1,"precision":3,"editor_step":100,"unit":"Volts"},
+      {"id":"BmsCellBalanceThreshold","label":"Cell Balance Threshold","group":"Battery","minimum":10,"maximum":1000,"step":1,"precision":3,"editor_step":50,"unit":"Volts"},
+      {"id":"BmsCellHtThreshold","label":"Cell High Temp Threshold","group":"Battery","minimum":0,"maximum":60,"step":1,"precision":0,"editor_step":5,"unit":"Celsius"},
+      {"id":"BmsCellLtThreshold","label":"Cell Low Temp Threshold","group":"Battery","minimum":-20,"maximum":20,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"BmsBmsHtThreshold","label":"BMS High Temp Threshold","group":"Battery","minimum":0,"maximum":80,"step":1,"precision":0,"editor_step":5,"unit":"Celsius"}
+    ],
+    "motor": [
+      {"id":"MotorDriveCurrentLimit","label":"Motor Current Max","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"MotorBrakingCurrentLimit","label":"Motor Current Max Brake","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"BatteryCurrentOutLimit","label":"Battery Current Max","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"BatteryCurrentInLimit","label":"Battery Current Max Regen","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"AbsoluteMotorCurrentLimit","label":"Absolute Maximum Current","group":"Limits","readOnly":true,"minimum":0,"maximum":500000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"InputVoltageMinimum","label":"Minimum Input Voltage","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"InputVoltageMaximum","label":"Maximum Input Voltage","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"BatteryCutbackStart","label":"Battery Voltage Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"BatteryCutbackEnd","label":"Battery Voltage Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"RegenerativeBatteryCutbackStart","label":"Battery Voltage Regen Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"RegenerativeBatteryCutbackEnd","label":"Battery Voltage Regen Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":11000,"step":1,"precision":1,"editor_step":10,"unit":"Volts"},
+      {"id":"FetTemperatureCutbackStart","label":"MOSFET Temp Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"FetTemperatureCutbackEnd","label":"MOSFET Temp Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"MotorTemperatureCutbackStart","label":"Motor Temp Cutoff Start","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"MotorTemperatureCutbackEnd","label":"Motor Temp Cutoff End","group":"Limits","readOnly":true,"minimum":0,"maximum":190,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"MotorPowerOutLimit","label":"Maximum Wattage","group":"Limits","readOnly":true,"minimum":0,"maximum":20000000,"step":1,"precision":1,"editor_step":10,"unit":"Watts"},
+      {"id":"RegenerativeMotorPowerLimit","label":"Maximum Braking Wattage","group":"Limits","readOnly":true,"minimum":0,"maximum":20000000,"step":1,"precision":1,"editor_step":10,"unit":"Watts"},
+      {"id":"MotorDriveCurrentLimitScale","label":"Max Current Scale","group":"Limits","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":5,"unit":"Scalar"},
+      {"id":"MotorBrakingCurrentLimitScale","label":"Min Current Scale","group":"Limits","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":5,"unit":"Scalar"},
+      {"id":"MotorPoleCount","label":"Motor Poles","group":"Hardware","readOnly":true,"minimum":2,"maximum":254,"step":2,"precision":0,"editor_step":2,"unit":"Raw"},
+      {"id":"MotorGearRatio","label":"Gear Ratio","group":"Hardware","readOnly":true,"minimum":100,"maximum":9999000,"step":1,"precision":3,"editor_step":100,"unit":"Scalar"},
+      {"id":"WheelDiameter","label":"Wheel Diameter","group":"Hardware","readOnly":true,"minimum":100,"maximum":999900000,"step":1,"precision":2,"editor_step":100,"unit":"Millimetres"},
+      {"id":"BatteryChemistry","label":"Battery Type","group":"Battery","readOnly":true,"choices":[["Lithium-ion",true],["Lithium iron phosphate",true],["Lead-acid",true]]},
+      {"id":"BatterySeriesCellCount","label":"Battery Cells Series","group":"Battery","readOnly":true,"minimum":1,"maximum":255,"step":1,"precision":0,"editor_step":1,"unit":"Raw"},
+      {"id":"BatteryCapacity","label":"Battery Capacity","group":"Battery","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":3,"editor_step":100,"unit":"AmpHours"},
+      {"id":"BmsType","label":"BMS Type","group":"Battery","readOnly":true,"choices":[["None",true],["VESC BMS",true]]},
+      {"id":"BmsTemperatureLimitingEnabled","label":"BMS temperature limiting","group":"Battery","readOnly":true},
+      {"id":"BmsSocLimitingEnabled","label":"BMS state-of-charge limiting","group":"Battery","readOnly":true},
+      {"id":"BmsMinimumCellVoltageLimitingEnabled","label":"BMS minimum-cell-voltage limiting","group":"Battery","readOnly":true},
+      {"id":"BmsMaximumCellVoltageLimitingEnabled","label":"BMS maximum-cell-voltage limiting","group":"Battery","readOnly":true},
+      {"id":"BmsTemperatureLimitStart","label":"Temperature Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":99,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"BmsTemperatureLimitEnd","label":"Temperature Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":99,"step":1,"precision":0,"editor_step":1,"unit":"Celsius"},
+      {"id":"BmsSocLimitStart","label":"SOC Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":1,"unit":"Scalar"},
+      {"id":"BmsSocLimitEnd","label":"SOC Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":2,"editor_step":1,"unit":"Scalar"},
+      {"id":"BmsCellMinimumVoltageLimitStart","label":"VCell Min Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCellMinimumVoltageLimitEnd","label":"VCell Min Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCellMaximumVoltageLimitStart","label":"VCell Max Limit Start","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCellMaximumVoltageLimitEnd","label":"VCell Max Limit End","group":"Battery","readOnly":true,"minimum":0,"maximum":600,"step":1,"precision":2,"editor_step":10,"unit":"Volts"},
+      {"id":"BmsCanForwardMode","label":"Forward CAN to Local","group":"Battery","readOnly":true,"choices":[["Disabled",false],["USB Only",false],["Any Interface",false]]}
+    ],
+    "app": [
+      {"id":"ControllerId","label":"VESC ID","group":"Hardware","readOnly":true,"minimum":0,"maximum":255,"step":1,"precision":0,"editor_step":1,"unit":"Raw"},
+      {"id":"CommandTimeout","label":"Timeout","group":"Limits","readOnly":true,"minimum":0,"maximum":30000000,"step":1,"precision":0,"editor_step":1,"unit":"Milliseconds"},
+      {"id":"CommandTimeoutBrakeCurrent","label":"Timeout Brake Current","group":"Limits","readOnly":true,"minimum":0,"maximum":50000,"step":1,"precision":2,"editor_step":100,"unit":"Amperes"},
+      {"id":"CanStatusRate1","label":"Can Status Rate 1","group":"Hardware","readOnly":true,"minimum":0,"maximum":10000,"step":1,"precision":0,"editor_step":1,"unit":"Hertz"},
+      {"id":"CanStatusRate2","label":"Can Status Rate 2","group":"Hardware","readOnly":true,"minimum":0,"maximum":10000,"step":1,"precision":0,"editor_step":1,"unit":"Hertz"},
+      {"id":"CanBaudRate","label":"CAN Baud Rate","group":"Hardware","readOnly":true,"choices":[["CAN_BAUD_125K",false],["CAN_BAUD_250K",false],["CAN_BAUD_500K",false],["CAN_BAUD_1M",false],["CAN_BAUD_10K",false],["CAN_BAUD_20K",false],["CAN_BAUD_50K",false],["CAN_BAUD_75K",false],["CAN_BAUD_100K",false]]},
+      {"id":"CanMode","label":"CAN Mode","group":"Hardware","readOnly":true,"choices":[["VESC",false],["UAVCAN",false],["Comm Bridge",false],["Unused",false],["UAVCAN and VESC",false]]},
+      {"id":"ApplicationToUse","label":"APP to Use","group":"Hardware","readOnly":true,"choices":[["No App",false],["PPM",false],["ADC",false],["UART",false],["PPM and UART",false],["ADC and UART",false],["Nunchuk (I2C, Nyko Kama)",false],["NRF",false],["Custom User App",false],["PAS",false],["ADC and PAS",false]]},
+      {"id":"KillSwitchMode","label":"Kill Switch Mode","group":"Hardware","readOnly":true,"choices":[["Disabled",false],["PPM Low",false],["PPM High",false],["ADC2 Low",false],["ADC2 High",false]]},
+      {"id":"PpmControlMode","label":"PPM · Control Type","group":"Hardware","readOnly":true,"choices":[["Off",false],["Current",false],["Current No Reverse",false],["Current No Reverse With Brake",false],["Duty Cycle",false],["Duty Cycle No Reverse",false],["PID Speed Control",false],["PID Speed Control No Reverse",false],["Current Hyst Reverse With Brake",false],["Current Smart Reverse",false],["PID Position Control: 180°",false],["PID Position Control: 360°",false]]},
+      {"id":"PpmHysteresis","label":"PPM · Input Deadband","group":"Hardware","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"PpmPulseStart","label":"PPM · Pulselength Start","group":"Hardware","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":4,"editor_step":1000,"unit":"Milliseconds"},
+      {"id":"PpmPulseEnd","label":"PPM · Pulselength End","group":"Hardware","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":4,"editor_step":1000,"unit":"Milliseconds"},
+      {"id":"PpmPulseCenter","label":"PPM · Pulselength Center","group":"Hardware","readOnly":true,"minimum":0,"maximum":1000000,"step":1,"precision":4,"editor_step":1000,"unit":"Milliseconds"},
+      {"id":"PpmSafeStart","label":"PPM · Safe Start","group":"Hardware","readOnly":true,"choices":[["Disabled",true],["Regular",true],["No Fault",true]]},
+      {"id":"PpmRampTimePositive","label":"PPM · Positive Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"PpmRampTimeNegative","label":"PPM · Negative Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"AdcControlMode","label":"ADC · Control Type","group":"Hardware","readOnly":true,"choices":[["Off",false],["Current",false],["Current Reverse Center",false],["Current Reverse Button",false],["Current Reverse ADC2 Brake Button",false],["Current Reverse Button Brake Center",false],["Current No Reverse Brake Center",false],["Current No Reverse Brake Button",false],["Current No Reverse Brake ADC2",false],["Duty Cycle",false],["Duty Cycle Reverse Center",false],["Duty Cycle Reverse Button",false],["PID Speed",false],["PID Speed Reverse Center",false],["PID Speed Reverse Button",false]]},
+      {"id":"AdcHysteresis","label":"ADC · Input Deadband","group":"Hardware","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"AdcVoltageStart","label":"ADC · ADC1 Start Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":330,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcVoltageEnd","label":"ADC · ADC1 End Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":330,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcVoltageMinimum","label":"ADC · ADC1 Abs Min Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":330,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcVoltageMaximum","label":"ADC · ADC1 Abs Max Voltage","group":"Hardware","readOnly":true,"minimum":0,"maximum":360,"step":1,"precision":2,"editor_step":1,"unit":"Volts"},
+      {"id":"AdcSafeStart","label":"ADC · Safe Start","group":"Hardware","readOnly":true,"choices":[["Disabled",true],["Regular",true],["No Fault",true]]},
+      {"id":"AdcRampTimePositive","label":"ADC · Positive Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"AdcRampTimeNegative","label":"ADC · Negative Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"NunchukControlMode","label":"Nunchuk · Control Type","group":"Hardware","readOnly":true,"choices":[["Off",false],["Current",false],["Current No Reverse",false],["Current Bidirectional",false]]},
+      {"id":"NunchukHysteresis","label":"Nunchuk · Input Deadband","group":"Hardware","readOnly":true,"minimum":0,"maximum":100,"step":1,"precision":0,"editor_step":1,"unit":"Percent"},
+      {"id":"NunchukRampTimePositive","label":"Nunchuk · Positive Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"NunchukRampTimeNegative","label":"Nunchuk · Negative Ramping Time","group":"Hardware","readOnly":true,"minimum":0,"maximum":100000,"step":1,"precision":2,"editor_step":10,"unit":"Seconds"},
+      {"id":"ImuType","label":"IMU · IMU Type","group":"Hardware","readOnly":true,"choices":[["IMU_TYPE_OFF",false],["IMU_TYPE_INTERNAL",false],["IMU_TYPE_EXTERNAL_MPU9X50",false],["IMU_TYPE_EXTERNAL_ICM20948",false],["IMU_TYPE_EXTERNAL_BMI160",false],["IMU_TYPE_EXTERNAL_LSM6DS3",false]]},
+      {"id":"ImuMode","label":"IMU · IMU AHRS Mode","group":"Hardware","readOnly":true,"choices":[["AHRS_MODE_MADGWICK",true],["AHRS_MODE_MAHONY",true],["AHRS_MODE_MADGWICK_FUSION",true]]},
+      {"id":"ImuFilter","label":"IMU · Accel/Gyro Filter","group":"Hardware","readOnly":true,"choices":[["IMU_FILTER_LOW",true],["IMU_FILTER_MEDIUM",true],["IMU_FILTER_HIGH",true]]},
+      {"id":"ImuSampleRate","label":"IMU · Sample Rate","group":"Hardware","readOnly":true,"minimum":1,"maximum":10000,"step":1,"precision":0,"editor_step":10,"unit":"Hertz"},
+      {"id":"ImuUseMagnetometer","label":"IMU · Use magnetometer","group":"Hardware","readOnly":true}
+    ]
+  }</script>
   <header>
     <nav id="pick" aria-label="View"></nav>
     <nav id="states" aria-label="Ride state"></nav>
@@ -1960,7 +2204,7 @@
         rect(0, 469, 390, 32, "#121019")
       );
     }
-    function horizon(period = time) {
+    function horizon(period = time, marker = 20) {
       const p = sceneColors(season, period);
       const c = p.accent,
         ink = "#fff5e8",
@@ -1993,7 +2237,7 @@
           txt(367, 555, val(bat), 54, ink, 600, "end", -2.6) +
           rect(24, 572, 150, 6, "#413648", 3) +
           rect(24, 572, (room || 0) * 1.5, 6, accent, 3) +
-          line(54, 568, 54, 582, "#ff6657", 2) +
+          line(24 + 1.5 * marker, 568, 24 + 1.5 * marker, 582, "#ff6657", 2) +
           rect(215, 572, 151, 6, "#413648", 3) +
           rect(215, 572, (bat || 0) * 1.51, 6, ink, 3) +
           line(24, 612, 366, 612, "#382e3b") +
@@ -2454,11 +2698,13 @@
         Connect: ["garage", "vehicle", "scan"],
         Map: ["map", "history", "detail"],
         Charging: ["charging", "spot", "editor"],
-        Vehicle: ["tune", "pack", "cells"],
-        Board: ["board", "drive", "debug"],
+        Tune: ["tune", "deck", "board", "scooter", "ebike", "emoto"],
+        Pack: ["pack", "cells", "cell"],
+        Drivetrain: ["drive", "kind", "review"],
+        Controls: ["alternate", "catalog", "editSetting"],
         More: ["more", "lights", "camera"],
         Media: ["player", "music", "watch"],
-        Setup: ["setup", "display", "alarms"],
+        Phone: ["alarms", "display", "access"],
         Captures: ["captures", "record", "evidence"],
         Recovery: ["permission", "unknown", "sync"],
       };
@@ -2473,7 +2719,14 @@
         cameraOffline: "Camera offline",
         unsaved: "Ride save failed",
         accessory: "Watch connections",
-        auto: "Ride recording",
+        alternate: "EUC · alternate controls",
+        deck: "Skateboard",
+        scooter: "Scooter",
+        ebike: "E-bike",
+        emoto: "E-moto",
+        catalog: "Vehicle settings",
+        editSetting: "Edit setting",
+        settingReview: "Review setting",
         reportReview: "Review report",
         finishRide: "Finish ride",
         discard: "Discard ride",
@@ -2499,14 +2752,14 @@
         report: "Report a spot",
         sync: "Sync issues",
         account: "Community account",
-        tune: "Tune",
+        tune: "EUC",
         alarms: "Phone alarms",
         pack: "Pack",
         cells: "Cell map",
         cell: "Cell detail",
         unknown: "Unknown topology",
         nodata: "No pack data",
-        board: "Board settings",
+        board: "Onewheel / Refloat",
         drive: "Drivetrain",
         kind: "Vehicle type",
         remote: "Phone control",
@@ -2518,7 +2771,6 @@
         player: "Now playing",
         music: "Music settings",
         watch: "Watches",
-        setup: "Setup",
         display: "Ride display",
         access: "Permissions",
         captures: "Bluetooth captures",
@@ -2536,7 +2788,7 @@
         map: icons[1],
         tune: icons[2],
         more: icons[3],
-        setup: icons[4],
+        gear: icons[4],
         x: icons[5],
         back: "M15 5l-7 7 7 7",
         next: "M9 5l7 7-7 7",
@@ -2596,6 +2848,7 @@
       const page = (title, sub, content, action = "", root = false) =>
         header(title, sub, action, root) + `<div class="pad">${content}</div>`;
       function dock(s) {
+        if (s.preview) return btn("back", "Close preview", "returnPreview");
         const tabs = s.offline ? ["devices", "map", "more"] : ["ride", "map", "tune", "more"];
         const active = [
           "map",
@@ -2613,7 +2866,22 @@
           "discard",
         ].includes(s.id)
           ? "map"
-          : ["tune", "board", "kind", "drive", "alarms"].includes(s.id)
+          : [
+                ...tunePages,
+                "kind",
+                "drive",
+                "alarms",
+                "catalog",
+                "editSetting",
+                "settingReview",
+                "pack",
+                "cells",
+                "cell",
+                "remote",
+                "debug",
+                "review",
+                "display",
+              ].includes(s.id) && !s.offline
             ? "tune"
             : ["devices", "ride", "scan", "permission"].includes(s.id)
               ? s.offline
@@ -2625,8 +2893,8 @@
           tabs
             .map((id) =>
               btn(
-                id === "tune" && s.board ? "board" : id,
-                ic(id) + (id === "map" ? "Map" : titles[id]),
+                id === "tune" ? tunePages[s.vehicleIndex] : id,
+                ic(id) + (id === "map" ? "Map" : id === "tune" ? "Tune" : titles[id]),
                 "",
                 id === active ? 'aria-current="page"' : "",
               ),
@@ -2642,10 +2910,24 @@
           dot(x, y, r * 0.71, "#282534") +
           dot(x, y, r * 0.45, "#0f1019") +
           dot(x, y, r * 0.21, c);
+        if (kind >= 4) {
+          const outline =
+            kind === 4
+              ? "M15 60H65L76 46L72 12H59M72 12L84 60"
+              : "M18 57L35 31L48 57H18M35 31H70L48 57M84 57L65 16H78M35 31L29 19M22 19H38";
+          return svg(
+            100,
+            82,
+            wheel(17, 58, kind === 4 ? 10 : 14) +
+              wheel(83, 58, kind === 4 ? 10 : 14) +
+              path(outline, "none", c, 4, 'stroke-linejoin="round" stroke-linecap="round"') +
+              (kind === 6 ? path("M22 23L47 28L65 19L70 35L51 50L36 45Z", c) : ""),
+          );
+        }
         return svg(
           100,
           82,
-          kind === 0
+          kind === 0 || kind === 3
             ? wheel(50, 47, 32) +
                 path(
                   "M16 43L21 22 31 9H66L79 20 84 50 74 49 68 35 40 32 30 53 16 49Z",
@@ -2668,11 +2950,11 @@
                 rect(28, 48, 44, 7, "#494859", 2),
         );
       }
-      const vehicles = ["NOSFET Aero", "Trail board", "City deck"];
+      const vehicles = ["EUC", "Onewheel", "Skateboard", "EUC", "Scooter", "E-bike", "E-moto"];
       const vehicleRow = (j, sub, id = "vehicle", title = vehicles[j]) =>
         btn(
           id,
-          `<div style="width:19cqw">${vehicle(j, ["var(--accent)", "#95e5d9", "#c39afd"][j])}</div><span>${escapeText(title)}<small>${sub}</small></span>${ic("next")}`,
+          `<div style="width:19cqw">${vehicle(j, ["var(--accent)", "#95e5d9", "#c39afd"][j % 3])}</div><span>${escapeText(title)}<small>${sub}</small></span>${ic("next")}`,
           "row",
           `data-vehicle="${j}"`,
         );
@@ -2813,11 +3095,206 @@
       }
       const miniShare = (i) =>
         stats(["Distance", ["14.8 mi", "10.6 mi", "22.4 mi"][i]], ["Time", ["42:18", "35:02", "1:06:48"][i]]);
+      // Snapshot of the Rust mobile-visible descriptors. See the walkthrough README.
+      const catalogs = JSON.parse(document.getElementById("settings-data").textContent);
+      const sources = [["aero"], ["refloat"], ["motor", "app"], ["falcon"], ["motor"], [], ["app"]];
+      const tunePages = ["tune", "board", "deck", "alternate", "scooter", "ebike", "emoto"];
+      const kinds = [
+        "Electric unicycle",
+        "Refloat",
+        "Electric skateboard",
+        "Electric unicycle",
+        "Electric scooter",
+        "Electric bicycle",
+        "Electric motorcycle",
+      ];
+      const sections = {
+        Interface: "Lights, sound and display",
+        Riding: "Pedals",
+        Limits: "Limits and alarms",
+        Modes: "Other settings",
+        Haptics: "Haptics",
+        Remote: "Remote",
+        Hardware: "Hardware",
+        Battery: "Battery",
+        Lighting: "Lighting",
+      };
+      const units = {
+        Percent: "%",
+        PwmDutyPercent: "% duty",
+        Degrees: "°",
+        KilometresPerHour: " km/h",
+        Seconds: " s",
+        Minutes: " min",
+        Volts: " V",
+        Amperes: " A",
+        Hertz: " Hz",
+        DegreesPerSecond: "°/s",
+        Celsius: "°C",
+        Watts: " W",
+        Milliseconds: " ms",
+        Millimetres: " mm",
+        AmpHours: " Ah",
+      };
+      const unitOf = (d) => units[d.unit] || "";
+      const scaled = (d, x) => x / 10 ** d.precision;
+      const sourceName = {
+        aero: "Wheel",
+        falcon: "Wheel",
+        refloat: "Refloat",
+        motor: "Motor controller",
+        app: "VESC app",
+      };
+      const settingsFor = (s) =>
+        sources[s.vehicleIndex].flatMap((source) => catalogs[source].map((d) => ({ ...d, source })));
+      const selectedSetting = (s) => settingsFor(s).find((d) => d.id === s.setting);
+      function settingEditor(s, name) {
+        const d = selectedSetting(s);
+        const title = escapeText(d.label);
+        const footer = d.restart ? note("This setting requires a restart.") : "";
+        const header = name + " · " + sourceName[d.source];
+        if (s.id === "settingReview")
+          return page(
+            "Review change",
+            header,
+            pair(title, escapeText(s.draft)) +
+              note("Preview only. No command has been sent.") +
+              (d.submissionOnly ? note("This control has no matching readback.") : "") +
+              footer +
+              cta("back", "Edit value") +
+              cta("cancelSetting", "Discard draft", true),
+          );
+        if (d.readOnly)
+          return page(
+            title,
+            header,
+            pair("Access", "Read only") +
+              note(
+                ["motor", "app"].includes(d.source)
+                  ? "The controller hasn’t reported a parked, disengaged state."
+                  : "This field is read only for this configuration.",
+              ) +
+              cta("back", "Back", true),
+          );
+        const choice = (label, editable) =>
+          btn("draftSetting", escapeText(label), "minor", editable ? "" : "disabled");
+        const numeric = d.minimum !== undefined;
+        const editor = numeric
+          ? `<label>New value${unitOf(d) ? " (" + unitOf(d).trim() + ")" : ""}<input data-number type="number" inputmode="decimal" required min="${scaled(d, d.minimum)}" max="${scaled(d, d.maximum)}" step="${scaled(d, d.step)}" value="${s.number ?? ""}"></label>` +
+            "<p>" +
+            scaled(d, d.minimum) +
+            " – " +
+            scaled(d, d.maximum) +
+            unitOf(d) +
+            "</p>" +
+            cta("draftSetting", "Review change") +
+            (d.off ? choice("Off", true) : "")
+          : (
+              d.choices || [
+                ["Off", true],
+                ["On", true],
+              ]
+            )
+              .map(([label, w]) => choice(label, w))
+              .join("");
+        return page(
+          title,
+          header,
+          pair("Current value", d.submissionOnly ? "No readback" : "Waiting for data") +
+            editor +
+            footer +
+            cta("cancelSetting", "Cancel", true),
+        );
+      }
+      function settingsIndex(s, name, search) {
+        const rows = settingsFor(s).filter((d) => !s.section || d.group === s.section);
+        const item = (d) =>
+          btn(
+            "editSetting",
+            "<span>" +
+              escapeText(d.label) +
+              "<small>" +
+              sourceName[d.source] +
+              " · " +
+              (d.readOnly ? "Read only" : sections[d.group]) +
+              "</small></span>" +
+              ic("next"),
+            "row",
+            `data-setting="${d.id}"`,
+          );
+        return page(
+          s.section ? sections[s.section] : "All settings",
+          name,
+          search("settings") + rows.map(item).join(""),
+        );
+      }
+      function tune(s, name, intro) {
+        const j = s.vehicleIndex;
+        const descriptors = settingsFor(s);
+        const headlight = descriptors.find((d) => d.id === "HighBeam" || d.id === "Headlight");
+        const group = (key, icon, label = sections[key]) =>
+          btn(
+            "catalog",
+            ic(icon) + "<span>" + label + "</span>" + ic("next"),
+            "row",
+            `data-section="${key}"`,
+          );
+        const lamp = headlight
+          ? `<div class="pair lamp"><span>${ic("lights")} Headlight</span>${["Off", "On"].map((v) => btn("lamp", v, "minor", `data-setting="${headlight.id}"`)).join("")}</div><p role="status">${s.lamp || ""}</p>`
+          : "";
+        const standard = [2, 4, 6].includes(j);
+        const tools = standard
+          ? row("drive", "tune", "Drivetrain") +
+            row("kind", "edit", "Vehicle type") +
+            (descriptors.some((d) => d.group === "Battery") ? group("Battery", "pack") : "") +
+            group("Limits", "bell") +
+            (j === 2 && s.profile.kind === "Skateboard" ? row("remote", "screen") : "")
+          : j === 5
+            ? note(
+                "No controller settings available. You can still change phone alarms and the Ride display.",
+              )
+            : j === 1
+              ? group("Haptics", "signal") +
+                group("Limits", "bell") +
+                group("Lighting", "lights") +
+                group("Remote", "screen")
+              : lamp +
+                (j === 0 ? row("pack", "pack", "Battery pack", "78% · Group voltages") : "") +
+                group("Riding", "tune") +
+                group("Limits", "bell", "Wheel limits and alarms");
+        return page(
+          "Tune",
+          name + (j === 1 ? " · Refloat" : "") + (s.demo ? " · Demo" : ""),
+          tools +
+            (descriptors.length
+              ? row(
+                  "catalog",
+                  "more",
+                  j === 1 ? "All Refloat settings" : standard ? "Controller settings" : "All wheel settings",
+                )
+              : "") +
+            (s.board ? row("debug", "signal", "VESC debug") : "") +
+            intro("On this phone") +
+            row(
+              "alarms",
+              "bell",
+              "Phone alarms",
+              s.profile["Phone-generated alarms"] === false
+                ? "Off"
+                : s.profile.duty + "% duty · " + (100 - s.profile.duty) + "% headroom",
+            ) +
+            row("display", "screen", "Ride display", "Horizon · " + (s.profile.Indicator || 20) + "% marker"),
+          round("garage", "garage", "Switch vehicle"),
+          true,
+        );
+      }
+
       function content(s) {
-        const { id, vehicleIndex: j } = s,
-          name = escapeText(s.nicknames[j]),
+        const { id } = s,
+          j = ["vehicle", "remove"].includes(id) ? s.managed : s.vehicleIndex,
+          name = escapeText(s.nicknames[j] === vehicles[j] ? s.profiles[j].kind : s.nicknames[j]),
           c = "var(--accent)";
-        const settings = round("setup", "setup", "Setup");
+
         const [place, distance, outlets, directions] = spotsData[s.spot];
         const spots = spotsData
           .map(([t, d, n], i) =>
@@ -2842,11 +3319,11 @@
               "Devices",
               "Bluetooth on",
               vehicleRow(0, "Out of reach · Last connected", "ride") +
-                note("Couldn’t connect to Aero. Check that it’s awake and nearby.") +
+                note("Couldn’t connect to your EUC. Check that it’s awake and nearby.") +
                 cta("ride", "Retry") +
                 row("garage", "garage", "Choose another vehicle") +
                 row("map", "map", "Continue with GPS"),
-              settings,
+              "",
               true,
             );
           case "pairLights":
@@ -2903,7 +3380,7 @@
                   'data-trip="0"',
                 ) +
                 row("demo", "play", "Try a demo"),
-              settings,
+              "",
               true,
             );
           }
@@ -2911,7 +3388,10 @@
             return page(
               "Nearby",
               "Scanning for vehicles…",
-              vehicles.map((_, i) => vehicleRow(i, "Tap to connect", "ride")).join("") +
+              vehicles
+                .slice(0, 3)
+                .map((_, i) => vehicleRow(i, "Tap to connect", "ride"))
+                .join("") +
                 cta("devices", "Stop scan", true) +
                 row("permission", "devices", "Can’t find a vehicle?"),
             );
@@ -2928,21 +3408,17 @@
             return page(
               "Demo",
               "Simulated vehicles",
-              vehicles
-                .map((_, i) =>
-                  vehicleRow(i, ["Electric unicycle", "One wheel", "Electric skateboard"][i], "ride"),
-                )
-                .join(""),
+              [0, 2, 1, 4, 5, 6].map((i) => vehicleRow(i, kinds[i], "ride")).join(""),
             );
           case "garage": {
-            const saved = vehicles.map((_, i) => i).filter((i) => !s.removed.includes(i));
+            const saved = [0, 1, 2].filter((i) => !s.removed.includes(i));
             return page(
               "Garage",
               saved.length + " saved " + (saved.length === 1 ? "vehicle" : "vehicles"),
               saved
                 .map(
                   (i) =>
-                    `<div class="inline">${vehicleRow(i, ["Electric unicycle", "One wheel", "E-skate"][i], "ride", s.nicknames[i])}${btn("vehicle", ic("edit"), "round", `data-vehicle="${i}" aria-label="Manage ${vehicles[i]}"`)}</div>`,
+                    `<div class="inline">${vehicleRow(i, kinds[i], "ride", s.nicknames[i])}${btn("vehicle", ic("edit"), "round", `data-vehicle="${i}" aria-label="Manage ${vehicles[i]}"`)}</div>`,
                 )
                 .join("") +
                 (saved.length
@@ -2950,7 +3426,6 @@
                   : note("Find your first vehicle or try the demo.")) +
                 cta("scan", "Find another vehicle") +
                 row("demo", "play", "Try a demo"),
-              settings,
             );
           }
           case "vehicle":
@@ -2959,7 +3434,7 @@
               "Saved vehicle",
               `<div style="width:36cqw;margin:0 auto">${vehicle(j, c)}</div>` +
                 field("Nickname", vehicles[j]) +
-                pair("Type", ["EUC", "One wheel", "E-skate"][j]) +
+                pair("Type", s.profiles[j].kind) +
                 cta("ride", "Connect") +
                 cta("rename", "Save nickname", true) +
                 row("remove", "x", "Remove from Garage") +
@@ -2974,18 +3449,18 @@
                 cta("forget", "Remove from Garage", true),
             );
           case "ride":
-            return `${horizon()
-              .replace("NOSFET Aero", () => vehicles[j])
+            return `${horizon(time, s.profile.Indicator || 20)
+              .replace("NOSFET Aero", () => name)
               .replace(
                 "PWM headroom",
                 s.board ? "Headroom" : "PWM headroom",
-              )}${btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}`;
+              )}${s.preview ? "" : btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${s.preview ? "" : btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}`;
           case "map": {
             const live = s.recording === "Recording",
               idle = s.recording === "Ready";
             return (
               atlas(id, 0, !idle, s.follow && !idle) +
-              `<div class="pad drawer"><div class="inline"><span class="badge">${s.recording} · ${s.offline ? "GPS" : vehicles[j]}</span><b>${idle ? "00:00" : "42:18"}</b></div>${idle ? cta("resumeRide", "Start ride") + btn("detail", ic("history") + " Last ride · Creek Path", "row", 'data-trip="0"') : stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"]) + `<div class="switcher">${cta(live ? "pauseRide" : "resumeRide", live ? "Pause" : "Resume") + cta("finishRide", "Stop", true)}</div>`}${`<div class="inline">${row("player", "music", s.song ? "Long Way Home" : "Afterglow", "Juniper Radio")}${round("play", s.play ? "pause" : "play", s.play ? "Pause music" : "Play music")}</div>`}</div>`
+              `<div class="pad drawer"><div class="inline"><span class="badge">${s.recording} · ${s.offline ? "GPS" : name}</span><b>${idle ? "00:00" : "42:18"}</b></div>${idle ? cta("resumeRide", "Start ride") + btn("detail", ic("history") + " Last ride · Creek Path", "row", 'data-trip="0"') : stats(["Distance", "14.8 mi"], ["Avg speed", "21 mph"], ["Climb", "612 ft"]) + `<div class="switcher">${cta(live ? "pauseRide" : "resumeRide", live ? "Pause" : "Resume") + cta("finishRide", "Stop", true)}</div>`}${`<div class="inline">${row("player", "music", s.song ? "Long Way Home" : "Afterglow", "Juniper Radio")}${round("play", s.play ? "pause" : "play", s.play ? "Pause music" : "Play music")}</div>`}</div>`
             );
           }
           case "finishRide":
@@ -3083,7 +3558,7 @@
                 pair("Your edit", escapeText(s.prefs.Outlets || outlets) + " outlets") +
                 pair("Community", "1 outlet") +
                 cta("editor", "Review edit") +
-                row("account", "setup", "Community account"),
+                row("account", "bolt", "Community account"),
             );
           case "account":
             return page(
@@ -3092,41 +3567,30 @@
               pair("Account", "Deletion pending") +
                 row("sync", "signal", "Review sync issues") +
                 note("Account deletion is pending. Check the request before trying again.") +
-                cta("setup", "Return to Setup", true),
+                cta("back", "Back", true),
             );
 
           case "tune":
-            return page(
-              "Tune",
-              name,
-              intro("Ride alerts") +
-                row(
-                  "alarms",
-                  "bell",
-                  "Phone alarms",
-                  s.prefs["Phone-generated alarms"] === false ? "Off" : "PWM duty · " + s.duty + "%",
-                ) +
-                row(
-                  "display",
-                  "screen",
-                  "Ride display",
-                  "Horizon · " + (s.prefs.Indicator || 20) + "% headroom",
-                ) +
-                intro("Wheel") +
-                note("This wheel hasn’t reported editable settings. You can still adjust phone alerts.") +
-                row("pack", "pack", "Battery pack", "View cell groups") +
-                row("lights", "lights", "Lighting", "Accessory controls"),
-              round("garage", "garage", "Switch vehicle"),
-              true,
-            );
+          case "alternate":
+          case "scooter":
+          case "ebike":
+          case "emoto":
+          case "deck":
+          case "board":
+            return tune(s, name, intro);
+          case "catalog":
+            return settingsIndex(s, name, search);
+          case "editSetting":
+          case "settingReview":
+            return settingEditor(s, name);
           case "alarms":
             return page(
               "Phone alarms",
               name,
               check("Phone-generated alarms", true) +
                 intro("PWM alarm threshold") +
-                `<div class="big"><output>${s.duty}%</output></div><input data-duty aria-label="PWM duty" type="range" min="1" max="100" value="${s.duty}"><p class="equivalent">${100 - s.duty}% headroom remaining</p>` +
-                note("The phone uses ride data. Your wheel can warn or tilt back at different thresholds.") +
+                `<div class="big"><output>${s.profile.duty}%</output></div><input data-duty aria-label="PWM duty" type="range" min="1" max="100" value="${s.profile.duty}"><p class="equivalent">${100 - s.profile.duty}% headroom remaining</p>` +
+                note("The phone uses ride data. Vehicle warnings are configured separately.") +
                 row("access", "bell", "Notifications", "Alerts and sound allowed") +
                 cta("ride", "Preview alarm"),
             );
@@ -3199,44 +3663,29 @@
                 ) +
                 cta("ride", "Return to Ride"),
             );
-          case "board":
-            return page(
-              "Tune",
-              name,
-              intro("Board") +
-                row("kind", "edit", "Vehicle type", j === 2 ? "E-skate" : "One wheel") +
-                row("drive", "tune", "Drivetrain", "Wheel size and gearing") +
-                row("remote", "screen", "Phone control", "Unavailable while moving") +
-                intro("Ride") +
-                row("display", "ride") +
-                row("alarms", "bell") +
-                row("debug", "signal", "VESC debug", "Controller and footpad readings"),
-              round("garage", "garage", "Garage"),
-              true,
-            );
           case "drive":
             return page(
               "Drivetrain",
-              "Board profile",
-              field("Wheel diameter (mm)", "280") +
-                field("Motor pole pairs", "15") +
-                field("Motor to wheel ratio", "1.0") +
-                note("These values affect the speed and distance shown for this board.") +
+              name + " · Local profile",
+              field("Wheel diameter (mm)", "90") +
+                field("Motor pole pairs", "7") +
+                field("Motor to wheel ratio", "2.5") +
+                note("These values affect speed and distance on this phone.") +
                 cta("review", "Review changes") +
-                cta("board", "Cancel", true),
+                cta("cancelDrive", "Cancel", true),
             );
           case "review":
             return page(
               "Review changes",
               "Drivetrain",
               Object.entries({
-                "Wheel diameter (mm)": "280",
-                "Motor pole pairs": "15",
-                "Motor to wheel ratio": "1.0",
+                "Wheel diameter (mm)": "90",
+                "Motor pole pairs": "7",
+                "Motor to wheel ratio": "2.5",
               })
-                .map(([field, initial]) => pair(field, escapeText(s.prefs[field] || initial)))
+                .map(([field, initial]) => pair(field, escapeText(s.profile[field] || initial)))
                 .join("") +
-                note("Preview only. No values have been sent to the board.") +
+                note("Preview only. This profile changes how the phone calculates speed and distance.") +
                 cta("back", "Edit values"),
             );
           case "reportReview":
@@ -3253,11 +3702,18 @@
             return page(
               "Vehicle type",
               name,
-              intro("Current profile") +
-                pair("Type", j === 2 ? "E-skate" : "One wheel") +
-                note("Check the vehicle before switching profiles.") +
-                row("garage", "garage", "Choose a saved vehicle") +
-                cta("board", "Keep current type"),
+              intro("What do you ride?") +
+                ["EUC", "Skateboard", "Onewheel", "Scooter", "E-bike", "E-moto"]
+                  .map((kind) =>
+                    btn(
+                      "classify",
+                      ic("ride") + "<span>" + kind + "</span>" + (kind === s.profile.kind ? ic("check") : ""),
+                      "row",
+                      `data-kind="${kind}"`,
+                    ),
+                  )
+                  .join("") +
+                note("This choice stays with this vehicle. It does not change the controller."),
             );
           case "remote":
             return page(
@@ -3295,18 +3751,13 @@
                   .join("")}</div>` +
                 list([
                   ["garage", "garage", "Garage", "Switch or manage vehicles"],
-                  ...(s.offline
-                    ? []
-                    : [
-                        s.board
-                          ? ["debug", "signal"]
-                          : ["pack", "pack", "Battery pack", "78% · Group voltages"],
-                      ]),
                   ["player", "music", "Music", s.song ? "Long Way Home" : "Afterglow"],
-                  ["setup", "setup"],
                   ["captures", "signal"],
+                  ["access", "bell"],
+                  ["account", "bolt"],
+                  ["help", "more"],
                 ]),
-              settings,
+              "",
               true,
             );
           case "lights":
@@ -3345,7 +3796,7 @@
               "Now playing",
               "Live player · Apple Music",
               `<div style="position:relative;isolation:isolate;margin:0 auto 5cqw;width:60cqw;height:57cqw;overflow:hidden;border-radius:4cqw">${sky(56, 372)}<div style="font-size:7cqw;letter-spacing:-.38cqw;padding:3cqw">Juniper<br>Radio</div></div><h2>${s.song ? "Long Way Home" : "Afterglow"}</h2><small>Juniper Radio</small><div class="inline" style="margin:4cqw auto;width:57cqw">${round("song", "back", "Previous track") + round("play", s.play ? "pause" : "play", s.play ? "Pause" : "Play") + round("song", "next", "Next track")}</div>` +
-                row("music", "setup", "Music settings"),
+                row("music", "gear", "Music settings"),
             );
           case "music":
             return page(
@@ -3379,29 +3830,6 @@
                 row("accessory", "watch", "Android preview", "Wear OS and Garmin Connect IQ") +
                 cta("refresh", "Check connections"),
             );
-          case "setup":
-            return page(
-              "Setup",
-              "App preferences",
-              search("settings") +
-                row("display", "screen", "Ride display", "Horizon · Estimated range") +
-                check("Record on connect", true) +
-                row("music", "music", "Music", "Provider and listening history") +
-                row("watch", "watch") +
-                row("access", "bell", "Permissions", "Location and notifications") +
-                row("captures", "signal") +
-                row("account", "bolt") +
-                row("help", "more", "Privacy and support"),
-            );
-          case "auto":
-            return page(
-              "Recording",
-              "Ride preferences",
-              check("Record on connect", true) +
-                note("A ride starts when your vehicle connects. You can pause or stop it on Map.") +
-                row("access", "pin", "Location access") +
-                cta("map", "Open Map"),
-            );
           case "help":
             return page(
               "Help",
@@ -3411,13 +3839,11 @@
           case "display":
             return page(
               "Ride display",
-              "Horizon",
+              name + " · Horizon",
               `<div style="height:38cqw;position:relative;isolation:isolate;overflow:hidden;border-radius:4cqw">${sky()}<div class="big" style="padding:3cqw">28.4 mph</div></div>` +
                 check("Show session strip", true) +
-                check("Estimated range", true) +
-                intro("Headroom indicator · <output>" + (s.prefs.Indicator || 20) + "%</output>") +
+                intro("Headroom indicator · <output>" + (s.profile.Indicator || 20) + "%</output>") +
                 `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">` +
-                row("alarms", "bell", "Phone alarms", "Adjust notifications separately") +
                 cta("ride", "Preview Ride"),
             );
           case "access":
@@ -3436,7 +3862,7 @@
               "Device diagnostics",
               cta("choose", "New capture") +
                 intro("Saved on this phone") +
-                row("evidence", "signal", "NOSFET Aero", "Today · 01:16 · 482 KB") +
+                row("evidence", "signal", "EUC", "Today · 01:16 · 482 KB") +
                 note(
                   "Capture files contain Bluetooth traffic and may include locations and device settings. Review each file before sharing.",
                 ),
@@ -3498,14 +3924,16 @@
         cameraOffline: "more",
         unsaved: "map",
         accessory: "more",
-        auto: "setup",
+        catalog: "tune",
+        editSetting: "catalog",
+        settingReview: "editSetting",
         reportReview: "report",
         finishRide: "map",
         discard: "finishRide",
         share: "detail",
         review: "drive",
         remove: "vehicle",
-        help: "setup",
+        help: "more",
         ride: "devices",
         detail: "history",
         charging: "map",
@@ -3516,30 +3944,45 @@
         cell: "cells",
         cells: "pack",
         vehicle: "garage",
-        pack: "more",
+        pack: "tune",
         alarms: "tune",
         worksheet: "record",
         evidence: "captures",
         send: "evidence",
         choose: "captures",
         record: "choose",
-        drive: "board",
-        kind: "board",
-        remote: "board",
-        display: "setup",
+        drive: "deck",
+        kind: "deck",
+        remote: "deck",
+        display: "tune",
         media: "camera",
-        account: "setup",
-        access: "setup",
+        account: "more",
+        access: "more",
         permission: "devices",
         demo: "devices",
       };
       function model(id) {
-        const board = ["review", "board", "drive", "kind", "remote", "debug"].includes(id);
+        const index = ["review", "drive", "kind", "remote"].includes(id)
+          ? 2
+          : id === "debug"
+            ? 1
+            : Math.max(0, tunePages.indexOf(id));
         return {
           id,
-          board,
-          last: board ? 1 : 0,
-          vehicleIndex: board ? 1 : 0,
+          managed: index,
+          vehicleIndex: index,
+          last: index,
+          get board() {
+            return [1, 2, 4, 6].includes(this.vehicleIndex);
+          },
+          profiles: vehicles.map((kind) => ({ kind, duty: 80 })),
+          get profile() {
+            return this.profiles[this.vehicleIndex];
+          },
+          setting: "PedalHardness",
+          draft: id === "settingReview" ? "50%" : "",
+          number: id === "settingReview" ? 50 : null,
+          section: id === "catalog" ? "Riding" : null,
           offline: ["devices", "scan", "demo", "permission", "retryConnect"].includes(id),
           stack: [],
           prefs: {},
@@ -3551,7 +3994,6 @@
           trip: 0,
           count: 40,
           cell: 0,
-          duty: 80,
           bright: 80,
           color: "#ff915d",
           play: true,
@@ -3581,7 +4023,7 @@
           const ride = s.id === "ride";
           if (ride) {
             state = s.alarm ? 2 : 0;
-            rangeIndex = s.prefs["Estimated range"] === false ? 3 : 0;
+            rangeIndex = 3;
             draw();
           }
           phone.innerHTML = scopeSvg(
@@ -3595,10 +4037,11 @@
           phone.querySelectorAll("[data-pref]").forEach((el) => {
             const key = el.dataset.pref;
             if (key === "Nickname") {
-              el.value = s.nicknames[s.vehicleIndex];
+              el.value = s.nicknames[s.managed];
               return;
             }
-            if (Object.hasOwn(s.prefs, key)) el[el.type === "checkbox" ? "checked" : "value"] = s.prefs[key];
+            const storage = ["display", "alarms", "drive"].includes(s.id) ? s.profile : s.prefs;
+            if (Object.hasOwn(storage, key)) el[el.type === "checkbox" ? "checked" : "value"] = storage[key];
           });
           const search = phone.querySelector("input[type=search]");
           if (search && s.searches[s.id]) {
@@ -3621,18 +4064,29 @@
         }
         function open(target, top = 0) {
           if (target === "back") {
+            s.preview = false;
             const last = s.stack.pop();
-            s.id = last?.id || parents[s.id] || "more";
+            s.id =
+              last?.id ||
+              (["display", "alarms", "catalog", "debug", "pack", "kind", "drive"].includes(s.id)
+                ? tunePages[s.vehicleIndex]
+                : parents[s.id]) ||
+              "more";
             top = last?.top || 0;
           } else {
-            if (s.id !== target)
+            if (
+              s.id !== target &&
+              (s.preview || ![...tunePages, "more", "devices", "map", "ride"].includes(target))
+            )
               s.stack.push({ id: s.id, top: phone.querySelector(".scroll")?.scrollTop || 0 });
             if (target === "editor" && s.id !== "sync") s.add = s.id === "charging";
             if (target === "devices") {
+              s.demo = false;
               s.offline = true;
-              s.board = false;
+              s.lamp = "";
+              s.stack = [];
             }
-            if (target === "ride") {
+            if (target === "ride" && !s.preview && !s.demo) {
               if (
                 (s.offline || ["garage", "vehicle", "demo", "scan"].includes(s.id)) &&
                 s.recording === "Ready" &&
@@ -3656,9 +4110,60 @@
             s.spot = Number(button.dataset.spot);
             for (const key of ["Name", "Connector", "Directions", "Outlets"]) delete s.prefs[key];
           }
-          if (button.dataset.vehicle) {
-            s.vehicleIndex = Number(button.dataset.vehicle);
-            s.board = s.vehicleIndex !== 0;
+          if (button.closest(".dock")) s.stack = [];
+          if (to === "vehicle") s.managed = Number(button.dataset.vehicle);
+          if (to === "ride" && (button.dataset.vehicle || s.id === "vehicle")) {
+            const next = Number(button.dataset.vehicle ?? s.managed);
+            s.vehicleIndex = next;
+            s.demo = s.id === "demo";
+            if (s.demo) s.offline = false;
+            s.lamp = "";
+            s.stack = [];
+            s.searches.catalog = "";
+            s.number = null;
+          }
+          if (to === "catalog") {
+            s.section = button.dataset.section || null;
+            s.searches.catalog = "";
+          }
+          if (to === "editSetting") {
+            s.setting = button.dataset.setting;
+            s.number = null;
+          }
+          if (to === "lamp") {
+            s.lamp = button.textContent + " · Preview only";
+            phone.querySelector("[role=status]").textContent = s.lamp;
+            return;
+          }
+          if (to === "draftSetting") {
+            const d = selectedSetting(s);
+            if (d.readOnly) return;
+            const input = phone.querySelector("[data-number]");
+            if (input && button.textContent !== "Off") {
+              if (!input.reportValidity()) return;
+              s.number = input.valueAsNumber;
+              s.draft = input.value + unitOf(d);
+            } else s.draft = button.textContent;
+            to = "settingReview";
+          }
+          if (to === "cancelSetting") {
+            if (s.id === "settingReview") {
+              s.stack.pop();
+              s.id = "editSetting";
+            }
+            s.number = null;
+            to = "back";
+          }
+          if (to === "classify") {
+            if (s.nicknames[s.vehicleIndex] === s.profile.kind)
+              s.nicknames[s.vehicleIndex] = button.dataset.kind;
+            s.profile.kind = button.dataset.kind;
+            to = "back";
+          }
+          if (to === "cancelDrive") {
+            for (const key of ["Wheel diameter (mm)", "Motor pole pairs", "Motor to wheel ratio"])
+              delete s.profile[key];
+            to = "back";
           }
           if (button.dataset.cell) s.cell = Number(button.dataset.cell);
           if (button.dataset.trip) {
@@ -3671,14 +4176,15 @@
               phone.querySelector("[role=status]").textContent = "Enter a nickname of 1 to 28 characters.";
               return;
             }
-            s.nicknames[s.vehicleIndex] = value;
-            to = "garage";
+            s.nicknames[s.managed] = value;
+            to = "back";
           }
           if (to === "forget") {
-            s.removed.push(s.vehicleIndex);
-            s.vehicleIndex = 0;
-            s.board = false;
+            s.removed.push(s.managed);
+            if (s.managed === s.vehicleIndex) s.offline = true;
+            s.lamp = "";
             s.stack = [];
+            s.id = "garage";
             to = "garage";
           }
           if (to === "previewSpot") {
@@ -3747,6 +4253,7 @@
             to = "evidence";
           }
           if (to === "ride") {
+            s.preview = ["alarms", "display"].includes(s.id);
             s.alarm = s.id === "alarms";
           }
           if (to === "refresh" || to === "retry") {
@@ -3763,15 +4270,17 @@
           if (el.dataset.pref === "Power")
             phone.querySelector(".lightArt").style.opacity = el.checked ? s.bright / 100 : 0;
           if (el.dataset.pref) el.setCustomValidity("");
-          if (el.dataset.pref) s.prefs[el.dataset.pref] = el.type === "checkbox" ? el.checked : el.value;
+          if (el.dataset.pref)
+            (["display", "alarms", "drive"].includes(s.id) ? s.profile : s.prefs)[el.dataset.pref] =
+              el.type === "checkbox" ? el.checked : el.value;
           if (el.matches("[data-scrub]")) {
             s.scrub = Number(el.value);
             scrub(phone, s);
           }
           if (el.matches("[data-duty]")) {
-            s.duty = Number(el.value);
-            phone.querySelector("output").textContent = s.duty + "%";
-            phone.querySelector(".equivalent").textContent = 100 - s.duty + "% headroom remaining";
+            s.profile.duty = Number(el.value);
+            phone.querySelector("output").textContent = s.profile.duty + "%";
+            phone.querySelector(".equivalent").textContent = 100 - s.profile.duty + "% headroom remaining";
           }
           if (el.matches("[data-bright]")) {
             s.bright = el.value;
@@ -3780,8 +4289,19 @@
           if (el.type === "search") {
             s.searches[s.id] = el.value;
             const rows = [...phone.querySelectorAll(".row, .shortcut, label.pair")];
+            const aliases = {
+              access: "notifications location bluetooth",
+              lights: "lights LED",
+              captures: "diagnostics",
+              watch: "wearable",
+              player: "playback",
+              help: "privacy support",
+            };
             rows.forEach(
-              (row) => (row.hidden = !row.textContent.toLowerCase().includes(el.value.trim().toLowerCase())),
+              (row) =>
+                (row.hidden = !(row.textContent + " " + (aliases[row.dataset.to] || ""))
+                  .toLowerCase()
+                  .includes(el.value.trim().toLowerCase())),
             );
             phone.querySelector(".noMatch").hidden = rows.some((row) => !row.hidden);
           }
@@ -3803,6 +4323,9 @@
       }
       let refresh = [];
       function start(key) {
+        if (["setup", "screen-setup"].includes(key)) key = "more";
+        if (["auto", "screen-auto"].includes(key)) key = "devices";
+        if (key === "vehicle") key = "pack";
         const group = Object.keys(sets).find((k) => k.toLowerCase() === key) || "Explore";
         let ids = sets[group];
         // Direct screen links also support mixed-case keys such as retryConnect.
