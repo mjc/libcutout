@@ -7,7 +7,7 @@ import SwiftUI
 #endif
 
 struct RideMapLiveContentView: View {
-    static let cameraControlSize: CGFloat = 44
+    static let cameraControlSize: CGFloat = 56
     static let drawerCornerRadius: CGFloat = 24
 
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame

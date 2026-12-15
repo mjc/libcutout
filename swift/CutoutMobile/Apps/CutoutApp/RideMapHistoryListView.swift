@@ -39,13 +39,13 @@ struct RideMapHistoryListView: View {
                                     resolve: { _ in ride.vehicleDisplayName },
                                     noIdentityFallback: localizedAppText("ride_map.gps_only")
                                 ),
+                                subtitle:
+                                    "\(rideTitle(for: ride)) · \(RideMapMetricFormatting.elapsedTimeText(for: ride.summary))",
                                 vehicle: RideMapMetricFormatting.vehicleLabel(
                                     identity: ride.associatedVehicle ?? ride.candidateVehicle,
                                     resolve: { _ in ride.vehicleDisplayName },
                                     noIdentityFallback: localizedAppText("ride_map.gps_only")
                                 ),
-                                subtitle:
-                                    "\(rideTitle(for: ride)) · \(RideMapMetricFormatting.elapsedTimeText(for: ride.summary))",
                                 distance: distanceText(for: ride.summary),
                                 elapsedTime: RideMapMetricFormatting.elapsedTimeText(for: ride.summary),
                                 elapsedTimeSpokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(

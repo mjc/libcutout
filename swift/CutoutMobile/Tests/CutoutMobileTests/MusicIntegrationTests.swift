@@ -178,13 +178,13 @@ final class MusicIntegrationTests: XCTestCase {
 
     #if os(macOS)
         @MainActor
-        func testAbsentArtworkDoesNotReserveAPlaceholderPanel() {
+        func testAbsentArtworkReservesTheBrandedPlaceholderPanel() {
             for size: CGFloat in [32, 84] {
                 let host = NSHostingView(
                     rootView: MusicArtworkView(artwork: nil, size: size, cornerRadius: 8, accessibilityLabel: "")
                 )
-                XCTAssertEqual(host.fittingSize.width, 0, accuracy: 0.5)
-                XCTAssertEqual(host.fittingSize.height, 0, accuracy: 0.5)
+                XCTAssertEqual(host.fittingSize.width, size, accuracy: 0.5)
+                XCTAssertEqual(host.fittingSize.height, size, accuracy: 0.5)
             }
         }
     #endif
