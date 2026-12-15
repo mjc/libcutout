@@ -458,7 +458,7 @@
     #app .stage {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
+      gap: 20px 12px;
     }
     #app .slot {
       container-type: inline-size;
@@ -2450,7 +2450,7 @@
     const horizonApp = (() => {
       const app = $("app");
       const sets = {
-        Explore: ["devices", "map", "detail"],
+        Explore: ["devices", "map", "history", "tune", "pack", "more"],
         Connect: ["garage", "vehicle", "scan"],
         Map: ["map", "history", "detail"],
         Charging: ["charging", "spot", "editor"],
@@ -3805,9 +3805,10 @@
       function start(key) {
         const group = Object.keys(sets).find((k) => k.toLowerCase() === key) || "Explore";
         let ids = sets[group];
-        if (key?.startsWith("screen-")) key = key.slice(7);
-        if (Object.hasOwn(titles, key) && group === "Explore")
-          ids = [key, ...ids.filter((x) => x !== key)].slice(0, 3);
+        // Direct screen links also support mixed-case keys such as retryConnect.
+        const screenKey = key?.replace(/^screen-/, "");
+        const screen = Object.keys(titles).find((id) => id.toLowerCase() === screenKey);
+        if (screen && group === "Explore") ids = [screen, ...ids.filter((x) => x !== screen)].slice(0, 3);
         const options = Object.entries(titles)
           .sort((a, b) => a[1].localeCompare(b[1]))
           .map(([id, t]) => `<option value="${id}">${t}</option>`)
@@ -3816,7 +3817,7 @@
           .map((k) => btn(k, k, "", `aria-pressed="${k === group}"`))
           .join(
             "",
-          )}</div><div class="tools"><select aria-label="Season">${seasons.map((k) => `<option>${k}</option>`).join("")}</select><select aria-label="Time of day">${times.map((k) => `<option>${k}</option>`).join("")}</select><button>${moving ? "Pause motion" : "Play motion"}</button></div><div class="stage">${seq(3, (i) => `<div class="slot"><div class="slotBar"><select class="chooser" aria-label="Screen ${i + 1}">${options}</select><button class="zoom" aria-label="Enlarge screen ${i + 1}" aria-pressed="false">${ic("expand")}</button></div><div class="phone"></div></div>`)}</div><div class="hint">Simulated data · Choose a screen or tap through the app. Changes stay in this preview.</div>`;
+          )}</div><div class="tools"><select aria-label="Season">${seasons.map((k) => `<option>${k}</option>`).join("")}</select><select aria-label="Time of day">${times.map((k) => `<option>${k}</option>`).join("")}</select><button>${moving ? "Pause motion" : "Play motion"}</button></div><div class="stage">${seq(ids.length, (i) => `<div class="slot"><div class="slotBar"><select class="chooser" aria-label="Screen ${i + 1}">${options}</select><button class="zoom" aria-label="Enlarge screen ${i + 1}" aria-pressed="false">${ic("expand")}</button></div><div class="phone"></div></div>`)}</div><div class="hint">Simulated data · Choose a screen or tap through the app. Changes stay in this preview.</div>`;
         app.style.setProperty("--accent", sceneColors(season, time).accent);
         refresh = Array.from(app.querySelectorAll(".slot"), (slot, i) => setupSlot(slot, i, ids[i]));
         const [a, b] = app.querySelectorAll(".tools select");
