@@ -18,6 +18,24 @@ use crate::{
     core_temperature, map_ride_database_error,
 };
 
+/// Whether a retained Refloat switch stop belongs in the live Ride warning banner.
+///
+/// Ready boards can keep the last dismount reason until the next engagement.
+/// Leave the diagnostic stop reason intact. Motion overrides a parked state.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_shows_footpad_stop(
+    operating_state: crate::RideOperatingState,
+    speed_mm_per_s: Option<i32>,
+) -> bool {
+    !matches!(
+        operating_state,
+        crate::RideOperatingState::Parked | crate::RideOperatingState::Charging
+    ) || speed_mm_per_s
+        .map(CoreSpeed::from_millimetres_per_second)
+        .is_some_and(CoreSpeed::is_moving)
+}
+
 /// Configurable primary Ride instrument presentation.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
 pub enum MobileRideFaceStyleDto {
@@ -604,6 +622,23 @@ impl RideDatabaseHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_switch_stop_is_history_only_when_parked_without_motion() {
+        use crate::RideOperatingState::{Charging, Parked, Riding, Standing, Unknown};
+        for state in [Parked, Charging] {
+            for speed in [None, Some(0), Some(-1), Some(1)] {
+                assert!(!mobile_ride_shows_footpad_stop(state, speed));
+            }
+            for speed in [-5_000, -500, 500, 5_000] {
+                assert!(mobile_ride_shows_footpad_stop(state, Some(speed)));
+            }
+        }
+        for state in [Riding, Standing, Unknown] {
+            assert!(mobile_ride_shows_footpad_stop(state, Some(0)));
+            assert!(mobile_ride_shows_footpad_stop(state, None));
+        }
+    }
     use crate::{
         BatteryCurrent, BatteryCurrentReading, BatteryLevel, BatteryLevelReading, DutyCycle,
         MobileMonotonicMillisDto, MobileValueQualityDto, MobileValueSourceDto,
