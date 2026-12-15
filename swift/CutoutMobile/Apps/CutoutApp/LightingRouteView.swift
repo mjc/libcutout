@@ -6,6 +6,7 @@ import SwiftUI
 struct LightingRouteView: View {
     let model: LightingRouteModel
     let rideModel: CutoutAppModel
+    var onBack: (() -> Void)? = nil
     let initialSchedule: MobileMelkScheduleDto?
     let initialScheduleConfirmation: MobileRgbLightingConfirmationStateDto?
 
@@ -21,11 +22,13 @@ struct LightingRouteView: View {
     init(
         model: LightingRouteModel,
         rideModel: CutoutAppModel,
+        onBack: (() -> Void)? = nil,
         initialSchedule: MobileMelkScheduleDto? = nil,
         initialScheduleConfirmation: MobileRgbLightingConfirmationStateDto? = nil
     ) {
         self.model = model
         self.rideModel = rideModel
+        self.onBack = onBack
         self.initialSchedule = initialSchedule
         self.initialScheduleConfirmation = initialScheduleConfirmation
         _sessionSchedule = State(initialValue: initialSchedule)
@@ -35,10 +38,13 @@ struct LightingRouteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                LightingScreenHeader()
-                LightingConnectionCard(model: model) {
-                    showsPairing = true
-                }
+                HorizonScreenHeader(
+                    style: .detail(onBack: onBack),
+                    title: localizedAppText("lighting.title"),
+                    subtitle: model.isReady ? "LED strip · Connected" : "LED strip"
+                )
+                .padding(.horizontal, -20)
+                LightingConnectionCard(model: model) { showsPairing = true }
                 if model.isReady {
                     readyControls
                 } else {
@@ -52,7 +58,7 @@ struct LightingRouteView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
         }
-        .background(PevColors.pageBackground.ignoresSafeArea())
+        .horizonScreenCanvas()
         .scrollDismissesKeyboard(.interactively)
         .simultaneousGesture(TapGesture().onEnded { isPresetNameFocused = false })
         .onChange(of: model.requestedBrightness) { _, value in
@@ -187,17 +193,22 @@ private struct LightingPowerToggle: View {
     let model: LightingRouteModel
 
     var body: some View {
-        Toggle(
-            localizedAppText("lighting.power"),
-            isOn: Binding(
-                get: { model.requestedPowerOn },
-                set: { _ = model.setPower($0) }
+        HorizonFlatRow(title: localizedAppText("lighting.power")) {
+            EmptyView()
+        } trailing: {
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { model.requestedPowerOn },
+                    set: { _ = model.setPower($0) }
+                )
             )
-        )
-        .font(.headline)
-        .tint(RideHorizonTheme.peach)
-        .disabled(!model.isReady)
-        .accessibilityIdentifier("lighting.power")
+            .labelsHidden()
+            .accessibilityLabel(localizedAppText("lighting.power"))
+            .tint(RideHorizonTheme.peach)
+            .disabled(!model.isReady)
+            .accessibilityIdentifier("lighting.power")
+        }
     }
 }
 
@@ -210,10 +221,10 @@ private struct LightingConnectionCard: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "lightbulb.led.fill")
                     .font(.title2)
-                    .foregroundStyle(model.isReady ? RideHorizonTheme.peach : PevColors.cyan)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .frame(width: 34, height: 34)
                     .background(
-                        (model.isReady ? RideHorizonTheme.peach : PevColors.cyan).opacity(0.14),
+                        RideHorizonTheme.peach.opacity(0.14),
                         in: Circle()
                     )
                     .accessibilityHidden(true)
@@ -583,7 +594,7 @@ private struct LightingBrightnessControl: View {
     var body: some View {
         LightingCard {
             HStack {
-                Text(localizedAppText("lighting.brightness")).font(.headline)
+                HorizonSectionLabel(localizedAppText("lighting.brightness"))
                 Spacer()
                 Text(localizedAppText("lighting.percent", Int64(brightness)))
                     .monospacedDigit()
@@ -1271,7 +1282,7 @@ private struct LightingPairingSheet: View {
         LightingCard {
             HStack(spacing: 12) {
                 Image(systemName: "lightbulb.led.fill")
-                    .foregroundStyle(PevColors.cyan)
+                    .foregroundStyle(RideHorizonTheme.peach)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(
                         model.isReady

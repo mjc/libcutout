@@ -146,16 +146,11 @@ struct RideMapHistoryRow: View {
                     .foregroundStyle(PevColors.muted)
                     .accessibilityHidden(true)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(
-                isSelected ? PevColors.cardFill : PevColors.pageBackground,
-                in: RoundedRectangle(cornerRadius: 12)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isSelected ? PevColors.brand : PevColors.cardStroke.opacity(0.5), lineWidth: 1)
-            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(RideHorizonTheme.canvas)
+            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -168,7 +163,7 @@ struct RideMapHistoryRow: View {
 
     private var measurements: some View {
         VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 6) {
-            Text(distance).font(.subheadline.weight(.semibold))
+            Text(distance).font(.subheadline.weight(.bold)).foregroundStyle(RideHorizonTheme.ink)
             Text(localizedAppText("ride_map.elapsed_time", elapsedTime))
                 .font(.caption).foregroundStyle(PevColors.muted)
                 .accessibilityLabel(localizedAppText("ride_map.elapsed_time", elapsedTimeSpokenValue ?? elapsedTime))

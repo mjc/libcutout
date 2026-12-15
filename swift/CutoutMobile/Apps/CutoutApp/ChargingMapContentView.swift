@@ -177,6 +177,7 @@ struct ChargingMapContentView: View {
                     }
                 }
         }
+        .horizonScreenCanvas()
     }
 
     private var mapLayout: some View {
@@ -412,7 +413,7 @@ struct ChargingMapContentView: View {
         }
         .padding(3)
         .background(palette.card, in: Capsule())
-        .overlay { Capsule().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth)) }
+        .overlay { Capsule().strokeBorder(RideHorizonTheme.divider, lineWidth: 1) }
     }
 
     private var addSpotThumbButton: some View {
@@ -604,9 +605,9 @@ struct ChargingMapContentView: View {
                 .foregroundStyle(palette.ink)
                 .padding(.horizontal, 14)
                 .frame(minWidth: 44, minHeight: 44)
-                .background(palette.card, in: Capsule())
+                .background(RideHorizonTheme.elevatedSurface, in: Capsule())
                 .overlay {
-                    Capsule().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                    Capsule().strokeBorder(RideHorizonTheme.divider, lineWidth: 1)
                 }
         }
         .accessibilityIdentifier("charging.filters")
@@ -1347,12 +1348,10 @@ struct ChargingMapContentView: View {
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 10)
-            .padding(.horizontal, 6)
-            .frame(minHeight: 48, alignment: .leading)
-            .background(
-                isSelected ? palette.elevatedCard : .clear,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
+            .padding(.horizontal, 4)
+            .frame(minHeight: 56, alignment: .leading)
+            .background(RideHorizonTheme.canvas)
+            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

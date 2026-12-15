@@ -232,33 +232,34 @@ struct RideMapHistorySearchField: View {
     @FocusState private var localFocus: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(PevColors.muted)
-                .accessibilityHidden(true)
-            TextField(localizedAppText("ride_map.history_search"), text: $searchText)
-                .textFieldStyle(.plain)
-                .submitLabel(.search)
-                .focused(isSearchFocused ?? $localFocus)
-                .accessibilityIdentifier("ride-map.history-search")
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(PevColors.muted)
-                        .frame(minWidth: 32, minHeight: 32)
-                        .contentShape(Rectangle())
+        HorizonInputBox {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(PevColors.muted)
+                    .accessibilityHidden(true)
+                TextField(localizedAppText("ride_map.history_search"), text: $searchText)
+                    .textFieldStyle(.plain)
+                    .submitLabel(.search)
+                    .focused(isSearchFocused ?? $localFocus)
+                    .accessibilityIdentifier("ride-map.history-search")
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(PevColors.muted)
+                            .frame(minWidth: 32, minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localizedAppText("ride_map.history_clear_search"))
+                    .accessibilityIdentifier("ride-map.history-search-clear")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localizedAppText("ride_map.history_clear_search"))
-                .accessibilityIdentifier("ride-map.history-search-clear")
             }
+            .font(.subheadline)
+            .padding(.horizontal, 2)
+            .frame(minHeight: 48)
         }
-        .font(.subheadline)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(PevColors.cardFill, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -310,8 +311,7 @@ struct RideMapHistoryListSection: View {
             select: select,
             loadMore: loadMore
         )
-        .padding(16)
-        .background(PevColors.cardFill)
+        .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
 }

@@ -39,14 +39,10 @@ struct BmsPackLayout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(bmsLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"))
-                    .font(.largeTitle.bold())
-                    .accessibilityHeading(.h1)
-                Text(seriesSubtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
-            }
+            HorizonScreenHeader(
+                style: .detail(onBack: returnToRide),
+                title: bmsLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"), subtitle: seriesSubtitle
+            )
 
             if hasHeroMetrics {
                 heroPackCard
@@ -130,8 +126,9 @@ struct BmsPackLayout: View {
             if snapshot.energyPercent != nil {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(snapshot.energyMetricValue.displayText)
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                        .font(.system(size: 44, weight: .bold, design: .default))
                         .monospacedDigit()
+                        .foregroundStyle(RideHorizonTheme.ink)
                         .accessibilityIdentifier("bms.pack.charge")
                         .accessibilityLabel(localizedAppText("bms.pack.charge"))
                         .accessibilityValue(snapshot.energyMetricValue.displayText)
@@ -140,30 +137,33 @@ struct BmsPackLayout: View {
                 }
             }
 
-            PevDashboardGrid(adaptiveMinimumColumnWidth: 92, columnSpacing: 16, spacing: 14) {
+            HStack(alignment: .top, spacing: 16) {
                 if snapshot.voltage != nil {
-                    BmsReadingMetric(
+                    packMetric(
                         title: bmsLocalizedFallback("bms.pack.short_voltage", fallback: "Voltage"),
-                        value: snapshot.voltageMetricValue.displayText,
-                        unit: "V"
+                        value: "\(snapshot.voltageMetricValue.displayText) V",
+                        color: RideHorizonTheme.peach,
+                        identifier: "bms.pack.voltage"
                     )
-                    .accessibilityIdentifier("bms.pack.voltage")
                 }
                 if let spread = snapshot.cellDelta {
-                    BmsReadingMetric(
+                    packMetric(
                         title: bmsLocalizedFallback("bms.pack.spread_label", fallback: "Spread"),
-                        value: String(spread.value),
-                        unit: "mV"
+                        value: "\(spread.value) mV",
+                        color: RideHorizonTheme.ink,
+                        identifier: "bms.pack.difference"
                     )
-                    .accessibilityIdentifier("bms.pack.difference")
                 }
                 if let temperature = snapshot.highestTemperature {
-                    BmsReadingMetric(
+                    packMetric(
                         title: bmsLocalizedFallback("bms.pack.short_temp", fallback: "Temp"),
-                        value: RideUnits.temperatureText(millicelsius: temperature.value, fractionDigits: 0),
-                        unit: RideUnits.temperatureUnit
+                        value: RideUnits.temperatureText(millicelsius: temperature.value, fractionDigits: 0)
+                            + RideUnits.temperatureUnit,
+                        color: RideHorizonTheme.ink
                     )
                 }
+            }
+            if !snapshot.currentReadings.isEmpty {
                 ForEach(snapshot.currentReadings, id: \.packIndex) { reading in
                     BmsReadingMetric(
                         title: reading.packIndex.map { localizedAppText("bms.pack.current.pack_\($0)") }
@@ -174,7 +174,19 @@ struct BmsPackLayout: View {
                 }
             }
         }
-        .bmsPanel()
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+    }
+
+    private func packMetric(title: String, value: String, color: Color, identifier: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+            Text(value).font(.title3.weight(.semibold)).foregroundStyle(color).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .modifier(OptionalAccessibilityIdentifier(identifier: identifier))
     }
 
     private func groupVoltageOverviewCard(
@@ -184,10 +196,8 @@ struct BmsPackLayout: View {
         high: Double,
         spread: VoltageDelta
     ) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(bmsLocalizedFallback("bms.pack.group_voltage", fallback: "Group voltage"))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(PevColors.yellow)
+        VStack(alignment: .leading, spacing: 12) {
+            HorizonSectionLabel(bmsLocalizedFallback("bms.pack.group_voltage", fallback: "Group voltage"))
 
             Chart(readings) { group in
                 if let voltage = group.voltage {
@@ -210,16 +220,12 @@ struct BmsPackLayout: View {
                 extremeRow(
                     lowest,
                     badgeTitle: localizedAppText("bms.pack.lowest"),
-                    symbolName: "arrow.down.circle.fill",
-                    accent: PevColors.orange,
                     identifier: "bms.pack.lowest"
                 )
-                Divider()
+                RideHorizonTheme.divider.frame(height: 1)
                 extremeRow(
                     highest,
                     badgeTitle: localizedAppText("bms.pack.highest"),
-                    symbolName: "arrow.up.circle.fill",
-                    accent: PevColors.green,
                     identifier: "bms.pack.highest"
                 )
             }
@@ -228,20 +234,18 @@ struct BmsPackLayout: View {
                 exploreCellMapButton
             }
         }
-        .bmsPanel()
     }
 
     private func barColor(for group: BmsGroupSnapshot, lowestIndex: Int) -> Color {
-        if group.alertLevel == .critical { return PevColors.red }
-        if group.index == lowestIndex || group.alertLevel == .warning { return PevColors.orange }
-        return PevColors.teal
+        if group.index == lowestIndex || group.alertLevel == .warning || group.alertLevel == .critical {
+            return RideHorizonTheme.peach
+        }
+        return RideHorizonTheme.mint
     }
 
     private func extremeRow(
         _ group: BmsGroupSnapshot,
         badgeTitle: String,
-        symbolName: String,
-        accent: Color,
         identifier: String
     ) -> some View {
         Button {
@@ -249,26 +253,27 @@ struct BmsPackLayout: View {
         } label: {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    extremeLabel(group: group, badgeTitle: badgeTitle, symbolName: symbolName, accent: accent)
+                    Text("\(badgeTitle) · Group \(group.index)")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(RideHorizonTheme.ink)
                     Spacer(minLength: 8)
                     Text("\(group.voltageMetricValue.displayText) V")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(PevColors.yellow)
+                        .foregroundStyle(RideHorizonTheme.peach)
                         .monospacedDigit()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(PevColors.muted)
-                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    extremeLabel(group: group, badgeTitle: badgeTitle, symbolName: symbolName, accent: accent)
+                    Text("\(badgeTitle) · Group \(group.index)")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(RideHorizonTheme.ink)
                     Text("\(group.voltageMetricValue.displayText) V")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(PevColors.yellow)
+                        .foregroundStyle(RideHorizonTheme.peach)
                         .monospacedDigit()
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -276,39 +281,12 @@ struct BmsPackLayout: View {
         .accessibilityHint(localizedAppText("bms.pack.open_reading", group.index))
     }
 
-    private func extremeLabel(
-        group: BmsGroupSnapshot,
-        badgeTitle: String,
-        symbolName: String,
-        accent: Color
-    ) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbolName)
-                .foregroundStyle(accent)
-                .accessibilityHidden(true)
-            Text(
-                bmsLocalizedFallback(
-                    "bms.pack.extreme_group",
-                    fallback: "%@ · Group %lld",
-                    badgeTitle,
-                    Int64(group.index)
-                )
-            )
-            .font(.subheadline.weight(.medium))
-        }
-    }
-
     @ViewBuilder
     private var exploreCellMapButton: some View {
         if let showCellMap {
-            Button(action: showCellMap) {
-                Text(bmsLocalizedFallback("bms.pack.explore_cell_map", fallback: "Explore cell map"))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.plain)
+            HorizonPrimaryButton(
+                bmsLocalizedFallback("bms.pack.explore_cell_map", fallback: "Explore cell map"), action: showCellMap
+            )
             .accessibilityIdentifier("bms.pack.explore_cell_map")
         }
     }
@@ -354,50 +332,39 @@ struct BmsUnknownTopologyLayout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(bmsLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"))
-                    .font(.largeTitle.bold())
-                    .accessibilityHeading(.h1)
-                Text(bmsLocalizedFallback("bms.unknown.subtitle", fallback: "Controller readings"))
-                    .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
-            }
+            HorizonScreenHeader(
+                style: .detail(onBack: nil),
+                title: bmsLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"),
+                subtitle: bmsLocalizedFallback("bms.unknown.subtitle", fallback: "Controller readings"))
 
             if hasControllerReadings {
-                PevDashboardGrid(adaptiveMinimumColumnWidth: 110, columnSpacing: 16, spacing: 14) {
+                HStack(alignment: .top, spacing: 16) {
                     if case .available(let display, _) = presentation.controllerEstimateMetricValue {
-                        BmsReadingMetric(
+                        unknownMetric(
                             title: bmsLocalizedFallback("bms.unknown.battery", fallback: "Battery"),
-                            value: display,
-                            unit: "%"
-                        )
-                        .accessibilityIdentifier("bms.pack.charge")
+                            value: "\(display)%", color: RideHorizonTheme.peach, identifier: "bms.pack.charge")
                     }
                     if case .available(let display, _) = presentation.packVoltageMetricValue {
-                        BmsReadingMetric(
+                        unknownMetric(
                             title: bmsLocalizedFallback("bms.pack.short_voltage", fallback: "Voltage"),
-                            value: display,
-                            unit: RideUnits.voltageUnit
-                        )
-                        .accessibilityIdentifier("bms.pack.voltage")
-                    }
-                    if let temperature = snapshot.highestTemperature {
-                        BmsReadingMetric(
-                            title: bmsLocalizedFallback("bms.pack.short_temp", fallback: "Temp"),
-                            value: RideUnits.temperatureText(millicelsius: temperature.value, fractionDigits: 0),
-                            unit: RideUnits.temperatureUnit
-                        )
+                            value: "\(display) \(RideUnits.voltageUnit)", color: RideHorizonTheme.ink,
+                            identifier: "bms.pack.voltage")
                     }
                 }
-                .bmsPanel()
+                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+            }
+            if let temperature = snapshot.highestTemperature {
+                BmsReadingMetric(
+                    title: bmsLocalizedFallback("bms.pack.short_temp", fallback: "Temp"),
+                    value: RideUnits.temperatureText(millicelsius: temperature.value, fractionDigits: 0),
+                    unit: RideUnits.temperatureUnit
+                )
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text(bmsLocalizedFallback("bms.unknown.heading", fallback: "Layout unknown"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PevColors.orange)
+                HorizonSectionLabel(bmsLocalizedFallback("bms.unknown.heading", fallback: "Layout unknown"))
 
-                Text(
+                HorizonInfoBox(
                     reportedGroupCount > 0
                         ? bmsLocalizedFallback(
                             "bms.unknown.explanation_with_count",
@@ -409,10 +376,6 @@ struct BmsUnknownTopologyLayout: View {
                             fallback: "The pack layout is unknown, so there's no cell map."
                         )
                 )
-                .font(.subheadline)
-                .foregroundStyle(PevColors.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .bmsPanel()
                 .accessibilityIdentifier("bms.unknown.explanation")
             }
 
@@ -424,17 +387,24 @@ struct BmsUnknownTopologyLayout: View {
             }
 
             if let returnToRide {
-                Button(action: returnToRide) {
-                    Text(bmsLocalizedFallback("bms.action.return_to_ride", fallback: "Return to Ride"))
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
+                HorizonPrimaryButton(
+                    bmsLocalizedFallback("bms.action.return_to_ride", fallback: "Return to Ride"), action: returnToRide
+                )
                 .accessibilityIdentifier("bms.unknown.return_to_ride")
             }
         }
+    }
+
+    private func unknownMetric(title: String, value: String, color: Color, identifier: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+            Text(value).font(.title3.weight(.semibold)).foregroundStyle(color).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -508,27 +478,11 @@ struct BmsCellMapLayout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if let showOverview {
-                Button(action: showOverview) {
-                    Label(
-                        bmsLocalizedFallback("bms.cell_map.back_to_pack", fallback: "Battery pack"),
-                        systemImage: "chevron.left"
-                    )
-                    .font(.body.weight(.semibold))
-                    .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("bms.cell_map.back")
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(localizedAppText("bms.title.cell_map"))
-                    .font(.largeTitle.bold())
-                    .accessibilityHeading(.h1)
-                Text(bmsLocalizedFallback("bms.cell_map.subtitle", fallback: "Tap a group to inspect its voltage."))
-                    .font(.subheadline)
-                    .foregroundStyle(PevColors.muted)
-            }
+            HorizonScreenHeader(
+                style: .detail(onBack: showOverview), title: localizedAppText("bms.title.cell_map"),
+                subtitle: bmsLocalizedFallback("bms.cell_map.subtitle", fallback: "Tap a group to inspect its voltage.")
+            )
+            .accessibilityIdentifier("bms.cell_map.back")
 
             if slots.count > 24 {
                 TextField(localizedAppText("bms.pack.find_reading"), text: $readingQuery)
@@ -555,7 +509,7 @@ struct BmsCellMapLayout: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(bmsLocalizedFallback("bms.cell_map.legend", fallback: "Group number · Volts"))
                     .font(.caption)
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                 if let spread = snapshot.cellDelta {
                     HStack {
                         Text(bmsLocalizedFallback("bms.pack.spread_label", fallback: "Spread"))
@@ -563,10 +517,11 @@ struct BmsCellMapLayout: View {
                         Spacer()
                         Text("\(spread.value) mV")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(PevColors.yellow)
+                            .foregroundStyle(RideHorizonTheme.peach)
                             .monospacedDigit()
                     }
                     .accessibilityIdentifier("bms.pack.difference")
+                    .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
                 }
             }
         }
@@ -619,7 +574,7 @@ struct BmsCellMapLayout: View {
 }
 
 private struct BmsHorizonCellTile: View {
-    @ScaledMetric(relativeTo: .caption) private var minimumHeight = 62.0
+    @ScaledMetric(relativeTo: .caption) private var minimumHeight = 46.0
 
     let group: BmsGroupSnapshot
     let isLowest: Bool
@@ -629,19 +584,9 @@ private struct BmsHorizonCellTile: View {
     private var hasVoltage: Bool { group.voltage != nil }
 
     private var barColor: Color {
-        if !hasVoltage { return PevColors.muted.opacity(0.35) }
-        if group.alertLevel == .critical { return PevColors.red }
-        if isLowest || group.alertLevel == .warning { return PevColors.orange }
-        return PevColors.teal
-    }
-
-    private var strokeColor: Color {
-        switch group.alertLevel {
-        case .critical: PevColors.warningStroke
-        case .warning: PevColors.orange
-        case .nominal, .unknown:
-            isLowest ? PevColors.orange.opacity(0.6) : PevColors.muted.opacity(0.22)
-        }
+        if !hasVoltage { return RideHorizonTheme.inputBorder.opacity(0.5) }
+        if isLowest || group.alertLevel == .warning || group.alertLevel == .critical { return RideHorizonTheme.peach }
+        return RideHorizonTheme.mint
     }
 
     var body: some View {
@@ -652,23 +597,6 @@ private struct BmsHorizonCellTile: View {
                         Text("P\(pack)·\(reading)")
                     } else {
                         Text(group.index, format: .number)
-                    }
-                    if isLowest {
-                        Label(
-                            bmsLocalizedFallback("bms.cell_map.badge.low", fallback: "Low"),
-                            systemImage: "arrow.down"
-                        )
-                        .labelStyle(.iconOnly)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(PevColors.orange)
-                    } else if isHighest {
-                        Label(
-                            bmsLocalizedFallback("bms.cell_map.badge.high", fallback: "High"),
-                            systemImage: "arrow.up"
-                        )
-                        .labelStyle(.iconOnly)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(PevColors.green)
                     }
                     if !hasVoltage {
                         Image(systemName: "questionmark.circle")
@@ -684,18 +612,10 @@ private struct BmsHorizonCellTile: View {
 
                 Text(hasVoltage ? group.voltageMetricValue.displayText : "—")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(hasVoltage ? PevColors.muted : PevColors.muted.opacity(0.8))
+                    .foregroundStyle(hasVoltage ? RideHorizonTheme.ink : RideHorizonTheme.mutedInk)
                     .monospacedDigit()
 
-                if isLowest {
-                    Text(bmsLocalizedFallback("bms.cell_map.badge.low", fallback: "Low"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(PevColors.orange)
-                } else if isHighest {
-                    Text(bmsLocalizedFallback("bms.cell_map.badge.high", fallback: "High"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(PevColors.green)
-                } else if !hasVoltage {
+                if !hasVoltage {
                     Text(bmsLocalizedFallback("bms.cell_map.badge.missing", fallback: "Missing"))
                         .font(.caption2)
                         .foregroundStyle(PevColors.muted)
@@ -711,14 +631,7 @@ private struct BmsHorizonCellTile: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: minimumHeight)
-            .background(
-                PevDashboardCardBackground(
-                    cornerRadius: 10,
-                    stroke: strokeColor,
-                    lineWidth: isLowest || group.alertLevel != .nominal ? 1.3 : 1,
-                    dashPattern: hasVoltage ? [] : [4, 3]
-                )
-            )
+            .background(RideHorizonTheme.inputFill, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -799,8 +712,11 @@ private struct BmsSegmentedEnergyBar: View {
         HStack(spacing: 3) {
             ForEach(0..<segmentCount, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(index < filledCount ? PevColors.yellow : PevColors.muted.opacity(0.22))
-                    .frame(height: 22)
+                    .fill(
+                        index < filledCount
+                            ? RideHorizonTheme.peach : Color(red: 0x3B / 255, green: 0x31 / 255, blue: 0x47 / 255)
+                    )
+                    .frame(height: 34)
             }
         }
     }
@@ -840,4 +756,17 @@ private func bmsLocalizedFallback(_ key: String, fallback: String, _ arguments: 
         return String(format: fallback, locale: .current, arguments: arguments)
     }
     return resolved
+}
+
+private struct OptionalAccessibilityIdentifier: ViewModifier {
+    let identifier: String?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let identifier {
+            content.accessibilityIdentifier(identifier)
+        } else {
+            content
+        }
+    }
 }

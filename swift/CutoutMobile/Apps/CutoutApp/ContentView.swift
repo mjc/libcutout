@@ -378,10 +378,7 @@ struct ContentView: View {
                                 #endif
                         }
                         #if os(iOS)
-                            .toolbarVisibility(
-                                isHorizonRideTabActive && route == rootRoute ? .hidden : .visible,
-                                for: .tabBar
-                            )
+                            .toolbarVisibility(.hidden, for: .tabBar)
                             .toolbarBackground(activePaletteTokens.canvas, for: .tabBar)
                             .toolbarBackgroundVisibility(.visible, for: .tabBar)
                         #endif
@@ -411,9 +408,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 styledTabs
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if horizonTabActive && route == rootRoute {
-                    horizonRideTabBar
-                }
+                horizonRideTabBar
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
@@ -437,7 +432,7 @@ struct ContentView: View {
         private var horizonRideTabBar: some View {
             VStack(spacing: 0) {
                 Rectangle()
-                    .fill(RideHorizonTheme.mutedInk.opacity(0.25))
+                    .fill(RideHorizonTheme.divider)
                     .frame(height: 1)
                     .padding(.horizontal, 22)
 
@@ -458,7 +453,7 @@ struct ContentView: View {
                                     .minimumScaleFactor(0.75)
                             }
                             .foregroundStyle(
-                                selected ? horizonVisualAlert.tabAccent : RideHorizonTheme.mutedInk
+                                selected ? RideHorizonTheme.peach : RideHorizonTheme.mutedInk
                             )
                             .frame(maxWidth: .infinity, minHeight: 65)
                             .contentShape(Rectangle())
@@ -517,7 +512,7 @@ struct ContentView: View {
 
     private func usesOwnHorizonHeader(_ destination: CutoutAppRoute) -> Bool {
         switch destination {
-        case .devicePicker, .more, .tune, .lighting, .camera, .eucPack, .vescDebug, .garage, .music:
+        case .devicePicker, .more, .tune, .rideMap, .lighting, .camera, .eucPack, .vescDebug, .garage, .music:
             true
         case .rideMapDetail:
             true
@@ -533,7 +528,7 @@ struct ContentView: View {
     private func showsNestedHorizonBackBar(for destination: CutoutAppRoute) -> Bool {
         guard !CutoutAppRoute.stackNavigationPath(for: navigationPath).isEmpty else { return false }
         switch destination {
-        case .lighting, .camera, .vescDebug:
+        case .camera, .vescDebug:
             return true
         case .eucPack(let packScreen):
             switch packScreen {
@@ -646,7 +641,7 @@ struct ContentView: View {
         case .eucRide:
             EucRideRouteView(model: model, disconnect: disconnectAction(for: destination))
         case .lighting:
-            LightingRouteView(model: lighting, rideModel: model)
+            LightingRouteView(model: lighting, rideModel: model, onBack: { closeNestedDestination() })
         case .eucPack(let packScreen):
             EucPackRouteView(
                 device: model.device,
@@ -1104,19 +1099,14 @@ private struct MoreToolsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .firstTextBaseline) {
-                    PevDashboardBrand()
-                    Spacer()
-                }
-                .id("more.brand")
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("dashboard.top.navigation")
-
-                PevScreenTitleBlock(
+                HorizonScreenHeader(
+                    style: .root(brandTitle: "Cutout"),
                     title: localizedAppText("navigation.section.more"),
                     subtitle: vehicleSubtitle ?? ""
                 )
                 .id("more.header")
+                .accessibilityIdentifier("dashboard.top.navigation")
+                .padding(.horizontal, -20)
 
                 searchBar
                     .id("more.search-bar")
@@ -1135,10 +1125,8 @@ private struct MoreToolsView: View {
                     }
 
                     if !visibleRows.isEmpty {
-                        VStack(spacing: 10) {
-                            ForEach(visibleRows) { row in
-                                listRow(for: row)
-                            }
+                        VStack(spacing: 0) {
+                            ForEach(visibleRows) { row in listRow(for: row) }
                         }
                         .id("more.rows")
                     }
@@ -1165,13 +1153,13 @@ private struct MoreToolsView: View {
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
         .scrollPosition($scrollPosition)
         .scrollDismissesKeyboard(.interactively)
-        .background(PevColors.pageBackground.ignoresSafeArea())
-        .foregroundStyle(PevColors.primaryText)
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
+        .foregroundStyle(RideHorizonTheme.ink)
         .onAppear {
             guard restoreSearchFocus else { return }
             Task { @MainActor in
@@ -1185,38 +1173,37 @@ private struct MoreToolsView: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(PevColors.muted)
-                .accessibilityHidden(true)
+        HorizonInputBox {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .accessibilityHidden(true)
 
-            TextField(localizedAppText("more.search.placeholder"), text: $searchText)
-                .focused($isSearchFieldFocused)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.search)
-                #endif
-                .onSubmit { isSearchFieldFocused = false }
-                .accessibilityIdentifier("more.search")
+                TextField(localizedAppText("more.search.placeholder"), text: $searchText)
+                    .focused($isSearchFieldFocused)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.search)
+                    #endif
+                    .onSubmit { isSearchFieldFocused = false }
+                    .accessibilityIdentifier("more.search")
 
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(PevColors.muted)
-                        .frame(minWidth: 32, minHeight: 32)
-                        .contentShape(Rectangle())
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                            .frame(minWidth: 32, minHeight: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localizedAppText("controls.search.clear"))
+                    .accessibilityIdentifier("more.search.inline-clear")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localizedAppText("controls.search.clear"))
-                .accessibilityIdentifier("more.search.inline-clear")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 46)
-        .background(PevDashboardCardBackground(cornerRadius: 14))
     }
 
     private var noMatchesCard: some View {
@@ -1251,7 +1238,7 @@ private struct MoreToolsView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 20))
+        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 16))
         .accessibilityIdentifier("more.search.empty")
     }
 
@@ -1285,18 +1272,20 @@ private struct MoreToolsView: View {
             VStack(spacing: 8) {
                 Image(systemName: systemImage)
                     .font(.title3)
-                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(PevColors.primaryText)
+                    .foregroundStyle(RideHorizonTheme.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .padding(.vertical, 14)
+            .padding(.vertical, 12)
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 76)
-            .background(PevDashboardCardBackground(cornerRadius: 18))
+            .frame(maxWidth: .infinity, minHeight: 66)
+            .background(
+                Color(red: 0x1B / 255, green: 0x16 / 255, blue: 0x24 / 255), in: RoundedRectangle(cornerRadius: 14)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1353,37 +1342,18 @@ private struct MoreToolsView: View {
             case .help: onPush(.help)
             }
         } label: {
-            HStack(spacing: 12) {
+            HorizonFlatRow(title: title, subtitle: subtitle) {
                 Image(systemName: systemImage)
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
-                    .frame(width: 24)
+                    .foregroundStyle(RideHorizonTheme.peach)
+                    .frame(width: 22)
                     .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(PevColors.primaryText)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(PevColors.muted)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 8)
-
+            } trailing: {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(PevColors.muted)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-            .background(PevDashboardCardBackground(cornerRadius: 18))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)

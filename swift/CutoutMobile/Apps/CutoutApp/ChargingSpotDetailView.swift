@@ -38,7 +38,7 @@ struct ChargingSpotDetailView: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 16) {
                     metricsSummaryRow
 
                     directionsSection
@@ -51,7 +51,7 @@ struct ChargingSpotDetailView: View {
                     actionArea
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 20)
                 .padding(.bottom, 16)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
@@ -60,7 +60,7 @@ struct ChargingSpotDetailView: View {
                 }
             }
         }
-        .background(palette.canvas)
+        .horizonScreenCanvas()
         #if os(iOS)
             .presentationDetents(
                 dynamicTypeSize.isAccessibilitySize
@@ -87,36 +87,23 @@ struct ChargingSpotDetailView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                spotTitle
-                Text(subtitleText)
-                    .font(.subheadline)
-                    .foregroundStyle(palette.mutedInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
+        HorizonScreenHeader(
+            style: .detail(onBack: { dismiss() }),
+            title: input?.name ?? ChargingSpotPresentation.unknownName,
+            subtitle: subtitleText
+        ) {
             Button {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.ink)
+                    .foregroundStyle(RideHorizonTheme.ink)
                     .frame(width: 44, height: 44)
-                    .background(palette.card, in: Circle())
-                    .overlay {
-                        Circle().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
-                    }
             }
-            .buttonStyle(.plain)
             .accessibilityLabel(localizedAppText("ride.readings.done"))
             .accessibilityIdentifier("charging.details.done")
             .disabled(isDeleting)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 24)
-        .padding(.bottom, 16)
+        .padding(.horizontal, -20)
         .onGeometryChange(for: CGFloat.self) {
             $0.size.height
         } action: {
@@ -265,10 +252,7 @@ struct ChargingSpotDetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
-                .background(palette.card, in: cardShape)
-                .overlay {
-                    cardShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
-                }
+                .background(RideHorizonTheme.infoCardFill, in: cardShape)
                 .accessibilityLabel(localizedAppText("charging.editor.access_note"))
                 .accessibilityValue(hasDirections ? note : localizedAppText("charging.details.directions_unknown"))
                 .accessibilityIdentifier("charging.details.access")
@@ -285,8 +269,6 @@ struct ChargingSpotDetailView: View {
                 value: connector.text,
                 valueColor: connector.isKnown ? RideMapHorizonColors.warmApricotFill : palette.mutedInk
             )
-            Divider()
-                .background(palette.border)
             keyValueRow(
                 label: localizedAppText("charging.details.last_report"),
                 value: lastReport.text,
@@ -306,7 +288,8 @@ struct ChargingSpotDetailView: View {
                 .foregroundStyle(valueColor)
                 .multilineTextAlignment(.trailing)
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, 13)
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(value)

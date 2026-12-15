@@ -2,7 +2,7 @@ import CutoutMobile
 import SwiftUI
 
 enum RideMapHorizonColors {
-    static let warmApricotFill = Color(red: 1.0, green: 0x96 / 255.0, blue: 0x6E / 255.0)
+    static let warmApricotFill = RideHorizonTheme.peach
     static let warmApricotInk = Color(red: 0x11 / 255.0, green: 0x0E / 255.0, blue: 0x10 / 255.0)
 }
 
@@ -168,27 +168,17 @@ struct RideMapControlsView: View {
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let resolvedBorderWidth = borderWidth ?? max(1.5, palette.borderWidth)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return Button(role: role, action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 18, weight: .bold))
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.headline.weight(.bold))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: Self.minimumActionHeight)
-            .background(fill, in: shape)
-            .overlay {
-                shape.strokeBorder(border, lineWidth: resolvedBorderWidth)
-            }
-            .contentShape(shape)
+            Text(title)
+                .font(.headline.weight(.bold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(foreground)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: Self.minimumActionHeight)
+                .background(fill, in: shape)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)

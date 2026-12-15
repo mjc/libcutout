@@ -33,7 +33,7 @@ struct BmsScreenView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         contentSection()
                     }
-                    .padding(.horizontal, 23)
+                    .padding(.horizontal, 16)
                     .padding(.top, 20)
                     .padding(.bottom, 32)
                 }
@@ -41,8 +41,9 @@ struct BmsScreenView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .foregroundStyle(PevColors.primaryText)
+        .horizonScreenCanvas()
         .onChange(of: content.kind) { _, newKind in
             if newKind != .overview {
                 showsLocalCellMap = false

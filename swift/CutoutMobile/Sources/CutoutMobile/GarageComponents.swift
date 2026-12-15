@@ -30,6 +30,18 @@ public enum GarageVehicleConnectionActionState: Equatable, Sendable {
     }
 }
 
+public func horizonVehicle(for kind: MobileVehicleKindDto) -> HorizonVehicle {
+    switch kind {
+    case .electricUnicycle: .euc
+    case .onewheel: .onewheel
+    case .eskate: .skateboard
+    case .scooter: .scooter
+    case .ebike: .ebike
+    case .emoto: .emoto
+    case .unknown: .euc
+    }
+}
+
 /// Formats saved battery observation timestamps with explicit "Saved …" wording so
 /// historical snapshots are never presented as live vehicle charge.
 public enum GarageReadingAgeFormatter {
@@ -298,24 +310,21 @@ public struct GarageVehicleCard: View {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .center, spacing: 12) {
-                                GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
-                                    .frame(width: 44, height: 44)
+                                HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind)).frame(
+                                    width: 52, height: 52)
                                 identityTextBlock(palette: resolvedPalette)
                             }
                             trailingStatusBadge(palette: resolvedPalette)
                         }
                     } else {
                         HStack(alignment: .center, spacing: 12) {
-                            GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
-                                .frame(width: 44, height: 44)
+                            HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind)).frame(width: 52, height: 52)
                             identityTextBlock(palette: resolvedPalette)
                             trailingStatusBadge(palette: resolvedPalette)
                         }
                     }
                 }
-                .padding(.vertical, 12)
-                .padding(.leading, 14)
-                .padding(.trailing, 8)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -342,17 +351,7 @@ public struct GarageVehicleCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(resolvedPalette.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            isPrimary ? resolvedPalette.accent : resolvedPalette.border,
-                            lineWidth: resolvedPalette.borderWidth
-                        )
-                )
-        )
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
         .contextMenu {
             menuItems
         }

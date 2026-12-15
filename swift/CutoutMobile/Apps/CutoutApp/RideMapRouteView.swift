@@ -232,15 +232,15 @@ struct RideMapRouteView: View {
             if detailOnly {
                 detailContent
             } else {
-                HStack(spacing: 0) {
-                    Picker(localizedAppText("navigation.section.map"), selection: $presentation.mode) {
-                        Text(localizedAppText("ride_map.mode.live")).tag(RideMapPresentationState.Mode.live)
-                        Text(localizedAppText("ride_map.mode.history")).tag(RideMapPresentationState.Mode.history)
-                        Text(localizedAppText("charging.mode")).tag(RideMapPresentationState.Mode.charging)
-                    }
-                    .pickerStyle(.segmented)
-                }
+                HorizonSegmentedControl(
+                    [
+                        .init(localizedAppText("ride_map.mode.live"), value: .live),
+                        .init(localizedAppText("ride_map.mode.history"), value: .history),
+                        .init(localizedAppText("charging.mode"), value: .charging),
+                    ], selection: $presentation.mode
+                )
                 .padding(.horizontal, 18)
+                .padding(.top, 8)
                 .padding(.bottom, 10)
                 // SwiftUI does not consistently forward identifiers from a
                 // segmented Picker itself to the UIKit accessibility tree. Keep

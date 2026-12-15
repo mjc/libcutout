@@ -89,7 +89,6 @@ struct RideMapLiveContentView: View {
                 topTrailingRadius: Self.drawerCornerRadius,
                 style: .continuous
             )
-            let topBorderWidth = max(1.5, palette.borderWidth)
 
             ZStack(alignment: .bottom) {
                 RideMapCanvasView(
@@ -188,18 +187,7 @@ struct RideMapLiveContentView: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(height: resolvedDrawerHeight)
                     .frame(maxWidth: .infinity, maxHeight: maxDrawerHeight)
-                    .background(palette.canvas, in: drawerShape)
-                    .overlay(alignment: .top) {
-                        drawerShape
-                            .strokeBorder(palette.border, lineWidth: topBorderWidth)
-                            .mask(alignment: .top) {
-                                VStack(spacing: 0) {
-                                    Rectangle().frame(height: Self.drawerCornerRadius + 2)
-                                    Spacer(minLength: 0)
-                                }
-                            }
-                            .allowsHitTesting(false)
-                    }
+                    .background(RideHorizonTheme.canvas, in: drawerShape)
                     .clipShape(drawerShape)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("ride-map.live-viewport")
@@ -618,21 +606,7 @@ private struct RideMapCameraControlsView: View {
     let action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let borderWidth = max(1.5, palette.borderWidth)
-        let fill = mode == .unavailable ? palette.elevatedCard : palette.card
-        let foreground: Color =
-            switch mode {
-            case .following: palette.accent
-            case .notFollowing, .showFullRide: palette.ink
-            case .unavailable: palette.mutedInk.opacity(0.55)
-            }
-        let border: Color =
-            switch mode {
-            case .following: palette.accent
-            case .notFollowing, .showFullRide: palette.ink.opacity(0.45)
-            case .unavailable: palette.border
-            }
+        let shape = Circle()
 
         let button = Button(action: action) {
             Image(systemName: symbolName)
@@ -645,11 +619,8 @@ private struct RideMapCameraControlsView: View {
                 .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(foreground)
-        .background(fill, in: shape)
-        .overlay {
-            shape.strokeBorder(border, lineWidth: borderWidth)
-        }
+        .foregroundStyle(RideHorizonTheme.ink)
+        .background(RideHorizonTheme.elevatedSurface, in: shape)
         .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
         .disabled(mode == .unavailable)
         .accessibilityLabel(localizedAppText(mode == .showFullRide ? "ride_map.show_full_ride" : "ride_map.recenter"))
@@ -1013,7 +984,7 @@ private struct RideMapLiveStatusView: View {
                     .frame(minHeight: 44)
                     .background(palette.card, in: shape)
                     .overlay {
-                        shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                        shape.strokeBorder(RideHorizonTheme.divider, lineWidth: 1)
                     }
                     .contentShape(shape)
             }

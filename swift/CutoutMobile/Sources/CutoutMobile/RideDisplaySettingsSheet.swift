@@ -87,6 +87,22 @@ public struct RideDisplaySettingsView: View {
 
     public var body: some View {
         Form {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil), title: pevLocalizedText("ride.display.title"), subtitle: "Horizon"
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                ZStack(alignment: .topLeading) {
+                    RideHorizonBackdrop()
+                    Text("28.4 mph").font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
+                        RideHorizonTheme.ink
+                    ).padding(14)
+                }
+                .frame(height: 132).clipShape(RoundedRectangle(cornerRadius: 16))
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                .accessibilityIdentifier("ride.display.preview")
+            }
             if isLoading {
                 Section {
                     HStack(spacing: 10) {
@@ -114,6 +130,28 @@ public struct RideDisplaySettingsView: View {
                         .foregroundStyle(.red)
                         .accessibilityIdentifier("ride.display.save-error")
                 }
+            }
+
+            Section {
+                HorizonFlatRow(
+                    title: pevLocalizedText("ride.display.session_strip"),
+                    leading: {
+                        Image(systemName: "rectangle.bottomthird.inset.filled").foregroundStyle(RideHorizonTheme.peach)
+                    },
+                    trailing: {
+                        Toggle(
+                            pevLocalizedText("ride.display.session_strip"),
+                            isOn: Binding(
+                                get: { preferences.showSessionStrip },
+                                set: { enabled in update { $0.showSessionStrip = enabled } }
+                            )
+                        )
+                        .labelsHidden()
+                        .accessibilityIdentifier("ride.display.session-strip")
+                    }
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
 
             Group {
@@ -200,23 +238,9 @@ public struct RideDisplaySettingsView: View {
                 }
 
                 Section {
-                    Stepper(
-                        value: Binding(
-                            get: { alarmPercent },
-                            set: { newPercent in
-                                let clamped = max(5, min(50, newPercent))
-                                update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
-                            }
-                        ),
-                        in: 5...50,
-                        step: 5
-                    ) {
-                        LabeledContent(
-                            pevLocalizedText("ride.display.alarm_headroom"),
-                            value: "\(alarmPercent)%"
-                        )
-                    }
-                    .accessibilityIdentifier("ride.display.alarm-stepper")
+                    Text("Headroom indicator · \(alarmPercent)%")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.peach)
+                        .accessibilityIdentifier("ride.display.alarm-label")
 
                     Slider(
                         value: Binding(
@@ -233,16 +257,6 @@ public struct RideDisplaySettingsView: View {
                     .accessibilityValue("\(alarmPercent)%")
                     .accessibilityIdentifier("ride.display.alarm-slider")
 
-                    Toggle(
-                        pevLocalizedText("ride.display.session_strip"),
-                        isOn: Binding(
-                            get: { preferences.showSessionStrip },
-                            set: { enabled in
-                                update { $0.showSessionStrip = enabled }
-                            }
-                        )
-                    )
-                    .accessibilityIdentifier("ride.display.session-strip")
                 } header: {
                     Text(pevLocalizedText("ride.display.section.instruments"))
                 }
@@ -322,6 +336,8 @@ public struct RideDisplaySettingsView: View {
             .disabled(editsDisabled)
 
             Section {
+                HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled) {}
+                    .accessibilityIdentifier("ride.display.preview-ride")
                 Button(pevLocalizedText("ride.display.reset_default"), role: .destructive) {
                     let defaults = mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKind)
                     onUpdate(mobileNormalizeRideDisplayPreferences(preferences: defaults))
@@ -331,6 +347,10 @@ public struct RideDisplaySettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
+        .horizonScreenCanvas()
+        .tint(RideHorizonTheme.peach)
         .navigationTitle(pevLocalizedText("ride.display.title"))
         .accessibilityIdentifier("ride.display.settings")
     }

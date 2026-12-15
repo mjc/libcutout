@@ -38,17 +38,11 @@ struct PickerDeviceRow: View {
                 }
             }
             if let action, row.canConnect {
-                Button(action: action) {
-                    Text(localizedAppText("picker.connect"))
-                        .font(.headline)
-                        .foregroundStyle(palette.accentInk)
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .accessibilityIdentifier("device-picker.use.\(row.id)")
-                .accessibilityLabel(localizedAppText("picker.connect_device", row.title))
-                .accessibilityValue(row.secondaryIdentity ?? String(row.id.suffix(4).uppercased()))
-                .accessibilityHint(localizedAppText("picker.use_action.hint"))
+                HorizonPrimaryButton(localizedAppText("picker.connect"), action: action)
+                    .accessibilityIdentifier("device-picker.use.\(row.id)")
+                    .accessibilityLabel(localizedAppText("picker.connect_device", row.title))
+                    .accessibilityValue(row.secondaryIdentity ?? String(row.id.suffix(4).uppercased()))
+                    .accessibilityHint(localizedAppText("picker.use_action.hint"))
             } else {
                 Text(row.subtitle)
                     .font(.subheadline)
@@ -59,9 +53,9 @@ struct PickerDeviceRow: View {
                 PevDashboardStatusPill(devicePickerState: row.state)
             }
         }
-        .padding(18)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 24))
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
         .buttonStyle(.plain)
         .sheet(isPresented: $showsDetails) {
             PickerDeviceDetails(row: row)

@@ -82,27 +82,15 @@ struct DevicePickerView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            PevDashboardScaffold(
-                sectionTitle: localizedAppText("navigation.tab.devices"),
-                bottomPadding: 24,
-                allowsVerticalScroll: true,
-                contentSpacing: 18,
-                horizontalPadding: 24,
-                showsHeader: false
-            ) {
-                HStack(alignment: .firstTextBaseline) {
-                    PevDashboardBrand()
-                    Spacer()
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("dashboard.top.navigation")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HorizonScreenHeader(
+                        style: .root(brandTitle: "Cutout"), title: localizedAppText("navigation.tab.devices"),
+                        subtitle: headerSubtitle
+                    )
+                    .padding(.horizontal, -20)
+                    .accessibilityIdentifier("dashboard.top.navigation")
 
-                PevScreenTitleBlock(
-                    title: localizedAppText("navigation.tab.devices"),
-                    subtitle: headerSubtitle
-                )
-
-                VStack(alignment: .leading, spacing: 16) {
                     if isBluetoothBlocked {
                         bluetoothRecoveryCard
                     }
@@ -153,15 +141,17 @@ struct DevicePickerView: View {
                         .accessibilityIdentifier("picker.open-map")
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
+            .horizonScreenCanvas()
             .onChange(of: connectionPhase) { _, phase in
                 if case .connecting = phase {
                     proxy.scrollTo("device-picker.connection-status", anchor: .top)
                 }
             }
         }
-        .foregroundStyle(palette.ink)
+        .foregroundStyle(RideHorizonTheme.ink)
         .buttonStyle(.plain)
         .tint(palette.accent)
         .task {
@@ -173,33 +163,18 @@ struct DevicePickerView: View {
 
     private var bluetoothRecoveryCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(
+            HorizonSectionLabel("Bluetooth access")
+            HorizonInfoBox(
                 localizedAppText(
                     connectionPhase == .bluetoothPermissionDenied
                         ? "picker.announcement.bluetooth_permission_denied"
                         : "picker.announcement.bluetooth_unavailable"
                 )
             )
-            .font(.subheadline)
-            .foregroundStyle(palette.ink)
-            .fixedSize(horizontal: false, vertical: true)
-
-            Button(action: onOpenPermissions) {
-                Text(localizedAppText("ride_map.review_permissions"))
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(RideMapHorizonColors.warmApricotInk)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .background(
-                        RideMapHorizonColors.warmApricotFill,
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("picker.bluetooth.review-permissions")
+            HorizonPrimaryButton(localizedAppText("ride_map.review_permissions"), action: onOpenPermissions)
+                .accessibilityIdentifier("picker.bluetooth.review-permissions")
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 20))
     }
 
     private func lastConnectedHeroCard(vehicle: MobileGarageVehicleDto) -> some View {
@@ -208,12 +183,9 @@ struct DevicePickerView: View {
         let isNearby = isVehicleNearby(vehicle)
 
         return VStack(alignment: .leading, spacing: 14) {
+            HorizonSectionLabel(localizedAppText("picker.last_connected"))
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(localizedAppText("picker.last_connected"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(RideMapHorizonColors.warmApricotFill)
-
                     Text(title)
                         .font(.title2.weight(.bold))
                         .foregroundStyle(palette.ink)
@@ -225,7 +197,7 @@ struct DevicePickerView: View {
 
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(isNearby ? PevColors.green : palette.mutedInk.opacity(0.55))
+                            .fill(isNearby ? RideHorizonTheme.mint : palette.mutedInk.opacity(0.55))
                             .frame(width: 8, height: 8)
                             .accessibilityHidden(true)
                         Text(
@@ -234,46 +206,22 @@ struct DevicePickerView: View {
                             )
                         )
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(isNearby ? PevColors.green : palette.mutedInk)
+                        .foregroundStyle(isNearby ? RideHorizonTheme.mint : palette.mutedInk)
                     }
                     .padding(.top, 2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
-                    .frame(width: 60, height: 60)
+                HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind))
             }
 
-            Button {
+            HorizonPrimaryButton(actionState.title, isEnabled: actionState.isActionable) {
                 lastAttemptedGaragePlatformID = vehicle.platformIdentifier
                 connectGarageVehicle(vehicle)
-            } label: {
-                HStack(spacing: 8) {
-                    if actionState == .connecting {
-                        ProgressView()
-                            .tint(RideMapHorizonColors.warmApricotInk)
-                            .accessibilityHidden(true)
-                    }
-                    Text(actionState.title)
-                        .font(.headline.weight(.bold))
-                }
-                .foregroundStyle(
-                    actionState.isActionable ? RideMapHorizonColors.warmApricotInk : palette.ink
-                )
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .background(
-                    actionState.isActionable ? RideMapHorizonColors.warmApricotFill : palette.elevatedCard,
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
             }
-            .buttonStyle(.plain)
-            .disabled(!actionState.isActionable)
             .accessibilityLabel("\(actionState.title), \(title)")
             .accessibilityIdentifier("picker.last-vehicle.connect")
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 22))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("picker.last-vehicle.card")
     }
@@ -283,16 +231,11 @@ struct DevicePickerView: View {
             if let enabled = rideAutostartEnabled {
                 Toggle(
                     localizedAppText("setup.record_on_connect"),
-                    isOn: Binding(
-                        get: { enabled },
-                        set: { onSetRideAutostart($0) }
-                    )
+                    isOn: Binding(get: { enabled }, set: { onSetRideAutostart($0) })
                 )
-                .font(.body.weight(.semibold))
-                .tint(RideMapHorizonColors.warmApricotFill)
-                .disabled(rideAutostartBusy)
-                .accessibilityIdentifier("setup.ride-autostart")
-                .accessibilityHint(localizedAppText("setup.ride_autostart.hint"))
+                .font(.body.weight(.semibold)).tint(RideHorizonTheme.peach).disabled(rideAutostartBusy)
+                .accessibilityIdentifier("setup.ride-autostart").accessibilityHint(
+                    localizedAppText("setup.ride_autostart.hint"))
             } else if !rideAutostartError {
                 HStack {
                     Text(localizedAppText("setup.record_on_connect"))
@@ -320,42 +263,20 @@ struct DevicePickerView: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 18))
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
     }
 
     private var garageNavigationRow: some View {
         Button(action: onOpenGarage) {
-            HStack(spacing: 12) {
-                Image(systemName: "door.garage.closed")
-                    .font(.title3)
-                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(pevLocalizedText("garage.section.title"))
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(palette.ink)
-                    Text(localizedAppText("picker.garage.manage_subtitle"))
-                        .font(.caption)
-                        .foregroundStyle(palette.mutedInk)
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
-                    .accessibilityHidden(true)
+            HorizonFlatRow(
+                title: pevLocalizedText("garage.section.title"),
+                subtitle: localizedAppText("picker.garage.manage_subtitle")
+            ) {
+                Image(systemName: "door.garage.closed").foregroundStyle(RideHorizonTheme.peach)
+            } trailing: {
+                Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(PevDashboardCardBackground(cornerRadius: 18))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("picker.garage")
@@ -365,29 +286,12 @@ struct DevicePickerView: View {
         Button {
             showsNearbyVehicles.toggle()
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.title3)
-                    .foregroundStyle(RideMapHorizonColors.warmApricotFill)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
-
-                Text(localizedAppText("picker.find_another_vehicle"))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(palette.ink)
-
-                Spacer(minLength: 8)
-
-                Image(systemName: showsNearbyVehicles ? "chevron.down" : "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
-                    .accessibilityHidden(true)
+            HorizonFlatRow(title: localizedAppText("picker.find_another_vehicle")) {
+                Image(systemName: "antenna.radiowaves.left.and.right").foregroundStyle(RideHorizonTheme.peach)
+            } trailing: {
+                Image(systemName: showsNearbyVehicles ? "chevron.down" : "chevron.right").foregroundStyle(
+                    RideHorizonTheme.mutedInk)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(PevDashboardCardBackground(cornerRadius: 18))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("picker.find-another-vehicle")
@@ -398,10 +302,7 @@ struct DevicePickerView: View {
         let nearbyRows = visibleNearbyRows
 
         if !garageVehicles.isEmpty {
-            PevDashboardSectionLabel(
-                title: localizedAppText("picker.subtitle.nearby_devices"),
-                font: .headline.weight(.semibold)
-            )
+            HorizonSectionLabel(localizedAppText("picker.subtitle.nearby_devices"))
         }
 
         HStack(spacing: 10) {
@@ -411,7 +312,7 @@ struct DevicePickerView: View {
                     .accessibilityHidden(true)
             } else if let symbol = connectionPresentation.symbolName {
                 Image(systemName: symbol)
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityHidden(true)
             }
             Text(connectionPresentation.title)
@@ -419,7 +320,6 @@ struct DevicePickerView: View {
                 .foregroundStyle(palette.mutedInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .id("device-picker.connection-status")
         .accessibilityIdentifier("device-picker.connection-status")
@@ -437,10 +337,7 @@ struct DevicePickerView: View {
             "\(RideMapMetricFormatting.distanceText(for: ride.summary)) · \(RideMapMetricFormatting.elapsedTimeText(for: ride.summary))"
 
         return VStack(alignment: .leading, spacing: 10) {
-            PevDashboardSectionLabel(
-                title: localizedAppText("picker.last_ride.title"),
-                font: .headline.weight(.semibold)
-            )
+            HorizonSectionLabel(localizedAppText("picker.last_ride.title"))
 
             Button {
                 onOpenLastRide(ride.rideID)
@@ -479,10 +376,6 @@ struct DevicePickerView: View {
                         .foregroundStyle(palette.mutedInk)
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                .background(PevDashboardCardBackground(cornerRadius: 18))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -571,28 +464,15 @@ struct GarageRouteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localizedAppText("ride_map.detail_back"))
-                .accessibilityIdentifier("dashboard.back")
-
-                PevScreenTitleBlock(
-                    title: pevLocalizedText("garage.section.title"),
+                HorizonScreenHeader(
+                    style: .detail(onBack: onBack), title: pevLocalizedText("garage.section.title"),
                     subtitle: subtitleText
                 )
+                .padding(.horizontal, -20)
+                .accessibilityIdentifier("dashboard.back")
 
                 if vehicles.isEmpty {
-                    Text(localizedAppText("garage.empty"))
-                        .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(PevDashboardCardBackground(cornerRadius: 18))
+                    HorizonInfoBox(localizedAppText("garage.empty"))
                 } else {
                     VStack(spacing: 12) {
                         ForEach(Array(vehicles.enumerated()), id: \.element.platformIdentifier) { index, vehicle in
@@ -616,26 +496,16 @@ struct GarageRouteView: View {
                         .foregroundStyle(PevColors.muted)
                 }
 
-                Button(action: onFindAnotherVehicle) {
-                    Text(localizedAppText("picker.find_another_vehicle"))
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                        .background(
-                            RideMapHorizonColors.warmApricotFill,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("garage.find-another")
+                HorizonPrimaryButton(localizedAppText("picker.find_another_vehicle"), action: onFindAnotherVehicle)
+                    .accessibilityIdentifier("garage.find-another")
 
                 DevicePickerDemoSection(onSelectProfile: startDemo)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
-        .background(PevColors.pageBackground.ignoresSafeArea())
-        .foregroundStyle(PevColors.primaryText)
+        .horizonScreenCanvas()
+        .foregroundStyle(RideHorizonTheme.ink)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("garage.screen")
         .navigationDestination(
@@ -727,25 +597,16 @@ struct GarageVehicleDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localizedAppText("ride_map.detail_back"))
-                .accessibilityIdentifier("garage.detail.back")
-
-                PevScreenTitleBlock(
-                    title: titleText,
+                HorizonScreenHeader(
+                    style: .detail(onBack: onBack), title: titleText,
                     subtitle: localizedAppText("garage.detail.subtitle")
                 )
+                .padding(.horizontal, -20)
+                .accessibilityIdentifier("garage.detail.back")
 
                 HStack {
                     Spacer()
-                    GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind)
-                        .frame(width: 84, height: 84)
+                    HorizonVehicleGlyph(horizonVehicle(for: vehicle.vehicleKind)).frame(width: 96, height: 96)
                     Spacer()
                 }
                 .padding(.vertical, 6)
@@ -754,56 +615,27 @@ struct GarageVehicleDetailView: View {
                     Text(localizedAppText("garage.detail.nickname_label"))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(PevColors.muted)
-                    TextField(vehicle.displayName, text: $draftNickname)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 48)
-                        .background(PevDashboardCardBackground(cornerRadius: 14))
-                        .accessibilityIdentifier("garage.detail.nickname")
+                    HorizonInputBox {
+                        TextField(vehicle.displayName, text: $draftNickname).textFieldStyle(HorizonTextFieldStyle())
+                    }
+                    .accessibilityIdentifier("garage.detail.nickname")
                 }
 
-                HStack {
-                    Text(localizedAppText("garage.detail.type_label"))
-                        .foregroundStyle(PevColors.primaryText)
-                    Spacer()
-                    Text(vescVehicleKindText(vehicle.vehicleKind))
-                        .foregroundStyle(RideMapHorizonColors.warmApricotFill)
-                        .fontWeight(.semibold)
-                }
-                .padding(.vertical, 10)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(PevColors.cardStroke.opacity(0.4)).frame(height: 1)
+                HorizonFlatRow(title: localizedAppText("garage.detail.type_label")) {
+                    EmptyView()
+                } trailing: {
+                    Text(vescVehicleKindText(vehicle.vehicleKind)).foregroundStyle(RideHorizonTheme.peach).fontWeight(
+                        .semibold)
                 }
                 .accessibilityIdentifier("garage.detail.type")
 
-                Button(action: onConnect) {
-                    Text(actionState.title)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(
-                            actionState.isActionable ? RideMapHorizonColors.warmApricotInk : PevColors.primaryText
-                        )
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                        .background(
-                            actionState.isActionable
-                                ? RideMapHorizonColors.warmApricotFill
-                                : PevColors.cardFill,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(!actionState.isActionable)
-                .accessibilityIdentifier("garage.detail.connect")
+                HorizonPrimaryButton(actionState.title, isEnabled: actionState.isActionable, action: onConnect)
+                    .accessibilityIdentifier("garage.detail.connect")
 
-                Button {
+                HorizonSecondaryButton(localizedAppText("garage.detail.save_nickname")) {
                     let cleaned = draftNickname.trimmingCharacters(in: .whitespacesAndNewlines)
                     onSaveNickname(cleaned.isEmpty || cleaned == vehicle.displayName ? nil : cleaned)
-                } label: {
-                    Text(localizedAppText("garage.detail.save_nickname"))
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(PevColors.primaryText)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(PevDashboardCardBackground(cornerRadius: 16))
                 }
-                .buttonStyle(.plain)
                 .accessibilityIdentifier("garage.detail.save-nickname")
 
                 Button(role: .destructive) {
@@ -832,8 +664,8 @@ struct GarageVehicleDetailView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 28)
         }
-        .background(PevColors.pageBackground.ignoresSafeArea())
-        .foregroundStyle(PevColors.primaryText)
+        .horizonScreenCanvas()
+        .foregroundStyle(RideHorizonTheme.ink)
         .navigationBarBackButtonHidden(true)
         #if os(iOS)
             .toolbarVisibility(.hidden, for: .navigationBar)

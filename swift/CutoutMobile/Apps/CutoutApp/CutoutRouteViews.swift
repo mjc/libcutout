@@ -534,26 +534,6 @@ struct DeviceTuneRouteView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center) {
-                PevDashboardBrand()
-                Spacer()
-                if let onOpenGarage {
-                    Button(action: onOpenGarage) {
-                        Image(systemName: "door.garage.closed")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(PevColors.primaryText)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(pevLocalizedText("garage.section.title"))
-                    .accessibilityIdentifier("tune.open-garage")
-                }
-            }
-            .padding(.horizontal, 24)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("dashboard.top.navigation")
-
             if model.isDemoActive {
                 DemoSessionHeaderStrip(
                     isParked: model.isDemoParked,
@@ -562,13 +542,33 @@ struct DeviceTuneRouteView: View {
                     onExit: { model.exitDemoSession() }
                 )
             }
+            HorizonScreenHeader(
+                style: .root(brandTitle: "Cutout"),
+                title: localizedAppText("controls.tune.title"),
+                subtitle: vehicleSubtitle ?? ""
+            ) {
+                if let onOpenGarage {
+                    Button(action: onOpenGarage) {
+                        Image(systemName: "door.garage.closed")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(RideHorizonTheme.ink)
+                            .frame(width: 44, height: 44)
+                            .background(RideHorizonTheme.inputFill, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(pevLocalizedText("garage.section.title"))
+                    .accessibilityIdentifier("tune.open-garage")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("dashboard.top.navigation")
 
             if let snapshot = model.device.settings {
                 DeviceControlsForm(
                     snapshot: snapshot,
                     vehicleName: model.selectedRideTitle,
                     vehicleKind: model.currentCockpitVehicleKind,
-                    showsHeaderTitle: true,
+                    showsHeaderTitle: false,
                     reviewBeforeSubmit: true,
                     submitSetting: submitSetting,
                     submitAction: submitAction
@@ -576,24 +576,13 @@ struct DeviceTuneRouteView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(localizedAppText("controls.tune.title"))
-                                .font(.largeTitle.bold())
-                                .accessibilityHeading(.h1)
-                            if let vehicleSubtitle {
-                                Text(vehicleSubtitle)
-                                    .font(.subheadline)
-                                    .foregroundStyle(PevColors.muted)
-                                    .accessibilityIdentifier("settings.vehicle.subtitle")
-                            }
+                        if let vehicleSubtitle {
+                            Text(vehicleSubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .accessibilityIdentifier("settings.vehicle.subtitle")
                         }
-                        Text(localizedAppText("controls.empty.explanation"))
-                            .font(.subheadline)
-                            .foregroundStyle(PevColors.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(PevDashboardCardBackground(cornerRadius: 18))
+                        HorizonInfoBox(localizedAppText("controls.empty.explanation"))
                             .accessibilityIdentifier("settings.empty")
                         additionalControls
                     }
@@ -601,9 +590,9 @@ struct DeviceTuneRouteView: View {
                 }
             }
         }
-        .background(PevColors.pageBackground)
-        .foregroundStyle(PevColors.primaryText)
-        .tint(PevColors.yellow)
+        .horizonScreenCanvas()
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
         .accessibilityIdentifier("settings.screen.tune")
         .sheet(item: $drivetrainEditor) { editor in
             VescDrivetrainEditorView(

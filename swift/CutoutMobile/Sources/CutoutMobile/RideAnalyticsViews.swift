@@ -154,6 +154,10 @@ public struct RideHistoryPeriodRollupCard: View {
         )
 
         VStack(alignment: .leading, spacing: 12) {
+            Text("Last 8 weeks")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(RideHorizonTheme.ink)
+
             Picker(pevLocalizedText("ride_analytics.rollup.period_label"), selection: $period) {
                 Text(pevLocalizedText("ride_analytics.period.7d")).tag(MobileRideHistoryPeriodDto.last7Days)
                 Text(pevLocalizedText("ride_analytics.period.30d")).tag(MobileRideHistoryPeriodDto.last30Days)
@@ -196,16 +200,10 @@ public struct RideHistoryPeriodRollupCard: View {
                 )
             }
         }
-        .padding(14)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(palette.card)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(palette.border, lineWidth: palette.borderWidth)
-                )
-        )
+        .background(RideHorizonTheme.canvas)
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride-history.rollup-card")
     }
@@ -215,25 +213,24 @@ public struct RideHistoryPeriodRollupCard: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(palette.mutedInk)
+                .foregroundStyle(
+                    label == pevLocalizedText("ride_analytics.rollup.distance")
+                        ? RideHorizonTheme.peach : RideHorizonTheme.mutedInk
+                )
                 .lineLimit(1)
             Text(value)
                 .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(isUnavailable ? palette.mutedInk : palette.ink)
+                .foregroundStyle(
+                    isUnavailable
+                        ? RideHorizonTheme.mutedInk
+                        : (label == pevLocalizedText("ride_analytics.rollup.distance")
+                            ? RideHorizonTheme.peach : RideHorizonTheme.ink)
+                )
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.elevatedCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(palette.border, lineWidth: 0.75)
-                )
-        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(isUnavailable ? pevLocalizedText("metric.availability.unavailable") : value)
@@ -636,10 +633,10 @@ public struct RideDetailSyncedTimelineView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(palette.elevatedCard)
+                .fill(RideHorizonTheme.cardSurface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(palette.border, lineWidth: palette.borderWidth)
+                        .stroke(RideHorizonTheme.divider, lineWidth: 1)
                 )
         )
         .onChange(of: activeCursor) { _, updated in
@@ -653,7 +650,7 @@ public struct RideDetailSyncedTimelineView: View {
         HStack(alignment: .center, spacing: 8) {
             Text(pevLocalizedText("ride_analytics.timeline.title"))
                 .font(.headline.weight(.semibold))
-                .foregroundStyle(palette.ink)
+                .foregroundStyle(RideHorizonTheme.ink)
 
             if let gapBadge = readout.statusBadgeText {
                 Text(gapBadge)
@@ -663,8 +660,8 @@ public struct RideDetailSyncedTimelineView: View {
                     .padding(.vertical, 3)
                     .background(
                         Capsule()
-                            .fill(palette.warningFill)
-                            .overlay(Capsule().stroke(palette.warningBorder, lineWidth: 1))
+                            .fill(RideHorizonTheme.elevatedSurface)
+                            .overlay(Capsule().stroke(RideHorizonTheme.divider, lineWidth: 1))
                     )
                     .accessibilityIdentifier("ride-detail.cursor-gap-badge")
             }
@@ -673,7 +670,7 @@ public struct RideDetailSyncedTimelineView: View {
 
             HStack(spacing: 8) {
                 if hasSpeedTrace {
-                    legendChip(color: palette.accent, label: pevLocalizedText("ride_analytics.cursor.speed"))
+                    legendChip(color: RideHorizonTheme.peach, label: pevLocalizedText("ride_analytics.cursor.speed"))
                 }
                 if hasHeadroomTrace {
                     legendChip(color: palette.safe, label: pevLocalizedText("ride_analytics.cursor.headroom"))
@@ -737,7 +734,11 @@ public struct RideDetailSyncedTimelineView: View {
                 .lineLimit(1)
             Text(value)
                 .font(.caption.weight(.bold).monospacedDigit())
-                .foregroundStyle(isPlaceholder ? palette.mutedInk : palette.ink)
+                .foregroundStyle(
+                    isPlaceholder
+                        ? RideHorizonTheme.mutedInk
+                        : (identifier == "ride-detail.cursor-elapsed" ? RideHorizonTheme.peach : RideHorizonTheme.ink)
+                )
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
@@ -746,10 +747,10 @@ public struct RideDetailSyncedTimelineView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.card)
+                .fill(RideHorizonTheme.elevatedSurface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(palette.border, lineWidth: 0.75)
+                        .stroke(RideHorizonTheme.divider, lineWidth: 0.75)
                 )
         )
         .accessibilityElement(children: .ignore)
@@ -788,7 +789,7 @@ public struct RideDetailSyncedTimelineView: View {
                     let x0 = xPos(for: band.startMs)
                     let x1 = xPos(for: band.endMs)
                     let rect = CGRect(x: x0, y: 0, width: max(2, x1 - x0), height: height)
-                    context.fill(Path(rect), with: .color(palette.mutedInk.opacity(0.16)))
+                    context.fill(Path(rect), with: .color(RideHorizonTheme.barTrack.opacity(0.35)))
 
                     var edge = Path()
                     edge.move(to: CGPoint(x: x0, y: 0))
@@ -797,7 +798,7 @@ public struct RideDetailSyncedTimelineView: View {
                     edge.addLine(to: CGPoint(x: x1, y: height))
                     context.stroke(
                         edge,
-                        with: .color(palette.mutedInk.opacity(0.45)),
+                        with: .color(RideHorizonTheme.divider.opacity(0.8)),
                         style: StrokeStyle(lineWidth: 1, dash: [3, 3])
                     )
                 }
@@ -808,7 +809,7 @@ public struct RideDetailSyncedTimelineView: View {
                     var guide = Path()
                     guide.move(to: CGPoint(x: 0, y: y))
                     guide.addLine(to: CGPoint(x: width, y: y))
-                    context.stroke(guide, with: .color(palette.border.opacity(0.45)), lineWidth: 0.75)
+                    context.stroke(guide, with: .color(RideHorizonTheme.divider.opacity(0.5)), lineWidth: 0.75)
                 }
 
                 // Battery trace (0...100%).
@@ -840,18 +841,13 @@ public struct RideDetailSyncedTimelineView: View {
                 )
 
                 // Speed trace (0...maxSpeedMagnitude).
-                strokeGapPreservingTrace(
-                    in: context,
-                    points: timeline.points,
-                    xPos: xPos,
+                drawSpeedAreaTrace(
+                    in: &context, points: timeline.points, xPos: xPos,
                     yValue: { point in
                         point.speedMmPerS.map {
                             insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double($0.magnitude) / speedPeak)))
                         }
-                    },
-                    color: palette.accent,
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-                )
+                    }, baseline: insetY + plotHeight)
 
                 // Active cursor vertical line and matched sample highlight dot.
                 let cursorX = xPos(for: cursor.cursorElapsedMs)
@@ -860,7 +856,7 @@ public struct RideDetailSyncedTimelineView: View {
                 cursorLine.addLine(to: CGPoint(x: cursorX, y: height))
                 context.stroke(
                     cursorLine,
-                    with: .color(cursor.inGap ? palette.warningBorder : palette.ink),
+                    with: .color(.white),
                     style: StrokeStyle(lineWidth: 1.75, dash: cursor.inGap ? [4, 3] : [])
                 )
 
@@ -870,7 +866,7 @@ public struct RideDetailSyncedTimelineView: View {
                     if let speed = matched.speedMmPerS {
                         let dotY =
                             insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double(speed.magnitude) / speedPeak)))
-                        drawSampleDot(in: context, at: CGPoint(x: dotX, y: dotY), color: palette.accent)
+                        drawSampleDot(in: context, at: CGPoint(x: dotX, y: dotY), color: RideHorizonTheme.peach)
                     } else if let headroom = matched.headroomPermille {
                         let dotY = insetY + plotHeight * CGFloat(1.0 - max(0, min(1, Double(headroom) / 1_000.0)))
                         drawSampleDot(in: context, at: CGPoint(x: dotX, y: dotY), color: palette.safe)
@@ -890,10 +886,10 @@ public struct RideDetailSyncedTimelineView: View {
         .frame(height: 112)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.card)
+                .fill(RideHorizonTheme.canvas)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(palette.border, lineWidth: 0.75)
+                        .stroke(RideHorizonTheme.divider, lineWidth: 0.75)
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -933,10 +929,54 @@ public struct RideDetailSyncedTimelineView: View {
         }
     }
 
+    private func drawSpeedAreaTrace(
+        in context: inout GraphicsContext,
+        points: [MobileRideDetailPointDto],
+        xPos: (UInt64) -> CGFloat,
+        yValue: (MobileRideDetailPointDto) -> CGFloat?,
+        baseline: CGFloat
+    ) {
+        var segment = [CGPoint]()
+        func render(_ values: [CGPoint], in context: inout GraphicsContext) {
+            guard let first = values.first, let last = values.last else { return }
+            var area = Path()
+            area.move(to: CGPoint(x: first.x, y: baseline))
+            area.addLine(to: first)
+            for value in values.dropFirst() { area.addLine(to: value) }
+            area.addLine(to: CGPoint(x: last.x, y: baseline))
+            area.closeSubpath()
+            context.fill(
+                area,
+                with: .linearGradient(
+                    Gradient(colors: [RideHorizonTheme.peach.opacity(0.38), RideHorizonTheme.peach.opacity(0.04)]),
+                    startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: baseline)
+                ))
+            var line = Path()
+            line.move(to: first)
+            for value in values.dropFirst() { line.addLine(to: value) }
+            context.stroke(
+                line, with: .color(RideHorizonTheme.peach),
+                style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+        }
+        for point in points {
+            guard let y = yValue(point) else {
+                render(segment, in: &context)
+                segment.removeAll(keepingCapacity: true)
+                continue
+            }
+            if !point.connectedToPrevious, !segment.isEmpty {
+                render(segment, in: &context)
+                segment.removeAll(keepingCapacity: true)
+            }
+            segment.append(CGPoint(x: xPos(point.elapsedMs), y: y))
+        }
+        render(segment, in: &context)
+    }
+
     private func drawSampleDot(in context: GraphicsContext, at center: CGPoint, color: Color) {
         let rect = CGRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
         context.fill(Path(ellipseIn: rect), with: .color(color))
-        context.stroke(Path(ellipseIn: rect), with: .color(palette.card), lineWidth: 1.5)
+        context.stroke(Path(ellipseIn: rect), with: .color(RideHorizonTheme.canvas), lineWidth: 1.5)
     }
 
     private var scrubberSlider: some View {
@@ -950,7 +990,7 @@ public struct RideDetailSyncedTimelineView: View {
             }
         )
         return Slider(value: binding, in: 0...maxDuration)
-            .tint(palette.accent)
+            .tint(RideHorizonTheme.peach)
             .disabled(totalDuration == 0)
             .accessibilityLabel(pevLocalizedText("ride_analytics.timeline.scrubber"))
             .accessibilityValue(RideUnits.durationText(milliseconds: cursorElapsedMs))
@@ -1220,24 +1260,15 @@ public struct RideHistoryWeeklyChartView: View {
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(buckets, id: \.weekIndex) { bucket in
                     let isSelected = selectedWeek?.weekIndex == bucket.weekIndex
-                    let hasSelection = selectedWeek != nil
                     let ratio = Double(bucket.totalDistanceMm) / Double(maxDistanceMm)
                     let barHeight: CGFloat =
                         bucket.totalDistanceMm > 0
                         ? max(8, CGFloat(ratio) * maxBarHeight)
                         : (bucket.rideCount > 0 ? 6 : 3)
-                    let barColor: Color = {
-                        if bucket.rideCount == 0 && bucket.totalDistanceMm == 0 {
-                            return palette.barTrack
-                        }
-                        if isSelected {
-                            return palette.accent
-                        }
-                        if hasSelection {
-                            return palette.safe.opacity(0.45)
-                        }
-                        return palette.safe
-                    }()
+                    let barColor: Color =
+                        (isSelected || bucket.weekIndex == 7)
+                        ? RideHorizonTheme.peach
+                        : RideHorizonTheme.barTrack
 
                     Button {
                         if isSelected {
@@ -1265,12 +1296,12 @@ public struct RideHistoryWeeklyChartView: View {
                                 .fill(barColor)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .stroke(isSelected ? palette.ink : Color.clear, lineWidth: 1.5)
+                                        .stroke(isSelected ? RideHorizonTheme.ink : Color.clear, lineWidth: 1.5)
                                 )
                                 .frame(height: barHeight)
                             Text(Self.compactAxisText(for: bucket.weekStartMs))
                                 .font(.caption2.weight(isSelected ? .bold : .medium).monospacedDigit())
-                                .foregroundStyle(isSelected ? palette.ink : palette.mutedInk)
+                                .foregroundStyle(isSelected ? RideHorizonTheme.ink : RideHorizonTheme.mutedInk)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
                         }
@@ -1290,10 +1321,10 @@ public struct RideHistoryWeeklyChartView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(palette.card)
+                .fill(RideHorizonTheme.canvas)
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(palette.border, lineWidth: palette.borderWidth)
+                        .stroke(RideHorizonTheme.divider, lineWidth: 1)
                 )
         )
         .accessibilityElement(children: .contain)
@@ -1448,7 +1479,7 @@ public struct RideHistoryPersonalRecordsBar: View {
                             HStack(spacing: 6) {
                                 Image(systemName: chip.symbolName)
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(palette.accent)
+                                    .foregroundStyle(RideHorizonTheme.peach)
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(chip.title)
@@ -1456,7 +1487,7 @@ public struct RideHistoryPersonalRecordsBar: View {
                                         .foregroundStyle(palette.mutedInk)
                                     Text(chip.valueText)
                                         .font(.caption.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(palette.ink)
+                                        .foregroundStyle(RideHorizonTheme.ink)
                                 }
                             }
                             .padding(.horizontal, 10)
@@ -1464,10 +1495,10 @@ public struct RideHistoryPersonalRecordsBar: View {
                             .frame(minHeight: 44)
                             .background(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(palette.card)
+                                    .fill(RideHorizonTheme.elevatedSurface)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(palette.border, lineWidth: palette.borderWidth)
+                                            .stroke(RideHorizonTheme.divider, lineWidth: 1)
                                     )
                             )
                             .contentShape(Rectangle())
@@ -1714,28 +1745,31 @@ public struct RideHistoryMonthSectionHeader: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(title)
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.ink)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Text(summaryText)
                     .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(palette.ink)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(summaryText)
                     .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 8)
         .padding(.bottom, 4)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RideHorizonTheme.elevatedSurface, in: Capsule())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

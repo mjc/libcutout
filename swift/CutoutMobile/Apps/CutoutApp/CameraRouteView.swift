@@ -361,7 +361,7 @@ struct CameraRouteView: View {
             sectionTitle: localizedAppText("navigation.section.camera"),
             bottomPadding: 32,
             horizontalPadding: 20,
-            showsHeader: showsHeader
+            showsHeader: false
         ) {
             if #available(iOS 26, macOS 26, *) {
                 GlassEffectContainer(spacing: 16) {
@@ -371,12 +371,19 @@ struct CameraRouteView: View {
                 cameraCards
             }
         }
+        .horizonScreenCanvas()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.screen")
     }
 
     @ViewBuilder
     private var cameraCards: some View {
+        HorizonScreenHeader(
+            style: .detail(onBack: nil),
+            title: localizedAppText("navigation.section.camera"),
+            subtitle: "Action camera · \(presentation.connection == .connected ? "Connected" : "Not connected")"
+        )
+        .padding(.horizontal, -20)
         CameraStatusCard(
             presentation: presentation,
             isReading: isReading,

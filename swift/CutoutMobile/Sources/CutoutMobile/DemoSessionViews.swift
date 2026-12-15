@@ -89,11 +89,11 @@ public struct DevicePickerDemoSection: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(pevLocalizedText("demo.section.title"))
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(palette.ink)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityAddTraits(.isHeader)
                 Text(pevLocalizedText("demo.section.subtitle"))
                     .font(.subheadline)
-                    .foregroundStyle(palette.mutedInk)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -123,10 +123,10 @@ public struct DevicePickerDemoSection: View {
                     .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(palette.card)
+                            .fill(RideHorizonTheme.elevatedSurface)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .stroke(palette.border, lineWidth: palette.borderWidth)
+                                    .stroke(RideHorizonTheme.divider, lineWidth: 1)
                             )
                     )
                     .contentShape(Rectangle())
@@ -145,32 +145,43 @@ public struct DevicePickerDemoSection: View {
 
     private func profileSummary(kind: MobileVehicleKindDto, title: String, subtitle: String) -> some View {
         HStack(spacing: 12) {
-            GarageVehicleSilhouette(vehicleKind: kind)
-                .frame(width: 44, height: 44)
+            HorizonVehicleGlyph(horizonVehicle(for: kind))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(palette.ink)
+                    .foregroundStyle(RideHorizonTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(subtitle)
                     .font(.caption)
-                    .foregroundStyle(palette.mutedInk)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
+    private func horizonVehicle(for kind: MobileVehicleKindDto) -> HorizonVehicle {
+        switch kind {
+        case .electricUnicycle: .euc
+        case .onewheel: .onewheel
+        case .eskate: .skateboard
+        case .scooter: .scooter
+        case .ebike: .ebike
+        case .emoto: .emoto
+        case .unknown: .euc
+        }
+    }
+
     private var startBadge: some View {
         Text(pevLocalizedText("demo.action.start"))
             .font(.subheadline.weight(.bold))
-            .foregroundStyle(palette.accentInk)
+            .foregroundStyle(RideHorizonTheme.bannerInk)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .frame(minHeight: 36)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(palette.accent)
+                    .fill(RideHorizonTheme.peach)
             )
     }
 }

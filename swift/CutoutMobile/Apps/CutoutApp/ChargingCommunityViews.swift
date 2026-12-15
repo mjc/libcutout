@@ -273,19 +273,9 @@ struct ChargingSyncIssuesView: View {
                                 .accessibilityIdentifier("charging.sync.edit-draft")
                         }
                         if issue.canRebase {
-                            Button {
+                            HorizonPrimaryButton(localizedAppText("charging.sync.keep_changes")) {
                                 resolve(issue, with: .rebaseKeepingLocal)
-                            } label: {
-                                Text(localizedAppText("charging.sync.keep_changes"))
-                                    .font(.headline.weight(.bold))
-                                    .foregroundStyle(RideMapHorizonColors.warmApricotInk)
-                                    .frame(maxWidth: .infinity, minHeight: 48)
-                                    .background(
-                                        RideMapHorizonColors.warmApricotFill,
-                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    )
                             }
-                            .buttonStyle(.plain)
                             .accessibilityIdentifier("charging.sync.keep-changes")
                         }
                         Button(
@@ -300,9 +290,20 @@ struct ChargingSyncIssuesView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas)
+            .listRowBackground(RideHorizonTheme.canvas)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }),
+                    title: localizedAppText("charging.sync.review")
+                )
+            }
             .textSelection(.enabled)
             .disabled(resolvingID != nil)
-            .navigationTitle(localizedAppText("charging.sync.review"))
+            #if os(iOS)
+                .toolbar(.hidden, for: .navigationBar)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(localizedAppText("ride.readings.done")) { dismiss() }
@@ -323,6 +324,7 @@ struct ChargingSyncIssuesView: View {
             }
         }
         .interactiveDismissDisabled(resolvingID != nil)
+        .horizonScreenCanvas()
     }
 
     private func edit(_ issue: MobileChargingSyncConflictDto) {

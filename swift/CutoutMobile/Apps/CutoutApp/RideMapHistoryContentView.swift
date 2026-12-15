@@ -475,6 +475,7 @@ struct RideMapHistoryContentView: View {
                 restoreSearchFocus = false
             }
         }
+        .horizonScreenCanvas()
     }
 
     private func openRideDetail(_ rideID: String) {

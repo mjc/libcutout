@@ -39,14 +39,10 @@ struct BmsNoDataLayout: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(noDataLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"))
-                        .font(.largeTitle.bold())
-                        .accessibilityHeading(.h1)
-                    Text(subtitleText)
-                        .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
-                }
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: noDataLocalizedFallback("bms.pack.screen_title", fallback: "Battery pack"),
+                    subtitle: subtitleText)
 
                 if hasMeasuredReadings {
                     BmsNoDataMeasuredReadingsCard(
@@ -65,25 +61,22 @@ struct BmsNoDataLayout: View {
                 }
 
                 if let returnToRide {
-                    Button(action: returnToRide) {
-                        Text(noDataLocalizedFallback("bms.action.return_to_ride", fallback: "Return to Ride"))
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .buttonStyle(.plain)
+                    HorizonPrimaryButton(
+                        noDataLocalizedFallback("bms.action.return_to_ride", fallback: "Return to Ride"),
+                        action: returnToRide
+                    )
                     .accessibilityIdentifier("bms.no-data.return_to_ride")
                 }
             }
-            .padding(.horizontal, 23)
+            .padding(.horizontal, 16)
             .padding(.top, 20)
             .padding(.bottom, 32)
         }
         .safeAreaPadding(.bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .foregroundStyle(PevColors.primaryText)
+        .horizonScreenCanvas()
     }
 }
 

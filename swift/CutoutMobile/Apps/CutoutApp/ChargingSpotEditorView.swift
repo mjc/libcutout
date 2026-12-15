@@ -1,3 +1,4 @@
+import CutoutMobile
 import CutoutMobileFFI
 import SwiftUI
 
@@ -57,6 +58,10 @@ struct ChargingSpotEditorView: View {
                         .accessibilityIdentifier("charging.editor.add-details")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .textFieldStyle(HorizonTextFieldStyle())
             #if os(iOS)
                 .scrollDismissesKeyboard(.interactively)
             #endif
@@ -80,12 +85,13 @@ struct ChargingSpotEditorView: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(model.canSave ? RideMapHorizonColors.warmApricotFill : .gray)
+                    .tint(model.canSave ? RideHorizonTheme.peach : .gray)
                     .disabled(!model.canSave || isSaving)
                     .accessibilityIdentifier("charging.editor.save")
                 }
             }
         }
+        .horizonScreenCanvas()
         .accessibilityIdentifier("charging.editor.screen")
         #if os(iOS)
             .safeAreaInset(edge: .bottom, spacing: 0) {

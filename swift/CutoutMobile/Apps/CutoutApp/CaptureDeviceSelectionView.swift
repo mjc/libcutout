@@ -47,6 +47,15 @@ struct CaptureDeviceSelectionView: View {
     private var selectionList: some View {
         List {
             Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("captures.new"),
+                    subtitle: localizedAppText("captures.choose_device.subtitle")
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+            Section {
                 ForEach(rows) { row in
                     NavigationLink {
                         CaptureStartView(
@@ -75,7 +84,7 @@ struct CaptureDeviceSelectionView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.choose_device"))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -113,6 +122,15 @@ private struct CaptureStartView: View {
 
     var body: some View {
         Form {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("captures.new"),
+                    subtitle: row.title
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             Section {
                 CaptureDeviceSummary(row: row)
                 HStack {
@@ -176,15 +194,9 @@ private struct CaptureStartView: View {
                 Text(localizedAppText("captures.new.privacy_note"))
                     .font(.subheadline)
                     .foregroundStyle(PevColors.muted)
-                Button {
+                HorizonPrimaryButton(localizedAppText("captures.start"), isEnabled: true) {
                     startFailed = !start(row, description)
-                } label: {
-                    Label(localizedAppText("captures.start"), systemImage: "record.circle")
-                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(RideHorizonTheme.peach)
-                .foregroundStyle(RideHorizonTheme.bannerInk)
                 .accessibilityIdentifier("captures.start")
                 if startFailed {
                     Label(localizedAppText("captures.start_failed"), systemImage: "exclamationmark.triangle")
@@ -196,7 +208,7 @@ private struct CaptureStartView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.new"))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

@@ -366,6 +366,15 @@ public struct MusicExpandedPlayer: View {
         NavigationStack {
             Form {
                 Section {
+                    HorizonScreenHeader(
+                        style: .detail(onBack: nil),
+                        title: pevLocalizedText("music.expand"),
+                        subtitle: "Live player · \(nowPlaying.providerName)"
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+                Section {
                     MusicExpandedHero(nowPlaying: nowPlaying)
                     if !nowPlaying.availableTransportCommands.isEmpty {
                         MusicTransportControls(nowPlaying: nowPlaying, onCommand: onCommand)
@@ -419,6 +428,8 @@ public struct MusicExpandedPlayer: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas)
             .navigationTitle(pevLocalizedText("music.expand"))
             .navigationDestination(isPresented: $showsSettings) {
                 if let settingsDestination {
@@ -439,7 +450,8 @@ public struct MusicExpandedPlayer: View {
                 }
             }
         }
-        .tint(PevDashboardColors.brand)
+        .tint(RideHorizonTheme.peach)
+        .preferredColorScheme(.dark)
     }
 
     private func hidePlayer() {
@@ -671,6 +683,15 @@ public struct MusicSettingsView: View {
 
     public var body: some View {
         Form {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: pevLocalizedText("music.settings.title"),
+                    subtitle: "Live player"
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             Section(pevLocalizedText("music.provider.select")) {
                 Picker(pevLocalizedText("music.provider.select"), selection: $selectedProvider) {
                     ForEach(MobileMusicProviderDto.allCases, id: \.self) { provider in
@@ -778,6 +799,10 @@ public struct MusicSettingsView: View {
             Button(pevLocalizedText("music.done"), role: .cancel) {}
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas)
+        .tint(RideHorizonTheme.peach)
+        .preferredColorScheme(.dark)
         .navigationTitle(pevLocalizedText("music.settings.title"))
         .accessibilityIdentifier("music.settings.screen")
     }

@@ -9,50 +9,64 @@ struct BmsNoDataMeasuredReadingsCard: View {
     let highestTemperature: Temperature?
 
     var body: some View {
-        PevDashboardGrid(adaptiveMinimumColumnWidth: 100, columnSpacing: 16, spacing: 14) {
-            if case .available(let display, _) = batteryPercent {
-                BmsNoDataMetric(
-                    metricValue: .available(display: display, accessibility: "\(display)%"),
-                    unit: "%",
-                    label: noDataCardLocalizedFallback("bms.unknown.battery", fallback: "Battery")
-                )
-                .accessibilityIdentifier("bms.pack.charge")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 16) {
+                if case .available(let display, _) = batteryPercent {
+                    noDataMetric(
+                        title: noDataCardLocalizedFallback("bms.unknown.battery", fallback: "Battery"),
+                        value: "\(display)%",
+                        color: RideHorizonTheme.peach
+                    )
+                    .accessibilityIdentifier("bms.pack.charge")
+                }
+                if case .available(let display, _) = packVoltage {
+                    noDataMetric(
+                        title: localizedAppText("bms.no_data.pack_voltage"),
+                        value: "\(display) \(RideUnits.voltageUnit)",
+                        color: RideHorizonTheme.ink
+                    )
+                    .accessibilityIdentifier("bms.pack.voltage")
+                }
             }
-            if case .available = packVoltage {
-                BmsNoDataMetric(
-                    metricValue: packVoltage,
-                    unit: RideUnits.voltageUnit,
-                    label: localizedAppText("bms.no_data.pack_voltage")
-                )
-                .accessibilityIdentifier("bms.pack.voltage")
-            }
-            if case .available = rideSag {
-                BmsNoDataMetric(
-                    metricValue: rideSag,
-                    unit: RideUnits.voltageUnit,
-                    label: localizedAppText("bms.no_data.ride_sag")
-                )
-            }
-            if case .available = load {
-                BmsNoDataMetric(
-                    metricValue: load,
-                    unit: "",
-                    label: localizedAppText("bms.no_data.load_now")
-                )
-            }
-            if let highestTemperature {
-                let text = RideUnits.temperatureText(millicelsius: highestTemperature.value, fractionDigits: 0)
-                BmsNoDataMetric(
-                    metricValue: .available(display: text, accessibility: text),
-                    unit: RideUnits.temperatureUnit,
-                    label: localizedAppText("bms.pack.temperature")
-                )
+            RideHorizonTheme.divider.frame(height: 1)
+            PevDashboardGrid(adaptiveMinimumColumnWidth: 100, columnSpacing: 16, spacing: 14) {
+                if case .available = rideSag {
+                    BmsNoDataMetric(
+                        metricValue: rideSag,
+                        unit: RideUnits.voltageUnit,
+                        label: localizedAppText("bms.no_data.ride_sag")
+                    )
+                }
+                if case .available = load {
+                    BmsNoDataMetric(
+                        metricValue: load,
+                        unit: "",
+                        label: localizedAppText("bms.no_data.load_now")
+                    )
+                }
+                if let highestTemperature {
+                    let text = RideUnits.temperatureText(millicelsius: highestTemperature.value, fractionDigits: 0)
+                    BmsNoDataMetric(
+                        metricValue: .available(display: text, accessibility: text),
+                        unit: RideUnits.temperatureUnit,
+                        label: localizedAppText("bms.pack.temperature")
+                    )
+                }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 20))
+    }
+
+    private func noDataMetric(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption).foregroundStyle(RideHorizonTheme.mutedInk)
+            Text(value).font(.title3.weight(.semibold)).foregroundStyle(color).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
     }
 }
 
@@ -84,24 +98,13 @@ struct BmsNoDataExplanationCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: availability == .unsupported ? "info.circle" : "battery.0percent")
-                    .font(.headline)
-                    .foregroundStyle(PevColors.yellow)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.headline)
-            }
-            Text(detail)
-                .font(.subheadline)
-                .foregroundStyle(PevColors.muted)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            HorizonSectionLabel(
+                availability == .unsupported
+                    ? noDataCardLocalizedFallback("bms.unknown.heading", fallback: "Layout unknown")
+                    : title)
+            HorizonInfoBox(detail)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(PevDashboardCardBackground(cornerRadius: 20))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("bms.no-data.warning")
     }

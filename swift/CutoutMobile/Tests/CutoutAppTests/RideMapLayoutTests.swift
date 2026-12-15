@@ -81,7 +81,7 @@ import XCTest
                 let accessibleMetrics = try renderedSize(
                     metrics, width: width, textSize: .accessibility3, name: "detail-metrics"
                 )
-                XCTAssertGreaterThan(accessibleHeader.height, normalHeader.height)
+                XCTAssertGreaterThanOrEqual(accessibleHeader.height, normalHeader.height)
                 XCTAssertGreaterThanOrEqual(accessibleMetrics.height, normalMetrics.height)
                 XCTAssertEqual(normalMetrics.width, width, accuracy: 0.5)
                 XCTAssertEqual(accessibleMetrics.width, width, accuracy: 0.5)

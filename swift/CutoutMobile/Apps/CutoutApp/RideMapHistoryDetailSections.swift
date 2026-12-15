@@ -75,23 +75,9 @@ struct RideMapHistoryDetailHeader: View {
     }
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    backButton
-                    titleView
-                }
-            } else {
-                titleView
-                    .padding(.horizontal, 72)
-                    .overlay(alignment: .leading) { backButton }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(PevColors.pageBackground)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("ride-map.detail-header")
+        HorizonScreenHeader(style: .detail(onBack: close), title: title ?? localizedAppText("ride_map.detail_title"))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("ride-map.detail-header")
     }
 
     private var titleView: some View {
@@ -111,7 +97,7 @@ struct RideMapHistoryDetailHeader: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(PevColors.brand)
+        .foregroundStyle(RideHorizonTheme.peach)
     }
 }
 
@@ -541,16 +527,7 @@ struct RideMapHistoryDetailSummary: View {
         .font(.subheadline)
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            PevColors.cardFill,
-            in: UnevenRoundedRectangle(
-                topLeadingRadius: 28,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: 28
-            )
-        )
-        .padding(.bottom, 8)
+        .background(RideHorizonTheme.canvas)
     }
 
     @ViewBuilder
@@ -796,6 +773,10 @@ private struct RideMapShareReviewSheet: View {
                 .foregroundStyle(palette.mutedInk)
             Text(value)
                 .font(.title2.weight(.bold).monospacedDigit())
+                .foregroundStyle(
+                    label == localizedAppText("ride_map.metric_distance")
+                        ? RideHorizonTheme.peach : RideHorizonTheme.ink
+                )
                 .foregroundStyle(color)
                 .fixedSize(horizontal: false, vertical: true)
         }

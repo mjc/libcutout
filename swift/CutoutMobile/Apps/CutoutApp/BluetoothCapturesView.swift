@@ -14,6 +14,15 @@ struct BluetoothCapturesView: View {
 
     var body: some View {
         List {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("captures.title"),
+                    subtitle: "Device diagnostics"
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             if model.capture.activeGeneration != nil {
                 Section {
                     NavigationLink {
@@ -36,14 +45,9 @@ struct BluetoothCapturesView: View {
             }
 
             Section {
-                Button(action: { isNewCapturePresented = true }) {
-                    Label(localizedAppText("captures.new"), systemImage: "plus")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                HorizonPrimaryButton(localizedAppText("captures.new"), isEnabled: model.capture.lifecycle.canStart) {
+                    isNewCapturePresented = true
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(RideHorizonTheme.peach)
-                .foregroundStyle(RideHorizonTheme.bannerInk)
-                .disabled(!model.capture.lifecycle.canStart)
                 .accessibilityIdentifier("captures.new")
             } header: {
                 Text(localizedAppText("captures.subtitle"))
@@ -108,7 +112,7 @@ struct BluetoothCapturesView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas)
         .navigationTitle(localizedAppText("captures.title"))
         .tint(PevColors.yellow)
         .accessibilityIdentifier("captures.home")
@@ -1031,6 +1035,15 @@ struct CaptureArtifactDetailView: View {
 
     var body: some View {
         List {
+            Section {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("captures.title"),
+                    subtitle: "EUC"
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
             Section {
                 CaptureArtifactRow(artifact: artifact)
                 if let progress = artifact.progress {

@@ -317,160 +317,138 @@ struct AppSetupView: View {
 
 struct PhoneRideAlarmSettingsView: View {
     let model: CutoutAppModel
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var previewSentFeedback = false
 
     var body: some View {
-        Form {
-            if let settings = model.phoneAlarmSettings {
-                let deviceIdentity = settings.deviceIdentity
-                Section(
-                    model.rideHistory.vehicleNames[deviceIdentity]
-                        ?? model.device.rideMapVehicleName(for: deviceIdentity)
-                        ?? localizedAppText("ride_map.vehicle_name_unavailable")
-                ) {
-                    Toggle(
-                        localizedAppText("phone_alarm.enabled"),
-                        isOn: Binding(
-                            get: { settings.enabled },
-                            set: { enabled in
-                                Task {
-                                    await model.setPhoneAlarmsEnabled(
-                                        enabled,
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }),
+                    title: "Phone alarms",
+                    subtitle: model.phoneAlarmSettings.map { settings in
+                        model.rideHistory.vehicleNames[settings.deviceIdentity]
+                            ?? model.device.rideMapVehicleName(for: settings.deviceIdentity)
+                            ?? localizedAppText("ride_map.vehicle_name_unavailable")
+                    } ?? ""
+                )
+                .padding(.horizontal, -20)
+
+                if let settings = model.phoneAlarmSettings {
+                    let deviceIdentity = settings.deviceIdentity
+                    HorizonFlatRow(title: localizedAppText("phone_alarm.enabled")) {
+                        EmptyView()
+                    } trailing: {
+                        Toggle(
+                            localizedAppText("phone_alarm.enabled"),
+                            isOn: Binding(
+                                get: { settings.enabled },
+                                set: { enabled in
+                                    Task {
+                                        await model.setPhoneAlarmsEnabled(
+                                            enabled,
+                                            deviceIdentity: deviceIdentity
+                                        )
+                                    }
+                                }
+                            )
+                        )
+                        .labelsHidden()
+                        .tint(RideHorizonTheme.peach)
+                        .accessibilityIdentifier("phone-alarm.enabled")
+                    }
+                    .accessibilityIdentifier("phone-alarm.enabled")
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HorizonSectionLabel(localizedAppText("phone_alarm.pwm_section"))
+                        Text("\(settings.pwmDutyPercent)%")
+                            .font(.system(size: 44, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(RideHorizonTheme.ink)
+                            .accessibilityIdentifier("phone-alarm.pwm-duty")
+                        Slider(
+                            value: Binding(
+                                get: { Double(settings.pwmDutyPercent) },
+                                set: { newValue in
+                                    model.setPhoneAlarmPwmDutyPercent(
+                                        Int(newValue.rounded()),
                                         deviceIdentity: deviceIdentity
                                     )
                                 }
-                            }
+                            ),
+                            in: 1...100,
+                            step: 1
                         )
-                    )
-                    .tint(RideMapHorizonColors.warmApricotFill)
-                    .accessibilityIdentifier("phone-alarm.enabled")
-                }
-
-                Section {
-                    Stepper(
-                        value: Binding(
-                            get: { Int(settings.pwmDutyPercent) },
-                            set: {
-                                model.setPhoneAlarmPwmDutyPercent(
-                                    $0,
-                                    deviceIdentity: deviceIdentity
-                                )
-                            }
-                        ),
-                        in: 1...100
-                    ) {
-                        LabeledContent(
-                            localizedAppText("phone_alarm.pwm_duty"),
-                            value: "\(settings.pwmDutyPercent)%"
-                        )
+                        .tint(RideHorizonTheme.peach)
+                        .accessibilityLabel(localizedAppText("phone_alarm.pwm_duty"))
+                        .accessibilityValue("\(settings.pwmDutyPercent)%")
+                        .accessibilityIdentifier("phone-alarm.pwm-slider")
+                        Text("\(settings.pwmHeadroomPercent)% headroom remaining")
+                            .font(.subheadline)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                            .accessibilityElement(children: .combine)
                     }
-                    .accessibilityIdentifier("phone-alarm.pwm-duty")
+                    .padding(.vertical, 4)
 
-                    Slider(
-                        value: Binding(
-                            get: { Double(settings.pwmDutyPercent) },
-                            set: { newValue in
-                                model.setPhoneAlarmPwmDutyPercent(
-                                    Int(newValue.rounded()),
-                                    deviceIdentity: deviceIdentity
-                                )
-                            }
-                        ),
-                        in: 1...100,
-                        step: 1
+                    HorizonInfoBox(localizedAppText("phone_alarm.source_explanation"))
+                        .accessibilityIdentifier("phone-alarm.source")
+                } else {
+                    ContentUnavailableView(
+                        localizedAppText("phone_alarm.title"),
+                        systemImage: "iphone.slash",
+                        description: Text(localizedAppText("phone_alarm.no_device"))
                     )
-                    .tint(RideMapHorizonColors.warmApricotFill)
-                    .accessibilityLabel(localizedAppText("phone_alarm.pwm_duty"))
-                    .accessibilityValue("\(settings.pwmDutyPercent)%")
-                    .accessibilityIdentifier("phone-alarm.pwm-slider")
-
-                    LabeledContent(
-                        localizedAppText("phone_alarm.pwm_headroom"),
-                        value: "\(settings.pwmHeadroomPercent)%"
-                    )
-                    Text(
-                        localizedAppText(
-                            "phone_alarm.pwm_explanation",
-                            Int64(settings.pwmDutyPercent),
-                            Int64(settings.pwmHeadroomPercent)
-                        )
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                } header: {
-                    Text(localizedAppText("phone_alarm.pwm_section"))
                 }
 
-                Section(localizedAppText("phone_alarm.source_section")) {
-                    Text(localizedAppText("phone_alarm.source_explanation"))
-                }
-            } else {
-                ContentUnavailableView(
-                    localizedAppText("phone_alarm.title"),
-                    systemImage: "iphone.slash",
-                    description: Text(localizedAppText("phone_alarm.no_device"))
-                )
-            }
-
-            Section(localizedAppText("phone_alarm.notifications_section")) {
-                LabeledContent(
-                    localizedAppText("phone_alarm.notifications_section"),
-                    value: model.phoneAlarmAuthorizationText
-                )
-                switch model.phoneAlarmAuthorization {
-                case .notDetermined, .unavailable:
-                    Button(localizedAppText("phone_alarm.request_permission")) {
-                        Task { await model.requestPhoneAlarmAuthorization() }
-                    }
-                    .accessibilityIdentifier("phone-alarm.request-permission")
-                case .denied, .permitted(alerts: false, sounds: _, quietly: _):
-                    #if canImport(UIKit)
-                        Button(localizedAppText("phone_alarm.open_settings")) {
-                            openURL(URL(string: UIApplication.openSettingsURLString)!)
+                HorizonFlatRow(
+                    title: localizedAppText("phone_alarm.notifications_section"),
+                    subtitle: model.phoneAlarmAuthorizationText
+                ) {
+                    Image(systemName: "bell").foregroundStyle(RideHorizonTheme.peach)
+                } trailing: {
+                    switch model.phoneAlarmAuthorization {
+                    case .notDetermined, .unavailable:
+                        Button(localizedAppText("phone_alarm.request_permission")) {
+                            Task { await model.requestPhoneAlarmAuthorization() }
                         }
-                        .accessibilityIdentifier("phone-alarm.open-settings")
-                    #endif
-                case .permitted:
-                    EmptyView()
-                }
-                if let error = model.phoneAlarmDeliveryError {
-                    Text(error)
-                        .foregroundStyle(.red)
-                }
-            }
-
-            Section {
-                Button {
-                    previewSentFeedback = false
-                    Task {
-                        previewSentFeedback = await model.previewPhoneAlarm()
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(RideHorizonTheme.peach)
+                        .accessibilityIdentifier("phone-alarm.request-permission")
+                    case .denied, .permitted(alerts: false, sounds: _, quietly: _):
+                        #if canImport(UIKit)
+                            Button(localizedAppText("phone_alarm.open_settings")) {
+                                openURL(URL(string: UIApplication.openSettingsURLString)!)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(RideHorizonTheme.peach)
+                            .accessibilityIdentifier("phone-alarm.open-settings")
+                        #endif
+                    case .permitted:
+                        Text(model.phoneAlarmAuthorizationText).foregroundStyle(RideHorizonTheme.peach)
                     }
-                } label: {
-                    Text(localizedAppText("phone_alarm.preview_cta"))
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(
-                            RideMapHorizonColors.warmApricotFill,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
                 }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("phone-alarm.preview")
+                .accessibilityIdentifier("phone-alarm.notifications")
 
+                if let error = model.phoneAlarmDeliveryError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
                 if previewSentFeedback {
                     Text(localizedAppText("phone_alarm.preview_sent"))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .accessibilityIdentifier("phone-alarm.preview-sent")
                 }
+                HorizonPrimaryButton(localizedAppText("phone_alarm.preview_cta")) {
+                    previewSentFeedback = false
+                    Task { previewSentFeedback = await model.previewPhoneAlarm() }
+                }
+                .accessibilityIdentifier("phone-alarm.preview")
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
         }
-        .formStyle(.grouped)
-        .navigationTitle(localizedAppText("controls.alarms.title"))
+        .horizonScreenCanvas()
         .navigationBarBackButtonHidden(false)
         #if os(iOS)
             .toolbarVisibility(.visible, for: .navigationBar)
@@ -483,6 +461,7 @@ struct PhoneRideAlarmSettingsView: View {
 #if os(iOS)
     struct WatchCompanionSettingsView: View {
         let model: CutoutAppModel
+        @Environment(\.dismiss) private var dismiss
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.openURL) private var openURL
         @State private var activation: WCSessionActivationState = .notActivated
@@ -495,128 +474,131 @@ struct PhoneRideAlarmSettingsView: View {
         @State private var supported = WCSession.isSupported()
 
         var body: some View {
-            Form {
-                Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HorizonScreenHeader(
+                        style: .detail(onBack: { dismiss() }),
+                        title: localizedAppText("more.watches.title"),
+                        subtitle: "Companion devices"
+                    )
+                    .padding(.horizontal, -20)
+
                     TimelineView(.periodic(from: .now, by: 0.5)) { clock in
                         let snapshot = model.watchFrame()
                         let face = snapshot.speedFace(at: clock.date)
                         VStack(spacing: 12) {
-                            WatchSpeedPanel(
-                                frame: face,
-                                marginLabel: localizedAppText("watch.margin", face.marginName),
-                                batteryLabel: localizedAppText("watch.battery")
-                            )
-                            .frame(width: 172, height: 196)
-                            .padding(16)
-                            .background(.black, in: RoundedRectangle(cornerRadius: 48))
-                            .overlay(RoundedRectangle(cornerRadius: 48).strokeBorder(.gray.opacity(0.55), lineWidth: 5))
-                            .environment(\.colorScheme, .dark)
-                            .dynamicTypeSize(...DynamicTypeSize.large)
+                            ZStack {
+                                Capsule().fill(RideHorizonTheme.secondaryButtonFill)
+                                    .frame(width: 48, height: 172)
+                                VStack(spacing: 3) {
+                                    Text(face.speed?.formatted(.number.precision(.fractionLength(1))) ?? "—")
+                                        .font(.system(size: 31, weight: .bold, design: .rounded))
+                                        .monospacedDigit()
+                                    Text(face.unit).font(.caption.weight(.semibold))
+                                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    Text(
+                                        "\(face.margin?.formatted(.number.precision(.fractionLength(0))) ?? "—")% headroom"
+                                    )
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(RideHorizonTheme.peach)
+                                    .padding(.top, 7)
+                                }
+                                .frame(width: 124, height: 124)
+                                .background(RideHorizonTheme.canvas, in: RoundedRectangle(cornerRadius: 30))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 30).stroke(
+                                        RideHorizonTheme.mutedInk.opacity(0.7), lineWidth: 4))
+                            }
+                            .frame(height: 188)
                             Text(localizedAppText(face.state == .live ? "watch.preview" : "watch.waiting"))
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
+                                .font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .accessibilityIdentifier("setup.apple-watch.preview")
-                }
-                .listRowBackground(Color.clear)
 
-                Section {
-                    LabeledContent {
+                    HorizonFlatRow(title: "Apple Watch") {
+                        Image(systemName: "applewatch").foregroundStyle(RideHorizonTheme.peach)
+                    } trailing: {
                         HStack(spacing: 8) {
-                            if isCheckingConnections {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Text(connectionLabel).foregroundStyle(connectionColor)
+                            if isCheckingConnections { ProgressView().controlSize(.small) }
+                            Text(connectionLabel).foregroundStyle(RideHorizonTheme.peach)
                         }
-                    } label: {
-                        Label(localizedAppText("watch.connection"), systemImage: "applewatch")
                     }
                     .accessibilityIdentifier("watch.connection-status")
 
                     NavigationLink {
                         PhoneRideAlarmSettingsView(model: model)
                     } label: {
-                        LabeledContent {
-                            Text(alarmSummary)
-                        } label: {
-                            Label(localizedAppText("watch.wrist_alerts"), systemImage: "bell.badge")
+                        HorizonFlatRow(title: localizedAppText("watch.wrist_alerts")) {
+                            Image(systemName: "bell.badge").foregroundStyle(RideHorizonTheme.peach)
+                        } trailing: {
+                            Text(alarmSummary).foregroundStyle(RideHorizonTheme.peach)
                         }
-                    }
-                    .accessibilityIdentifier("setup.apple-watch.ride-alarms")
-
-                    if let settings = model.phoneAlarmSettings, settings.enabled {
-                        LabeledContent(localizedAppText("watch.duty"), value: "\(settings.pwmDutyPercent)%")
-                    }
-                } footer: {
-                    Text(localizedAppText("watch.help"))
-                }
-
-                if needsPairingOrInstallGuidance || needsPermissionRecovery || refreshError != nil {
-                    Section(localizedAppText("watch.recovery.section")) {
-                        if let refreshError {
-                            Text(refreshError)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                                .accessibilityIdentifier("watch.refresh-error")
-                        }
-                        if needsPairingOrInstallGuidance {
-                            Text(localizedAppText("watch.recovery.pair_guidance"))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            if let watchAppURL = URL(string: "itms-watchs://") {
-                                Button(localizedAppText("watch.recovery.pair_cta")) {
-                                    openURL(watchAppURL)
-                                }
-                                .accessibilityIdentifier("watch.pair-in-watch-app")
-                            }
-                        }
-                        if needsPermissionRecovery {
-                            Text(localizedAppText("watch.recovery.alerts_guidance"))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            if model.phoneAlarmAuthorization == .notDetermined {
-                                Button(localizedAppText("phone_alarm.request_permission")) {
-                                    Task { await model.requestPhoneAlarmAuthorization() }
-                                }
-                            } else if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
-                                Button(localizedAppText("phone_alarm.open_settings")) {
-                                    openURL(settingsURL)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Section {
-                    Button {
-                        Task { await checkConnections() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isCheckingConnections {
-                                ProgressView()
-                                    .tint(RideMapHorizonColors.warmApricotInk)
-                            }
-                            Text(localizedAppText("watch.check_connections"))
-                                .font(.headline.weight(.bold))
-                        }
-                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .background(
-                            RideMapHorizonColors.warmApricotFill,
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        )
                     }
                     .buttonStyle(.plain)
-                    .disabled(isCheckingConnections)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("setup.apple-watch.ride-alarms")
+
+                    HorizonFlatRow(title: "Android preview", subtitle: "Wear OS and Garmin Connect IQ") {
+                        Image(systemName: "applewatch").foregroundStyle(RideHorizonTheme.peach)
+                    } trailing: {
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
+                            RideHorizonTheme.mutedInk)
+                    }
+
+                    if let settings = model.phoneAlarmSettings, settings.enabled {
+                        HorizonFlatRow(title: localizedAppText("watch.duty")) {
+                            EmptyView()
+                        } trailing: {
+                            Text("\(settings.pwmDutyPercent)%").foregroundStyle(RideHorizonTheme.peach)
+                        }
+                    }
+
+                    HorizonInfoBox(localizedAppText("watch.help"))
+
+                    if needsPairingOrInstallGuidance || needsPermissionRecovery || refreshError != nil {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HorizonSectionLabel(localizedAppText("watch.recovery.section"))
+                            if let refreshError {
+                                Text(refreshError).font(.footnote).foregroundStyle(.red)
+                                    .accessibilityIdentifier("watch.refresh-error")
+                            }
+                            if needsPairingOrInstallGuidance {
+                                Text(localizedAppText("watch.recovery.pair_guidance"))
+                                    .font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
+                                if let watchAppURL = URL(string: "itms-watchs://") {
+                                    Button(localizedAppText("watch.recovery.pair_cta")) { openURL(watchAppURL) }
+                                        .foregroundStyle(RideHorizonTheme.peach)
+                                        .accessibilityIdentifier("watch.pair-in-watch-app")
+                                }
+                            }
+                            if needsPermissionRecovery {
+                                Text(localizedAppText("watch.recovery.alerts_guidance"))
+                                    .font(.footnote).foregroundStyle(RideHorizonTheme.mutedInk)
+                                if model.phoneAlarmAuthorization == .notDetermined {
+                                    Button(localizedAppText("phone_alarm.request_permission")) {
+                                        Task { await model.requestPhoneAlarmAuthorization() }
+                                    }
+                                } else if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                                    Button(localizedAppText("phone_alarm.open_settings")) { openURL(settingsURL) }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizonPrimaryButton(localizedAppText("watch.check_connections"), isEnabled: !isCheckingConnections)
+                    {
+                        Task { await checkConnections() }
+                    }
+                    .overlay {
+                        if isCheckingConnections { ProgressView().tint(RideHorizonTheme.bannerInk) }
+                    }
                     .accessibilityIdentifier("watch.refresh")
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
-            .navigationTitle(localizedAppText("more.watches.title"))
+            .horizonScreenCanvas()
             .navigationBarBackButtonHidden(false)
             .toolbarVisibility(.visible, for: .navigationBar)
             .accessibilityIdentifier("setup.apple-watch.screen")
@@ -757,57 +739,54 @@ struct PermissionsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent(localizedAppText("permissions.bluetooth"), value: bluetoothStatusText)
-                    .accessibilityIdentifier("permissions.bluetooth")
-                LabeledContent(localizedAppText("permissions.location"), value: locationStatusText)
-                    .accessibilityIdentifier("permissions.location")
-                LabeledContent(
-                    localizedAppText("phone_alarm.notifications_section"),
-                    value: model.phoneAlarmAuthorizationText
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: nil),
+                    title: localizedAppText("more.permissions.title"),
+                    subtitle: localizedAppText("tune.section.on_this_phone")
                 )
+                .padding(.horizontal, -20)
+                HorizonFlatRow(title: localizedAppText("permissions.bluetooth")) {
+                    Image(systemName: "wave.3.right").foregroundStyle(RideHorizonTheme.peach)
+                } trailing: {
+                    Text(bluetoothStatusText).foregroundStyle(RideHorizonTheme.peach)
+                }
+                .accessibilityIdentifier("permissions.bluetooth")
+                HorizonFlatRow(title: localizedAppText("permissions.location")) {
+                    Image(systemName: "location").foregroundStyle(RideHorizonTheme.peach)
+                } trailing: {
+                    Text(locationStatusText).foregroundStyle(RideHorizonTheme.peach)
+                }
+                .accessibilityIdentifier("permissions.location")
+                HorizonFlatRow(title: localizedAppText("phone_alarm.notifications_section")) {
+                    Image(systemName: "bell").foregroundStyle(RideHorizonTheme.peach)
+                } trailing: {
+                    Text(model.phoneAlarmAuthorizationText).foregroundStyle(RideHorizonTheme.peach)
+                }
                 .accessibilityIdentifier("permissions.notifications")
-            } header: {
-                Text(localizedAppText("tune.section.on_this_phone"))
-            } footer: {
-                Text(localizedAppText("permissions.explanation"))
-            }
+                HorizonInfoBox(localizedAppText("permissions.explanation"))
 
-            if model.phoneAlarmAuthorization == .notDetermined {
-                Section {
-                    Button(localizedAppText("phone_alarm.request_permission")) {
+                if model.phoneAlarmAuthorization == .notDetermined {
+                    HorizonPrimaryButton(localizedAppText("phone_alarm.request_permission")) {
                         Task { await model.requestPhoneAlarmAuthorization() }
                     }
                     .accessibilityIdentifier("permissions.request-notifications")
                 }
-            }
 
-            #if canImport(UIKit)
-                Section {
-                    Button {
+                #if canImport(UIKit)
+                    HorizonPrimaryButton(localizedAppText("permissions.open_settings")) {
                         if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
                             openURL(settingsURL)
                         }
-                    } label: {
-                        Text(localizedAppText("permissions.open_settings"))
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(RideMapHorizonColors.warmApricotInk)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .background(
-                                RideMapHorizonColors.warmApricotFill,
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            )
                     }
-                    .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
                     .accessibilityIdentifier("permissions.open-settings")
-                }
-            #endif
+                #endif
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
         }
-        .formStyle(.grouped)
-        .navigationTitle(localizedAppText("more.permissions.title"))
+        .horizonScreenCanvas()
         .navigationBarBackButtonHidden(false)
         #if os(iOS)
             .toolbarVisibility(.visible, for: .navigationBar)

@@ -34,28 +34,23 @@ struct BmsDetailLayout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Button(action: showCellMap) {
-                Label(localizedAppText("bms.pack.back"), systemImage: "chevron.left")
-                    .font(.body.weight(.semibold))
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.plain)
+            HorizonScreenHeader(
+                style: .detail(onBack: showCellMap),
+                title: requestedGroupIndex.map { localizedAppText("bms.detail.group", Int64($0)) }
+                    ?? localizedAppText("bms.title.cell_map"), subtitle: subtitleText
+            )
             .accessibilityIdentifier("bms.detail.back")
 
             if let group = selectedGroup {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(group.label ?? localizedAppText("bms.detail.group", Int64(group.index)))
-                        .font(.largeTitle.bold())
-                        .accessibilityHeading(.h1)
-                        .accessibilityIdentifier("bms.detail.selected-group")
-                    Text(subtitleText)
-                        .font(.subheadline)
-                        .foregroundStyle(PevColors.muted)
-                }
+                Text(group.label ?? localizedAppText("bms.detail.group", Int64(group.index)))
+                    .font(.largeTitle.bold())
+                    .accessibilityHeading(.h1)
+                    .accessibilityIdentifier("bms.detail.selected-group")
 
                 Text("\(group.voltageMetricValue.displayText) V")
-                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .font(.system(size: 44, weight: .bold, design: .default))
                     .monospacedDigit()
+                    .foregroundStyle(RideHorizonTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(localizedAppText("bms.detail.voltage"))
                     .accessibilityValue(group.accessibilityValue)
@@ -70,7 +65,7 @@ struct BmsDetailLayout: View {
                         )
                     }
                     if let spread = snapshot.cellDelta {
-                        if deltaAboveLowestText(for: group) != nil { Divider() }
+                        if deltaAboveLowestText(for: group) != nil { RideHorizonTheme.divider.frame(height: 1) }
                         detailMetricRow(
                             title: detailLocalizedFallback("bms.detail.pack_spread", fallback: "Pack spread"),
                             value: "\(spread.value) mV",
@@ -78,8 +73,8 @@ struct BmsDetailLayout: View {
                         )
                     }
                 }
-                .padding(.horizontal, 16)
-                .background(PevDashboardCardBackground(cornerRadius: 18))
+                .overlay(alignment: .top) { RideHorizonTheme.divider.frame(height: 1) }
+                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
 
                 if group.alertLevel == .critical || group.alertLevel == .warning || group.isBalancing == true
                     || group.temperature != nil || group.resistance != nil || group.recentVoltages.count > 1
@@ -117,46 +112,26 @@ struct BmsDetailLayout: View {
                 let nextGroup = snapshot.groups.first { $0.index > group.index }
 
                 HStack(spacing: 12) {
-                    Button {
+                    HorizonSecondaryButton(localizedAppText("bms.pack.previous"), isEnabled: previousGroup != nil) {
                         if let previousGroup { showGroupDetail(previousGroup.index) }
-                    } label: {
-                        Text(localizedAppText("bms.pack.previous"))
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(PevDashboardCardBackground(cornerRadius: 14))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(previousGroup == nil)
-                    .opacity(previousGroup == nil ? 0.4 : 1)
                     .accessibilityIdentifier("bms.detail.previous")
 
-                    Button {
+                    HorizonSecondaryButton(localizedAppText("bms.pack.next"), isEnabled: nextGroup != nil) {
                         if let nextGroup { showGroupDetail(nextGroup.index) }
-                    } label: {
-                        Text(localizedAppText("bms.pack.next"))
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(PevDashboardCardBackground(cornerRadius: 14))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(nextGroup == nil)
-                    .opacity(nextGroup == nil ? 0.4 : 1)
                     .accessibilityIdentifier("bms.detail.next")
                 }
 
-                Button(action: showCellMap) {
-                    Text(detailLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"))
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
+                HorizonPrimaryButton(
+                    detailLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"),
+                    action: showCellMap
+                )
                 .accessibilityIdentifier("bms.detail.see_all_groups")
             } else {
                 unavailableGroupState
             }
-        }
+        }.horizonScreenCanvas()
     }
 
     private var unavailableGroupState: some View {
@@ -175,20 +150,15 @@ struct BmsDetailLayout: View {
                     )
                 )
                 .font(.subheadline)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .bmsPanel()
             .accessibilityIdentifier("bms.detail.unavailable")
 
-            Button(action: showCellMap) {
-                Text(detailLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.plain)
+            HorizonPrimaryButton(
+                detailLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"), action: showCellMap
+            )
             .accessibilityIdentifier("bms.detail.see_all_groups")
         }
     }
@@ -197,14 +167,14 @@ struct BmsDetailLayout: View {
         HStack {
             Text(title)
                 .font(.subheadline)
-                .foregroundStyle(PevColors.muted)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
             Spacer(minLength: 12)
             Text(value)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(PevColors.yellow)
+                .foregroundStyle(RideHorizonTheme.peach)
                 .monospacedDigit()
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 50)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)
     }

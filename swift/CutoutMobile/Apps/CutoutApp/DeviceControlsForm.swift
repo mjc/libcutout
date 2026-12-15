@@ -72,21 +72,15 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if showsHeaderTitle || vehicleContextSubtitle != nil {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if showsHeaderTitle {
-                            Text(localizedAppText("controls.tune.title"))
-                                .font(.largeTitle.bold())
-                                .accessibilityHeading(.h1)
-                        }
+                if showsHeaderTitle {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HorizonScreenHeader(
+                            style: .detail(onBack: nil), title: localizedAppText("controls.tune.title"),
+                            subtitle: vehicleContextSubtitle ?? "")
                         if let vehicleContextSubtitle {
-                            Text(vehicleContextSubtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(PevColors.muted)
-                                .accessibilityIdentifier("settings.vehicle.subtitle")
+                            Text(vehicleContextSubtitle).accessibilityIdentifier("settings.vehicle.subtitle").hidden()
                         }
-                    }
-                    .id("header")
+                    }.id("header")
                 }
 
                 if hasOrdinarySettings {
@@ -132,9 +126,10 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
             .padding(24)
         }
         .scrollPosition($scrollPosition)
-        .background(PevColors.pageBackground)
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .foregroundStyle(PevColors.primaryText)
-        .tint(PevColors.yellow)
+        .tint(RideHorizonTheme.peach)
+        .horizonScreenCanvas()
         .sheet(item: $pendingReview) { review in
             DeviceSettingReviewSheet(
                 review: review,
@@ -191,8 +186,9 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(minHeight: 44)
-        .background(PevDashboardCardBackground(cornerRadius: 14))
+        .frame(minHeight: 48)
+        .background(RideHorizonTheme.inputFill, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(RideHorizonTheme.inputBorder, lineWidth: 1))
     }
 
     private var emptyControllerCard: some View {
@@ -245,11 +241,9 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
     }
 
     private func controlsCard(title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 0) {
+            HorizonSectionLabel(title).padding(.vertical, 10)
             VStack(alignment: .leading, spacing: 0, content: content)
-                .padding(.horizontal, 16)
-                .background(PevDashboardCardBackground(cornerRadius: 22))
         }
     }
 
@@ -340,14 +334,10 @@ private struct DeviceSettingReviewSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(controlsLocalizedFallback("controls.review.title", fallback: "Review change"))
-                            .font(.largeTitle.bold())
-                            .accessibilityHeading(.h1)
-                        Text(subtitleText)
-                            .font(.subheadline)
-                            .foregroundStyle(PevColors.muted)
-                    }
+                    HorizonScreenHeader(
+                        style: .detail(onBack: onEdit),
+                        title: controlsLocalizedFallback("controls.review.title", fallback: "Review change"),
+                        subtitle: subtitleText)
 
                     VStack(spacing: 0) {
                         HStack {
@@ -376,8 +366,8 @@ private struct DeviceSettingReviewSheet: View {
                             .padding(.vertical, 12)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .background(PevDashboardCardBackground(cornerRadius: 18))
+                    .padding(.horizontal, 0)
+                    .background(RideHorizonTheme.canvas)
 
                     if let effect = DeviceControlPresentation.applyEffectLabel(review.descriptor.applyEffect) {
                         Text(effect)
@@ -407,7 +397,10 @@ private struct DeviceSettingReviewSheet: View {
                     }
 
                     VStack(spacing: 12) {
-                        Button {
+                        HorizonPrimaryButton(
+                            controlsLocalizedFallback("controls.review.confirm", fallback: "Send change"),
+                            isEnabled: canConfirm
+                        ) {
                             do {
                                 submissionError = nil
                                 try onConfirm()
@@ -415,25 +408,12 @@ private struct DeviceSettingReviewSheet: View {
                                 submissionError = DeviceControlPresentation.error(error)
                                 review.onComplete(.failure(error))
                             }
-                        } label: {
-                            Text(controlsLocalizedFallback("controls.review.confirm", fallback: "Send change"))
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(.black)
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .background(PevColors.yellow, in: RoundedRectangle(cornerRadius: 12))
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!canConfirm)
-                        .opacity(canConfirm ? 1 : 0.5)
                         .accessibilityIdentifier("settings.review.confirm")
 
-                        Button(action: onEdit) {
-                            Text(controlsLocalizedFallback("controls.review.edit", fallback: "Edit value"))
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .background(PevDashboardCardBackground(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
+                        HorizonSecondaryButton(
+                            controlsLocalizedFallback("controls.review.edit", fallback: "Edit value"), action: onEdit
+                        )
                         .accessibilityIdentifier("settings.review.edit")
 
                         Button(role: .destructive, action: onDiscard) {
@@ -694,9 +674,12 @@ private struct DeviceSettingRow: View {
         } label: {
             Text(DeviceControlPresentation.value(.boolean(value: value), control: .boolean))
                 .font(.body.weight(.semibold))
-                .padding(.horizontal, 8)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(selected ? PevColors.yellow.opacity(0.2) : .clear, in: .rect(cornerRadius: 10))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 40)
+                .background(
+                    selected ? RideHorizonTheme.segmentedActive : RideHorizonTheme.secondaryButtonFill, in: Capsule()
+                )
+                .foregroundStyle(RideHorizonTheme.ink)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(
