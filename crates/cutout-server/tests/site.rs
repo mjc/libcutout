@@ -165,6 +165,25 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
         assert_eq!(body.as_ref(), *expected_bytes, "{path}");
     }
 
+    let missing_api = server.get("/v1/not-a-route").await;
+    assert_eq!(missing_api.status(), StatusCode::NOT_FOUND);
+    assert!(
+        !missing_api
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/html"))
+    );
+
+    let missing_screenshot = server.get("/assets/screenshots/en/not-approved.png").await;
+    assert_eq!(missing_screenshot.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn serves_only_the_listed_horizon_screens() {
+    let directory = TempDir::new().expect("temporary directory");
+    let server = Server::start(&directory.path().join("site.sqlite")).await;
+
     for name in [
         "euc",
         "onewheel",
@@ -188,23 +207,16 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
         let response = server.get(&format!("/assets/horizon/{name}.jpg?v=1")).await;
         assert_eq!(response.status(), StatusCode::OK, "{name}");
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
-        assert!(response.bytes().await.unwrap().starts_with(&[0xff, 0xd8]));
+        assert!(
+            response
+                .bytes()
+                .await
+                .expect("screen image")
+                .starts_with(&[0xff, 0xd8])
+        );
     }
     assert_eq!(
         server.get("/assets/horizon/unknown.jpg").await.status(),
         StatusCode::NOT_FOUND
     );
-
-    let missing_api = server.get("/v1/not-a-route").await;
-    assert_eq!(missing_api.status(), StatusCode::NOT_FOUND);
-    assert!(
-        !missing_api
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("text/html"))
-    );
-
-    let missing_screenshot = server.get("/assets/screenshots/en/not-approved.png").await;
-    assert_eq!(missing_screenshot.status(), StatusCode::NOT_FOUND);
 }

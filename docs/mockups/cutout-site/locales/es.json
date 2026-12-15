@@ -16,7 +16,7 @@
     "title": "Conoce",
     "accent": "tu recorrido.",
     "fullTitle": "Conoce tu recorrido",
-    "body": "Telemetría en directo, mapas de celdas de BMS inteligente, grabación local de rutas, puntos de carga de la comunidad, ajustes del vehículo y control de accesorios, pensado para riders en iPhone y Android sin cuenta obligatoria.",
+    "body": "Consulta indicadores y celdas de batería en directo, graba tus recorridos en el teléfono, encuentra puntos de carga de la comunidad y ajusta los PEV compatibles.",
     "note": "Ride · Pack · Map · Tune · More · Seis tipos de PEV · Alfa en iPhone TestFlight y Android",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."
@@ -49,7 +49,7 @@
     "close": "Cerrar"
   },
   "screenshots": {
-    "live": "Cockpit Horizon Ride para una EUC NOSFET Aero, con velocidad, batería, voltaje, temperatura y mapa de 84 celdas.",
+    "live": "Horizon Ride · EUC",
     "musicHistory": "Historial de Horizon con una ruta guardada, resumen del recorrido e historial musical opcional.",
     "history": "Horizon Live Map con una ruta grabada y lecturas del recorrido en directo.",
     "charging": "Horizon Charging Map con puntos de carga de la comunidad y estado de sincronización sin conexión.",
@@ -85,7 +85,7 @@
         "detail": "Monopatines eléctricos",
         "kind": "eskate",
         "owned": false,
-        "alphaStatus": "Telemetría VESC para eskate, configuración de transmisión y controles opcionales de acelerador/freno táctil en el teléfono; soporte de sesión Backfire en Rust.",
+        "alphaStatus": "Telemetría VESC para eskate, configuración de transmisión y controles opcionales desde el teléfono.",
         "libraryNote": "También incluye decodificadores Tuya BLE y puente FreeSK8 / Robogotchi en Rust. Hacen falta capturas y pruebas en tablas reales de distintos modelos."
       },
       {
@@ -138,8 +138,8 @@
     "body": "Cada función esencial de conducción corre en local sobre el núcleo compartido en Rust para que la grabación, las alarmas y las lecturas sigan funcionando incluso sin cobertura.",
     "items": [
       {
-        "title": "Diseños Horizon Ride según tu vehículo",
-        "body": "Vistas adaptadas a vehículos autoequilibrados (EUC y Onewheel con VESC, incluido el estado de los footpads) y a PEV sin autoequilibrio. Reordena bloques de telemetría, elige unidades, fija tu umbral de alarma PWM y cambia los paisajes de Horizon por estación y hora del día."
+        "title": "Horizon Ride",
+        "body": "Consulta velocidad, batería, potencia, margen PWM, temperaturas y voltajes por grupo de celdas del BMS mientras ruedas, con alarmas en el teléfono por PWM y fallos y Actividades en directo en iOS. Reordena bloques de telemetría, elige unidades, fija tu umbral de alarma PWM y cambia los paisajes de Horizon por estación y hora del día."
       },
       {
         "title": "Mapas de celdas de BMS inteligente",
@@ -236,9 +236,8 @@
   "stepsLink": "Ver cómo funciona",
   "roadmap": {
     "tag": "Hoja de ruta",
-    "title": "Lo que viene — todavía no está en la alfa.",
-    "body": "Los prototipos interactivos de Horizon exploran hacia dónde evoluciona CutOut, pero un diseño no equivale a una función ya disponible. Todo lo que figura aquí es trabajo planificado, separado de la alfa actual. La conducción principal, la grabación local y los ajustes del vehículo seguirán funcionando sin conexión y sin cuenta.",
-    "disclaimer": "Las funciones planificadas no tienen fecha cerrada de lanzamiento y se publicarán solo tras verificarlas en hardware real, en ambas plataformas y en privacidad.",
+    "title": "Lo que estamos construyendo",
+    "body": "Más allá de la alfa actual, trabajamos en rutas sin conexión, repeticiones de recorridos, verificación de más vehículos y un espacio opcional de Comunidad para clubes y grupos locales. Ninguna de estas funciones tiene fecha de lanzamiento.",
     "items": [
       {
         "title": "Planificación de rutas, GPX y guía paso a paso",
@@ -263,12 +262,42 @@
       {
         "title": "Verificación de más vehículos y modo de solo lectura",
         "body": "Añadir una opción persistente de solo lectura por vehículo que bloquee cualquier escritura de ajustes sin afectar a la telemetría ni a la grabación. Verificar de extremo a extremo los protocolos de KingSong, InMotion, Ninebot, patinetes, eskates, ebikes y emotos desde la detección hasta Pack y ajustes, además de permitir informes privados de problemas con capturas anotadas desde la app."
-      },
-      {
-        "title": "Comunidad opcional, rutas en grupo, clubes y retos",
-        "body": "Un espacio opcional en More → Community, privado por defecto: compartir resúmenes solo con cifras o con rutas recortadas (nunca historial musical ni números de serie), mensajes directos o en grupo, pertenencia a varios clubes con silenciamiento y avisos independientes, organización de quedadas con confirmación, enlaces revocables de vista previa para Facebook y Reddit, importación privada desde calendario o archivos .ics y mapas en vivo opcionales por salida con caducidad. También están previstos el mapa privado de exploración por tipo de vehículo, avisos verificados de acceso en senderos, reputación por aportaciones, integración con tablas externas (Hermes, FloatRank, EUC Stats y Strava) y retos opcionales de distancia entre amigos o clubes, sin carreras de velocidad en vía pública."
       }
-    ]
+    ],
+    "community": {
+      "title": "Comunidad, a tu manera",
+      "body": "Prevista como una sección opcional aparte en More → Community, privada por defecto. Únete a clubes, organiza salidas en grupo, descubre cuánto de tu ciudad has recorrido y aporta avisos de senderos o puntos de carga mientras la conducción principal y tu historial local siguen funcionando sin conexión cuando quieras.",
+      "groups": [
+        {
+          "title": "Clubes y salidas en grupo",
+          "body": "Únete a todos los clubes que quieras, con opciones independientes para fijar, silenciar o recibir avisos de cada uno, y consulta todas sus salidas en un solo calendario. Cuando varios clubes organizan una misma quedada, verás una única ficha, una confirmación de asistencia y un solo recordatorio. Los organizadores pueden mostrar el punto de encuentro exacto solo a quienes confirmen, enviar cambios de ruta para confirmarlos y ofrecer registro sin GPS o un mapa en directo opcional por salida con avisos de reagrupamiento que se detiene al terminar."
+        },
+        {
+          "title": "Importación de calendario y enlaces para compartir",
+          "body": "Convierte un evento del calendario de tu iPhone o Android, un archivo .ics o un enlace pegado de un evento de Facebook o una publicación de Reddit en un borrador privado para revisarlo antes de publicarlo, sin arrastrar invitados, notas ni ubicaciones exactas. Añade cualquier salida de CutOut a tu calendario personal o guarda una copia .ics, y comparte enlaces revocables de clubes o salidas en Facebook, Reddit o mensajes, eligiendo entre una vista previa de zona general o una invitación solo bajo solicitud."
+        },
+        {
+          "title": "Amigos, actividad del grupo y privacidad",
+          "body": "Los perfiles empiezan en privado y sin aparecer en búsquedas. Conecta mediante usuario, código QR o enlace de invitación revocable con aprobación mutua, y elige por separado quién puede seguirte, escribirte o invitarte a salidas. Comparte resúmenes solo con distancia o rutas recortadas por privacidad, recorridos, montajes del Garaje y tunes de solo lectura —nunca historial musical ni números de serie—, retira publicaciones sin perder tus recorridos locales y silencia conversaciones o bloquea a alguien en cualquier momento."
+        },
+        {
+          "title": "Exploración privada, XP y cobertura de ciudad",
+          "body": "Despeja la niebla en un mapa privado de senderos en tu teléfono para ver qué porcentaje de caminos abiertos verificados has recorrido en tu ciudad, calculado aparte para cada tipo de PEV y dejando fuera tramos cerrados o restringidos. Suma XP personal una vez por cada sendero nuevo descubierto, desbloquea niveles y parches coleccionables que puedes fijar en tu perfil para tus amigos, marca objetivos semanales flexibles de días de salida sin penalizaciones por semanas sin rodar y revisa una tarjeta personalizable de resumen anual."
+        },
+        {
+          "title": "Acceso en senderos por vehículo y puntos de carga",
+          "body": "Informa sobre cierres, restricciones o normas de acceso en un sendero para un tipo de vehículo concreto (EUC, Onewheel, eskate, scooter, ebike o emoto) con fecha y señalización o normativa. Un aviso confirmado pausa el crédito de exploración hasta verificar el acceso. Añade nuevos puntos de carga o avisa de cambios en enchufes y notas de acceso en un mismo flujo, incluso sin conexión, sin necesidad de unirte a Comunidad."
+        },
+        {
+          "title": "Reputación por aportaciones verificadas",
+          "body": "Sigue tus avisos de senderos y puntos de carga en un historial privado y consigue reconocimientos como Guía local a partir de aportaciones distintas verificadas de forma independiente. Los duplicados, los votos y los casos pendientes no suman crédito, y puedes pedir una segunda revisión o retirar una aportación cuando quieras. La reputación se mantiene separada de la XP de conducción, de las clasificaciones y de los permisos de moderación, y tu insignia sigue siendo privada salvo que elijas mostrarla a tus amigos."
+        },
+        {
+          "title": "Retos justos y recordatorio diario opcional",
+          "body": "Participa de forma opcional en retos de distancia o días activos entre amigos o clubes, con topes diarios, revisión justa de salidas en disputa y sin competiciones de velocidad en vía pública, además de temporadas opcionales de territorio por clubes con casillas amplias y diferidas que ocultan rutas individuales, junto a tablas externas aparte (Hermes, FloatRank, EUC Stats y Strava). También puedes activar como máximo un recordatorio diario opcional a la hora local que prefieras para tus objetivos, novedades de Comunidad o ambos, con horario silencioso, pausa automática mientras ruedas y avisos genéricos en la pantalla bloqueada que ocultan nombres y rutas hasta que abres CutOut."
+        }
+      ]
+    }
   },
   "cta": "Lleva CutOut en tu próximo recorrido.",
   "footer": {

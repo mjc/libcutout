@@ -48,15 +48,21 @@ async function main() {
     const capture = async (phone, name) => {
       const file = name + ".jpg";
       const buffer = await phone.screenshot({
-        path: resolve(output, file), quality: 92, animations: "disabled",
+        path: resolve(output, file),
+        quality: 92,
+        animations: "disabled",
       });
       const sourceFile = vehicles.includes(name)
         ? "horizon-drive.html#vehicles"
         : "horizon-app.html#app/" + name;
-      const record = (path, bytes) => assets.push({
-        scene: name, file: path, sourceFile, method: "rendered-html-mockup",
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-      });
+      const record = (path, bytes) =>
+        assets.push({
+          scene: name,
+          file: path,
+          sourceFile,
+          method: "rendered-html-mockup",
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        });
       record("../../horizon/" + file, buffer);
       const alias = aliases[name];
       if (alias) {
@@ -91,7 +97,7 @@ async function main() {
   }
 }
 
-main().catch(error => {
+main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

@@ -16,7 +16,7 @@
     "title": "Know",
     "accent": "your ride.",
     "fullTitle": "Know your ride",
-    "body": "Live telemetry, smart-BMS cell maps, local ride recording, community charging spots, vehicle settings, and accessory controls — built for PEV riders on iPhone and Android, with no mandatory account.",
+    "body": "Watch live gauges and battery cells, record rides on your phone, find community charging spots, and tune supported PEVs.",
     "note": "Ride · Pack · Map · Tune · More · Six PEV types · iPhone TestFlight alpha & Android",
     "stampTitle": "Made by a rider.",
     "stampBody": "Built with the PEV community."
@@ -49,7 +49,7 @@
     "close": "Close"
   },
   "screenshots": {
-    "live": "Horizon Ride cockpit for a NOSFET Aero EUC, showing speed, battery, voltage, temperature, and an 84-cell battery pack map.",
+    "live": "Horizon Ride · EUC",
     "musicHistory": "Horizon ride history showing a saved route, ride summary, and optional listening history.",
     "history": "Horizon Live Map showing a recorded route and live ride readings.",
     "charging": "Horizon Charging Map with community spots and offline edit sync status.",
@@ -85,7 +85,7 @@
         "detail": "Electric skateboards",
         "kind": "eskate",
         "owned": false,
-        "alphaStatus": "VESC e-skate telemetry, drivetrain configuration, and opt-in hold-to-drive phone throttle/brake controls; Backfire session support in Rust.",
+        "alphaStatus": "VESC e-skate telemetry, drivetrain configuration and opt-in phone controls.",
         "libraryNote": "Also includes Tuya BLE and FreeSK8 / Robogotchi bridge decoders in Rust. Physical board captures and validation are needed across models."
       },
       {
@@ -138,8 +138,8 @@
     "body": "Every core riding workflow runs locally through the shared Rust core so recording, alarms, and gauges keep working even when cell service drops.",
     "items": [
       {
-        "title": "Tailored Horizon Ride layouts",
-        "body": "Dedicated layouts for balancing vehicles (EUCs and VESC Onewheels, including footpad status) and non-balancing PEVs. Reorder telemetry tiles, choose your units, set PWM headroom alarm thresholds, and pick seasonal and time-of-day Horizon backdrops."
+        "title": "Horizon Ride",
+        "body": "Watch speed, battery, power, PWM headroom, temperatures, and smart-BMS cell-group voltages while riding, backed by phone PWM and controller-fault alarms and iOS Lock Screen Live Activities. Reorder telemetry tiles, choose your units, set PWM headroom alarm thresholds, and pick seasonal and time-of-day Horizon backdrops."
       },
       {
         "title": "Smart-BMS cell maps",
@@ -236,9 +236,8 @@
   "stepsLink": "See how it works",
   "roadmap": {
     "tag": "Roadmap",
-    "title": "Planned next — not in the alpha yet.",
-    "body": "Interactive Horizon designs explore where CutOut is heading, but design mockups are not shipping promises. Everything below is planned work kept clearly separate from today’s alpha. Core riding, local recording, and vehicle controls will stay offline-capable without an account.",
-    "disclaimer": "Planned features have no fixed release dates and ship only after real-hardware, cross-platform, and privacy verification.",
+    "title": "What we’re building next",
+    "body": "Beyond today’s alpha, we’re working on offline routing, ride replays, broader vehicle verification, and an optional Community space for local crews and clubs. None of these features carry a release date.",
     "items": [
       {
         "title": "Route planning, GPX & turn-by-turn guidance",
@@ -263,12 +262,42 @@
       {
         "title": "Broader vehicle verification & read-only lock",
         "body": "Add a persistent per-vehicle read-only toggle that blocks all setting writes while keeping telemetry and recording active. Verify KingSong, InMotion, Ninebot, scooter, e-skate, e-bike, and e-moto protocols end to end from discovery through Pack and settings, and support annotated private problem reports directly from the app."
-      },
-      {
-        "title": "Optional Community, group rides, clubs & competitions",
-        "body": "A separate opt-in area under More → Community, private by default: share stats-only or privacy-trimmed ride recaps (never music history or serials), message friends or crews, join multiple clubs with independent mute and alert rules, organize group rides with RSVP, revocable preview links for Facebook and Reddit, private calendar or .ics event import, and opt-in expiring live group maps. Also planned: private per-vehicle trail coverage, verified trail access reports, contributor reputation, external leaderboard integrations (Hermes, FloatRank, EUC Stats, and Strava), and optional friend or club distance challenges — never open-road speed contests."
       }
-    ]
+    ],
+    "community": {
+      "title": "Community, on your terms",
+      "body": "Planned as a separate, opt-in area under More → Community, private by default. Join clubs, coordinate group rides, map your city, and contribute trail or charging updates while core riding and local history stay completely offline whenever you want.",
+      "groups": [
+        {
+          "title": "Clubs and planned group rides",
+          "body": "Join as many clubs as you want, with separate pin, mute, and alert settings for each, and view every club’s schedule in one combined calendar. When multiple clubs co-host a ride, you get one listing, one RSVP, and one reminder. Organizers can keep exact meeting points visible only to confirmed riders, send route updates for confirmation, and let riders check in without GPS or opt into a single-ride live map with regroup requests that stops the moment the ride ends."
+        },
+        {
+          "title": "Calendar import and social sharing",
+          "body": "Turn a single event from your iPhone or Android calendar, an .ics file, or a pasted Facebook event or Reddit post link into a private ride draft you review before publishing—leaving guest lists, notes, and exact pins behind. Add any CutOut ride to your personal calendar or save an .ics copy, and share revocable club or ride links to Facebook, Reddit, or messages using either broad-area details or a request-only invite."
+        },
+        {
+          "title": "Friends, crew feed, and privacy controls",
+          "body": "Profiles start private with search off. Connect by handle, QR code, or revocable invite link with mutual friend approval, and choose separately who can follow, message, or invite you. Share distance-only or privacy-trimmed ride recaps, routes, curated Garage builds, and read-only tunes—never music history or serial numbers—retract posts without losing local rides, and mute threads or block someone anytime."
+        },
+        {
+          "title": "Private exploration, XP, and city coverage",
+          "body": "Uncover a private fog-of-war trail map on your phone to see the percentage of verified open trails you have ridden in your city, tracked separately for each PEV type while excluding closed or restricted stretches. Earn personal XP once per newly discovered trail, unlock levels and collectible patches you can optionally pin for friends, set flexible weekly ride-day goals with no missed-day penalties, and preview a customizable Year in Review card."
+        },
+        {
+          "title": "Device-specific trail access and charging reports",
+          "body": "Report trail closures, restrictions, or open-access rules for a specific vehicle type (EUC, Onewheel, eskate, scooter, ebike, or emoto) with dates and posted signage. Confirmed warnings pause exploration credit until access is verified. Add new charging spots or flag changed outlets and access notes in one flow, even offline, and keep contributing charging updates without joining Community."
+        },
+        {
+          "title": "Verified contributor reputation",
+          "body": "Follow your trail access and charging submissions in one private history and earn contributor tiers such as Local guide from independently verified, distinct contributions. Duplicate reports, votes, and pending cases add no credit, and you can request a second review or withdraw a submission anytime. Reputation stays separate from riding XP, leaderboards, and approval powers, and your badge stays private unless you show it to friends."
+        },
+        {
+          "title": "Fair challenges and optional daily notifications",
+          "body": "Join optional friend or club distance and active-day challenges with daily caps, fair dispute review, and no open-road speed contests—plus opt-in club territory seasons using coarse, delayed tiles that hide individual tracks, alongside separate external leaderboards (Hermes, FloatRank, EUC Stats, and Strava). You can also enable one optional daily reminder at your chosen local time for goals, Community updates, or both, with quiet hours, automatic pausing while you ride, and generic Lock Screen previews that keep names and routes hidden until you open CutOut."
+        }
+      ]
+    }
   },
   "cta": "Take CutOut on your next ride.",
   "footer": {

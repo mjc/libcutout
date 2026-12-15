@@ -1,4 +1,4 @@
-import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-public-2';
+import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-public-3';
 
 const assetVersion = new URL(import.meta.url).search;
 const dictionaries = await Promise.all(['en', 'es'].map(async language => {
@@ -104,7 +104,9 @@ function horizon() {
 }
 
 function screen(name, alt = '', eager = false) {
-  return `<img class="product-screen" src="/assets/horizon/${name}.jpg${assetVersion}" alt="${escape(alt)}" width="390" height="814" loading="${eager ? 'eager' : 'lazy'}" decoding="async">`;
+  const src = `/assets/horizon/${name}.jpg${assetVersion}`;
+  return `<a class="product-screen" href="${src}"><img src="${src}" alt="${escape(alt)}"
+    width="390" height="814" loading="${eager ? 'eager' : 'lazy'}" decoding="async"></a>`;
 }
 function vehicleSelector(t) {
   const items = t.vehicles.items;
@@ -198,7 +200,7 @@ function featureList(t) {
     {...t.features[2], image:'tune', points:t.tune.points},
     {...t.accessories[0],title:t.accessories[0].tag,image:'lighting'},
     {...t.accessories[1],title:t.accessories[1].tag,image:'camera'},
-    {...t.soundtrack,title:t.soundtrack.tag,image:'detail'}
+    {...t.soundtrack,title:t.soundtrack.tag,image:'music'}
   ];
 }
 function features(t) {
@@ -218,7 +220,7 @@ function features(t) {
             ${screen(image,title)}
           </div>`).join('')}
       </div>
-      <div class="feature-preview" aria-hidden="true">${screen(items[selectedFeature].image)}</div>
+      <div class="feature-preview">${screen(items[selectedFeature].image, items[selectedFeature].title)}</div>
     </div>
     ${link('guide',t.stepsLink,'text-link')}
   </section>`;
@@ -244,15 +246,34 @@ function home(t) {
 }
 function roadmap(t) {
   const plan = t.roadmap;
+  const community = plan.community;
   return `<section class="page-intro"><div class="wrap">
     <p class="eyebrow">${escape(t.nav.roadmap)}</p><h1>${escape(plan.title)}</h1>
     <p class="lead">${escape(plan.body)}</p>
+    <a class="text-link" href="#community">${escape(community.title)}</a>
   </div></section>
-  <div class="section wrap">
+  <div class="wrap roadmap-list">
     ${plan.items.map((item,index)=>`<article class="roadmap-item">
       <div><span class="step-number">${String(index+1).padStart(2,'0')}</span><h2>${escape(item.title)}</h2></div>
       <p>${escape(item.body)}</p></article>`).join('')}
-  </div>${cta(t)}`;
+  </div>
+  <section id="community" class="band"><div class="section wrap">
+    <div class="section-heading">
+      <p class="eyebrow">${escape(plan.tag)}</p>
+      <h2>${escape(community.title)}</h2>
+      <p class="lead">${escape(community.body)}</p>
+    </div>
+    <div class="community-screens">
+      ${screen('groups', community.groups[0].title)}
+      ${screen('progress', community.groups[3].title)}
+      ${screen('reputation', community.groups[5].title)}
+    </div>
+    <div class="faq">${community.groups.map(({title, body}, i) => `
+      <details ${i === 0 ? 'open' : ''}>
+        <summary>${escape(title)}${icon('plus')}</summary><p>${escape(body)}</p>
+      </details>`).join('')}
+    </div>
+  </div></section>${cta(t)}`;
 }
 function guideScreenshot(index, t) {
   const image = ['tune','charging','detail'][index];
@@ -396,7 +417,7 @@ function initializeSignup() {
       action: 'alpha_signup',
       appearance: 'interaction-only',
       language: state.language,
-      size: 'normal',
+      size: 'compact',
       callback(token) { if (isCurrentWidgetGeneration(generation, signupWidgetGeneration)) signupToken = token; },
       'expired-callback'() { if (isCurrentWidgetGeneration(generation, signupWidgetGeneration)) { signupToken = ''; reportTurnstileError(); } },
       'error-callback'() { if (isCurrentWidgetGeneration(generation, signupWidgetGeneration)) { signupToken = ''; reportTurnstileError(true); } }
@@ -703,7 +724,8 @@ app.addEventListener('click', event => {
       document.getElementById(button.getAttribute('aria-controls')).hidden = !show;
     });
     selectedFeature = index;
-    document.querySelector('.feature-preview').innerHTML = screen(featureList(copy[state.language])[index].image);
+    const item = featureList(copy[state.language])[index];
+    document.querySelector('.feature-preview').innerHTML = screen(item.image, item.title);
     if (feature.getBoundingClientRect().top < 0) feature.scrollIntoView({block:'start'});
   }
 });
