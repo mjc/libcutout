@@ -2209,6 +2209,22 @@
         }
       }
     },
+    "phone_control.settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phone control settings"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajustes del control del teléfono"
+          }
+        }
+      }
+    },
     "picker.action.capture_for_device": {
       "comment": "Accessibility label for starting a capture. The placeholder is the selected device name.",
       "localizations": {

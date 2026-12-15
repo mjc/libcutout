@@ -2429,7 +2429,7 @@ public struct RideHorizonTopBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(localizedAppText("phone_control.settings"))
+                .accessibilityLabel(pevLocalizedText("phone_control.settings"))
                 .accessibilityIdentifier("ride.phone-control.settings")
             }
 
