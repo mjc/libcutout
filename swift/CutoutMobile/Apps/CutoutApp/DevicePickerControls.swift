@@ -42,7 +42,7 @@ struct PickerDeviceRow: View {
                     Text(localizedAppText("picker.connect"))
                         .font(.headline)
                         .foregroundStyle(palette.accentInk)
-                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .frame(maxWidth: .infinity, minHeight: 56)
                         .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
                 }
                 .accessibilityIdentifier("device-picker.use.\(row.id)")
@@ -173,6 +173,7 @@ struct DevicePickerGarageSection: View {
     let onConnect: (MobileGarageVehicleDto) -> Void
     let onRename: (String, String?) -> Void
     let onRemove: (String) -> Void
+    var onEdit: ((MobileGarageVehicleDto) -> Void)? = nil
 
     var body: some View {
         if !vehicles.isEmpty {
@@ -190,7 +191,8 @@ struct DevicePickerGarageSection: View {
                         isPrimary: index == 0,
                         onConnect: { onConnect(vehicle) },
                         onRename: { nickname in onRename(vehicle.platformIdentifier, nickname) },
-                        onRemove: { onRemove(vehicle.platformIdentifier) }
+                        onRemove: { onRemove(vehicle.platformIdentifier) },
+                        onEdit: onEdit.map { edit in { edit(vehicle) } }
                     )
                 }
             }

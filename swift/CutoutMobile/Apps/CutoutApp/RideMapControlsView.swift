@@ -1,6 +1,11 @@
 import CutoutMobile
 import SwiftUI
 
+enum RideMapHorizonColors {
+    static let warmApricotFill = Color(red: 1.0, green: 0x96 / 255.0, blue: 0x6E / 255.0)
+    static let warmApricotInk = Color(red: 0x11 / 255.0, green: 0x0E / 255.0, blue: 0x10 / 255.0)
+}
+
 struct RideMapControlsView: View {
     static let minimumActionHeight: CGFloat = 56
     static let controlSpacing: CGFloat = 14
@@ -32,10 +37,6 @@ struct RideMapControlsView: View {
                 colorScheme: colorScheme,
                 contrast: colorSchemeContrast
             )
-    }
-
-    private var prominentAlertFill: Color {
-        colorScheme == .dark ? Color(red: 0.76, green: 0.13, blue: 0.17) : palette.alert
     }
 
     static func controlSet(for state: MobileRideMapStateDto?) -> ControlSet {
@@ -83,9 +84,9 @@ struct RideMapControlsView: View {
         actionButton(
             title: localizedAppText("ride_map.pause"),
             systemImage: "pause.fill",
-            fill: palette.caution,
-            foreground: palette.accentInk,
-            border: palette.caution,
+            fill: RideMapHorizonColors.warmApricotFill,
+            foreground: RideMapHorizonColors.warmApricotInk,
+            border: RideMapHorizonColors.warmApricotFill,
             identifier: "ride-map.pause",
             action: pause
         )
@@ -95,9 +96,9 @@ struct RideMapControlsView: View {
         actionButton(
             title: localizedAppText("ride_map.resume"),
             systemImage: "play.fill",
-            fill: palette.safe,
-            foreground: palette.accentInk,
-            border: palette.safe,
+            fill: RideMapHorizonColors.warmApricotFill,
+            foreground: RideMapHorizonColors.warmApricotInk,
+            border: RideMapHorizonColors.warmApricotFill,
             identifier: "ride-map.resume",
             action: resume
         )
@@ -108,10 +109,10 @@ struct RideMapControlsView: View {
             title: localizedAppText("ride_map.stop"),
             systemImage: "stop.fill",
             role: .destructive,
-            fill: prominent ? prominentAlertFill : palette.warningFill,
-            foreground: prominent ? .white : palette.warningInk,
-            border: prominent ? palette.alert : palette.warningBorder,
-            borderWidth: max(2, palette.borderWidth),
+            fill: prominent ? palette.elevatedCard : palette.warningFill,
+            foreground: prominent ? palette.ink : palette.warningInk,
+            border: prominent ? palette.border : palette.warningBorder,
+            borderWidth: max(1.5, palette.borderWidth),
             identifier: "ride-map.stop",
             action: stop
         )
@@ -121,9 +122,9 @@ struct RideMapControlsView: View {
         actionButton(
             title: localizedAppText(state == nil ? "ride_map.start" : "ride_map.start_new"),
             systemImage: "record.circle.fill",
-            fill: palette.accent,
-            foreground: palette.accentInk,
-            border: palette.accent,
+            fill: RideMapHorizonColors.warmApricotFill,
+            foreground: RideMapHorizonColors.warmApricotInk,
+            border: RideMapHorizonColors.warmApricotFill,
             identifier: "ride-map.start",
             action: start
         )
@@ -133,9 +134,9 @@ struct RideMapControlsView: View {
         actionButton(
             title: localizedAppText("ride_map.save"),
             systemImage: "checkmark.circle.fill",
-            fill: palette.safe,
-            foreground: palette.accentInk,
-            border: palette.safe,
+            fill: RideMapHorizonColors.warmApricotFill,
+            foreground: RideMapHorizonColors.warmApricotInk,
+            border: RideMapHorizonColors.warmApricotFill,
             identifier: "ride-map.save",
             action: save
         )

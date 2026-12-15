@@ -61,64 +61,62 @@ extension View {
 
 struct AppMusicPlayerView: View {
     let model: CutoutAppModel
-    let onOpenSettings: () -> Void
-    @Environment(\.dismiss) private var dismiss
+    var opensSettingsInitially: Bool = false
+    var onOpenSettings: () -> Void = {}
+    @State private var showsSoundCloud = false
 
     var body: some View {
-        Group {
-            if model.music.selectedProvider == .soundCloud {
-                NavigationStack {
-                    SoundCloudPlayerView(player: model.music.nativeSoundCloud)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button(pevLocalizedText("music.done")) { dismiss() }
+        let music = model.music
+        MusicPlayerHostView(
+            selectedProvider: music.selectedProvider,
+            nowPlaying: music.selectedProvider == .soundCloud ? music.nowPlaying : music.settingsNowPlaying,
+            timeline: music.timelineEvents,
+            opensSettingsInitially: opensSettingsInitially,
+            onCommand: perform,
+            onDismissPlayer: music.dismissPlayer,
+            soundCloudContent: {
+                SoundCloudPlayerView(player: music.nativeSoundCloud)
+            },
+            settingsContent: { openPlayer in
+                MusicSettingsView(
+                    nowPlaying: music.selectedProvider == .soundCloud ? music.nowPlaying : music.settingsNowPlaying,
+                    selectedProvider: Binding(
+                        get: { music.selectedProvider },
+                        set: music.selectProvider
+                    ),
+                    historyPolicy: Binding(
+                        get: { music.preferredHistoryPolicy },
+                        set: { policy in
+                            Task { @MainActor in
+                                _ = await music.setHistoryPolicyAsync(policy)
                             }
                         }
-                }
-            } else if let nowPlaying = model.music.settingsNowPlaying {
-                MusicExpandedPlayer(
-                    nowPlaying: nowPlaying,
-                    timeline: model.music.timelineEvents,
-                    onCommand: perform,
-                    onOpenSettings: onOpenSettings,
-                    onDismissPlayer: model.music.dismissPlayer
+                    ),
+                    historyUnavailable: music.historyUnavailable,
+                    historySaveError: music.historySaveError,
+                    historyFailureContext: music.historyFailureContext,
+                    onConnect: music.connect,
+                    onAuthorizeSpotify: music.authorizeSpotify,
+                    onDisconnectSpotify: { await music.disconnectSpotify() },
+                    onPlaySoundCloud: { showsSoundCloud = true },
+                    onOpenProvider: {
+                        Task { @MainActor in
+                            _ = await music.handleCommand(.openProvider)
+                        }
+                    },
+                    onOpenPlayer: openPlayer
                 )
-            } else {
-                NavigationStack {
-                    Form {
-                        Section(model.music.selectedProvider.title) {
-                            Text(pevLocalizedText("music.state.not_connected"))
-                                .foregroundStyle(.secondary)
-                                .accessibilityIdentifier("music.player.not-connected")
-                            if model.music.selectedProvider == .spotify {
-                                Button(pevLocalizedText("music.play")) { perform(.play) }
-                                    .accessibilityIdentifier("music.play")
-                            }
-                            Button(pevLocalizedText("music.open_named_provider", model.music.selectedProvider.title)) {
-                                perform(.openProvider)
-                            }
-                            .accessibilityIdentifier("music.open-provider")
-                        }
-                        Section {
-                            Button(pevLocalizedText("music.settings.open"), action: onOpenSettings)
-                                .accessibilityIdentifier("music.open-settings")
-                        }
-                    }
-                    .navigationTitle(pevLocalizedText("music.settings.title"))
+            }
+        )
+        .sheet(isPresented: $showsSoundCloud) {
+            NavigationStack {
+                SoundCloudPlayerView(player: music.nativeSoundCloud)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button {
-                                dismiss()
-                            } label: {
-                                Text(pevLocalizedText("music.done"))
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("music.done")
+                            Button(pevLocalizedText("music.done")) { showsSoundCloud = false }
+                                .accessibilityIdentifier("music.soundcloud.done")
                         }
                     }
-                }
             }
         }
         .accessibilityIdentifier("music.player.screen")
@@ -132,11 +130,11 @@ struct AppMusicPlayerView: View {
 extension View {
     func appMusicCompactPlayer(
         model: CutoutAppModel,
-        showsRidePhoneSettings: Bool,
+        showsRidePhoneSettings: Bool = false,
         onOpenDetails: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) -> some View {
-        let showGear = showsRidePhoneSettings && model.phoneDrive.canPresentSettings
+        _ = showsRidePhoneSettings
         return musicCompactPlayer(
             nowPlaying: model.music.nowPlaying,
             isHidden: model.music.isPlayerHidden,
@@ -144,14 +142,8 @@ extension View {
             onOpenDetails: onOpenDetails,
             onOpenSettings: onOpenSettings,
             onDismiss: model.music.dismissPlayer,
-            showsTrailingAccessory: showGear,
-            trailingAccessory: {
-                if showGear {
-                    RidePhoneSettingsGearButton {
-                        _ = model.phoneDrive.requestSettingsFromRideNavigation()
-                    }
-                }
-            }
+            showsTrailingAccessory: false,
+            trailingAccessory: { EmptyView() }
         )
     }
 }
@@ -198,12 +190,25 @@ struct DevicePickerRouteView: View {
     let device: DevicePresentationModel
     let pair: (DevicePickerRow) -> Void
     let navigate: (CutoutAppRoute) -> Void
-    let openSetup: () -> Void
+    var openSetup: () -> Void = {}
     var garageVehicles: [MobileGarageVehicleDto] = []
     var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
     var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
     var removeGarageVehicle: (String) -> Void = { _ in }
     var startDemo: (MobileDemoVehicleProfileDto) -> Void = { _ in }
+    var lastSavedRide: MobileRideMapHistorySummaryDto? = nil
+    var lastSavedRideThumbnails: [MobileRouteThumbnailPointDto]? = nil
+    var lastSavedRideVehicleName: (String) -> String? = { _ in nil }
+    var rideAutostartEnabled: Bool? = nil
+    var rideAutostartBusy: Bool = false
+    var rideAutostartError: Bool = false
+    var onLoadDevicesData: () async -> Void = {}
+    var onSetRideAutostart: (Bool) -> Void = { _ in }
+    var onRetryRideAutostart: () -> Void = {}
+    var onOpenGarage: () -> Void = {}
+    var onOpenLastRide: (String) -> Void = { _ in }
+    var onOpenPermissions: () -> Void = {}
+    var onOpenMap: () -> Void = {}
 
     var body: some View {
         DevicePickerView(
@@ -216,7 +221,20 @@ struct DevicePickerRouteView: View {
             connectGarageVehicle: connectGarageVehicle,
             renameGarageVehicle: renameGarageVehicle,
             removeGarageVehicle: removeGarageVehicle,
-            startDemo: startDemo
+            startDemo: startDemo,
+            lastSavedRide: lastSavedRide,
+            lastSavedRideThumbnails: lastSavedRideThumbnails,
+            lastSavedRideVehicleName: lastSavedRideVehicleName,
+            rideAutostartEnabled: rideAutostartEnabled,
+            rideAutostartBusy: rideAutostartBusy,
+            rideAutostartError: rideAutostartError,
+            onLoadDevicesData: onLoadDevicesData,
+            onSetRideAutostart: onSetRideAutostart,
+            onRetryRideAutostart: onRetryRideAutostart,
+            onOpenGarage: onOpenGarage,
+            onOpenLastRide: onOpenLastRide,
+            onOpenPermissions: onOpenPermissions,
+            onOpenMap: onOpenMap
         )
 
     }
@@ -254,30 +272,41 @@ struct EucRideRouteView: View {
             let now = model.currentMonotonicTime
             let currentState = rideState(at: now)
             let projection = resolvedProjection(for: currentState, at: now)
-            EucRideScreenView(
-                rideState: currentState,
-                rideTitle: model.selectedRideTitle,
-                now: now,
-                captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
-                connectionStatusText: model.device.connectionStatusText,
-                phoneLocationReadback: phoneLocationReadback(at: now),
-                disconnect: disconnect,
-                bmsSnapshot: model.bmsSnapshot,
-                displayPreferences: model.rideDisplayPreferences,
-                headroomProjection: projection,
-                sessionPeaks: model.cockpitSessionPeaks,
-                rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
-                isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
-                displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
-                displayPreferencesError: model.rideDisplayPreferencesError,
-                onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
-                onSaveDisplayPreferences: { [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
-                    model.saveRideDisplayPreferences(
-                        updated,
-                        expectedDeviceIdentity: targetIdentity
+            VStack(spacing: 0) {
+                if model.isDemoActive {
+                    DemoSessionHeaderStrip(
+                        isParked: model.isDemoParked,
+                        onToggleParked: { model.setDemoParked(!model.isDemoParked) },
+                        onInjectDropout: { model.demoInjectDropout() },
+                        onExit: { model.exitDemoSession() }
                     )
                 }
-            )
+                EucRideScreenView(
+                    rideState: currentState,
+                    rideTitle: model.selectedRideTitle,
+                    now: now,
+                    captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
+                    connectionStatusText: model.device.connectionStatusText,
+                    phoneLocationReadback: phoneLocationReadback(at: now),
+                    disconnect: disconnect,
+                    bmsSnapshot: model.bmsSnapshot,
+                    displayPreferences: model.rideDisplayPreferences,
+                    headroomProjection: projection,
+                    sessionPeaks: model.cockpitSessionPeaks,
+                    rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
+                    isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
+                    displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
+                    displayPreferencesError: model.rideDisplayPreferencesError,
+                    forceTelemetryStale: model.isDemoTelemetryLost,
+                    onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
+                    onSaveDisplayPreferences: { [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
+                        model.saveRideDisplayPreferences(
+                            updated,
+                            expectedDeviceIdentity: targetIdentity
+                        )
+                    }
+                )
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("dashboard.screen.eucRide")
             .rideUITestEnvironmentReadback()
@@ -359,31 +388,36 @@ struct EucPackRouteView: View {
     let packScreen: EucPackScreen
     let selectedGroupIndex: Int?
     let navigate: (CutoutAppRoute) -> Void
+    var returnToRide: (() -> Void)? = nil
     @State private var rootScreenID: PevScreenID?
 
     private let catalog = PevScreenCatalog.live
 
     var body: some View {
         if let screen = bmsScreen {
-            let rideState = Self.rideState(for: screen, device: device)
             BmsScreenView(
                 screen: screen,
-                rideState: rideState,
+                rideState: Self.rideState(for: screen, device: device),
                 bmsSnapshot: device.bmsSnapshot,
                 selectedGroupIndex: selectedGroupIndex,
                 showGroupDetail: { groupIndex in
                     navigate(.eucPack(.bmsCellDetail(groupIndex)))
                 },
                 showCellMap: {
-                    navigate(.eucPack(.root))
+                    navigate(.eucPack(.bmsCellMap))
+                },
+                showOverview: {
+                    navigate(.eucPack(.bmsOverview))
+                },
+                exploreCellMap: {
+                    navigate(.eucPack(.bmsCellMap))
+                },
+                returnToRide: returnToRide ?? {
+                    navigate(.eucRide)
                 }
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("dashboard.screen.\(screen.id.rawValue)")
-            .onChange(of: device.bmsSnapshot?.groups.map(\.index), initial: true) { _, groupIndices in
-                guard !packScreen.hasAvailableSelectedGroup(in: groupIndices) else { return }
-                navigate(.eucPack(.root))
-            }
             .onChange(of: device.bmsSnapshot?.availability, initial: true) { _, availability in
                 guard packScreen == .root else { return }
                 guard availability == .available, rootScreenID == nil,
@@ -422,8 +456,11 @@ struct DeviceTuneRouteView: View {
     let model: CutoutAppModel
     let submitSetting: (ConnectionAttemptToken, DeviceSettingID, DeviceSettingValue) throws -> Void
     let submitAction: (ConnectionAttemptToken, DeviceActionID) throws -> Void
+    var onOpenGarage: (() -> Void)? = nil
     @State private var drivetrainEditor: VescDrivetrainEditor?
     @State private var vehicleKindChoice: VehicleKindChoice?
+    @State private var showsDisplaySettings = false
+    @State private var showsPhoneDriveSettings = false
 
     struct VehicleKindChoice: Identifiable {
         let id = UUID()
@@ -436,20 +473,128 @@ struct DeviceTuneRouteView: View {
         }
     }
 
+    private var isBoardVehicle: Bool {
+        opensBoardRideShell(
+            route: model.device.selectedConnectionRoute,
+            protocolFamily: model.device.selectedProtocolFamily
+        )
+    }
+
+    private var showsBatteryPackRow: Bool {
+        !isBoardVehicle || model.bmsSnapshot != nil
+    }
+
+    private var showsVescDebugRow: Bool {
+        isBoardVehicle
+    }
+
+    private var batteryPackSummary: String {
+        guard let snapshot = model.bmsSnapshot else {
+            return localizedAppText("bms.pack.waiting.title")
+        }
+        var parts = [String]()
+        if let energy = snapshot.energyPercent {
+            parts.append("\(energy.value)%")
+        }
+        if !snapshot.groups.isEmpty {
+            parts.append(localizedAppText("tune.pack.group_voltages"))
+        } else if let voltage = snapshot.voltage {
+            parts.append(
+                "\(RideUnits.voltageText(millivolts: voltage.value, fractionDigits: 1)) \(RideUnits.voltageUnit)")
+        }
+        return parts.isEmpty ? localizedAppText("bms.pack.waiting.title") : parts.joined(separator: " · ")
+    }
+
+    private var phoneAlarmSummary: String {
+        guard let settings = model.phoneAlarmSettings else {
+            return localizedAppText("phone_alarm.summary_unavailable")
+        }
+        guard settings.enabled else {
+            return localizedAppText("watch.off")
+        }
+        return localizedAppText(
+            "phone_alarm.summary_duty_headroom",
+            Int64(settings.pwmDutyPercent),
+            Int64(settings.pwmHeadroomPercent)
+        )
+    }
+
+    private var rideDisplaySummary: String {
+        let style = RideDisplayPreferencesCatalog.title(for: model.rideDisplayPreferences.faceStyle)
+        let thresholdPercent = max(5, min(50, Int(model.rideDisplayPreferences.alarmHeadroomPermille / 10)))
+        return localizedAppText("tune.ride_display.summary", style, Int64(thresholdPercent))
+    }
+
+    private var vehicleSubtitle: String? {
+        DeviceControlPresentation.vehicleContextSubtitle(
+            name: model.selectedRideTitle,
+            kind: model.currentCockpitVehicleKind
+        )
+    }
+
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            HStack(alignment: .center) {
+                PevDashboardBrand()
+                Spacer()
+                if let onOpenGarage {
+                    Button(action: onOpenGarage) {
+                        Image(systemName: "door.garage.closed")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(PevColors.primaryText)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(pevLocalizedText("garage.section.title"))
+                    .accessibilityIdentifier("tune.open-garage")
+                }
+            }
+            .padding(.horizontal, 24)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("dashboard.top.navigation")
+
+            if model.isDemoActive {
+                DemoSessionHeaderStrip(
+                    isParked: model.isDemoParked,
+                    onToggleParked: { model.setDemoParked(!model.isDemoParked) },
+                    onInjectDropout: { model.demoInjectDropout() },
+                    onExit: { model.exitDemoSession() }
+                )
+            }
+
             if let snapshot = model.device.settings {
                 DeviceControlsForm(
                     snapshot: snapshot,
+                    vehicleName: model.selectedRideTitle,
+                    vehicleKind: model.currentCockpitVehicleKind,
+                    showsHeaderTitle: true,
+                    reviewBeforeSubmit: true,
                     submitSetting: submitSetting,
                     submitAction: submitAction
                 ) { additionalControls }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        Text(localizedAppText("controls.tune.title")).font(.largeTitle.bold())
-                        ContentUnavailableView(
-                            localizedAppText("settings.readback.unavailable"), systemImage: "slider.horizontal.3")
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(localizedAppText("controls.tune.title"))
+                                .font(.largeTitle.bold())
+                                .accessibilityHeading(.h1)
+                            if let vehicleSubtitle {
+                                Text(vehicleSubtitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(PevColors.muted)
+                                    .accessibilityIdentifier("settings.vehicle.subtitle")
+                            }
+                        }
+                        Text(localizedAppText("controls.empty.explanation"))
+                            .font(.subheadline)
+                            .foregroundStyle(PevColors.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(PevDashboardCardBackground(cornerRadius: 18))
+                            .accessibilityIdentifier("settings.empty")
                         additionalControls
                     }
                     .padding(24)
@@ -461,7 +606,17 @@ struct DeviceTuneRouteView: View {
         .tint(PevColors.yellow)
         .accessibilityIdentifier("settings.screen.tune")
         .sheet(item: $drivetrainEditor) { editor in
-            VescDrivetrainEditorView(editor: editor)
+            VescDrivetrainEditorView(
+                editor: editor,
+                vehicleKind: model.currentCockpitVehicleKind,
+                allowsVehicleKindEdit: model.device.editableVehicleKindToken != nil,
+                currentConnectionToken: {
+                    model.device.editableVehicleKindToken ?? model.device.deviceSessionSnapshot?.connection.token
+                },
+                onSelectVehicleKind: { kind, token in
+                    try await model.selectVehicleKind(kind, token: token)
+                }
+            )
         }
         .sheet(item: $vehicleKindChoice) { choice in
             DeviceVehicleKindChoiceView(token: choice.token, currentKind: choice.kind) { kind, token in
@@ -469,10 +624,67 @@ struct DeviceTuneRouteView: View {
                 choice.dismiss(from: &vehicleKindChoice)
             }
         }
+        .sheet(isPresented: $showsDisplaySettings) {
+            let targetIdentity = model.effectiveRideDisplayDeviceIdentity
+            RideDisplaySettingsSheet(
+                vehicleKind: model.currentCockpitVehicleKind,
+                preferences: model.rideDisplayPreferences,
+                isLoading: model.isRideDisplayPreferencesLoading,
+                loadError: model.rideDisplayPreferencesLoadError,
+                saveError: model.rideDisplayPreferencesError,
+                onRetryLoad: model.loadRideDisplayPreferencesForSetup,
+                onUpdate: { updated in
+                    model.saveRideDisplayPreferences(
+                        updated,
+                        expectedDeviceIdentity: targetIdentity
+                    )
+                }
+            )
+        }
+        .sheet(
+            isPresented: $showsPhoneDriveSettings,
+            onDismiss: {
+                guard let request = model.phoneDrive.dismissSettings() else { return }
+                guard !model.phoneDrive.activateAfterSettingsDismissal(request) else { return }
+                guard model.phoneDrive.presentSettings(for: request.token, activationFailed: true) else { return }
+                showsPhoneDriveSettings = true
+            }
+        ) {
+            PhoneDriveSettingsSheet(model: model.phoneDrive) { request in
+                guard model.phoneDrive.claimActivationDismissal(request) else { return }
+                showsPhoneDriveSettings = false
+            }
+        }
     }
 
     @ViewBuilder
     private var additionalControls: some View {
+        if showsBatteryPackRow {
+            NavigationLink(value: CutoutAppRoute.eucPack(.root)) {
+                tuneNavigationRow(
+                    title: localizedAppText("bms.pack.screen_title"),
+                    subtitle: batteryPackSummary,
+                    systemImage: "battery.100percent"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tune.open-pack")
+        }
+
+        if model.phase == .live, let editor = model.makeVescDrivetrainEditor() {
+            Button {
+                drivetrainEditor = editor
+            } label: {
+                tuneNavigationRow(
+                    title: localizedAppText("vesc.drivetrain.title"),
+                    subtitle: nil,
+                    systemImage: "gearshape"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("vesc.drivetrain.open")
+        }
+
         if let token = model.device.editableVehicleKindToken,
             let kind = model.device.deviceSessionSnapshot?.identity?.vehicleKind
         {
@@ -492,44 +704,101 @@ struct DeviceTuneRouteView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("device.type.edit")
         }
-        if model.phase == .live, let editor = model.makeVescDrivetrainEditor() {
+
+        if model.phoneDrive.canPresentSettings {
             Button {
-                drivetrainEditor = editor
-            } label: {
-                HStack {
-                    Label(localizedAppText("vesc.drivetrain.title"), systemImage: "gearshape")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(PevColors.muted)
+                if model.phoneDrive.presentSettings() {
+                    showsPhoneDriveSettings = true
                 }
-                .padding(16)
-                .background(PevDashboardCardBackground(cornerRadius: 22))
+            } label: {
+                tuneNavigationRow(
+                    title: localizedAppText("phone_control.title"),
+                    subtitle: nil,
+                    systemImage: "iphone"
+                )
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("vesc.drivetrain.open")
+            .accessibilityIdentifier("tune.open-phone-control")
         }
-        alarmsSection
+
+        if showsVescDebugRow {
+            NavigationLink(value: CutoutAppRoute.vescDebug) {
+                tuneNavigationRow(
+                    title: localizedAppText("vesc.debug.title"),
+                    subtitle: nil,
+                    systemImage: "waveform.path.ecg"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tune.open-vesc-debug")
+        }
+
+        onThisPhoneSection
     }
 
-    private var alarmsSection: some View {
+    private var onThisPhoneSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(localizedAppText("controls.alarms.title"))
-                .font(.headline)
+            Text(localizedAppText("tune.section.on_this_phone"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
                 .accessibilityAddTraits(.isHeader)
+
             NavigationLink {
                 PhoneRideAlarmSettingsView(model: model)
             } label: {
-                HStack {
-                    Label(localizedAppText("controls.alarms.title"), systemImage: "bell.badge")
-                    Spacer()
-                    Image(systemName: "chevron.right")
+                tuneNavigationRow(
+                    title: localizedAppText("controls.alarms.title"),
+                    subtitle: phoneAlarmSummary,
+                    systemImage: "bell.badge"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.open-alarms")
+
+            Button {
+                showsDisplaySettings = true
+            } label: {
+                tuneNavigationRow(
+                    title: pevLocalizedText("ride.display.title"),
+                    subtitle: rideDisplaySummary,
+                    systemImage: "iphone"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("tune.open-ride-display")
+        }
+    }
+
+    private func tuneNavigationRow(title: String, subtitle: String?, systemImage: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(PevColors.primaryText)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
                         .foregroundStyle(PevColors.muted)
                 }
-                .padding(16)
-                .background(PevDashboardCardBackground(cornerRadius: 22))
             }
-            .accessibilityIdentifier("settings.open-alarms")
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(PevColors.muted)
+                .accessibilityHidden(true)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .background(PevDashboardCardBackground(cornerRadius: 22))
+        .contentShape(Rectangle())
     }
 }
 
@@ -570,46 +839,67 @@ struct VescRideRouteView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            Group {
-                switch model.device.deviceSessionSnapshot?.identity?.classificationRequirement {
-                case .pending?:
-                    applicationDiscoveryStatus
-                case .userSelectionRequired?:
-                    if let token = model.device.deviceSessionSnapshot?.connection.token {
-                        DeviceVehicleKindChoiceView(token: token, select: model.selectVehicleKind)
-                            .id(token.generation)
-                    }
-                case .resolved?, nil:
-                    let now = model.currentMonotonicTime
-                    let snapshot = rideSnapshot(at: now)
-                    VescRideScreenView(
-                        liveSnapshot: snapshot,
-                        phase: model.device.phase,
-                        now: now,
-                        captureStatusText: model.capture.status.flatMap { $0.isRecording ? $0.rideDisplayText : nil },
-                        connectionStatusText: model.device.connectionStatusText,
-                        disconnect: showsOwnHeaderDisconnect ? disconnect : nil,
-                        makeDrivetrainEditor: model.makeVescDrivetrainEditor,
-                        phoneDrive: model.phoneDrive,
-                        telemetry: model.displayState.telemetry,
-                        bmsSnapshot: model.bmsSnapshot,
-                        phoneLocationReadback: model.device.phoneLocationReadback,
-                        displayPreferences: model.rideDisplayPreferences,
-                        headroomProjection: resolvedVescProjection(for: snapshot, at: now),
-                        sessionPeaks: model.cockpitSessionPeaks,
-                        rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
-                        isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
-                        displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
-                        displayPreferencesError: model.rideDisplayPreferencesError,
-                        onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
-                        onSaveDisplayPreferences: {
-                            [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
-                            model.saveRideDisplayPreferences(
-                                updated,
-                                expectedDeviceIdentity: targetIdentity
-                            )
-                        }
+            VStack(spacing: 0) {
+                if model.isDemoActive {
+                    DemoSessionHeaderStrip(
+                        isParked: model.isDemoParked,
+                        onToggleParked: { model.setDemoParked(!model.isDemoParked) },
+                        onInjectDropout: { model.demoInjectDropout() },
+                        onExit: { model.exitDemoSession() }
                     )
+                }
+                Group {
+                    switch model.device.deviceSessionSnapshot?.identity?.classificationRequirement {
+                    case .pending?:
+                        applicationDiscoveryStatus
+                    case .userSelectionRequired?:
+                        if let token = model.device.deviceSessionSnapshot?.connection.token {
+                            DeviceVehicleKindChoiceView(token: token, select: model.selectVehicleKind)
+                                .id(token.generation)
+                        }
+                    case .resolved?, nil:
+                        let now = model.currentMonotonicTime
+                        let snapshot = rideSnapshot(at: now)
+                        VescRideScreenView(
+                            liveSnapshot: snapshot,
+                            phase: model.device.phase,
+                            now: now,
+                            captureStatusText: model.capture.status.flatMap {
+                                $0.isRecording ? $0.rideDisplayText : nil
+                            },
+                            connectionStatusText: model.device.connectionStatusText,
+                            disconnect: showsOwnHeaderDisconnect ? disconnect : nil,
+                            makeDrivetrainEditor: model.makeVescDrivetrainEditor,
+                            allowsVehicleKindEdit: model.device.editableVehicleKindToken != nil,
+                            currentConnectionToken: {
+                                model.device.editableVehicleKindToken
+                                    ?? model.device.deviceSessionSnapshot?.connection.token
+                            },
+                            onSelectVehicleKind: { kind, token in
+                                try await model.selectVehicleKind(kind, token: token)
+                            },
+                            phoneDrive: model.phoneDrive,
+                            telemetry: model.displayState.telemetry,
+                            bmsSnapshot: model.bmsSnapshot,
+                            phoneLocationReadback: model.device.phoneLocationReadback,
+                            displayPreferences: model.rideDisplayPreferences,
+                            headroomProjection: resolvedVescProjection(for: snapshot, at: now),
+                            sessionPeaks: model.cockpitSessionPeaks,
+                            rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
+                            isLoadingDisplayPreferences: model.isRideDisplayPreferencesLoading,
+                            displayPreferencesLoadError: model.rideDisplayPreferencesLoadError,
+                            displayPreferencesError: model.rideDisplayPreferencesError,
+                            forceTelemetryStale: model.isDemoTelemetryLost,
+                            onRetryLoadDisplayPreferences: model.loadRideDisplayPreferencesForSetup,
+                            onSaveDisplayPreferences: {
+                                [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
+                                model.saveRideDisplayPreferences(
+                                    updated,
+                                    expectedDeviceIdentity: targetIdentity
+                                )
+                            }
+                        )
+                    }
                 }
             }
             .accessibilityElement(children: .contain)

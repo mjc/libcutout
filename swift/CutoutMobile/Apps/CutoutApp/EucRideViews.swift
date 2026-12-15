@@ -32,6 +32,7 @@ struct EucRideScreenView: View {
     var isLoadingDisplayPreferences: Bool = false
     var displayPreferencesLoadError: String? = nil
     var displayPreferencesError: String? = nil
+    var forceTelemetryStale: Bool = false
     var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
 
@@ -106,6 +107,7 @@ struct EucRideScreenView: View {
     }
 
     private var isTelemetryStale: Bool {
+        if forceTelemetryStale { return true }
         guard let rideState, rideState.phase == .live else { return false }
         return rideState.updateAge(
             at: now,

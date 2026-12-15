@@ -45,10 +45,26 @@ struct RideMapLiveContentView: View {
     let stop: () -> Void
     let start: () -> Void
     let discard: () -> Void
+    var climbText: String? = nil
+    var onOpenHistory: (() -> Void)? = nil
+    var saveAction: (() async -> Bool)? = nil
+    var stopAction: (() async -> Bool)? = nil
+    var discardAction: (() async -> Bool)? = nil
 
     @State private var isDiscardConfirmationPresented = false
+    @State private var isFinishReviewPresented = false
+    @State private var finishReviewStep: FinishReviewStep = .review
+    @State private var saveAttemptFailed = false
+    @State private var isCommandInFlight = false
+    @State private var awaitingLegacyStopResult = false
+    @State private var awaitingLegacySaveResult = false
     @State private var didPlaceInitialCamera = false
     @State private var drawerContentHeight: CGFloat = 0
+
+    enum FinishReviewStep: Equatable {
+        case review
+        case confirmDiscard
+    }
 
     private var palette: RideCockpitPaletteTokens {
         paletteTokens
@@ -132,7 +148,12 @@ struct RideMapLiveContentView: View {
                                 segmentsOmittedByBudget: segmentsOmittedByBudget,
                                 segments: segments,
                                 canonicalBackgroundGapCount: canonicalBackgroundGapCount,
-                                palette: palette
+                                saveFailed: saveAttemptFailed,
+                                isSaving: isCommandInFlight,
+                                palette: palette,
+                                onRetrySave: triggerSave,
+                                onKeepRideOpen: { saveAttemptFailed = false },
+                                onOpenHistory: onOpenHistory
                             )
                             RideMapSummaryView(snapshot: snapshot, speed: speed, vehicleName: vehicleName)
                             RideMapControlsView(
@@ -147,8 +168,8 @@ struct RideMapLiveContentView: View {
                                 isDiscardConfirmationPresented: $isDiscardConfirmationPresented,
                                 pause: pause,
                                 resume: resume,
-                                save: save,
-                                stop: stop,
+                                save: triggerSave,
+                                stop: triggerStop,
                                 start: start
                             )
                         }
@@ -193,6 +214,36 @@ struct RideMapLiveContentView: View {
         .onChange(of: routeID) { _, _ in
             followsLatestPoint = true
             didPlaceInitialCamera = false
+            saveAttemptFailed = false
+            isFinishReviewPresented = false
+            finishReviewStep = .review
+        }
+        .onChange(of: snapshot?.state) { previousState, newState in
+            if newState == .saved || newState == .discarded {
+                awaitingLegacySaveResult = false
+                awaitingLegacyStopResult = false
+                saveAttemptFailed = false
+                isFinishReviewPresented = false
+                isDiscardConfirmationPresented = false
+                finishReviewStep = .review
+            } else if awaitingLegacyStopResult, newState == .stopped, previousState != .stopped {
+                awaitingLegacyStopResult = false
+                finishReviewStep = .review
+                saveAttemptFailed = false
+                isFinishReviewPresented = true
+            }
+        }
+        .onChange(of: mapError) { _, newError in
+            if awaitingLegacySaveResult, newError != nil, snapshot?.state != .saved {
+                awaitingLegacySaveResult = false
+                saveAttemptFailed = true
+            }
+        }
+        .onChange(of: storageError) { _, newError in
+            if awaitingLegacySaveResult, newError != nil, snapshot?.state != .saved {
+                awaitingLegacySaveResult = false
+                saveAttemptFailed = true
+            }
         }
         .onChange(of: projectionVersion, initial: true) { _, _ in
             guard followsLatestPoint else { return }
@@ -209,16 +260,166 @@ struct RideMapLiveContentView: View {
             recenterForLiveData(centerOnUserLocation: true)
             didPlaceInitialCamera = RideMapCanvasView.validatedCoordinate(userLocationCenter) != nil
         }
-        .confirmationDialog(
-            localizedAppText("ride_map.discard_confirm_title"),
-            isPresented: $isDiscardConfirmationPresented,
-            titleVisibility: .visible
-        ) {
-            Button(localizedAppText("ride_map.discard"), role: .destructive, action: discard)
-            Button(localizedAppText("common.cancel"), role: .cancel) {}
+        .sheet(isPresented: $isFinishReviewPresented) {
+            if let snapshot {
+                RideMapFinishReviewSheet(
+                    snapshot: snapshot,
+                    vehicleLabel: resolvedVehicleTitle,
+                    climbText: climbText,
+                    step: $finishReviewStep,
+                    saveFailed: saveAttemptFailed,
+                    saveErrorDescription: Self.descriptiveErrorText(
+                        mapError: mapError,
+                        storageError: storageError,
+                        forSaveFailure: true
+                    ),
+                    isSaving: isCommandInFlight,
+                    palette: palette,
+                    onSave: triggerSave,
+                    onBackToMap: {
+                        isFinishReviewPresented = false
+                        finishReviewStep = .review
+                    },
+                    onKeepRideOpen: {
+                        isFinishReviewPresented = false
+                        finishReviewStep = .review
+                    },
+                    onConfirmDiscard: triggerDiscard
+                )
+            }
+        }
+        .sheet(isPresented: $isDiscardConfirmationPresented) {
+            if let snapshot {
+                RideMapDiscardConfirmationSheet(
+                    snapshot: snapshot,
+                    vehicleLabel: resolvedVehicleTitle,
+                    climbText: climbText,
+                    palette: palette,
+                    onKeepRide: {
+                        isDiscardConfirmationPresented = false
+                    },
+                    onConfirmDiscard: triggerDiscard
+                )
+            }
         }
         .onAppear { onVisibilityChange(true) }
         .onDisappear { onVisibilityChange(false) }
+    }
+
+    private var resolvedVehicleTitle: String {
+        vehicleName
+            ?? RideMapSummaryView.vehicleLabel(for: snapshot?.associatedVehicle)
+    }
+
+    private func triggerStop() {
+        guard !isCommandInFlight else { return }
+        if let stopAction {
+            isCommandInFlight = true
+            Task { @MainActor in
+                let stopped = await stopAction()
+                isCommandInFlight = false
+                if stopped {
+                    saveAttemptFailed = false
+                    finishReviewStep = .review
+                    isFinishReviewPresented = true
+                }
+            }
+        } else {
+            awaitingLegacyStopResult = true
+            stop()
+        }
+    }
+
+    private func triggerSave() {
+        guard !isCommandInFlight else { return }
+        if let saveAction {
+            isCommandInFlight = true
+            Task { @MainActor in
+                let saved = await saveAction()
+                isCommandInFlight = false
+                if saved {
+                    saveAttemptFailed = false
+                    isFinishReviewPresented = false
+                    finishReviewStep = .review
+                } else {
+                    saveAttemptFailed = true
+                }
+            }
+        } else {
+            awaitingLegacySaveResult = true
+            save()
+        }
+    }
+
+    private func triggerDiscard() {
+        guard !isCommandInFlight else { return }
+        if let discardAction {
+            isCommandInFlight = true
+            Task { @MainActor in
+                let discarded = await discardAction()
+                isCommandInFlight = false
+                if discarded {
+                    saveAttemptFailed = false
+                    isFinishReviewPresented = false
+                    isDiscardConfirmationPresented = false
+                    finishReviewStep = .review
+                }
+            }
+        } else {
+            isFinishReviewPresented = false
+            isDiscardConfirmationPresented = false
+            finishReviewStep = .review
+            discard()
+        }
+    }
+
+    static func descriptiveErrorText(
+        mapError: MobileRideMapError?,
+        storageError: String?,
+        forSaveFailure: Bool = false
+    ) -> String {
+        if let storageError, !storageError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return forSaveFailure
+                ? localizedAppText("ride_map.save_failed_storage")
+                : localizedAppText("ride_map.persistence_unavailable")
+        }
+        guard let mapError else {
+            return localizedAppText(
+                forSaveFailure ? "ride_map.save_failed_generic" : "ride_map.persistence_unavailable"
+            )
+        }
+        switch mapError {
+        case .alreadyRecording:
+            return localizedAppText("ride_map.error.already_recording")
+        case .noActiveRide:
+            return localizedAppText("ride_map.error.no_active_ride")
+        case .invalidTransition:
+            return localizedAppText("ride_map.error.invalid_transition")
+        case .invalidLocation:
+            return localizedAppText("ride_map.error.invalid_location")
+        case .locationBatchTooLarge:
+            return localizedAppText("ride_map.error.location_batch_too_large")
+        case .invalidVehicleIdentity:
+            return localizedAppText("ride_map.error.invalid_vehicle_identity")
+        case .staleConnection:
+            return localizedAppText("ride_map.error.stale_connection")
+        case .staleCommand:
+            return localizedAppText("ride_map.error.stale_command")
+        case .admissionPending:
+            return localizedAppText("ride_map.error.admission_pending")
+        case .invalidRouteProjection:
+            return localizedAppText("ride_map.error.invalid_route_projection")
+        case .invalidMusicInput:
+            return localizedAppText("ride_map.error.invalid_music_input")
+        case .rideNotFound:
+            return localizedAppText("ride_map.error.ride_not_found")
+        case .cancelled:
+            return localizedAppText("ride_map.error.cancelled")
+        case .storageError:
+            return localizedAppText(
+                forSaveFailure ? "ride_map.save_failed_storage" : "ride_map.persistence_unavailable"
+            )
+        }
     }
 
     enum CameraActionMode: Equatable {
@@ -491,11 +692,29 @@ private struct RideMapLiveStatusView: View {
     let segmentsOmittedByBudget: Bool
     let segments: [MobileRideMapSegmentDisplayMetadata]
     let canonicalBackgroundGapCount: UInt64
+    let saveFailed: Bool
+    let isSaving: Bool
     let palette: RideCockpitPaletteTokens
+    let onRetrySave: () -> Void
+    let onKeepRideOpen: () -> Void
+    let onOpenHistory: (() -> Void)?
+
+    private var showsSaveRecoveryBanner: Bool {
+        saveFailed && snapshot != nil && snapshot?.state != .saved && snapshot?.state != .discarded
+    }
+
+    private var needsLocationRecoveryActions: Bool {
+        snapshot?.locationAcquisition?.recoveryAction == .openSettings
+            || availability == .denied
+            || availability == .restricted
+            || availability == .permissionRequired
+            || availability == .servicesDisabled
+    }
 
     var body: some View {
-
-        if snapshot != nil && hasStorageFailure {
+        if showsSaveRecoveryBanner {
+            saveRecoveryBanner
+        } else if snapshot != nil && hasStorageFailure {
             Label(
                 localizedAppText("ride_map.persistence_unavailable"),
                 systemImage: "exclamationmark.triangle.fill"
@@ -526,30 +745,17 @@ private struct RideMapLiveStatusView: View {
             .accessibilityIdentifier("ride-map.location-availability")
         }
 
-        #if os(iOS)
-            if snapshot?.locationAcquisition?.recoveryAction == .openSettings {
-                let buttonShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                Button {
-                    openLocationSettings()
-                } label: {
-                    Label(localizedAppText("ride_map.open_settings"), systemImage: "gear")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.ink)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .background(palette.card, in: buttonShape)
-                        .overlay {
-                            buttonShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ride-map.location-settings")
-            }
-        #endif
+        if needsLocationRecoveryActions {
+            locationRecoveryActions
+        }
 
-        if mapError != nil && !isStorageError(mapError) {
+        if !showsSaveRecoveryBanner, mapError != nil && !isStorageError(mapError) {
             Label(
-                localizedAppText("ride_map.command_failed"),
+                RideMapLiveContentView.descriptiveErrorText(
+                    mapError: mapError,
+                    storageError: storageError,
+                    forSaveFailure: false
+                ),
                 systemImage: "exclamationmark.circle.fill"
             )
             .font(.subheadline.weight(.semibold))
@@ -678,4 +884,528 @@ private struct RideMapLiveStatusView: View {
         }
     }
 
+    private var saveRecoveryBanner: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(
+                localizedAppText("ride_map.save_failed_title"),
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(palette.warningInk)
+
+            Text(
+                RideMapLiveContentView.descriptiveErrorText(
+                    mapError: mapError,
+                    storageError: storageError,
+                    forSaveFailure: true
+                )
+            )
+            .font(.footnote)
+            .foregroundStyle(palette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    saveRecoveryRetryButton
+                    saveRecoveryKeepOpenButton
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    saveRecoveryRetryButton
+                    saveRecoveryKeepOpenButton
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.warningFill, in: shape)
+        .overlay {
+            shape.strokeBorder(palette.warningBorder, lineWidth: max(1.5, palette.borderWidth))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ride-map.save-failed-recovery")
+    }
+
+    private var saveRecoveryRetryButton: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button(action: onRetrySave) {
+            Text(localizedAppText("ride_map.retry_save"))
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(RideMapHorizonColors.warmApricotFill, in: shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving)
+        .accessibilityIdentifier("ride-map.retry-save")
+    }
+
+    private var saveRecoveryKeepOpenButton: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button(action: onKeepRideOpen) {
+            Text(localizedAppText("ride_map.keep_ride_open"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(palette.card, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving)
+        .accessibilityIdentifier("ride-map.keep-ride-open")
+    }
+
+    @ViewBuilder
+    private var locationRecoveryActions: some View {
+        let buttonShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                reviewPermissionsButton(shape: buttonShape)
+                rideHistoryShortcutButton(shape: buttonShape)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                reviewPermissionsButton(shape: buttonShape)
+                rideHistoryShortcutButton(shape: buttonShape)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func reviewPermissionsButton(shape: RoundedRectangle) -> some View {
+        #if os(iOS)
+            if snapshot?.locationAcquisition?.recoveryAction == .openSettings
+                || availability == .denied
+                || availability == .restricted
+                || availability == .permissionRequired
+                || availability == .servicesDisabled
+            {
+                Button {
+                    openLocationSettings()
+                } label: {
+                    Label(localizedAppText("ride_map.review_permissions"), systemImage: "gear")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(RideMapHorizonColors.warmApricotFill, in: shape)
+                        .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-map.location-settings")
+            }
+        #endif
+    }
+
+    @ViewBuilder
+    private func rideHistoryShortcutButton(shape: RoundedRectangle) -> some View {
+        if let onOpenHistory {
+            Button(action: onOpenHistory) {
+                Label(localizedAppText("ride_map.open_history"), systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(palette.card, in: shape)
+                    .overlay {
+                        shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                    }
+                    .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ride-map.location-history")
+        }
+    }
+
+}
+
+private struct RideMapFinishReviewSheet: View {
+    let snapshot: MobileRideMapSnapshotDto
+    let vehicleLabel: String
+    let climbText: String?
+    @Binding var step: RideMapLiveContentView.FinishReviewStep
+    let saveFailed: Bool
+    let saveErrorDescription: String
+    let isSaving: Bool
+    let palette: RideCockpitPaletteTokens
+    let onSave: () -> Void
+    let onBackToMap: () -> Void
+    let onKeepRideOpen: () -> Void
+    let onConfirmDiscard: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Button {
+                    if step == .confirmDiscard {
+                        step = .review
+                    } else if saveFailed {
+                        onKeepRideOpen()
+                    } else {
+                        onBackToMap()
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .frame(width: 44, height: 44)
+                        .background(palette.card, in: Circle())
+                        .overlay {
+                            Circle().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(localizedAppText("ride_map.detail_back"))
+                .accessibilityIdentifier("ride-map.finish.dismiss")
+                Spacer()
+            }
+
+            if step == .confirmDiscard {
+                RideMapDiscardConfirmationContent(
+                    snapshot: snapshot,
+                    vehicleLabel: vehicleLabel,
+                    climbText: climbText,
+                    palette: palette,
+                    onKeepRide: { step = .review },
+                    onConfirmDiscard: onConfirmDiscard
+                )
+            } else if saveFailed {
+                saveFailedContent
+            } else {
+                finishReviewContent
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.canvas.ignoresSafeArea())
+        .foregroundStyle(palette.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ride-map.finish-review")
+    }
+
+    private var finishReviewContent: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localizedAppText("ride_map.finish_title"))
+                    .font(.largeTitle.weight(.bold))
+                Text(vehicleLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.mutedInk)
+            }
+
+            RideMapReviewMetricsRow(
+                snapshot: snapshot,
+                climbText: climbText,
+                palette: palette
+            )
+
+            VStack(spacing: 12) {
+                primaryButton(
+                    title: localizedAppText("ride_map.save_ride"),
+                    identifier: "ride-map.finish.save",
+                    action: onSave
+                )
+                .disabled(isSaving)
+
+                secondaryButton(
+                    title: localizedAppText("ride_map.back_to_map"),
+                    identifier: "ride-map.finish.back",
+                    action: onBackToMap
+                )
+                .disabled(isSaving)
+            }
+
+            Divider()
+                .background(palette.border)
+
+            Button(role: .destructive) {
+                step = .confirmDiscard
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotFill)
+                    Text(localizedAppText("ride_map.discard_ride"))
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.mutedInk)
+                }
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSaving)
+            .accessibilityIdentifier("ride-map.finish.discard")
+        }
+    }
+
+    private var saveFailedContent: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localizedAppText("ride_map.save_failed_title"))
+                    .font(.largeTitle.weight(.bold))
+                Text(vehicleLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.mutedInk)
+            }
+
+            RideMapReviewMetricsRow(
+                snapshot: snapshot,
+                climbText: climbText,
+                palette: palette
+            )
+
+            Text(saveErrorDescription)
+                .font(.subheadline)
+                .foregroundStyle(palette.ink)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.card, in: cardShape)
+                .overlay {
+                    cardShape.strokeBorder(palette.warningBorder, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .accessibilityIdentifier("ride-map.save-failed-detail")
+
+            VStack(spacing: 12) {
+                primaryButton(
+                    title: localizedAppText("ride_map.retry_save"),
+                    identifier: "ride-map.retry-save",
+                    action: onSave
+                )
+                .disabled(isSaving)
+
+                secondaryButton(
+                    title: localizedAppText("ride_map.keep_ride_open"),
+                    identifier: "ride-map.keep-ride-open",
+                    action: onKeepRideOpen
+                )
+                .disabled(isSaving)
+            }
+        }
+    }
+
+    private func primaryButton(title: String, identifier: String, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button(action: action) {
+            Text(title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                .padding(.horizontal, 16)
+                .background(RideMapHorizonColors.warmApricotFill, in: shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func secondaryButton(title: String, identifier: String, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button(action: action) {
+            Text(title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(palette.ink)
+                .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                .padding(.horizontal, 16)
+                .background(palette.elevatedCard, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct RideMapDiscardConfirmationSheet: View {
+    let snapshot: MobileRideMapSnapshotDto
+    let vehicleLabel: String
+    let climbText: String?
+    let palette: RideCockpitPaletteTokens
+    let onKeepRide: () -> Void
+    let onConfirmDiscard: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Button(action: onKeepRide) {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                        .frame(width: 44, height: 44)
+                        .background(palette.card, in: Circle())
+                        .overlay {
+                            Circle().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(localizedAppText("ride_map.keep_ride"))
+                Spacer()
+            }
+
+            RideMapDiscardConfirmationContent(
+                snapshot: snapshot,
+                vehicleLabel: vehicleLabel,
+                climbText: climbText,
+                palette: palette,
+                onKeepRide: onKeepRide,
+                onConfirmDiscard: onConfirmDiscard
+            )
+
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.canvas.ignoresSafeArea())
+        .foregroundStyle(palette.ink)
+    }
+}
+
+private struct RideMapDiscardConfirmationContent: View {
+    let snapshot: MobileRideMapSnapshotDto
+    let vehicleLabel: String
+    let climbText: String?
+    let palette: RideCockpitPaletteTokens
+    let onKeepRide: () -> Void
+    let onConfirmDiscard: () -> Void
+
+    var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let buttonShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(localizedAppText("ride_map.discard_confirm_title"))
+                    .font(.largeTitle.weight(.bold))
+                Text(vehicleLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.mutedInk)
+            }
+
+            RideMapReviewMetricsRow(
+                snapshot: snapshot,
+                climbText: climbText,
+                palette: palette
+            )
+
+            Text(localizedAppText("ride_map.discard_confirm_message"))
+                .font(.subheadline)
+                .foregroundStyle(palette.ink)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.card, in: cardShape)
+                .overlay {
+                    cardShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                }
+
+            VStack(spacing: 12) {
+                Button(action: onKeepRide) {
+                    Text(localizedAppText("ride_map.keep_ride"))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                        .padding(.horizontal, 16)
+                        .background(RideMapHorizonColors.warmApricotFill, in: buttonShape)
+                        .contentShape(buttonShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-map.discard.keep")
+
+                Button(role: .destructive, action: onConfirmDiscard) {
+                    Text(localizedAppText("ride_map.discard_confirm_action"))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(palette.alert)
+                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                        .padding(.horizontal, 16)
+                        .background(palette.elevatedCard, in: buttonShape)
+                        .overlay {
+                            buttonShape.strokeBorder(palette.warningBorder, lineWidth: max(1.5, palette.borderWidth))
+                        }
+                        .contentShape(buttonShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride-map.discard.confirm")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ride-map.discard-confirmation")
+    }
+}
+
+private struct RideMapReviewMetricsRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let snapshot: MobileRideMapSnapshotDto
+    let climbText: String?
+    let palette: RideCockpitPaletteTokens
+
+    var body: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) {
+                    metrics
+                }
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    metrics
+                }
+            }
+        }
+        .accessibilityIdentifier("ride-map.review-metrics")
+    }
+
+    @ViewBuilder
+    private var metrics: some View {
+        metric(
+            label: localizedAppText("ride_map.metric_distance"),
+            value: RideMapMetricFormatting.distanceText(for: snapshot.summary),
+            valueColor: RideMapHorizonColors.warmApricotFill
+        )
+        metric(
+            label: localizedAppText("ride_map.metric_elapsed_time"),
+            value: RideMapMetricFormatting.elapsedTimeText(for: snapshot.summary),
+            spokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary),
+            valueColor: palette.ink
+        )
+        if let climbText {
+            metric(
+                label: localizedAppText("ride_map.metric_climb"),
+                value: climbText,
+                valueColor: palette.ink
+            )
+        }
+    }
+
+    private func metric(
+        label: String,
+        value: String,
+        spokenValue: String? = nil,
+        valueColor: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.mutedInk)
+            Text(value)
+                .font(.title2.weight(.bold).monospacedDigit())
+                .foregroundStyle(valueColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(spokenValue ?? value)
+    }
 }

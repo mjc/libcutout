@@ -3,8 +3,7 @@ import CutoutMobile
 enum EucPackScreen: Hashable {
     case root
     case bmsOverview
-    case bmsCellMap6S
-    case bmsCellMap40S
+    case bmsCellMap
     case bmsCellDetail(Int?)
     case bmsUnknownTopology
     case bmsNoData
@@ -12,8 +11,7 @@ enum EucPackScreen: Hashable {
     init?(screenID: PevScreenID) {
         switch screenID {
         case .bmsOverview: self = .bmsOverview
-        case .bmsCellMap6S: self = .bmsCellMap6S
-        case .bmsCellMap40S: self = .bmsCellMap40S
+        case .bmsCellMap: self = .bmsCellMap
         case .bmsCellDetail: self = .bmsCellDetail(nil)
         case .bmsUnknownTopology: self = .bmsUnknownTopology
         case .bmsNoData: self = .bmsNoData
@@ -25,8 +23,7 @@ enum EucPackScreen: Hashable {
         switch self {
         case .root: nil
         case .bmsOverview: .bmsOverview
-        case .bmsCellMap6S: .bmsCellMap6S
-        case .bmsCellMap40S: .bmsCellMap40S
+        case .bmsCellMap: .bmsCellMap
         case .bmsCellDetail: .bmsCellDetail
         case .bmsUnknownTopology: .bmsUnknownTopology
         case .bmsNoData: .bmsNoData
@@ -56,6 +53,13 @@ enum CutoutAppRoute: Hashable {
     case camera
     case rideMap
     case rideMapDetail(rideID: String)
+    case garage
+    case watches
+    case music
+    case captures
+    case permissions
+    case account
+    case help
 
     static func initialRoute() -> CutoutAppRoute {
         .devicePicker
@@ -67,7 +71,7 @@ enum CutoutAppRoute: Hashable {
             .eucRide
         case .vescRide:
             .vescRide
-        case .bmsOverview, .bmsCellMap6S, .bmsCellMap40S, .bmsCellDetail, .bmsUnknownTopology, .bmsNoData:
+        case .bmsOverview, .bmsCellMap, .bmsCellDetail, .bmsUnknownTopology, .bmsNoData:
             .eucPack(EucPackScreen(screenID: screenID)!)
         case .vescDebug:
             .vescDebug
@@ -130,7 +134,9 @@ enum CutoutAppRoute: Hashable {
             []
         case .rideMapDetail(let rideID):
             [.rideMap, .rideMapDetail(rideID: rideID)]
-        case .camera, .lighting, .eucPack, .vescDebug:
+        case .eucPack, .vescDebug:
+            [.tune, route]
+        case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .account, .help:
             [.more, route]
         default:
             [route]
@@ -163,7 +169,8 @@ enum CutoutAppRoute: Hashable {
 
     var preservesNavigationOnConnectionLoss: Bool {
         switch self {
-        case .capture, .camera, .rideMap, .rideMapDetail, .lighting, .more:
+        case .capture, .camera, .rideMap, .rideMapDetail, .lighting, .more,
+            .garage, .watches, .music, .captures, .permissions, .account, .help:
             true
         default:
             false
@@ -176,7 +183,8 @@ enum CutoutAppRoute: Hashable {
     ) -> [PevScreenTab] {
         let board = opensBoardRideShell(route: connectionRoute, protocolFamily: protocolFamily)
         switch self {
-        case .devicePicker, .capture, .camera, .rideMap, .rideMapDetail, .more:
+        case .devicePicker, .capture, .camera, .rideMap, .rideMapDetail, .more,
+            .garage, .watches, .music, .captures, .permissions, .account, .help:
             return []
         case .eucRide:
             return PevRideTabs.eucRideTabs(selected: .eucRide)
@@ -187,8 +195,8 @@ enum CutoutAppRoute: Hashable {
             case .vesc:
                 return PevRideTabs.vescRideTabs(lightingSelected: true)
             }
-        case .eucPack(let screen):
-            return PevRideTabs.eucRideTabs(selected: screen.screenID ?? .bmsOverview)
+        case .eucPack:
+            return PevRideTabs.eucRideTabs(isTuneSelected: true)
         case .tune:
             if board {
                 return PevRideTabs.vescRideTabs(isTuneSelected: true)
@@ -197,7 +205,7 @@ enum CutoutAppRoute: Hashable {
         case .vescRide:
             return PevRideTabs.vescRideTabs(selected: .vescRide)
         case .vescDebug:
-            return PevRideTabs.vescRideTabs(selected: .vescDebug)
+            return PevRideTabs.vescRideTabs(isTuneSelected: true)
         }
     }
 
@@ -232,7 +240,8 @@ enum CutoutAppRoute: Hashable {
         }
         let tabs: [PevScreenTab]
         switch self {
-        case .camera, .rideMap, .rideMapDetail, .more:
+        case .camera, .rideMap, .rideMapDetail, .more,
+            .garage, .watches, .music, .captures, .permissions, .account, .help:
             guard connectionRoute != nil || board else {
                 return [
                     PevScreenTab(
@@ -298,13 +307,16 @@ enum CutoutAppRoute: Hashable {
     ) -> [PevScreenTab] {
         availableNavigationTabs(for: connectionRoute, protocolFamily: protocolFamily).filter {
             $0.id != .ride && $0.id != .map && $0.id != .tune && $0.id != .devices
+                && $0.id != .pack && $0.id != .debug
         }
     }
 
     var isMoreDestination: Bool {
         switch self {
-        case .camera, .lighting, .eucPack, .vescDebug: true
-        default: false
+        case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .account, .help:
+            true
+        default:
+            false
         }
     }
 
@@ -320,6 +332,10 @@ enum CutoutAppRoute: Hashable {
     ) -> CutoutAppRoute? {
         guard let target = tab.destinationTarget else { return nil }
         if tab.id == .more, isMoreDestination { return self }
+        if tab.id == .tune {
+            if case .eucPack = self { return self }
+            if self == .vescDebug { return self }
+        }
         if tab.id == .pack, case .eucPack = self { return self }
         return destination(
             forNavigationTarget: target, connectionRoute: connectionRoute, protocolFamily: protocolFamily)

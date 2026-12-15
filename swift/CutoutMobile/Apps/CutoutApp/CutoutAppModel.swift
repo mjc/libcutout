@@ -57,13 +57,19 @@ final class CutoutAppModel {
     private(set) var phoneAlarmSettings: MobilePhoneAlarmPreferencesDto?
     private(set) var phoneAlarmAuthorization = PhoneRideAlarmAuthorization.unavailable
     private(set) var phoneAlarmDeliveryError: String?
+    private(set) var phoneAlarmPreviewSentCount: UInt64 = 0
     private var rideMapCheckpointTask: Task<Void, Never>?
     private var rideMapCheckpointLease: RideBackgroundTask?
     private var rideMapCheckpointGeneration: UInt64 = 0
     private(set) var cameraMediaReferences: [CameraMediaReference] = []
+    @ObservationIgnored private var retainedCameraRouteSession: CameraRouteSessionModel?
 
     let rideCockpitTracker = MobileRideCockpitTracker()
-    private(set) var activeDemoSession: DemoSessionModel?
+    private(set) var demoDriver: DemoFakeSessionDriver?
+    var isDemoActive: Bool { demoDriver != nil }
+    var isDemoTelemetryLost: Bool { demoDriver?.isTelemetryLost ?? false }
+    var isDemoParked: Bool { demoDriver?.isParked ?? false }
+    @ObservationIgnored private var lastLivePhase = SessionConnectionPhase.starting
     private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
     private(set) var isRideDisplayPreferencesLoading = false
     private(set) var rideDisplayPreferencesLoadError: String?
@@ -108,7 +114,10 @@ final class CutoutAppModel {
     }
 
     var selectedRideTitle: String? {
-        garageNickname(for: currentCockpitDeviceIdentity) ?? device.selectedRideTitle
+        if let demoDriver {
+            return device.selectedRideTitle ?? demoDriver.latestFrame.displayName
+        }
+        return garageNickname(for: currentCockpitDeviceIdentity) ?? device.selectedRideTitle
     }
 
     /// The private-send review survives leaving the sheet. A finished send starts a new one.
@@ -169,6 +178,45 @@ final class CutoutAppModel {
     /// Exposes Rust-owned camera/session state to the camera route.
     var cameraSessionStateHandle: CutoutSessionStateHandle {
         core.rideSessionStateHandle
+    }
+
+    func cameraRouteSession() -> CameraRouteSessionModel {
+        if let retainedCameraRouteSession {
+            return retainedCameraRouteSession
+        }
+        let session = CameraRouteSessionModel(
+            annotateCapture: { [weak self] key, value in
+                self?.annotateCapture(key: key, value: value)
+            },
+            recordMediaReference: { [weak self] fileName, generation, provenance, localURL in
+                self?.recordCameraMediaReference(
+                    captureFileName: fileName,
+                    captureGeneration: generation,
+                    provenance: provenance,
+                    localURL: localURL
+                )
+            },
+            currentCaptureIdentity: currentCameraCaptureIdentity,
+            sessionState: cameraSessionStateHandle
+        )
+        retainedCameraRouteSession = session
+        return session
+    }
+
+    var lastSavedRide: MobileRideMapHistorySummaryDto? {
+        rideHistory.rides.first
+    }
+
+    func loadDevicesTabState() async {
+        if rideAutostartEnabled == nil && !rideAutostartSettingsBusy && core.rideMapStateHandle != nil {
+            await loadRideAutostartSetting()
+        }
+        if rideHistory.rides.isEmpty && !rideHistory.isLoading && core.rideMapStateHandle != nil {
+            rideHistory.reload()
+        }
+        if !rideHistory.rides.isEmpty {
+            rideHistory.loadRouteThumbnailsIfNeeded()
+        }
     }
 
     var phoneAlarmAuthorizationText: String {
@@ -320,6 +368,30 @@ final class CutoutAppModel {
         }
     }
 
+    @discardableResult
+    func previewPhoneAlarm() async -> Bool {
+        if phoneAlarmAuthorization == .notDetermined {
+            await requestPhoneAlarmAuthorization()
+        }
+        let dutyPercent = phoneAlarmSettings?.pwmDutyPercent ?? 80
+        let headroomPercent = phoneAlarmSettings?.pwmHeadroomPercent ?? 20
+        let requestID = UInt64.max - (phoneAlarmPreviewSentCount % 1_000)
+        let request = MobilePhoneAlarmDeliveryRequestDto(
+            id: requestID,
+            event: .pwmDuty(dutyPercent: dutyPercent, headroomPercent: headroomPercent),
+            playsSound: phoneAlarmAuthorization.capability.playsSound
+        )
+        do {
+            try await phoneAlarmDelivery.deliver(request)
+            phoneAlarmPreviewSentCount &+= 1
+            phoneAlarmDeliveryError = nil
+            return true
+        } catch {
+            phoneAlarmDeliveryError = Self.phoneAlarmErrorText(error)
+            return false
+        }
+    }
+
     static func phoneAlarmErrorText(_ error: any Error) -> String {
         guard let error = error as? MobilePhoneAlarmError else {
             return error.localizedDescription
@@ -346,21 +418,21 @@ final class CutoutAppModel {
     }
 
     var currentMonotonicTime: MonotonicMilliseconds {
-        core.now()
+        activeCore.now()
     }
 
     var rideState: EucRideScreenState { device.rideState }
     var eucRidePresentationState: EucRideScreenState? { device.eucRidePresentationState }
     var vescRideSnapshot: VescRideSnapshot? {
         device.vescRideSnapshot(
-            titleOverride: garageNickname(for: currentCockpitDeviceIdentity)
+            titleOverride: isDemoActive ? selectedRideTitle : garageNickname(for: currentCockpitDeviceIdentity)
         )
     }
     var connectionStatusText: String { device.connectionStatusText }
 
     func selectVehicleKind(_ kind: VehicleKind, token: ConnectionAttemptToken) async throws {
-        _ = try await core.selectVehicleKind(kind, token: token)
-        device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
+        _ = try await activeCore.selectVehicleKind(kind, token: token)
+        device.deviceSessionSnapshot = activeCore.rideSessionStateHandle.deviceSessionSnapshot()
         refreshRideDisplayPreferencesForActiveDevice()
     }
 
@@ -387,28 +459,157 @@ final class CutoutAppModel {
     }
 
     var cockpitSessionPeaks: MobileRideSessionPeaksDto {
-        rideCockpitTracker.sessionPeaks()
+        if let demoDriver {
+            return demoDriver.sessionPeaks
+        }
+        return rideCockpitTracker.sessionPeaks()
     }
 
     var cockpitRideDistanceMillimetres: UInt64? {
-        liveRide.snapshot?.liveActivityStatistics?.distanceMillimetres
+        if let demoDriver {
+            return demoDriver.isTelemetryLost ? nil : demoDriver.latestFrame.tripDistanceMm
+        }
+        return liveRide.snapshot?.liveActivityStatistics?.distanceMillimetres
     }
 
-    func startDemoSession(profile: MobileDemoVehicleProfileDto) {
-        activeDemoSession?.stop()
-        activeDemoSession = DemoSessionModel(profile: profile)
+    func startDemoSession(
+        profile: MobileDemoVehicleProfileDto,
+        baseMonotonicMs: UInt64? = nil,
+        initialElapsedMs: UInt64 = 0
+    ) {
+        demoDriver?.stop()
+
+        let kind = DemoVehicleProfileCatalog.vehicleKind(for: profile)
+        let defaultPreferences = mobileDefaultRideDisplayPreferences(vehicleKind: kind)
+        let driver = DemoFakeSessionDriver(
+            profile: profile,
+            baseMonotonicMs: baseMonotonicMs ?? core.now().rawValue,
+            alarmHeadroomPermille: defaultPreferences.alarmHeadroomPermille,
+            initialElapsedMs: initialElapsedMs,
+            onExit: { [weak self] in
+                self?.exitDemoSession()
+            }
+        )
+        demoDriver = driver
+        sessionProxy.current = driver
+
+        driver.onDisplayStateChange = { [weak self, weak driver] displayState in
+            guard let self, let driver, self.demoDriver === driver else { return }
+            self.device.displayState = displayState
+        }
+        driver.onDeviceSessionSnapshotChange = { [weak self, weak driver] snapshot in
+            guard let self, let driver, self.demoDriver === driver else { return }
+            self.device.deviceSessionSnapshot = snapshot
+            self.phoneDrive.refresh()
+        }
+        driver.onSettingsChange = { [weak self, weak driver] snapshot in
+            guard let self, let driver, self.demoDriver === driver else { return }
+            self.device.settings = snapshot
+        }
+        driver.onBmsSnapshotChange = { [weak self, weak driver] bmsSnapshot in
+            guard let self, let driver, self.demoDriver === driver else { return }
+            self.device.bmsSnapshot = bmsSnapshot
+        }
+        driver.onPhoneDriveSnapshotChange = { [weak self, weak driver] _ in
+            guard let self, let driver, self.demoDriver === driver else { return }
+            self.phoneDrive.refresh()
+        }
+
+        let sessionSnapshot = driver.rideSessionStateHandle.deviceSessionSnapshot()
+        let route = DevicePickerConnectionRoute(vehicleKind: Self.vehicleKind(for: kind))
+        let protocolFamily = Self.demoProtocolFamily(for: sessionSnapshot, profile: profile)
+        let selection = ConnectionSelection(
+            platformIdentifier: driver.token.platformIdentifier,
+            title: driver.latestFrame.displayName,
+            route: route,
+            protocolFamily: protocolFamily
+        )
+
+        rideDisplayPreferencesLoadTask?.cancel()
+        rideDisplayPreferencesLoadTask = nil
+        rideDisplayPreferencesSaveTask?.cancel()
+        rideDisplayPreferencesSaveTask = nil
+        isRideDisplayPreferencesLoading = false
+        rideDisplayPreferencesLoadError = nil
+        rideDisplayPreferencesError = nil
+        activeCockpitDeviceIdentity = driver.token.platformIdentifier
+        activeCockpitVehicleKind = kind
+        rideDisplayPreferences = defaultPreferences
+
+        device.protocolIdentityCandidate = nil
+        device.faultHistoryReadback = nil
+        device.phase = .live
+        device.deviceSessionSnapshot = sessionSnapshot
+        device.connectionState = .connected(selection)
+        device.settings = driver.settings
+        device.bmsSnapshot = driver.bmsSnapshot
+        device.displayState = driver.displayState
+        phoneDrive.refresh()
+        driver.start()
     }
 
-    func exitDemoSession() {
-        activeDemoSession?.stop()
-        activeDemoSession = nil
+    func exitDemoSession(restorePickerState: Bool = true) {
+        guard let driver = demoDriver else { return }
+        driver.stop()
+        demoDriver = nil
+        sessionProxy.current = core
+        if restorePickerState {
+            device.phase = lastLivePhase
+            device.connectionState = .picker
+            device.protocolIdentityCandidate = core.protocolIdentityCandidate
+            device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
+            device.settings = nil
+            device.bmsSnapshot = nil
+            device.faultHistoryReadback = nil
+            device.displayState = RideDisplayState()
+            phoneDrive.refresh()
+            refreshRideDisplayPreferencesForActiveDevice(force: true)
+        }
+    }
+
+    func demoInjectDropout(durationMs: UInt64 = DemoFakeSessionDriver.defaultDropoutDurationMs) {
+        demoDriver?.injectDropout(durationMs: durationMs)
+    }
+
+    func demoStep(toMs targetElapsedMs: UInt64) {
+        demoDriver?.step(toMs: targetElapsedMs)
+    }
+
+    func demoAdvance(byMs deltaMs: UInt64 = DemoFakeSessionDriver.tickIntervalMs) {
+        demoDriver?.advance(byMs: deltaMs)
+    }
+
+    func setDemoParked(_ parked: Bool) {
+        demoDriver?.setParked(parked)
+    }
+
+    private static func demoProtocolFamily(
+        for snapshot: MobileDeviceSessionSnapshotDto,
+        profile: MobileDemoVehicleProfileDto
+    ) -> DeviceDetectionProtocolFamily? {
+        switch snapshot.identity?.protocol {
+        case .veteranLeaperkimNosfet?: .veteranLeaperkimNosfet
+        case .begodeGotway?: .begodeGotway
+        case .vesc?: .vesc
+        case .backfire?: .backfire
+        case .catalog?: .catalog
+        case nil:
+            switch profile {
+            case .electricUnicycle: .veteranLeaperkimNosfet
+            case .vescBalanceBoard, .electricSkateboard, .electricScooter, .electricMotorcycle: .vesc
+            case .electricBike: .catalog
+            }
+        }
     }
 
     func cockpitHeadroomProjection(
         at now: MonotonicMilliseconds,
         staleAfter: MonotonicMilliseconds = RideTelemetryFreshnessPolicy.staleAfter
     ) -> MobileHeadroomTraceProjectionDto {
-        rideCockpitTracker.projectHeadroomTrace(
+        if let demoDriver {
+            return demoDriver.headroomProjection
+        }
+        return rideCockpitTracker.projectHeadroomTrace(
             nowMs: now.rawValue,
             staleAfterMs: staleAfter.rawValue,
             alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille
@@ -434,6 +635,10 @@ final class CutoutAppModel {
         isRideDisplayPreferencesLoading = false
         rideDisplayPreferencesError = nil
         rideDisplayPreferencesLoadError = nil
+        if let demoDriver {
+            demoDriver.alarmHeadroomPermille = normalized.alarmHeadroomPermille
+            return
+        }
         rideDisplayPreferencesLoadTask?.cancel()
         rideDisplayPreferencesLoadTask = nil
         rideDisplayPreferencesGeneration &+= 1
@@ -511,6 +716,10 @@ final class CutoutAppModel {
     }
 
     private func refreshRideDisplayPreferencesForActiveDevice(force: Bool = false) {
+        guard !isDemoActive else {
+            isRideDisplayPreferencesLoading = false
+            return
+        }
         let identity = effectiveRideDisplayDeviceIdentity
         let kind = currentCockpitVehicleKind
         guard force || identity != activeCockpitDeviceIdentity || kind != activeCockpitVehicleKind else { return }
@@ -592,7 +801,8 @@ final class CutoutAppModel {
     }
 
     private func observeCockpitTelemetry(from displayState: RideDisplayState) {
-        guard phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues else {
+        guard !isDemoActive, phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
+        else {
             return
         }
         let observedAt = (telemetry.at ?? displayState.lastUpdate ?? core.now()).rawValue
@@ -671,6 +881,7 @@ final class CutoutAppModel {
     }
 
     private func maybePersistGarageSnapshot(from displayState: RideDisplayState, force: Bool) {
+        guard !isDemoActive else { return }
         guard garageDatabaseOverride != nil || usesDefaultPersistenceStore else { return }
         guard phase == .live, !isRecordOnlyCapture,
             let platformIdentifier = device.selectedRideIdentifier, !platformIdentifier.isEmpty,
@@ -866,7 +1077,7 @@ final class CutoutAppModel {
             snapshot.identity?.vescApplication == .absent,
             let token = snapshot.connection.token
         else { return nil }
-        let driver = core
+        let driver = activeCore
         return VescDrivetrainEditor(
             token: token,
             load: { token in try await driver.loadVescDrivetrain(token: token) },
@@ -925,6 +1136,8 @@ final class CutoutAppModel {
     }
 
     private let core: any CutoutSessionDriving
+    private let sessionProxy: SessionDriverProxy
+    private var activeCore: any CutoutSessionDriving { demoDriver ?? core }
     let rideHistory: RideHistoryModel
     private let liveActivityCoordinator: LiveActivityRideLifecycleCoordinator
     private let rideSessionMarkerStore: RideSessionMarkerStore
@@ -949,7 +1162,7 @@ final class CutoutAppModel {
     @ObservationIgnored private var websiteScreenshotRideFeed: Task<Void, Never>?
 
     isolated deinit {
-        activeDemoSession?.stop()
+        demoDriver?.stop()
         rideMapRestoreTask?.cancel()
         musicHistoryRestoreTask?.cancel()
         restorationMarkerLoadTask?.cancel()
@@ -1116,9 +1329,11 @@ final class CutoutAppModel {
             dateProvider: rideHistoryDateProvider,
             storageErrorProvider: { core.rideMapStorageError }
         )
+        let proxy = SessionDriverProxy(current: core)
+        self.sessionProxy = proxy
         device = DevicePresentationModel(
             selectedDeviceStore: selectedDeviceStore, restoredSelection: restoredDeviceSelection)
-        phoneDrive = PhoneDriveModel(core: core)
+        phoneDrive = PhoneDriveModel(core: proxy)
         device.protocolIdentityCandidate = core.protocolIdentityCandidate
         let initialSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
         device.deviceSessionSnapshot = initialSessionSnapshot
@@ -1209,7 +1424,7 @@ final class CutoutAppModel {
         CutoutSessionCallbackRegistrar(core: core).install(
             .init(
                 displayState: { [weak self] displayState in
-                    guard let self else { return }
+                    guard let self, !self.isDemoActive else { return }
                     self.latestPlatformDisplayState = displayState
                     if self.liveRide.isSceneActive { self.device.displayState = displayState }
                     self.observeCockpitTelemetry(from: displayState)
@@ -1220,6 +1435,11 @@ final class CutoutAppModel {
                 },
                 phase: { [weak self] phase in
                     guard let self else { return }
+                    self.lastLivePhase = phase.phase
+                    if self.isDemoActive {
+                        guard phase.phase.preemptsDemoSession else { return }
+                        self.exitDemoSession(restorePickerState: false)
+                    }
                     self.handlePhaseChange(phase)
                     #if os(iOS)
                         self.watch?.publish(force: true)
@@ -1227,7 +1447,8 @@ final class CutoutAppModel {
                     self.syncLiveActivity()
                 },
                 reconnectScheduled: { [weak self] retry in
-                    self?.handleReconnectScheduled(retry)
+                    guard let self, !self.isDemoActive else { return }
+                    self.handleReconnectScheduled(retry)
                 },
                 captureEvent: { [weak self] event in
                     self?.applyCaptureEvent(event)
@@ -1236,17 +1457,19 @@ final class CutoutAppModel {
                     self?.handleScanStateChange(scanState)
                 },
                 settings: { [weak self] snapshot in
-                    guard let self, self.phase == .live,
+                    guard let self, !self.isDemoActive, self.phase == .live,
                         self.core.rideSessionStateHandle.connectionAttemptSnapshot().revision
                             == snapshot.connection.revision
                     else { return }
                     self.device.settings = snapshot
                 },
                 faultHistory: { [weak self] faultHistoryReadback in
-                    self?.device.faultHistoryReadback = faultHistoryReadback
+                    guard let self, !self.isDemoActive else { return }
+                    self.device.faultHistoryReadback = faultHistoryReadback
                 },
                 bmsSnapshot: { [weak self] bmsSnapshot in
-                    self?.device.bmsSnapshot = bmsSnapshot
+                    guard let self, !self.isDemoActive else { return }
+                    self.device.bmsSnapshot = bmsSnapshot
                 },
                 phoneLocation: { [weak self] snapshot, receivedAt in
                     self?.mapLocationSample = snapshot.latestSample
@@ -1271,17 +1494,23 @@ final class CutoutAppModel {
                     self?.liveRide.setAvailability(availability)
                 },
                 deviceSession: { [weak self] snapshot in
-                    self?.device.deviceSessionSnapshot = snapshot
-                    self?.refreshRideDisplayPreferencesForActiveDevice()
-                    self?.phoneDrive.refresh()
-                    self?.syncLiveActivity()
+                    guard let self, !self.isDemoActive else { return }
+                    self.device.deviceSessionSnapshot = snapshot
+                    self.refreshRideDisplayPreferencesForActiveDevice()
+                    self.phoneDrive.refresh()
+                    self.syncLiveActivity()
                 },
-                phoneDrive: { [weak self] _ in self?.phoneDrive.refresh() },
+                phoneDrive: { [weak self] _ in
+                    guard let self, !self.isDemoActive else { return }
+                    self.phoneDrive.refresh()
+                },
                 protocolIdentity: { [weak self] candidate in
-                    self?.applyProtocolIdentityCandidate(candidate)
+                    guard let self, !self.isDemoActive else { return }
+                    self.applyProtocolIdentityCandidate(candidate)
                 },
                 bluetoothRestoration: { [weak self] platformIdentifier in
-                    self?.handleBluetoothRestorationResolved(platformIdentifier)
+                    guard let self, !self.isDemoActive else { return }
+                    self.handleBluetoothRestorationResolved(platformIdentifier)
                 },
                 phoneAlarmActions: { [weak self] actions in
                     self?.applyPhoneAlarmActions(actions)
@@ -1583,11 +1812,11 @@ final class CutoutAppModel {
     }
 
     func submitDeviceSetting(token: ConnectionAttemptToken, id: DeviceSettingID, value: DeviceSettingValue) throws {
-        try core.submitDeviceSetting(token: token, id: id, value: value)
+        try activeCore.submitDeviceSetting(token: token, id: id, value: value)
     }
 
     func submitDeviceAction(token: ConnectionAttemptToken, id: DeviceActionID) throws {
-        try core.submitDeviceAction(token: token, id: id)
+        try activeCore.submitDeviceAction(token: token, id: id)
     }
 
     func pair(platformIdentifier: String, isAutomatic: Bool = false) -> Bool {
@@ -1611,7 +1840,7 @@ final class CutoutAppModel {
             return false
         case .accepted(let selectedRow):
             lastGarageUpsert = nil
-            exitDemoSession()
+            exitDemoSession(restorePickerState: false)
             rideCockpitTracker.reset()
             refreshRideDisplayPreferencesForActiveDevice()
             retireStartupRestoration()
@@ -1666,7 +1895,7 @@ final class CutoutAppModel {
             return false
         }
         lastGarageUpsert = nil
-        exitDemoSession()
+        exitDemoSession(restorePickerState: false)
         rideCockpitTracker.reset()
         refreshRideDisplayPreferencesForActiveDevice()
         retireStartupRestoration()
@@ -1812,6 +2041,11 @@ final class CutoutAppModel {
 
     @discardableResult
     func disconnectTransport() async -> Bool {
+        if isDemoActive {
+            phoneDrive.cancel(.navigation)
+            exitDemoSession()
+            return true
+        }
         phoneDrive.cancel(.navigation)
         let expectedRecordingToken = await core.rideMapStateHandle?.currentSnapshotAsync(atMs: core.now().rawValue)?
             .recordingToken
@@ -1987,7 +2221,7 @@ final class CutoutAppModel {
         }
         switch phase {
         case .connecting, .discoveringServices, .subscribing:
-            exitDemoSession()
+            exitDemoSession(restorePickerState: false)
             if let selection = connectionState.selection {
                 device.connectionState = .connecting(selection, phase: phase)
             }
@@ -2011,7 +2245,7 @@ final class CutoutAppModel {
                 syncLiveActivity()
                 break
             }
-            exitDemoSession()
+            exitDemoSession(restorePickerState: false)
             if let selection = DevicePresentationModel.connectionSelection(
                 from: device.protocolIdentityCandidate
             ) {
@@ -2240,6 +2474,7 @@ final class CutoutAppModel {
     #endif
 
     private func syncLiveActivity() {
+        guard !isDemoActive else { return }
         let snapshot = currentLiveActivitySnapshot()
         guard waitForRideSessionRecoveryIfNeeded(snapshot: snapshot) == false else { return }
         if case .failed = phase, let snapshot {
@@ -2514,6 +2749,15 @@ extension SessionConnectionPhase {
         case .connecting, .discoveringServices, .subscribing:
             true
         case .starting, .bluetoothPermissionDenied, .bluetoothUnavailable, .scanning, .live, .failed:
+            false
+        }
+    }
+
+    fileprivate var preemptsDemoSession: Bool {
+        switch self {
+        case .connecting, .discoveringServices, .subscribing, .live:
+            true
+        case .starting, .bluetoothPermissionDenied, .bluetoothUnavailable, .scanning, .failed:
             false
         }
     }

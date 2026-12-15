@@ -98,27 +98,6 @@ final class BmsSnapshotContractTests: XCTestCase {
         }
     }
 
-    func testBmsNoDataRowsResolveFromThePackageCatalog() {
-        let cases: [(BmsNoDataTextRow, String, String)] = [
-            (
-                .cellBalanceWarning, "bms.no_data.row.cell_balance_warning",
-                "Cell balance data unavailable."
-            ),
-            (
-                .bmsDiagnosticsWarning, "bms.no_data.row.diagnostics_warning",
-                "Battery temperature and fault data unavailable."
-            ),
-            (.cellVoltages, "bms.no_data.row.cell_voltages", "individual cell/group voltages"),
-            (.weakGroups, "bms.no_data.row.weak_groups", "cell balance / weak parallel group"),
-            (.bmsDiagnostics, "bms.no_data.row.diagnostics", "BMS temperature, faults, and cutout reason"),
-        ]
-
-        for (row, key, expected) in cases {
-            XCTAssertEqual(pevLocalizedText(key), expected)
-            XCTAssertEqual(row.text, pevLocalizedText(key))
-        }
-    }
-
     func testEnergyProgressUsesAndClampsTypedBatteryLevel() {
         let topology = BmsTopology(
             layoutLabel: "test pack",
@@ -251,20 +230,6 @@ final class BmsSnapshotContractTests: XCTestCase {
             captureActionTitle: "record unsupported pack"
         )
 
-        let fallbackEstimate = RideUnits.decimalString(72, fractionDigits: 0)
-        XCTAssertEqual(
-            snapshot.noDataPackEstimateMetricValue(controllerEstimatePercent: nil),
-            .available(display: fallbackEstimate, accessibility: fallbackEstimate)
-        )
-        let controllerEstimate = RideUnits.decimalString(64, fractionDigits: 0)
-        XCTAssertEqual(
-            snapshot.noDataPackEstimateMetricValue(controllerEstimatePercent: BatteryLevel(value: 64)),
-            .available(display: controllerEstimate, accessibility: controllerEstimate)
-        )
-        XCTAssertEqual(
-            BmsSnapshot(topology: topology).noDataPackEstimateMetricValue(controllerEstimatePercent: nil),
-            .unavailable
-        )
         XCTAssertEqual(
             snapshot.captureActionMetricValue,
             .available(display: "record unsupported pack", accessibility: "record unsupported pack")
@@ -865,60 +830,9 @@ final class BmsSnapshotContractTests: XCTestCase {
                 }
         )
 
-        XCTAssertEqual(snapshot.inlineCellMapModes, [.balanceView, .temperatures, .faults])
-        XCTAssertEqual(snapshot.scrollableCellMapModes, [.overview, .strip, .rawTable, .temperatures])
-        XCTAssertEqual(snapshot.inlineCellMapModes.map(\.title), ["balance view", "temps", "faults"])
-        XCTAssertEqual(snapshot.scrollableCellMapModes.map(\.title), ["overview", "strip", "raw table", "temps"])
         XCTAssertEqual(snapshot.cellMapInteractionHint, "View group history, resistance, and battery readings")
         XCTAssertEqual(snapshot.scrollableCellMapRule, "40 cell groups")
         XCTAssertEqual(snapshot.scrollableCellMapFocusHint, "Groups with warnings")
-    }
-
-    func testSnapshotExposesNoDataHelpers() {
-        let snapshot = BmsSnapshot(
-            availability: .unsupported,
-            topology: BmsTopology(
-                layoutLabel: "non-smart BMS",
-                seriesGroupCount: nil,
-                parallelCount: nil,
-                packCount: 1,
-                bmsCount: 0,
-                confidence: .inferred
-            ),
-            energyPercent: BatteryLevel(value: 71),
-            voltage: Voltage(value: 117_600),
-            current: BatteryCurrent.currentOut(milliamps: 38_000),
-            captureActionTitle: "Trust sag, alarms, and headroom more than percent.",
-            captureActionState: "limited data"
-        )
-
-        XCTAssertEqual(snapshot.noDataWarningTitle, "No cell-level BMS data")
-        XCTAssertEqual(
-            snapshot.noDataWarningLines.map(\.id),
-            [
-                .cellBalanceWarning,
-                .bmsDiagnosticsWarning,
-            ])
-        XCTAssertEqual(
-            snapshot.noDataWarningLines.map(\.text),
-            [
-                "Cell balance data unavailable.",
-                "Battery temperature and fault data unavailable.",
-            ])
-        XCTAssertEqual(
-            snapshot.noDataUnknownRows.map(\.id),
-            [
-                .cellVoltages,
-                .weakGroups,
-                .bmsDiagnostics,
-            ])
-        XCTAssertEqual(
-            snapshot.noDataUnknownRows.map(\.text),
-            [
-                "individual cell/group voltages",
-                "cell balance / weak parallel group",
-                "BMS temperature, faults, and cutout reason",
-            ])
     }
 }
 

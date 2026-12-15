@@ -70,9 +70,11 @@ struct RideMapHistoryListView: View {
                                 thumbnailPoints: thumbnailsByRideID[ride.rideID],
                                 select: { select(ride.rideID) }
                             )
+                            .id(ride.rideID)
                         }
                     }
                 }
+                .scrollTargetLayout()
             }
             if canLoadMore {
                 Button(action: loadMore) {

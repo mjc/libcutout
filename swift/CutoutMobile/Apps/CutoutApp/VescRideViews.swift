@@ -32,6 +32,9 @@ struct VescRideScreenView: View {
     let connectionStatusText: String?
     var disconnect: (() -> Void)? = nil
     var makeDrivetrainEditor: (() -> VescDrivetrainEditor?)? = nil
+    var allowsVehicleKindEdit: Bool = false
+    var currentConnectionToken: (@MainActor () -> ConnectionAttemptToken?)? = nil
+    var onSelectVehicleKind: (@MainActor (VehicleKind, ConnectionAttemptToken) async throws -> Void)? = nil
     var phoneDrive: PhoneDriveModel? = nil
     var telemetry: TelemetrySnapshot? = nil
     var bmsSnapshot: BmsSnapshot? = nil
@@ -54,6 +57,7 @@ struct VescRideScreenView: View {
     var isLoadingDisplayPreferences: Bool = false
     var displayPreferencesLoadError: String? = nil
     var displayPreferencesError: String? = nil
+    var forceTelemetryStale: Bool = false
     var onRetryLoadDisplayPreferences: (() -> Void)? = nil
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
     @State private var showsStandardReadings = false
@@ -78,6 +82,7 @@ struct VescRideScreenView: View {
     }
 
     private var isTelemetryStale: Bool {
+        if forceTelemetryStale { return true }
         guard phase == .live, let liveSnapshot else { return false }
         return liveSnapshot.staleTelemetryElapsed(
             at: now,
@@ -177,7 +182,13 @@ struct VescRideScreenView: View {
             }
         }
         .sheet(item: $drivetrainEditor) { editor in
-            VescDrivetrainEditorView(editor: editor)
+            VescDrivetrainEditorView(
+                editor: editor,
+                vehicleKind: liveSnapshot?.vehicleKind,
+                allowsVehicleKindEdit: allowsVehicleKindEdit,
+                currentConnectionToken: currentConnectionToken,
+                onSelectVehicleKind: onSelectVehicleKind
+            )
         }
         .onChange(of: phoneDrive?.navigationSettingsRequest) { _, request in
             if let request, request > 0 { showsPhoneDriveSettings = true }

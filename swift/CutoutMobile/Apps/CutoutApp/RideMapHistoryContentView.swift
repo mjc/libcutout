@@ -57,9 +57,118 @@ struct RideMapHistoryContentView: View {
     var detailAggregatesByRideID: [String: MobileRideDetailTelemetryAggregatesDto] = [:]
     var onLoadThumbnails: () -> Void = {}
 
+    @Binding var rollupPeriod: MobileRideHistoryPeriodDto
+    @Binding var scrollPosition: ScrollPosition
+    @Binding var restoreSearchFocus: Bool
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
-    @State private var rollupPeriod: MobileRideHistoryPeriodDto = .last30Days
+    @FocusState private var isSearchFieldFocused: Bool
+
+    init(
+        isRecording: Bool,
+        isPaused: Bool,
+        rides: [MobileRideMapHistorySummaryDto],
+        weeklyBuckets: [MobileRideHistoryWeeklyBucketDto] = [],
+        selectedWeekBucket: MobileRideHistoryWeeklyBucketDto? = nil,
+        personalRecords: MobileRideHistoryPersonalRecordsDto? = nil,
+        weeklyNowWallClockMs: UInt64? = nil,
+        periodRollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [:],
+        searchText: Binding<String>,
+        canLoadMore: Bool,
+        displayPoints: [MobileRideMapRouteDisplayPoint],
+        cameraRegion: MobileRideMapCameraRegion? = nil,
+        defaultCameraSpan: MKCoordinateSpan = RideMapPresentationState.defaultLocalSpan,
+        endpointMetadata: MobileRideMapRouteEndpointMetadata,
+        segments: [MobileRideMapSegmentDisplayMetadata],
+        projectionVersion: UInt64,
+        pointsTruncated: Bool,
+        segmentsOmittedByBudget: Bool,
+        isLoading: Bool,
+        isRouteLoading: Bool,
+        historyError: MobileRideMapError?,
+        routeError: MobileRideMapError?,
+        selectedRideID: String?,
+        dateFilter: RideHistoryModel.DateFilter,
+        vehicleFilter: String?,
+        includeShortRides: Bool,
+        vehicleFilterOptions: [String],
+        select: @escaping (String) -> Void,
+        load: @escaping () -> Void,
+        loadMore: @escaping () -> Void,
+        returnToLive: @escaping () -> Void,
+        setDateFilter: @escaping (RideHistoryModel.DateFilter) -> Void,
+        setVehicleFilter: @escaping (String?) -> Void,
+        setIncludeShortRides: @escaping @MainActor @Sendable (Bool) -> Void,
+        setSelectedWeek: @escaping (MobileRideHistoryWeeklyBucketDto?) -> Void = { _ in },
+        clearFilters: @escaping () -> Void,
+        currentVehicleIdentity: String?,
+        currentVehicleName: String?,
+        vehicleName: @escaping (String?) -> String?,
+        cameraDidChange: @escaping (MKCoordinateRegion) -> Void,
+        cameraSpanDidChange: @escaping (MKCoordinateSpan) -> Void,
+        previouslyFittedCameraID: String?,
+        cameraFitDidApply: @escaping (String) -> Void,
+        thumbnailsByRideID: [String: [MobileRouteThumbnailPointDto]] = [:],
+        detailAggregatesByRideID: [String: MobileRideDetailTelemetryAggregatesDto] = [:],
+        onLoadThumbnails: @escaping () -> Void = {},
+        rollupPeriod: Binding<MobileRideHistoryPeriodDto> = .constant(.last30Days),
+        scrollPosition: Binding<ScrollPosition> = .constant(ScrollPosition(idType: String.self)),
+        restoreSearchFocus: Binding<Bool> = .constant(false),
+        mapPosition: Binding<MapCameraPosition>,
+        isApplyingCamera: Binding<Bool>
+    ) {
+        self.isRecording = isRecording
+        self.isPaused = isPaused
+        self.rides = rides
+        self.weeklyBuckets = weeklyBuckets
+        self.selectedWeekBucket = selectedWeekBucket
+        self.personalRecords = personalRecords
+        self.weeklyNowWallClockMs = weeklyNowWallClockMs
+        self.periodRollups = periodRollups
+        self._searchText = searchText
+        self.canLoadMore = canLoadMore
+        self.displayPoints = displayPoints
+        self.cameraRegion = cameraRegion
+        self.defaultCameraSpan = defaultCameraSpan
+        self.endpointMetadata = endpointMetadata
+        self.segments = segments
+        self.projectionVersion = projectionVersion
+        self.pointsTruncated = pointsTruncated
+        self.segmentsOmittedByBudget = segmentsOmittedByBudget
+        self.isLoading = isLoading
+        self.isRouteLoading = isRouteLoading
+        self.historyError = historyError
+        self.routeError = routeError
+        self.selectedRideID = selectedRideID
+        self.dateFilter = dateFilter
+        self.vehicleFilter = vehicleFilter
+        self.includeShortRides = includeShortRides
+        self.vehicleFilterOptions = vehicleFilterOptions
+        self.select = select
+        self.load = load
+        self.loadMore = loadMore
+        self.returnToLive = returnToLive
+        self.setDateFilter = setDateFilter
+        self.setVehicleFilter = setVehicleFilter
+        self.setIncludeShortRides = setIncludeShortRides
+        self.setSelectedWeek = setSelectedWeek
+        self.clearFilters = clearFilters
+        self.currentVehicleIdentity = currentVehicleIdentity
+        self.currentVehicleName = currentVehicleName
+        self.vehicleName = vehicleName
+        self.cameraDidChange = cameraDidChange
+        self.cameraSpanDidChange = cameraSpanDidChange
+        self.previouslyFittedCameraID = previouslyFittedCameraID
+        self.cameraFitDidApply = cameraFitDidApply
+        self.thumbnailsByRideID = thumbnailsByRideID
+        self.detailAggregatesByRideID = detailAggregatesByRideID
+        self.onLoadThumbnails = onLoadThumbnails
+        self._rollupPeriod = rollupPeriod
+        self._scrollPosition = scrollPosition
+        self._restoreSearchFocus = restoreSearchFocus
+        self._mapPosition = mapPosition
+        self._isApplyingCamera = isApplyingCamera
+    }
 
     private var selectedWeekBinding: Binding<MobileRideHistoryWeeklyBucketDto?> {
         Binding(
@@ -214,6 +323,7 @@ struct RideMapHistoryContentView: View {
                                 )
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 10)
+                                .id("history-rollup")
                             }
                             if isLoading && rides.isEmpty && !hasWeeklyActivity && selectedWeekBucket == nil {
                                 ProgressView(localizedAppText("ride_map.history_loading"))
@@ -228,7 +338,10 @@ struct RideMapHistoryContentView: View {
                                 RideMapHistoryEmptyState(
                                     canLoadMore: canLoadMore,
                                     includeShortRides: includeShortRides,
-                                    loadMore: loadMore
+                                    hasActiveFilters: hasActiveFilters,
+                                    loadMore: loadMore,
+                                    clearSearch: clearFilters,
+                                    openLiveMap: returnToLive
                                 )
                             } else {
                                 if !weeklyBuckets.isEmpty {
@@ -238,6 +351,7 @@ struct RideMapHistoryContentView: View {
                                     )
                                     .padding(.horizontal, 16)
                                     .padding(.bottom, 10)
+                                    .id("history-chart")
                                 } else {
                                     RideHistoryWeeklyChartView(
                                         items: rollupItems,
@@ -246,6 +360,7 @@ struct RideMapHistoryContentView: View {
                                     )
                                     .padding(.horizontal, 16)
                                     .padding(.bottom, 10)
+                                    .id("history-chart")
                                 }
 
                                 if rides.isEmpty, historyError != nil {
@@ -254,20 +369,23 @@ struct RideMapHistoryContentView: View {
                                     RideMapHistoryEmptyState(
                                         canLoadMore: canLoadMore,
                                         includeShortRides: includeShortRides,
-                                        loadMore: loadMore
+                                        hasActiveFilters: hasActiveFilters,
+                                        loadMore: loadMore,
+                                        clearSearch: clearFilters,
+                                        openLiveMap: returnToLive
                                     )
                                 } else {
                                     if let personalRecords {
                                         RideHistoryPersonalRecordsBar(
                                             records: personalRecords,
-                                            onSelectRide: select
+                                            onSelectRide: openRideDetail
                                         )
                                         .padding(.horizontal, 16)
                                         .padding(.bottom, 10)
                                     } else {
                                         RideHistoryPersonalRecordsBar(
                                             candidates: prCandidates,
-                                            onSelectRide: select
+                                            onSelectRide: openRideDetail
                                         )
                                         .padding(.horizontal, 16)
                                         .padding(.bottom, 10)
@@ -292,6 +410,7 @@ struct RideMapHistoryContentView: View {
                                         previouslyFittedCameraID: previouslyFittedCameraID,
                                         cameraFitDidApply: cameraFitDidApply
                                     )
+                                    .id("history-map")
                                     RideMapHistoryListSection(
                                         rides: rides,
                                         canLoadMore: canLoadMore,
@@ -300,13 +419,14 @@ struct RideMapHistoryContentView: View {
                                         emptyMessage: selectedWeekBucket != nil
                                             ? pevLocalizedText("ride_analytics.weekly.empty_week")
                                             : nil,
-                                        select: select,
+                                        select: openRideDetail,
                                         loadMore: loadMore
                                     )
                                 }
                             }
                         }
                     }
+                    .scrollPosition($scrollPosition)
                     .scrollDismissesKeyboard(.interactively)
                 }
                 .safeAreaBar(edge: .bottom, alignment: .trailing, spacing: 0) {
@@ -347,6 +467,19 @@ struct RideMapHistoryContentView: View {
         {
             onLoadThumbnails()
         }
+        .onAppear {
+            guard restoreSearchFocus else { return }
+            Task { @MainActor in
+                await Task.yield()
+                isSearchFieldFocused = true
+                restoreSearchFocus = false
+            }
+        }
+    }
+
+    private func openRideDetail(_ rideID: String) {
+        restoreSearchFocus = isSearchFieldFocused
+        select(rideID)
     }
 
     private var hasWeeklyActivity: Bool {
@@ -438,7 +571,11 @@ struct RideMapHistoryContentView: View {
                 VStack(alignment: .trailing, spacing: 8) {
                     if selectedRouteState != .error {
                         Label(
-                            localizedAppText("ride_map.command_failed"),
+                            localizedAppText(
+                                historyError == nil
+                                    ? "ride_map.route_load_failed"
+                                    : "ride_map.history_refresh_failed"
+                            ),
                             systemImage: "exclamationmark.triangle"
                         )
                         .font(.caption.weight(.semibold))
@@ -472,7 +609,7 @@ struct RideMapHistoryContentView: View {
         Text(
             localizedAppText(
                 historyError == nil
-                    ? "ride_map.command_failed"
+                    ? "ride_map.route_load_failed"
                     : "ride_map.history_refresh_failed"
             )
         )
@@ -486,7 +623,10 @@ struct RideMapHistoryContentView: View {
             if isRecording || isPaused {
                 RideMapHistoryRecordingStatus(isPaused: isPaused, returnToLive: returnToLive)
             }
-            RideMapHistorySearchField(searchText: $searchText)
+            RideMapHistorySearchField(
+                searchText: $searchText,
+                isSearchFocused: $isSearchFieldFocused
+            )
             RideMapHistoryFilterBar(
                 dateTitle: dateFilterTitle,
                 vehicleTitle: vehicleFilter.map(vehicleLabel) ?? localizedAppText("ride_map.history_all_vehicles"),

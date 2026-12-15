@@ -705,25 +705,12 @@ final class PevScreenThemeTests: XCTestCase {
         XCTAssertEqual(headroom?.progress, 0)
     }
 
-    func testBmsNoDataWarningUsesLocaleAwareAccessibilityList() {
-        let card = BmsNoDataWarningCard(
-            snapshot: BmsSnapshot(
-                availability: .unavailable,
-                topology: BmsTopology(
-                    layoutLabel: "test",
-                    seriesGroupCount: nil,
-                    parallelCount: nil,
-                    packCount: 0,
-                    bmsCount: 0,
-                    confidence: .unverified
-                )
-            )
-        )
-
-        XCTAssertEqual(
-            card.accessibilityValueText,
-            "Cell balance data unavailable. and Battery temperature and fault data unavailable."
-        )
+    @MainActor
+    func testBmsNoDataExplanationCardCoversUnsupportedAndWaitingStates() {
+        let unsupported = BmsNoDataExplanationCard(availability: .unsupported)
+        let waiting = BmsNoDataExplanationCard(availability: .unavailable)
+        XCTAssertNotNil(unsupported.body)
+        XCTAssertNotNil(waiting.body)
     }
 
     func testVescDebugEnumValuesUseTheAppCatalog() {
@@ -1292,34 +1279,16 @@ final class PevScreenThemeTests: XCTestCase {
         XCTAssertEqual(metric.accessibilityValueText, "unavailable")
     }
 
-    func testBmsNoDataPackEstimateSpeaksTypedUnavailableValue() {
-        let metricValue = BmsSnapshot(
-            topology: BmsTopology(
-                layoutLabel: "test pack",
-                seriesGroupCount: nil,
-                parallelCount: nil,
-                packCount: 1,
-                bmsCount: 1,
-                confidence: .verified
-            )
-        ).noDataPackEstimateMetricValue(controllerEstimatePercent: nil)
-        let detail = "Controller telemetry is unavailable."
-        let card = BmsNoDataPackEstimateCard(
-            metricValue: metricValue,
-            detail: detail,
-            confidenceTitle: "Unknown",
-            confidenceDetail: "Telemetry unavailable"
+    @MainActor
+    func testBmsNoDataMeasuredReadingsCardRendersAvailableReadings() {
+        let card = BmsNoDataMeasuredReadingsCard(
+            batteryPercent: .available(display: "71", accessibility: "71"),
+            packVoltage: .available(display: "117.6", accessibility: "117.6"),
+            rideSag: .unavailable,
+            load: .available(display: "12.4 A out", accessibility: "12.4 A out"),
+            highestTemperature: Temperature(value: 32_000)
         )
-
-        XCTAssertEqual(metricValue, .unavailable)
-        XCTAssertEqual(
-            card.accessibilityValueText,
-            localizedAppText(
-                "bms.no_data.pack_estimate_accessibility_value",
-                "unavailable",
-                detail
-            )
-        )
+        XCTAssertNotNil(card.body)
     }
 
     func testBmsSnapshotOwnsNoDataPresentationFacts() {

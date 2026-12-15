@@ -401,69 +401,92 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         let garageCountBefore = try database.listGarageVehicles().count
         let historyCountBefore = try mapState.storedSummaries(limit: 50).count
 
-        // 1. EUC profile: headroom trace + peak warning plate at t=24_000 + dropout recovery
-        let eucModel = DemoSessionModel(profile: .electricUnicycle)
-        XCTAssertTrue(eucModel.supportsHeadroom)
-        XCTAssertTrue(eucModel.latestFrame.isDemoIsolated)
-        XCTAssertEqual(eucModel.latestFrame.displayName, "Demo EUC — Trail 134V")
+        // 1. Catalog covers all 6 Horizon vehicle profiles
+        XCTAssertEqual(
+            DemoVehicleProfileCatalog.allProfiles,
+            [
+                .electricUnicycle,
+                .electricSkateboard,
+                .vescBalanceBoard,
+                .electricScooter,
+                .electricBike,
+                .electricMotorcycle,
+            ]
+        )
+        XCTAssertTrue(DemoVehicleProfileCatalog.supportsHeadroom(for: .electricUnicycle))
+        XCTAssertTrue(DemoVehicleProfileCatalog.supportsHeadroom(for: .vescBalanceBoard))
+        XCTAssertTrue(DemoVehicleProfileCatalog.supportsHeadroom(for: .electricScooter))
+        XCTAssertTrue(DemoVehicleProfileCatalog.supportsHeadroom(for: .electricMotorcycle))
+        XCTAssertFalse(DemoVehicleProfileCatalog.supportsHeadroom(for: .electricSkateboard))
+        XCTAssertFalse(DemoVehicleProfileCatalog.supportsHeadroom(for: .electricBike))
 
-        eucModel.step(toMs: 24_000)
-        XCTAssertTrue(eucModel.latestFrame.warningActive)
-        XCTAssertEqual(eucModel.warningTitle, "Reduce acceleration")
-        XCTAssertNotNil(eucModel.headroomProjection.latestHeadroomPermille)
-        XCTAssertFalse(eucModel.isTelemetryLost)
+        // 2. EUC fake device: genuine CutoutSessionStateHandle + BMS snapshot + peak surge + dropout recovery
+        let eucDevice = MobileFakeDemoDevice.withBaseMs(profile: .electricUnicycle, baseMonotonicMs: 10_000)
+        let eucStep = eucDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
+        XCTAssertEqual(eucDevice.profile(), .electricUnicycle)
+        XCTAssertTrue(eucDevice.latestFrame().isDemoIsolated)
+        XCTAssertEqual(eucDevice.latestFrame().displayName, "Demo EUC — Trail 134V")
+        XCTAssertTrue(eucDevice.latestFrame().warningActive)
+        XCTAssertNotNil(eucStep.telemetry.pwm)
+        XCTAssertNotNil(eucDevice.sessionState().bmsSnapshot())
+        XCTAssertNotNil(
+            eucDevice.headroomTrace(nowMs: 24_000, staleAfterMs: 2_000, alarmThresholdPermille: 200)
+                .latestHeadroomPermille)
 
-        eucModel.injectDropout(durationMs: 3_500)
-        XCTAssertTrue(eucModel.isTelemetryLost)
-        XCTAssertTrue(eucModel.tileReadings.allSatisfy { !$0.isAvailable && $0.value == "—" })
-
-        eucModel.step(toMs: 26_500)
-        XCTAssertTrue(eucModel.isTelemetryLost)
-
-        eucModel.step(toMs: 27_500)
-        eucModel.step(toMs: 28_000)
-        XCTAssertFalse(eucModel.isTelemetryLost)
+        eucDevice.injectDropout(startMs: 24_000, durationMs: 3_500)
+        _ = eucDevice.step(elapsedMs: 26_500, alarmHeadroomPermille: 200)
         XCTAssertTrue(
-            eucModel.headroomProjection.points.dropFirst().contains { !$0.connectedToPrevious }
+            eucDevice.headroomTrace(nowMs: 26_500, staleAfterMs: 2_000, alarmThresholdPermille: 200).isStale
+        )
+        _ = eucDevice.step(elapsedMs: 27_500, alarmHeadroomPermille: 200)
+        _ = eucDevice.step(elapsedMs: 28_000, alarmHeadroomPermille: 200)
+        let recovered = eucDevice.headroomTrace(nowMs: 28_000, staleAfterMs: 2_000, alarmThresholdPermille: 200)
+        XCTAssertFalse(recovered.isStale)
+        XCTAssertTrue(recovered.points.dropFirst().contains { !$0.connectedToPrevious })
+
+        // 3. VESC Float, E-Skate, Scooter, E-Bike, E-Moto fake devices
+        let floatDevice = MobileFakeDemoDevice(profile: .vescBalanceBoard)
+        _ = floatDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
+        XCTAssertTrue(floatDevice.latestFrame().warningActive)
+        XCTAssertNotNil(floatDevice.latestFrame().pwmPermille)
+
+        let eskateDevice = MobileFakeDemoDevice(profile: .electricSkateboard)
+        _ = eskateDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
+        XCTAssertNil(eskateDevice.latestFrame().pwmPermille)
+        XCTAssertNotNil(eskateDevice.drivetrainDraft())
+        XCTAssertTrue(
+            eskateDevice.headroomTrace(nowMs: 24_000, staleAfterMs: 2_000, alarmThresholdPermille: 200).points.isEmpty
         )
 
-        // 2. VESC profile: headroom trace + peak warning
-        let vescModel = DemoSessionModel(profile: .vescBalanceBoard)
-        XCTAssertTrue(vescModel.supportsHeadroom)
-        vescModel.step(toMs: 24_000)
-        XCTAssertTrue(vescModel.latestFrame.warningActive)
-        XCTAssertNotNil(vescModel.latestFrame.pwmPermille)
+        let scooterDevice = MobileFakeDemoDevice(profile: .electricScooter)
+        _ = scooterDevice.step(elapsedMs: 1_000, alarmHeadroomPermille: 200)
+        XCTAssertEqual(scooterDevice.sessionState().deviceSessionSnapshot().identity?.vehicleKind, .scooter)
+        XCTAssertNotNil(scooterDevice.drivetrainDraft())
 
-        // 3. E-Skate profile: truthfully omits headroom & warning plate, supports dropout
-        let eskateModel = DemoSessionModel(profile: .electricSkateboard)
-        XCTAssertFalse(eskateModel.supportsHeadroom)
-        eskateModel.step(toMs: 24_000)
-        XCTAssertNil(eskateModel.latestFrame.pwmPermille)
-        XCTAssertNil(eskateModel.warningTitle)
-        XCTAssertTrue(eskateModel.headroomProjection.points.isEmpty)
-        XCTAssertTrue(eskateModel.tileReadings.contains(where: \.isAvailable))
+        let ebikeDevice = MobileFakeDemoDevice(profile: .electricBike)
+        _ = ebikeDevice.step(elapsedMs: 1_000, alarmHeadroomPermille: 200)
+        XCTAssertEqual(ebikeDevice.sessionState().deviceSessionSnapshot().identity?.vehicleKind, .ebike)
+        XCTAssertNil(ebikeDevice.latestFrame().pwmPermille)
 
-        eskateModel.injectDropout(durationMs: 2_000)
-        XCTAssertTrue(eskateModel.isTelemetryLost)
-        eskateModel.step(toMs: 26_500)
-        XCTAssertFalse(eskateModel.isTelemetryLost)
+        let emotoDevice = MobileFakeDemoDevice(profile: .electricMotorcycle)
+        _ = emotoDevice.step(elapsedMs: 1_000, alarmHeadroomPermille: 200)
+        XCTAssertEqual(emotoDevice.sessionState().deviceSessionSnapshot().identity?.vehicleKind, .emoto)
+        XCTAssertNotNil(emotoDevice.drivetrainDraft())
 
-        // Render picker + all 3 profiles + dropout state
+        // Render picker + inline demo header strip
         let picker = DevicePickerDemoSection(onSelectProfile: { _ in })
             .frame(width: 340)
             .padding(8)
         try assertRendersNonEmptyImage(picker)
 
-        for (demoModel, scheme) in [
-            (eucModel, ColorScheme.dark),
-            (vescModel, ColorScheme.light),
-            (eskateModel, ColorScheme.dark),
-        ] {
-            let view = DemoSessionView(model: demoModel, onExit: {})
-                .environment(\.colorScheme, scheme)
-                .frame(width: 360, height: 740)
-            try assertRendersNonEmptyImage(view)
-        }
+        let strip = DemoSessionHeaderStrip(
+            isParked: false,
+            onToggleParked: {},
+            onInjectDropout: {},
+            onExit: {}
+        )
+        .frame(width: 360)
+        try assertRendersNonEmptyImage(strip)
 
         // Strict isolation: zero writes to garage_vehicles or ride history
         let garageCountAfter = try database.listGarageVehicles().count
@@ -497,11 +520,19 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
             "ride_analytics.peaks.max_accel",
             "demo.section.title",
             "demo.badge",
-            "demo.action.test_dropout",
-            "demo.action.exit",
+            "demo.dropout",
+            "demo.exit",
+            "demo.parked",
+            "demo.riding",
             "demo.profile.euc.title",
             "demo.profile.vesc.title",
             "demo.profile.eskate.title",
+            "demo.profile.scooter.title",
+            "demo.profile.scooter.subtitle",
+            "demo.profile.ebike.title",
+            "demo.profile.ebike.subtitle",
+            "demo.profile.emoto.title",
+            "demo.profile.emoto.subtitle",
             "ride.display.face.horizon.title",
             "ride.display.face.horizon.description",
             "ride.display.palette.horizon_note",

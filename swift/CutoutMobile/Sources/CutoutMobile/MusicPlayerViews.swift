@@ -327,6 +327,8 @@ public struct MusicExpandedPlayer: View {
     public let onCommand: (MobileMusicCommandDto) -> Void
     public let onOpenSettings: (() -> Void)?
     public let onDismissPlayer: (() -> Void)?
+    private let settingsDestination: (() -> AnyView)?
+    @State private var showsSettings = false
 
     public init(
         nowPlaying: MusicNowPlaying,
@@ -340,6 +342,24 @@ public struct MusicExpandedPlayer: View {
         self.onCommand = onCommand
         self.onOpenSettings = onOpenSettings
         self.onDismissPlayer = onDismissPlayer
+        self.settingsDestination = nil
+    }
+
+    /// Hosts Music Settings inside this player's own NavigationStack rather than
+    /// dismissing into an external setup sheet.
+    public init<SettingsContent: View>(
+        nowPlaying: MusicNowPlaying,
+        timeline: [MobileMusicRideEventDto] = [],
+        onCommand: @escaping (MobileMusicCommandDto) -> Void,
+        onDismissPlayer: (() -> Void)? = nil,
+        @ViewBuilder settingsContent: @escaping () -> SettingsContent
+    ) {
+        self.nowPlaying = nowPlaying
+        self.timeline = timeline.listeningHistoryEvents
+        self.onCommand = onCommand
+        self.onOpenSettings = nil
+        self.onDismissPlayer = onDismissPlayer
+        self.settingsDestination = { AnyView(settingsContent()) }
     }
 
     public var body: some View {
@@ -369,9 +389,16 @@ public struct MusicExpandedPlayer: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if onOpenSettings != nil || onDismissPlayer != nil {
+                if settingsDestination != nil || onOpenSettings != nil || onDismissPlayer != nil {
                     Section {
-                        if let onOpenSettings {
+                        if settingsDestination != nil {
+                            Button {
+                                showsSettings = true
+                            } label: {
+                                Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
+                            }
+                            .accessibilityIdentifier("music.open-settings")
+                        } else if let onOpenSettings {
                             Button(action: onOpenSettings) {
                                 Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
                             }
@@ -393,6 +420,11 @@ public struct MusicExpandedPlayer: View {
             }
             .formStyle(.grouped)
             .navigationTitle(pevLocalizedText("music.expand"))
+            .navigationDestination(isPresented: $showsSettings) {
+                if let settingsDestination {
+                    settingsDestination()
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -413,6 +445,171 @@ public struct MusicExpandedPlayer: View {
     private func hidePlayer() {
         onDismissPlayer?()
         dismiss()
+    }
+}
+
+/// Unified sheet container that hosts the active provider player, disconnected
+/// state, and Music Settings inside a single navigation stack.
+public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    public let selectedProvider: MobileMusicProviderDto
+    public let nowPlaying: MusicNowPlaying?
+    public let timeline: [MobileMusicRideEventDto]
+    public let onCommand: (MobileMusicCommandDto) -> Void
+    public let onDismissPlayer: (() -> Void)?
+    public let opensSettingsInitially: Bool
+    private let soundCloudContent: () -> SoundCloudContent
+    private let settingsContent: (_ openPlayer: @escaping () -> Void) -> SettingsContent
+
+    @State private var showsSettings: Bool
+
+    public init(
+        selectedProvider: MobileMusicProviderDto,
+        nowPlaying: MusicNowPlaying?,
+        timeline: [MobileMusicRideEventDto] = [],
+        opensSettingsInitially: Bool = false,
+        onCommand: @escaping (MobileMusicCommandDto) -> Void,
+        onDismissPlayer: (() -> Void)? = nil,
+        @ViewBuilder soundCloudContent: @escaping () -> SoundCloudContent,
+        @ViewBuilder settingsContent: @escaping (_ openPlayer: @escaping () -> Void) -> SettingsContent
+    ) {
+        self.selectedProvider = selectedProvider
+        self.nowPlaying = nowPlaying
+        self.timeline = timeline.listeningHistoryEvents
+        self.opensSettingsInitially = opensSettingsInitially
+        self.onCommand = onCommand
+        self.onDismissPlayer = onDismissPlayer
+        self.soundCloudContent = soundCloudContent
+        self.settingsContent = settingsContent
+        _showsSettings = State(initialValue: opensSettingsInitially)
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Group {
+                if selectedProvider == .soundCloud {
+                    soundCloudContent()
+                        .safeAreaInset(edge: .bottom) {
+                            Button {
+                                showsSettings = true
+                            } label: {
+                                Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(.bar)
+                            .accessibilityIdentifier("music.open-settings")
+                        }
+                } else if let nowPlaying {
+                    Form {
+                        Section {
+                            MusicExpandedHero(nowPlaying: nowPlaying)
+                            if !nowPlaying.availableTransportCommands.isEmpty {
+                                MusicTransportControls(nowPlaying: nowPlaying, onCommand: onCommand)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            if let url = nowPlaying.spotifyContentURL {
+                                Link(destination: url) {
+                                    Label(
+                                        pevLocalizedText("music.spotify.content_link"),
+                                        systemImage: "arrow.up.forward.app"
+                                    )
+                                }
+                                .accessibilityIdentifier("music.spotify-content-link")
+                            } else if nowPlaying.isCommandAvailable(.openProvider) {
+                                Button(action: { onCommand(.openProvider) }) {
+                                    Label(
+                                        pevLocalizedText("music.open_named_provider", nowPlaying.providerName),
+                                        systemImage: "arrow.up.forward.app"
+                                    )
+                                }
+                                .accessibilityIdentifier("music.open-provider")
+                            } else {
+                                Text(nowPlaying.providerName)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Section {
+                            Button {
+                                showsSettings = true
+                            } label: {
+                                Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
+                            }
+                            .accessibilityIdentifier("music.open-settings")
+                            if let onDismissPlayer {
+                                Button {
+                                    onDismissPlayer()
+                                    dismiss()
+                                } label: {
+                                    Label(pevLocalizedText("music.hide"), systemImage: "eye.slash")
+                                }
+                                .accessibilityIdentifier("music.hide")
+                            }
+                        }
+                        if !timeline.isEmpty {
+                            Section(pevLocalizedText("music.timeline.title")) {
+                                MusicTimelineRows(events: timeline)
+                            }
+                        }
+                    }
+                    .formStyle(.grouped)
+                    .navigationTitle(pevLocalizedText("music.expand"))
+                } else {
+                    Form {
+                        Section(selectedProvider.title) {
+                            Text(pevLocalizedText("music.state.not_connected"))
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("music.player.not-connected")
+                            if selectedProvider == .spotify {
+                                Button(pevLocalizedText("music.play")) { onCommand(.play) }
+                                    .accessibilityIdentifier("music.play")
+                            }
+                            Button(pevLocalizedText("music.open_named_provider", selectedProvider.title)) {
+                                onCommand(.openProvider)
+                            }
+                            .accessibilityIdentifier("music.open-provider")
+                        }
+                        Section {
+                            Button {
+                                showsSettings = true
+                            } label: {
+                                Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
+                            }
+                            .accessibilityIdentifier("music.open-settings")
+                        }
+                    }
+                    .navigationTitle(pevLocalizedText("music.settings.title"))
+                }
+            }
+            .navigationDestination(isPresented: $showsSettings) {
+                settingsContent { showsSettings = false }
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            doneButton
+                        }
+                    }
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    doneButton
+                }
+            }
+        }
+        .tint(PevDashboardColors.brand)
+    }
+
+    private var doneButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Text(pevLocalizedText("music.done"))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("music.done")
     }
 }
 
@@ -442,6 +639,7 @@ public struct MusicSettingsView: View {
     @State private var isDisconnectingSpotify = false
     let onPlaySoundCloud: (() -> Void)?
     let onOpenProvider: () -> Void
+    let onOpenPlayer: (() -> Void)?
 
     public init(
         nowPlaying: MusicNowPlaying?,
@@ -454,7 +652,8 @@ public struct MusicSettingsView: View {
         onAuthorizeSpotify: @escaping () -> Void,
         onDisconnectSpotify: (@MainActor () async -> Bool)? = nil,
         onPlaySoundCloud: (() -> Void)? = nil,
-        onOpenProvider: @escaping () -> Void
+        onOpenProvider: @escaping () -> Void,
+        onOpenPlayer: (() -> Void)? = nil
     ) {
         self.nowPlaying = nowPlaying
         _selectedProvider = selectedProvider
@@ -467,6 +666,7 @@ public struct MusicSettingsView: View {
         self.onDisconnectSpotify = onDisconnectSpotify
         self.onPlaySoundCloud = onPlaySoundCloud
         self.onOpenProvider = onOpenProvider
+        self.onOpenPlayer = onOpenPlayer
     }
 
     public var body: some View {
@@ -479,15 +679,7 @@ public struct MusicSettingsView: View {
                 }
                 .accessibilityIdentifier("music.provider-picker")
                 .accessibilityValue(selectedProvider.title)
-                if let nowPlaying {
-                    Text(nowPlaying.statusText ?? nowPlaying.title)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("music.connection-status")
-                } else {
-                    Text(pevLocalizedText("music.state.not_connected"))
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("music.connection-status")
-                }
+                providerRows
                 if selectedProvider.profile.interface != .appHandoffOnly {
                     Button(
                         MusicSettingsPresentation.connectionActionTitle(
@@ -517,6 +709,17 @@ public struct MusicSettingsView: View {
                     .accessibilityIdentifier("music.open-provider")
             }
             Section {
+                Toggle(
+                    pevLocalizedText("music.history.title"),
+                    isOn: Binding(
+                        get: { historyPolicy != .disabled },
+                        set: { enabled in
+                            historyPolicy = enabled ? .humanReadable : .disabled
+                        }
+                    )
+                )
+                .disabled(selectedProvider.profile.interface == .appHandoffOnly)
+                .accessibilityIdentifier("music.history-toggle")
                 Picker(pevLocalizedText("music.history.title"), selection: $historyPolicy) {
                     ForEach(MobileMusicHistoryPolicyDto.allCases, id: \.self) { policy in
                         MusicHistoryPolicyLabel(policy: policy).tag(policy)
@@ -543,6 +746,15 @@ public struct MusicSettingsView: View {
             } footer: {
                 Text(historyPolicy.explanation + " " + pevLocalizedText("music.history.privacy"))
             }
+            if let onOpenPlayer {
+                Section {
+                    Button(action: onOpenPlayer) {
+                        Text(pevLocalizedText("music.open_player"))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .accessibilityIdentifier("music.open-player")
+                }
+            }
         }
         .disabled(isDisconnectingSpotify)
         .confirmationDialog(
@@ -568,6 +780,61 @@ public struct MusicSettingsView: View {
         .formStyle(.grouped)
         .navigationTitle(pevLocalizedText("music.settings.title"))
         .accessibilityIdentifier("music.settings.screen")
+    }
+
+    private var providerRows: some View {
+        ForEach(MobileMusicProviderDto.allCases, id: \.self) { provider in
+            providerRow(for: provider)
+        }
+    }
+
+    private func providerRow(for provider: MobileMusicProviderDto) -> some View {
+        let isSelected = selectedProvider == provider
+        return Button {
+            selectedProvider = provider
+        } label: {
+            HStack {
+                Text(provider.title)
+                    .foregroundStyle(.primary)
+                Spacer()
+                providerStatus(isSelected: isSelected)
+            }
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("music.provider.row.\(providerRowIdentifier(for: provider))")
+    }
+
+    private func providerRowIdentifier(for provider: MobileMusicProviderDto) -> String {
+        switch provider {
+        case .appleMusic: "apple-music"
+        case .spotify: "spotify"
+        case .soundCloud: "soundcloud"
+        }
+    }
+
+    private var selectedStatusText: String {
+        if let statusText = nowPlaying?.statusText {
+            return statusText
+        }
+        if let title = nowPlaying?.title {
+            return title
+        }
+        return pevLocalizedText("music.state.not_connected")
+    }
+
+    @ViewBuilder
+    private func providerStatus(isSelected: Bool) -> some View {
+        if isSelected {
+            Text(selectedStatusText)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("music.connection-status")
+        } else {
+            Text(pevLocalizedText("music.state.disconnected"))
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -629,6 +896,7 @@ struct MusicArtworkView: View {
             }
         }
     }
+
 }
 
 private struct MusicHistoryPolicyLabel: View {

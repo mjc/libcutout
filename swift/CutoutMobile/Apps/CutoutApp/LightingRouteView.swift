@@ -6,12 +6,31 @@ import SwiftUI
 struct LightingRouteView: View {
     let model: LightingRouteModel
     let rideModel: CutoutAppModel
+    let initialSchedule: MobileMelkScheduleDto?
+    let initialScheduleConfirmation: MobileRgbLightingConfirmationStateDto?
+
     @State private var page: LightingControlPage = .color
     @State private var brightness = 100.0
     @State private var hue = 0.0
     @State private var saturation = 1.0
     @State private var showsPairing = false
+    @State private var sessionSchedule: MobileMelkScheduleDto?
+    @State private var scheduleConfirmation: MobileRgbLightingConfirmationStateDto?
     @FocusState private var isPresetNameFocused: Bool
+
+    init(
+        model: LightingRouteModel,
+        rideModel: CutoutAppModel,
+        initialSchedule: MobileMelkScheduleDto? = nil,
+        initialScheduleConfirmation: MobileRgbLightingConfirmationStateDto? = nil
+    ) {
+        self.model = model
+        self.rideModel = rideModel
+        self.initialSchedule = initialSchedule
+        self.initialScheduleConfirmation = initialScheduleConfirmation
+        _sessionSchedule = State(initialValue: initialSchedule)
+        _scheduleConfirmation = State(initialValue: initialScheduleConfirmation)
+    }
 
     var body: some View {
         ScrollView {
@@ -20,25 +39,14 @@ struct LightingRouteView: View {
                 LightingConnectionCard(model: model) {
                     showsPairing = true
                 }
-                LightingPagePicker(selection: $page)
-                LightingControlSurface(
-                    model: model,
-                    page: page,
-                    hue: $hue,
-                    saturation: $saturation
-                )
-                LightingBrightnessControl(
-                    brightness: $brightness,
-                    isEnabled: model.isReady,
-                    onCommit: commitBrightness
-                )
-                LightingPresetsCard(
-                    model: model,
-                    isEnabled: model.isReady,
-                    hue: $hue,
-                    saturation: $saturation,
-                    isPresetNameFocused: $isPresetNameFocused
-                )
+                if model.isReady {
+                    readyControls
+                } else {
+                    LightingUnreadyView(
+                        model: model,
+                        onOpenDetails: { showsPairing = true }
+                    )
+                }
                 LightingErrorBanner(error: model.controlError)
             }
             .padding(.horizontal, 20)
@@ -53,6 +61,16 @@ struct LightingRouteView: View {
         .onChange(of: model.requestedRed) { updateColorSelection() }
         .onChange(of: model.requestedGreen) { updateColorSelection() }
         .onChange(of: model.requestedBlue) { updateColorSelection() }
+        .onChange(of: model.commandStatus) { _, status in
+            if sessionSchedule != nil {
+                switch status {
+                case .confirmed: scheduleConfirmation = .confirmed
+                case .unconfirmed: scheduleConfirmation = .unconfirmed
+                case .requested: scheduleConfirmation = .unknown
+                case .idle: break
+                }
+            }
+        }
         .task {
             startLighting()
         }
@@ -63,6 +81,37 @@ struct LightingRouteView: View {
             LightingPairingSheet(model: model)
         }
         .accessibilityIdentifier("dashboard.screen.lighting")
+    }
+
+    @ViewBuilder
+    private var readyControls: some View {
+        LightingPagePicker(selection: $page)
+        LightingControlSurface(
+            model: model,
+            page: page,
+            hue: $hue,
+            saturation: $saturation
+        )
+        LightingBrightnessControl(
+            brightness: $brightness,
+            isEnabled: model.isReady,
+            onCommit: commitBrightness
+        )
+        LightingScheduleCard(
+            model: model,
+            savedSchedule: $sessionSchedule,
+            confirmationState: $scheduleConfirmation
+        )
+        LightingCommandStatusBanner(status: model.commandStatus)
+        if !model.presets.isEmpty || model.canSavePreset {
+            LightingPresetsCard(
+                model: model,
+                isEnabled: model.isReady,
+                hue: $hue,
+                saturation: $saturation,
+                isPresetNameFocused: $isPresetNameFocused
+            )
+        }
     }
 
     private func startLighting() {
@@ -146,7 +195,7 @@ private struct LightingPowerToggle: View {
             )
         )
         .font(.headline)
-        .tint(PevColors.cyan)
+        .tint(RideHorizonTheme.peach)
         .disabled(!model.isReady)
         .accessibilityIdentifier("lighting.power")
     }
@@ -161,20 +210,30 @@ private struct LightingConnectionCard: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "lightbulb.led.fill")
                     .font(.title2)
-                    .foregroundStyle(PevColors.cyan)
+                    .foregroundStyle(model.isReady ? RideHorizonTheme.peach : PevColors.cyan)
                     .frame(width: 34, height: 34)
-                    .background(PevColors.cyan.opacity(0.14), in: Circle())
+                    .background(
+                        (model.isReady ? RideHorizonTheme.peach : PevColors.cyan).opacity(0.14),
+                        in: Circle()
+                    )
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(connectionName)
                         .font(.headline)
-                    Text(connectionSummary)
-                        .font(.subheadline)
-                        .foregroundStyle(connectionStatusColor)
-                        .accessibilityIdentifier("lighting.connection-state")
-                        #if DEBUG && targetEnvironment(simulator)
-                            .accessibilityValue(model.uiTestBrightnessWriteReceipt ?? "")
-                        #endif
+                    HStack(spacing: 6) {
+                        if isRememberedConnecting {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityHidden(true)
+                        }
+                        Text(connectionSummary)
+                            .font(.subheadline)
+                            .foregroundStyle(connectionStatusColor)
+                            .accessibilityIdentifier("lighting.connection-state")
+                            #if DEBUG && targetEnvironment(simulator)
+                                .accessibilityValue(model.uiTestBrightnessWriteReceipt ?? "")
+                            #endif
+                    }
                 }
                 Spacer(minLength: 8)
                 Button(action: onDetails) {
@@ -182,23 +241,32 @@ private struct LightingConnectionCard: View {
                         .font(.title3)
                 }
                 .buttonStyle(.plain)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityLabel(localizedAppText("lighting.accessory.details"))
                 .accessibilityIdentifier("lighting.accessory-details")
-            }
-            if !model.isReady {
-                Button(action: onDetails) {
-                    Label(localizedAppText("lighting.choose_accessory"), systemImage: "plus")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("lighting.choose-accessory")
             }
         }
     }
 
+    private var isRememberedConnecting: Bool {
+        guard model.canEditMetadata else { return false }
+        switch model.connectionState {
+        case .scanning, .connecting, .discovering, .retrying:
+            return true
+        case .idle, .ready, .disconnected, .failed:
+            return false
+        }
+    }
+
     private var connectionName: String {
-        guard model.isReady else { return localizedAppText("lighting.default_name") }
-        return model.accessoryAlias ?? model.peripheralName ?? localizedAppText("lighting.default_name")
+        if model.isReady {
+            return model.accessoryAlias ?? model.peripheralName ?? localizedAppText("lighting.led_strip")
+        }
+        if model.canEditMetadata {
+            return model.accessoryAlias ?? model.peripheralName ?? localizedAppText("lighting.default_name")
+        }
+        return localizedAppText("lighting.pair.title")
     }
 
     private var connectionSummary: String {
@@ -227,33 +295,252 @@ private struct LightingConnectionCard: View {
     }
 }
 
+private struct LightingUnreadyView: View {
+    let model: LightingRouteModel
+    let onOpenDetails: () -> Void
+
+    var body: some View {
+        LightingCard {
+            Text(localizedAppText("lighting.pair.guidance"))
+                .font(.subheadline)
+                .foregroundStyle(PevColors.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("lighting.pair.guidance")
+
+            if model.canEditMetadata {
+                if model.canReconnect || model.connectionState == .idle {
+                    Button {
+                        model.reconnect()
+                    } label: {
+                        Label(
+                            localizedAppText("lighting.reconnect"),
+                            systemImage: "arrow.clockwise"
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(RideHorizonTheme.peach)
+                    .foregroundStyle(RideHorizonTheme.bannerInk)
+                    .accessibilityIdentifier("lighting.choose-accessory")
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(model.connectionState.displayText)
+                            .font(.subheadline)
+                            .foregroundStyle(PevColors.muted)
+                    }
+                    .accessibilityIdentifier("lighting.reconnecting-status")
+
+                    Button(localizedAppText("lighting.accessory.details"), action: onOpenDetails)
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("lighting.choose-accessory")
+                }
+            } else {
+                Button {
+                    model.reconnect()
+                } label: {
+                    Label(
+                        localizedAppText("lighting.find_strip"),
+                        systemImage: "magnifyingglass"
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(RideHorizonTheme.peach)
+                .foregroundStyle(RideHorizonTheme.bannerInk)
+                .accessibilityIdentifier("lighting.choose-accessory")
+
+                if model.connectionState == .scanning && model.candidates.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(localizedAppText("lighting.scanning"))
+                            .font(.footnote)
+                            .foregroundStyle(PevColors.muted)
+                    }
+                }
+
+                if !model.candidates.isEmpty && model.canSelectCandidate {
+                    Divider()
+                    Text(localizedAppText("lighting.pairing.nearby_title"))
+                        .font(.headline)
+                    ForEach(model.candidates) { candidate in
+                        Button {
+                            model.selectCandidate(candidate)
+                        } label: {
+                            HStack {
+                                Label(
+                                    candidate.name ?? localizedAppText("lighting.pairing.unknown_name"),
+                                    systemImage: "lightbulb.led.fill"
+                                )
+                                Spacer()
+                                Text(localizedAppText("lighting.dbm", Int64(candidate.rssi)))
+                                    .monospacedDigit()
+                                    .foregroundStyle(PevColors.muted)
+                            }
+                            .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!model.canSelectCandidate)
+                        .accessibilityIdentifier("lighting.candidate.\(candidate.id)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct LightingQuickSwatch: Identifiable, Equatable {
+    let id: String
+    let labelKey: String
+    let red: UInt8
+    let green: UInt8
+    let blue: UInt8
+
+    var color: Color {
+        Color(
+            red: Double(red) / 255.0,
+            green: Double(green) / 255.0,
+            blue: Double(blue) / 255.0
+        )
+    }
+
+    static let defaults: [LightingQuickSwatch] = [
+        LightingQuickSwatch(id: "amber", labelKey: "lighting.swatch.amber", red: 255, green: 145, blue: 93),
+        LightingQuickSwatch(id: "pink", labelKey: "lighting.swatch.pink", red: 255, green: 169, blue: 191),
+        LightingQuickSwatch(id: "lilac", labelKey: "lighting.swatch.lilac", red: 207, green: 167, blue: 255),
+        LightingQuickSwatch(id: "blue", labelKey: "lighting.swatch.blue", red: 137, green: 213, blue: 255),
+        LightingQuickSwatch(id: "mint", labelKey: "lighting.swatch.mint", red: 142, green: 230, blue: 205),
+        LightingQuickSwatch(id: "ivory", labelKey: "lighting.swatch.ivory", red: 255, green: 243, blue: 206),
+    ]
+}
+
+/// Illustrative sample of the selected color along a strip; does not claim live controller geometry.
+private struct LightingIllustrativeColorStrip: View {
+    let red: UInt8
+    let green: UInt8
+    let blue: UInt8
+
+    private var sampleColor: Color {
+        Color(
+            red: Double(red) / 255.0,
+            green: Double(green) / 255.0,
+            blue: Double(blue) / 255.0
+        )
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+            let height = max(proxy.size.height, 1)
+            let dotCount = 30
+            let horizontalInset: CGFloat = 10
+            let usableWidth = max(width - horizontalInset * 2, 1)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                RideHorizonTheme.canvas.opacity(0.45),
+                                sampleColor.opacity(0.16),
+                                RideHorizonTheme.canvas.opacity(0.45),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                ForEach(0..<dotCount, id: \.self) { index in
+                    let progress = Double(index) / Double(max(dotCount - 1, 1))
+                    let x = horizontalInset + usableWidth * progress
+                    let y = height * (0.5 + sin((Double(index) - 3.0) / 4.0) * 0.24)
+                    Circle()
+                        .fill(sampleColor)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: sampleColor.opacity(0.6), radius: 4)
+                        .position(x: x, y: y)
+                }
+            }
+        }
+        .frame(height: 92)
+        .accessibilityHidden(true)
+        .accessibilityIdentifier("lighting.illustrative-strip")
+    }
+}
+
 private struct LightingColorControls: View {
     let model: LightingRouteModel
     @Binding var hue: Double
     @Binding var saturation: Double
+    @State private var isCustomColorExpanded = false
 
     var body: some View {
         LightingCard {
             LightingPowerToggle(model: model)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(localizedAppText("lighting.solid_color")).font(.headline)
-                    Spacer()
-                    Button(action: setWhite) {
-                        Image(systemName: "eyedropper")
+            LightingIllustrativeColorStrip(
+                red: model.requestedRed,
+                green: model.requestedGreen,
+                blue: model.requestedBlue
+            )
+            HStack(spacing: 12) {
+                ForEach(LightingQuickSwatch.defaults) { swatch in
+                    let isSelected =
+                        model.requestedPlayback == .solid
+                        && model.requestedRed == swatch.red
+                        && model.requestedGreen == swatch.green
+                        && model.requestedBlue == swatch.blue
+                    Button {
+                        if model.setSolidColor(red: swatch.red, green: swatch.green, blue: swatch.blue) {
+                            updateColorSelection()
+                        }
+                    } label: {
+                        Circle()
+                            .fill(swatch.color)
+                            .frame(width: 40, height: 40)
+                            .padding(3)
+                            .overlay(
+                                Circle()
+                                    .stroke(
+                                        isSelected ? Color.white : Color.clear,
+                                        lineWidth: 2
+                                    )
+                            )
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .disabled(!model.isReady)
-                    .accessibilityLabel(localizedAppText("lighting.set_white"))
-                    .accessibilityIdentifier("lighting.color-picker.reset")
+                    .accessibilityLabel(localizedAppText(swatch.labelKey))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("lighting.swatch.\(swatch.id)")
                 }
-                LightingColorWheel(hue: $hue, saturation: $saturation, onUpdate: updateColor)
-                    .frame(maxWidth: .infinity)
-                    .opacity(model.isReady ? 1 : 0.45)
-                    .allowsHitTesting(model.isReady)
-                    .disabled(!model.isReady)
-                    .accessibilityIdentifier("lighting.color-wheel")
             }
+            .frame(maxWidth: .infinity)
+
+            DisclosureGroup(localizedAppText("lighting.custom_color"), isExpanded: $isCustomColorExpanded) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(localizedAppText("lighting.solid_color")).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Button(action: setWhite) {
+                            Image(systemName: "eyedropper")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!model.isReady)
+                        .accessibilityLabel(localizedAppText("lighting.set_white"))
+                        .accessibilityIdentifier("lighting.color-picker.reset")
+                    }
+                    LightingColorWheel(hue: $hue, saturation: $saturation, onUpdate: updateColor)
+                        .frame(maxWidth: .infinity)
+                        .disabled(!model.isReady)
+                        .accessibilityIdentifier("lighting.color-wheel")
+                }
+                .padding(.top, 8)
+            }
+            .tint(RideHorizonTheme.peach)
+            .accessibilityIdentifier("lighting.custom-color")
         }
     }
 
@@ -310,7 +597,7 @@ private struct LightingBrightnessControl: View {
                     if !editing, isEnabled { onCommit() }
                 }
                 .disabled(!isEnabled)
-                .tint(PevColors.primaryText)
+                .tint(RideHorizonTheme.peach)
                 .accessibilityIdentifier("lighting.brightness")
                 .accessibilityLabel(localizedAppText("lighting.brightness"))
                 .accessibilityValue(localizedAppText("lighting.percent_accessibility", Int64(brightness)))
@@ -318,6 +605,289 @@ private struct LightingBrightnessControl: View {
                     .foregroundStyle(PevColors.muted)
                     .accessibilityHidden(true)
             }
+        }
+    }
+}
+
+private struct LightingScheduleCard: View {
+    let model: LightingRouteModel
+    @Binding var savedSchedule: MobileMelkScheduleDto?
+    @Binding var confirmationState: MobileRgbLightingConfirmationStateDto?
+
+    @State private var isDraftOpen = false
+    @State private var draftPowerOn = true
+    @State private var draftTime = Date()
+    @State private var draftHasChosenTime = false
+    @State private var draftDaysMask: UInt8 = 0
+    @State private var draftEnabled = true
+
+    private let weekdayLabels: [(mask: UInt8, key: String)] = [
+        (1 << 0, "lighting.schedule.day.mon"),
+        (1 << 1, "lighting.schedule.day.tue"),
+        (1 << 2, "lighting.schedule.day.wed"),
+        (1 << 3, "lighting.schedule.day.thu"),
+        (1 << 4, "lighting.schedule.day.fri"),
+        (1 << 5, "lighting.schedule.day.sat"),
+        (1 << 6, "lighting.schedule.day.sun"),
+    ]
+
+    var body: some View {
+        LightingCard {
+            Toggle(
+                localizedAppText("lighting.schedule"),
+                isOn: Binding(
+                    get: { isDraftOpen || savedSchedule?.enabled == true },
+                    set: { enabled in
+                        if enabled {
+                            loadSavedIntoDraftIfAvailable()
+                            isDraftOpen = true
+                        } else {
+                            isDraftOpen = false
+                            if let existing = savedSchedule, existing.enabled {
+                                let disabledSchedule = MobileMelkScheduleDto(
+                                    powerOn: existing.powerOn,
+                                    hour: existing.hour,
+                                    minute: existing.minute,
+                                    days: existing.days,
+                                    enabled: false
+                                )
+                                if model.setSchedule(disabledSchedule) {
+                                    savedSchedule = disabledSchedule
+                                    confirmationState = .unknown
+                                }
+                            }
+                        }
+                    }
+                )
+            )
+            .font(.headline)
+            .tint(RideHorizonTheme.peach)
+            .disabled(!model.isReady)
+            .accessibilityIdentifier("lighting.schedule")
+
+            if let savedSchedule, !isDraftOpen {
+                scheduleSummaryRow(for: savedSchedule)
+                Button(localizedAppText("lighting.schedule.edit")) {
+                    loadSavedIntoDraftIfAvailable()
+                    isDraftOpen = true
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("lighting.schedule.edit")
+            } else if isDraftOpen {
+                Divider()
+                HStack {
+                    Text(
+                        localizedAppText(
+                            savedSchedule == nil
+                                ? "lighting.schedule.new_draft"
+                                : "lighting.schedule.saved_label"
+                        )
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(savedSchedule == nil ? RideHorizonTheme.peach : PevColors.muted)
+                    Spacer()
+                    if let statusText = scheduleStatusText {
+                        Text(statusText)
+                            .font(.caption)
+                            .foregroundStyle(scheduleStatusColor)
+                            .accessibilityIdentifier("lighting.schedule.status")
+                    }
+                }
+
+                Picker(localizedAppText("lighting.schedule.action"), selection: $draftPowerOn) {
+                    Text(localizedAppText("lighting.schedule.turn_on")).tag(true)
+                    Text(localizedAppText("lighting.schedule.turn_off")).tag(false)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("lighting.schedule.action")
+
+                DatePicker(
+                    localizedAppText("lighting.schedule.time"),
+                    selection: Binding(
+                        get: { draftTime },
+                        set: { newValue in
+                            draftTime = newValue
+                            draftHasChosenTime = true
+                        }
+                    ),
+                    displayedComponents: .hourAndMinute
+                )
+                .accessibilityIdentifier("lighting.schedule.time")
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(localizedAppText("lighting.schedule.repeat"))
+                        .font(.subheadline)
+                        .foregroundStyle(PevColors.muted)
+                    HStack(spacing: 6) {
+                        ForEach(weekdayLabels, id: \.mask) { day in
+                            let selected = (draftDaysMask & day.mask) != 0
+                            Button {
+                                draftDaysMask ^= day.mask
+                            } label: {
+                                Text(localizedAppText(day.key))
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(
+                                        selected ? RideHorizonTheme.peach.opacity(0.24) : PevColors.cardFill,
+                                        in: RoundedRectangle(cornerRadius: 8)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(
+                                                selected ? RideHorizonTheme.peach : PevColors.cardStroke,
+                                                lineWidth: 1
+                                            )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(selected ? RideHorizonTheme.peach : PevColors.primaryText)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("lighting.schedule.day.\(day.mask)")
+                        }
+                    }
+                    if draftDaysMask == 0 {
+                        Text(localizedAppText("lighting.schedule.once"))
+                            .font(.caption)
+                            .foregroundStyle(PevColors.muted)
+                    }
+                }
+
+                Toggle(localizedAppText("lighting.schedule.enabled"), isOn: $draftEnabled)
+                    .tint(RideHorizonTheme.peach)
+                    .accessibilityIdentifier("lighting.schedule.enabled")
+
+                Button {
+                    submitDraft()
+                } label: {
+                    Text(localizedAppText("lighting.schedule.send"))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(RideHorizonTheme.peach)
+                .foregroundStyle(RideHorizonTheme.bannerInk)
+                .disabled(!model.isReady || (!draftHasChosenTime && savedSchedule == nil))
+                .accessibilityIdentifier("lighting.schedule.save")
+            }
+        }
+        .onChange(of: savedSchedule) { _, updated in
+            if let updated {
+                applyToDraft(updated)
+            }
+        }
+    }
+
+    private func scheduleSummaryRow(for schedule: MobileMelkScheduleDto) -> some View {
+        let actionText = localizedAppText(
+            schedule.powerOn ? "lighting.schedule.turn_on" : "lighting.schedule.turn_off"
+        )
+        let timeText = String(format: "%02d:%02d", schedule.hour, schedule.minute)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("\(actionText) · \(timeText)")
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+            if let statusText = scheduleStatusText {
+                Text(statusText)
+                    .font(.caption)
+                    .foregroundStyle(scheduleStatusColor)
+                    .accessibilityIdentifier("lighting.schedule.status")
+            }
+        }
+    }
+
+    private var scheduleStatusText: String? {
+        guard savedSchedule != nil else { return nil }
+        switch confirmationState {
+        case .confirmed:
+            return localizedAppText("lighting.status.confirmed")
+        case .unconfirmed:
+            return localizedAppText("lighting.status.unconfirmed")
+        case .unknown, nil:
+            return localizedAppText("lighting.status.pending")
+        }
+    }
+
+    private var scheduleStatusColor: Color {
+        switch confirmationState {
+        case .confirmed: PevColors.green
+        case .unconfirmed: PevColors.warningText
+        case .unknown, nil: PevColors.muted
+        }
+    }
+
+    private func loadSavedIntoDraftIfAvailable() {
+        if let savedSchedule {
+            applyToDraft(savedSchedule)
+        } else {
+            draftPowerOn = true
+            draftTime = Date()
+            draftHasChosenTime = false
+            draftDaysMask = 0
+            draftEnabled = true
+        }
+    }
+
+    private func applyToDraft(_ schedule: MobileMelkScheduleDto) {
+        draftPowerOn = schedule.powerOn
+        draftDaysMask = schedule.days
+        draftEnabled = schedule.enabled
+        draftHasChosenTime = true
+        var components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        components.hour = Int(schedule.hour)
+        components.minute = Int(schedule.minute)
+        draftTime = Calendar.current.date(from: components) ?? Date()
+    }
+
+    private func submitDraft() {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: draftTime)
+        guard let hour = parts.hour, let minute = parts.minute else { return }
+        let schedule = MobileMelkScheduleDto(
+            powerOn: draftPowerOn,
+            hour: UInt8(hour),
+            minute: UInt8(minute),
+            days: draftDaysMask,
+            enabled: draftEnabled
+        )
+        if model.setSchedule(schedule) {
+            savedSchedule = schedule
+            confirmationState = .unknown
+        }
+    }
+}
+
+private struct LightingCommandStatusBanner: View {
+    let status: MelkLightingCommandStatus
+
+    var body: some View {
+        LightingCard {
+            HStack(spacing: 10) {
+                switch status {
+                case .requested:
+                    ProgressView()
+                        .controlSize(.small)
+                case .confirmed:
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(PevColors.green)
+                case .idle, .unconfirmed:
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(PevColors.muted)
+                }
+                Text(statusMessage)
+                    .font(.footnote)
+                    .foregroundStyle(status == .confirmed ? PevColors.green : PevColors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("lighting.command-status")
+            }
+        }
+    }
+
+    private var statusMessage: String {
+        switch status {
+        case .idle, .unconfirmed:
+            localizedAppText("lighting.status.preview_only")
+        case .requested:
+            localizedAppText("lighting.status.pending")
+        case .confirmed:
+            localizedAppText("lighting.status.confirmed")
         }
     }
 }
@@ -334,11 +904,6 @@ private struct LightingPresetsCard: View {
         LightingCard {
             Label(localizedAppText("lighting.preset.scenes"), systemImage: "square.stack.3d.up.fill").font(.headline)
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    quickColorPreset("lighting.preset.red", color: .red, red: 255, green: 0, blue: 0)
-                    quickColorPreset("lighting.preset.blue", color: .blue, red: 0, green: 0, blue: 255)
-                    quickColorPreset("lighting.preset.night", color: .black, red: 16, green: 20, blue: 32)
-                }
                 if !model.presets.isEmpty {
                     ForEach(model.presets, id: \.name) { preset in
                         Button(action: { apply(preset) }) {
@@ -380,6 +945,8 @@ private struct LightingPresetsCard: View {
                     .onSubmit { isPresetNameFocused = false }
                 Button(localizedAppText("lighting.save"), action: save)
                     .buttonStyle(.borderedProminent)
+                    .tint(RideHorizonTheme.peach)
+                    .foregroundStyle(RideHorizonTheme.bannerInk)
                     .disabled(
                         !model.canSavePreset || presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
@@ -407,32 +974,6 @@ private struct LightingPresetsCard: View {
         case .solid, nil:
             return localizedAppText("lighting.preset.solid_summary", Int64(requested.brightness))
         }
-    }
-
-    private func quickColorPreset(
-        _ title: String,
-        color: Color,
-        red: UInt8,
-        green: UInt8,
-        blue: UInt8
-    ) -> some View {
-        Button {
-            _ = model.setSolidColor(red: red, green: green, blue: blue)
-            updateColorSelection()
-        } label: {
-            VStack(spacing: 6) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 42, height: 42)
-                    .overlay(Circle().stroke(PevColors.cardStroke, lineWidth: 1))
-                Text(localizedAppText(title)).font(.caption)
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .accessibilityLabel(localizedAppText("lighting.preset.accessibility", localizedAppText(title)))
-        .accessibilityIdentifier("lighting.quick-preset.\(title.split(separator: ".").last ?? "preset")")
     }
 
     private func apply(_ preset: MobileRgbLightingPresetDto) {
@@ -681,7 +1222,7 @@ private struct LightingPairingSheet: View {
                                 set: { model.setRestoreEnabled($0) }
                             )
                         )
-                        .tint(PevColors.cyan)
+                        .tint(RideHorizonTheme.peach)
                         .disabled(!model.canEditMetadata)
                         .accessibilityIdentifier("lighting.restore-toggle")
                         metadataCard
@@ -766,5 +1307,4 @@ private struct LightingPairingSheet: View {
             .accessibilityIdentifier("lighting.save-accessory-details")
         }
     }
-
 }
