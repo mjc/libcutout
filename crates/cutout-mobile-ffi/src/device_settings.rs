@@ -901,6 +901,32 @@ mod tests {
         [refloat_custom(32, &ids), refloat_custom(31, &data)]
     }
 
+    #[test]
+    fn parked_refloat_realtime_keeps_footpad_history_without_a_live_alarm() {
+        let (handle, token) = refloat_settings_handle(Some(("Refloat", [1, 3, 0])), None);
+        for (stop, reason) in [
+            (3, crate::MobileVescRideStopReasonDto::SwitchHalf),
+            (4, crate::MobileVescRideStopReasonDto::SwitchFull),
+        ] {
+            // Realtime state 2 (ready), no pad contact, stopped, level board.
+            let data = [0, 0, 0, 0, 0, stop, 2, 0, stop, 0, 0, 0, 0, 0];
+            ingest(
+                &handle,
+                &token,
+                10 + u64::from(stop),
+                &refloat_custom(31, &data),
+            );
+            let snapshot = handle.connection_telemetry_snapshot(token.clone()).unwrap();
+            assert_eq!(snapshot.vesc_stop_reason, Some(reason));
+            assert_eq!(snapshot.operating_state, crate::RideOperatingState::Parked);
+            assert_eq!(snapshot.footpad.unwrap().state, 0);
+            assert!(!crate::mobile_ride_shows_footpad_stop(
+                snapshot.operating_state,
+                snapshot.speed.map(|speed| speed.value.value)
+            ));
+        }
+    }
+
     fn frame_payload(frame: &[u8]) -> &[u8] {
         let (start, length) = match frame.first().copied() {
             Some(2) => (2, usize::from(frame[1])),
