@@ -413,6 +413,10 @@
         font-size: 12px;
       }
     }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
   </style>
   <header>
     <nav id="pick" aria-label="View"></nav>
@@ -454,6 +458,8 @@
       { speed: "—", room: null, bat: null, trip: "16.9", power: "—", temp: "—", range: null },
     ];
     let speed, room, bat, trip, power, temp, lost, alertColor;
+    const warningLabels = ["", "Low headroom", "Headroom alarm", "Telemetry lost"];
+    const tabAccent = (normal) => (state === 2 ? "#ffb5a9" : alertColor || normal);
     function lastMetric() {
       if (!lost && rangeIndex === 0) return ["Est. range", data[state].range, "mi"];
       if (!lost && rangeIndex === 1) return ["Est. range", "Learning", ""];
@@ -579,7 +585,7 @@
     }
     function status(y) {
       if (!state) return "";
-      let str = ["", "Low headroom", "Headroom alarm", "Telemetry lost"][state];
+      let str = warningLabels[state];
       return (
         rect(0, y - 23, 390, 34, alertColor) + txt(195, y, "⚠  " + str, 16, "#110e10", 750, "middle", 0.05)
       );
@@ -642,9 +648,57 @@
     function val(n) {
       return n === null ? "—" : n + "%";
     }
+    // Keep the tint below the instrument text and the edge above the artwork.
+    // Each SVG needs its own paint servers, including in the time gallery.
+    function warningLight(id) {
+      if (!state || lost) return "";
+      const tint = state === 2 ? "#ff3626" : "#ff9f16";
+      const strength = state === 2 ? 0.52 : 0.38;
+      const falloff = [strength, 0.1, 0, 0, 0.1, strength];
+      function light(axis, dir, positions) {
+        const name = id + axis;
+        const stops = falloff
+          .map(
+            (alpha, i) =>
+              '<stop offset="' + positions[i] + '" stop-color="' + tint + '" stop-opacity="' + alpha + '"/>',
+          )
+          .join("");
+        return (
+          '<defs><linearGradient id="' +
+          name +
+          '" ' +
+          dir +
+          ">" +
+          stops +
+          "</linearGradient></defs>" +
+          rect(0, 0, 390, 814, "url(#" + name + ")")
+        );
+      }
+      return (
+        rect(0, 0, 390, 814, tint, 0, 'opacity="' + (state === 2 ? 0.105 : 0.055) + '"') +
+        light("sides", 'x2="1" y2="0"', [0, 0.08, 0.24, 0.76, 0.92, 1]) +
+        light("ends", 'x2="0" y2="1"', [0, 0.05, 0.17, 0.83, 0.95, 1])
+      );
+    }
+    function warningEdge() {
+      if (!state || lost) return "";
+      const width = state === 2 ? 5 : 2.5;
+      return rect(
+        width / 2,
+        width / 2,
+        390 - width,
+        814 - width,
+        "none",
+        29 - width / 2,
+        'stroke="' + alertColor + '" stroke-width="' + width + '" pointer-events="none"',
+      );
+    }
     function art(inside) {
       return (
-        '<svg viewBox="0 0 390 814" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' + inside + "</svg>"
+        '<svg viewBox="0 0 390 814" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+        inside +
+        warningEdge() +
+        "</svg>"
       );
     }
     // Sky colors run from the status bar to the valley floor. The landscape
@@ -1135,7 +1189,12 @@
         dim = "#c9bdca",
         accent = alertColor || c;
       return art(
-        landscape(season, period, p) +
+        '<g class="scenery-art"' +
+          (lost ? ' style="filter:saturate(.18)"' : "") +
+          ">" +
+          landscape(season, period, p) +
+          "</g>" +
+          warningLight("horizon") +
           topBar(p.day ? p.ink : c, p.ink) +
           txt(190, 195, speed, 149, p.ink, 610, "middle", -10) +
           txt(
@@ -1165,7 +1224,7 @@
             ["Power", power, lost ? "" : "kW"],
             lastMetric(),
           ]) +
-          tabs(c, dim),
+          tabs(tabAccent(c), dim),
       );
     }
     function apex() {
@@ -1196,6 +1255,7 @@
           rect(0, 0, 390, 814, blk) +
           path("M0 0H390V319H286L248 356H0Z", color) +
           path("M0 56H390V96H229L177 150H0Z", "url(#mesh)") +
+          warningLight("apex") +
           topBar(blk, blk, true) +
           line(22, 68, 368, 68, blk, 1.4) +
           txt(24, 105, "MPH", 22, blk, 800, "start", -0.8, 'font-style="italic"') +
@@ -1203,14 +1263,7 @@
           group("translate(48 127) skewX(-10) scale(1.32 1.51)", number) +
           (!state
             ? seq(12, (i) => path("M" + (22 + i * 13) + " 331l10 -22h7l-10 22Z", blk))
-            : txt(
-                23,
-                335,
-                "⚠ " + ["", "Low headroom", "Headroom alarm", "Telemetry lost"][state],
-                19,
-                blk,
-                800,
-              )) +
+            : txt(23, 335, "⚠ " + warningLabels[state], 19, blk, 800)) +
           txt(23, 404, "PWM HEADROOM", 15, dim, 600, "start", 1, mono) +
           txt(20, 470, val(room), 74, color, 830, "start", -4, 'font-style="italic"') +
           seq(32, (i) => {
@@ -1247,7 +1300,7 @@
             ["Power", power, lost ? "" : "kW"],
             lastMetric(),
           ]) +
-          tabs("#dcff31", dim),
+          tabs(tabAccent("#dcff31"), dim),
       );
     }
     // Decorative motion. Only the right endpoint uses the current headroom fixture.
@@ -1309,7 +1362,8 @@
           '<radialGradient id="ocean"><stop stop-color="#183444"/><stop offset="1" stop-color="#06090e"/></radialGradient><filter id="haze" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="6"/></filter></defs>' +
           rect(0, 0, 390, 814, "#06090e") +
           '<ellipse cx="239" cy="344" rx="285" ry="275" fill="url(#ocean)"/>' +
-          topBar(c, ink) +
+          warningLight("echo") +
+          topBar(alertColor || c, ink) +
           txt(192, 211, speed, 156, ink, 350, "middle", -11) +
           txt(195, 249, "mph", 23, dim, 500, "middle", 1) +
           seq(36, (i) => line(15 + i * 10.25, 458, 15 + i * 10.25, 458 - (i % 5 === 0 ? 9 : 4), "#638096", 1)) +
@@ -1331,7 +1385,7 @@
           ]) +
           rect(28, 687, 94, 4, "#323f48", 2) +
           rect(28, 687, 0.94 * (bat || 0), 4, c, 2) +
-          tabs(c, dim),
+          tabs(tabAccent(c), dim),
       );
     }
     const views = ["All", ...names],
@@ -1360,8 +1414,10 @@
       dayTimer;
     function updateDay() {
       clearTimeout(dayTimer);
-      if (focusIndex > 0 || comparing) cycling = false;
-      document.body.classList.toggle("still", !moving || document.hidden);
+      if (focusIndex > 0 || comparing || lost) cycling = false;
+      $("cycle").disabled = lost;
+      $("ambient").disabled = lost;
+      document.body.classList.toggle("still", !moving || document.hidden || lost);
       $("ambient").textContent = moving ? "Pause scene" : "Animate scene";
       $("cycle").textContent = cycling ? "Stop day" : "Play day";
       $("cycle").setAttribute("aria-pressed", String(cycling));
@@ -1545,7 +1601,7 @@
           names[i] +
             (i === 0 ? " " + season + " " + time : "") +
             ", " +
-            modes[state] +
+            (warningLabels[state] || modes[state]) +
             ", " +
             reading +
             ". " +

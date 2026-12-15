@@ -10,6 +10,8 @@ The range selector shows sample mileage, a learning state, or the temperature fa
 
 See the [comparison image](horizon-apex-echo.png) and the four ride states for [Horizon](horizon-states.png), [Apex](apex-states.png) and [Echo](echo-states.png).
 
+Compare [low headroom](horizon-apex-echo.html#all/push/sample) with [an alarm](horizon-apex-echo.html#all/alarm/sample). An amber edge becomes a thicker coral outline, with a steady tint behind the readings. The warning text and symbol stay visible alongside the instruments. Signal lost clears the live values and warning tint, pauses Horizon and keeps the recorded trip distance.
+
 ### Horizon through the seasons
 
 Open [Horizon at sunset](horizon-apex-echo.html#horizon/cruise/sample/summer/sunset) and choose a season and time. **All times** shows the eight skies for that season. Choose a thumbnail to see the full instrument. **Play day** cycles through dawn, sunrise, morning, noon, afternoon, sunset, dusk and night in 28 seconds. **Stop day** holds the current time while the scenery keeps moving. **Pause scene** stops both. With Reduce Motion enabled, the landscape starts still.
