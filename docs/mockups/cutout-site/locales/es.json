@@ -7,168 +7,325 @@
   "nav": {
     "app": "La aplicación",
     "guide": "Cómo funciona",
+    "roadmap": "Hoja de ruta",
     "support": "Ayuda",
     "about": "Sobre CutOut"
   },
   "hero": {
-    "eyebrow": "Para quienes conducen vehículos eléctricos personales",
+    "eyebrow": "App de código abierto para PEV · Alfa",
     "title": "Conoce",
     "accent": "tu recorrido.",
     "fullTitle": "Conoce tu recorrido",
-    "body": "Consulta telemetría en directo, graba rutas, ajusta la configuración del vehículo y revisa recorridos guardados con historial musical opcional. Prueba el modo Demo sin conectar hardware.",
-    "note": "Ride · Map · Tune · More · Onewheel VESC · EUC · Eskate · Scooter · Ebike · Emoto",
+    "body": "Telemetría en directo, mapas de celdas de BMS inteligente, grabación local de rutas, puntos de carga de la comunidad, ajustes del vehículo y control de accesorios, pensado para riders en iPhone y Android sin cuenta obligatoria.",
+    "note": "Ride · Pack · Map · Tune · More · Seis tipos de PEV · Alfa en iPhone TestFlight y Android",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."
+  },
+  "alphaStatus": {
+    "tag": "Estado de la alfa",
+    "title": "Qué funciona hoy y qué viene después.",
+    "body": "CutOut está en fase alfa activa. Las funciones principales de conducción, grabación local, mapa de carga, ajustes del vehículo, control de música, luces RGB y cámaras Wi-Fi ya funcionan sobre bibliotecas compartidas en Rust de código abierto. Las funciones más amplias de rutas, vídeo, periféricos y Comunidad están en la hoja de ruta y se indican aparte como planes.",
+    "facts": [
+      {
+        "label": "Invitaciones alfa",
+        "value": "Las solicitudes para iPhone en TestFlight están abiertas; Android se compila desde el repositorio abierto."
+      },
+      {
+        "label": "Sin cuenta obligatoria",
+        "value": "Todo se guarda primero en tu teléfono. Grabar recorridos, ver telemetría y ajustar el vehículo funciona sin conexión y sin cuenta."
+      },
+      {
+        "label": "Política de hardware",
+        "value": "Solo protocolos Bluetooth sin cifrado. Las funciones disponibles dependen de cada modelo y de su firmware."
+      }
+    ]
   },
   "preview": {
     "label": "Vista previa de Horizon",
     "dialogTag": "Alfa",
     "dialogTitle": "CutOut está en fase alfa.",
-    "dialogBody": "La descarga pública aún no está disponible. Sigue el proyecto en GitHub para conocer las novedades.",
+    "dialogBody": "Aún no está disponible en las tiendas públicas. Solicita una invitación para iPhone en TestFlight o sigue el desarrollo en GitHub.",
     "updates": "Seguir el proyecto",
     "close": "Cerrar"
   },
   "screenshots": {
-    "live": "Cockpit Horizon Ride para una EUC NOSFET Aero, con batería, voltaje, temperatura y mapa de 84 celdas.",
-    "musicHistory": "Historial de Horizon con una ruta guardada, detalles del recorrido e historial musical.",
-    "history": "Horizon Live Map con ruta y lecturas del recorrido en directo.",
-    "charging": "Horizon Charging Map con puntos de la comunidad y estado de edición sin conexión.",
-    "rgb": "Controles de efectos RGB de CutOut para un accesorio de iluminación MELK conectado.",
+    "live": "Cockpit Horizon Ride para una EUC NOSFET Aero, con velocidad, batería, voltaje, temperatura y mapa de 84 celdas.",
+    "musicHistory": "Historial de Horizon con una ruta guardada, resumen del recorrido e historial musical opcional.",
+    "history": "Horizon Live Map con una ruta grabada y lecturas del recorrido en directo.",
+    "charging": "Horizon Charging Map con puntos de carga de la comunidad y estado de sincronización sin conexión.",
+    "rgb": "Controles de iluminación RGB de CutOut para un controlador MELK conectado.",
     "tune": "Ajustes Horizon Tune de luces, pantalla, límites de velocidad y sensación de conducción."
   },
   "vehicles": {
-    "tag": "Tipos de vehículos",
+    "tag": "Cobertura de PEV",
     "title": "Seis tipos de vehículo",
-    "body": "CutOut contempla seis tipos de vehículo: Onewheel con VESC y Refloat, EUC, eskate, scooter, ebike y emoto. Las lecturas y controles disponibles dependen del modelo y del firmware.",
-    "owned": "Hardware del desarrollador",
+    "body": "CutOut está diseñado para seis tipos de PEV: Onewheel con VESC, EUC, eskate, scooter, ebike y emoto. La telemetría y los ajustes disponibles dependen del modelo y del firmware, y los decodificadores de solo lectura de la biblioteca aún necesitan capturas en hardware real antes de confirmar soporte completo.",
+    "owned": "Probado en hardware del desarrollador",
     "needed": "Necesitamos capturas de la comunidad",
+    "policyNote": "CutOut no admitirá dispositivos cuyos fabricantes cifren las comunicaciones Bluetooth. Un decodificador de solo lectura nunca asume permiso de escritura.",
     "items": [
       {
         "name": "VESC Onewheel",
-        "detail": "Con firmware Refloat",
+        "detail": "Tablas con VESC y firmware Refloat",
         "kind": "onewheel",
-        "owned": true
+        "owned": true,
+        "alphaStatus": "Telemetría en directo, sensores de footpad, alarmas de margen PWM, configuración de transmisión, ajustes habituales de Refloat/VESC y vista de depuración.",
+        "libraryNote": "La biblioteca Rust también incluye un decodificador de solo lectura para placas Future Motion antiguas sin cifrado (Original, Plus y primeras XR sin cifrar). El hardware moderno bloqueado de fábrica no es compatible."
       },
       {
         "name": "EUC",
-        "detail": "Monociclo eléctrico",
+        "detail": "Monociclos eléctricos",
         "kind": "euc",
-        "owned": true
+        "owned": true,
+        "alphaStatus": "Probado en Veteran / LeaperKim / NOSFET (NOSFET Aero) y Begode / Gotway (Begode Falcon) con telemetría en directo, mapas de celdas BMS cuando existen y controles en Tune.",
+        "libraryNote": "Los decodificadores de solo lectura para KingSong, InMotion (V1 y V2), Ninebot One y Ninebot One Z están en la biblioteca Rust y necesitan verificación completa en dispositivos reales."
       },
       {
         "name": "Eskate",
-        "detail": "Monopatín eléctrico",
+        "detail": "Monopatines eléctricos",
         "kind": "eskate",
-        "owned": false
+        "owned": false,
+        "alphaStatus": "Telemetría VESC para eskate, configuración de transmisión y controles opcionales de acelerador/freno táctil en el teléfono; soporte de sesión Backfire en Rust.",
+        "libraryNote": "También incluye decodificadores Tuya BLE y puente FreeSK8 / Robogotchi en Rust. Hacen falta capturas y pruebas en tablas reales de distintos modelos."
       },
       {
         "name": "Scooter",
-        "detail": "Patinete eléctrico",
+        "detail": "Patinetes eléctricos",
         "kind": "scooter",
-        "owned": false
+        "owned": false,
+        "alphaStatus": "Cockpit Horizon para vehículos sin autoequilibrio listo; la validación completa de patinetes espera hardware de la comunidad.",
+        "libraryNote": "Hay decodificadores de solo lectura en Rust para Xiaomi M365 Classic, Ninebot ES / Max G30 Classic, Zydtech / ePowerFun ePF-1, LENZOD y XBOT / LebiTEC Variant 3."
       },
       {
         "name": "Ebike",
-        "detail": "Bicicleta eléctrica",
+        "detail": "Bicicletas eléctricas de pedaleo",
         "kind": "ebike",
-        "owned": false
+        "owned": false,
+        "alphaStatus": "Cockpit Horizon para vehículos sin autoequilibrio listo; las pruebas en ebikes esperan hardware de la comunidad.",
+        "libraryNote": "Hay decodificadores de solo lectura en Rust para sensores de ciclismo Bluetooth SIG (CSC, CPS, FTMS, BAS), Shimano STEPS / EW-EN100, Tenways CGO600, Mahle / ebikemotion, Bosch Smart System LDI, Fiido y Cowboy."
       },
       {
         "name": "Emoto",
-        "detail": "Motocicleta eléctrica",
+        "detail": "Motocicletas eléctricas",
         "kind": "emoto",
-        "owned": false
+        "owned": false,
+        "alphaStatus": "Cockpit Horizon para vehículos sin autoequilibrio listo; las pruebas en emotos esperan hardware de la comunidad.",
+        "libraryNote": "Hay decodificadores de solo lectura en Rust para Stark VARG, Zero Motorcycles Gen3 BLE y controladores FarDriver / Nanjing."
       }
     ],
-    "link": "Ayuda a añadir soporte para tu PEV"
+    "link": "Ayuda a añadir o verificar soporte para tu PEV"
   },
-  "featuresTag": "Dentro de la aplicación",
-  "featuresTitle": "Ride, Map, Tune y More.",
-  "featuresBody": "Telemetría en directo, rutas, puntos de carga, ajustes del vehículo y recorridos guardados en una sola aplicación.",
+  "featuresTag": "Disponible en la alfa",
+  "featuresTitle": "Ride, Pack, Map, Tune y More.",
+  "featuresBody": "Una aplicación local para instrumentos en directo, estado de celdas de la batería, historial GPS, puntos de carga de la comunidad, ajustes del vehículo y accesorios.",
   "features": [
     {
-      "title": "Cockpit Horizon Ride",
-      "body": "Consulta velocidad, batería, potencia, temperatura y el mapa de celdas mientras conduces. El modo Demo funciona sin hardware."
+      "title": "Cockpit Horizon Ride y Pack",
+      "body": "Consulta velocidad, batería, potencia, margen PWM, temperaturas y voltajes por grupo de celdas del BMS mientras ruedas, con alarmas en el teléfono por PWM y fallos y Actividades en directo en iOS."
     },
     {
-      "title": "Live Map y carga",
-      "body": "Sigue tu ruta, encuentra puntos de carga de la comunidad y edita sus datos sin conexión; los cambios se sincronizan al reconectarte."
+      "title": "Live Map, historial y puntos de carga",
+      "body": "Graba rutas GPS y telemetría en local sin cuenta, revisa recorridos coloreados por velocidad y gráficas sincronizadas, o busca y edita puntos de carga de la comunidad sin conexión con sincronización al reconectar."
     },
     {
-      "title": "Ajusta tu PEV",
-      "body": "Configura las opciones compatibles de tu vehículo, como luces, pantalla, límites de velocidad y sensación de conducción."
+      "title": "Ajusta tu vehículo en Tune",
+      "body": "Busca y modifica ajustes compatibles en EUCs Veteran / NOSFET, EUCs Begode y tablas VESC / Refloat: luces, pantalla, avisador, límites de velocidad y PWM, sensación de conducción y transmisión VESC."
     }
   ],
+  "capabilities": {
+    "tag": "En toda la aplicación alfa",
+    "title": "Pensada para salidas reales, no solo como velocímetro.",
+    "body": "Cada función esencial de conducción corre en local sobre el núcleo compartido en Rust para que la grabación, las alarmas y las lecturas sigan funcionando incluso sin cobertura.",
+    "items": [
+      {
+        "title": "Diseños Horizon Ride según tu vehículo",
+        "body": "Vistas adaptadas a vehículos autoequilibrados (EUC y Onewheel con VESC, incluido el estado de los footpads) y a PEV sin autoequilibrio. Reordena bloques de telemetría, elige unidades, fija tu umbral de alarma PWM y cambia los paisajes de Horizon por estación y hora del día."
+      },
+      {
+        "title": "Mapas de celdas de BMS inteligente",
+        "body": "Revisa voltaje del paquete, corriente, temperaturas de la batería y cada grupo de celdas en Pack cuando el BMS de tu vehículo lo reporta. Si no hay datos de celdas o se desconoce la topología, CutOut lo indica sin inventar cifras."
+      },
+      {
+        "title": "Alarmas en el teléfono y pantalla bloqueada",
+        "body": "Configura alertas de margen PWM por vehículo junto con avisos y paradas del controlador mediante notificaciones, sonido y vibración. En iPhone, las Actividades en directo de la pantalla bloqueada y Dynamic Island mantienen visibles la velocidad, el margen y el estado de conexión."
+      },
+      {
+        "title": "Garaje y preferencias por vehículo",
+        "body": "Guarda tus vehículos en el Garaje con nombres propios y reconexión rápida. La disposición de la pantalla, los umbrales de alarma y las luces RGB externas emparejadas se mantienen separados para cada vehículo."
+      },
+      {
+        "title": "Revisión sincronizada del recorrido",
+        "body": "Explora tus recorridos guardados con totales semanales, desnivel acumulado, velocidad punta y duración del pico de PWM. Recorre la gráfica sincronizada con el mapa, con marcas claras donde faltó GPS o telemetría."
+      },
+      {
+        "title": "Capturas Bluetooth de diagnóstico manuales",
+        "body": "Una herramienta aparte, iniciada siempre por ti, graba tráfico Bluetooth sin procesar (PEVCAP) para depurar fallos de firmware o ayudar a añadir nuevos modelos. Las capturas nunca se envían solas ni incluyen datos de música."
+      }
+    ]
+  },
+  "platforms": {
+    "tag": "Teléfonos y relojes",
+    "title": "Nativa en iPhone y Android, con apps de reloj en desarrollo.",
+    "body": "Ambas aplicaciones móviles comparten los mismos protocolos en Rust, motor de grabación y almacenamiento SQLite. Las aplicaciones de reloj muestran telemetría acotada desde el teléfono vinculado e indican con claridad si los datos están desactualizados o desconectados.",
+    "items": [
+      {
+        "title": "iPhone (alfa en TestFlight)",
+        "status": "Solicitudes alfa abiertas",
+        "body": "Aplicación nativa en SwiftUI con Horizon Ride, Pack, Map, puntos de carga, Tune, Garaje, Música (Apple Music, Spotify, SoundCloud), luces RGB MELK, cámaras Wi-Fi FreedConn, Actividades en directo en pantalla bloqueada y Dynamic Island, y Capturas Bluetooth."
+      },
+      {
+        "title": "Android (ARM64, Android 13+)",
+        "status": "En desarrollo alfa activo",
+        "body": "Aplicación nativa de Android sobre el mismo núcleo Rust con Ride, Pack, Map, carga, Tune, Garaje, Música (sesiones multimedia, Spotify, SoundCloud), iluminación MELK, cámaras Wi-Fi, alarmas en el teléfono y Capturas. Por ahora se compila desde el código fuente mientras iPhone encabeza TestFlight."
+      },
+      {
+        "title": "Apple Watch, Wear OS y Garmin",
+        "status": "Compañeros implementados · verificación en relojes en curso",
+        "body": "Apps de muñeca de solo lectura para Apple Watch (indicadores en directo, vista de carga y complicaciones), Wear OS (indicadores, alertas en muñeca, tarjeta y complicaciones) y Garmin Connect IQ (velocidad, batería, margen y avisos por vibración). La verificación en relojes físicos vinculados sigue en curso."
+      }
+    ]
+  },
+  "tune": {
+    "tag": "Ajustes del vehículo · Tune",
+    "title": "Los controles que tu vehículo realmente admite.",
+    "body": "Busca y ajusta las opciones compatibles en EUCs Veteran / NOSFET, EUCs Begode y tablas VESC / Refloat: luces, pantalla, avisador, límites de velocidad y PWM, sensación de conducción y configuración de transmisión VESC.",
+    "points": [
+      "Agrupados en Límites, Conducción, Interfaz, Modos, Hardware y Batería con búsqueda rápida.",
+      "Confirmación previa al envío en ajustes delicados y estado claro de lectura real.",
+      "Incluye configuración de transmisión VESC y vista de depuración VESC para montajes Refloat y VESC.",
+      "Los controles visibles reflejan siempre el modelo y firmware conectados; los protocolos de solo lectura nunca exponen escrituras sin verificar."
+    ]
+  },
+  "accessories": [
+    {
+      "tag": "Luces RGB por Bluetooth",
+      "title": "Controla la iluminación RGB externa.",
+      "body": "Empareja controladores RGB Bluetooth MELK compatibles (como los kits de tiras LED MELK-OC21) por vehículo. Controla encendido, color RGB fijo, brillo, patrones integrados, velocidad, modos con micrófono del controlador y temporizadores, y guarda preajustes con nombre. El objetivo es admitir todos los controladores RGB Bluetooth sin cifrado.",
+      "preview": "Iluminación RGB externa y preajustes",
+      "link": "Ver luces compatibles"
+    },
+    {
+      "tag": "Cámaras Wi-Fi",
+      "title": "Vista previa y control de cámaras Wi-Fi.",
+      "body": "Conéctate por Wi-Fi local a una FreedConn R3 Pro (firmware R3V1) para ver la imagen en directo, iniciar o detener la grabación, hacer fotos, explorar clips guardados y descargar vídeos al teléfono cuando el firmware lo admita. Otras cámaras Novatek siguen siendo candidatas sin confirmar.",
+      "preview": "Vista previa, controles y archivos de la cámara",
+      "link": "Ver cámaras compatibles"
+    }
+  ],
+  "soundtrack": {
+    "tag": "Música e historial musical",
+    "title": "Controla tu música y guarda qué escuchabas.",
+    "body": "Controla Apple Music (iOS), Spotify, SoundCloud o sesiones multimedia de Android sin salir de CutOut. Aparte, puedes activar el historial musical para guardar títulos, artistas y marcas de tiempo junto a tus recorridos en el teléfono. CutOut guarda solo metadatos de las pistas: nunca audio, micrófono ni luces sincronizadas con la música.",
+    "preview": "Canciones de un recorrido guardado",
+    "privacyNote": "El historial musical viene desactivado por defecto, se queda en tu teléfono, nunca se adjunta a capturas Bluetooth de diagnóstico y se puede borrar, incluida una acción específica para desconectar Spotify y eliminar su historial."
+  },
   "steps": [
     {
       "title": "Conecta tu PEV.",
-      "body": "Vincula un PEV compatible por Bluetooth para ver lecturas y controles en directo."
+      "body": "Vincula un vehículo compatible por Bluetooth para ver lecturas y controles en directo, o inicia un recorrido solo con GPS sin conectar hardware."
     },
     {
       "title": "Sal a rodar.",
-      "body": "Graba tu ruta y la telemetría. Echa un vistazo a la pantalla cuando lo necesites y mantén la atención en el camino."
+      "body": "Graba tu ruta y la telemetría en local con alarmas en el teléfono e indicadores en pantalla bloqueada listos mientras mantienes la vista en el camino."
     },
     {
       "title": "Revisa tus recorridos.",
-      "body": "Abre los recorridos guardados en tu teléfono para consultar la ruta, la telemetría registrada y el historial musical opcional."
+      "body": "Abre cualquier recorrido guardado en tu teléfono para consultar el mapa por velocidad, la gráfica sincronizada, los picos y el historial musical opcional."
     }
   ],
   "stepsLink": "Ver cómo funciona",
+  "roadmap": {
+    "tag": "Hoja de ruta",
+    "title": "Lo que viene — todavía no está en la alfa.",
+    "body": "Los prototipos interactivos de Horizon exploran hacia dónde evoluciona CutOut, pero un diseño no equivale a una función ya disponible. Todo lo que figura aquí es trabajo planificado, separado de la alfa actual. La conducción principal, la grabación local y los ajustes del vehículo seguirán funcionando sin conexión y sin cuenta.",
+    "disclaimer": "Las funciones planificadas no tienen fecha cerrada de lanzamiento y se publicarán solo tras verificarlas en hardware real, en ambas plataformas y en privacidad.",
+    "items": [
+      {
+        "title": "Planificación de rutas, GPX y guía paso a paso",
+        "body": "Importar tracks GPX con fechas y seguir rutas planificadas sin conexión con progreso y avisos de desvío. Exportar recorridos a GPX, KML o CSV, transferir historial entre teléfonos y hacer copias de seguridad privadas manuales. Crear rutas con paradas y bucles según superficie, indicaciones de giro por voz, paradas de carga según autonomía, viento y previsión del tiempo en ruta y chinchetas personales de lugares para rodar."
+      },
+      {
+        "title": "Reproducción de recorridos, vídeos con telemetría y tendencias",
+        "body": "Reproducir, pausar y desplazar una repetición animada de los datos del recorrido en el mapa y la gráfica sin controlar tu reproductor de música. Grabar vídeo silencioso con el teléfono o alinear clips importados con medidores de telemetría configurables y vuelos 3D recortados por privacidad. Comparar salidas a lo largo del año, marcar favoritas, agrupar tramos de una excursión, explorar un mapa privado de calles recorridas y separar la energía regenerada de la cargada en enchufe."
+      },
+      {
+        "title": "Autonomía, BMS independiente y cargadores",
+        "body": "Estimar la autonomía a partir del consumo real reciente de tu vehículo y registrar sesiones de carga con avisos al alcanzar el nivel elegido. Emparejar BMS inteligentes independientes (JBD, Daly, JK, ANT, Greenway, ENNOID) directamente con un vehículo en Pack y leer enchufes inteligentes (como Shelly) o cargadores Bluetooth en modo de solo lectura antes de evaluar cortes automáticos de carga."
+      },
+      {
+        "title": "Revisión de configuración VESC, historial y tunes",
+        "body": "Revisar automáticamente la configuración VESC en solo lectura al conectar, guardar instantáneas con fecha de Motor, App y Refloat para ver cambios y consultar el historial de fallos de Refloat. Guardar preajustes con nombre en Tune, editar borradores locales de sensaciones de Refloat, importar y compartir archivos de tune portables con comprobación de compatibilidad y explorar una biblioteca opcional de tunes de la comunidad."
+      },
+      {
+        "title": "Cockpit apto para guantes, alarmas por niveles y sensores",
+        "body": "Añadir alertas escalonadas de preaviso, advertencia y nivel crítico por velocidad o PWM con avisos personalizables en el teléfono, bloqueo táctil para bolsillo, bloques redimensionables y páginas en horizontal. Conectar radares traseros (empezando por Garmin Varia), sensores de pulso, cadencia y potencia, cronómetros GPS externos (RaceBox y Dragy), gafas y visores HUD (empezando por ActiveLook), botones Bluetooth físicos (como Flic) y sonidos de marcha opcionales ligados a la velocidad."
+      },
+      {
+        "title": "Verificación de más vehículos y modo de solo lectura",
+        "body": "Añadir una opción persistente de solo lectura por vehículo que bloquee cualquier escritura de ajustes sin afectar a la telemetría ni a la grabación. Verificar de extremo a extremo los protocolos de KingSong, InMotion, Ninebot, patinetes, eskates, ebikes y emotos desde la detección hasta Pack y ajustes, además de permitir informes privados de problemas con capturas anotadas desde la app."
+      },
+      {
+        "title": "Comunidad opcional, rutas en grupo, clubes y retos",
+        "body": "Un espacio opcional en More → Community, privado por defecto: compartir resúmenes solo con cifras o con rutas recortadas (nunca historial musical ni números de serie), mensajes directos o en grupo, pertenencia a varios clubes con silenciamiento y avisos independientes, organización de quedadas con confirmación, enlaces revocables de vista previa para Facebook y Reddit, importación privada desde calendario o archivos .ics y mapas en vivo opcionales por salida con caducidad. También están previstos el mapa privado de exploración por tipo de vehículo, avisos verificados de acceso en senderos, reputación por aportaciones, integración con tablas externas (Hermes, FloatRank, EUC Stats y Strava) y retos opcionales de distancia entre amigos o clubes, sin carreras de velocidad en vía pública."
+      }
+    ]
+  },
   "cta": "Lleva CutOut en tu próximo recorrido.",
   "footer": {
-    "description": "Aplicación de código abierto para recorridos en vehículos eléctricos personales.",
+    "description": "Aplicación y bibliotecas de protocolos de código abierto para vehículos eléctricos personales.",
     "privacy": "Privacidad",
     "signupPrivacy": "Privacidad del registro",
     "built": "Desarrollada con la comunidad de PEV."
   },
   "guide": {
     "title": "Un recorrido,\nde principio a fin.",
-    "body": "Usa Ride, Map, Tune y More con un PEV conectado, o prueba el modo Demo sin hardware.",
+    "body": "Cómo funciona la aplicación alfa entre Devices, Ride, Pack, Map, Tune y More, todo guardado en local en tu teléfono.",
     "contents": "En esta página",
     "sections": [
       {
         "short": "Antes de salir",
-        "title": "Conecta tu PEV",
-        "body": "Elige tu PEV entre los dispositivos Bluetooth cercanos o abre el modo Demo sin hardware.",
+        "title": "Conecta tu PEV y tu equipo",
+        "body": "Elige un vehículo cercano por Bluetooth o reconéctate desde el Garaje, y revisa Pack, Tune y tus accesorios antes de arrancar.",
         "points": [
-          "Los Onewheels con VESC usan el firmware Refloat.",
-          "Las funciones de EUC dependen del modelo y firmware.",
-          "Las funciones de eskate, scooter, ebike y emoto varían según el modelo y el firmware.",
-          "Configura las luces RGB externas y una cámara Wi-Fi compatible antes de salir."
+          "Las EUCs Veteran / LeaperKim / NOSFET, las EUCs Begode y los Onewheels con VESC y Refloat se prueban activamente en hardware real.",
+          "Consulta los voltajes por celda y las temperaturas en Pack cuando el BMS inteligente del vehículo los reporta.",
+          "Revisa los ajustes disponibles en Tune, fija tu alarma de margen PWM y conecta luces RGB MELK o una cámara Wi-Fi FreedConn R3 Pro en More.",
+          "¿Sin vehículo a mano? Inicia un recorrido solo con GPS directamente desde Map."
         ],
         "preview": "Selección del dispositivo"
       },
       {
         "short": "Durante el recorrido",
-        "title": "Lecturas en directo y mapa",
-        "body": "Usa el cockpit Horizon Ride para lecturas en directo, Map para rutas y puntos de carga, y Tune para los ajustes compatibles.",
+        "title": "Cockpit en directo, alarmas y mapa de carga",
+        "body": "Usa Horizon Ride para los instrumentos en directo, Map para tu ruta y puntos de carga de la comunidad, y controles compactos para la música.",
         "points": [
-          "Consulta velocidad, batería, potencia, temperatura y lecturas de celdas disponibles.",
-          "Graba una ruta y revisa los recorridos guardados más tarde.",
-          "Encuentra puntos de carga de la comunidad; las ediciones sin conexión se sincronizan al reconectarte.",
-          "Ajusta las opciones compatibles del vehículo y usa la pestaña More para otras herramientas."
+          "Consulta velocidad, batería, potencia, margen PWM, temperatura y estado de los footpads en Onewheel, o mira la Actividad en directo en pantalla bloqueada en iPhone.",
+          "Recibe alertas con sonido, vibración y notificación si el margen PWM baja de tu umbral o el controlador emite un aviso.",
+          "Consulta puntos de carga de la comunidad con detalles de enchufe y acceso; los cambios hechos sin conexión se sincronizan solos al recuperar red.",
+          "Controla Apple Music (iOS), Spotify, SoundCloud o la reproducción multimedia de Android sin salir de la app."
         ],
         "preview": "Pantalla de conducción"
       },
       {
         "short": "Al terminar",
-        "title": "Revisa los recorridos guardados",
-        "body": "Abre un recorrido guardado para ver la ruta, los datos registrados y el historial musical si está activado.",
+        "title": "Revisa los recorridos en tu teléfono",
+        "body": "Cada recorrido grabado se queda en tu dispositivo para que revises la ruta, la telemetría y el historial musical opcional cuando quieras.",
         "points": [
-          "Explora el mapa y los recorridos guardados.",
-          "Revisa los datos después de parar.",
-          "Consulta qué canciones escuchaste durante el recorrido."
+          "Consulta rutas coloreadas por velocidad, desnivel acumulado, velocidad máxima, duración del pico PWM y totales semanales.",
+          "Desplázate por la gráfica sincronizada con el mapa para revisar momentos concretos, con los huecos de señal indicados con claridad.",
+          "Si activaste el historial musical, consulta títulos y artistas junto a la línea de tiempo: solo metadatos, nunca audio.",
+          "Inicia una captura Bluetooth manual en More → Captures si quieres ayudar a verificar un modelo o firmware nuevo."
         ],
         "preview": "Detalle del recorrido"
       }
     ],
     "compatibilityTitle": "¿Funciona con tu PEV?",
-    "compatibilityBody": "Busca tu tipo de vehículo en la lista de PEV y consulta las preguntas frecuentes para conocer los detalles de dispositivos y firmware.",
+    "compatibilityBody": "Comprueba qué vehículos están verificados físicamente en la alfa, cuáles tienen decodificadores de solo lectura en Rust y cómo ayudar con capturas.",
     "compatibilityLink": "Consultar las preguntas de compatibilidad"
   },
   "support": {
     "title": "Ayuda y\ncompatibilidad",
-    "body": "Respuestas sobre compatibilidad de PEV, luces RGB, cámaras Wi-Fi, historial musical y el proyecto de código abierto.",
+    "body": "Respuestas sobre soporte de PEV, teléfonos y relojes, qué funciona en la alfa frente a la hoja de ruta, luces RGB, cámaras Wi-Fi, historial musical, privacidad y las bibliotecas abiertas.",
     "search": "Buscar en las preguntas",
     "faq": "Preguntas frecuentes",
     "empty": "No hay preguntas que coincidan. Prueba otra palabra o contacta con el proyecto.",
@@ -179,28 +336,36 @@
     "reportNote": "Para un problema con un punto de carga, utiliza la acción privada Reportar de la aplicación.",
     "questions": [
       {
-        "title": "¿Para qué tipos de PEV es CutOut?",
-        "body": "CutOut está pensado para Onewheels con VESC y Refloat, EUCs, eskates, scooters, ebikes y emotos. El desarrollador tiene hardware VESC Onewheel (Refloat) y EUC; el soporte para eskates, scooters, ebikes y emotos necesita capturas de la comunidad. Las funciones de cada modelo y firmware requieren implementación y validación."
+        "title": "¿Qué tipos y modelos de PEV funcionan ahora mismo en la alfa?",
+        "body": "CutOut apunta a seis tipos de PEV: Onewheel con VESC, EUC, eskate, scooter, ebike y emoto. El hardware probado directamente por el desarrollador son Onewheels con VESC y firmware Refloat y EUCs de las familias Veteran / LeaperKim / NOSFET (NOSFET Aero) y Begode / Gotway (Begode Falcon). También están implementados la telemetría VESC para eskate, los ajustes de transmisión, los controles táctiles opcionales desde el teléfono y un controlador para Backfire. Además, la biblioteca abierta en Rust incluye 30 decodificadores de solo lectura —entre ellos KingSong, InMotion V1/V2, Ninebot One/Z, Xiaomi M365, Ninebot ES/Max G30, Zydtech ePF-1, LENZOD, XBOT, Tuya BLE, Robogotchi, sensores de ciclismo Bluetooth, Shimano STEPS, Tenways, Mahle, Bosch Smart System LDI, Fiido, Cowboy, Stark VARG, Zero Gen3, FarDriver y seis familias de BMS inteligente independiente— que aún requieren validación completa en hardware físico y capturas de la comunidad."
+      },
+      {
+        "title": "¿Qué funciona en la alfa y qué forma parte de la hoja de ruta?",
+        "body": "Disponible hoy en la alfa: cockpit Horizon Ride y personalización de pantalla, mapas de celdas BMS en Pack, grabación local de rutas con GPS y telemetría, gráficas sincronizadas en el historial, mapa comunitario de carga con edición sin conexión, ajustes en Tune para vehículos Veteran/NOSFET, Begode y VESC/Refloat compatibles, Garaje, alarmas en el teléfono por PWM y fallos, Actividades en directo en iOS, controles de Apple Music / Spotify / SoundCloud con historial musical local opcional, luces RGB Bluetooth MELK, cámaras Wi-Fi FreedConn R3 Pro y capturas Bluetooth PEVCAP manuales. En la hoja de ruta (todavía no en la alfa): importación/exportación GPX y navegación giro a giro, repetición animada del recorrido y vídeos con telemetría, emparejamiento de BMS independientes y monitores de carga, revisión de configuración VESC e intercambio de tunes, bloqueos táctiles y alarmas escalonadas, periféricos (radar trasero, HUD, botones), modo de solo lectura persistente por vehículo y funciones opcionales de Comunidad (muro, rutas en grupo, clubes, exploración privada de senderos y competiciones)."
+      },
+      {
+        "title": "¿Qué teléfonos y relojes son compatibles?",
+        "body": "iPhone es el objetivo principal de la alfa en preparación para TestFlight, con Actividades en directo en pantalla bloqueada y Dynamic Island. La aplicación nativa para Android (ARM64, Android 13+) comparte el mismo núcleo en Rust y está en desarrollo activo desde el repositorio. También existen aplicaciones de reloj de solo lectura para Apple Watch (con complicaciones WidgetKit), Wear OS (con tarjeta y complicaciones) y Garmin Connect IQ; muestran telemetría desde el teléfono vinculado y siguen pendientes de verificación completa en relojes físicos."
       },
       {
         "title": "¿Se admitirán dispositivos con comunicaciones cifradas?",
-        "body": "No. CutOut no admitirá dispositivos cuyos fabricantes cifren sus comunicaciones. Los dispositivos sin cifrado del mismo fabricante se pueden considerar por separado."
-      },
-      {
-        "title": "¿Cómo puedo ayudar a añadir soporte para mi PEV?",
-        "body": "Necesitamos capturas de datos de eskates, scooters, ebikes y emotos. Contacta con el proyecto indicando el modelo y el firmware para pedir instrucciones. No publiques capturas privadas en un informe público de GitHub: pueden contener identificadores del dispositivo y ubicación."
+        "body": "No. CutOut no admitirá dispositivos cuyos fabricantes cifren sus comunicaciones Bluetooth. Los dispositivos sin cifrado del mismo fabricante se pueden considerar por separado."
       },
       {
         "title": "¿Funciona con un Onewheel de fábrica?",
-        "body": "La electrónica original de Onewheel no es compatible. CutOut admite vehículos con VESC y firmware Refloat."
+        "body": "La electrónica moderna de Onewheel bloqueada o con autenticación obligatoria (como Pint, Pint X, GT, GT-S y firmware XR actualizado) no es compatible; CutOut no elude bloqueos ni comunicaciones cifradas del fabricante. El soporte activo de Onewheel en CutOut es para montajes con VESC y firmware Refloat. La biblioteca Rust también incluye un decodificador estrictamente de solo lectura para placas Future Motion antiguas sin cifrado (Original, Plus y primeras XR sin cifrar) que aún requiere validación física."
+      },
+      {
+        "title": "¿Cómo puedo ayudar a añadir o verificar soporte para mi PEV?",
+        "body": "Necesitamos capturas Bluetooth de la comunidad para verificar hardware KingSong, InMotion, Ninebot, eskates, patinetes, ebikes y emotos. Contacta con el proyecto en GitHub indicando tu modelo y firmware para pedir instrucciones, o usa la herramienta manual de Capturas Bluetooth en la app alfa. No publiques archivos de captura privados en un informe público de GitHub: pueden contener identificadores del dispositivo y ubicación."
       },
       {
         "title": "¿Qué luces RGB por Bluetooth son compatibles?",
-        "body": "Los dispositivos MELK ya funcionan y el objetivo es admitir todos los controladores RGB Bluetooth sin cifrado. Elige colores, blanco, brillo y efectos compatibles, y guarda preajustes con nombre. Los efectos disponibles dependen del controlador y del firmware."
+        "body": "Los controladores RGB Bluetooth MELK (probados con kits de tiras LED MELK-OC21) ya funcionan emparejados por vehículo. Puedes controlar encendido, color RGB fijo, brillo, patrones integrados, velocidad, modos con micrófono del controlador y temporizadores, además de guardar preajustes con nombre. El aspecto exacto de cada patrón depende del controlador y su firmware. El objetivo es admitir todos los controladores RGB Bluetooth sin cifrado."
       },
       {
         "title": "¿Qué cámaras Wi-Fi funcionan con CutOut?",
-        "body": "CutOut funciona actualmente con FreedConn R3 Pro y firmware R3V1. Puedes ver la imagen y explorar los archivos; los controles de vídeo y fotografía dependen del firmware. Otros modelos y versiones no están confirmados. Un chip Novatek no garantiza la compatibilidad."
+        "body": "CutOut funciona actualmente por Wi-Fi local con la FreedConn R3 Pro y firmware R3V1. Puedes ver la imagen en directo, explorar los archivos guardados y descargar clips; los controles de vídeo y foto dependen del firmware. Otros modelos y revisiones no están confirmados. Llevar un chip Novatek por sí solo no garantiza la compatibilidad."
       },
       {
         "title": "¿Y otras cámaras Wi-Fi?",
@@ -281,95 +446,76 @@
         ]
       },
       {
-        "title": "¿Por qué CutOut es de código abierto?",
-        "body": "Compartir las implementaciones de protocolos y las bibliotecas permite a otros desarrolladores crear aplicaciones para PEV sin empezar de cero. Usar la aplicación en recorridos reales también prueba y mejora esas bibliotecas compartidas."
+        "title": "¿Qué aplicaciones de música funcionan y cómo va el historial musical?",
+        "body": "CutOut ofrece controles de reproducción en directo para Apple Music (en iOS), Spotify, SoundCloud y sesiones multimedia de Android. El historial musical es un ajuste opcional aparte y viene desactivado por defecto. Si lo activas, guarda títulos, artistas y marcas de tiempo junto a tu recorrido en tu teléfono. CutOut nunca graba audio ni micrófono, no exporta bandas sonoras ni sincroniza luces RGB con la música. Al desconectar Spotify en los ajustes de Música también se borra el historial guardado de Spotify en tu teléfono."
       },
       {
-        "title": "¿Puedo crear mi propia aplicación con las bibliotecas?",
-        "body": "Sí. Todo el código de CutOut es abierto, incluidas las bibliotecas Rust y los enlaces para aplicaciones móviles. Como el proyecto está en fase alfa, las API siguen cambiando y la compatibilidad varía según el modelo y el firmware. El repositorio incluye documentación y ejemplos.",
-        "items": [
-          {
-            "title": "CutOut en GitHub",
-            "body": "Código, documentación de las bibliotecas y ejemplos.",
-            "url": "https://github.com/mjc/libcutout",
-            "link": "Explora el proyecto"
-          }
-        ]
-      },
-      {
-        "title": "¿Se envían los diagnósticos Bluetooth automáticamente?",
-        "body": "No. Las capturas Bluetooth se inician manualmente en una función de diagnóstico independiente. Tú decides si quieres compartir una captura. Puede contener identificadores del dispositivo y ubicación; no publiques archivos privados en informes públicos."
+        "title": "¿Necesito una cuenta para usar CutOut?",
+        "body": "No. Conectar un vehículo, ver telemetría en directo, cambiar ajustes, grabar recorridos, consultar el historial y controlar accesorios locales funciona sin conexión y sin cuenta. Solo se usa una cuenta ligera de comunidad si eliges aportar o votar puntos de carga públicos (y las futuras funciones de Comunidad seguirán siendo opcionales)."
       },
       {
         "title": "¿Dónde se guardan mis recorridos?",
-        "body": "Tus recorridos se guardan en tu teléfono. Abre el historial para consultar las rutas y los detalles registrados."
-      },
-      {
-        "title": "¿Puedo ver qué escuchaba durante un recorrido?",
-        "body": "Sí. Activa el historial musical para guardar los datos de las canciones con tu recorrido en tu teléfono. CutOut guarda los metadatos de las pistas, no el audio."
+        "body": "Tus recorridos se guardan en local en tu teléfono, dentro de una base de datos SQLite en el dispositivo. Abre Map → History para consultar rutas, gráficas de telemetría, picos y resúmenes semanales."
       },
       {
         "title": "¿Puedo registrar un recorrido sin conectar un PEV?",
-        "body": "Sí. Inicia un recorrido solo con GPS para registrar la ruta sin conectar un dispositivo. Las lecturas del vehículo están disponibles al conectar un PEV compatible."
+        "body": "Sí. Inicia un recorrido solo con GPS para grabar tu ruta, distancia y velocidad sin conectar ningún dispositivo. La telemetría del vehículo y los mapas de celdas aparecen cuando conectas un PEV compatible."
+      },
+      {
+        "title": "¿Se envían los diagnósticos Bluetooth automáticamente?",
+        "body": "No. La captura Bluetooth es una función de diagnóstico independiente que inicias tú manualmente. Tú decides si compartir una captura de forma privada. Las capturas excluyen datos de música, pero pueden contener identificadores del dispositivo y ubicación; no publiques archivos privados en informes públicos."
       },
       {
         "title": "¿Se garantiza que los puntos de carga estén disponibles?",
-        "body": "Los puntos de carga y sus notas de acceso provienen de la comunidad. Lee los detalles, comprueba la compatibilidad con tu cargador y confirma el acceso con el establecimiento cuando sea necesario."
+        "body": "No. Los puntos de carga, los tipos de enchufe y las notas de acceso provienen de la comunidad. Lee los detalles, comprueba que el enchufe sirve para tu cargador y confirma el acceso con el lugar cuando haga falta."
       },
       {
         "title": "¿Qué ocurre al eliminar mi cuenta de la comunidad?",
         "body": "Se eliminan los registros privados asociados a la cuenta. Los puntos de carga públicos conservan su contenido y pasan a Anonymous; puedes eliminarlos manualmente antes si lo deseas. Los recorridos y las capturas Bluetooth se quedan en el dispositivo. La política explica los justificantes y la retención de copias de seguridad."
+      },
+      {
+        "title": "¿Por qué CutOut es de código abierto?",
+        "body": "Compartir implementaciones limpias de protocolos y bibliotecas principales permite que otros desarrolladores creen aplicaciones y herramientas para PEV sin empezar de cero. Rodar con la aplicación a diario también prueba esas bibliotecas contra hardware real y particularidades del firmware."
+      },
+      {
+        "title": "¿Puedo crear mi propia aplicación con las bibliotecas?",
+        "body": "Sí. Todo el código de CutOut es abierto, incluidas las bibliotecas Rust de protocolos y grabación de recorridos y los enlaces UniFFI para Swift y Kotlin. Como el proyecto está en fase alfa, las API siguen cambiando y la compatibilidad varía según el modelo y el firmware. El repositorio incluye documentación y ejemplos.",
+        "items": [
+          {
+            "title": "CutOut en GitHub",
+            "body": "Código fuente, bibliotecas Rust, enlaces móviles, documentación y ejemplos.",
+            "url": "https://github.com/mjc/libcutout",
+            "link": "Explora el proyecto"
+          }
+        ]
       }
     ]
   },
-  "soundtrack": {
-    "tag": "Historial musical del recorrido",
-    "title": "Consulta qué estabas escuchando.",
-    "body": "Activa esta opción para registrar títulos y artistas junto con tus recorridos guardados en tu teléfono. CutOut guarda los metadatos de las pistas, no el audio.",
-    "preview": "Canciones de un recorrido guardado"
-  },
-  "tune": {
-    "tag": "Ajustes de EUC",
-    "title": "Los controles que admite tu rueda.",
-    "body": "Configura los ajustes de EUC compatibles: luces, pantalla, avisador, límites de velocidad, PWM y sensación de conducción."
-  },
-  "accessories": [
-    {
-      "tag": "Luces RGB por Bluetooth",
-      "title": "Controla la iluminación RGB externa.",
-      "body": "Ajusta colores, blanco, brillo y efectos compatibles en controladores RGB Bluetooth, y guarda preajustes con nombre.",
-      "preview": "Iluminación RGB externa y preajustes",
-      "link": "Ver luces compatibles"
-    },
-    {
-      "tag": "Cámaras Wi-Fi",
-      "title": "Vista previa y control de cámaras Wi-Fi.",
-      "body": "Ve la imagen en directo, inicia o detén la grabación, toma fotos, explora los archivos guardados y descarga clips en tu teléfono cuando el firmware de la cámara lo admita.",
-      "preview": "Vista previa, controles y archivos de la cámara",
-      "link": "Ver cámaras compatibles"
-    }
-  ],
   "openSource": {
     "tag": "Código abierto",
     "title": "Desarrolla sobre las bibliotecas compartidas.",
-    "body": "Los protocolos de PEV, las bibliotecas Rust y los enlaces móviles de CutOut son de código abierto para que otros desarrolladores creen sus propias aplicaciones.",
+    "body": "Los protocolos PEV limpios, las bibliotecas principales en Rust y los enlaces móviles para Swift y Kotlin son de código abierto para que otros desarrolladores y riders puedan revisarlos, ampliarlos o crear sus propias herramientas.",
     "link": "Sobre el proyecto"
   },
   "about": {
     "title": "Herramientas abiertas\npara riders de PEV.",
-    "body": "CutOut es una aplicación de recorridos de código abierto creada por un rider con la comunidad de PEV. El proyecto está en fase alfa.",
+    "body": "CutOut es una aplicación de recorridos de código abierto creada por un rider junto a la comunidad PEV. El proyecto está en fase alfa, centrado en telemetría fiable, privacidad en el dispositivo y bibliotecas de protocolos reutilizables.",
     "sections": [
       {
         "title": "Bibliotecas de protocolos compartidas",
-        "body": "Publicar los protocolos y las bibliotecas principales permite que otros desarrolladores reutilicen el soporte de dispositivos en lugar de rehacerlo desde cero."
+        "body": "Publicar decodificadores limpios y bibliotecas principales permite que otros desarrolladores de PEV reutilicen el soporte de vehículos, BMS inteligentes, iluminación y cámaras en lugar de rehacer cada protocolo desde cero."
       },
       {
         "title": "Probado en recorridos reales",
-        "body": "Usar la aplicación a diario somete las bibliotecas compartidas a hardware y recorridos reales, lo que ayuda a detectar fallos de protocolo sobre el terreno."
+        "body": "Usar la aplicación en ruedas y tablas reales saca a la luz problemas de reconexión Bluetooth, diferencias de firmware y peculiaridades de lectura sobre el terreno, mejorando las bibliotecas para todos."
       },
       {
-        "title": "Núcleo en Rust y enlaces móviles",
-        "body": "Las bibliotecas Rust cubren protocolos de dispositivos y accesorios, datos de recorridos, mapas, metadatos del historial musical y almacenamiento local, con enlaces para aplicaciones móviles. Las API siguen en fase alfa y cambian."
+        "title": "Núcleo en Rust y apps móviles nativas",
+        "body": "Los paquetes compartidos en Rust gestionan protocolos, ajustes con validación de seguridad, grabación de recorridos, analítica, sincronización de puntos de carga, metadatos del historial musical y persistencia en SQLite, conectados vía UniFFI a clientes nativos de iPhone, Android y reloj. Las API siguen en fase alfa y cambian."
+      },
+      {
+        "title": "Local primero y respetuoso con la privacidad",
+        "body": "La conducción esencial funciona sin conexión y sin cuenta. El historial musical se queda en tu teléfono solo como metadatos, las capturas de diagnóstico son estrictamente manuales y las funciones futuras de Comunidad están diseñadas como opcionales y privadas por defecto."
       }
     ],
     "source": "Ver el código en GitHub",
@@ -382,9 +528,10 @@
     "accent": "Solicita una invitación.",
     "intro": "Estamos preparando CutOut para TestFlight. Solicita una invitación y te escribiremos una vez si seleccionamos tu solicitud y hay un lugar disponible. Apuntarte a la lista no te da acceso inmediato.",
     "benefits": [
-      "Datos del recorrido en directo y rutas guardadas",
-      "Luces RGB externas y cámaras Wi-Fi",
-      "Historial musical opcional del recorrido"
+      "Telemetría Horizon en directo, mapas de celdas BMS y alarmas en el teléfono",
+      "Grabación local de recorridos, gráficas sincronizadas y puntos de carga de la comunidad",
+      "Controles Tune compatibles, luces RGB MELK y cámaras Wi-Fi FreedConn",
+      "Controles de música en directo con historial musical local opcional"
     ],
     "formTitle": "Cuéntanos qué conduces.",
     "formIntro": "El correo es obligatorio. Los datos del vehículo y los accesorios son opcionales.",
