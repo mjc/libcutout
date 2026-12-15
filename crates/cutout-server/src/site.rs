@@ -14,7 +14,35 @@ struct Asset {
     content_type: &'static str,
 }
 
+macro_rules! horizon_screen {
+    ($name:literal) => {
+        Asset {
+            path: concat!("/assets/horizon/", $name, ".jpg"),
+            body: include_bytes!(concat!(
+                "../../../docs/mockups/cutout-site/assets/horizon/",
+                $name,
+                ".jpg"
+            )),
+            content_type: "image/jpeg",
+        }
+    };
+}
+
 const ASSETS: &[Asset] = &[
+    horizon_screen!("euc"),
+    horizon_screen!("onewheel"),
+    horizon_screen!("eskate"),
+    horizon_screen!("scooter"),
+    horizon_screen!("ebike"),
+    horizon_screen!("emoto"),
+    horizon_screen!("map"),
+    horizon_screen!("charging"),
+    horizon_screen!("tune"),
+    horizon_screen!("pack"),
+    horizon_screen!("lighting"),
+    horizon_screen!("camera"),
+    horizon_screen!("detail"),
+    horizon_screen!("community"),
     Asset {
         path: "/",
         body: include_bytes!("../../../docs/mockups/cutout-site/index.html"),

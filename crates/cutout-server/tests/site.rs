@@ -165,6 +165,32 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
         assert_eq!(body.as_ref(), *expected_bytes, "{path}");
     }
 
+    for name in [
+        "euc",
+        "onewheel",
+        "eskate",
+        "scooter",
+        "ebike",
+        "emoto",
+        "map",
+        "charging",
+        "tune",
+        "pack",
+        "lighting",
+        "camera",
+        "detail",
+        "community",
+    ] {
+        let response = server.get(&format!("/assets/horizon/{name}.jpg?v=1")).await;
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert!(response.bytes().await.unwrap().starts_with(&[0xff, 0xd8]));
+    }
+    assert_eq!(
+        server.get("/assets/horizon/unknown.jpg").await.status(),
+        StatusCode::NOT_FOUND
+    );
+
     let missing_api = server.get("/v1/not-a-route").await;
     assert_eq!(missing_api.status(), StatusCode::NOT_FOUND);
     assert!(
