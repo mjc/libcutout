@@ -1090,6 +1090,78 @@ mod tests {
         (handle, token)
     }
 
+    fn controller_setup_reply(signature: u32, offset: usize, size: usize, ah: f32) -> Vec<u8> {
+        // All offsets are relative to the serialized configuration, excluding command 14.
+        let mut response = vec![0; size + 1];
+        response[0] = 14;
+        let motor = &mut response[1..];
+        motor[..4].copy_from_slice(&signature.to_be_bytes());
+        motor[offset] = 30;
+        motor[offset + 1..offset + 5].copy_from_slice(&1.25_f32.to_be_bytes());
+        motor[offset + 5..offset + 9].copy_from_slice(&0.279_125_f32.to_be_bytes());
+        motor[offset + 9] = 0;
+        motor[offset + 10] = 20;
+        motor[offset + 11..offset + 15].copy_from_slice(&ah.to_be_bytes());
+        response
+    }
+
+    #[test]
+    fn refloat_keeps_independent_tire_facts_when_energy_is_unavailable() {
+        for (chemistry, series, ah) in [
+            (0, 20, 0.0),
+            (0, 20, -2.0),
+            (0, 20, f32::INFINITY),
+            (0, 20, f32::NAN),
+            (0, 0, 10.5),
+            (99, 20, 10.5),
+        ] {
+            let (handle, token) = refloat_settings_handle(Some(("Refloat", [1, 3, 0])), None);
+            let mut response = controller_setup_reply(471_314_414, 456, 492, ah);
+            let setup = &mut response[457..];
+            setup[0] = 31; // Odd pole count cannot be a whole number of pairs.
+            setup[9] = chemistry;
+            setup[10] = series;
+            ingest(&handle, &token, 10, &vesc_frame(&response));
+            let facts = handle
+                .connection_vesc_motor_configuration(token.clone())
+                .unwrap();
+            assert_eq!(facts.rated_pack_energy_wh, None);
+            let draft = facts.drivetrain_draft.unwrap();
+            assert_eq!(draft.wheel_diameter_mm, "279.125");
+            assert!(draft.motor_pole_pairs.is_empty());
+            assert_eq!(
+                handle
+                    .connection_telemetry_snapshot(token)
+                    .unwrap()
+                    .pack_capacity_wh,
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn refloat_rejects_unknown_or_incomplete_setup_and_conflicting_pack_voltage() {
+        let (handle, token) = refloat_settings_handle(Some(("Refloat", [1, 3, 0])), None);
+        let unknown = controller_setup_reply(0x1234_5678, 456, 492, 10.5);
+        let valid = controller_setup_reply(471_314_414, 456, 492, 10.5);
+        ingest(&handle, &token, 10, &vesc_frame(&unknown));
+        ingest(&handle, &token, 11, &vesc_frame(&valid[..471]));
+        assert!(
+            handle
+                .connection_vesc_motor_configuration(token.clone())
+                .is_none()
+        );
+        ingest(&handle, &token, 12, &vesc_frame(&valid));
+        // A controller with the factory 3S setting on a 75 V pack cannot inform range.
+        let mut default_cells = valid;
+        default_cells[467] = 3;
+        ingest(&handle, &token, 13, &vesc_frame(&default_cells));
+        ingest(&handle, &token, 14, &vesc_frame(&[50, 0, 0, 1, 0, 2, 238]));
+        let snapshot = handle.connection_telemetry_snapshot(token).unwrap();
+        assert_eq!(snapshot.voltage.unwrap().value.value, 75_000);
+        assert_eq!(snapshot.pack_capacity_wh, None);
+    }
+
     #[test]
     fn refloat_pack_and_tire_readback_reaches_ride_without_a_phone_profile() {
         // Both VESC 7 layouts, including the ADV200 OCV branch's extra four bytes.
@@ -1102,17 +1174,7 @@ mod tests {
                     .connection_vesc_motor_configuration(token.clone())
                     .is_none()
             );
-            // Leave unrelated fields zeroed. The two layouts differ before the setup block.
-            let mut motor = vec![0; size];
-            motor[..4].copy_from_slice(&signature.to_be_bytes());
-            motor[offset] = 30;
-            motor[offset + 1..offset + 5].copy_from_slice(&1.25_f32.to_be_bytes());
-            motor[offset + 5..offset + 9].copy_from_slice(&0.279_125_f32.to_be_bytes());
-            motor[offset + 9] = 0;
-            motor[offset + 10] = 20;
-            motor[offset + 11..offset + 15].copy_from_slice(&10.5_f32.to_be_bytes());
-            let mut response = vec![14];
-            response.extend_from_slice(&motor);
+            let mut response = controller_setup_reply(signature, offset, size, 10.5);
             assert_eq!(
                 handle
                     .device_session_snapshot()
