@@ -9,7 +9,7 @@ const demoCollections = [
     ["Warnings", ride + "#alerts"], ["Missing data", ride + "#gaps"], ["Stopped and charging", ride + "#idle"]
   ]],
   ["App", "Choose a vehicle, connect and explore the controls. Each phone runs independently.",
-    walkthrough(["Explore","Connect","Map","Charging","Tune","Pack","Drivetrain","Controls","More","Media","Phone","Captures","Reports","Recovery"])],
+    walkthrough(["Explore","Connect","Map","Charging","Tune","Pack","Drivetrain","Controls","More","Lighting","Media","Phone","Captures","Reports","Recovery"])],
   ["Community", "Follow a task on one phone. Use the screen menu to restart an example.",
     walkthrough(["Social","People","Meetups","Invites","Calendar","Sharing","Groups","Clubs","Discover","Progress","Quests","Rewards","Reminders","Contribute","Reviews","Privacy"])],
   ["Watch", "Try the watch controls. To pair a watch on the phone, open App → Media.", [

@@ -898,6 +898,98 @@
     .phone .scroll:focus {
       outline: none;
     }
+    .phone .ledMain .pair {
+      min-height: 12cqw;
+    }
+    .phone .ledMain .ledOutput {
+      color: var(--led);
+      margin: 2cqw 0 3cqw;
+    }
+    .phone .ledOutput svg {
+      display: block;
+      width: 100%;
+      height: 21cqw;
+    }
+    .phone .ledOutput .glow {
+      opacity: .6;
+      filter: blur(2.4px);
+    }
+    .phone .ledOutput small {
+      text-align: center;
+      color: var(--dim);
+      font-size: 3.1cqw;
+    }
+    .phone .ledOutput .meter {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: ledLevel var(--tempo) ease-in-out infinite alternate;
+    }
+    @keyframes ledLevel {
+      from { transform: scaleY(.34); }
+      to { transform: scaleY(1); }
+    }
+    .phone .ledSlider {
+      display: block;
+      padding: 3cqw 0 1cqw;
+    }
+    .phone .ledSlider span, .phone .ledDays {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .phone .ledSlider output {
+      color: var(--accent);
+    }
+    .phone .ledMain .inline {
+      justify-content: space-between;
+      gap: 0;
+      margin: 3cqw 0;
+    }
+    .phone .ledMain .round {
+      width: 11.5cqw;
+      height: 11.5cqw;
+      border: .9cqw solid #121019;
+      outline: 1px solid var(--hair);
+    }
+    .phone .ledMain .round[aria-pressed=true] { outline: 2px solid white }
+    #app .phone .ledChoice {
+      width: auto;
+      max-width: 63%;
+      color: var(--accent);
+      text-align: right;
+      border: 0;
+      margin: 0;
+      background: transparent;
+      padding: 0;
+    }
+    #app .phone .ledMain input[type=color] {
+      width: 12cqw;
+      padding: 0;
+      border: 0;
+      background: none;
+      margin: 0;
+      cursor: pointer;
+    }
+    .phone .ledDays label {
+      text-align: center;
+      font-size: 3.3cqw;
+      padding: 2cqw 0;
+    }
+    .phone .ledDays input[type=checkbox] {
+      display: block;
+      width: 10cqw;
+      margin: 2cqw 0;
+    }
+    .phone .ledDays input[type=checkbox]:checked:after {
+      transform: translateX(3.4cqw);
+      left: .8cqw;
+    }
+    .phone .ledList .row strong {
+      font-size: 3.5cqw;
+      color: var(--dim);
+      font-weight: 500;
+    }
+    .phone .ledList .row[aria-pressed=true] { color: var(--accent) }
     .phone .locator {
       animation: locate 2.8s ease-out infinite;
       transform-box: fill-box;
@@ -2992,6 +3084,7 @@
         Drivetrain: ["drive", "kind", "review"],
         Controls: ["alternate", "catalog", "editSetting"],
         More: ["more", "lights", "camera"],
+        Lighting: ["lightEffects", "lights", "lightMusic"],
         Media: ["player", "music", "watch"],
         Phone: ["alarms", "display", "access"],
         Captures: ["captures", "record", "evidence"],
@@ -3057,6 +3150,12 @@
         debug: "VESC debug",
         more: "More",
         lights: "Lighting",
+        lightEffects: "Lighting · Effects",
+        lightMusic: "Lighting · Music",
+        lightDetails: "Lighting · Accessory",
+        lightTimer: "Lighting · Schedule",
+        lightPatterns: "Lighting · Patterns",
+        lightPresets: "Lighting · Presets",
         camera: "Camera",
         media: "Camera media",
         player: "Now playing",
@@ -5821,6 +5920,348 @@
             a[action] = !a[action];
         }
       }
+      // Snapshot of the MELK reference catalog in cutout-protocols/src/melk_lighting.rs.
+      // The strip chooses its own effect colors. Never infer a palette from a pattern ID.
+      const ledNames = [
+        "Auto Play", "Magic Forward", "Magic Back", "7-Color Trans", "7-Color Trans Back",
+        "R-G-B Trans", "R-G-B Trans Back", "Y-C-P Trans", "Y-C-P Trans Back", "6-Color to Red",
+        "6-Color to Red Back", "6-Color to Green", "6-Color to Green Back", "6-Color to Blue", "6-Color to Blue Back",
+        "6-Color to Cyan", "6-Color to Cyan Back", "6-Color to Yellow", "6-Color to Yellow Back", "6-Color to Purple",
+        "6-Color to Purple Back", "6-Color to White", "6-Color to White Back", "7-Color Tail", "7-Color Tail Back",
+        "Red Tail", "Red Tail Back", "Green Tail", "Green Tail Back", "Blue Tail",
+        "Blue Tail Back", "Yellow Tail", "Yellow Tail Back", "Cyan Tail", "Cyan Tail Back",
+        "Purple Tail", "Purple Tail Back", "White Tail", "White Tail Back", "7-Color Water",
+        "7-Color Water Back", "R-G-B Water", "R-G-B Water Back", "Y-C-P Water", "Y-C-P Water Back",
+        "R-G Water", "R-G Water Back", "G-B Water", "G-B Water Back", "Y-B Water",
+        "Y-B Water Back", "Y-C Water", "Y-C Water Back", "C-P Water", "C-P Water Back",
+        "White Water", "White Water Back", "7-Color Close", "7-Color Open", "R-G-B Close",
+        "R-G-B Open", "Y-C-P Close", "Y-C-P Open", "Red Close", "Red Open",
+        "Green Close", "Green Open", "Blue Close", "Blue Open", "Yellow Close",
+        "Yellow Open", "Cyan Close", "Cyan Open", "Purple Close", "Purple Open",
+        "White Close", "White Open", "7-Color Race", "7-Color Race Back", "R-G-B Race",
+        "R-G-B Race Back", "Y-C-P Race", "Y-C-P Race Back", "7-Color Wave", "7-Color Wave Back",
+        "R-G-B Wave", "R-G-B Wave Back", "Y-C-P Wave", "Y-C-P Wave Back", "Red Running",
+        "Red Run Back", "Green Running", "Green Run Back", "Blue Running", "Blue Run Back",
+        "Yellow Running", "Yellow Run Back", "Cyan Running", "Cyan Run Back", "Purple Running",
+        "Purple Run Back", "White Running", "White Run Back", "7-Color Running", "7-Color Run Back",
+        "R-G-B Running", "R-G-B Run Back", "Y-C-P Running", "Y-C-P Run Back", "B-P-C-Y Running",
+        "B-P-C-Y Run Back", "B-G-C-Y Running", "B-G-C-Y Run Back", "Red-Dot in White Running", "Red-Dot in White Run Back",
+        "Green-Dot in Red Running", "Green-Dot in Red Run Back", "Blue-Dot in Green Running", "Blue-Dot in Green Run Back", "Yellow-Dot in Blue Running",
+        "Yellow-Dot in Blue Run Back", "Cyan-Dot in Yellow Running", "Cyan-Dot in Yellow Run Back", "Purple-Dot in Cyan Running", "Purple-Dot in Cyan Run Back",
+        "White-Dot in Purple Running", "White-Dot in Purple Run Back", "White-Dot in Red Running", "White-Dot in Red Run Back", "7-Color in Red Running",
+        "7-Color in Red Run Back", "7-Color in Green Running", "7-Color in Green Run Back", "7-Color in Blue Running", "7-Color in Blue Run Back",
+        "7-Color in Yellow Running", "7-Color in Yellow Run Back", "7-Color in Cyan Running", "7-Color in Cyan Run Back", "7-Color in Purple Running",
+        "7-Color in Purple Run Back", "7-Color in White Running", "7-Color in White Run Back", "W-R-W Flow", "W-R-W Flow Back",
+        "W-G-W Flow", "W-G-W Flow Back", "W-B-W Flow", "W-B-W Flow Back", "W-Y-W Flow",
+        "W-Y-W Flow Back", "W-C-W Flow", "W-C-W Flow Back", "W-P-W Flow", "W-P-W Flow Back",
+        "R-W-R Flow", "R-W-R Flow Back", "G-W-G Flow", "G-W-G Flow Back", "B-W-B Flow",
+        "B-W-B Flow Back", "Y-W-Y Flow", "Y-W-Y Flow Back", "C-W-C Flow", "C-W-C Flow Back",
+        "P-W-P Flow", "P-W-P Flow Back", "Green-Dot in Blue Running", "Green-Dot in Blue Run Back", "Green-Dot in Red Running",
+        "Green-Dot in Red Run Back", "Red-Dot in Blue Running", "Red-Dot in Blue Run Back", "Cyan-Dot in Yellow Running", "Cyan-Dot in Yellow Run Back",
+        "Yellow-Dot in Purple Running", "Yellow-Dot in Purple Run Back", "White-Dot in Yellow Running", "White-Dot in Yellow Run Back", "Yellow-Dot in White Running",
+        "Yellow-Dot in White Run Back", "7-Color Flush", "7-Color Flush Back", "R-G-B Flush", "R-G-B Flush Back",
+        "Y-C-P Flush", "Y-C-P Flush Back", "7-Color Flush Close", "7-Color Flush Open", "R-G-B Flush Close",
+        "R-G-B Flush Open", "Y-C-P Flush Close", "Y-C-P Flush Open", "7-Color Jump", "R-G-B Jump",
+        "Y-C-P Jump", "7-Color Strobe", "R-G-B Strobe", "Y-C-P Strobe", "7-Color Gradual",
+        "R-Y Gradual", "R-P Gradual", "G-C Gradual", "G-Y Gradual", "B-P Gradual",
+        "Red Marquee", "Green Marquee", "Blue Marquee", "Yellow Marquee", "Cyan Marquee",
+        "Purple Marquee", "White Marquee", "7-Color Energy", "Fade 73", "Fade 74",
+        "Fade 75", "Fade 76", "Fade 77", "Fade 78", "Fade Bar",
+        "Music Flow Flash", "Music Flash", "Music Rainbow", "Music Snake", "Music Rainbow 2",
+        "Music Pulse", "Music Flow", "Music Pulse 2",
+      ];
+      const ledGroups = {
+        "Quick picks": [1, 16, 22, 75],
+        "Basic": [1, 2, 212, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192],
+        "Curtain": [57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76],
+        "Trans": [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
+        "Water": [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56],
+        "Flow": [143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166],
+        "Tail": [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38],
+        "Run": [89, 91, 93, 95, 97, 99, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127, 129, 131, 133, 135, 137, 139, 141, 167, 169, 171, 173, 175, 177, 179],
+        "Run Back": [90, 92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 126, 128, 130, 132, 134, 136, 138, 140, 142, 168, 170, 172, 174, 176, 178, 180],
+        "Unmapped": [0, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227],
+      };
+      const ledSwatches = [
+        ["Peach", "#ff8e53"],
+        ["Pink", "#ff9ebb"],
+        ["Lilac", "#c19eff"],
+        ["Sky", "#87ceff"],
+        ["Mint", "#86e8c6"],
+        ["Warm white", "#fff3c9"],
+        ["White", "#ffffff"],
+      ];
+      const ledMusic = ["Flow Flash", "Flash", "Rainbow", "Snake", "Rainbow 2", "Pulse", "Flow", "Pulse 2"];
+      const ledLabel = (id) => ledNames[id] + (id === 0 || id > 212 ? " (reference)" : "");
+      const ledMode = (id) => (id === "lightEffects" ? "Effects" : id === "lightMusic" ? "Music" : "Color");
+      const ledTitle = (l) =>
+        l.mode === "Color" ? l.color.toUpperCase() : l.mode === "Music" ? ledMusic[l.music] : ledLabel(l.pattern);
+      const ledInitial = (id) => ({
+        power: true,
+        mode: ledMode(id),
+        color: ledSwatches[0][1],
+        brightness: 80,
+        pattern: 1,
+        group: "Quick picks",
+        speed: 127,
+        music: 0,
+        sensitivity: 50,
+        schedule: null,
+        presets: [],
+        connected: true,
+      });
+      function ledSelect(label, key, options, current) {
+        return `<label class="pair"><span>${label}</span><select class="ledChoice" data-led="${key}">${options
+          .map((option) => `<option${current === option ? " selected" : ""}>${option}</option>`)
+          .join("")}</select></label>`;
+      }
+      function ledSlider(label, key, value, max = 100) {
+        return `<label class="ledSlider"><span>${label}<output>${Math.round((value * 100) / max)}%</output></span><input type="range" aria-label="${label}" max="${max}" data-led="${key}" value="${value}"></label>`;
+      }
+      function ledPreview(l) {
+        const solid = l.mode === "Color";
+        // Two strips share the same color. The illustration is not a pixel count.
+        const dots = seq(30, (i) => {
+          const x = 8 + i * 11.3;
+          if (solid) {
+            const y = 33 + Math.sin((i - 3) / 4) * 14;
+            return `<circle cx="${x}" cy="${y}" r="3.6"/><circle cx="${x}" cy="${y+18}" r="3.6"/>`;
+          }
+          const h = 11 + 38 * Math.pow(Math.sin(i * 0.33), 2);
+          return `<rect class="meter" x="${x - 2}" y="${42 - h / 2}" width="4" height="${h}" rx="2" style="animation-delay:-${i * 0.09}s"/>`;
+        });
+        const drawing = solid ? `<g class="glow">${dots}</g>${dots}` : dots;
+        return `<div class="ledOutput">${svg(345, 84, `<g fill="${solid ? "currentColor" : "#aaa6b2"}">${drawing}</g>`)}
+          <small>${solid ? "" : l.mode === "Music" ? "Controller microphone · Sample rhythm" : "Tempo preview · The strip sets the colors"}</small></div>`;
+      }
+      function updateLedPreview(phone, l) {
+        const preview = phone.querySelector(".ledOutput");
+        if (!preview) return;
+        preview.style.setProperty("--led", l.color);
+        preview.style.setProperty("--tempo", (l.mode === "Music" ? 0.68 : 1.8 - (1.56 * l.speed) / 255) + "s");
+        preview.querySelector("svg").style.opacity = l.power ? l.brightness / 100 : 0;
+        for (const bar of preview.querySelectorAll(".meter"))
+          bar.style.animationPlayState = l.power ? "running" : "paused";
+      }
+      function ledControls(l) {
+        if (!l.connected)
+          return page(
+            "Lighting",
+            "Disconnected",
+            note("Keep the strip powered on and nearby.") + cta("led-connect", "Reconnect to MELK-OC21 6A"),
+          );
+        let controls;
+        if (l.mode === "Color") {
+          controls =
+            `<div class="inline">${ledSwatches.map(([name, hex]) => btn("led-swatch", "", "round", `data-color="${hex}" aria-label="${name}" aria-pressed="${l.color === hex}" style="background-color:${hex}"`)).join("")}</div>` +
+            `<label class="pair"><span>Custom color</span><output>${l.color.toUpperCase()}</output><input type="color" aria-label="Custom color" data-led="color" value="${l.color}"></label>`;
+        } else if (l.mode === "Effects") {
+          controls =
+            row("lightPatterns", "lights", ledLabel(l.pattern), "Choose a pattern") +
+            ledSlider("Speed", "speed", l.speed, 255);
+        } else {
+          controls =
+            ledSelect("Rhythm", "music", ledMusic, ledMusic[l.music]) +
+            ledSlider("Sensitivity", "sensitivity", l.sensitivity) +
+            cta("led-stop", "Stop music", true);
+        }
+        return page(
+          "Lighting",
+          "Beidou Aero · Connected",
+          `<div class="ledMain"><label class="pair"><span>Power</span><input type="checkbox" data-led="power" ${l.power ? "checked" : ""}></label>` +
+            ledPreview(l) +
+            ledSelect("Mode", "mode", ["Color", "Effects", "Music"], l.mode) +
+            controls +
+            ledSlider("Brightness", "brightness", l.brightness) +
+            row("lightPresets", "gear", "Presets", l.presets.length ? l.presets.length + " saved" : "Save this look") +
+            row("lightTimer", "history", "Schedule", l.schedule ? ledSchedule(l.schedule) : "Off") +
+            "</div>",
+          round("lightDetails", "gear", "Accessory details"),
+        );
+      }
+      function ledSchedule(timer) {
+        return (
+          "Turn " +
+          timer.action.toLowerCase() +
+          " at " +
+          timer.time +
+          " · " +
+          (timer.days.length === 7 ? "Daily" : timer.days.join(", ") || "Once")
+        );
+      }
+      function ledScreen(s) {
+        const l = s.led;
+        switch (s.id) {
+          case "lightDetails":
+            return page(
+              "Accessory",
+              "MELK-OC21 6A",
+              pair("Kit", "Beidou Aero") +
+                pair("Connection", l.connected ? "Connected" : "Disconnected") +
+                pair("Lights", "Two LED strips") +
+                pair("Mode", l.mode) +
+                pair("Selection", ledTitle(l)) +
+                cta("led-disconnect", "Disconnect", true),
+            );
+          case "lightPatterns": {
+            const ids = ledGroups[l.group];
+            return page(
+              "Patterns",
+              "Select a pattern to apply it.",
+              `<div class="ledList"><input type="search" aria-label="Search patterns" placeholder="Search all patterns or IDs">` +
+                ledSelect("Collection", "group", Object.keys(ledGroups), l.group) +
+                `<div class="ledResults">${ledResults(l, ids)}</div></div>`,
+            );
+          }
+          case "lightPresets":
+            return page(
+              "Presets",
+              "Saved on this phone",
+              `<label>Preset name<input data-led="name" maxlength="32" placeholder="Evening ride" value=""></label><p role="alert"></p>` +
+                cta("led-save", "Save current look") +
+                l.presets
+                  .map(
+                    ({ name, look }, i) =>
+                      `<div class="inline">${btn("led-apply", `<span>${escapeText(name)}<small>${ledTitle(look)} · ${look.brightness}%</small></span>` + ic("next"), "row", `data-index="${i}"`)}${btn("led-remove", ic("x"), "round", `aria-label="Delete preset ${i + 1}" data-index="${i}"`)}</div>`,
+                  )
+                  .join(""),
+            );
+          case "lightTimer": {
+            const timer = l.schedule || { action: "Off", time: "21:00", days: [] };
+            return page(
+              "Schedule",
+              "LED strip",
+              ledSelect("Turn", "action", ["On", "Off"], timer.action) +
+                `<label>Local time<input type="time" required data-led="time" value="${timer.time}"></label>` +
+                `<div class="ledDays">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => `<label>${day}<input type="checkbox" value="${day}" ${timer.days.includes(day) ? "checked" : ""}></label>`).join("")}</div>` +
+                note("Leave all days off to run once.") +
+                cta("led-schedule", "Save schedule") +
+                (l.schedule ? cta("led-clear", "Remove schedule", true) : ""),
+            );
+          }
+          default:
+            return ledControls(l);
+        }
+      }
+      function ledResults(l, ids) {
+        return (
+          ids
+            .map((id) =>
+              btn(
+                "led-choose",
+                `<span>${ledLabel(id)}</span>${l.pattern === id ? ic("check") : ""}<strong>${id}</strong>`,
+                "row",
+                `aria-pressed="${id === l.pattern}" data-pattern="${id}"`,
+              ),
+            )
+            .join("") || note("No patterns found.")
+        );
+      }
+      // Mode selection applies the chosen look. Browsing collections alone never changes playback.
+      function ledInput(s, phone, el, render) {
+        const l = s.led;
+        const key = el.dataset.led;
+        if (s.id === "lightPatterns" && el.type === "search") {
+          s.searches.lightPatterns = el.value;
+          const query = el.value.trim().toLowerCase();
+          const matches = ledNames
+            .map((_, i) => i)
+            .filter((i) => (/^\d+$/.test(query) ? String(i) === query : ledLabel(i).toLowerCase().includes(query)));
+
+          phone.querySelector(".ledResults").innerHTML = ledResults(l, query ? matches : ledGroups[l.group]);
+          return true;
+        }
+        if (!key) return false;
+        const top = phone.querySelector(".scroll").scrollTop;
+        if (el.type === "range") {
+          l[key] = el.valueAsNumber;
+          el.previousElementSibling.querySelector("output").textContent = Math.round((l[key] * 100) / el.max) + "%";
+        } else if (key === "power") l.power = el.checked;
+        else if (key === "color") {
+          l.color = el.value;
+          el.previousElementSibling.textContent = el.value.toUpperCase();
+          for (const swatch of phone.querySelectorAll("[data-color]"))
+            swatch.setAttribute("aria-pressed", String(swatch.dataset.color === l.color));
+        } else if (key === "mode" || key === "group") {
+          l[key] = el.value;
+          if (key === "group") s.searches.lightPatterns = "";
+          if (key === "mode" && l.mode !== "Color") l.power = true;
+          render(key === "group" ? 0 : top);
+          phone.querySelector(`[data-led="${key}"]`)?.focus({ preventScroll: true });
+        } else if (key === "music") {
+          l.music = el.selectedIndex;
+          l.power = true;
+          phone.querySelector('[data-led="power"]').checked = true;
+        }
+        updateLedPreview(phone, l);
+        return true;
+      }
+      function ledAction(s, phone, button, open, render, top) {
+        const l = s.led;
+        const i = Number(button.dataset.index);
+        const action = button.dataset.to;
+        switch (action) {
+          case "led-swatch":
+            l.color = button.dataset.color;
+            break;
+          case "led-stop":
+            l.mode = "Color";
+            break;
+          case "led-connect":
+            l.connected = true;
+            break;
+          case "led-disconnect":
+            l.connected = false;
+            return open("back");
+          case "led-choose":
+            l.pattern = Number(button.dataset.pattern);
+            l.power = true;
+            l.mode = "Effects";
+            s.searches.lightPatterns = "";
+            return open("back");
+          case "led-save": {
+            const input = phone.querySelector('[data-led="name"]');
+            const name = input.value.trim();
+            if (!name || l.presets.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+              phone.querySelector("[role=alert]").textContent = name
+                ? "Choose a different name."
+                : "Name this look first.";
+              return input.focus();
+            }
+            const { power, mode, brightness, color, pattern, speed, music, sensitivity } = l;
+            l.presets.push({ name, look: { power, mode, brightness, color, pattern, speed, music, sensitivity } });
+            break;
+          }
+          case "led-remove":
+            l.presets.splice(i, 1);
+            break;
+          case "led-apply":
+            Object.assign(l, l.presets[i].look);
+            return open("back");
+          case "led-clear":
+            l.schedule = null;
+            return open("back");
+          case "led-schedule": {
+            const time = phone.querySelector('[data-led="time"]');
+            if (!time.reportValidity()) return;
+            l.schedule = {
+              action: phone.querySelector('[data-led="action"]').value,
+              time: time.value,
+              days: Array.from(phone.querySelectorAll(".ledDays input:checked"), (el) => el.value),
+            };
+            return open("back");
+          }
+        }
+        render(top);
+        const focus =
+          action === "led-swatch"
+            ? "[data-color][aria-pressed=true]"
+            : action === "led-stop"
+              ? '[data-led="mode"]'
+              : `[data-to="${action}"]`;
+        phone.querySelector(focus)?.focus({ preventScroll: true });
+      }
+
       function content(s) {
         const { id } = s,
           j = ["vehicle", "remove"].includes(id) ? s.managed : s.vehicleIndex,
@@ -6315,16 +6756,13 @@
               true,
             );
           case "lights":
-            return page(
-              "Lighting",
-              "LED strip · Connected",
-              check("Power", true) +
-                `<div class="lightArt">${svg(345, 152, grad("wash", ["#15111c", s.color, "#15111c"], 'x2="1" y2="0"') + rect(0, 40, 345, 75, "url(#wash)", 30, 'opacity=".16"') + seq(30, (i) => dot(i * 11.3 + 8, 76 + Math.sin((i - 3) / 4) * 26, 4.4, s.color)))}</div><div class="inline">${["#ff915d", "#ffa9bf", "#cfa7ff", "#89d5ff", "#8ee6cd", "#fff3ce"].map((color, i) => btn("color", "", "round", `data-color="${color}" aria-label="${["Amber", "Pink", "Lilac", "Blue", "Mint", "Ivory"][i]}" aria-pressed="${s.color === color}" style="background:${color};box-shadow:inset 0 0 0 1cqw #121019,0 0 0 .45cqw ${s.color === color ? "white" : "transparent"}"`)).join("")}</div>` +
-                intro("Brightness") +
-                `<input aria-label="Brightness" data-bright type="range" value="${s.bright}">` +
-                check("Schedule") +
-                note("Preview only. The accessory hasn’t received these changes."),
-            );
+          case "lightMusic":
+          case "lightEffects":
+          case "lightDetails":
+          case "lightTimer":
+          case "lightPatterns":
+          case "lightPresets":
+            return ledScreen(s);
           case "camera":
             return page(
               "Camera",
@@ -6547,6 +6985,10 @@
       const parents = {
         retryConnect: "devices",
         pairLights: "more",
+        lightDetails: "lights",
+        lightPatterns: "lightEffects",
+        lightTimer: "lights",
+        lightPresets: "lights",
         cameraOffline: "more",
         unsaved: "map",
         accessory: "more",
@@ -6647,8 +7089,7 @@
           trip: 0,
           count: 40,
           cell: 0,
-          bright: 80,
-          color: "#ff915d",
+          led: ledInitial(id === "lightPatterns" ? "lightEffects" : id),
           play: true,
           song: false,
           scrub: 27,
@@ -6703,8 +7144,7 @@
             scroll.scrollTop = restore;
           }
           if (s.id === "detail") scrub(phone, s);
-          if (s.id === "lights")
-            phone.querySelector(".lightArt").style.opacity = s.prefs.Power === false ? 0 : s.bright / 100;
+          updateLedPreview(phone, s.led);
           if (ride) {
             phone.querySelector("svg").setAttribute("aria-hidden", "false");
             phone
@@ -6761,6 +7201,9 @@
           if (!button) return;
           let to = button.dataset.to;
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (to?.startsWith("led-")) return ledAction(s, phone, button, open, render, top);
+          if (to === "lightPatterns") s.searches.lightPatterns = "";
+          if (to === "lights" && s.id === "pairLights") s.led.connected = true;
           if (to === "shareClub") s.invitation.sharedClub = 0;
           if (to?.startsWith("crew-")) {
             const target = crewAction(s, to.slice(5));
@@ -6937,7 +7380,6 @@
             forty: () => (s.count = 40),
             next: () => (s.cell = (s.cell + 1) % s.count),
             previous: () => (s.cell = (s.cell + s.count - 1) % s.count),
-            color: () => (s.color = button.dataset.color),
             film: () => (s.film = !s.film),
             song: () => (s.song = !s.song),
             play: () => (s.play = !s.play),
@@ -6949,7 +7391,7 @@
             actions[to]();
             render(top);
             phone
-              .querySelector(`[data-to="${to}"]${to === "color" ? "[aria-pressed=true]" : ""}`)
+              .querySelector(`[data-to="${to}"]`)
               ?.focus({ preventScroll: true });
             return;
           }
@@ -7036,6 +7478,7 @@
           open(to, 0, replace);
         };
         phone.oninput = ({ target: el }) => {
+          if (ledInput(s, phone, el, render)) return;
           if (el.matches("[data-clock]")) {
             const n = s.social.progress.notice;
             if (el.value) n.time = el.value;
@@ -7064,8 +7507,6 @@
             phone.querySelector('[role="alert"]').textContent = "";
           }
           if (el.dataset.pref === "Indicator") phone.querySelector("output").textContent = el.value + "%";
-          if (el.dataset.pref === "Power")
-            phone.querySelector(".lightArt").style.opacity = el.checked ? s.bright / 100 : 0;
           if (el.dataset.pref) el.setCustomValidity("");
           if (el.dataset.pref)
             (["display", "alarms", "drive"].includes(s.id) ? s.profile : s.prefs)[el.dataset.pref] =
@@ -7079,16 +7520,12 @@
             phone.querySelector("output").textContent = s.profile.duty + "%";
             phone.querySelector(".equivalent").textContent = 100 - s.profile.duty + "% headroom remaining";
           }
-          if (el.matches("[data-bright]")) {
-            s.bright = el.value;
-            phone.querySelector(".lightArt").style.opacity = s.prefs.Power === false ? 0 : s.bright / 100;
-          }
           if (el.type === "search") {
             s.searches[s.id] = el.value;
             const rows = [...phone.querySelectorAll(".row, .shortcut, label.pair")];
             const aliases = {
               access: "notifications location bluetooth",
-              lights: "lights LED",
+              lights: "lights LED RGB Beidou MELK external strip effects patterns",
               captures: "diagnostics",
               bug: "feedback support unknown device report problem",
               watch: "wearable",
