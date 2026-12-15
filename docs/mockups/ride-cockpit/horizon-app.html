@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Cutout Ride · Horizon, Apex and Echo</title>
+  <title>CutOut · Horizon walkthrough</title>
   <style>
     :root {
       color-scheme: dark;
@@ -50,17 +50,9 @@
       outline: 2px solid var(--ring, #888);
       outline-offset: 3px;
     }
-    #views {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 11px;
-    }
-    article {
-      text-align: center;
-      min-width: 0;
-    }
     .face {
-      display: block;
+      margin: 0 auto;
+      max-width: 382px;
       width: 100%;
       overflow: hidden;
       border-radius: 7.4% / 3.55%;
@@ -78,16 +70,13 @@
       font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
       font-variant-numeric: tabular-nums;
     }
-    svg text.tech {
-      font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
-    }
     header,
     footer,
     nav {
       display: flex;
       gap: 5px;
       align-items: center;
-      justify-content: space-between;
+      justify-content: center;
       flex-wrap: wrap;
     }
     header {
@@ -119,48 +108,6 @@
     nav button:hover:not([aria-pressed="true"]) {
       background: #8882;
     }
-    .label {
-      font-weight: 600;
-      font-size: 14px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      margin: 12px auto 0;
-    }
-    .label span {
-      font-weight: 450;
-      font-size: 13px;
-      color: var(--muted-foreground, #999);
-    }
-    #motion[hidden] {
-      display: none;
-    }
-    #motion {
-      color: var(--foreground, #fff);
-      display: flex;
-      gap: 6px;
-      font-weight: 600;
-      align-items: center;
-      padding: 6px 0;
-    }
-    body.single #views {
-      display: flex;
-      justify-content: center;
-    }
-    body.single article {
-      width: 100%;
-      max-width: 382px;
-    }
-    body.single article:not(.show) {
-      display: none;
-    }
-    body.single .label {
-      display: none;
-    }
-    body.single header {
-      justify-content: center;
-    }
     @media (max-width: 790px) {
       body {
         padding: 9px;
@@ -185,10 +132,6 @@
       footer {
         flex-direction: column;
       }
-      #motion {
-        min-height: 40px;
-      }
-
       header {
         gap: 8px;
         justify-content: center;
@@ -197,16 +140,6 @@
       nav button {
         font-size: 12px;
         padding: 8px 5px;
-      }
-      #views {
-        gap: 6px;
-      }
-      .label {
-        font-size: 11px;
-        gap: 4px;
-      }
-      .label span {
-        display: none;
       }
       header nav {
         width: 100%;
@@ -2010,7 +1943,6 @@
     ]
   }</script>
   <header>
-    <nav id="pick" aria-label="View"></nav>
     <nav id="states" aria-label="Ride state"></nav>
   </header>
   <section id="scenery" aria-label="Horizon landscape">
@@ -2021,27 +1953,20 @@
     ><button id="ambient">Pause scene</button>
   </section>
   <div id="gallery" hidden></div>
-  <div id="views"></div>
+  <div id="scene" class="face" role="img"></div>
   <footer>
     <div class="rangeGroup">
       <span>Est. range</span>
       <nav id="range" aria-label="Estimated range"></nav>
     </div>
-    <button id="motion"></button>
   </footer>
   <p id="note" role="status"></p>
   <div style="text-align: center"><a href="#app" style="color: inherit">Explore the Horizon app</a></div>
   <script>
-    const names = ["Horizon", "Apex", "Echo"],
-      modes = ["Cruise", "Push", "Alarm", "Signal lost"];
+    const modes = ["Cruise", "Push", "Alarm", "Signal lost"];
     const $ = (id) => document.getElementById(id);
-    const narrow = matchMedia("(max-width: 585px)");
     const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
-    let focusIndex,
-      state,
-      rangeIndex,
-      playing = !motionPreference.matches,
-      now = 0;
+    let state, rangeIndex;
     // Independent design fixtures. There is no range calculation in the browser.
     const data = [
       { speed: "28.4", room: 58, bat: 78, trip: "14.8", power: "1.42", temp: "41", range: "24" },
@@ -2123,7 +2048,6 @@
         .join("") +
       "</linearGradient>";
     const group = (transform, str) => '<g transform="' + transform + '">' + str + "</g>";
-    const mono = 'class="tech"';
     const icons = [
       "M3 18a10 10 0 1 1 18 0H3ZM12 13l5-6M5 12h1m6-7v1m6 6h1",
       "M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17",
@@ -2158,20 +2082,10 @@
         path("M27 1H12L0 13V25H15L22 18H8V15L15 8H21Z M27 10L12 25H20L27 18Z", color),
       );
     }
-    function topBar(color, ink, tech = false) {
+    function topBar(color, ink) {
       return (
         logo(23, 24, color) +
-        txt(
-          62,
-          44,
-          tech ? "NOSFET AERO" : "NOSFET Aero",
-          tech ? 15 : 18,
-          ink,
-          650,
-          "start",
-          tech ? 0.8 : -0.6,
-          tech ? mono : "",
-        ) +
+        txt(62, 44, "NOSFET Aero", 18, ink, 650, "start", -0.6) +
         icon(4, 292, 24, ink, 1.08) +
         icon(5, 344, 24, ink, 1.08)
       );
@@ -2183,60 +2097,22 @@
         rect(0, y - 23, 390, 34, alertColor) + txt(195, y, "⚠  " + str, 16, "#110e10", 750, "middle", 0.05)
       );
     }
-    function metrics(y, xs, ink, dim, style, items) {
+    function metrics(y, xs, ink, dim, items) {
       return items
-        .map(([key, val, unit], i) => {
-          let x = xs[i],
-            tech = style === 1,
-            mid = style === 2 ? "middle" : "start";
-          return (
-            txt(
-              x,
-              y,
-              tech ? key.toUpperCase() : key,
-              tech ? 13 : 15,
-              dim,
-              tech ? 650 : 500,
-              mid,
-              tech ? 1 : 0,
-              tech ? mono : "",
-            ) +
-            txt(
-              x,
-              y + 35,
-              val + '<tspan font-size="16" letter-spacing="0" fill="' + dim + '"> ' + unit + "</tspan>",
-              val === "Learning" ? 19 : tech ? 30 : 29,
-              ink,
-              tech ? 760 : 550,
-              mid,
-              -1.2,
-            )
-          );
-        })
+        .map(([key, val, unit], i) =>
+          txt(xs[i], y, key, 15, dim, 500) +
+          txt(
+            xs[i],
+            y + 35,
+            val + '<tspan font-size="16" letter-spacing="0" fill="' + dim + '"> ' + unit + "</tspan>",
+            val === "Learning" ? 19 : 29,
+            ink,
+            550,
+            "start",
+            -1.2,
+          ),
+        )
         .join("");
-    }
-    function batterySegments(x, y, width, h, c, base, n, skew = 0) {
-      return seq(n, (i) => {
-        let w = width / n;
-        return path(
-          "M" +
-            (x + i * w) +
-            " " +
-            (y + h) +
-            "l" +
-            skew +
-            " -" +
-            h +
-            "h" +
-            (w - 2) +
-            "l-" +
-            skew +
-            " " +
-            h +
-            "Z",
-          i < Math.round(((bat || 0) * n) / 100) ? c : base,
-        );
-      });
     }
     function val(n) {
       return n === null ? "—" : n + "%";
@@ -2816,7 +2692,7 @@
           rect(215, 572, 151, 6, "#413648", 3) +
           rect(215, 572, (bat || 0) * 1.51, 6, ink, 3) +
           line(24, 612, 366, 612, "#382e3b") +
-          metrics(648, [24, 147, 276], ink, dim, 0, [
+          metrics(648, [24, 147, 276], ink, dim, [
             ["Trip", trip, "mi"],
             ["Power", power, lost ? "" : "kW"],
             lastMetric(),
@@ -2824,171 +2700,7 @@
           tabs(tabAccent(c), dim),
       );
     }
-    function apex() {
-      let color = alertColor || "#dcff31",
-        ink = "#f5f5ef",
-        dim = "#b4b5af",
-        blk = "#11120f";
-      let digits = {
-        2: "M0 29V13L13 0H58L70 12V45L57 58H23V77H70V100H0V49L13 36H47V22H23V29Z",
-        8: "M0 13L13 0H57L70 13V40L61 49L70 58V87L57 100H13L0 87V58L9 49L0 40ZM23 21V39H47V21ZM23 60V79H47V60Z",
-        4: "M35 0H61V55H70V77H61V100H38V77H0V53ZM38 26L20 55H38Z",
-        3: "M0 0H57L70 13V40L61 49L70 58V87L57 100H0V78H47V60H14V39H47V22H0Z",
-        6: "M70 0V22H23V37H57L70 50V87L57 100H13L0 87V13L13 0ZM23 58V79H47V58Z",
-        0: "M13 0H57L70 13V87L57 100H13L0 87V13ZM23 22V78H47V22Z",
-      };
-      let number = lost
-        ? rect(62, 44, 120, 13, blk)
-        : seq(3, (i) =>
-            group(
-              "translate(" + [0, 75, 173][i] + " 0)",
-              path(digits[speed.replace(".", "")[i]], blk, "none", 0, 'fill-rule="evenodd"'),
-            ),
-          ) + rect(150, 80, 18, 20, blk);
-      return art(
-        '<defs><pattern id="mesh" width="5" height="5" patternUnits="userSpaceOnUse">' +
-          dot(1.5, 1.5, 1, "#11120f", 'opacity=".3"') +
-          "</pattern></defs>" +
-          rect(0, 0, 390, 814, blk) +
-          path("M0 0H390V319H286L248 356H0Z", color) +
-          path("M0 56H390V96H229L177 150H0Z", "url(#mesh)") +
-          warningLight("apex") +
-          topBar(blk, blk, true) +
-          line(22, 68, 368, 68, blk, 1.4) +
-          txt(24, 105, "MPH", 22, blk, 800, "start", -0.8, 'font-style="italic"') +
-          txt(366, 104, lost ? "OFFLINE" : "RIDE", 14, blk, 700, "end", 1.5, mono) +
-          group("translate(48 127) skewX(-10) scale(1.32 1.51)", number) +
-          (!state
-            ? seq(12, (i) => path("M" + (22 + i * 13) + " 331l10 -22h7l-10 22Z", blk))
-            : txt(23, 335, "⚠ " + warningLabels[state], 19, blk, 800)) +
-          txt(23, 404, "PWM HEADROOM", 15, dim, 600, "start", 1, mono) +
-          txt(20, 470, val(room), 74, color, 830, "start", -4, 'font-style="italic"') +
-          seq(32, (i) => {
-            let x = 21 + i * 10.55,
-              h = 9 + Math.pow(i / 31, 2.5) * 122,
-              y = 526 - h,
-              l = ((i + 0.5) * 100) / 32;
-            return path(
-              "M" + x + " 526L" + (x + h * 0.184) + " " + y + "h7.7L" + (x + 7.7) + " 526Z",
-              l <= (room || 0) ? color : "#363932",
-            );
-          }) +
-          seq(
-            6,
-            (i) =>
-              line(21 + i * 67.65, 532, 21 + i * 67.65, 538, i === 1 ? "#ff775d" : dim, 1.5) +
-              txt(
-                21 + i * 67.65,
-                555,
-                i * 20,
-                13,
-                i === 1 ? "#ff775d" : dim,
-                600,
-                i === 0 ? "start" : i === 5 ? "end" : "middle",
-                0,
-                mono,
-              ),
-          ) +
-          txt(23, 601, "BATTERY", 14, dim, 600, "start", 0.7, mono) +
-          txt(366, 603, val(bat), 28, ink, 750, "end", -1) +
-          batterySegments(24, 615, 338, 9, ink, "#42433e", 32, 3) +
-          metrics(655, [23, 146, 275], ink, dim, 1, [
-            ["Trip", trip, "mi"],
-            ["Power", power, lost ? "" : "kW"],
-            lastMetric(),
-          ]) +
-          tabs(tabAccent("#dcff31"), dim),
-      );
-    }
-    // Decorative motion. Only the right endpoint uses the current headroom fixture.
-    function wave(t) {
-      let lineD = "",
-        out = "",
-        base = room,
-        col = alertColor || "#8af9fa";
-      if (lost) return line(25, 352, 365, 352, "#586069", 1.4, 'stroke-dasharray="4 6"');
-      for (let i = 0; i < 40; i++) {
-        let z = i / 39,
-          d = "";
-        for (let j = 0; j <= 80; j++) {
-          let p = j / 80,
-            x = 365 - p * 375;
-          let m = 2 * Math.PI * (p * 1.32 + 0.032 * Math.sin(t * 0.85)),
-            k = Math.sin(Math.PI * p);
-          let y =
-            426 -
-            base * 1.75 +
-            Math.min(1, p * 4) * ((base - 51) * 1.42) +
-            k *
-              (56 * Math.sin(m * 1.32 - z * 3.5 + 0.21 * Math.cos(t)) +
-                39 * Math.sin(m * 1.94 + z * 3 + 0.24 * Math.sin(t * 0.88)) -
-                55 * (z - 0.5)) +
-            Math.sqrt(p) * (21 * Math.sin(m * 0.62 - z * 2) + 18 * (z - 0.6));
-          d += (j ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
-        }
-        if (i === 0) lineD = d;
-        out += path(
-          d,
-          "none",
-          i === 0 ? col : "url(#thread)",
-          i === 0 ? 2.8 : 1.1,
-          'opacity="' + (i === 0 ? 1 : 0.85 - i * 0.012) + '"',
-        );
-      }
-      return (
-        path(lineD, "none", col, 7, 'opacity=".42" filter="url(#haze)"') +
-        out +
-        dot(365, 426 - base * 1.75, 12, col, 'opacity=".19"') +
-        dot(365, 426 - base * 1.75, 5.5, "white")
-      );
-    }
-    function echo() {
-      let c = "#8af9fa",
-        dim = "#a5b5bf",
-        ink = "#f3fbff",
-        acc = alertColor || c;
-      return art(
-        "<defs>" +
-          grad(
-            "thread",
-            alertColor
-              ? [alertColor, "#ffd7cd", alertColor]
-              : ["#545bb4", "#9c85ff", "#c7caff", "#67c9fb", "#78ffea"],
-            'x2="1" y2="0"',
-          ) +
-          '<radialGradient id="ocean"><stop stop-color="#183444"/><stop offset="1" stop-color="#06090e"/></radialGradient><filter id="haze" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="6"/></filter></defs>' +
-          rect(0, 0, 390, 814, "#06090e") +
-          '<ellipse cx="239" cy="344" rx="285" ry="275" fill="url(#ocean)"/>' +
-          warningLight("echo") +
-          topBar(alertColor || c, ink) +
-          txt(192, 211, speed, 156, ink, 350, "middle", -11) +
-          txt(195, 249, "mph", 23, dim, 500, "middle", 1) +
-          seq(36, (i) =>
-            line(15 + i * 10.25, 458, 15 + i * 10.25, 458 - (i % 5 === 0 ? 9 : 4), "#638096", 1),
-          ) +
-          '<g id="ribbon" transform="' +
-          (state ? "translate(0 127) scale(1 .72)" : "translate(0 12)") +
-          '">' +
-          wave(now) +
-          "</g>" +
-          status(290) +
-          txt(23, 493, "PWM headroom", 17, dim, 500) +
-          txt(366, 493, "Power", 15, dim, 500, "end") +
-          txt(21, 560, val(room), 66, acc, 500, "start", -3) +
-          txt(366, 556, lost ? "—" : power + " kW", 32, ink, 450, "end", -1) +
-          line(25, 591, 365, 591, "#34404a") +
-          metrics(633, [75, 195, 315], ink, dim, 2, [
-            ["Battery", val(bat), ""],
-            ["Trip", trip, "mi"],
-            lastMetric(),
-          ]) +
-          rect(28, 687, 94, 4, "#323f48", 2) +
-          rect(28, 687, 0.94 * (bat || 0), 4, c, 2) +
-          tabs(tabAccent(c), dim),
-      );
-    }
-    const views = ["All", ...names],
-      ranges = ["Sample", "Learning", "Unavailable", "Off"];
+    const ranges = ["Sample", "Learning", "Unavailable", "Off"];
     const keys = (list) => list.map((name) => name.toLowerCase().replaceAll(" ", "-"));
     function controls(id, options, onPick) {
       const node = $(id);
@@ -3013,7 +2725,7 @@
       dayTimer;
     function updateDay() {
       clearTimeout(dayTimer);
-      if (focusIndex > 0 || comparing || lost) cycling = false;
+      if (comparing || lost) cycling = false;
       $("cycle").disabled = lost;
       $("ambient").disabled = lost;
       document.body.classList.toggle("still", !moving || document.hidden || lost);
@@ -3026,7 +2738,7 @@
       return svg.replaceAll('id="', 'id="' + prefix).replaceAll("url(#", "url(#" + prefix);
     }
     function nextPeriod() {
-      const face = screens[0].button;
+      const face = $("scene");
       const previous = scopeSvg(face.firstElementChild.outerHTML, "prev-");
       time = times[(times.indexOf(time) + 1) % times.length];
       commitView();
@@ -3054,7 +2766,6 @@
       if (cycling) {
         moving = true;
         comparing = false;
-        focusIndex = 0;
         time = "Dawn";
       }
       commitView();
@@ -3068,7 +2779,6 @@
 
     function horizonControls() {
       updateDay();
-      $("scenery").hidden = focusIndex > 0;
       $("season").value = season;
       $("time").value = time;
       $("compare").setAttribute("aria-expanded", String(comparing));
@@ -3089,7 +2799,6 @@
           node.onclick = () => {
             time = period;
             comparing = false;
-            focusIndex = 0;
             commitView();
             $("time").focus();
           };
@@ -3110,7 +2819,6 @@
     selection("time", times, (value) => {
       time = value;
       comparing = false;
-      focusIndex = 0;
     });
     $("compare").onclick = () => {
       comparing = !comparing;
@@ -3120,12 +2828,11 @@
       return options[keys(options).indexOf(key)] ?? fallback;
     }
     function fromLink() {
-      const [mode, section] = location.hash.slice(1).toLowerCase().split("/");
+      const [mode, section] = (location.hash || "#app").slice(1).toLowerCase().split("/");
       document.body.classList.toggle("appMode", mode === "app");
       if (mode === "app") {
         cycling = false;
         comparing = false;
-        focusIndex = 0;
         state = 0;
         rangeIndex = 0;
         draw();
@@ -3133,19 +2840,17 @@
         return;
       }
       cycling = false;
-      const [face, ride, range, seasonKey, period, layout] = location.hash.slice(1).toLowerCase().split("/");
+      const [, ride, range, seasonKey, period, layout] = location.hash.slice(1).toLowerCase().split("/");
       season = choice(seasons, seasonKey, "Summer");
       time = choice(times, period, "Sunset");
-      const selected = keys(views).indexOf(face);
-      focusIndex = selected < 0 ? (narrow.matches ? 0 : -1) : selected - 1;
-      comparing = focusIndex <= 0 && layout === "gallery";
+      comparing = layout === "gallery";
       state = Math.max(0, keys(modes).indexOf(ride));
       rangeIndex = Math.max(0, keys(ranges).indexOf(range));
       draw();
     }
     function commitView() {
       const hash = [
-        keys(views)[focusIndex + 1],
+        "horizon",
         keys(modes)[state],
         keys(ranges)[rangeIndex],
         season.toLowerCase(),
@@ -3160,66 +2865,22 @@
       }
       draw();
     }
-    controls("pick", views, (i) => {
-      focusIndex = i - 1;
-      comparing = false;
-    });
     controls("states", modes, (i) => (state = i));
     controls("range", ranges, (i) => (rangeIndex = i));
-    const screens = [horizon, apex, echo].map((render, i) => {
-      const item = document.createElement("article");
-      const button = document.createElement("button");
-      button.className = "face";
-      const label = document.createElement("button");
-      label.className = "label";
-      label.innerHTML = "<span>" + ["A", "B", "C"][i] + "</span>" + names[i];
-      label.onclick = button.onclick = () => {
-        comparing = false;
-        focusIndex = focusIndex === -1 ? i : -1;
-        commitView();
-        button.focus({ preventScroll: true });
-      };
-      item.append(button, label);
-      $("views").append(item);
-      return { item, button, render };
-    });
     function draw() {
       ({ speed, room, bat, trip, power, temp } = data[state]);
       lost = state === 3;
       alertColor = [null, "#ffc248", "#ff6859", "#c1c6c9"][state];
-      document.body.classList.toggle("single", focusIndex !== -1);
       horizonControls();
-      mark("pick", focusIndex + 1);
       mark("states", state);
       mark("range", rangeIndex);
-      screens.forEach(({ item, button, render }, i) => {
-        item.classList.toggle("show", focusIndex === i);
-        const reading = lost
-          ? "Telemetry lost, trip " + trip + " mi"
-          : speed +
-            " mph, " +
-            val(room) +
-            " PWM headroom, " +
-            val(bat) +
-            " battery, trip " +
-            trip +
-            " mi, power " +
-            power +
-            " kW, " +
-            lastMetric().join(" ");
-        button.setAttribute(
-          "aria-label",
-          names[i] +
-            (i === 0 ? " " + season + " " + time : "") +
-            ", " +
-            (warningLabels[state] || modes[state]) +
-            ", " +
-            reading +
-            ". " +
-            (focusIndex === -1 ? "Zoom in" : "Show all"),
-        );
-        button.innerHTML = render();
-      });
+      const reading = lost
+        ? "Telemetry lost, trip " + trip + " mi"
+        : [speed + " mph", val(room) + " PWM headroom", val(bat) + " battery", "trip " + trip + " mi",
+           power + " kW", lastMetric().join(" ")].join(", ");
+      const scene = $("scene");
+      scene.setAttribute("aria-label", ["Horizon", season, time, warningLabels[state] || modes[state], reading].join(", "));
+      scene.innerHTML = horizon();
       const note = lost
         ? "Live readings cleared. Trip distance retained."
         : [
@@ -3228,43 +2889,9 @@
             "Without a reliable estimate, temperature takes the slot.",
             "Temperature takes the slot when range is off.",
           ][rangeIndex];
-      $("note").textContent =
-        "Simulated ride · " +
-        note +
-        " " +
-        (focusIndex === -1 ? "Tap a screen to zoom." : "Tap the screen to compare all three.");
-      updateMotion();
+      $("note").textContent = "Simulated ride · " + note;
     }
-    let frame = 0,
-      prev = 0;
-    function updateMotion() {
-      cancelAnimationFrame(frame);
-      const visible = !lost && (focusIndex === -1 || focusIndex === 2);
-      $("motion").hidden = !visible;
-      $("motion").textContent = playing ? "Pause Echo" : "Play Echo";
-      if (visible && playing && !document.hidden) frame = requestAnimationFrame(loop);
-    }
-    function loop(t) {
-      if (t - prev > 65) {
-        now += Math.min(100, t - prev) * 0.001;
-        prev = t;
-        $("ribbon").innerHTML = wave(now);
-      }
-      frame = requestAnimationFrame(loop);
-    }
-    $("motion").onclick = () => {
-      playing = !playing;
-      updateMotion();
-    };
-    motionPreference.addEventListener("change", () => {
-      playing = !motionPreference.matches;
-      updateMotion();
-    });
-    document.addEventListener("visibilitychange", updateMotion);
     window.addEventListener("hashchange", fromLink);
-    narrow.addEventListener("change", () => {
-      if (!location.hash) fromLink();
-    });
     // Horizon app study. Each column is a separate simulated navigation stack.
     const horizonApp = (() => {
       const app = $("app");

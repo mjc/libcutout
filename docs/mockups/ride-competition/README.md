@@ -1,6 +1,6 @@
 # Connected leaderboard mockups
 
-This prototype covers provider connections, submissions and standings. Use [Horizon Community](../ride-cockpit/horizon-apex-echo.html#app/social) for shared app navigation and [Quests](../ride-cockpit/horizon-apex-echo.html#app/quests) for the friends’ league.
+This prototype covers provider connections, submissions and standings. Use [Horizon Community](../ride-cockpit/horizon-app.html#app/social) for shared app navigation and [Quests](../ride-cockpit/horizon-app.html#app/quests) for the friends’ league.
 
 Open [index.html](index.html) for the interactive prototype and light/dark screen set. Data and service responses are fictional and reset on reload.
 

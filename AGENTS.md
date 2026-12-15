@@ -2,9 +2,10 @@
 
 ## UI implementation
 
-- Start at [the mockup library](docs/mockups/index.html) and [screen ownership guide](docs/mockups/README.md). **Copy the current interactive HTML on main** for layout, typography, artwork, controls, gestures, state transitions and animation timing. Open the matching screen, follow the interaction and inspect the rendered elements and code before changing native UI.
-- [Horizon Ride](docs/mockups/ride-cockpit/horizon-drive.html#vehicles) owns the live instruments for all six vehicle types. [The Horizon walkthrough](docs/mockups/ride-cockpit/horizon-apex-echo.html#app) owns navigation, Tune, Map, Pack, tools and Community. Use the [Watch prototype](docs/mockups/watch/index.html) for the watch itself. See the guide for specialist flows.
-- If references disagree, the current interactive screen wins over screenshots, ZIP snapshots, old ticket attachments, archived face studies and existing native layouts. Use Rust capabilities and actual telemetry for availability and values. Record missing reference states explicitly.
+- **Use the live, interactive HTML on main for every UI change.** Open [the mockup library](docs/mockups/index.html) and [screen ownership guide](docs/mockups/README.md). Choose the matching screen, interact with it and inspect its HTML, styles, artwork and behavior before editing native UI. Follow the same route for review. Include the HTML path and fragment and the states you exercised in the verification notes.
+- **Horizon is the only Ride design.** Screenshots, PNGs, videos, exported sheets, ZIPs and ticket attachments are historical or test evidence only. Never implement from a picture. If a state is missing from the interactive example, record the gap explicitly.
+- [Horizon Ride](docs/mockups/ride-cockpit/horizon-drive.html#vehicles) owns the live instruments for all six vehicle types. [The Horizon walkthrough](docs/mockups/ride-cockpit/horizon-app.html#app) owns navigation, Tune, Map, Pack, tools and Community. Use the [Watch prototype](docs/mockups/watch/index.html) for the watch itself. See the guide for specialist flows.
+- Follow the current interactive screen when native layouts or older studies differ. Use Rust capabilities and actual telemetry for availability and values.
 - For visual acceptance on iOS and Android, match the reference pixel for pixel with the same data, viewport, scale, insets and clock. Compare synchronized motion frames, transitions, recovery and reduced motion. Document remaining differences on each platform.
 
 ## Project commands and bindings

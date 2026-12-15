@@ -1,7 +1,7 @@
 # Cutout iOS Test UI Mockups v2
 
 These assets document earlier iOS designs. Use the [interactive library](../../index.html)
-for current screens, including [Horizon Tune](../../ride-cockpit/horizon-apex-echo.html#app/tune).
+for current screens, including [Horizon Tune](../../ride-cockpit/horizon-app.html#app/tune).
 
 ## Source
 

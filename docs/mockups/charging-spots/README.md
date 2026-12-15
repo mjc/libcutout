@@ -1,6 +1,6 @@
 # Charging spots on Map
 
-Use [Horizon Charging](../ride-cockpit/horizon-apex-echo.html#app/charging) for the current Map screens. This interactive study supplies additional placement, connector and voting flows. Follow the [screen guide](../README.md) for shared controls and styling.
+Use [Horizon Charging](../ride-cockpit/horizon-app.html#app/charging) for the current Map screens. This interactive study supplies additional placement, connector and voting flows. Follow the [screen guide](../README.md) for shared controls and styling.
 
 Revised design draft, October 12, 2026. [Epic LIBCU-409](https://lific.mjc.lol/LIBCU/issues/LIBCU-409), [plan LIBCU-PLAN-26](https://lific.mjc.lol/LIBCU/plans/127), [mockups DOC-27](https://lific.mjc.lol/LIBCU/pages/170), [pin voting LIBCU-934](https://lific.mjc.lol/LIBCU/issues/LIBCU-934).
 

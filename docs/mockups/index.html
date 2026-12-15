@@ -42,14 +42,14 @@
   </div>
   <p id="note"></p>
   <iframe title="Interactive mockup"></iframe>
-  <noscript>Enable JavaScript or open <a href="ride-cockpit/horizon-drive.html">Ride</a> and <a href="ride-cockpit/horizon-apex-echo.html#app">the app</a> directly.</noscript>
+  <noscript>Enable JavaScript or open <a href="ride-cockpit/horizon-drive.html">Ride</a> and <a href="ride-cockpit/horizon-app.html#app">the app</a> directly.</noscript>
 </main>
 <script>
-  const app = "ride-cockpit/horizon-apex-echo.html";
+  const app = "ride-cockpit/horizon-app.html";
   const ride = "ride-cockpit/horizon-drive.html";
   const walkthrough = names => names.map(name => [name, app + "#app/" + name.toLowerCase()]);
   const collections = [
-    ["Ride", "Copy the interactive instruments, artwork and motion. Select a phone to enlarge it.", [
+    ["Ride", "Use this interactive HTML for Ride instruments, artwork and motion. Select a phone to enlarge it.", [
       ["Balance and Drive", ride + "#compare"], ["All six vehicles", ride + "#vehicles"],
       ["Pressure", ride + "#pressure"], ["Footpads", ride + "#pads"], ["Power flow", ride + "#power"],
       ["Warnings", ride + "#alerts"], ["Missing data", ride + "#gaps"], ["Stopped and charging", ride + "#idle"]
@@ -70,7 +70,7 @@
       ["Screenshot source", "cutout-site/assets/screenshots/en/mockup-source/index.html"]
     ]],
     ["Archive", "Historical studies. Use Ride, App, Community and Watch for current implementation.", [
-      ["Horizon, Apex and Echo", app + "#all/cruise/sample"],
+      ["Horizon scenery study", app + "#horizon/cruise/sample"],
       ["Original instrument system", "ride-cockpit/original-system.html"],
       ["Six cockpit faces", "ride-cockpit/index.html"],
       ["Face comparison", "ride-cockpit/faces-comparison.html"],
