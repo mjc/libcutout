@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "scope": "advertised_stock_pack_specs_for_repository_supported_models",
+  "voltage_basis_values": [
+    "nominal",
+    "full_charge",
+    "marketed",
+    "unknown"
+  ],
+  "entries": [
+    {
+      "repository_identity": {
+        "manufacturer": "NOSFET",
+        "model": "Aero",
+        "support_tier": "registered_read_only"
+      },
+      "brand": "NOSFET",
+      "model": "Aero",
+      "variants": [
+        {
+          "name": "Aero (Samsung 50S)",
+          "stock": true,
+          "advertised_wh": 1110,
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 30,
+            "parallel_cells": 2,
+            "cell_chemistry": "Samsung INR21700-50S",
+            "evidence": "Repository protocol source audit identifies the Aero smart-BMS battery as Samsung 50S 30s2p. NOSFET independently confirms a smart BMS and Samsung 50S cells."
+          },
+          "sources": [
+            {
+              "url": "https://www.nosfet.com/aero",
+              "publisher": "NOSFET",
+              "source_type": "manufacturer",
+              "supports": [
+                "126 V marketed system voltage",
+                "1100 Wh narrative capacity and 1110 Wh full-spec battery capacity",
+                "Samsung 50S cells",
+                "smart BMS"
+              ],
+              "note": "Manufacturer page uses both 1100 Wh in prose and 1110 Wh in the full specification; retain the exact table value 1110 Wh and record the rounded prose figure as a discrepancy."
+            },
+            {
+              "url": "https://device.report/m/15c21f5faf7c4b946395bd8596be32a778817c729ce71cdcc1f10e7f53ae463f_optim.pdf#page=6",
+              "publisher": "NOSFET manual (hosted by device.report)",
+              "source_type": "manual",
+              "supports": [
+                "Samsung INR21700 50S",
+                "126 V",
+                "1110 Wh",
+                "126 V charger"
+              ],
+              "note": "The manual is hosted by a third-party document site; it independently agrees with the manufacturer page."
+            }
+          ],
+          "repository_topology_evidence": "docs/protocol-source-audit.md",
+          "caveats": [
+            "The manufacturer page's prose says 1100 Wh while its full-spec table says 1110 Wh; the manual gives 1110 Wh. Do not calculate or normalize a substitute advertised figure.",
+            "Aero Smart BMS cell pages provide cell-level evidence; repository source audit records 30s2p. Nominal pack voltage is not published in the cited manufacturer material and is left unknown."
+          ],
+          "voltages": [
+            {
+              "value_v": 126,
+              "basis": "marketed",
+              "source_note": "NOSFET calls the system 126 V; its page also specifies a 126 V charger. The marketing figure is recorded as published, not reclassified as nominal."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not published in cited manufacturer sources."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "Begode",
+        "model": "Falcon",
+        "support_tier": "registered_read_only"
+      },
+      "brand": "Begode",
+      "model": "Falcon",
+      "variants": [
+        {
+          "name": "Falcon 50GB",
+          "stock": true,
+          "advertised_wh": 900,
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 24,
+            "parallel_cells": null,
+            "cell_chemistry": "50GB",
+            "evidence": "Manufacturer offers 50GB cells. Local protocol evidence and decoder use the 100.8 V Falcon profile (24 series-cell slots); no parallel count is established."
+          },
+          "sources": [
+            {
+              "url": "https://www.begode.com/products/falcon",
+              "publisher": "Begode",
+              "source_type": "manufacturer",
+              "supports": [
+                "100 V marketed platform",
+                "900 Wh",
+                "50GB cell option",
+                "2-parallel / 2-series wording"
+              ],
+              "note": "Begode's phrase '2-Parallel / 2-Series Power Architecture' is ambiguous and inconsistent with EUC cell-series nomenclature and 24S protocol evidence; it is not treated as a literal cell topology."
+            }
+          ],
+          "repository_topology_evidence": "docs/begode-falcon-protocol-evidence.md",
+          "caveats": [
+            "The standard Falcon in repository hardware evidence has no smart BMS, so cell count is protocol/model evidence, not a smart-BMS reported configuration.",
+            "Begode's currently published '2P2S' wording does not establish the full pack topology. Parallel count remains unknown."
+          ],
+          "voltages": [
+            {
+              "value_v": 100,
+              "basis": "marketed",
+              "source_note": "Begode labels the platform 100 V."
+            },
+            {
+              "value_v": 100.8,
+              "basis": "full_charge",
+              "source_note": "Local protocol evidence records 100.8 V as the full voltage value used by its reference decoder."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not published in cited manufacturer sources."
+            }
+          ]
+        },
+        {
+          "name": "Falcon 50S",
+          "stock": true,
+          "advertised_wh": 900,
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 24,
+            "parallel_cells": null,
+            "cell_chemistry": "50S",
+            "evidence": "Manufacturer offers 50S cells. Local protocol evidence and decoder use the 100.8 V Falcon profile (24 series-cell slots); no parallel count is established."
+          },
+          "sources": [
+            {
+              "url": "https://www.begode.com/products/falcon",
+              "publisher": "Begode",
+              "source_type": "manufacturer",
+              "supports": [
+                "100 V marketed platform",
+                "900 Wh",
+                "50S cell option",
+                "2-parallel / 2-series wording"
+              ],
+              "note": "Begode's phrase '2-Parallel / 2-Series Power Architecture' is ambiguous and inconsistent with EUC cell-series nomenclature and 24S protocol evidence; it is not treated as a literal cell topology."
+            }
+          ],
+          "repository_topology_evidence": "docs/begode-falcon-protocol-evidence.md",
+          "caveats": [
+            "The standard Falcon in repository hardware evidence has no smart BMS, so cell count is protocol/model evidence, not a smart-BMS reported configuration.",
+            "Begode's currently published '2P2S' wording does not establish the full pack topology. Parallel count remains unknown."
+          ],
+          "voltages": [
+            {
+              "value_v": 100,
+              "basis": "marketed",
+              "source_note": "Begode labels the platform 100 V."
+            },
+            {
+              "value_v": 100.8,
+              "basis": "full_charge",
+              "source_note": "Local protocol evidence records 100.8 V as the full voltage value used by its reference decoder."
+            },
+            {
+              "value_v": null,
+              "basis": "nominal",
+              "source_note": "Not published in cited manufacturer sources."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "coverage": {
+    "registered_models": [
+      "NOSFET Aero",
+      "Begode Falcon"
+    ],
+    "read_only_profiles_in_scope": [
+      "NOSFET Aero",
+      "Begode Falcon"
+    ],
+    "other_vehicle_support": "Generic VESC read-only/control flows describe vehicle types rather than fixed factory makes and models; custom builds have no stock pack spec.",
+    "coverage_gaps": [
+      {
+        "repository_identity": {
+          "manufacturer": "VESC",
+          "model": "custom or user-built vehicle",
+          "support_tier": "generic_custom_configuration"
+        },
+        "reason": "No single advertised stock battery exists for a custom VESC vehicle. Use its own configured battery capacity or verified pack data; do not infer from controller/model category.",
+        "sources_consulted": [
+          "https://docs.refloat.com/",
+          "https://www.vesc-project.com/"
+        ]
+      },
+      {
+        "repository_identity": {
+          "manufacturer": "Veteran/LeaperKim/NOSFET family",
+          "model": "unresolved or unregistered family members",
+          "support_tier": "family_only_or_provisional_read_only"
+        },
+        "reason": "The repository implements the shared Veteran/LeaperKim/NOSFET protocol family, but the bundled static model registry contains only NOSFET Aero (wire model ID 43). Family-only identification and unknown model IDs do not establish a stock model/variant, so no advertised capacity is assigned.",
+        "sources_consulted": [
+          "repository:crates/cutout-protocols/registry/models.json",
+          "repository:crates/cutout-protocols/src/identification.rs"
+        ]
+      },
+      {
+        "repository_identity": {
+          "manufacturer": "Begode",
+          "model": "Falcon Pro",
+          "support_tier": "not_registered_or_hardware_verified"
+        },
+        "reason": "The local protocol evidence discusses Falcon Pro only as an untested reference-app comparison; the current static registry supports standard Falcon only. Do not apply Pro pack data to Falcon.",
+        "sources_consulted": [
+          "repository:docs/begode-falcon-protocol-evidence.md",
+          "https://www.begode.com/products/falcon"
+        ]
+      }
+    ]
+  },
+  "exceptions": [
+    {
+      "model": "Custom VESC build",
+      "capacity_source": "That build's configured battery capacity or independently verified pack data; never infer a pack from the controller model or vehicle category."
+    }
+  ]
+}
