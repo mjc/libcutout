@@ -140,9 +140,11 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertFalse(geometry.trailGlowPath.isEmpty)
         XCTAssertFalse(geometry.trailFillPath.isEmpty)
 
-        func renderBackdropBytes() throws -> Data {
+        func renderBackdropBytes(isStale: Bool = false) throws -> Data {
             let renderer = ImageRenderer(
-                content: RideHorizonBackdrop().frame(width: 390, height: 470)
+                content: RideHorizonBackdrop(isStale: isStale, animationPhase: isStale ? nil : 0).frame(
+                    width: 390, height: 470
+                )
             )
             renderer.scale = 1
             let cgImage = try XCTUnwrap(renderer.cgImage)
@@ -151,7 +153,19 @@ final class RideCockpitTests: XCTestCase {
             return cfData as Data
         }
 
-        XCTAssertEqual(try renderBackdropBytes(), try renderBackdropBytes())
+        func assertFramesMatch(_ lhs: Data, _ rhs: Data, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(lhs.count, rhs.count, file: file, line: line)
+            // CoreGraphics linear gradients on macOS can dither adjacent 8-bit steps by ±1 LSB;
+            // any geometric or animation drift shifts pixels by far more than 1 channel unit.
+            let maxChannelDelta = zip(lhs, rhs).reduce(into: 0) { maxDelta, pair in
+                let delta = abs(Int(pair.0) - Int(pair.1))
+                if delta > maxDelta { maxDelta = delta }
+            }
+            XCTAssertLessThanOrEqual(maxChannelDelta, 1, file: file, line: line)
+        }
+
+        assertFramesMatch(try renderBackdropBytes(), try renderBackdropBytes())
+        assertFramesMatch(try renderBackdropBytes(isStale: true), try renderBackdropBytes(isStale: true))
     }
 
     func testHorizonPortraitLayoutUsesOfferedHeightAndReferenceAnchors() throws {
