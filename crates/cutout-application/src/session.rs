@@ -382,6 +382,12 @@ impl ApplicationDeviceSession {
     pub fn raw_settings_snapshot(&self) -> RawSettingsSnapshot {
         self.protocol.raw_settings_snapshot()
     }
+    /// Rated pack energy for this verified connection, if resolved.
+    #[must_use]
+    pub fn ride_pack_energy(&self) -> Option<cutout_core::Energy> {
+        self.protocol.ride_pack_energy()
+    }
+
     /// Latest protocol telemetry snapshot.
     #[must_use]
     pub fn telemetry_snapshot(&self) -> Option<cutout_core::TelemetrySnapshotDto> {

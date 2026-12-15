@@ -115,6 +115,10 @@ pub struct DeviceConnectionStep {
     pub result: DeviceSessionStep,
     /// Latest normalized telemetry.
     pub telemetry: TelemetrySnapshotDto,
+    /// Stock or configured pack energy selected for this specific connection.
+    pub pack_energy: Option<cutout_core::Energy>,
+    /// Series count explicitly reported by the connected BMS, independent of page length.
+    pub reported_series_cells: Option<cutout_core::SeriesCount>,
     /// Effective user geometry retained atomically with this step's telemetry.
     pub vesc_drivetrain_context: Option<cutout_core::VescDrivetrainProfile>,
     /// Configured profiles retained with this exact step; CAN entries are not effective telemetry.
@@ -215,6 +219,7 @@ pub struct DeviceConnectionSession {
     /// Bounded buffered catalog detection prefix chunks replayed once after `LinkUp`.
     pending_catalog_buffered_prefix: PendingCatalogBufferedPrefix,
     last_input_at: MonotonicTimestamp,
+    reported_series_cells: Option<cutout_core::SeriesCount>,
     vesc_board_profile: Option<crate::VescBoardProfile>,
     user_vesc_drivetrains: std::collections::BTreeMap<
         cutout_core::VescDrivetrainTarget,
@@ -520,6 +525,7 @@ impl DeviceConnectionSession {
         self.retain_detection();
         self.invalidated_capture_attempt = None;
         self.last_input_at = at;
+        self.reported_series_cells = None;
         self.vesc_board_profile = None;
         self.user_vesc_drivetrains.clear();
         self.user_vehicle_classification = None;
@@ -876,6 +882,41 @@ impl DeviceConnectionSession {
         true
     }
 
+    /// Selects rated energy for the ordinary distance estimate on the verified connection.
+    /// A standalone BMS never identifies a vehicle, and partial cell pages cannot supply
+    /// a series count or the number of parallel strings.
+    #[must_use]
+    pub fn ride_pack_energy(&self) -> Option<cutout_core::Energy> {
+        if self.state.connection.snapshot().readiness != ConnectionReadiness::Verified {
+            return None;
+        }
+        let identity = self.device.as_ref()?.identity();
+        let series = self
+            .reported_series_cells
+            .map(|count| u16::from(count.get()));
+        if identity.protocol == ProtocolFamily::Vesc {
+            let profile = self.vesc_board_profile?;
+            if let Some(count) = self.reported_series_cells
+                && profile.battery_profile?.series_cells != count
+            {
+                return None;
+            }
+            return profile.configured_pack_energy;
+        }
+        let wh = if let Some(model) = identity.model {
+            crate::stock_pack_capacity_wh(model, series, None)
+        } else if identity.protocol == ProtocolFamily::VeteranLeaperkimNosfet
+            && let cutout_core::ProtocolModelIdentityEvidence::ModelId(id) =
+                self.state.identity.protocol_model
+            && id.family == identity.protocol
+        {
+            crate::veteran_stock_pack_capacity_wh(id.model_id, series, None)
+        } else {
+            None
+        };
+        wh.map(cutout_core::Energy::from_watt_hours)
+    }
+
     /// Selects usable capacity only for the protocol established in this attempt.
     #[must_use]
     pub fn default_charge_profile(&self) -> Option<cutout_core::ChargeProfile> {
@@ -1209,6 +1250,7 @@ impl DeviceConnectionSession {
                 received_at,
             );
         }
+        self.observe_bms_configuration(&result.outputs);
         self.observe_phone_drive_fault(&result.outputs);
         if let SessionInputDto::LinkDown = input {
             self.cancel_phone_drive(cutout_core::PhoneDriveCancelReason::ConnectionChanged);
@@ -1222,10 +1264,24 @@ impl DeviceConnectionSession {
             session: self.snapshot(),
             result,
             telemetry,
+            pack_energy: self.ride_pack_energy(),
+            reported_series_cells: self.reported_series_cells,
             vesc_drivetrain_context: self.effective_vesc_drivetrain_context(),
             configured_vesc_drivetrains: self.configured_vesc_drivetrains(token),
             diagnostics,
         })
+    }
+
+    fn observe_bms_configuration(&mut self, outputs: &[SessionOutput]) {
+        for output in outputs {
+            if let SessionOutput::Event(DeviceEvent::ReadOnlyResponse(ReadOnlyResponse::Battery(
+                page,
+            ))) = output
+                && let Some(count) = page.reported_series_cells()
+            {
+                self.reported_series_cells = Some(count);
+            }
+        }
     }
 
     fn filter_catalog_subscribe_outputs(
@@ -2614,6 +2670,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rated_energy_uses_firmware_identity_for_non_registry_wheels() {
+        for (model_id, expected_wh) in [(5_u16, Some(2_700)), (41, None)] {
+            let mut owner = DeviceConnectionSession::default();
+            let token = begin(&mut owner, "NF2557");
+            let mut bytes = [0_u8; 42];
+            bytes[..4].copy_from_slice(&[0xdc, 0x5a, 0x5c, 38]);
+            bytes[28..30].copy_from_slice(&(model_id * 1000).to_be_bytes());
+            let _ = owner
+                .observe_for_attempt(&token, DeviceDetectionEvent::Notification { bytes: &bytes });
+            owner.resolve(&token, false, MonotonicTimestamp::new(1));
+            assert_eq!(owner.ride_pack_energy(), None);
+            owner.resolve(&token, true, MonotonicTimestamp::new(2));
+            assert!(owner.state.connection.is_verified(&token));
+            assert_eq!(
+                owner
+                    .ride_pack_energy()
+                    .map(cutout_core::Energy::as_watt_hours),
+                expected_wh
+            );
+        }
+    }
+
+    #[test]
+    fn rated_energy_tracks_the_verified_attempt_and_bms_configuration() {
+        let mut owner = DeviceConnectionSession::default();
+        let token = connected_aero(&mut owner);
+        let step = owner.ingest(&token, &aero_mode_telemetry(10)).unwrap();
+        assert_eq!(
+            step.pack_energy.map(cutout_core::Energy::as_watt_hours),
+            Some(1110)
+        );
+        owner.reported_series_cells = Some(cutout_core::SeriesCount::new(24));
+        assert_eq!(owner.ride_pack_energy(), None);
+        owner.disconnect();
+        assert_eq!(owner.ride_pack_energy(), None);
+        let _ = connected_aero(&mut owner);
+        assert_eq!(owner.reported_series_cells, None);
+        assert!(owner.ride_pack_energy().is_some());
+    }
+
     pub(super) fn connected_aero(owner: &mut DeviceConnectionSession) -> ConnectionAttemptToken {
         let token = begin(owner, "A");
         let mut frame = vec![0_u8; 42];
@@ -2832,6 +2929,7 @@ mod tests {
         jbd_frame.extend_from_slice(&[0_u8; 27]);
         jbd_frame[4..6].copy_from_slice(&5040_u16.to_be_bytes());
         jbd_frame[23] = 85;
+        jbd_frame[25] = 14;
         let sum = crate::wire_crc::twos_complement_sum16(&jbd_frame[2..]);
         jbd_frame.extend_from_slice(&sum.to_be_bytes());
         jbd_frame.push(0x77);
@@ -2879,6 +2977,25 @@ mod tests {
         assert_eq!(
             jbd_owner.next_wakeup_at(&token, true),
             Some(MonotonicTimestamp::new(2_110))
+        );
+        let step = jbd_owner
+            .ingest(
+                &token,
+                &SessionInputDto::Notification {
+                    channel: JBD_NOTIFY_CHANNEL.as_bytes(),
+                    service: Some(JBD_SERVICE_CHANNEL.as_bytes()),
+                    bytes: jbd_frame,
+                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 120 },
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            step.reported_series_cells,
+            Some(cutout_core::SeriesCount::new(14))
+        );
+        assert_eq!(
+            step.pack_energy, None,
+            "a standalone BMS does not identify a vehicle"
         );
     }
 

@@ -801,6 +801,8 @@ impl DeviceConnectionSession {
             session: self.snapshot(),
             result: device.phone_drive_step()?,
             telemetry: device.current_snapshot(),
+            pack_energy: self.ride_pack_energy(),
+            reported_series_cells: self.reported_series_cells,
             vesc_drivetrain_context: self.effective_vesc_drivetrain_context(),
             configured_vesc_drivetrains: self.configured_vesc_drivetrains(token),
             diagnostics: device.diagnostics(),

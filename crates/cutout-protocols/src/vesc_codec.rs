@@ -576,6 +576,9 @@ pub struct VescBoardProfile {
     /// Optional usable pack capacity, including its original evidence.
     pub charge_profile: Option<cutout_core::ChargeProfile>,
 
+    /// Pack energy supplied by a configuration specific to this board.
+    pub configured_pack_energy: Option<cutout_core::Energy>,
+
     /// True when this profile should calculate speed from eRPM.
     pub calculates_speed: bool,
 
@@ -637,6 +640,7 @@ impl VescBoardProfile {
             wheel_circumference,
             battery_profile: None,
             charge_profile: None,
+            configured_pack_energy: None,
             calculates_speed: true,
             reports_battery_current: false,
         }
