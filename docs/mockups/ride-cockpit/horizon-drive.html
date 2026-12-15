@@ -1,0 +1,1368 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Cutout · Horizon Balance and Drive</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: var(--font-sans, system-ui, sans-serif);
+        color: var(--foreground, CanvasText);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 1120px;
+      }
+      nav,
+      section,
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      nav {
+        margin: 10px auto 7px;
+      }
+      section {
+        margin: 0 auto 14px;
+      }
+      select,
+      button {
+        font: inherit;
+        font-size: 13px;
+        font-weight: 560;
+        color: inherit;
+        cursor: pointer;
+        border: 1px solid var(--border, #87878750);
+        background: var(--secondary, transparent);
+        border-radius: 10px;
+        min-height: 36px;
+        padding: 7px 11px;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 3px solid var(--ring, #da8158);
+        outline-offset: 2px;
+      }
+      button[aria-pressed="true"] {
+        background: var(--foreground, CanvasText);
+        color: var(--background, Canvas);
+      }
+      button:hover,
+      select:hover {
+        border-color: currentColor;
+      }
+      main {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 15px 10px;
+      }
+      figure {
+        margin: 0;
+        min-width: 0;
+      }
+      .phone {
+        padding: 0;
+        display: block;
+        width: 100%;
+        border: 0;
+        border-radius: 7.5% / 3.6%;
+        background: #121019;
+        overflow: hidden;
+        cursor: zoom-in;
+        box-shadow: 0 0 0 1px #85819266;
+      }
+      .phone svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      figcaption {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        justify-content: center;
+        margin-top: 7px;
+        font-weight: 620;
+        font-size: 13px;
+      }
+      figcaption span {
+        font-weight: 450;
+        opacity: 0.76;
+      }
+      main.zoom {
+        grid-template-columns: minmax(0, 390px);
+        justify-content: center;
+      }
+      .zoom .phone {
+        cursor: zoom-out;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      footer {
+        font-size: 12px;
+        line-height: 1.45;
+        margin: 12px 0;
+        text-align: center;
+        opacity: 0.8;
+      }
+      @media (max-width: 600px) {
+        main {
+          grid-template-columns: 1fr;
+          max-width: 390px;
+          margin: auto;
+        }
+        button,
+        select {
+          padding: 6px 8px;
+          font-size: 12px;
+        }
+        nav,
+        section {
+          gap: 4px;
+        }
+      }
+      /* Horizon animation and vector drawing routines from the original Ride study. */
+      .sky-drift {
+        animation: drift 14s ease-in-out infinite alternate;
+      }
+      .veil {
+        animation: shimmer 6s ease-in-out infinite alternate;
+      }
+      .starlight {
+        animation: twinkle 4s ease-in-out infinite alternate;
+      }
+      .traveler {
+        animation: ride 7s linear infinite;
+        stroke-dasharray: 5 95;
+        stroke-linecap: round;
+      }
+      .particle {
+        animation: fall linear infinite;
+      }
+      .firefly {
+        animation: flicker ease-in-out infinite;
+      }
+      @keyframes drift {
+        from {
+          transform: translateX(-15px);
+        }
+        to {
+          transform: translateX(20px);
+        }
+      }
+      @keyframes shimmer {
+        from {
+          transform: translate(-8px, -5px) skewY(-2deg);
+          opacity: 0.32;
+        }
+        to {
+          transform: translate(3px, 10px) skewY(2deg);
+          opacity: 0.87;
+        }
+      }
+      @keyframes twinkle {
+        from {
+          opacity: 0.39;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes ride {
+        from {
+          stroke-dashoffset: -95;
+          opacity: 0;
+        }
+        10%,
+        85% {
+          opacity: 0.92;
+        }
+        to {
+          stroke-dashoffset: 5;
+          opacity: 0;
+        }
+      }
+      @keyframes fall {
+        0% {
+          opacity: 0;
+          transform: translate(0, 0) rotate(0deg);
+        }
+        17% {
+          opacity: 0.95;
+        }
+        42% {
+          transform: translate(19px, 61px) rotate(145deg);
+        }
+        70% {
+          transform: translate(9px, 99px) rotate(247deg);
+          opacity: 0.83;
+        }
+        100% {
+          opacity: 0;
+          transform: translate(41px, 148px) rotate(385deg);
+        }
+      }
+      @keyframes flicker {
+        0%,
+        100% {
+          opacity: 0;
+          transform: translate(0, 0);
+        }
+        35% {
+          opacity: 1;
+          transform: translate(8px, -11px);
+        }
+        75% {
+          opacity: 0.44;
+          transform: translate(-7px, -25px);
+        }
+      }
+
+      .flow {
+        animation: flow 1.7s ease-in-out infinite;
+      }
+      @keyframes flow {
+        0% {
+          transform: scaleX(0.05);
+          opacity: 0;
+        }
+        30% {
+          opacity: 1;
+        }
+        100% {
+          transform: scaleX(1);
+          opacity: 0;
+        }
+      }
+      [data-stop] *,
+      body.paused svg * {
+        animation-play-state: paused !important;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        svg * {
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav aria-label="Ride examples"></nav>
+    <section aria-label="Preview controls">
+      <select id="season" aria-label="Season"></select
+      ><select id="time" aria-label="Time of day"></select>
+      <button id="units" aria-label="Switch distance units">mi / mph</button>
+      <button id="play">Play ride</button><button id="motion">Pause motion</button>
+    </section>
+    <main aria-label="Simulated Ride screens"></main>
+    <footer>Simulated readings · Select a screen to enlarge it</footer>
+    <script>
+      const seq = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+      const txt = (x, y, str, size, color = "#fff", w = 500, anchor = "start", ls = 0, extra = "") =>
+        '<text x="' +
+        x +
+        '" y="' +
+        y +
+        '" text-anchor="' +
+        anchor +
+        '" font-size="' +
+        size +
+        '" font-weight="' +
+        w +
+        '" fill="' +
+        color +
+        '" letter-spacing="' +
+        ls +
+        '" ' +
+        extra +
+        ">" +
+        str +
+        "</text>";
+      const path = (d, fill, stroke = "none", sw = 1, extra = "") =>
+        '<path d="' +
+        d +
+        '" fill="' +
+        fill +
+        '" stroke="' +
+        stroke +
+        '" stroke-width="' +
+        sw +
+        '" ' +
+        extra +
+        "/>";
+      const line = (x, y, x2, y2, c, w = 1, ex = "") =>
+        path("M" + x + " " + y + "L" + x2 + " " + y2, "none", c, w, ex);
+      const rect = (x, y, w, h, c, r = 0, ex = "") =>
+        '<rect x="' +
+        x +
+        '" y="' +
+        y +
+        '" width="' +
+        w +
+        '" height="' +
+        h +
+        '" fill="' +
+        c +
+        '" rx="' +
+        r +
+        '" ' +
+        ex +
+        "/>";
+      const dot = (x, y, r, c, ex = "") =>
+        '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + c + '" ' + ex + "/>";
+      const grad = (id, colors, dir = 'x2="0" y2="1"', offsets = []) =>
+        '<linearGradient id="' +
+        id +
+        '" ' +
+        dir +
+        ">" +
+        colors
+          .map(
+            (c, i) =>
+              '<stop offset="' + (offsets[i] ?? i / (colors.length - 1)) + '" stop-color="' + c + '"/>',
+          )
+          .join("") +
+        "</linearGradient>";
+      const group = (transform, str) => '<g transform="' + transform + '">' + str + "</g>";
+
+      const icons = [
+        "M3 18a10 10 0 1 1 18 0H3ZM12 13l5-6M5 12h1m6-7v1m6 6h1",
+        "M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17",
+        "M4 2v6m0 5v9M12 2v11m0 5v4M20 2v3m0 5v12M2 8h4v5H2zM10 13h4v5h-4zM18 5h4v5h-4z",
+        "M4 12h.1m7.9 0h.1m7.9 0h.1",
+        "M2 6h10m5 0h5M2 18h4m5 0h11M12 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0",
+        "M5 5l14 14M19 5L5 19",
+      ];
+      function icon(i, x, y, c, s = 1) {
+        return group(
+          "translate(" + x + " " + y + ") scale(" + s + ")",
+          path(icons[i], "none", c, i === 3 ? 4 : 1.9, 'stroke-linecap="round" stroke-linejoin="round"'),
+        );
+      }
+      function tabs(c, dim) {
+        return (
+          line(22, 722, 368, 722, dim, 1, 'opacity=".25"') +
+          seq(4, (i) => {
+            let x = 56 + i * 93,
+              ink = i === 0 ? c : dim;
+            return (
+              icon(i, x - 12, 741, ink) +
+              txt(x, 784, ["Ride", "Map", "Tune", "More"][i], 13, ink, 600, "middle")
+            );
+          }) +
+          rect(137, 803, 116, 4, dim, 2, 'opacity=".54"')
+        );
+      }
+      function logo(x, y, color) {
+        return group(
+          "translate(" + x + " " + y + ")",
+          path("M27 1H12L0 13V25H15L22 18H8V15L15 8H21Z M27 10L12 25H20L27 18Z", color),
+        );
+      }
+      function warningLight(id, state) {
+        if (!state) return "";
+        const tint = state === 2 ? "#ff3626" : "#ff9f16";
+        const strength = state === 2 ? 0.52 : 0.38;
+        const falloff = [strength, 0.1, 0, 0, 0.1, strength];
+        function light(axis, dir, positions) {
+          const name = id + axis;
+          const stops = falloff
+            .map(
+              (alpha, i) =>
+                '<stop offset="' +
+                positions[i] +
+                '" stop-color="' +
+                tint +
+                '" stop-opacity="' +
+                alpha +
+                '"/>',
+            )
+            .join("");
+          return (
+            '<defs><linearGradient id="' +
+            name +
+            '" ' +
+            dir +
+            ">" +
+            stops +
+            "</linearGradient></defs>" +
+            rect(0, 0, 390, 814, "url(#" + name + ")")
+          );
+        }
+        return (
+          rect(0, 0, 390, 814, tint, 0, 'opacity="' + (state === 2 ? 0.105 : 0.055) + '"') +
+          light("sides", 'x2="1" y2="0"', [0, 0.08, 0.24, 0.76, 0.92, 1]) +
+          light("ends", 'x2="0" y2="1"', [0, 0.05, 0.17, 0.83, 0.95, 1])
+        );
+      }
+      function warningEdge(state, alertColor) {
+        if (!state) return "";
+        const width = state === 2 ? 5 : 2.5;
+        return rect(
+          width / 2,
+          width / 2,
+          390 - width,
+          814 - width,
+          "none",
+          29 - width / 2,
+          'stroke="' + alertColor + '" stroke-width="' + width + '" pointer-events="none"',
+        );
+      }
+      const seasons = ["Spring", "Summer", "Autumn", "Winter"];
+      const times = ["Dawn", "Sunrise", "Morning", "Noon", "Afternoon", "Sunset", "Dusk", "Night"];
+      const skies = {
+        Dawn: {
+          sky: ["#0e193c", "#253467", "#665494", "#e69ca7", "#ffdfab"],
+          hills: ["#b37798", "#755782", "#423d68", "#282744", "#1f1b36"],
+          stars: 84,
+          celestial: [82, 228, 17],
+        },
+        Sunrise: {
+          sky: ["#201936", "#5c385b", "#a0505f", "#ffac66", "#fff5ac"],
+          hills: ["#f09a62", "#b55857", "#773850", "#4a2748", "#2c1f35"],
+          stars: 18,
+          celestial: [113, 301, 49],
+        },
+        Morning: {
+          sky: ["#79b9e4", "#a9def1", "#f7eadb", "#fff6d6", "#fff2cf"],
+          hills: ["#a2b9b9", "#779b9c", "#466e80", "#2f485f", "#1b293e"],
+          stars: 0,
+          celestial: [61, 231, 32],
+        },
+        Noon: {
+          sky: ["#59b9f4", "#7dd4f9", "#a8e4f7", "#ccf6ff", "#e3f9ff"],
+          hills: ["#7bb3cf", "#528fae", "#376387", "#263f63", "#142038"],
+          stars: 0,
+          celestial: [211, 58, 20],
+        },
+        Afternoon: {
+          sky: ["#84becc", "#a5d0ce", "#ffdfa6", "#ffcd78", "#ffaf5b"],
+          hills: ["#db9e65", "#a27059", "#725055", "#44364b", "#251d34"],
+          stars: 0,
+          celestial: [327, 232, 37],
+        },
+        Sunset: {
+          sky: ["#161326", "#3c2e54", "#9b5873", "#ff966e", "#ffcc82"],
+          hills: ["#dc7565", "#a54f5e", "#733b56", "#452a47", "#261d34"],
+          stars: 61,
+          celestial: [270, 303, 57],
+        },
+        Dusk: {
+          sky: ["#0a0b29", "#262154", "#54347f", "#a2539c", "#ff906c"],
+          hills: ["#995897", "#663d80", "#392862", "#211c42", "#181630"],
+          stars: 112,
+          celestial: [314, 227, 21],
+        },
+        Night: {
+          sky: ["#030918", "#07122c", "#0d2050", "#214576", "#3d7399"],
+          hills: ["#34557e", "#243862", "#19254b", "#121932", "#101527"],
+          stars: 180,
+          celestial: [286, 242, 32],
+        },
+      };
+      const landscapes = {
+        Spring: {
+          accent: "#ffadca",
+          tint: "#ffafce",
+          hills: ["#ecc3d5", "#92657c", "#624052", "#3b2b46", "#26182e"],
+          leaves: ["#ffdfeb", "#f9a5c1", "#c45e88", "#963e69"],
+        },
+        Summer: {
+          accent: "#ffad83",
+          tint: "#ffdc89",
+          hills: ["#95cebf", "#429e8b", "#1d736c", "#115253", "#122e38"],
+        },
+        Autumn: {
+          accent: "#ffc066",
+          tint: "#ffb95d",
+          hills: ["#ffb946", "#d67022", "#993916", "#622021", "#301a27"],
+          leaves: ["#ffd876", "#ff972a", "#e84919", "#a32217"],
+        },
+        Winter: {
+          accent: "#a4e4ff",
+          tint: "#8bddff",
+          hills: ["#d0ebff", "#90b7de", "#537eaf", "#2b507e", "#172c51"],
+        },
+      };
+      let season = "Summer",
+        time = "Sunset";
+      function blend(a, b, amount) {
+        const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+        const end = rgb(b);
+        return (
+          "#" +
+          rgb(a)
+            .map((v, i) =>
+              Math.round(v + (end[i] - v) * amount)
+                .toString(16)
+                .padStart(2, "0"),
+            )
+            .join("")
+        );
+      }
+      function sceneColors(season, time) {
+        const light = skies[time],
+          land = landscapes[season];
+        const day = light.stars === 0,
+          night = time === "Night",
+          original = season === "Summer" && time === "Sunset";
+        const weight = original ? 0 : night ? 0.24 : day ? 0.75 : time === "Dusk" ? 0.35 : 0.5;
+        const sky = light.sky.map((color, i) =>
+          blend(color, land.tint, original ? 0 : (i + 1) * (night ? 0.009 : 0.042)),
+        );
+        if (!day) sky[2] = blend(sky[2], "#191035", 0.24);
+        const hills = light.hills.map((color, i) => blend(color, land.hills[i], weight));
+        const ink = day ? "#102238" : "#fff5e8";
+        return { ...light, ...land, day, night, original, sky, hills, ink };
+      }
+      function lighting(time, season, p, rand) {
+        const [x, y, r] = p.celestial;
+        const crescent = time === "Dawn" || time === "Dusk";
+        const moon = crescent || p.night;
+        const haze = moon ? "#98c9ff" : p.day ? "#ffffed" : "#ffe997";
+        const halo =
+          '<radialGradient id="halo"><stop stop-color="' +
+          haze +
+          '" stop-opacity="' +
+          (moon ? 0.43 : 0.87) +
+          '"/><stop offset="1" stop-color="' +
+          (moon ? "#89a9ff" : p.day ? "#fffbe0" : "#ff9345") +
+          '" stop-opacity="0"/></radialGradient>';
+        const sun = grad(
+          "sun",
+          moon
+            ? ["#ffffff", "#d4edff", "#b5d6ff"]
+            : p.day
+              ? ["#ffffff", "#fffde5"]
+              : ["#fffecd", "#ffe5a1", "#ffa36a"],
+        );
+        let scene =
+          "<defs>" +
+          halo +
+          sun +
+          "</defs>" +
+          rect(0, 0, 390, 358, "url(#sky)") +
+          dot(x, y + (p.original ? 11 : 0), p.original ? 176 : r * 3.1, "url(#halo)");
+        if (p.night && season === "Winter") {
+          scene += "<defs>" + grad("aurora", ["#63ffee00", "#58ffd994", "#b2ffe393"]) + "</defs>";
+          scene += path(
+            "M-15 75 Q70 52 146 115 T404 38 L402 156 C310 172 267 218 194 205 S98 98 -15 164Z",
+            "url(#aurora)",
+            "none",
+            1,
+            'filter="url(#glow)" class="veil" opacity=".64"',
+          );
+          scene += path(
+            "M-10 114 C119 50 141 255 400 126 L400 194 Q279 267 154 208 T-10 213Z",
+            "url(#aurora)",
+            "none",
+            1,
+            'filter="url(#glow)" class="veil" style="animation-delay:-3s" opacity=".45"',
+          );
+        }
+        scene +=
+          '<g class="starlight">' +
+          seq(p.stars, () =>
+            dot(
+              rand() * 390,
+              rand() * (p.night ? 310 : 225),
+              0.35 + rand() * (p.night ? 1 : 0.66),
+              "white",
+              'opacity="' + (0.1 + rand() * (p.night ? 0.84 : 0.5)) + '"',
+            ),
+          ) +
+          "</g>";
+        if (crescent) {
+          scene += group(
+            "translate(" + x + " " + y + ") scale(" + (time === "Dawn" ? -1 : 1) + " 1)",
+            path(
+              "M0 -" +
+                r +
+                "a" +
+                r +
+                " " +
+                r +
+                " 0 1 1 -" +
+                r +
+                " " +
+                r +
+                "Q" +
+                r * 0.4 +
+                " " +
+                r * 0.15 +
+                " 0 -" +
+                r +
+                "Z",
+              "#fff7df",
+            ),
+          );
+        } else scene += dot(x, y, r, "url(#sun)");
+        if (p.day) {
+          const cloud =
+            "M0 0Q6 -7 23 -6Q32 -19 43 -15Q54 -40 79 -22Q89 -23 97 -11Q118 -12 121 -6Q132 -6 144 0Z";
+          const shift = time === "Morning" ? 65 : time === "Afternoon" ? -80 : 0;
+          scene +=
+            '<g class="sky-drift">' +
+            seq(6, (i) =>
+              group(
+                "translate(" +
+                  (-93 + i * 81 + shift) +
+                  " " +
+                  (235 + rand() * 55) +
+                  ") scale(" +
+                  (0.46 + rand() * 0.76) +
+                  ")",
+                path(cloud, "#fffefa", "none", 1, 'opacity=".77"'),
+              ),
+            ) +
+            "</g>";
+          scene += seq(5, (i) =>
+            group(
+              "translate(" +
+                ((time === "Morning" ? 256 : 91) + i * 13) +
+                " " +
+                (245 + Math.abs(2 - i) * 5 + rand() * 5) +
+                ") scale(" +
+                (0.52 + rand() * 0.64) +
+                ")",
+              path("M-7 -2Q-2 -3 0 2Q3 -3 8 -2", "none", "#29415a", 1.4),
+            ),
+          );
+        } else if (!p.night)
+          scene +=
+            '<g class="sky-drift">' +
+            seq(13, () =>
+              rect(
+                rand() * 350,
+                236 + rand() * 81,
+                32 + rand() * 98,
+                0.45 + rand() * 1.4,
+                "#fff1be",
+                1,
+                'opacity=".28"',
+              ),
+            ) +
+            "</g>";
+        return scene;
+      }
+      function particlesForSeason(season, p, rand) {
+        const summer = season === "Summer";
+        const winter = season === "Winter";
+        const particles = seq(winter ? 56 : summer ? 18 : 23, (i) => {
+          const x = rand() * 420 - 35,
+            y = summer ? 365 + rand() * 84 : winter ? 276 + rand() * 40 : 300 + rand() * 17;
+          const style =
+            'class="' +
+            (summer ? "firefly" : "particle") +
+            '" style="animation-delay:-' +
+            (rand() * 12).toFixed(2) +
+            "s;animation-duration:" +
+            (4 + rand() * 6).toFixed(2) +
+            's"';
+          let shape;
+          if (winter) shape = dot(0, 0, 0.6 + rand() * 1.4, "#f6fcff");
+          else if (summer) shape = dot(0, 0, 4, "#ffe680", 'opacity=".2"') + dot(0, 0, 1.25, "#fff0a6");
+          else if (season === "Spring") shape = path("M-4 1Q0 -5 4 -2Q4 2 -4 1", "#ffcee6");
+          else shape = path("M-4 0L-3 -2L-1 -1L0 -5L2 -2L4 -3L3 0L5 1L0 3Z", p.leaves[i % 3]);
+          return group(
+            "translate(" + Math.round(x) + " " + Math.round(y) + ")",
+            "<g " + style + ">" + shape + "</g>",
+          );
+        });
+        return (
+          particles +
+          path(
+            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
+            "none",
+            "#fffce8",
+            2.6,
+            'class="traveler" pathLength="100"',
+          )
+        );
+      }
+      function evergreens(snow, p, rand) {
+        const pine =
+          "M0 -104L-8 -82L-4 -83L-14 -64L-8 -66L-19 -48L-11 -50L-24 -31L-14 -34L-29 -10L-3 -15L-2 0H2L3 -15L29 -10L14 -34L24 -31L11 -50L19 -48L8 -66L14 -64L4 -83L8 -82Z";
+        const frost =
+          "M0 -104L-8 -82L-2 -87L2 -84L3 -89L8 -82Z M-5 -80L-14 -64L-3 -70L2 -67L4 -72L14 -64L8 -76L1 -77Z M-10 -62L-19 -48L-5 -54L0 -52L4 -56L19 -48L12 -58L4 -58Z M-14 -46L-24 -31L-5 -39L2 -36L7 -42L24 -31L16 -42L6 -43Z M-18 -28L-29 -10L-9 -20L-1 -17L9 -22L29 -10L18 -25L6 -26Z";
+        const tree = (x, y, scale, shade) =>
+          group(
+            "translate(" + x + " " + y + ") scale(" + scale + ")",
+            path(pine, shade) + (snow ? path(frost, p.night ? "#759bbb" : "#d9efff") : ""),
+          );
+        return seq(2, (i) =>
+          group(
+            i ? "translate(390 0) scale(-1 1)" : "",
+            seq(12, (j) => tree(j * 8, 377 + rand() * 15, 0.15 + rand() * 0.35, p.hills[3])) +
+              tree(49, 404, 0.68, p.hills[4]) +
+              tree(11, 426, i ? 1.24 : 1.04, "#111b28") +
+              tree(73, 399, 0.39, "#121625"),
+          ),
+        );
+      }
+      function canopy(season, p, rand) {
+        const spring = season === "Spring";
+        const leaves = p.leaves.map((c) => blend(c, p.hills[4], p.night ? 0.53 : 0.06));
+        const branch = path(
+          "M-8 453Q23 390 10 362L-5 350L-5 340L13 357Q15 336 34 312L23 342Q65 337 93 310Q76 335 47 343L54 344L84 347L39 347Q10 364 45 370L80 359L45 375L26 374L15 446Z",
+          "#21162a",
+        );
+        const cluster = (x, y, size) =>
+          group(
+            "translate(" + x + " " + y + ") scale(" + size + ")",
+            seq(45, (i) => {
+              const a = rand() * Math.PI * 2,
+                r = Math.sqrt(rand()),
+                u = r * Math.cos(a) * 23,
+                v = r * Math.sin(a) * 16;
+              const level = Math.max(0, Math.min(3, Math.floor((v + 16) / 10 + rand() * 0.8)));
+              return dot(u, v, (spring ? 3.4 : 4.5) + rand() * 3.8, leaves[level]);
+            }) + seq(20, () => dot(rand() * 46 - 23, rand() * 22 - 15, rand() * 1.5 + 0.8, leaves[0])),
+          );
+        return seq(2, (i) =>
+          group(
+            i ? "translate(390 0) scale(-.79 .9) translate(0 48)" : "",
+            branch +
+              cluster(10, 348, 1.25) +
+              cluster(33, 315, 1.1) +
+              cluster(68, 328, 0.77) +
+              cluster(89, 311, 0.56) +
+              cluster(53, 366, 0.69) +
+              cluster(80, 354, 0.44),
+          ),
+        );
+      }
+      function snowyPeaks(p) {
+        const highlights = p.night ? "#90b2da" : "#f4f8ff";
+        return (
+          path("M-8 325L89 245L125 283L145 268L208 333L300 272L321 290L361 244L405 292V360H-8Z", p.hills[0]) +
+          path(
+            "M89 245L120 326L173 329L145 268L125 283ZM300 272L334 340L389 317L361 244L321 290Z",
+            p.hills[1],
+          ) +
+          path(
+            "M42 284L89 245L125 283L100 271L106 284L82 260L78 279L73 270ZM125 283L145 268L176 300L145 281L137 293L139 281ZM272 291L300 272L321 290L296 282L292 292L288 286ZM321 290L361 244L392 278L365 259L358 278L354 264Z",
+            highlights,
+          )
+        );
+      }
+      function landscape(season, time, p) {
+        const { hills, accent: c } = p;
+        // Repeat the same landscape on each render.
+        let seed = 177;
+        const rand = () => {
+          seed = (seed * 16807) % 2147483647;
+          return seed / 2147483647;
+        };
+
+        const ridge = (pts, col, rough = 1) => {
+          let d = "M-2 470";
+          for (let j = 1; j < pts.length; j++) {
+            let [x, y] = pts[j - 1],
+              [b, h] = pts[j];
+            for (let u = x; u < b; u += 1.5) {
+              let v =
+                y +
+                ((h - y) * (u - x)) / (b - x) +
+                rough * (Math.sin(u / 6) + 0.45 * Math.sin(u / 2) + rand() * 1.4);
+              d += "L" + u + " " + v.toFixed(1);
+            }
+          }
+          return path(d + "  L392 405 L392 470Z", col);
+        };
+        return (
+          "<defs>" +
+          grad("sky", p.sky, undefined, p.day ? [] : [0, 0.25, 0.61, 0.82, 1]) +
+          grad("near", [hills[4], "#121019"]) +
+          grad(
+            "trail",
+            p.original ? ["#fff1bf", "#ffad79", "#f76a58"] : ["#fff6dc", c, blend(c, "#ffffff", 0.2)],
+          ) +
+          '<filter id="glow"><feGaussianBlur stdDeviation="5"/></filter></defs>' +
+          rect(0, 0, 390, 814, "#121019") +
+          lighting(time, season, p, rand) +
+          ridge(
+            [
+              [0, 297],
+              [26, 284],
+              [64, 305],
+              [110, 284],
+              [122, 288],
+              [145, 278],
+              [173, 296],
+              [189, 292],
+              [225, 314],
+              [248, 315],
+              [278, 309],
+              [300, 314],
+              [344, 289],
+              [364, 297],
+              [390, 285],
+            ],
+            hills[0],
+            1.3,
+          ) +
+          (season === "Winter" ? snowyPeaks(p) : "") +
+          ridge(
+            [
+              [0, 279],
+              [51, 299],
+              [74, 292],
+              [117, 314],
+              [145, 307],
+              [192, 326],
+              [224, 324],
+              [259, 339],
+              [322, 311],
+              [339, 313],
+              [390, 297],
+            ],
+            hills[1],
+            1.5,
+          ) +
+          ridge(
+            [
+              [0, 308],
+              [29, 314],
+              [55, 311],
+              [77, 324],
+              [103, 322],
+              [168, 345],
+              [212, 343],
+              [257, 352],
+              [309, 326],
+              [323, 331],
+              [370, 305],
+              [390, 302],
+            ],
+            hills[2],
+            1.8,
+          ) +
+          ridge(
+            [
+              [0, 325],
+              [28, 342],
+              [61, 343],
+              [106, 362],
+              [145, 355],
+              [173, 363],
+              [232, 355],
+              [250, 351],
+              [304, 342],
+              [332, 349],
+              [390, 322],
+            ],
+            hills[3],
+            1.1,
+          ) +
+          ridge(
+            [
+              [0, 346],
+              [26, 356],
+              [73, 363],
+              [139, 381],
+              [219, 370],
+              [306, 361],
+              [390, 337],
+            ],
+            "url(#near)",
+            1.1,
+          ) +
+          (!p.original
+            ? p.leaves
+              ? canopy(season, p, rand)
+              : evergreens(season === "Winter", p, rand)
+            : "") +
+          seq(p.day ? 0 : 55, (i) => {
+            let x = rand() * 390,
+              y = 360 + rand() * 15 - Math.abs(x - 180) * 0.095;
+            return dot(x, y, 0.35 + rand() * 0.85, "#ffc597", 'opacity="' + (0.32 + rand() * 0.64) + '"');
+          }) +
+          path(
+            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
+            "none",
+            p.original ? "#ff805c" : c,
+            6,
+            'filter="url(#glow)" opacity=".65"',
+          ) +
+          path(
+            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 94 448 L80 451 C310 410 215 398 158 393 S86 376 205 366 S191 357 248 347",
+            "url(#trail)",
+          ) +
+          dot(81, 448, 11, p.original ? "#fa7753" : c, 'opacity=".25"') +
+          dot(81, 448, 5, "#fff5e8") +
+          particlesForSeason(season, p, rand) +
+          rect(0, 469, 390, 32, "#121019")
+        );
+      }
+      function scopeSvg(svg, prefix) {
+        return svg.replaceAll('id="', 'id="' + prefix).replaceAll("url(#", "url(#" + prefix);
+      }
+
+      const $ = (id) => document.getElementById(id);
+      const ivory = "#fff6ec",
+        muted = "#c4bccf",
+        peach = "#ffac76",
+        aqua = "#69e7d0",
+        base = "#40394c";
+      const vehicles = {
+        euc: {
+          name: "EUC",
+          balance: true,
+          mph: 26.4,
+          battery: 78,
+          room: 58,
+          range: 38,
+          watts: 1420,
+          context: "Controller  41°C",
+        },
+        wheel: {
+          name: "Onewheel",
+          balance: true,
+          mph: 16.8,
+          battery: 65,
+          room: 43,
+          range: 14,
+          watts: 680,
+          context: "Both pads active",
+        },
+        skate: {
+          name: "Skateboard",
+          mph: 21.6,
+          battery: 73,
+          wh: 24,
+          range: 18,
+          watts: 2840,
+          context: "Remote  86%",
+        },
+        scooter: {
+          name: "Scooter",
+          mph: 18.2,
+          battery: 62,
+          wh: 33,
+          range: 21,
+          watts: 930,
+          context: "Sport mode",
+        },
+        bike: {
+          name: "E-bike",
+          mph: 15.6,
+          battery: 81,
+          wh: 14,
+          range: 42,
+          watts: 380,
+          context: "Assist  2 / 5",
+        },
+        moto: {
+          name: "E-moto",
+          mph: 34.7,
+          battery: 57,
+          wh: 71,
+          range: 31,
+          watts: 4630,
+          context: "Motor  62°C",
+        },
+      };
+      const examples = {
+        compare: ["Compare", ["euc", "skate", "scooter/regen"]],
+        vehicles: ["All six", ["euc", "wheel", "skate", "scooter", "bike", "moto"]],
+        power: ["Power flow", ["skate", "skate/coast", "skate/regen"]],
+        alerts: ["Warnings", ["wheel/low", "moto/hot", "scooter/limited"]],
+        gaps: ["Missing data", ["bike/learning", "skate/unknown", "scooter/lost"]],
+        idle: ["Stopped", ["skate/park", "bike/charge", "scooter/idle"]],
+      };
+      const scenario = {
+        ride: "Power draw",
+        regen: "Regen",
+        coast: "Coasting",
+        low: "Low headroom",
+        hot: "Motor heat",
+        limited: "Power limited",
+        learning: "Learning",
+        unknown: "Unknown flow",
+        lost: "Signal lost",
+        park: "Stopped",
+        charge: "Charging",
+        idle: "Idle draw",
+      };
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+      let paused = reduced.matches,
+        metric = false,
+        view = "compare",
+        zoom = -1,
+        frame = 0,
+        elapsed = 0,
+        lastTick = 0;
+      const main = document.querySelector("main");
+      function formatWatts(watts) {
+        if (watts === null) return ["—", ""];
+        return Math.abs(watts) >= 1000
+          ? [(watts / 1000).toFixed(2).replace("-", "−"), "kW"]
+          : [String(watts).replace("-", "−"), "W"];
+      }
+      function label(x, y, text, size = 16, color = muted, align = "start", weight = 520) {
+        return txt(x, y, text, size, color, weight, align, -0.3);
+      }
+      function value(x, y, num, unit, color = ivory, size = 45, align = "start") {
+        return txt(
+          x,
+          y,
+          num +
+            (unit
+              ? '<tspan font-size="' +
+                Math.round(size * 0.48) +
+                '" font-weight="560" letter-spacing="-.2"> ' +
+                unit +
+                "</tspan>"
+              : ""),
+          size,
+          color,
+          620,
+          align,
+          -size * 0.045,
+        );
+      }
+      function tile(x, title, num, unit, align = "start") {
+        return label(x, 647, title, 15, muted, align) + value(x, 687, num, unit, ivory, 29, align);
+      }
+      function badge(message, warning) {
+        const width = Math.min(358, Math.max(122, message.length * 9 + 42));
+        return (
+          rect(195 - width / 2, 244, width, 34, warning || "#191524", 17, warning ? "" : 'opacity=".88"') +
+          label(195, 267, message, 16, warning ? "#241520" : ivory, "middle", 640)
+        );
+      }
+      // This scale is illustrative. It shows signed power, never a percentage of available torque.
+      function flowTrack(watts) {
+        const rail = rect(24, 573, 166, 8, base, 4) + line(107, 568, 107, 586, ivory, 2);
+        if (!watts) return rail;
+        const sign = Math.sign(watts),
+          col = sign > 0 ? peach : aqua;
+        const end = 107 + sign * Math.min(81, 81 * Math.sqrt(Math.abs(watts) / 5000));
+        return (
+          rail +
+          rect(Math.min(end, 107), 573, Math.abs(end - 107), 8, col, 4) +
+          '<g transform="translate(107 577)"><g class="flow">' +
+          line(0, 0, end - 107, 0, ivory, 3, 'stroke-linecap="round"') +
+          "</g></g>" +
+          dot(end, 577, 12, col, 'opacity=".22"') +
+          dot(end, 577, 5, ivory, 'stroke="' + col + '" stroke-width="2"')
+        );
+      }
+      function bar(x, pct, col) {
+        return rect(x, 573, 150, 8, base, 4) + (pct === null ? "" : rect(x, 573, 1.5 * pct, 8, col, 4));
+      }
+      function instruments(v, mode, watts, speed) {
+        const lost = mode === "lost",
+          balance = !!v.balance,
+          charging = mode === "charge",
+          unknown = mode === "unknown",
+          off = lost || unknown;
+        const warn = ["hot", "limited", "low"].includes(mode),
+          room = mode === "low" ? 16 : v.room;
+        const col = mode === "hot" ? "#ff766b" : warn ? "#ffbd60" : ivory;
+        const power = off ? null : watts;
+        const flow = off
+          ? "Power"
+          : charging
+            ? "Charging"
+            : power < 0
+              ? "← Regen"
+              : power === 0
+                ? speed === 0
+                  ? "Stopped"
+                  : "Coasting"
+                : speed === 0
+                  ? "Idle draw"
+                  : "Power →";
+        const active = off || power === 0 ? ivory : charging ? ivory : power < 0 ? aqua : peach;
+        const [num, unit] = formatWatts(power);
+        const pair = balance
+          ? label(24, 493, "PWM headroom") +
+            value(23, 550, room + "%", "", col, 51) +
+            bar(24, room, col) +
+            line(54, 568, 54, 586, "#ff7464", 2)
+          : label(24, 493, flow, 17, active, "start", 620) +
+            value(23, 550, num, unit, active, 47) +
+            (off || charging
+              ? label(24, 582, charging ? "External power" : lost ? "Signal lost" : "Flow unavailable", 14)
+              : flowTrack(power));
+        const distance = metric ? "km" : "mi",
+          mult = metric ? 1.609344 : 1;
+        const amount = lost ? null : v.battery;
+        const bottomLeft = tile(24, "Trip", (14.8 * mult).toFixed(1), distance);
+        const middle = balance
+          ? tile(151, "Power", num, unit)
+          : tile(
+              141,
+              "Efficiency",
+              lost || mode === "learning" ? "—" : (v.wh / mult).toFixed(1),
+              lost || mode === "learning" ? "" : "Wh/" + distance,
+            );
+        const right =
+          mode === "hot"
+            ? tile(366, "Motor", "89", "°C", "end")
+            : mode === "learning"
+              ? tile(366, "Est. range", "Learning", "", "end")
+              : lost || unknown
+                ? tile(366, "Est. range", "—", "", "end")
+                : tile(366, "Est. range", Math.round(v.range * mult), distance, "end");
+        return (
+          pair +
+          label(366, 493, "Battery", 16, muted, "end") +
+          value(366, 550, amount === null ? "—" : amount + "%", "", ivory, 51, "end") +
+          bar(216, amount, ivory) +
+          line(24, 609, 366, 609, base) +
+          bottomLeft +
+          middle +
+          right
+        );
+      }
+      function phone(entry, i) {
+        const [key, mode = "ride"] = entry.split("/"),
+          v = vehicles[key],
+          p = sceneColors(season, time);
+        const lost = mode === "lost",
+          stopped = ["charge", "idle", "park"].includes(mode);
+        const watts =
+          { regen: -640, coast: 0, park: 0, charge: 350, idle: 18, limited: 440, hot: 1750 }[mode] ?? v.watts;
+        const speed = stopped ? 0 : mode === "regen" ? 17.2 : mode === "coast" ? 20.1 : v.mph;
+        const warning = {
+          hot: "Motor hot · 89°C",
+          limited: "Power limited",
+          low: "Low headroom",
+          lost: "Telemetry lost",
+        }[mode];
+        const edge = mode === "hot" ? "#ff776d" : warning && !lost ? "#ffc063" : "";
+        const pfx = "ride" + i + "-";
+        const header =
+          logo(23, 24, p.day ? p.ink : p.accent) +
+          label(62, 44, v.name, 19, p.ink, "start", 670) +
+          icon(4, 292, 24, p.ink, 1.08) +
+          icon(5, 344, 24, p.ink, 1.08);
+        const context =
+          warning || (mode === "unknown" ? "" : mode === "charge" ? "Charger connected" : v.context);
+        const body =
+          "<g " +
+          (lost ? 'style="filter:saturate(.18)"' : "") +
+          ">" +
+          landscape(season, time, p) +
+          "</g>" +
+          header +
+          txt(
+            190,
+            191,
+            lost ? "—" : (speed * (metric ? 1.609344 : 1)).toFixed(1),
+            139,
+            p.ink,
+            620,
+            "middle",
+            -9,
+            'class="speed"',
+          ) +
+          label(195, 223, metric ? "km/h" : "mph", 23, p.ink, "middle", 650) +
+          (context ? badge(context, edge) : "") +
+          '<g class="instruments">' +
+          instruments(v, mode, watts, speed) +
+          "</g>" +
+          tabs(p.accent, muted);
+        const severity = mode === "hot" ? 2 : edge ? 1 : 0;
+        const svg =
+          '<svg aria-hidden="true" viewBox="0 0 390 814" ' +
+          (lost ? 'data-stop=""' : "") +
+          ">" +
+          body +
+          warningLight("alert", severity) +
+          warningEdge(severity, edge) +
+          "</svg>";
+        const caption = v.balance ? "Balance" : "Drive";
+        const state = mode === "ride" && v.balance ? "Cruising" : scenario[mode];
+        return (
+          '<figure><button class="phone" data-index="' +
+          i +
+          '" aria-label="' +
+          v.name +
+          ", " +
+          caption +
+          ", " +
+          state +
+          ". " +
+          (zoom === i ? "Restore comparison" : "Enlarge") +
+          '">' +
+          scopeSvg(svg, pfx) +
+          "</button><figcaption>" +
+          caption +
+          " <span>· " +
+          state +
+          "</span></figcaption></figure>"
+        );
+      }
+      function describe(button) {
+        const values = Array.from(button.querySelectorAll("svg text"))
+          .slice(0, -4)
+          .map((el) => el.textContent);
+        const action = zoom === -1 ? "Enlarge" : "Restore comparison";
+        button.setAttribute("aria-label", [...values, action].join(", "));
+      }
+      function render() {
+        document.body.classList.toggle("paused", paused);
+        $("motion").textContent = reduced.matches
+          ? "Reduced motion"
+          : paused
+            ? "Enable motion"
+            : "Pause motion";
+        $("motion").disabled = reduced.matches;
+        $("motion").title = reduced.matches ? "Reduced motion is enabled" : "";
+        $("units").textContent = metric ? "km / km/h" : "mi / mph";
+        document
+          .querySelectorAll("nav button")
+          .forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view));
+        main.classList.toggle("zoom", zoom !== -1);
+        main.innerHTML = examples[view][1]
+          .map((entry, i) => (i === zoom || zoom === -1 ? phone(entry, i) : ""))
+          .join("");
+        main.querySelectorAll(".phone").forEach(describe);
+      }
+      function stop() {
+        if (frame) describe(main.querySelector(".phone"));
+        cancelAnimationFrame(frame);
+        frame = 0;
+        lastTick = 0;
+        $("play").textContent = "Play ride";
+      }
+      function change(next) {
+        stop();
+        view = next;
+        zoom = -1;
+        elapsed = 0;
+        render();
+        try {
+          history.replaceState(null, "", "#" + view);
+        } catch {}
+      }
+      // Scripted riding segment only. Charging and unknown direction are separate fixtures.
+      const samples = [
+        [0, 0, 0],
+        [1, 5, 870],
+        [3, 17, 2840],
+        [5, 22, 1240],
+        [6, 22, 0],
+        [7, 21, 0],
+        [8, 18, -640],
+        [10, 7, -1050],
+        [11, 0, 0],
+        [13, 0, 0],
+      ];
+      function tick(now) {
+        if (!lastTick) lastTick = now;
+        elapsed += Math.min(now - lastTick, 120) / 1000;
+        lastTick = now;
+        const index = samples.findIndex(([t]) => t >= elapsed);
+        const [t, a, b] = samples[Math.max(0, index - 1)],
+          [end, c, d] = samples[index] || samples.at(-1);
+        const f = index < 1 ? 1 : (elapsed - t) / (end - t);
+        const speed = Math.max(0, a + (c - a) * f),
+          watts = Math.round(b + (d - b) * f);
+        const mode = watts < 0 ? "regen" : watts ? "ride" : speed ? "coast" : "park";
+        main.querySelector(".speed").textContent = (speed * (metric ? 1.609344 : 1)).toFixed(1);
+        main.querySelector(".instruments").innerHTML = instruments(vehicles.skate, mode, watts, speed);
+        main.querySelector("figcaption span").textContent = "· " + scenario[mode];
+        if (elapsed >= 13) {
+          elapsed = 0;
+          stop();
+          return;
+        }
+        frame = requestAnimationFrame(tick);
+      }
+      $("play").onclick = () => {
+        if (frame) {
+          stop();
+          $("play").textContent = "Resume ride";
+          return;
+        }
+        if (view !== "power" || zoom !== 0) {
+          change("power");
+          zoom = 0;
+          render();
+        }
+        $("play").textContent = "Pause ride";
+        frame = requestAnimationFrame(tick);
+      };
+      main.onclick = (e) => {
+        const btn = e.target.closest(".phone");
+        if (!btn) return;
+        stop();
+        elapsed = 0;
+        zoom = zoom === -1 ? Number(btn.dataset.index) : -1;
+        render();
+        const focused = main.querySelector('[data-index="' + btn.dataset.index + '"]');
+        focused.focus({ preventScroll: true });
+        focused.scrollIntoView({ block: "nearest" });
+      };
+      document.querySelector("nav").innerHTML = Object.entries(examples)
+        .map(([k, v]) => '<button data-view="' + k + '">' + v[0] + "</button>")
+        .join("");
+      document.querySelector("nav").onclick = (e) => {
+        if (e.target.dataset.view) change(e.target.dataset.view);
+      };
+      for (const [id, values] of [
+        ["season", seasons],
+        ["time", times],
+      ]) {
+        $(id).innerHTML = values.map((v) => "<option>" + v + "</option>").join("");
+        $(id).value = id === "season" ? season : time;
+        $(id).onchange = () => {
+          season = $("season").value;
+          time = $("time").value;
+          stop();
+          elapsed = 0;
+          render();
+        };
+      }
+      $("units").onclick = () => {
+        metric = !metric;
+        stop();
+        elapsed = 0;
+        render();
+      };
+      $("motion").onclick = () => {
+        paused = !paused;
+        stop();
+        elapsed = 0;
+        render();
+      };
+      reduced.onchange = () => {
+        paused = reduced.matches;
+        stop();
+        elapsed = 0;
+        render();
+      };
+      document.addEventListener("visibilitychange", () => {
+        document.body.classList.toggle("paused", paused || document.hidden);
+        if (document.hidden && frame) {
+          stop();
+          $("play").textContent = "Resume ride";
+        }
+      });
+      function fromHash() {
+        const key = location.hash.slice(1);
+        view = Object.hasOwn(examples, key) ? key : "compare";
+        zoom = -1;
+        stop();
+        elapsed = 0;
+        render();
+      }
+      window.onhashchange = fromHash;
+      fromHash();
+    </script>
+  </body>
+</html>

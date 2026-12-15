@@ -2,6 +2,16 @@
 
 Interactive HTML mockups and PNG renders for the cross-PEV Ride cockpit, multi-vehicle Garage, Map, and synced Ride Detail screens. All readings are simulated.
 
+## Horizon Ride by vehicle type
+
+Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and six screen sheets](horizon-drive.zip). This study updates the Ride instrument in the earlier app walkthrough. Select a phone to enlarge it. Select it again to return to the comparison.
+
+- [All six vehicles](horizon-drive.html#vehicles) shows Balance for EUC and Onewheel, and Drive for skateboard, scooter, e-bike and e-moto. The connected vehicle determines the layout automatically.
+- [Power flow](horizon-drive.html#power) compares acceleration, coasting and regenerative braking. Choose **Play ride** for a 13-second example. Orange moves right for draw and turquoise moves left for regen. The scale illustrates direction and magnitude. It does not measure available power or braking capacity.
+- [Warnings](horizon-drive.html#alerts) compares low headroom on Balance with motor heat and a reported power restriction on Drive. [Missing data](horizon-drive.html#gaps) covers a learning estimate, unknown flow and lost telemetry. [Stopped](horizon-drive.html#idle) separates zero power, external charging and idle draw.
+
+Change the season, time and units in the viewer. The scene respects reduced motion. All states can be inspected without playing the ride. Range, efficiency, accessory readings and warnings use sample data. The numbers are neither controller limits nor predictions for a real vehicle.
+
 ## Horizon app walkthrough
 
 Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 22 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
