@@ -266,6 +266,9 @@ pub enum BatteryReadbackAvailability {
 /// Read-only battery or BMS page readback.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BatteryReadback {
+    /// Whole-pack series count explicitly supplied by a BMS configuration field.
+    reported_series_cells: Option<crate::SeriesCount>,
+
     /// Whether battery or BMS data is available for display.
     availability: BatteryReadbackAvailability,
 
@@ -297,6 +300,7 @@ impl BatteryReadback {
         Self {
             availability: BatteryReadbackAvailability::Available,
             page: Some(page),
+            reported_series_cells: None,
             first_observation_index: None,
             observation_pack_index: None,
             first_pack_observation_index: None,
@@ -311,6 +315,7 @@ impl BatteryReadback {
         Self {
             availability: BatteryReadbackAvailability::Unavailable,
             page: None,
+            reported_series_cells: None,
             first_observation_index: None,
             observation_pack_index: None,
             first_pack_observation_index: None,
@@ -325,6 +330,7 @@ impl BatteryReadback {
         Self {
             availability: BatteryReadbackAvailability::Unsupported,
             page: None,
+            reported_series_cells: None,
             first_observation_index: None,
             observation_pack_index: None,
             first_pack_observation_index: None,
@@ -337,6 +343,19 @@ impl BatteryReadback {
     #[must_use]
     pub const fn availability(&self) -> BatteryReadbackAvailability {
         self.availability
+    }
+
+    /// Retains the declared series count independently of individual page lengths.
+    #[must_use]
+    pub const fn with_reported_series_cells(mut self, count: Option<crate::SeriesCount>) -> Self {
+        self.reported_series_cells = count;
+        self
+    }
+
+    /// Whole-pack series count, when the protocol declares it.
+    #[must_use]
+    pub const fn reported_series_cells(&self) -> Option<crate::SeriesCount> {
+        self.reported_series_cells
     }
 
     /// Attaches a protocol-derived identity to an available typed cell page.

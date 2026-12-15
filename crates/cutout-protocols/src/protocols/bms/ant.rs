@@ -195,6 +195,7 @@ pub fn decode_ant_status(frame: &AntFrame) -> Option<StandaloneBmsSnapshot> {
     let remaining_mah = wire::le_u32(body, dynamic_base.checked_add(54)?)? / 1_000;
 
     let mut snap = StandaloneBmsSnapshot {
+        reported_series_cells: super::reported_series(raw_cell_count),
         pack_voltage: Some(Voltage::from_millivolts(voltage_mv)),
         pack_current: Some(source_verified(current_from_positive_charge_milliamps(
             current_ma,

@@ -199,6 +199,7 @@ pub fn decode_jbd_basic_info(frame: &JbdFrame) -> Option<StandaloneBmsSnapshot> 
     let temp_count = usize::from(*p.get(22)?).min(MAX_STANDALONE_BMS_TEMPERATURES);
 
     let mut snapshot = StandaloneBmsSnapshot {
+        reported_series_cells: super::reported_series(usize::from(*p.get(21)?)),
         pack_voltage: Some(Voltage::from_millivolts(voltage_mv)),
         pack_current: Some(source_verified(current_from_positive_charge_milliamps(
             current_ma,
@@ -435,7 +436,19 @@ mod tests {
                 parsed_ok = Some(f);
             }
         }
-        let snap = decode_jbd_basic_info(&parsed_ok.unwrap()).unwrap();
+        let mut frame = parsed_ok.unwrap();
+        let snap = decode_jbd_basic_info(&frame).unwrap();
+        assert_eq!(
+            snap.reported_series_cells,
+            Some(cutout_core::SeriesCount::new(14))
+        );
+        for invalid in [0, 255] {
+            frame.payload[21] = invalid;
+            assert_eq!(
+                decode_jbd_basic_info(&frame).unwrap().reported_series_cells,
+                None
+            );
+        }
         assert_eq!(snap.pack_voltage, Some(Voltage::from_millivolts(50_400)));
         assert_eq!(snap.soc, BatteryLevel::try_from_percent(85));
         assert_eq!(snap.temperatures.len(), 2);

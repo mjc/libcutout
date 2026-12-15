@@ -211,9 +211,8 @@ pub fn decode_daly_d2_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> {
         .ok()
         .and_then(BatteryLevel::try_from_percent);
     let remaining_mah = u32::from(wire::be_u16(p, 96)?).saturating_mul(100);
-    let cell_count = usize::from(wire::be_u16(p, 98)?)
-        .min(32)
-        .min(MAX_STANDALONE_BMS_CELLS);
+    let declared_cells = usize::from(wire::be_u16(p, 98)?);
+    let cell_count = declared_cells.min(32).min(MAX_STANDALONE_BMS_CELLS);
     let temp_count = usize::from(wire::be_u16(p, 100)?)
         .min(8)
         .min(MAX_STANDALONE_BMS_TEMPERATURES);
@@ -225,6 +224,7 @@ pub fn decode_daly_d2_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> {
     let fault_lo = u64::from(wire::be_u32(p, 120)?);
 
     let mut snap = StandaloneBmsSnapshot {
+        reported_series_cells: super::reported_series(declared_cells),
         pack_voltage: Some(Voltage::from_millivolts(voltage_mv)),
         pack_current: Some(source_verified(current_from_positive_charge_milliamps(
             current_ma,
@@ -270,12 +270,14 @@ pub fn decode_daly_x81_live(frame: &DalyFrame) -> Option<StandaloneBmsSnapshot> 
     let soc = u8::try_from(wire::be_u16(p, 116)? / 10)
         .ok()
         .and_then(BatteryLevel::try_from_percent);
-    let cell_count = usize::from(wire::be_u16(p, 120)?).min(MAX_STANDALONE_BMS_CELLS);
+    let declared_cells = usize::from(wire::be_u16(p, 120)?);
+    let cell_count = declared_cells.min(MAX_STANDALONE_BMS_CELLS);
     let temp_count = usize::from(wire::be_u16(p, 122)?)
         .min(8)
         .min(MAX_STANDALONE_BMS_TEMPERATURES);
 
     let mut snap = StandaloneBmsSnapshot {
+        reported_series_cells: super::reported_series(declared_cells),
         pack_voltage: Some(Voltage::from_millivolts(voltage_mv)),
         pack_current: Some(source_verified(current_from_positive_charge_milliamps(
             current_ma,

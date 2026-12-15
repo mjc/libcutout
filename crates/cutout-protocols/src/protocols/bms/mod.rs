@@ -43,6 +43,8 @@ pub const fn current_from_positive_charge_milliamps(milliamps: i32) -> BatteryCu
 /// Normalized, protocol-agnostic snapshot emitted by any standalone Smart BMS decoder.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StandaloneBmsSnapshot {
+    /// Explicit whole-pack series count, independent of the populated voltage slots.
+    pub reported_series_cells: Option<cutout_core::SeriesCount>,
     /// Total pack voltage, when reported in this frame.
     pub pack_voltage: Option<Voltage>,
     /// Pack current with verified polarity, when reported in this frame.
@@ -73,6 +75,13 @@ pub struct StandaloneBmsSnapshot {
     pub raw_page_selector: u8,
     /// Temperature sensor readings in millicelsius (up to 12 sensors).
     pub temperatures: ArrayVec<Temperature, MAX_STANDALONE_BMS_TEMPERATURES>,
+}
+
+fn reported_series(count: usize) -> Option<cutout_core::SeriesCount> {
+    (1..=MAX_STANDALONE_BMS_CELLS)
+        .contains(&count)
+        .then(|| u8::try_from(count).ok().map(cutout_core::SeriesCount::new))
+        .flatten()
 }
 
 impl StandaloneBmsSnapshot {
@@ -155,7 +164,9 @@ impl StandaloneBmsSnapshot {
             );
             let readback = BatteryReadback::available(BatteryPagePayload::raw(meta_page, raw_info));
             output.push(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
-                ReadOnlyResponse::Battery(readback),
+                ReadOnlyResponse::Battery(
+                    readback.with_reported_series_cells(self.reported_series_cells),
+                ),
             )));
         }
 
@@ -209,7 +220,9 @@ impl StandaloneBmsSnapshot {
             .with_first_observation_index(BmsObservationIndex::new(first_cell))
             .with_observation_pack(BmsPackIndex::new(0), BmsCellIndex::new(first_cell));
             output.push(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
-                ReadOnlyResponse::Battery(readback),
+                ReadOnlyResponse::Battery(
+                    readback.with_reported_series_cells(self.reported_series_cells),
+                ),
             )));
         }
     }
@@ -241,7 +254,9 @@ impl StandaloneBmsSnapshot {
                 slot_values,
             ));
             output.push(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
-                ReadOnlyResponse::Battery(readback),
+                ReadOnlyResponse::Battery(
+                    readback.with_reported_series_cells(self.reported_series_cells),
+                ),
             )));
         }
     }
@@ -289,6 +304,7 @@ mod tests {
             output: &mut Vec<SessionOutput>,
         ) {
             let mut snapshot = StandaloneBmsSnapshot {
+                reported_series_cells: reported_series(20),
                 pack_voltage: Some(Voltage::from_millivolts(74_000)),
                 pack_current: Some(source_verified(current_from_positive_charge_milliamps(
                     -12_500,
@@ -336,6 +352,13 @@ mod tests {
 
         let obs = telemetry.bms.observation_summary();
         assert_eq!(obs.observed_count, 20);
+        assert!(
+            telemetry
+                .bms
+                .pages
+                .iter()
+                .all(|page| page.reported_series_cells() == reported_series(20))
+        );
         assert_eq!(obs.lowest_index, Some(BmsObservationIndex::new(0)));
         assert_eq!(obs.highest_index, Some(BmsObservationIndex::new(19)));
         assert_eq!(

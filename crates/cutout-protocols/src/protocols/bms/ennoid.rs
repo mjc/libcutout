@@ -70,7 +70,10 @@ pub fn decode_bms_values(payload: &[u8]) -> Option<StandaloneBmsSnapshot> {
     }
 
     let mut pos = 26_usize;
-    let mut snapshot = StandaloneBmsSnapshot::default();
+    let mut snapshot = StandaloneBmsSnapshot {
+        reported_series_cells: super::reported_series(cell_count),
+        ..StandaloneBmsSnapshot::default()
+    };
     if (0..500_000_000).contains(&v_tot_uv) {
         snapshot.pack_voltage = Some(Voltage::from_millivolts((v_tot_uv + 500) / 1_000));
     }
