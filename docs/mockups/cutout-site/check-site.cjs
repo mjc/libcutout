@@ -136,6 +136,12 @@ async function main() {
           await page.locator("#community summary").nth(3).click();
           assert.match(await page.locator("#community details[open]").last().innerText(), /XP/);
         } else if (route === "support") {
+          await page.fill("#faq-search", "KingSong");
+          const coverage = page.locator("[data-faq]").first();
+          await coverage.locator("summary").click();
+          assert.equal(await coverage.locator("li:visible").count(), 7);
+          assert.match(await coverage.innerText(), /Ninebot One Z/);
+          assert.match(await coverage.innerText(), /ENNOID/);
           await page.fill("#faq-search", "FreedConn");
           assert.ok((await page.locator("details:visible").count()) > 0);
           await page.fill("#faq-search", "xyz-unknown");

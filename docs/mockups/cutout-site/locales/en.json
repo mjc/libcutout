@@ -24,7 +24,7 @@
   "alphaStatus": {
     "tag": "Alpha status",
     "title": "What works today, and what is still ahead.",
-    "body": "CutOut is in active alpha. Core riding, local recording, charging maps, vehicle settings, music controls, RGB lighting, and Wi-Fi camera tools are already built on top of shared open-source Rust libraries. Larger routing, video, peripheral, and Community features are on the roadmap and clearly labeled as planned.",
+    "body": "CutOut is in active alpha. Live riding gauges, local ride recording, community charging maps, supported vehicle settings, music controls, RGB lighting, and Wi-Fi camera tools already work in the app. Larger routing, video, accessory, and Community features are on the roadmap and clearly labeled as planned.",
     "facts": [
       {
         "label": "Alpha invites",
@@ -36,12 +36,12 @@
       },
       {
         "label": "Hardware policy",
-        "value": "Unencrypted Bluetooth protocols only. Capabilities depend on each vehicle model and firmware."
+        "value": "Unencrypted Bluetooth vehicles only. What you can view or change depends on each model and firmware."
       }
     ]
   },
   "preview": {
-    "label": "Horizon app preview",
+    "label": "CutOut app preview",
     "dialogTag": "Alpha",
     "dialogTitle": "CutOut is in alpha.",
     "dialogBody": "Public store downloads are not available yet. Request an iPhone TestFlight invite or follow development on GitHub.",
@@ -49,78 +49,79 @@
     "close": "Close"
   },
   "screenshots": {
-    "live": "Horizon Ride · EUC",
-    "musicHistory": "Horizon ride history showing a saved route, ride summary, and optional listening history.",
-    "history": "Horizon Live Map showing a recorded route and live ride readings.",
-    "charging": "Horizon Charging Map with community spots and offline edit sync status.",
+    "live": "Ride · EUC",
+    "musicHistory": "Ride history showing a saved route, ride summary, and optional listening history.",
+    "history": "Live map showing a recorded route and live ride readings.",
+    "charging": "Charging map with community spots and offline edit sync status.",
     "rgb": "CutOut RGB lighting controls for a connected MELK controller.",
-    "tune": "Horizon Tune settings for lights, display, speed limits, and ride feel."
+    "tune": "Tune settings for lights, display, speed limits, and ride feel."
   },
   "vehicles": {
     "tag": "PEV coverage",
     "title": "Six vehicle types",
-    "body": "CutOut is built for six PEV types: VESC Onewheel, EUC, eskate, scooter, ebike, and emoto. Live telemetry and writable settings vary by model and firmware, and read-only protocol decoders in the library still need real-hardware captures before full support is confirmed.",
-    "owned": "Tested on developer hardware",
-    "needed": "Community captures needed",
-    "policyNote": "CutOut will not support devices whose manufacturers encrypt Bluetooth communications. A read-only protocol decoder never assumes write permission.",
+    "body": "CutOut has been tested on select EUCs and VESC Onewheels. Available readings and settings depend on your model and firmware. Models with provisional read-only support still need testing on real vehicles. You can view readings where available, but you can’t change settings.",
+    "owned": "Tested on real vehicles",
+    "needed": "Needs on-device testing",
+    "policyNote": "CutOut will not support vehicles whose manufacturers encrypt Bluetooth communications. Provisional read-only support only displays readings and never changes vehicle settings.",
     "items": [
       {
         "name": "VESC Onewheel",
         "detail": "VESC builds running Refloat firmware",
         "kind": "onewheel",
         "owned": true,
-        "alphaStatus": "Live telemetry, footpad sensors, PWM headroom alarms, drivetrain setup, ordinary Refloat/VESC settings, and debug view.",
-        "libraryNote": "The Rust library also includes a read-only decoder for legacy unencrypted Future Motion boards (Original, Plus, early unencrypted XR). Locked modern stock Onewheel hardware is not supported."
+        "alphaStatus": "Tested on a VESC Onewheel running Refloat. Check footpad sensors, battery data, PWM headroom and VESC diagnostics. Adjust supported Refloat and drivetrain settings.",
+        "libraryNote": "Legacy unencrypted Future Motion boards (Original, Plus, and early unencrypted XR). Locked stock Onewheel boards are unsupported."
       },
       {
         "name": "EUC",
         "detail": "Electric unicycles",
         "kind": "euc",
         "owned": true,
-        "alphaStatus": "Tested on Veteran / LeaperKim / NOSFET (NOSFET Aero) and Begode / Gotway (Begode Falcon) with live telemetry, smart-BMS cell maps where reported, and Tune controls.",
-        "libraryNote": "Read-only decoders for KingSong, InMotion (V1 and V2), Ninebot One, and Ninebot One Z are in the Rust library and need end-to-end device verification."
+        "alphaStatus": "Tested on LeaperKim (NOSFET) and Begode (Gotway) EUCs. View live ride readings and battery cell maps when your wheel reports them, and change supported settings in Tune.",
+        "libraryNote": "KingSong, InMotion (V1 and V2), Ninebot One, and Ninebot One Z wheels."
       },
       {
         "name": "Eskate",
         "detail": "Electric skateboards",
         "kind": "eskate",
         "owned": false,
-        "alphaStatus": "VESC e-skate telemetry, drivetrain configuration and opt-in phone controls.",
-        "libraryNote": "Also includes Tuya BLE and FreeSK8 / Robogotchi bridge decoders in Rust. Physical board captures and validation are needed across models."
+        "alphaStatus": "Built in the app for VESC e-skates (live readings, drivetrain setup, and opt-in phone controls) and Backfire boards (live readings). Needs on-device testing on rider boards.",
+        "libraryNote": "Tuya BLE boards and FreeSK8 / Robogotchi bridges."
       },
       {
         "name": "Scooter",
         "detail": "Electric scooters",
         "kind": "scooter",
         "owned": false,
-        "alphaStatus": "Shared Horizon non-balancing cockpit ready; end-to-end scooter validation is pending community hardware.",
-        "libraryNote": "Read-only Rust decoders exist for Xiaomi M365 Classic, Ninebot ES / Max G30 Classic, Zydtech / ePowerFun ePF-1, LENZOD, and XBOT / LebiTEC Variant 3."
+        "alphaStatus": "The Ride dashboard is built for live readings, with no scooter setting changes yet. We need riders to test it on their own scooters.",
+        "libraryNote": "Xiaomi M365 Classic, Ninebot ES / Max G30 Classic, Zydtech / ePowerFun ePF-1, LENZOD, and XBOT / LebiTEC Variant 3."
       },
       {
         "name": "Ebike",
         "detail": "Pedal electric bicycles",
         "kind": "ebike",
         "owned": false,
-        "alphaStatus": "Shared Horizon non-balancing cockpit ready; e-bike testing is pending community hardware.",
-        "libraryNote": "Read-only Rust decoders exist for Bluetooth SIG cycling sensors (CSC, CPS, FTMS, BAS), Shimano STEPS / EW-EN100, Tenways CGO600, Mahle / ebikemotion, Bosch Smart System LDI, Fiido, and Cowboy."
+        "alphaStatus": "The Ride dashboard is built for live readings, with no e-bike setting changes yet. We need riders to test it on their own e-bikes.",
+        "libraryNote": "Standard Bluetooth cycling sensors (CSC, CPS, FTMS, BAS), Shimano STEPS / EW-EN100, Tenways CGO600, Mahle / ebikemotion, Bosch Smart System LDI, Fiido, and Cowboy."
       },
       {
         "name": "Emoto",
         "detail": "Electric motorcycles",
         "kind": "emoto",
         "owned": false,
-        "alphaStatus": "Shared Horizon non-balancing cockpit ready; e-moto testing is pending community hardware.",
-        "libraryNote": "Read-only Rust decoders exist for Stark VARG, Zero Motorcycles Gen3 BLE, and FarDriver / Nanjing controllers."
+        "alphaStatus": "The Ride dashboard is built for live readings, with no motorcycle setting changes yet. We need riders to test it on their own electric motorcycles.",
+        "libraryNote": "Stark VARG, Zero Motorcycles Gen3 BLE, and FarDriver / Nanjing controllers."
       }
     ],
-    "link": "Help add or verify support for your PEV"
+    "link": "Help add or verify support for your PEV",
+    "provisional": "Provisional read-only support"
   },
   "featuresTag": "Working in the alpha",
   "featuresTitle": "Ride, Pack, Map, Tune, and More.",
   "featuresBody": "One local-first app for live gauges, battery cell health, GPS ride history, community charging spots, vehicle settings, and accessories.",
   "features": [
     {
-      "title": "Horizon Ride cockpit & Pack",
+      "title": "Ride & Pack",
       "body": "Watch speed, battery, power, PWM headroom, temperatures, and smart-BMS cell-group voltages while riding, backed by phone PWM and controller-fault alarms and iOS Lock Screen Live Activities."
     },
     {
@@ -129,21 +130,21 @@
     },
     {
       "title": "Tune your vehicle",
-      "body": "Search and adjust supported settings on Veteran / NOSFET EUCs, Begode EUCs, and VESC / Refloat builds — lights, display, beeper, speed and PWM limits, ride feel, and VESC drivetrain setup."
+      "body": "Search and adjust supported settings on LeaperKim (NOSFET) EUCs, Begode (Gotway) EUCs, and VESC / Refloat builds — lights, display, beeper, speed and PWM limits, ride feel, and VESC drivetrain setup."
     }
   ],
   "capabilities": {
     "tag": "Across the alpha app",
     "title": "Built for real rides, not just a dashboard.",
-    "body": "Every core riding workflow runs locally through the shared Rust core so recording, alarms, and gauges keep working even when cell service drops.",
+    "body": "Core riding features run locally on your phone so recording, alarms, and live gauges keep working even when cell service drops.",
     "items": [
       {
-        "title": "Horizon Ride",
-        "body": "Watch speed, battery, power, PWM headroom, temperatures, and smart-BMS cell-group voltages while riding, backed by phone PWM and controller-fault alarms and iOS Lock Screen Live Activities. Reorder telemetry tiles, choose your units, set PWM headroom alarm thresholds, and pick seasonal and time-of-day Horizon backdrops."
+        "title": "Ride",
+        "body": "Watch speed, battery, power, PWM headroom, temperatures, and smart-BMS cell-group voltages while riding, backed by phone PWM and controller-fault alarms and iOS Lock Screen Live Activities. Reorder telemetry tiles, choose your units, set PWM headroom alarm thresholds, and pick a background for the season and time of day."
       },
       {
         "title": "Smart-BMS cell maps",
-        "body": "Inspect pack voltage, current, battery temperatures, and individual cell-group voltages in Pack when reported by your vehicle’s smart BMS. When cell data is unavailable or topology is unknown, CutOut says so instead of guessing."
+        "body": "Inspect pack voltage, current, battery temperatures, and individual cell-group voltages in Pack when reported by your vehicle’s smart BMS. When cell data is unavailable or the cell layout is unknown, CutOut says so instead of guessing."
       },
       {
         "title": "Phone alarms & Lock Screen telemetry",
@@ -159,41 +160,41 @@
       },
       {
         "title": "Manual Bluetooth diagnostic captures",
-        "body": "A separate, manually started capture tool records raw Bluetooth traffic (PEVCAP) to help debug firmware quirks or add new PEV support. Captures are never sent automatically and exclude music data."
+        "body": "A separate, manually started capture tool records Bluetooth diagnostic logs (PEVCAP) to help troubleshoot firmware quirks or add new PEV support. Captures are never sent automatically and exclude music data."
       }
     ]
   },
   "platforms": {
     "tag": "Phones & smartwatches",
     "title": "Native on iPhone and Android, with wrist companions in development.",
-    "body": "Both mobile apps share the same Rust protocols, recording engine, and SQLite storage. Watch companions mirror bounded live telemetry from your paired phone and show stale or disconnected states honestly.",
+    "body": "iPhone and Android share the same vehicle support, ride recording, and on-device storage. Watch apps show live ride readings from your paired phone and clearly tell you when data is out of date or disconnected.",
     "items": [
       {
         "title": "iPhone (TestFlight alpha)",
         "status": "Alpha invites open",
-        "body": "Native SwiftUI app with Horizon Ride, Pack, Map, Charging, Tune, Garage, Music (Apple Music, Spotify, SoundCloud), MELK RGB lighting, FreedConn Wi-Fi cameras, Lock Screen and Dynamic Island Live Activities, and Bluetooth Captures."
+        "body": "Native iPhone app with Ride, Pack, Map, Charging, Tune, Garage, Music (Apple Music, Spotify, SoundCloud), MELK RGB lighting, FreedConn Wi-Fi cameras, Lock Screen and Dynamic Island Live Activities, and Bluetooth Captures."
       },
       {
         "title": "Android (ARM64, Android 13+)",
         "status": "In active alpha development",
-        "body": "Native Android app built on the same Rust core with Ride, Pack, Map, Charging, Tune, Garage, Music (media sessions, Spotify, SoundCloud), MELK lighting, Wi-Fi cameras, phone alarms, and Captures. Currently built from source while iPhone leads TestFlight."
+        "body": "Native Android app with the same Ride, Pack, Map, Charging, Tune, Garage, Music (Android media controls, Spotify, SoundCloud), MELK lighting, Wi-Fi cameras, phone alarms, and Captures. Currently built from the open-source repository while iPhone leads TestFlight."
       },
       {
         "title": "Apple Watch, Wear OS & Garmin",
-        "status": "Companions built · device verification ongoing",
-        "body": "Read-only wrist companions for Apple Watch (live gauges, charging view, WidgetKit complications), Wear OS (live gauges, wrist alerts, Tile, complications), and Garmin Connect IQ (speed, battery, headroom, vibration alerts). Paired physical-device verification is still in progress."
+        "status": "Early watch apps · on-device testing ongoing",
+        "body": "View-only watch apps for Apple Watch (live gauges, charging view, watch-face complications), Wear OS (live gauges, wrist alerts, Tile, complications), and Garmin Connect IQ (speed, battery, headroom, vibration alerts). On-device testing with paired watches is still in progress."
       }
     ]
   },
   "tune": {
     "tag": "Vehicle settings · Tune",
     "title": "The controls your vehicle actually supports.",
-    "body": "Search and adjust supported settings for Veteran / NOSFET EUCs, Begode EUCs, and VESC / Refloat builds — including lights, display, beeper, speed and PWM limits, ride feel, and VESC drivetrain setup.",
+    "body": "Search and adjust supported settings for LeaperKim (NOSFET) EUCs, Begode (Gotway) EUCs, and VESC / Refloat builds — including lights, display, beeper, speed and PWM limits, ride feel, and VESC drivetrain setup.",
     "points": [
       "Grouped by Limits, Riding, Interface, Modes, Hardware, and Battery with instant search.",
-      "Review-before-submit confirmation for sensitive settings and clear readback states.",
+      "Review-before-submit confirmation for sensitive settings, showing clearly when a change is sent versus confirmed by the vehicle.",
       "Includes VESC drivetrain configuration and a VESC Debug view for Refloat and VESC builds.",
-      "Available controls always reflect the connected model and firmware; read-only protocols never expose unverified writes."
+      "Available controls match the connected model and firmware; read-only vehicles only show readings and never allow unverified setting changes."
     ]
   },
   "accessories": [
@@ -261,7 +262,7 @@
       },
       {
         "title": "Broader vehicle verification & read-only lock",
-        "body": "Add a persistent per-vehicle read-only toggle that blocks all setting writes while keeping telemetry and recording active. Verify KingSong, InMotion, Ninebot, scooter, e-skate, e-bike, and e-moto protocols end to end from discovery through Pack and settings, and support annotated private problem reports directly from the app."
+        "body": "Add a persistent per-vehicle read-only lock that blocks all setting changes while keeping live readings and recording active. Finish on-device testing for KingSong, InMotion, Ninebot, scooter, e-skate, e-bike, and e-moto models from pairing through Pack and settings, and support annotated private problem reports directly from the app."
       }
     ],
     "community": {
@@ -316,7 +317,7 @@
         "title": "Connect your PEV and gear",
         "body": "Pick a nearby vehicle over Bluetooth or reconnect from your Garage, then check Pack, Tune, and accessories before rolling out.",
         "points": [
-          "Veteran / LeaperKim / NOSFET EUCs, Begode EUCs, and VESC Onewheels running Refloat are actively tested on real hardware.",
+          "Tested on LeaperKim (NOSFET) and Begode (Gotway) EUCs, plus VESC Onewheels running Refloat, for live readings and supported Tune settings. Other models with provisional read-only support still need on-device testing.",
           "Inspect battery cell voltages and temperatures in Pack when your vehicle’s smart BMS reports them.",
           "Check supported settings in Tune, set your PWM headroom phone alarm, and connect MELK RGB lights or a FreedConn R3 Pro Wi-Fi camera under More.",
           "No vehicle handy? Start a GPS-only ride directly from Map."
@@ -326,7 +327,7 @@
       {
         "short": "During the ride",
         "title": "Live cockpit, alarms, and charging map",
-        "body": "Use Horizon Ride for live instruments, Map for your route and community charging spots, and compact controls for your music.",
+        "body": "Use Ride for live instruments, Map for your route and community charging spots, and compact controls for your music.",
         "points": [
           "Glance at speed, battery, power, PWM headroom, temperature, and Onewheel footpad state, or check Lock Screen Live Activities on iPhone.",
           "Get phone sound, haptic, and notification alerts when PWM headroom drops below your threshold or the controller reports a warning.",
@@ -349,7 +350,7 @@
       }
     ],
     "compatibilityTitle": "Does it work with your PEV?",
-    "compatibilityBody": "Check which vehicles are physically verified in the alpha, which have read-only Rust library decoders, and how to help with captures.",
+    "compatibilityBody": "See which vehicles are tested in the alpha, what you can view or change, which models have provisional read-only support, and how to help test yours.",
     "compatibilityLink": "Read the compatibility FAQ"
   },
   "support": {
@@ -366,15 +367,17 @@
     "questions": [
       {
         "title": "Which PEV types and models work in the alpha right now?",
-        "body": "CutOut targets six PEV types: VESC Onewheel, EUC, eskate, scooter, ebike, and emoto. Hardware tested directly by the developer is VESC Onewheel running Refloat and EUCs in the Veteran / LeaperKim / NOSFET (NOSFET Aero) and Begode / Gotway (Begode Falcon) families. VESC e-skate telemetry, drivetrain setup, and opt-in phone controls are also implemented alongside a Backfire driver. In addition, the open-source Rust library contains 30 read-only decoders — including KingSong, InMotion V1/V2, Ninebot One/Z, Xiaomi M365, Ninebot ES/Max G30, Zydtech ePF-1, LENZOD, XBOT, Tuya BLE, Robogotchi, Bluetooth cycling sensors, Shimano STEPS, Tenways, Mahle, Bosch Smart System LDI, Fiido, Cowboy, Stark VARG, Zero Gen3, FarDriver, and six standalone smart BMS families — that still need end-to-end physical hardware validation and community captures before full support is claimed."
+        "body": "The NOSFET Aero, Begode Falcon and a VESC Onewheel running Refloat have been tested with live gauges, battery readings and Tune controls. VESC e-skates and Backfire boards are ready for rider testing. The models below still need testing on real vehicles. Support is limited to viewing readings.",
+        "provisional": "Standalone smart BMS",
+        "bmsModels": "JBD, Daly, JK, ANT, Greenway, ENNOID"
       },
       {
         "title": "What works in the alpha versus what is on the roadmap?",
-        "body": "Working in the alpha today: Horizon Ride cockpit and display customization, Pack smart-BMS cell maps, local GPS and telemetry ride recording, synced ride-history charts, community charging map with offline edits, Tune settings for supported Veteran/NOSFET, Begode, and VESC/Refloat vehicles, Garage, phone PWM and controller alarms, iOS Live Activities, Apple Music / Spotify / SoundCloud playback controls with opt-in local listening history, MELK Bluetooth RGB lighting, FreedConn R3 Pro Wi-Fi cameras, and manual PEVCAP Bluetooth captures. On the roadmap (not in the alpha yet): GPX import/export and turn-by-turn routing, animated ride replay and telemetry video overlays, standalone smart BMS and charger monitoring, VESC configuration reviews and tune sharing, glove/pocket locks and staged alarms, rear radar/HUD/button peripherals, persistent read-only vehicle mode, and optional Community features (crew feed, group rides, clubs, private trail exploration, and competitions)."
+        "body": "Working in the alpha today: customizable Ride dashboard, Pack smart-BMS cell maps, local GPS and telemetry ride recording, synced ride-history charts, community charging map with offline edits, Tune settings for supported LeaperKim (NOSFET), Begode (Gotway), and VESC/Refloat vehicles, Garage, phone PWM and controller alarms, iOS Live Activities, Apple Music / Spotify / SoundCloud playback controls with opt-in local listening history, MELK Bluetooth RGB lighting, FreedConn R3 Pro Wi-Fi cameras, and manual Bluetooth diagnostic captures (PEVCAP). On the roadmap (not in the alpha yet): GPX import/export and turn-by-turn routing, animated ride replay and telemetry video overlays, standalone smart BMS and charger monitoring, VESC configuration reviews and tune sharing, glove/pocket locks and staged alarms, rear radar/HUD/button peripherals, persistent read-only vehicle mode, and optional Community features (crew feed, group rides, clubs, private trail exploration, and competitions)."
       },
       {
         "title": "Which phones and smartwatches are supported?",
-        "body": "iPhone is the primary alpha target preparing for TestFlight, including Lock Screen and Dynamic Island Live Activities. A native Android app (ARM64, Android 13+) shares the same Rust core and is in active development from source. Read-only smartwatch companions exist in the repository for Apple Watch (with WidgetKit complications), Wear OS (with Tile and complications), and Garmin Connect IQ; they mirror live telemetry from the paired phone and are still undergoing paired physical-device verification."
+        "body": "iPhone is the primary alpha app preparing for TestFlight, including Lock Screen and Dynamic Island Live Activities. A native Android app (ARM64, Android 13+) shares the same vehicle support and ride features and is in active development from the open-source repository. Early view-only watch apps are also built for Apple Watch (with watch-face complications), Wear OS (with Tile and complications), and Garmin Connect IQ; they display live readings from your paired phone and still need on-device testing."
       },
       {
         "title": "Will you support devices with encrypted communications?",
@@ -382,11 +385,11 @@
       },
       {
         "title": "Does a stock Onewheel work?",
-        "body": "Modern locked or handshake-gated stock Onewheel electronics (such as Pint, Pint X, GT, GT-S, and updated XR firmware) are not supported; CutOut does not bypass manufacturer locks or encrypted communications. CutOut’s active Onewheel support is for VESC-powered builds running Refloat. The Rust protocol library also contains a strictly read-only decoder for legacy unencrypted Future Motion boards (Original, Plus, and early unencrypted XR) that still needs physical validation."
+        "body": "Modern locked stock Onewheel boards (such as Pint, Pint X, GT, GT-S, and updated XR firmware) are not supported; CutOut does not bypass manufacturer locks or encrypted Bluetooth. CutOut’s tested Onewheel support is for VESC-powered boards running Refloat, where you can view live readings and change supported settings. Early work also includes provisional read-only support for legacy unencrypted Future Motion boards (Original, Plus, and early unencrypted XR)—displaying readings only, with no setting changes—which still needs on-device testing."
       },
       {
         "title": "How can I help add or verify support for my PEV?",
-        "body": "Community Bluetooth captures are needed to verify KingSong, InMotion, Ninebot, eskate, scooter, ebike, and emoto hardware. Contact the project on GitHub with your vehicle model and firmware to ask for capture instructions, or use the manual Bluetooth Captures workflow in the alpha app. Do not post private capture files in a public GitHub issue — recordings can contain device identifiers and location."
+        "body": "We need on-device testing and Bluetooth recordings from riders to confirm support for KingSong, InMotion, Ninebot, eskate, scooter, ebike, and emoto models. Contact the project on GitHub with your vehicle model and firmware for recording instructions, or use More → Captures in the alpha app. Do not post private capture files in a public GitHub issue — recordings can contain device identifiers and location."
       },
       {
         "title": "Which Bluetooth RGB lights work?",
@@ -484,7 +487,7 @@
       },
       {
         "title": "Where are my rides stored?",
-        "body": "Your saved rides are stored locally on your phone in an on-device SQLite database. Open Map → History to browse saved routes, telemetry charts, peaks, and weekly summaries."
+        "body": "Your saved rides are stored locally on your phone. Open Map → History to browse saved routes, telemetry charts, peaks, and weekly summaries."
       },
       {
         "title": "Can I record a ride without connecting a PEV?",
@@ -532,15 +535,15 @@
     "sections": [
       {
         "title": "Shared protocol libraries",
-        "body": "Publishing clean-room protocol codecs and core libraries lets other PEV developers reuse device, smart-BMS, lighting, and camera support instead of rebuilding every wire format from scratch."
+        "body": "Publishing open-source vehicle protocols and core libraries lets other PEV developers reuse vehicle, smart-BMS, lighting, and camera support instead of rebuilding every integration from scratch."
       },
       {
         "title": "Tested on real rides",
-        "body": "Using the app on real wheels and boards exposes Bluetooth reconnect edge cases, firmware differences, and readback quirks early, improving the libraries for everyone."
+        "body": "Using the app on real wheels and boards catches Bluetooth reconnect edge cases, firmware differences, and setting-confirmation quirks early, improving support for everyone."
       },
       {
         "title": "Rust core, native mobile apps",
-        "body": "Shared Rust crates own device protocols, safety-checked settings, ride recording, analytics, charging sync, listening-history metadata, and SQLite persistence, exposed via UniFFI to native iPhone, Android, and watch clients. APIs are still in alpha and changing."
+        "body": "One shared Rust engine handles vehicle connections, safety-checked settings, ride recording, analytics, charging sync, listening-history metadata, and on-device storage for the native iPhone, Android, and watch apps. Developer APIs are still in alpha and changing."
       },
       {
         "title": "Local-first and privacy-respecting",
@@ -557,7 +560,7 @@
     "accent": "Request an invite.",
     "intro": "CutOut is getting ready for TestFlight. Request an invitation and we’ll email you once if we select your request and a place is available. Joining the list does not provide immediate access.",
     "benefits": [
-      "Live Horizon telemetry, smart-BMS cell maps, and phone alarms",
+      "Live telemetry, smart-BMS cell maps, and phone alarms",
       "Local ride recording, synced charts, and community charging spots",
       "Supported vehicle Tune controls, MELK RGB lights, and FreedConn Wi-Fi cameras",
       "Live music controls with optional on-device listening history"
