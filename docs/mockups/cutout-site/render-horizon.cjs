@@ -7,7 +7,7 @@ const { createHash } = require("node:crypto");
 const assert = require("node:assert/strict");
 
 const source = process.env.HORIZON_SOURCE || resolve(__dirname, "../ride-cockpit");
-const output = resolve(__dirname, "assets/horizon");
+const output = resolve(__dirname, "assets/screens");
 const gallery = resolve(__dirname, "assets/screenshots/en");
 const vehicles = ["euc", "onewheel", "eskate", "scooter", "ebike", "emoto"];
 const screens = {
@@ -63,7 +63,7 @@ async function main() {
           method: "rendered-html-mockup",
           sha256: createHash("sha256").update(bytes).digest("hex"),
         });
-      record("../../horizon/" + file, buffer);
+      record("../../screens/" + file, buffer);
       const alias = aliases[name];
       if (alias) {
         const bytes = alias.endsWith(".png")
@@ -90,7 +90,7 @@ async function main() {
       if (name === "progress") await phone.locator('[data-to="fog-ride"]').click();
       await capture(phone, name);
     }
-    const manifest = { schemaVersion: 2, gallery: "Horizon", deviceScaleFactor: 2, assets };
+    const manifest = { schemaVersion: 2, gallery: "CutOut", deviceScaleFactor: 2, assets };
     writeFileSync(resolve(gallery, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   } finally {
     await browser.close();

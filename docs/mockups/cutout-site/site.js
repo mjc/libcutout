@@ -1,4 +1,4 @@
-import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-public-3';
+import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261215-public-4';
 
 const assetVersion = new URL(import.meta.url).search;
 const dictionaries = await Promise.all(['en', 'es'].map(async language => {
@@ -58,7 +58,7 @@ function readLocation() {
   const query = new URLSearchParams(location.search);
   return { page: pages.has(query.get('page')) ? query.get('page') : 'home', language: Object.hasOwn(copy,query.get('lang')) ? query.get('lang') : 'en' };
 }
-function horizon() {
+function sunsetLandscape() {
   // Keep the foreground trail and ridgelines in the same coordinate space as the sunset.
   const ridge = (points, color) => {
     let d = 'M0 660';
@@ -104,7 +104,7 @@ function horizon() {
 }
 
 function screen(name, alt = '', eager = false) {
-  const src = `/assets/horizon/${name}.jpg${assetVersion}`;
+  const src = `/assets/screens/${name}.jpg${assetVersion}`;
   return `<a class="product-screen" href="${src}"><img src="${src}" alt="${escape(alt)}"
     width="390" height="814" loading="${eager ? 'eager' : 'lazy'}" decoding="async"></a>`;
 }
@@ -118,7 +118,7 @@ function vehicleSelector(t) {
 function hero(t) {
   const vehicle = t.vehicles.items.find(v => v.kind === selectedVehicle);
   return `<section class="hero">
-    ${horizon()}
+    ${sunsetLandscape()}
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <p class="eyebrow">${escape(t.hero.eyebrow)}</p>
@@ -126,7 +126,7 @@ function hero(t) {
         <p class="lead">${escape(t.hero.body)}</p>
         <div class="actions">${link('signup', t.signup.join,'button')}<a class="button secondary" href="#features">${escape(t.featuresTag)} ${icon('arrow')}</a></div>
       </div>
-      <div id="ride-screen">${screen(vehicle.kind, vehicle.name + ' · Horizon Ride', true)}</div>
+      <div id="ride-screen">${screen(vehicle.kind, vehicle.name + ' · Ride', true)}</div>
     </div>
   </section>${vehicleSelector(t)}`;
 }
@@ -712,7 +712,7 @@ app.addEventListener('click', event => {
   if (vehicle) {
     selectedVehicle = vehicle.dataset.vehicle;
     document.querySelectorAll('[data-vehicle]').forEach(button => button.setAttribute('aria-pressed',String(button === vehicle)));
-    document.querySelector('#ride-screen').innerHTML = screen(selectedVehicle,vehicle.textContent.trim()+' · Horizon Ride',true);
+    document.querySelector('#ride-screen').innerHTML = screen(selectedVehicle,vehicle.textContent.trim()+' · Ride',true);
   }
   const feature = event.target.closest('[data-feature]');
   if (feature) {

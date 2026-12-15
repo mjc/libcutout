@@ -50,7 +50,7 @@ node docs/mockups/cutout-site/check-site.cjs
 node --test docs/mockups/cutout-site/signup-contract.test.mjs
 ```
 
-The renderer writes the JPEGs in `assets/horizon/` and refreshes the original six image URLs and checksums in `assets/screenshots/en/`. Inspect the gallery before committing. For a new scene, also add its public path in the [server asset list](../../../crates/cutout-server/src/site.rs) and [route test](../../../crates/cutout-server/tests/site.rs).
+The renderer writes the JPEGs in `assets/screens/` and refreshes the original six image URLs and checksums in `assets/screenshots/en/`. Inspect the gallery before committing. For a new scene, also add its public path in the [server asset list](../../../crates/cutout-server/src/site.rs) and [route test](../../../crates/cutout-server/tests/site.rs).
 
 The production signup page is available at `/?page=signup&lang=en` (or `lang=es`) and is linked from the homepage alpha calls to action. `?page=privacy` shows the signup privacy notice and links to a generic, operator-reviewed removal request at `?page=remove-request`. The signup form calls `/v1/alpha-signup/requests`; the removal form calls `/v1/alpha-signup-removals`. Both are same-origin endpoints. The public page contains no Lific destination or credential.
 

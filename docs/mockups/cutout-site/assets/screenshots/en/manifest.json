@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
-  "gallery": "Horizon",
+  "gallery": "CutOut",
   "deviceScaleFactor": 2,
   "assets": [
     {
       "scene": "euc",
-      "file": "../../horizon/euc.jpg",
+      "file": "../../screens/euc.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
       "sha256": "439c289c2e5dfcee8c40defaa8314f8992330ed42174499f50e25bafeaadf9aa"
@@ -19,42 +19,42 @@
     },
     {
       "scene": "onewheel",
-      "file": "../../horizon/onewheel.jpg",
+      "file": "../../screens/onewheel.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
       "sha256": "f8109f8a12ae0504e7d5e6922c948ac8481d8f1cfccc0534af55b6c4683a4630"
     },
     {
       "scene": "eskate",
-      "file": "../../horizon/eskate.jpg",
+      "file": "../../screens/eskate.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
       "sha256": "d88797f3cd1adfb5c7b65095141c3291e27a92dcd469a6d41a8733a0437b1f7e"
     },
     {
       "scene": "scooter",
-      "file": "../../horizon/scooter.jpg",
+      "file": "../../screens/scooter.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
       "sha256": "0aff75a7f0c5c3ec043c36c8051e768c1968a54af41d08288c4ada08d1f3cacc"
     },
     {
       "scene": "ebike",
-      "file": "../../horizon/ebike.jpg",
+      "file": "../../screens/ebike.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
       "sha256": "4db6229577e02d6af909de6bc8745583d067c8d0f6f724464fe2b82f2521ec8f"
     },
     {
       "scene": "emoto",
-      "file": "../../horizon/emoto.jpg",
+      "file": "../../screens/emoto.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
       "sha256": "4c2f7826e32482d1c365336105c6b5f984be0d9ad7774089710f2a7881eb4c56"
     },
     {
       "scene": "map",
-      "file": "../../horizon/map.jpg",
+      "file": "../../screens/map.jpg",
       "sourceFile": "horizon-app.html#app/map",
       "method": "rendered-html-mockup",
       "sha256": "7bcf95867dfb14e76d85b37c3a84167ea1169bf1c9eaebb71a492e668acebdef"
@@ -68,7 +68,7 @@
     },
     {
       "scene": "charging",
-      "file": "../../horizon/charging.jpg",
+      "file": "../../screens/charging.jpg",
       "sourceFile": "horizon-app.html#app/charging",
       "method": "rendered-html-mockup",
       "sha256": "4afc67fd995daba3a8cf5ca157c85c384ae9bbcc6897abb3a99b17bb8103f352"
@@ -82,7 +82,7 @@
     },
     {
       "scene": "tune",
-      "file": "../../horizon/tune.jpg",
+      "file": "../../screens/tune.jpg",
       "sourceFile": "horizon-app.html#app/tune",
       "method": "rendered-html-mockup",
       "sha256": "6837630503a5015484a3e73fa28591f9c700f9876e34a844f6941f60a36e84b6"
@@ -96,14 +96,14 @@
     },
     {
       "scene": "pack",
-      "file": "../../horizon/pack.jpg",
+      "file": "../../screens/pack.jpg",
       "sourceFile": "horizon-app.html#app/pack",
       "method": "rendered-html-mockup",
       "sha256": "eadd711081a57724da63b1cdc5a4c639b8c588ab1f9d3a5d0c681aab40d94787"
     },
     {
       "scene": "lighting",
-      "file": "../../horizon/lighting.jpg",
+      "file": "../../screens/lighting.jpg",
       "sourceFile": "horizon-app.html#app/lighting",
       "method": "rendered-html-mockup",
       "sha256": "750b7ec28c96a7ddacbf2ff1fefd8db01e6e561318d394e2832925941bbc5aa5"
@@ -117,14 +117,14 @@
     },
     {
       "scene": "camera",
-      "file": "../../horizon/camera.jpg",
+      "file": "../../screens/camera.jpg",
       "sourceFile": "horizon-app.html#app/camera",
       "method": "rendered-html-mockup",
       "sha256": "28a1530cc2e5ab9f311f137f36945c36a6c15f4aa1303a27884544593945568f"
     },
     {
       "scene": "detail",
-      "file": "../../horizon/detail.jpg",
+      "file": "../../screens/detail.jpg",
       "sourceFile": "horizon-app.html#app/detail",
       "method": "rendered-html-mockup",
       "sha256": "697b2b3058e01b03a4388926484058e71a7bbd1cd2d46d1d21091bac908dd613"
@@ -138,35 +138,35 @@
     },
     {
       "scene": "music",
-      "file": "../../horizon/music.jpg",
+      "file": "../../screens/music.jpg",
       "sourceFile": "horizon-app.html#app/music",
       "method": "rendered-html-mockup",
       "sha256": "e21a9045d949e4287bc7c74fca9ef6c388cb6baed115dfbdc53abe1abd852ba4"
     },
     {
       "scene": "community",
-      "file": "../../horizon/community.jpg",
+      "file": "../../screens/community.jpg",
       "sourceFile": "horizon-app.html#app/community",
       "method": "rendered-html-mockup",
       "sha256": "6fd1ea9b63a8eeeb3ada809a48dc8a1882c8e90f69ecfa27337685fdd2a47895"
     },
     {
       "scene": "groups",
-      "file": "../../horizon/groups.jpg",
+      "file": "../../screens/groups.jpg",
       "sourceFile": "horizon-app.html#app/groups",
       "method": "rendered-html-mockup",
       "sha256": "722100600fabb268a8d27797796141a6b3417dd3a0d96306af0d51e267174553"
     },
     {
       "scene": "progress",
-      "file": "../../horizon/progress.jpg",
+      "file": "../../screens/progress.jpg",
       "sourceFile": "horizon-app.html#app/progress",
       "method": "rendered-html-mockup",
       "sha256": "dbbd41f8784beccc2f15baac766a5a4d02ca770cd7731d8c4d060c3c193022bf"
     },
     {
       "scene": "reputation",
-      "file": "../../horizon/reputation.jpg",
+      "file": "../../screens/reputation.jpg",
       "sourceFile": "horizon-app.html#app/reputation",
       "method": "rendered-html-mockup",
       "sha256": "b722fc0a4da057bf94b84a0878cd6c4c357e3772f2f201ac20dbf5a19dac77d0"

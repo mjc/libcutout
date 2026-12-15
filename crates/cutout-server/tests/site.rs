@@ -180,7 +180,7 @@ async fn serves_the_mockup_assets_without_turning_unknown_api_paths_into_html() 
 }
 
 #[tokio::test]
-async fn serves_only_the_listed_horizon_screens() {
+async fn serves_only_listed_product_screens_and_preserves_old_links() {
     let directory = TempDir::new().expect("temporary directory");
     let server = Server::start(&directory.path().join("site.sqlite")).await;
 
@@ -204,19 +204,22 @@ async fn serves_only_the_listed_horizon_screens() {
         "progress",
         "reputation",
     ] {
-        let response = server.get(&format!("/assets/horizon/{name}.jpg?v=1")).await;
+        let response = server.get(&format!("/assets/screens/{name}.jpg?v=1")).await;
         assert_eq!(response.status(), StatusCode::OK, "{name}");
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
-        assert!(
-            response
-                .bytes()
+        let image = response.bytes().await.expect("screen image");
+        assert!(image.starts_with(&[0xff, 0xd8]));
+        let legacy = server.get(&format!("/assets/horizon/{name}.jpg")).await;
+        assert_eq!(legacy.status(), StatusCode::OK);
+        assert_eq!(legacy.bytes().await.expect("legacy image"), image);
+    }
+    for prefix in ["screens", "horizon"] {
+        assert_eq!(
+            server
+                .get(&format!("/assets/{prefix}/unknown.jpg"))
                 .await
-                .expect("screen image")
-                .starts_with(&[0xff, 0xd8])
+                .status(),
+            StatusCode::NOT_FOUND
         );
     }
-    assert_eq!(
-        server.get("/assets/horizon/unknown.jpg").await.status(),
-        StatusCode::NOT_FOUND
-    );
 }

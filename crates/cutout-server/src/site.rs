@@ -14,12 +14,12 @@ struct Asset {
     content_type: &'static str,
 }
 
-macro_rules! horizon_screen {
+macro_rules! product_screen {
     ($name:literal) => {
         Asset {
-            path: concat!("/assets/horizon/", $name, ".jpg"),
+            path: concat!("/assets/screens/", $name, ".jpg"),
             body: include_bytes!(concat!(
-                "../../../docs/mockups/cutout-site/assets/horizon/",
+                "../../../docs/mockups/cutout-site/assets/screens/",
                 $name,
                 ".jpg"
             )),
@@ -29,24 +29,24 @@ macro_rules! horizon_screen {
 }
 
 const ASSETS: &[Asset] = &[
-    horizon_screen!("euc"),
-    horizon_screen!("onewheel"),
-    horizon_screen!("eskate"),
-    horizon_screen!("scooter"),
-    horizon_screen!("ebike"),
-    horizon_screen!("emoto"),
-    horizon_screen!("map"),
-    horizon_screen!("charging"),
-    horizon_screen!("tune"),
-    horizon_screen!("pack"),
-    horizon_screen!("lighting"),
-    horizon_screen!("camera"),
-    horizon_screen!("detail"),
-    horizon_screen!("community"),
-    horizon_screen!("music"),
-    horizon_screen!("groups"),
-    horizon_screen!("progress"),
-    horizon_screen!("reputation"),
+    product_screen!("euc"),
+    product_screen!("onewheel"),
+    product_screen!("eskate"),
+    product_screen!("scooter"),
+    product_screen!("ebike"),
+    product_screen!("emoto"),
+    product_screen!("map"),
+    product_screen!("charging"),
+    product_screen!("tune"),
+    product_screen!("pack"),
+    product_screen!("lighting"),
+    product_screen!("camera"),
+    product_screen!("detail"),
+    product_screen!("community"),
+    product_screen!("music"),
+    product_screen!("groups"),
+    product_screen!("progress"),
+    product_screen!("reputation"),
     Asset {
         path: "/",
         body: include_bytes!("../../../docs/mockups/cutout-site/index.html"),
@@ -126,6 +126,13 @@ pub(crate) fn router() -> Router {
     let mut router = Router::new();
     for asset in ASSETS {
         let asset = *asset;
+        // Keep shared links from the original website working.
+        if let Some(image) = asset.path.strip_prefix("/assets/screens/") {
+            router = router.route(
+                &format!("/assets/horizon/{image}"),
+                get(move || async move { serve(asset) }),
+            );
+        }
         router = router.route(asset.path, get(move || async move { serve(asset) }));
     }
     router.merge(demo::router())
