@@ -1128,7 +1128,7 @@ mod tests {
             assert_eq!(facts.rated_pack_energy_wh, None);
             let draft = facts.drivetrain_draft.unwrap();
             assert_eq!(draft.wheel_diameter_mm, "279.125");
-            assert!(draft.motor_pole_pairs.is_empty());
+            assert_eq!(draft.motor_pole_pairs, "");
             assert_eq!(
                 handle
                     .connection_telemetry_snapshot(token)
@@ -1160,6 +1160,7 @@ mod tests {
         let snapshot = handle.connection_telemetry_snapshot(token).unwrap();
         assert_eq!(snapshot.voltage.unwrap().value.value, 75_000);
         assert_eq!(snapshot.pack_capacity_wh, None);
+        assert_eq!(snapshot.battery_level_estimated, None);
     }
 
     #[test]
