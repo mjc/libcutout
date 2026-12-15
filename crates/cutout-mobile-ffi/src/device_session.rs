@@ -708,18 +708,46 @@ impl CutoutSessionStateHandle {
         )
         .map_err(MobileVescDrivetrainError::from)?;
         self.save_controller_drivetrain_with_persistence(token, target, value, |selection| {
-            self.diagnostic_database
-                .as_ref()
-                .ok_or(MobileVescDrivetrainError::PersistenceUnavailable)?
-                .save_user_vesc_controller_drivetrain(
-                    selection.platform_identifier(),
+            if let Some(database) = self.diagnostic_database.as_ref() {
+                database
+                    .save_user_vesc_controller_drivetrain(
+                        selection.platform_identifier(),
+                        selection.target(),
+                        selection.drivetrain(),
+                        updated_at_ms,
+                    )
+                    .map_err(|error| MobileVescDrivetrainError::Persistence {
+                        error: crate::map_ride_database_error(error),
+                    })
+            } else if let Some(demo_store) = self.demo_in_memory.as_ref() {
+                let mut store = demo_store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let key = (
+                    selection.platform_identifier().to_owned(),
+                    selection.target(),
+                );
+                if let Some(existing) = store.vesc_drivetrains.get(&key)
+                    && existing.value() == selection.drivetrain()
+                {
+                    return Ok(*existing);
+                }
+                let next_revision = store
+                    .vesc_drivetrains
+                    .get(&key)
+                    .map_or(1, |existing| existing.revision().get().saturating_add(1));
+                let revision = cutout_core::VescDrivetrainRevision::new(next_revision)
+                    .ok_or(MobileVescDrivetrainError::InvalidControllerTarget)?;
+                let profile = cutout_core::VescDrivetrainProfile::for_target(
                     selection.target(),
                     selection.drivetrain(),
-                    updated_at_ms,
-                )
-                .map_err(|error| MobileVescDrivetrainError::Persistence {
-                    error: crate::map_ride_database_error(error),
-                })
+                    revision,
+                );
+                store.vesc_drivetrains.insert(key, profile);
+                Ok(profile)
+            } else {
+                Err(MobileVescDrivetrainError::PersistenceUnavailable)
+            }
         })
     }
 
@@ -782,13 +810,23 @@ impl CutoutSessionStateHandle {
     ) -> Result<Option<MobileVescDrivetrainDraft>, MobileVescDrivetrainError> {
         let target = target.try_into()?;
         self.restore_controller_drivetrain_with_load(token, target, |identifier| {
-            self.diagnostic_database
-                .as_ref()
-                .ok_or(MobileVescDrivetrainError::PersistenceUnavailable)?
-                .user_vesc_controller_drivetrain(identifier, target)
-                .map_err(|error| MobileVescDrivetrainError::Persistence {
-                    error: crate::map_ride_database_error(error),
-                })
+            if let Some(database) = self.diagnostic_database.as_ref() {
+                database
+                    .user_vesc_controller_drivetrain(identifier, target)
+                    .map_err(|error| MobileVescDrivetrainError::Persistence {
+                        error: crate::map_ride_database_error(error),
+                    })
+            } else if let Some(demo_store) = self.demo_in_memory.as_ref() {
+                let store = demo_store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                Ok(store
+                    .vesc_drivetrains
+                    .get(&(identifier.to_owned(), target))
+                    .copied())
+            } else {
+                Err(MobileVescDrivetrainError::PersistenceUnavailable)
+            }
         })
     }
 
@@ -833,19 +871,26 @@ impl CutoutSessionStateHandle {
         updated_at_ms: u64,
     ) -> Result<MobileDeviceSessionSnapshotDto, MobileVehicleSelectionError> {
         self.select_vehicle_kind_with_persistence(token, kind, |selection| {
-            let database = self
-                .diagnostic_database
-                .as_ref()
-                .ok_or(MobileVehicleSelectionError::PersistenceUnavailable)?;
-            database
-                .save_user_vehicle_kind(
-                    selection.platform_identifier(),
-                    selection.kind(),
-                    updated_at_ms,
-                )
-                .map_err(|error| MobileVehicleSelectionError::Persistence {
-                    error: crate::map_ride_database_error(error),
-                })
+            if let Some(database) = self.diagnostic_database.as_ref() {
+                database
+                    .save_user_vehicle_kind(
+                        selection.platform_identifier(),
+                        selection.kind(),
+                        updated_at_ms,
+                    )
+                    .map_err(|error| MobileVehicleSelectionError::Persistence {
+                        error: crate::map_ride_database_error(error),
+                    })
+            } else if let Some(demo_store) = self.demo_in_memory.as_ref() {
+                demo_store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .vehicle_kinds
+                    .insert(selection.platform_identifier().to_owned(), selection.kind());
+                Ok(())
+            } else {
+                Err(MobileVehicleSelectionError::PersistenceUnavailable)
+            }
         })
     }
 
@@ -917,6 +962,7 @@ impl CutoutSessionStateHandle {
             let evidence = capture_notification_evidence(&input, &step);
             let mut projected = MobileDeviceSessionStepDto::from(step);
             projected.capture_notification_evidence = evidence;
+            self.record_bms_snapshot_from_step(&projected);
             projected
         })
     }

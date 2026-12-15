@@ -24,6 +24,12 @@ pub enum DemoVehicleProfile {
     VescBalanceBoard,
     /// Electric skateboard without PWM headroom readback.
     ElectricSkateboard,
+    /// Electric scooter with VESC controller limits and duty readback.
+    ElectricScooter,
+    /// Electric bicycle with read-only ride telemetry and zero controller settings.
+    ElectricBike,
+    /// Electric motorcycle with VESC drivetrain and controller limits.
+    ElectricMotorcycle,
 }
 
 impl DemoVehicleProfile {
@@ -34,6 +40,9 @@ impl DemoVehicleProfile {
             Self::ElectricUnicycle => "Demo EUC — Trail 134V",
             Self::VescBalanceBoard => "Demo Float Board",
             Self::ElectricSkateboard => "Demo E-Skate",
+            Self::ElectricScooter => "Demo E-Scooter",
+            Self::ElectricBike => "Demo E-Bike",
+            Self::ElectricMotorcycle => "Demo E-Moto",
         }
     }
 
@@ -44,6 +53,9 @@ impl DemoVehicleProfile {
             Self::ElectricUnicycle => VehicleKind::ElectricUnicycle,
             Self::VescBalanceBoard => VehicleKind::Onewheel,
             Self::ElectricSkateboard => VehicleKind::Eskate,
+            Self::ElectricScooter => VehicleKind::Scooter,
+            Self::ElectricBike => VehicleKind::Ebike,
+            Self::ElectricMotorcycle => VehicleKind::Emoto,
         }
     }
 }
@@ -182,6 +194,30 @@ pub fn sample_demo_telemetry(profile: DemoVehicleProfile, elapsed_ms: u64) -> De
             longitude_e7,
         ),
         DemoVehicleProfile::ElectricSkateboard => sample_eskate_frame(
+            elapsed_ms,
+            theta,
+            surge,
+            drain_steps,
+            latitude_e7,
+            longitude_e7,
+        ),
+        DemoVehicleProfile::ElectricScooter => sample_scooter_frame(
+            elapsed_ms,
+            theta,
+            surge,
+            drain_steps,
+            latitude_e7,
+            longitude_e7,
+        ),
+        DemoVehicleProfile::ElectricBike => sample_ebike_frame(
+            elapsed_ms,
+            theta,
+            surge,
+            drain_steps,
+            latitude_e7,
+            longitude_e7,
+        ),
+        DemoVehicleProfile::ElectricMotorcycle => sample_emoto_frame(
             elapsed_ms,
             theta,
             surge,
@@ -357,6 +393,160 @@ fn sample_eskate_frame(
     }
 }
 
+fn sample_scooter_frame(
+    elapsed_ms: u64,
+    theta: f64,
+    surge: f64,
+    drain_steps: u8,
+    latitude_e7: i32,
+    longitude_e7: i32,
+) -> DemoTelemetryFrame {
+    let speed_mm_per_s = round_to_i32(8_200.0 + 1_900.0 * theta.sin() + 3_000.0 * surge);
+    let pwm_val = round_to_u16(360.0 + 140.0 * theta.sin() + 220.0 * surge).clamp(120, 790);
+    let battery_percent = 89_u8.saturating_sub(drain_steps);
+    let battery_current_milliamps =
+        round_to_i32(10_000.0 + f64::from(pwm_val) * 32.0 + 12_000.0 * surge);
+    let resting_mv = 51_200_u32.saturating_add(u32::from(battery_percent).saturating_mul(160));
+    let sag_mv = u32::try_from((battery_current_milliamps / 1_000).max(0) * 55).unwrap_or(0);
+    let voltage_millivolts = resting_mv.saturating_sub(sag_mv).max(46_000);
+    let power_milliwatts = compute_power_milliwatts(voltage_millivolts, battery_current_milliamps);
+    let motor_current_milliamps = Some(
+        battery_current_milliamps
+            .saturating_add(9_000)
+            .saturating_add(round_to_i32(14_000.0 * surge)),
+    );
+    let temperature_millicelsius = 35_000 + round_to_i32(f64::from(pwm_val) * 8.0);
+    let trip_distance_mm = elapsed_ms.saturating_mul(8);
+    let odometer_mm = 420_000_000_u64.saturating_add(trip_distance_mm);
+
+    DemoTelemetryFrame {
+        profile: DemoVehicleProfile::ElectricScooter,
+        display_name: DemoVehicleProfile::ElectricScooter
+            .display_name()
+            .to_owned(),
+        vehicle_kind: DemoVehicleProfile::ElectricScooter.vehicle_kind(),
+        elapsed_ms,
+        speed_mm_per_s,
+        pwm_permille: Some(pwm_val),
+        battery_percent,
+        voltage_millivolts,
+        battery_current_milliamps,
+        motor_current_milliamps,
+        power_milliwatts,
+        temperature_millicelsius,
+        pitch_millidegrees: None,
+        roll_millidegrees: None,
+        trip_distance_mm,
+        odometer_mm,
+        latitude_e7,
+        longitude_e7,
+        warning_active: false,
+        warning_message: None,
+        is_demo_isolated: true,
+    }
+}
+
+fn sample_ebike_frame(
+    elapsed_ms: u64,
+    theta: f64,
+    surge: f64,
+    drain_steps: u8,
+    latitude_e7: i32,
+    longitude_e7: i32,
+) -> DemoTelemetryFrame {
+    let speed_mm_per_s = round_to_i32(6_400.0 + 1_300.0 * theta.sin() + 1_500.0 * surge);
+    let battery_percent = 91_u8.saturating_sub(drain_steps);
+    let battery_current_milliamps =
+        round_to_i32(4_500.0 + 3_500.0 * theta.sin().abs() + 6_500.0 * surge);
+    let resting_mv = 32_000_u32.saturating_add(u32::from(battery_percent).saturating_mul(100));
+    let sag_mv = u32::try_from((battery_current_milliamps / 1_000).max(0) * 45).unwrap_or(0);
+    let voltage_millivolts = resting_mv.saturating_sub(sag_mv).max(30_000);
+    let power_milliwatts = compute_power_milliwatts(voltage_millivolts, battery_current_milliamps);
+    let motor_current_milliamps = Some(battery_current_milliamps.saturating_add(3_000));
+    let temperature_millicelsius =
+        29_000 + round_to_i32(4_000.0 * surge + 1_500.0 * theta.sin().abs());
+    let trip_distance_mm = elapsed_ms.saturating_mul(6);
+    let odometer_mm = 195_000_000_u64.saturating_add(trip_distance_mm);
+
+    DemoTelemetryFrame {
+        profile: DemoVehicleProfile::ElectricBike,
+        display_name: DemoVehicleProfile::ElectricBike.display_name().to_owned(),
+        vehicle_kind: DemoVehicleProfile::ElectricBike.vehicle_kind(),
+        elapsed_ms,
+        speed_mm_per_s,
+        pwm_permille: None,
+        battery_percent,
+        voltage_millivolts,
+        battery_current_milliamps,
+        motor_current_milliamps,
+        power_milliwatts,
+        temperature_millicelsius,
+        pitch_millidegrees: None,
+        roll_millidegrees: None,
+        trip_distance_mm,
+        odometer_mm,
+        latitude_e7,
+        longitude_e7,
+        warning_active: false,
+        warning_message: None,
+        is_demo_isolated: true,
+    }
+}
+
+fn sample_emoto_frame(
+    elapsed_ms: u64,
+    theta: f64,
+    surge: f64,
+    drain_steps: u8,
+    latitude_e7: i32,
+    longitude_e7: i32,
+) -> DemoTelemetryFrame {
+    let speed_mm_per_s = round_to_i32(14_000.0 + 3_200.0 * theta.sin() + 5_000.0 * surge);
+    let pwm_val = round_to_u16(420.0 + 170.0 * theta.sin() + 260.0 * surge).clamp(150, 910);
+    let battery_percent = 87_u8.saturating_sub(drain_steps);
+    let battery_current_milliamps =
+        round_to_i32(22_000.0 + f64::from(pwm_val) * 65.0 + 26_000.0 * surge);
+    let resting_mv = 64_000_u32.saturating_add(u32::from(battery_percent).saturating_mul(200));
+    let sag_mv = u32::try_from((battery_current_milliamps / 1_000).max(0) * 50).unwrap_or(0);
+    let voltage_millivolts = resting_mv.saturating_sub(sag_mv).max(58_000);
+    let power_milliwatts = compute_power_milliwatts(voltage_millivolts, battery_current_milliamps);
+    let motor_current_milliamps = Some(
+        battery_current_milliamps
+            .saturating_add(24_000)
+            .saturating_add(round_to_i32(30_000.0 * surge)),
+    );
+    let temperature_millicelsius = 40_000 + round_to_i32(f64::from(pwm_val) * 11.0);
+    let trip_distance_mm = elapsed_ms.saturating_mul(14);
+    let odometer_mm = 980_000_000_u64.saturating_add(trip_distance_mm);
+    let warning_active = pwm_val >= WARNING_PWM_THRESHOLD_PERMILLE;
+
+    DemoTelemetryFrame {
+        profile: DemoVehicleProfile::ElectricMotorcycle,
+        display_name: DemoVehicleProfile::ElectricMotorcycle
+            .display_name()
+            .to_owned(),
+        vehicle_kind: DemoVehicleProfile::ElectricMotorcycle.vehicle_kind(),
+        elapsed_ms,
+        speed_mm_per_s,
+        pwm_permille: Some(pwm_val),
+        battery_percent,
+        voltage_millivolts,
+        battery_current_milliamps,
+        motor_current_milliamps,
+        power_milliwatts,
+        temperature_millicelsius,
+        pitch_millidegrees: None,
+        roll_millidegrees: None,
+        trip_distance_mm,
+        odometer_mm,
+        latitude_e7,
+        longitude_e7,
+        warning_active,
+        warning_message: warning_active.then(|| "Reduce acceleration".to_owned()),
+        is_demo_isolated: true,
+    }
+}
+
 fn sample_scenic_coordinates(theta: f64) -> (i32, i32) {
     let base_lat_e7 = 400_150_000_i32;
     let base_lon_e7 = -1_052_705_000_i32;
@@ -477,7 +667,9 @@ impl DemoTelemetrySimulator {
         self.last_step_ms = None;
     }
 
-    fn is_in_dropout(&self, elapsed_ms: u64) -> bool {
+    /// Returns whether `elapsed_ms` falls inside any injected telemetry dropout window.
+    #[must_use]
+    pub fn is_in_dropout(&self, elapsed_ms: u64) -> bool {
         self.dropout_windows
             .iter()
             .any(|&(start_ms, end_ms)| elapsed_ms >= start_ms && elapsed_ms < end_ms)
@@ -521,6 +713,25 @@ mod tests {
         assert_eq!(eskate.pitch_millidegrees, None);
         assert_eq!(eskate.roll_millidegrees, None);
         assert!(eskate.is_demo_isolated);
+
+        let scooter = sample_demo_telemetry(DemoVehicleProfile::ElectricScooter, 24_000);
+        assert_eq!(scooter.display_name, "Demo E-Scooter");
+        assert_eq!(scooter.vehicle_kind, VehicleKind::Scooter);
+        assert!(scooter.pwm_permille.is_some());
+        assert!(scooter.is_demo_isolated);
+
+        let ebike = sample_demo_telemetry(DemoVehicleProfile::ElectricBike, 24_000);
+        assert_eq!(ebike.display_name, "Demo E-Bike");
+        assert_eq!(ebike.vehicle_kind, VehicleKind::Ebike);
+        assert_eq!(ebike.pwm_permille, None);
+        assert!(!ebike.warning_active);
+        assert!(ebike.is_demo_isolated);
+
+        let emoto = sample_demo_telemetry(DemoVehicleProfile::ElectricMotorcycle, 24_000);
+        assert_eq!(emoto.display_name, "Demo E-Moto");
+        assert_eq!(emoto.vehicle_kind, VehicleKind::Emoto);
+        assert!(emoto.pwm_permille.is_some());
+        assert!(emoto.is_demo_isolated);
     }
 
     #[test]
