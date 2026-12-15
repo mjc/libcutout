@@ -471,6 +471,36 @@ mod tests {
     }
 
     #[test]
+    fn footpad_projection_preserves_adc_without_inventing_contact() {
+        let hidden = mobile_project_horizon_footpad_ridge(
+            MobileVehicleKindDto::ElectricUnicycle,
+            None,
+            false,
+        );
+        assert_eq!(hidden.mode, MobileHorizonFootpadRidgeModeDto::Hidden);
+        let ridge = mobile_project_horizon_footpad_ridge(
+            MobileVehicleKindDto::Onewheel,
+            Some(MobileFootpadTelemetryDto {
+                state: 0,
+                contact_state: None,
+                adc1_milliunits: Some(3300),
+                adc2_milliunits: Some(1650),
+            }),
+            false,
+        );
+        assert_eq!(ridge.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(
+            ridge.contact_summary,
+            MobileHorizonFootpadContactSummaryDto::Unavailable
+        );
+        assert!(!ridge.left_contact && !ridge.right_contact);
+        assert_eq!(
+            (ridge.left_glow_permille, ridge.right_glow_permille),
+            (1000, 500)
+        );
+    }
+
+    #[test]
     fn footpad_projection_covers_hidden_unavailable_contact_and_analog() {
         let hidden =
             mobile_project_horizon_footpad_ridge(MobileVehicleKindDto::Eskate, None, false);

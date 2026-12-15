@@ -455,30 +455,21 @@ pub fn project_horizon_footpad_ridge(
         left_glow_permille: 0,
         right_glow_permille: 0,
     };
-    match kind {
-        VehicleKind::ElectricUnicycle | VehicleKind::Onewheel => {}
-        _ => return empty(HorizonFootpadRidgeMode::Hidden),
+    if kind != VehicleKind::Onewheel && footpad.is_none() {
+        return empty(HorizonFootpadRidgeMode::Hidden);
     }
-    if is_stale {
+    let Some(pad) = footpad.filter(|_| !is_stale) else {
         return empty(HorizonFootpadRidgeMode::Unavailable);
-    }
-    let Some(pad) = footpad else {
-        return empty(HorizonFootpadRidgeMode::Unavailable);
-    };
-    let (left, right) = match pad.contact_state {
-        Some(FootpadContactState::Both) => (true, true),
-        Some(FootpadContactState::Left) => (true, false),
-        Some(FootpadContactState::Right) => (false, true),
-        Some(FootpadContactState::None) => (false, false),
-        None => return empty(HorizonFootpadRidgeMode::Unavailable),
-    };
-    let summary = match (left, right) {
-        (true, true) => HorizonFootpadContactSummary::BothActive,
-        (true, false) => HorizonFootpadContactSummary::LeftOnly,
-        (false, true) => HorizonFootpadContactSummary::RightOnly,
-        (false, false) => HorizonFootpadContactSummary::NoContact,
     };
     let analog = pad.adc1_milliunits.is_some() || pad.adc2_milliunits.is_some();
+    let (left, right, summary) = match pad.contact_state {
+        Some(FootpadContactState::Both) => (true, true, HorizonFootpadContactSummary::BothActive),
+        Some(FootpadContactState::Left) => (true, false, HorizonFootpadContactSummary::LeftOnly),
+        Some(FootpadContactState::Right) => (false, true, HorizonFootpadContactSummary::RightOnly),
+        Some(FootpadContactState::None) => (false, false, HorizonFootpadContactSummary::NoContact),
+        None if analog => (false, false, HorizonFootpadContactSummary::Unavailable),
+        None => return empty(HorizonFootpadRidgeMode::Unavailable),
+    };
     let glow = |value: Option<i32>| {
         value.map_or(0, |v| {
             u16::try_from(v.clamp(0, 3300).cast_unsigned() * 1000 / 3300).unwrap_or(1000)
@@ -501,6 +492,38 @@ pub fn project_horizon_footpad_ridge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn footpad_ridges_require_a_board_or_sensor_evidence() {
+        assert_eq!(
+            project_horizon_footpad_ridge(VehicleKind::ElectricUnicycle, None, false).mode,
+            HorizonFootpadRidgeMode::Hidden
+        );
+        assert_eq!(
+            project_horizon_footpad_ridge(VehicleKind::Onewheel, None, false).mode,
+            HorizonFootpadRidgeMode::Unavailable
+        );
+        let pad = FootpadTelemetry {
+            state: 0,
+            contact_state: None,
+            adc1_milliunits: None,
+            adc2_milliunits: Some(1650),
+        };
+        let ridge = project_horizon_footpad_ridge(VehicleKind::Unknown, Some(pad), false);
+        assert_eq!(ridge.mode, HorizonFootpadRidgeMode::Analog);
+        assert_eq!(
+            ridge.contact_summary,
+            HorizonFootpadContactSummary::Unavailable
+        );
+        assert!(!ridge.left_contact && !ridge.right_contact);
+        assert_eq!(
+            (ridge.left_glow_permille, ridge.right_glow_permille),
+            (0, 500)
+        );
+        let stale = project_horizon_footpad_ridge(VehicleKind::Onewheel, Some(pad), true);
+        assert_eq!(stale.mode, HorizonFootpadRidgeMode::Unavailable);
+        assert_eq!(stale.right_glow_permille, 0);
+    }
 
     #[test]
     fn horizon_modes_cover_all_vehicle_kinds() {
