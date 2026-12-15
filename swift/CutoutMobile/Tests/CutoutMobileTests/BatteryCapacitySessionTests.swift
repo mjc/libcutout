@@ -1,0 +1,118 @@
+import CutoutMobileFFI
+import Foundation
+import XCTest
+
+@testable import CutoutMobile
+
+final class BatteryCapacitySessionTests: XCTestCase {
+    func testVerifiedAeroCapacityCrossesRustSessionIntoSwiftTelemetryAndEfficiency() throws {
+        let (state, token, telemetry) = try liveTelemetry(modelID: 43)
+
+        XCTAssertEqual(telemetry.packCapacityWh, 1_110)
+        XCTAssertEqual(telemetry.speed?.value, 0)
+        XCTAssertEqual(telemetry.power?.value, 0)
+
+        // Exercise the same Rust-owned efficiency projection consumed by the ride app.
+        // Feed its actual zero-speed, zero-power measurements and attempt-resolved capacity.
+        let tracker = MobileRideEfficiencyTrackerHandle()
+        for timestampMs: UInt64 in [100, 5_100] {
+            tracker.recordSample(
+                timestampMs: timestampMs,
+                powerMw: Int64(telemetry.power?.value ?? 0),
+                speedMmPerS: UInt32(telemetry.speed?.value ?? 0),
+                batteryPercent: telemetry.batteryLevelEstimated?.value,
+                packCapacityWh: telemetry.packCapacityWh,
+                batteryObservedAtMs: telemetry.batteryLevelEstimatedObservedAt?.rawValue
+            )
+        }
+        XCTAssertEqual(tracker.projection(nowMs: 5_100, isStale: false).status, .learning)
+        XCTAssertNotNil(state.connectionTelemetrySnapshot(token: token))
+    }
+
+    func testShermanModelIDsRemainCapacityUnknownWhileGenerationIsAmbiguous() throws {
+        for modelID in [0, 1] {
+            let (_, _, telemetry) = try liveTelemetry(modelID: UInt16(modelID))
+            XCTAssertNil(telemetry.packCapacityWh, "Sherman ID \(modelID) is not generation-resolved")
+        }
+    }
+
+    func testUnknownModelDoesNotReceiveAStockPackCapacity() throws {
+        let (_, _, telemetry) = try liveTelemetry(modelID: 41)
+        XCTAssertNil(telemetry.packCapacityWh)
+    }
+
+    func testReplacingConnectionAttemptRetiresPriorBatteryCapacity() throws {
+        let (state, token, telemetry) = try liveTelemetry(modelID: 43)
+        XCTAssertEqual(telemetry.packCapacityWh, 1_110)
+
+        _ = state.beginConnectionAttempt(platformIdentifier: "replacement", nowMs: 200)
+        XCTAssertNil(state.connectionTelemetrySnapshot(token: token))
+    }
+
+    /// The Aero path uses the captured live frame from the protocol tests. Other IDs use
+    /// the compact model-ID frame from the Rust FFI capacity regression.
+    private func liveTelemetry(modelID: UInt16) throws -> (
+        CutoutSessionStateHandle,
+        ConnectionAttemptToken,
+        TelemetrySnapshot
+    ) {
+        let state = CutoutSessionStateHandle()
+        let token = try XCTUnwrap(
+            state.beginConnectionAttempt(
+                platformIdentifier: "battery-capacity-\(modelID)", nowMs: 0
+            ).token)
+        _ = state.connectionLinkEstablished(token: token)
+
+        let frame: Data
+        if modelID == 43 {
+            // Exact captured frame used by `live_aero_frame()` in
+            // `crates/cutout-protocols/src/session/tests.rs`.
+            frame = Data(
+                hex:
+                    "dc5a5c532a7c000000000000ab41001700000cff000000000226021ca8f607801afa000080c80000808080808080022880803080800e310e310e2f0e2f0e300e2a0e320e2e0e300e310e300e2d0e2f0e310e2e9e05e3ad"
+            )
+        } else {
+            // Same compact model-ID fixture used by the Rust FFI capacity regression.
+            var modelFrame = Data(repeating: 0, count: 42)
+            modelFrame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
+            modelFrame.replaceSubrange(28..<30, with: (modelID * 1_000).bigEndianBytes)
+            frame = modelFrame
+        }
+        _ = state.observeConnectionNotification(token: token, bytes: frame)
+        _ = state.resolveDeviceSession(token: token, identificationComplete: true, nowMs: 1)
+
+        let linked = state.ingestDeviceSession(
+            token: token,
+            input: MobileSessionInputDto(
+                kind: .linkUp, monotonicMs: .init(milliseconds: 1), maxWriteLen: nil,
+                channel: Data(), bytes: Data()
+            ))
+        XCTAssertNotNil(linked)
+
+        let received = try XCTUnwrap(
+            state.ingestDeviceSession(
+                token: token,
+                input: MobileSessionInputDto(
+                    kind: .notification, monotonicMs: .init(milliseconds: 100), maxWriteLen: nil,
+                    channel: BluetoothUuid.bluetooth16(0xffe1).bytes, bytes: frame
+                )))
+        return (state, token, TelemetrySnapshot(received.telemetry))
+    }
+}
+
+extension Data {
+    fileprivate init(hex: String) {
+        self.init(
+            stride(from: 0, to: hex.count, by: 2).compactMap { offset in
+                let start = hex.index(hex.startIndex, offsetBy: offset)
+                let end = hex.index(start, offsetBy: 2)
+                return UInt8(hex[start..<end], radix: 16)
+            })
+    }
+}
+
+extension UInt16 {
+    fileprivate var bigEndianBytes: [UInt8] {
+        withUnsafeBytes(of: bigEndian) { Array($0) }
+    }
+}
