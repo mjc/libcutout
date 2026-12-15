@@ -1614,6 +1614,86 @@
       font-size: 6.8cqw;
     }
 
+    .phone .contributionMap {
+      position: relative;
+      overflow: hidden;
+      border-radius: 4cqw;
+    }
+    .phone .contributionMap .mapPin {
+      display: grid;
+      place-items: center;
+      position: absolute;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      width: 11.5cqw;
+      height: 11.5cqw;
+      color: #181220;
+      background: #c9b7db;
+      box-shadow: 0 0.4cqw 2cqw #13112199;
+    }
+    .phone .contributionMap .mapPin[aria-pressed="true"] {
+      background: var(--accent);
+      box-shadow:
+        0 0 0 0.8cqw #fff3dc,
+        0 0 0 3.5cqw #ffbd8433;
+    }
+    .phone .pinCaption {
+      font-weight: 560;
+      margin: 2.6cqw 0;
+      color: var(--mint);
+    }
+    .phone .twoFields {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 2.5cqw;
+    }
+    .phone .twoFields label {
+      font-size: 3.65cqw;
+    }
+    #app .phone .twoFields select {
+      padding: 1.5cqw;
+      font-size: 3.6cqw;
+    }
+    .phone .accessStrip .contributionMap {
+      height: 34cqw;
+    }
+    .phone .accessStrip .graphic {
+      height: 100%;
+      object-fit: cover;
+    }
+    .phone [data-screen="trailAccess"] .pair {
+      margin-bottom: 3cqw;
+    }
+    .phone .repHead {
+      display: flex;
+      align-items: center;
+      gap: 4cqw;
+      margin: 2cqw 0 4cqw;
+    }
+    .phone .repHead > div {
+      width: 22cqw;
+      flex: none;
+    }
+    .phone .repSteps {
+      display: flex;
+      gap: 1.4cqw;
+      margin-bottom: 2cqw;
+    }
+    .phone .repSteps i {
+      height: 2.4cqw;
+      background: #494157;
+      border-radius: 1cqw;
+      flex: 1;
+    }
+    .phone .repSteps .filled {
+      background: var(--mint);
+    }
+    .phone [data-screen="caseStatus"] .sheet {
+      overflow-wrap: anywhere;
+    }
+    .phone [data-screen="reputation"] .row {
+      min-height: 12.6cqw;
+    }
   </style>
   <main id="app"></main>
   <!-- prettier-ignore -->
@@ -3076,6 +3156,8 @@
     const horizonApp = (() => {
       const app = $("app");
       const communitySets = {
+        Contribute: ["trailAccess", "newSpot", "reputation"],
+        Reviews: ["spotUpdate", "myReports", "caseStatus"],
         Social: ["community", "together", "club"],
         Progress: ["areas", "journey", "patches"],
         Quests: ["quests", "weekGoal", "standings"],
@@ -3102,7 +3184,16 @@
         lockPreview: "Lock Screen preview",
         digest: "Daily update",
       };
+      const contributionTitles = {
+        trailAccess: "Report trail access",
+        newSpot: "Add charging spot",
+        reputation: "Contributor reputation",
+        spotUpdate: "Update a charging spot",
+        myReports: "My contributions",
+        caseStatus: "Contribution status",
+      };
       const communityTitles = {
+        ...contributionTitles,
         ...progressTitles,
         community: "Community",
         together: "Ride together",
@@ -4342,12 +4433,14 @@
         return `<svg class="graphic fog-map" viewBox="0 38 390 346" role="img" aria-label="Private fictional trail atlas with explored and fogged routes"><defs><filter id="fogGlow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><linearGradient id="fogWash" x2=".8" y2="1"><stop stop-color="#12131b" stop-opacity=".32"/><stop offset="1" stop-color="#191524" stop-opacity=".78"/></linearGradient><pattern id="fogDots" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#c4b9d6" opacity=".23"/></pattern><mask id="fogCleared"><rect width="390" height="430" fill="white"/>${holes}</mask></defs>${atlas("social", 0, false, false, "")}<rect width="390" height="430" fill="url(#fogWash)" mask="url(#fogCleared)"/><rect width="390" height="430" fill="url(#fogDots)" opacity=".52" mask="url(#fogCleared)"/>${paths}</svg>`;
       }
       function fogAccess(t, g) {
+        if (g.accessHolds?.[`trail:${t.id}:${g.device || fogDevices[0]}`]) return "review";
         if (t.status !== "allowed") return t.status;
         return t.devices.includes(g.device || fogDevices[0]) ? "allowed" : "restricted";
       }
       function cityCoverage(g) {
         const eligible = fogTrails.filter((t) => fogAccess(t, g) === "allowed");
-        const seen = new Set(g.covered?.[g.device || fogDevices[0]] || []);
+        const covered = g.covered?.[g.device || fogDevices[0]] || [];
+        const seen = new Set(eligible.filter((t) => covered.includes(t.id)).map((t) => t.id));
         const sum = (trails) => trails.reduce((total, t) => total + t.tenths, 0);
         const total = sum(eligible),
           done = sum(eligible.filter((t) => seen.has(t.id)));
@@ -4362,6 +4455,7 @@
           earned = g.revealed?.includes(t.id),
           visited = seen.has(t.id);
         const status = {
+          review: "Access under review · No XP",
           closed: "Closed · No XP",
           restricted: "Restricted for this device · No XP",
           unknown: "Access unverified · No XP",
@@ -4395,9 +4489,10 @@
           `<div class="${state === "allowed" ? "status" : "hot"}" role="status">${status[state]}</div>` +
           (state === "allowed" && !visited
             ? cta("fog-ride", earned ? "Reveal for " + device + " · 0 XP" : "Finish demo ride · +10 XP")
-            : total > 0 && done === total
+            : !total ? cta("journey", "No eligible trails · View progress", true) : done === total
               ? cta("journey", "City complete · View progress")
               : cta("fog-next", "Find another trail", true)) +
+          row("trailAccess", "shield", "Report trail access", device + " · " + t.name) +
           "<p>Each trail earns XP once across all devices. City coverage tracks each device separately.</p>" +
           row("journey", "peak", "My progress", progressStats(g).xp + " XP") +
           row("quests", "medal", "Weekly quests") +
@@ -4433,7 +4528,365 @@
         }
       }
 
+      const candidatePins = [
+        ["River overlook", 29, 69],
+        ["Canyon library", 54, 38],
+        ["East pavilion", 78, 60],
+      ];
+      const accessClaims = ["Closed", "Restricted", "Allowed", "Unclear"];
+      const evidenceTypes = ["Posted sign", "Land manager notice", "Official rule", "Firsthand observation"];
+      const spotChanges = [
+        "Access changed",
+        "Outlet unavailable",
+        "Wrong location",
+        "Fee changed",
+        "Available again",
+      ];
+      function contributorModel(id) {
+        const pending = {
+          key: "trail:glassfern:EUC",
+          domain: "Trail",
+          claim: "Closed",
+          name: "Glassfern Loop",
+          detail: "EUC · Closed",
+          source: "Posted sign",
+          when: "Today",
+          text: "Temporary closure at the west entrance.",
+          state: "Pending",
+        };
+        const examples = ["myReports", "caseStatus"].includes(id);
+        return { items: examples ? [pending] : [], selected: 0, point: 0, price: "" };
+      }
+      function recordCounts(c) {
+        const verified = c.items.filter((x) => x.state === "Verified");
+        const trail = 4 + verified.filter((x) => x.domain === "Trail").length;
+        const charging = 3 + verified.filter((x) => x.domain === "Charging").length;
+        return {
+          trail,
+          charging,
+          total: trail + charging,
+          tier: trail + charging >= 8 ? "Local guide" : "Contributor",
+        };
+      }
+      function guideMark() {
+        return svg(
+          100,
+          106,
+          grad("guide", ["#534769", "#211a33"]) +
+            path("M50 3L94 20V52Q94 84 50 103Q6 84 6 52V20Z", "url(#guide)", "#ffb888", 3) +
+            path("M50 10L87 25V52Q87 79 50 95Q13 79 13 52V25Z", "none", "#ca8367", 1.4) +
+            dot(50, 44, 24, "#ffbc88") +
+            path("M14 56L33 32 50 53 64 37 86 57Q82 77 50 94Q20 79 14 56Z", "#725274") +
+            path("M19 68L43 41 66 66 77 55 83 63Q70 84 50 94Q31 83 19 68Z", "#271f38") +
+            path("M37 55L44 46 51 54 44 51Z", "#ffe7c2") +
+            path("M39 70L48 78 65 58", "none", "#94e2d0", 6, 'stroke-linejoin="round" stroke-linecap="round"'),
+        );
+      }
+      function contributionMap(c, trail) {
+        const top = { glassfern: 220, moonbridge: 135, willow: 250, unknown: 160, restricted: 70 };
+        const pins = trail
+          ? ""
+          : candidatePins
+              .map(([name, x, y], i) =>
+                btn(
+                  "trust-pin" + i,
+                  ic("bolt"),
+                  "mapPin",
+                  `aria-label="${name}" aria-pressed="${c.point === i}" style="left:${x}%;top:${y}%"`,
+                ),
+              )
+              .join("");
+        const line = trail
+          ? path(trail.d, "none", "#17121c", 13) + path(trail.d, "none", "#ffb586", 6, 'stroke-linecap="round"')
+          : "";
+        return `<div class="contributionMap"><svg class="graphic" aria-hidden="true" viewBox="0 ${trail ? top[trail.id] : 115} 390 ${trail ? 150 : 235}">${atlas("social", 0, false, false, line)}</svg>${pins}</div>`;
+      }
+      function contributorScreen(s) {
+        const g = s.social.progress,
+          c = s.contributor,
+          r = c.items[c.selected],
+          score = recordCounts(c);
+        const history = row("myReports", "history", "My contributions", c.items.length + " this session");
+        const rep = row("reputation", "medal", "Contributor reputation", `${score.total} verified · ${score.tier}`);
+        const chooser = (label, key, choices, def = 0) =>
+          `<label>${label}<select data-pref="${key}">${choices.map((name, i) => `<option ${i === def ? "selected" : ""}>${name}</option>`).join("")}</select></label>`;
+        const prefix = s.id === "trailAccess" ? "trail" : "spot";
+        const stamp = chooser("Observed", prefix + "-date", ["Today", "Yesterday", "Last week"]);
+        const observation =
+          '<label>Source or observation<input maxlength="260" data-pref="' + prefix + '-note"></label>';
+        const whenSource = stamp + chooser("Evidence", prefix + "-source", evidenceTypes) + observation;
+        const save = (key, label) => cta("trust-" + key, label) + '<p role="status" class="hot"></p>';
+        const back = round("myReports", "history", "My contributions");
+        const offline = check("Simulate offline save");
+        switch (s.id) {
+          case "trailAccess": {
+            const t = fogTrails.find((t) => t.id === g.trail) || fogTrails[0],
+              device = g.device || fogDevices[0];
+            const current = {
+              allowed: "Open",
+              restricted: "Restricted",
+              closed: "Closed",
+              unknown: "Unverified",
+              review: "Under review",
+            }[fogAccess(t, g)];
+            return page(
+              "Report trail access",
+              t.name + " · " + device + " · Demo",
+              `<div class="accessStrip">${contributionMap(c, t)}</div>` +
+                pair("Map status", current) +
+                `<div class="twoFields">${chooser("Device", "fogDevice", fogDevices, fogDevices.indexOf(device))}${chooser("Observed access", "Trail status", accessClaims)}</div>` +
+                `<div class="twoFields">${stamp}${chooser("Evidence", prefix + "-source", evidenceTypes)}</div>` +
+                observation +
+                save("trail", "Submit access report") +
+                "<p>Include the sign wording or a rule reference. A reviewer checks the source before access changes. Your ride stays private.</p>" +
+                row("areas", "map", "Choose a different trail") +
+                history,
+              back,
+            );
+          }
+          case "newSpot":
+            return page(
+              "Add charging spot",
+              "Community map · Choose a pin",
+              contributionMap(c) +
+                `<div class="pinCaption">${ic("pin")} ${candidatePins[c.point][0]}</div>` +
+                field("Access note", "") +
+                segment(
+                  [
+                    ["trust-Free", "Free"],
+                    ["trust-Paid", "Paid"],
+                  ],
+                  "trust-" + c.price,
+                ) +
+                save("spot", "Save charging spot") +
+                "<p>Save submits this pin and note to the community. Describe where to charge and any permission needed.</p>" +
+                offline +
+                row("charging", "bolt", "Charging map") +
+                history,
+              back,
+            );
+          case "spotUpdate":
+            return page(
+              "Update a spot",
+              spotsData[s.spot][0] + " · Last report Dec 8",
+              chooser("What changed?", "Spot change", spotChanges) +
+                whenSource +
+                save("update", "Submit update") +
+                "<p>This is a dated observation. A working outlet alone doesn’t establish permission to charge.</p>" +
+                row("charging", "map", "Choose a different spot") +
+                history,
+              back,
+            );
+          case "reputation": {
+            const count = Math.min(score.total, 8);
+            return page(
+              "Reputation",
+              "Private · @" + s.social.handle,
+              `<div class="repHead"><div>${guideMark()}</div><span><h2>${score.tier}</h2><small>${score.total} verified contributions</small></span></div>` +
+                `<div class="repSteps">${seq(8, (i) => `<i class="${i < count ? "filled" : ""}"></i>`)}</div>` +
+                `<small>${score.total >= 8 ? "Local guide earned" : "One more verification for Local guide"}</small>` +
+                stats(
+                  ["Trail access", score.trail],
+                  ["Charging", score.charging],
+                  ["Pending", c.items.filter((x) => ["Pending", "Appealed"].includes(x.state)).length],
+                ) +
+                history +
+                row("trailAccess", "map", "Report trail access") +
+                row("newSpot", "bolt", "Add charging spot") +
+                row("spotUpdate", "edit", "Update a charging spot") +
+                check("Show badge to friends") +
+                note(
+                  "Each distinct contribution counts once after independent verification. Votes, repeats and pending reports earn nothing. Badges grant no approval powers.",
+                ) +
+                row("profile", "people", "View profile"),
+              back,
+            );
+          }
+          case "myReports":
+            return page(
+              "My contributions",
+              "Only you can see your history",
+              (c.items.length
+                ? c.items
+                    .map((x, i) =>
+                      row(
+                        "trust-item" + i,
+                        x.domain === "Trail" ? "map" : "bolt",
+                        x.name,
+                        x.detail + " · " + x.state,
+                      ),
+                    )
+                    .reverse()
+                    .join("")
+                : note("Your new reports will appear here.")) +
+                "<h3>Earlier verifications</h3>" +
+                pair("Trail reports", "4") +
+                pair("Charging spots", "3") +
+                rep +
+                row("trailAccess", "map", "Report trail access") +
+                row("newSpot", "bolt", "Add charging spot") +
+                row("spotUpdate", "edit", "Update a charging spot"),
+            );
+          case "caseStatus": {
+            if (!r) return page("Contribution", "", history);
+            const accepted = r.state === "Verified",
+              appeal = r.state === "Appealed",
+              queued = r.state === "Queued",
+              review = appeal || r.state === "Pending";
+            const reason = queued
+              ? "Saved on this phone. Reconnect to submit."
+              : accepted
+                ? r.domain === "Trail"
+                  ? r.claim === "Allowed"
+                    ? "The reviewer confirmed your evidence. Only an updated access register can open the trail."
+                    : "A reviewer confirmed the warning. Exploration credit is paused for this trail and device pending an access check."
+                  : "A second source confirmed the spot details. Always check posted access conditions."
+                : review
+                  ? appeal
+                    ? "A different reviewer will check the decision."
+                    : "Waiting for an independent source check. This report has no effect on permission or XP."
+                  : r.state === "Withdrawn"
+                    ? "Removed from your contribution count."
+                    : r.appealed
+                      ? "The second reviewer could not verify this report. No credit was deducted."
+                      : "The reviewer could not confirm the evidence. You can request another review.";
+            return page(
+              r.name,
+              r.detail,
+              `<div class="repHead"><div>${guideMark()}</div><span><h2>${r.state}</h2><small>${accepted ? "+1 verified contribution" : "No credit"}</small></span></div>` +
+                (c.duplicate ? note("This place already has your report. No duplicate was created.") : "") +
+                pair("Observed", r.when) +
+                pair("Evidence", r.source) +
+                note(escapeText(r.text)) +
+                `<p>${reason}</p>` +
+                (queued
+                  ? cta("trust-retry", "Reconnect and submit")
+                  : review
+                    ? "<h3>Simulate a reviewer’s decision</h3>" +
+                      cta("trust-accept", "Evidence confirmed") +
+                      cta("trust-decline", "Couldn’t verify", true)
+                    : r.state === "Unverified" && !r.appealed
+                      ? cta("trust-appeal", "Request another review")
+                      : "") +
+                rep +
+                (r.domain === "Trail"
+                  ? row("areas", "map", "Trail explorer")
+                  : row("charging", "bolt", "Charging map")) +
+                history +
+                (r.state !== "Withdrawn" ? cta("trust-withdraw", "Withdraw contribution", true) : ""),
+            );
+          }
+        }
+      }
+      function contributorAction(s, action, phone) {
+        const c = s.contributor,
+          g = s.social.progress,
+          p = s.prefs,
+          r = c.items[c.selected];
+        if (action.startsWith("item")) {
+          c.duplicate = false;
+          c.selected = Number(action.slice(4));
+          return "caseStatus";
+        }
+        if (action.startsWith("pin")) {
+          c.point = Number(action.slice(3));
+          return;
+        }
+        if (["Free", "Paid"].includes(action)) {
+          c.price = action;
+          return;
+        }
+        if (["trail", "spot", "update", "problem"].includes(action)) {
+          const status = phone.querySelector("[role=status]");
+          const adding = action === "spot",
+            issue = action === "problem";
+          const prefix = action === "trail" ? "trail" : "spot";
+          const text = adding
+            ? p["Access note"]?.trim()
+            : issue
+              ? [
+                  p["Outlet unavailable"] ? "Outlet unavailable" : "",
+                  p["Wrong location"] ? "Wrong location" : "",
+                  p.Notes?.trim(),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : p[prefix + "-note"]?.trim();
+          if (!text || (adding && !c.price)) {
+            status.textContent = adding
+              ? "Enter an access note and choose Free or Paid."
+              : issue
+                ? "Go back and select a problem or add notes."
+                : "Describe what you saw or include a source.";
+            return false;
+          }
+          const t = fogTrails.find((t) => t.id === g.trail) || fogTrails[0],
+            device = g.device || fogDevices[0],
+            claim = p["Trail status"] || accessClaims[0];
+          const data =
+            action === "trail"
+              ? {
+                  key: `trail:${t.id}:${device}`,
+                  domain: "Trail",
+                  name: t.name,
+                  detail: device + " · " + claim,
+                  claim,
+                }
+              : adding
+                ? {
+                    key: "add:" + c.point,
+                    domain: "Charging",
+                    name: candidatePins[c.point][0],
+                    detail: "New spot · " + c.price,
+                  }
+                : {
+                    key: "update:" + s.spot,
+                    domain: "Charging",
+                    name: spotsData[s.spot][0],
+                    detail: issue ? "Spot report" : p["Spot change"] || spotChanges[0],
+                  };
+          const existing = c.items.findIndex((x) => x.key === data.key && x.state !== "Withdrawn");
+          c.duplicate = existing !== -1;
+          if (existing !== -1) {
+            c.selected = existing;
+            return "caseStatus";
+          }
+          const queued = adding && p["Simulate offline save"];
+          c.selected =
+            c.items.push({
+              ...data,
+              text,
+              when: adding || issue ? "Today" : p[prefix + "-date"] || "Today",
+              source: adding
+                ? "Map pin and note"
+                : issue
+                  ? "Spot report"
+                  : p[prefix + "-source"] || evidenceTypes[0],
+              state: queued ? "Queued" : "Pending",
+            }) - 1;
+          delete p[adding ? "Access note" : prefix + "-note"];
+          if (adding) c.price = "";
+          return "caseStatus";
+        }
+        if (!r) return;
+        if (action === "retry" && r.state === "Queued") r.state = "Pending";
+        if (action === "withdraw") r.state = "Withdrawn";
+        if (action === "appeal" && r.state === "Unverified" && !r.appealed) {
+          r.state = "Appealed";
+          r.appealed = true;
+        }
+        if (["accept", "decline"].includes(action) && ["Pending", "Appealed"].includes(r.state)) {
+          r.state = action === "accept" ? "Verified" : "Unverified";
+          // A confirmed warning can pause eligibility. Only the access register can grant permission.
+          if (r.state === "Verified" && r.domain === "Trail" && r.claim !== "Allowed") {
+            g.accessHolds ??= {};
+            g.accessHolds[r.key] = true;
+          }
+        }
+      }
+
       function socialScreen(s, search) {
+        if (Object.hasOwn(contributionTitles, s.id)) return contributorScreen(s);
         if (Object.hasOwn(progressTitles, s.id)) return progressScreen(s);
         const a = s.social,
           id = s.id;
@@ -4558,6 +5011,7 @@
                   a.saved ? "Saved to your routes" : "View route and segments",
                 ) +
                 clubLink +
+                row("reputation", "medal", "Contribute to the map", "Trail access and charging spots") +
                 row("build", "garage", "Canyon cruiser", "Board build · Refloat") +
                 row("territory", "target", "Territory") +
                 row("friends", "people", "Find riders"),
@@ -4902,6 +5356,8 @@
                   ? row("patches", "medal", "Choose a profile patch")
                   : btn("game-patch" + a.progress.pin, '<div style="width:13cqw">' + enamel(a.progress.pin) +
                       "</div><span>" + patchBook[a.progress.pin][0] + "<small>Pinned for friends</small></span>" + ic("next"), "row")) +
+                row("reputation", "medal", "Contributor reputation",
+                  s.prefs["Show badge to friends"] ? recordCounts(s.contributor).tier + " · Visible to friends" : "Private") +
                 row("journey", "peak", "My progress") +
                 check("Allow handle search", false) +
                 privacy +
@@ -4920,6 +5376,7 @@
                     : row("rider", "people", "View Alex’s profile"))) +
                 (a.posted ? row("published", "heart", "View your post") : "") +
                 clubLink +
+                row("myReports", "history", "My contributions") +
                 "<h3>Notifications</h3>" +
                 row("dailyPush", "bell", "Daily reminder", scheduleLine(a.progress.notice)) +
                 check("Ride changes", true) +
@@ -5300,7 +5757,9 @@
           case "charging":
             return (
               atlas(id) +
-              `<div class="drawer pad"><div class="inline"><h2>Charging spots</h2>${round("editor", "plus", "Add a spot")}</div>${spots}${row("sync", "signal", "1 edit needs review")}</div>`
+              `<div class="drawer pad"><div class="inline"><h2>Charging spots</h2>${round("newSpot", "plus", "Add a spot")}</div>${spots}${s.contributor.items.map((x, i) =>
+                x.key.startsWith("add:") && x.state !== "Withdrawn"
+                  ? row("trust-item" + i, "bolt", x.name, x.state + " · " + x.detail) : "").join("")}${row("sync", "signal", "1 edit needs review")}${row("reputation","medal","Contributor reputation")}</div>`
             );
           case "spot":
             return page(
@@ -5312,16 +5771,17 @@
                 pair("Connector", "NEMA 5-15") +
                 pair("Last report", "Dec 8") +
                 cta("editor", "Edit spot") +
+                row("spotUpdate", "history", "Report an access change") +
                 row("report", "bell", "Report a problem"),
             );
           case "editor":
             return page(
-              s.add ? "Add spot" : "Edit spot",
+              "Edit spot",
               "Community map",
-              field("Name", s.add ? "" : place) +
+              field("Name", place) +
                 field("Connector", "NEMA 5-15") +
-                field("Outlets", s.add ? "" : outlets) +
-                field("Directions", s.add ? "" : directions) +
+                field("Outlets", outlets) +
+                field("Directions", directions) +
                 cta("previewSpot", "Review offline edit") +
                 '<p role="status"></p>',
             );
@@ -5482,7 +5942,9 @@
               pair("Outlet unavailable", s.prefs["Outlet unavailable"] ? "Yes" : "No") +
                 pair("Wrong location", s.prefs["Wrong location"] ? "Yes" : "No") +
                 note(escapeText(s.prefs.Notes || "No notes")) +
-                cta("back", "Edit report") +
+                cta("trust-problem", "Submit spot report") +
+                '<p role="status" class="hot"></p>' +
+                cta("back", "Edit report", true) +
                 cta("spot", "Cancel", true),
             );
           case "kind":
@@ -5842,6 +6304,7 @@
         const example = ["reviewBug", "pendingBug"].includes(id);
         return {
           id,
+          contributor: contributorModel(id),
           social: socialModel(id),
           files,
           device: files[0].device,
@@ -5965,7 +6428,6 @@
               (s.preview || ![...tunePages, "more", "devices", "map", "ride"].includes(target))
             )
               s.stack.push({ id: s.id, top: phone.querySelector(".scroll")?.scrollTop || 0 });
-            if (target === "editor" && s.id !== "sync") s.add = s.id === "charging";
             if (target === "devices") {
               s.demo = false;
               s.offline = true;
@@ -5995,6 +6457,14 @@
           if (!button) return;
           let to = button.dataset.to;
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (to?.startsWith("trust-")) {
+            const target = contributorAction(s, to.slice(6), phone);
+            if (target === false) return;
+            if (target) return open(target);
+            render(top);
+            phone.querySelector(`[data-to="${to}"]`)?.focus({ preventScroll: true });
+            return;
+          }
           if (to?.startsWith("game-") || to?.startsWith("fog-")) {
             if (to.startsWith("fog-")) {
               fogAction(s, to.slice(4));
@@ -6019,6 +6489,7 @@
             return;
           }
           if (button.dataset.spot && s.spot !== Number(button.dataset.spot)) {
+            for (const key of ["spot-note", "spot-date", "spot-source", "Spot change", "Outlet unavailable", "Wrong location", "Notes"]) delete s.prefs[key];
             s.spot = Number(button.dataset.spot);
             for (const key of ["Name", "Connector", "Directions", "Outlets"]) delete s.prefs[key];
           }
@@ -6261,6 +6732,7 @@
           }
           if (["fogDevice", "fogTrail"].includes(el.dataset.pref)) {
             const key = el.dataset.pref;
+            for (const name of ["trail-note", "trail-date", "trail-source", "Trail status"]) delete s.prefs[name];
             fogAction(s, (key === "fogDevice" ? "device:" : "trail:") + el.value);
             render(phone.querySelector(".scroll").scrollTop);
             phone.querySelector(`[data-pref="${key}"]`)?.focus({ preventScroll: true });
