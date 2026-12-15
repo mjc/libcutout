@@ -4,11 +4,12 @@ Interactive HTML mockups and PNG renders for the cross-PEV Ride cockpit, multi-v
 
 ## Horizon Social
 
-Open [Social](horizon-apex-echo.html#app/social) or [download the offline walkthrough and fifteen screen sheets](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**.
+Open [Social](horizon-apex-echo.html#app/social) or [download the offline walkthrough and sixteen screen sheets](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**.
 
-The phones are independent examples. Stay on one phone to follow a task. Use the screen menu to reset that phone or jump to any of the 50 Community screens. Changing groups resets all examples. On narrow displays, use the screen menu in place of the group buttons.
+The phones are independent examples. Stay on one phone to follow a task. Use the screen menu to reset that phone or jump to any of the 53 Community screens. Changing groups resets all examples. On narrow displays, use the screen menu in place of the group buttons.
 
 - [Social](horizon-apex-echo.html#app/social) opens the feed, a live ride and a club. Tap the heart, add a comment, save the route or use **+** to share your own ride.
+- [Groups](horizon-apex-echo.html#app/groups) starts with three memberships. Open Mesa, mute it and check that Foothills still has updates on. Plan a ride with Mesa as host and add Foothills. In **Club calendar**, filter by either club to find the same ride. Leave one club, then rejoin as a member. The other clubs keep their own settings.
 - [Invites](horizon-apex-echo.html#app/invites) lets you preview a planned ride or club for Facebook, Reddit or a copied link. Switch to **Request only**, tap **Open as a visitor**, then go back and turn off the link. Try the old link to see what a visitor gets.
 - [Calendar](horizon-apex-echo.html#app/calendar) lets you choose a sample calendar event, open an example .ics file or enter a Facebook event or Reddit post link. A link stays on the phone while you enter the details. Choose an audience and confirm you can organize the ride before publishing. Import Creek loop again to see the duplicate warning. Try **Add to calendar** on the Saturday ride for the reverse flow.
 - [Contribute](horizon-apex-echo.html#app/contribute) lets you report a trail rule for a specific device or add a charging spot. Choose a pin, enter an access note and select Free or Paid. Try an offline save, then reconnect. You can also reach these forms from Trail explorer and the charging map.
@@ -43,7 +44,7 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 Open [the interactive app](horizon-apex-echo.html#app) or [download the offline walkthrough and 24 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
 
-**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. The original app archive has 71 views. The HTML source and Social archive include those views and 50 Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
+**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-apex-echo.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. The original app archive has 71 views. The HTML source and Social archive include those views and 53 Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-apex-echo.html#app/screen-cameraOffline).
 
 - On [Devices](horizon-apex-echo.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
 - In [Garage](horizon-apex-echo.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.

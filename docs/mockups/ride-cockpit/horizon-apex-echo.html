@@ -1779,6 +1779,34 @@
       font-size: 3.7cqw;
       margin-top: 3cqw;
     }
+    .phone .clubBadge .badgeArt {
+      width: 13cqw;
+      margin: 0;
+    }
+    .phone .tint1 {
+      filter: hue-rotate(135deg);
+    }
+    .phone .tint2 {
+      filter: hue-rotate(245deg);
+    }
+    .phone [data-screen="clubAgenda"] .agenda {
+      margin-top: 2cqw;
+      gap: 4cqw;
+    }
+    .phone [data-screen="clubAgenda"] .agenda strong {
+      color: var(--accent);
+      width: 15cqw;
+      flex: none;
+      font-size: 4cqw;
+    }
+    .phone [data-screen="clubAgenda"] .agenda h2 {
+      font-size: 4.7cqw;
+    }
+    .phone [data-screen="clubAgenda"] .seg button,
+    .phone [data-screen="compose"] .seg button {
+      font-size: 3.25cqw;
+      padding: 1.7cqw 0;
+    }
   </style>
   <main id="app"></main>
   <!-- prettier-ignore -->
@@ -3243,6 +3271,7 @@
       const communitySets = {
         Contribute: ["trailAccess", "newSpot", "reputation"],
         Reviews: ["spotUpdate", "myReports", "caseStatus"],
+        Groups: ["myClubs", "clubOptions", "clubAgenda"],
         Invites: ["shareRide", "shareClub", "publicInvite"],
         Calendar: ["importRide", "reviewRide", "calendarSave"],
         Social: ["community", "together", "club"],
@@ -3287,7 +3316,13 @@
         reviewRide: "Review imported ride",
         calendarSave: "Add to calendar",
       };
+      const clubTitles = {
+        myClubs: "My clubs",
+        clubOptions: "Club settings",
+        clubAgenda: "Club calendar",
+      };
       const communityTitles = {
+        ...clubTitles,
         ...invitationTitles,
         ...contributionTitles,
         ...progressTitles,
@@ -3945,7 +3980,14 @@
           live: id === "together",
           west: ["together", "locationShare"].includes(id),
           posted: id === "published",
-          member: ["club", "membership", "challenge"].includes(id),
+          clubs: clubsModel(id),
+          selected: 1,
+          filter: -1,
+          host: null,
+          guest: null,
+          get member() {
+            return this.clubs[0].active;
+          },
           friend: !["friends", "request", "rider", "profile"].includes(id),
           handle: "kai",
           replies: [],
@@ -4982,11 +5024,210 @@
         }
       }
 
+      function clubsModel(id) {
+        const joined = !["events", "planRide"].includes(id);
+        return [
+          {
+            name: "Foothills",
+            role: joined ? "Organizer" : "Member",
+            detail: "Boulder · Weekend rides",
+            active: joined,
+            pinned: joined,
+          },
+          { name: "Mesa", role: "Organizer", detail: "Golden · Sunset rides", active: true },
+          { name: "North Loop", role: "Member", detail: "Denver · City rides", active: true, muted: true },
+        ];
+      }
+      function myClubsScreen(s) {
+        const a = s.social,
+          clubs = a.clubs,
+          active = clubs.filter((c) => c.active),
+          c = clubs[a.selected],
+          i = a.selected;
+        const count = active.length + (active.length === 1 ? " membership" : " memberships");
+        const emblem = (j) => `<div class="clubBadge tint${j}">${clubMark()}</div>`;
+        const line = (x) => {
+          const j = clubs.indexOf(x);
+          return btn(
+            "crew-open" + j,
+            emblem(j) +
+              `<span>${x.name}<small>${x.active ? x.role + (x.pinned ? " · Pinned" : "") + (x.muted ? " · Muted" : "") : "Open club"}</small></span>` +
+              ic("next"),
+            "row",
+          );
+        };
+        if (s.id === "myClubs") {
+          return page(
+            "My clubs",
+            count + " · Only you",
+            row("clubAgenda", "date", "Club calendar", "See rides from all your clubs") +
+              "<h3>Joined</h3>" +
+              (active.length
+                ? active
+                    .sort((x, y) => Number(!!y.pinned) - Number(!!x.pinned))
+                    .map(line)
+                    .join("")
+                : note("Choose a club below to join.")) +
+              (clubs.some((x) => !x.active)
+                ? "<h3>Discover</h3>" +
+                  clubs
+                    .filter((x) => !x.active)
+                    .map(line)
+                    .join("")
+                : "") +
+              note("You can join more than one club. Pinning a club moves it to the top of this list."),
+          );
+        }
+        if (s.id === "clubOptions") {
+          return page(
+            c.name,
+            c.detail,
+            `<div class="agenda">${emblem(i)}<div><h2>${c.active ? c.role : "Open club"}</h2><small>${c.active ? (c.muted ? "Updates muted" : "Updates on") : "Join to see club rides"}</small></div></div>` +
+              (c.active
+                ? row("crew-pin", "peak", c.pinned ? "Unpin club" : "Pin club") +
+                  row(
+                    "crew-mute",
+                    "bell",
+                    c.muted ? "Unmute this club" : "Mute this club",
+                    "Other clubs keep their settings",
+                  ) +
+                  row("clubAgenda", "date", "Club calendar") +
+                  (i === 0 ? row("club", "people", "Foothills riders", "Members and challenges") : "") +
+                  (c.role === "Organizer"
+                    ? row("crew-plan", "plus", "Plan a ride", "Choose a host and audience") +
+                      row("crew-share", "send", "Share " + c.name)
+                    : note("Only organizers can host or share for this club.")) +
+                  (c.leaving
+                    ? note(
+                        "Only your " + c.name + " membership will end. Your other clubs and personal rides stay.",
+                      ) +
+                      cta("crew-leave", "Confirm departure") +
+                      cta("crew-keep", "Stay", true)
+                    : cta("crew-ask", "Leave " + c.name, true))
+                : cta("crew-join", "Join " + c.name)) +
+              row("myClubs", "people", "My clubs", count),
+          );
+        }
+        const filter = a.filter,
+          selected = clubs[filter],
+          show = (ids) => ids.some((j) => clubs[j].active && (filter === -1 || filter === j));
+        const schedule = (ids, time, name) =>
+          show(ids)
+            ? `<div class="agenda"><strong>${time}</strong><div><h2>${name}</h2><small>${ids
+                .filter((j) => clubs[j].active)
+                .map((j) => clubs[j].name)
+                .join(" · ")}</small></div></div>`
+            : "";
+        return page(
+          "Club calendar",
+          selected?.name || "All my clubs",
+          segment(
+            [["crew-filter-1", "All"], ...active.map((x) => ["crew-filter" + clubs.indexOf(x), x.name])],
+            "crew-filter" + filter,
+          ) +
+            "<h3>Saturday, June 12</h3>" +
+            (schedule([0, 1], "9 AM", "Saturday ride") + schedule([2], "3 PM", "City circuit") ||
+              note("No rides")) +
+            "<h3>Sunday, June 13</h3>" +
+            ((a.hosting ? schedule(a.hosts, "10 AM", "Sunday roll") : "") + schedule([1], "6 PM", "Sunset loop") ||
+              note("No rides")) +
+            (show([0, 1])
+              ? row(
+                  "meet",
+                  "people",
+                  a.joined ? "Going · Saturday ride" : "RSVP for Saturday ride",
+                  "One RSVP across invited clubs",
+                )
+              : "") +
+            row("myClubs", "people", "My clubs") +
+            row("importRide", "plus", "Import event"),
+        );
+      }
+      function leaveClub(s, j) {
+        const a = s.social,
+          c = a.clubs[j];
+        c.active = c.muted = c.pinned = c.leaving = false;
+        c.role = "Member";
+        if (j === 0) a.challenge = a.tiles = false;
+        if (a.filter === j) a.filter = -1;
+        if (a.audience === c.name) {
+          if (a.posted) {
+            a.posted = false;
+            a.removed = true;
+          }
+          a.audience = "Friends";
+        }
+        if (a.host === j) {
+          a.host = a.guest = null;
+          a.hosting = false;
+        }
+        if (a.guest === j) {
+          a.guest = null;
+          a.hosts = a.hosts?.filter((n) => n !== j);
+        }
+        if (s.prefs["Ride audience"] === c.name) {
+          s.prefs["Ride audience"] = "Private draft";
+          s.invitation.confirm = false;
+        }
+        if (s.invitation.links[j]) s.invitation.links[j].revoked = true;
+      }
+      function crewAction(s, key) {
+        const a = s.social,
+          c = a.clubs[a.selected];
+        if (key.startsWith("open")) {
+          a.selected = Number(key.slice(4));
+          return "clubOptions";
+        }
+        if (key.startsWith("filter")) {
+          a.filter = Number(key.slice(6));
+          return;
+        }
+        if (key.startsWith("host")) {
+          a.host = Number(key.slice(4));
+          a.guest = null;
+          return;
+        }
+        switch (key) {
+          case "pin":
+            c.pinned = !c.pinned;
+            break;
+          case "mute":
+            c.muted = !c.muted;
+            break;
+          case "ask":
+          case "keep":
+            c.leaving = key === "ask";
+            break;
+          case "leave":
+            leaveClub(s, a.selected);
+            return "myClubs";
+          case "join":
+            c.active = true;
+            break;
+          case "plan":
+            if (!a.hosting) {
+              a.host = a.selected;
+              a.guest = null;
+            }
+            return "planRide";
+          case "share":
+            s.invitation.sharedClub = a.selected;
+            return "shareClub";
+          case "guest":
+            a.guest = a.guest === null ? 1 - a.host : null;
+            break;
+        }
+      }
+
       function invitationModel(id) {
         const fresh = () => ({ limited: false, revoked: false, response: "", requested: false });
         return {
           kind: id === "shareClub" ? "club" : "ride",
-          club: fresh(),
+          sharedClub: 0,
+          links: [fresh(), fresh(), fresh()],
+          get club() {
+            return this.links[this.sharedClub];
+          },
           ride: fresh(),
           importMode: "start",
           source: "Phone calendar",
@@ -5001,14 +5242,17 @@
         const club = m.kind === "club",
           link = m[m.kind],
           generic = link.limited;
-        const title = generic ? "CutOut invitation" : club ? "Foothills riders" : "Saturday ride";
+        const shared = s.social.clubs[m.sharedClub];
+        const title = generic ? "CutOut invitation" : club ? shared.name + " riders" : "Saturday ride";
         const detail = generic
           ? "Sign in to request access"
           : club
-            ? "Boulder · All wheels welcome"
+            ? shared.detail
             : "Boulder · Sat, Jun 12 · 9 AM MDT";
         const cover = `<div class="inviteArt">${sky(108, 372)}${generic ? ic("shield") : club ? clubMark() : '<div class="dateTag">JUN<b>12</b></div>'}<div><h2>${title}</h2><small>${detail}</small></div></div>`;
         if (id === "shareRide" || id === "shareClub") {
+          if (club && (!shared.active || shared.role !== "Organizer"))
+            return page("Share club", "Link unavailable", note("Only a current organizer can share this club."));
           const message = {
             facebook: "Choose a group or your feed in Facebook. Check who can see it before posting.",
             reddit: "Choose a community that allows links. Add a title and review the rules before posting.",
@@ -5059,7 +5303,7 @@
                           : pair("Distance", "14.8 mi") +
                             pair("Pace", "Easy") +
                             note("Join the ride in CutOut to see the meeting point.")) +
-                        cta(club ? "club" : "meet", club ? "View club in CutOut" : "View ride in CutOut") +
+                        cta(club ? "crew-open" + m.sharedClub : "meet", club ? "View club in CutOut" : "View ride in CutOut") +
                         (club ? "" : cta("calendarSave", "Add to calendar", true))),
           );
         }
@@ -5163,7 +5407,7 @@
               cta("invite-distinct", "Create a separate draft", true)
             : field("Ride title", manual ? "" : "Creek loop") +
               field("Date and time", manual ? "" : "Jun 12 · 9 – 11 AM MDT") +
-              `<label>Ride audience<select data-pref="Ride audience"><option>Private draft</option><option>Friends</option><option>Foothills club</option></select></label>` +
+              `<label>Ride audience<select data-pref="Ride audience"><option>Private draft</option><option>Friends</option>${s.social.clubs.filter(c => c.active && c.role === "Organizer").map(c => "<option>" + c.name + "</option>").join("")}</select></label>` +
               check("I can organize this ride") +
               cta("invite-review", "Review before publishing") +
               '<p role="alert" class="hot"></p>') + cta("invite-discard", "Discard draft", true),
@@ -5286,6 +5530,7 @@
       }
 
       function socialScreen(s, search) {
+        if (Object.hasOwn(clubTitles, s.id)) return myClubsScreen(s);
         if (Object.hasOwn(invitationTitles, s.id)) return invitationScreen(s);
         if (Object.hasOwn(contributionTitles, s.id)) return contributorScreen(s);
         if (Object.hasOwn(progressTitles, s.id)) return progressScreen(s);
@@ -5346,7 +5591,7 @@
           "club",
           "peak",
           "Foothills",
-          a.member ? "Member · 38 riders" : "Local club · 37 riders",
+          a.member ? a.clubs[0].role + " · 38 riders" : "Local club · 37 riders",
         );
         const input = (kind, label) =>
           `<div class="reply"><input data-pref="${kind}" aria-label="${label}" maxlength="180" placeholder="${label}">${round("social-" + kind, "send", "Send")}</div>`;
@@ -5386,6 +5631,7 @@
                     via() +
                     meta +
                     reactions) +
+                row("myClubs", "people", "My clubs", "Memberships and calendar") +
                 person("club", 2, "Foothills", "Club ride · Yesterday") +
                 meetup +
                 row("compose", "plus", "Share a ride") +
@@ -5397,6 +5643,7 @@
               "<h3>Invitations</h3>" +
                 ((a.blocked ? blocked : meetup + people()) + (a.checked || a.lost ? liveRow : "")) +
                 (a.hosting ? row("planRide", "date", "Sunday roll", "Hosting · 10 AM") : "") +
+                row("clubAgenda", "date", "Club calendar", "All my clubs") +
                 row("importRide", "date", "Import event", "Calendar, file or link") +
                 cta("planRide", a.hosting ? "Manage Sunday roll" : "Plan a ride") +
                 clubLink +
@@ -5503,18 +5750,41 @@
                     input("replies", "Add a comment") +
                     privacy,
             );
-          case "planRide":
-            if (!a.member)
-              return page("Sunday roll", "Club ride", note("Join Foothills to host a club ride.") + clubLink);
+          case "planRide": {
+            const host = a.clubs[a.host],
+              other = a.clubs[1 - a.host];
+            const eligible = a.clubs.filter((c) => c.active && c.role === "Organizer");
             return page(
               "Sunday roll",
               a.hosting ? "You’re hosting" : "New group ride",
               pair("Sunday", "10 AM") +
                 pair("Area", "Foothills") +
-                pair("Meet at", "North gate") +
-                note("The club sees the area. Only confirmed riders see the gate.") +
-                cta("social-host", a.hosting ? "Cancel ride" : "Invite Foothills", a.hosting),
+                (a.hosting
+                  ? pair("Hosted by", host.name)
+                  : "<h3>Host club</h3>" +
+                    (eligible.length
+                      ? segment(
+                          eligible.map((c) => ["crew-host" + a.clubs.indexOf(c), c.name]),
+                          "crew-host" + a.host,
+                        )
+                      : "") +
+                    (!a.member ? clubLink : "")) +
+                (host
+                  ? (other.active && other.role === "Organizer" && !a.hosting
+                      ? row(
+                          "crew-guest",
+                          "people",
+                          a.guest === null ? "Also invite " + other.name : "Remove " + other.name,
+                          "Optional second club",
+                        )
+                      : "") +
+                    pair("Audience", [host.name, ...(a.guest === null ? [] : [other.name])].join(" + ")) +
+                    note("Only confirmed riders see the gate. A rider in both clubs gets one invitation.") +
+                    cta("social-host", a.hosting ? "Cancel ride" : "Invite riders", a.hosting)
+                  : note("Choose a club you organize to host this ride.")) +
+                row("myClubs", "people", "My clubs"),
             );
+          }
           case "meet":
             return page(
               "Saturday ride",
@@ -5602,7 +5872,7 @@
                     segment(
                       [
                         ["social-Friends", "Friends"],
-                        ["social-Club", "Foothills"],
+                        ...a.clubs.filter((c) => c.active).map((c) => ["social-" + c.name, c.name]),
                       ],
                       "social-" + a.audience,
                     ) +
@@ -5617,14 +5887,12 @@
                     "<h3>Post preview</h3>" +
                     mine() +
                     "<p>Route, location, music and device details stay on your phone.</p>" +
-                    (a.audience === "Club" && !a.member
-                      ? clubLink
-                      : cta("social-publish", "Share with " + (a.audience === "Club" ? "Foothills" : "friends"))),
+                    cta("social-publish", "Share with " + a.audience),
             );
           case "published":
             return page(
               "My post",
-              a.posted ? "Shared with " + (a.audience === "Club" ? "Foothills" : "friends") : "Only on this phone",
+              a.posted ? "Shared with " + a.audience : "Only on this phone",
               a.posted
                 ? mine() +
                     (a.friend ? person("rider", 0, "Alex Rivera", "Let’s do that one again!") : "") +
@@ -5643,7 +5911,10 @@
                 (a.blocked ? "" : "<h3>Next ride</h3>") +
                 meetup +
                 people() +
-                row("shareClub", "send", "Share club", "Facebook, Reddit or copy link") +
+                row("myClubs", "people", "My clubs", "View all memberships") +
+                (a.member && a.clubs[0].role === "Organizer"
+                  ? row("shareClub", "send", "Share club", "Facebook, Reddit or copy link")
+                  : "") +
                 row("membership", "people", "Members", a.member ? "Manage membership" : "Club details") +
                 row("territory", "target", "Territory", "Explore this week’s tiles") +
                 row("planRide", "plus", "Plan a ride"),
@@ -5656,7 +5927,8 @@
               a.member ? "You’re a member" : "Open club",
               (a.blocked ? "" : person("rider", 0, "Alex Rivera", "Organizer")) +
                 (a.member
-                  ? person("profile", 1, "@" + a.handle, "Member") + check("Club announcements", true)
+                  ? person("profile", 1, "@" + a.handle, a.clubs[0].role) +
+                    row("crew-open0", "bell", "Club settings", a.clubs[0].muted ? "Muted" : "Updates on")
                   : "") +
                 note("Joining leaves challenges and territory off. Leaving ends your participation in both.") +
                 cta("social-member", a.member ? "Leave club" : "Join club", a.member),
@@ -5853,6 +6125,7 @@
             a.declined = !a.friend;
             return a.friend ? "friends" : null;
           case "host":
+            a.hosts = [a.host, a.guest].filter((j) => j !== null);
             a.hosting = !a.hosting;
             return "events";
           case "join":
@@ -5882,7 +6155,9 @@
             a.joined = a.checked = a.live = a.change = false;
             return "events";
           case "Friends":
-          case "Club":
+          case "Foothills":
+          case "Mesa":
+          case "North Loop":
             a.audience = action;
             break;
           case "Stats":
@@ -5895,13 +6170,9 @@
             a.removed = !a.posted;
             return a.posted ? "published" : "community";
           case "member":
-            a.member = !a.member;
-            if (!a.member) {
-              a.challenge = a.tiles = false;
-              if (a.audience === "Club" && a.posted) {
-                a.posted = false;
-                a.removed = true;
-              }
+            if (a.member) leaveClub(s, 0);
+            else {
+              a.clubs[0].active = true;
             }
             break;
           case "Spam":
@@ -6863,6 +7134,14 @@
           if (!button) return;
           let to = button.dataset.to;
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (to === "shareClub") s.invitation.sharedClub = 0;
+          if (to?.startsWith("crew-")) {
+            const target = crewAction(s, to.slice(5));
+            if (target) return open(target);
+            render(top);
+            phone.querySelector('[data-to="' + to + '"]')?.focus({ preventScroll: true });
+            return;
+          }
           if (to?.startsWith("invite-")) {
             const target = invitationAction(s, to.slice(7), phone);
             if (target === false) return;
