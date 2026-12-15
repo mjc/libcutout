@@ -206,6 +206,29 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(try renderBackdropBytes(), try renderBackdropBytes())
     }
 
+    func testHorizonPortraitLayoutUsesOfferedHeightAndReferenceAnchors() throws {
+        let reference = HorizonPortraitLayout(visibleHeight: 722)
+        XCTAssertFalse(reference.compact)
+        XCTAssertEqual(reference.scale, 1, accuracy: 0.001)
+        XCTAssertEqual(reference.scenicHeight, 470, accuracy: 0.001)
+        XCTAssertEqual((reference.scenicHeight * 240 / 470).rounded(), 240)
+
+        // The illustrated scene grows with the offered height on tall phones.
+        let large = HorizonPortraitLayout(visibleHeight: 740)
+        XCTAssertEqual(large.scenicHeight, 482, accuracy: 1)
+
+        let tall = HorizonPortraitLayout(visibleHeight: 814)
+        XCTAssertEqual(tall.scenicHeight, 530, accuracy: 1)
+
+        let tallest = HorizonPortraitLayout(visibleHeight: 820)
+        XCTAssertEqual(tallest.scenicHeight, 534, accuracy: 1)
+
+        // Short portrait regions scale the scene while retaining a usable minimum.
+        let compact = HorizonPortraitLayout(visibleHeight: 390)
+        XCTAssertTrue(compact.compact)
+        XCTAssertEqual(compact.scenicHeight, 254, accuracy: 1)
+    }
+
     func testStaleTelemetryClearsHeadroomAndTilesTruthfully() throws {
         XCTAssertEqual(pevLocalizedText("ride.cockpit.telemetry_lost"), "Telemetry lost")
         XCTAssertEqual(pevLocalizedText("metric.availability.unavailable"), "unavailable")

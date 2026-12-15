@@ -347,6 +347,12 @@ struct ContentView: View {
 
     @ViewBuilder
     private var primaryTabs: some View {
+        let activePaletteTokens = RideCockpitPaletteTokens.resolve(
+            palette: model.rideDisplayPreferences.palette,
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
+        let horizonTabActive = isHorizonRideTabActive
         let tabs = TabView(selection: tabSelection) {
             ForEach(availableTabs) { tab in
                 if let tabRoute = rootRoute.destination(
@@ -371,6 +377,14 @@ struct ContentView: View {
                                     .toolbarVisibility(.hidden, for: .navigationBar)
                                 #endif
                         }
+                        #if os(iOS)
+                            .toolbarVisibility(
+                                isHorizonRideTabActive && route == rootRoute ? .hidden : .visible,
+                                for: .tabBar
+                            )
+                            .toolbarBackground(activePaletteTokens.canvas, for: .tabBar)
+                            .toolbarBackgroundVisibility(.visible, for: .tabBar)
+                        #endif
                     } label: {
                         Label(tab.title, systemImage: tab.id.systemImage)
                     }
@@ -378,12 +392,6 @@ struct ContentView: View {
                 }
             }
         }
-        let activePaletteTokens = RideCockpitPaletteTokens.resolve(
-            palette: model.rideDisplayPreferences.palette,
-            colorScheme: colorScheme,
-            contrast: colorSchemeContrast
-        )
-        let horizonTabActive = isHorizonRideTabActive
         let styledTabs =
             tabs
             .tint(horizonTabActive ? horizonVisualAlert.tabAccent : tabAccent)
@@ -399,22 +407,85 @@ struct ContentView: View {
                     presentedSheet = .music(opensSettings: true)
                 }
             )
-            .overlay {
-                if horizonTabActive {
-                    RideHorizonWarningEdgeOverlay(alert: horizonVisualAlert)
-                }
-            }
         #if os(iOS)
             styledTabs
-                .toolbarBackground(
-                    horizonTabActive ? RideHorizonTheme.canvas : activePaletteTokens.canvas,
-                    for: .tabBar
-                )
-                .toolbarBackgroundVisibility(.visible, for: .tabBar)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if horizonTabActive && route == rootRoute {
+                        horizonRideTabBar
+                    }
+                }
+                .overlay {
+                    if horizonTabActive {
+                        RideHorizonWarningEdgeOverlay(alert: horizonVisualAlert)
+                            .allowsHitTesting(false)
+                    }
+                }
         #else
             styledTabs
+                .overlay {
+                    if horizonTabActive {
+                        RideHorizonWarningEdgeOverlay(alert: horizonVisualAlert)
+                            .allowsHitTesting(false)
+                    }
+                }
         #endif
     }
+
+    #if os(iOS)
+        private var horizonRideTabBar: some View {
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(RideHorizonTheme.mutedInk.opacity(0.25))
+                    .frame(height: 1)
+                    .padding(.horizontal, 22)
+
+                HStack(spacing: 0) {
+                    ForEach(availableTabs) { tab in
+                        let selected = tab.isSelected
+                        Button {
+                            tabSelection.wrappedValue = tab.id
+                        } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: horizonTabSystemImage(for: tab.id))
+                                    .font(.system(size: 22, weight: .regular))
+                                    .frame(height: 25)
+                                    .accessibilityHidden(true)
+                                Text(tab.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .foregroundStyle(
+                                selected ? horizonVisualAlert.tabAccent : RideHorizonTheme.mutedInk
+                            )
+                            .frame(maxWidth: .infinity, minHeight: 65)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(tab.accessibilityIdentifier)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isTabBar)
+            }
+            .background {
+                RideHorizonTheme.canvas
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+
+        private func horizonTabSystemImage(for tab: PevScreenTabID) -> String {
+            switch tab {
+            case .ride: "gauge"
+            case .map: "map"
+            case .tune: "slider.vertical.3"
+            case .more: "ellipsis"
+            default: tab.systemImage
+            }
+        }
+    #endif
 
     private func usesNativeNavigationBar(_ destination: CutoutAppRoute) -> Bool {
         switch destination {

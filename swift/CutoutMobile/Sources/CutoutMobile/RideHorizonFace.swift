@@ -322,6 +322,23 @@ struct HorizonArtworkGeometry: Sendable {
     }
 }
 
+/// Portrait layout anchors follow the 390 x 814 Horizon reference, whose ride content
+/// ends at y=722 before the host-owned tab divider.
+struct HorizonPortraitLayout: Sendable {
+    static let referenceContentHeight: CGFloat = 722
+    static let referenceScenicHeight: CGFloat = 470
+
+    let compact: Bool
+    let scale: CGFloat
+    let scenicHeight: CGFloat
+
+    init(visibleHeight: CGFloat) {
+        compact = visibleHeight < 560
+        scale = max(0.55, visibleHeight / Self.referenceContentHeight)
+        scenicHeight = (Self.referenceScenicHeight * scale).rounded()
+    }
+}
+
 /// Deterministic cached sunset backdrop for the Horizon cockpit face.
 public struct RideHorizonBackdrop: View, Equatable {
     public var isStale: Bool
@@ -1009,19 +1026,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     @ViewBuilder
     private func portraitBody(visibleHeight: CGFloat, width: CGFloat) -> some View {
-        // Keep viewport layout stable at and above 580pt while scaling smoothly for constrained viewports.
-        let fullPortraitHeight: CGFloat = 580
-        let scaleBasis = visibleHeight >= fullPortraitHeight ? fullPortraitHeight : visibleHeight
-        let compact = scaleBasis < 560
-        let heightRatio = max(0.55, min(1.0, scaleBasis / fullPortraitHeight))
-        let scenicHeight: CGFloat =
-            showsFootpads
-            ? (322 * heightRatio).rounded()
-            : (350 * heightRatio).rounded()
+        let layout = HorizonPortraitLayout(visibleHeight: visibleHeight)
+        let compact = layout.compact
+        let scenicHeight = layout.scenicHeight
         let speedPointSize: CGFloat =
             dynamicTypeSize.isAccessibilitySize
             ? 56
-            : (compact ? min(108, width * 0.29) : min(144, width * 0.365))
+            : (compact ? min(108, width * 0.29) : min(149, width * 0.382))
 
         let content = VStack(spacing: 0) {
             scenicHeaderSection(
@@ -1031,15 +1042,17 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 includesTopBar: true
             )
 
-            VStack(alignment: .leading, spacing: compact ? 8 : 14) {
+            VStack(alignment: .leading, spacing: 0) {
                 headroomBatteryPair(compact: compact)
 
                 Rectangle()
                     .fill(RideHorizonTheme.divider)
                     .frame(height: 1)
                     .accessibilityHidden(true)
+                    .padding(.top, compact ? 8 : 29)
 
                 secondaryMetricsRow(compact: compact)
+                    .padding(.top, compact ? 8 : 18)
 
                 if showsFootpads {
                     RideCockpitFootpadBar(
@@ -1063,15 +1076,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .frame(width: width, alignment: .top)
 
-        if showsMoreReadings || hasFooter {
-            ScrollView(.vertical, showsIndicators: false) {
-                content
-            }
-            .frame(width: width, height: visibleHeight, alignment: .top)
-        } else {
+        ScrollView(.vertical, showsIndicators: false) {
             content
-                .frame(width: width, height: visibleHeight, alignment: .top)
         }
+        .frame(width: width, height: visibleHeight, alignment: .top)
     }
 
     private func landscapeBody(visibleHeight: CGFloat, width: CGFloat) -> some View {
@@ -1210,7 +1218,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
 
         let valuePointSize: CGFloat =
-            dynamicTypeSize.isAccessibilitySize ? 32 : (compact ? 40 : 50)
+            dynamicTypeSize.isAccessibilitySize ? 32 : (compact ? 40 : 54)
 
         let headroomColumn = VStack(alignment: .leading, spacing: compact ? 3 : 4) {
             Text(headroomLabel)
@@ -1330,11 +1338,18 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private func secondaryMetricsRow(compact: Bool) -> some View {
-        let row = HStack(alignment: .top, spacing: 10) {
-            secondaryMetricColumn(tripMetric, alignment: .leading, compact: compact)
-            secondaryMetricColumn(powerMetric, alignment: .leading, compact: compact)
-            secondaryMetricColumn(temperatureMetric, alignment: .leading, compact: compact)
+        let row = GeometryReader { geometry in
+            HStack(alignment: .top, spacing: 0) {
+                secondaryMetricColumn(tripMetric, alignment: .leading, compact: compact)
+                    .frame(width: geometry.size.width * 0.36, alignment: .leading)
+                secondaryMetricColumn(powerMetric, alignment: .leading, compact: compact)
+                    .frame(width: geometry.size.width * 0.38, alignment: .leading)
+                secondaryMetricColumn(temperatureMetric, alignment: .leading, compact: compact)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+        .frame(height: compact ? 49 : 53)
+        .frame(maxWidth: .infinity, alignment: .leading)
         return Group {
             if hasExtraReadings {
                 row
@@ -1611,12 +1626,14 @@ struct RideHorizonBatteryTrack: View {
                 Capsule()
                     .fill(RideHorizonTheme.barTrack)
                     .frame(height: 6)
+                    .offset(y: 4)
 
                 if let batteryPercent {
                     let fraction = max(0.0, min(1.0, Double(max(0, min(100, batteryPercent))) / 100.0))
                     Capsule()
                         .fill(RideHorizonTheme.ink)
                         .frame(width: max(0, width * fraction), height: 6)
+                        .offset(y: 4)
                 }
             }
         }
