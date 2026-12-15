@@ -2,6 +2,12 @@
 
 Open the [interactive library](../index.html) on `main` and follow the [screen ownership guide](../README.md). Use [Horizon Ride](horizon-drive.html#vehicles) for live instruments and the [Horizon app](horizon-app.html#app) for phone interactions. Screenshots and downloads are review snapshots. All readings are simulated.
 
+## External lighting
+
+Open [Lighting](horizon-app.html#app/lighting) or choose **More → Lighting**. Choose **Effects** from the Mode row, tap the pattern name and search by name or ID. Changing the collection leaves the current effect in place. Choose **Color** to compare the swatches and an exact RGB value, or **Music** to try controller microphone sensitivity. All changes stay in that phone's demo session.
+
+Run `node docs/mockups/ride-cockpit/check-lighting.cjs` from the repository root with Chrome and Playwright available. Set `PLAYWRIGHT_MODULE` or `CUTOUT_BROWSER_EXECUTABLE` for a custom installation. This checks the interactive library. See the [controller notes](../../melk-oc21.md) for physical verification.
+
 ## Horizon Social
 
 Open [Social](horizon-app.html#app/social) or [download the offline walkthrough and sixteen screen sheets](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**.

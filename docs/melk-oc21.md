@@ -1,7 +1,8 @@
 # MELK-OC21 lighting
 
-The MELK-OC21 is the user's RGB controller installed on their Aero. It is a
-separate BLE peripheral from the wheel's telemetry connection. The historical
+The rider's [Beidou NOSFET Aero kit](https://ewheels.com/products/beidou-nosfet-aero-led-lighting-kit)
+has two flexible LED strips and one controller. This installation advertises as
+`MELK-OC21 6A`. It is a separate BLE peripheral from the wheel's telemetry connection. The historical
 official app name, LotusLamp X, is provenance, not a discovery or protocol key.
 
 ## Protocol source and evidence
@@ -98,10 +99,12 @@ user's official-app screenshot corroborates Basic/Curtain/Trans/Water and the
 Magic Forward, Magic Back, and 7-Color Energy names, but it is disconnected and
 contains no wire IDs. An official-app list from this controller is needed to
 finish name matching.
-The effect cards include deterministic LED-dot previews derived from each
-pattern's reference group and ID. These thumbnails are illustrative UI
-affordances, not captures of OC21 output; only the documented wire names and
-hardware observations establish controller behavior.
+The [interactive lighting walkthrough](mockups/ride-cockpit/horizon-app.html#app/lighting)
+shows the same requested RGB value on both strips in solid mode. Its dot count
+and spacing are illustrative. The effect and music displays show timing in
+neutral tones because the controller chooses the colors. A command that
+produces a visible effect does not establish its palette. Record the controller,
+pattern ID, speed, brightness and observed output before adding a color preview.
 The eight controller-microphone choices use the pinned catalog's names: Music Flow Flash, Music Flash, Music Rainbow, Music Snake, Music Rainbow 2, Music Pulse, Music Flow, and Music Pulse 2. They are displayed with a “(reference)” suffix because the OC21 has not yet been physically checked for each mode; the protocol's microphone indices remain 0–7.
 
 
