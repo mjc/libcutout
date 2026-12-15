@@ -1259,6 +1259,177 @@
     .phone [data-screen="devices"] .row {
       min-height: 12cqw;
     }
+    /* Horizon Community */
+    .phone .people,
+    .phone .byline,
+    .phone .reply,
+    .phone .responses,
+    .phone .groupLine {
+      display: flex;
+      align-items: center;
+      gap: 2.4cqw;
+    }
+    .phone .byline {
+      padding: 2.4cqw 0 3cqw;
+      width: 100%;
+      font-weight: 610;
+    }
+    .phone .byline span,
+    .phone .groupLine > span {
+      flex: 1;
+    }
+    .phone .avatar {
+      width: 11cqw;
+      flex: none;
+      border-radius: 50%;
+      overflow: hidden;
+    }
+    .phone .people {
+      gap: 0;
+      margin: 3cqw 0;
+    }
+    .phone .people .avatar {
+      width: 9cqw;
+      margin-right: -2cqw;
+      box-shadow: 0 0 0 0.65cqw #121019;
+    }
+    .phone .people span {
+      margin-left: 5cqw;
+      font-size: 3.8cqw;
+    }
+    .phone .responses {
+      justify-content: space-between;
+      border-bottom: 1px solid var(--hair);
+      margin-bottom: 2cqw;
+    }
+    .phone .responses button {
+      min-height: 12cqw;
+      min-width: 10cqw;
+      color: var(--dim);
+      font-size: 3.9cqw;
+    }
+    .phone .responses button[aria-pressed="true"] {
+      color: var(--accent);
+    }
+    .phone .responses button[aria-pressed="true"] svg {
+      fill: currentColor;
+    }
+    .phone .responses .ic {
+      margin-right: 1.5cqw;
+    }
+    .phone .postMap {
+      width: 100%;
+      display: block;
+      margin-top: 3cqw;
+      border-radius: 4cqw;
+      overflow: hidden;
+    }
+    .phone .eventMap {
+      position: relative;
+    }
+    .phone .eventMap .bar {
+      position: absolute;
+      inset: 0 0 auto;
+      background: linear-gradient(#151120bc, transparent);
+    }
+    .phone .eventMap .avatar {
+      position: absolute;
+      width: 10cqw;
+      transform: translate(-50%, -50%);
+      box-shadow:
+        0 0 0 0.7cqw #fff7ef,
+        0 1cqw 3cqw #110c1b;
+    }
+    .phone .meetSheet {
+      position: relative;
+      margin-top: -5cqw;
+      border-radius: 6cqw 6cqw 0 0;
+      background: #121019;
+      padding-top: 4cqw;
+    }
+    .phone .meetSheet h1 {
+      margin: 1.3cqw 0;
+      font-size: 7.3cqw;
+    }
+    .phone .status {
+      color: var(--mint);
+      font-weight: 590;
+      font-size: 3.7cqw;
+    }
+    .phone .reply input {
+      margin: 0;
+    }
+    .phone .reply .round {
+      flex: none;
+      background: var(--accent);
+      color: #17121e;
+    }
+    .phone .bubble {
+      padding: 3cqw 4cqw;
+      border-radius: 4.5cqw 4.5cqw 4.5cqw 1cqw;
+      background: #2d2739;
+      margin: 2cqw 12cqw 3cqw 0;
+      overflow-wrap: anywhere;
+    }
+    .phone .bubble.mine {
+      margin: 2cqw 0 3cqw 12cqw;
+      background: #583d41;
+      border-radius: 4.5cqw 4.5cqw 1cqw 4.5cqw;
+    }
+    .phone .badgeArt {
+      width: 18cqw;
+      margin: -9cqw 0 3cqw;
+      position: relative;
+    }
+    .phone .clubProgress {
+      background: #221e2c;
+      border-radius: 4cqw;
+      padding: 4cqw;
+      margin: 4cqw 0 2cqw;
+      display: block;
+      width: 100%;
+    }
+    .phone .clubProgress b {
+      font-size: 6.5cqw;
+      letter-spacing: -0.25cqw;
+    }
+    .phone .clubProgress .graphic {
+      margin-top: 3cqw;
+    }
+    .phone .summit {
+      padding: 6cqw 3cqw;
+      border-radius: 4cqw;
+      margin: 2cqw 0;
+      background: radial-gradient(ellipse, #44334d, #211d2c 75%);
+    }
+    .phone .summit svg {
+      width: 48cqw;
+      margin: 0 auto;
+    }
+    .phone .recap {
+      margin: 3cqw 0;
+      padding: 5cqw;
+      border-radius: 4cqw;
+      background: linear-gradient(130deg, #432d39, #241f32);
+    }
+    .phone .recap .big {
+      margin-top: 4cqw;
+    }
+    .phone .seg + .byline {
+      padding-top: 1cqw;
+    }
+    .phone .scroll[data-screen="community"] .hero {
+      min-height: 43cqw;
+    }
+    .phone .scroll[data-screen="community"] .stats {
+      padding: 3cqw 0;
+    }
+    .phone .scroll[data-screen="community"] .stats b {
+      font-size: 5.5cqw;
+    }
+    .phone .scroll[data-screen="community"] .pad h2 {
+      margin-bottom: 1cqw;
+    }
   </style>
   <main id="app"></main>
   <!-- prettier-ignore -->
@@ -2720,7 +2891,46 @@
     // Horizon app study. Each column is a separate simulated navigation stack.
     const horizonApp = (() => {
       const app = $("app");
+      const communitySets = {
+        Social: ["community", "together", "club"],
+        People: ["friends", "rider", "messages"],
+        Meetups: ["events", "meet", "together"],
+        Sharing: ["compose", "published", "comments"],
+        Clubs: ["club", "challenge", "territory"],
+        Discover: ["discover", "trail", "build"],
+        Privacy: ["profile", "activity", "safety"],
+      };
+      const communityTitles = {
+        community: "Community",
+        together: "Ride together",
+        club: "Foothills club",
+        friends: "Find friends",
+        rider: "Rider profile",
+        messages: "Messages",
+        events: "Group rides",
+        meet: "Saturday ride",
+        compose: "Share a ride",
+        published: "My post",
+        comments: "Comments",
+        challenge: "Club challenge",
+        territory: "Territory",
+        discover: "Discover",
+        trail: "Creek Path",
+        build: "Shared build",
+        profile: "My profile",
+        activity: "Activity",
+        safety: "Privacy and safety",
+        locationShare: "Share location",
+        request: "Rider invitation",
+        membership: "Club members",
+        planRide: "Plan a ride",
+        flagRider: "Report rider",
+        segmentInfo: "Route segment",
+        tuneInfo: "Tune details",
+      };
+
       const sets = {
+        ...communitySets,
         Explore: ["devices", "map", "history", "tune", "pack", "more"],
         Connect: ["garage", "vehicle", "scan"],
         Map: ["map", "history", "detail"],
@@ -2742,6 +2952,7 @@
         ["Canyon Park", "1.1 mi", "3", "Inside the pavilion, near the benches."],
       ];
       const titles = {
+        ...communityTitles,
         retryConnect: "Connection failed",
         pairLights: "Pair lighting",
         cameraOffline: "Camera offline",
@@ -2815,6 +3026,15 @@
         receivedBug: "Report received",
       };
       const glyphs = {
+        people: "M2 21v-2a7 6 0 0 1 14 0v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7M18 14q4 1 4 7",
+        chat: "M4 18a10 9 0 1 1 5 2l-6 2zM8 11h8M8 14h5",
+        heart: "M12 21 3 12C-3 4 8-1 12 7 16-1 27 4 21 12Z",
+        save: "M5 3h14v18l-7-5-7 5z",
+        date: "M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M7 14h3m3 0h3m-9 3h3",
+        peak: "M1 20 10 4l5 10 3-5 5 11zM6 12l4-1 3 2",
+        shield: "M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6",
+        send: "M4 12l8-8 8 8M12 4v16",
+
         target:
           "M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
         expand: "M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6",
@@ -2999,7 +3219,7 @@
       ];
       const route =
         "M60 343C32 304 112 298 102 253S50 195 98 160L161 122Q187 108 194 147L200 181Q206 201 230 185L305 124Q344 101 339 156L314 248Q312 264 290 263L253 261Q228 257 207 287L184 327Q171 347 197 361L252 382";
-      function atlas(mode, trip = 0, active = true, follow = false) {
+      function atlas(mode, trip = 0, active = true, follow = false, overlay = "") {
         const course = routes[trip];
         const spots = mode === "charging",
           detail = mode === "detail",
@@ -3044,10 +3264,11 @@
             [382, 183, 309][trip],
             13,
             c,
-            detail ? 'opacity=".2"' : 'class="locator"',
+            detail || mode === "social" ? 'opacity=".2"' : 'class="locator"',
           ) +
           dot([252, 40, 68][trip], [382, 183, 309][trip], 9, c, 'stroke="white" stroke-width="3"') +
           (detail ? dot(0, 0, 10, "#121019", 'class="cursor" stroke="white" stroke-width="4"') : "");
+        if (mode === "social") return map + (active ? track : overlay);
         return `<div class="map"><svg class="graphic" aria-hidden="true" viewBox="${follow ? "122 231 260 302.67" : "0 " + (detail ? 77 : 0) + " 390 " + (detail ? 334 : spots ? 384 : 454)}">${map}${spots ? marker(173, 215) + marker(305, 141) + marker(77, 344) : active ? track : ""}</svg>${detail ? "" : `<div class="mapbar">${segment(mapModes, mode)}</div>`}${mode === "map" && active ? btn("follow", ic(follow ? "map" : "target"), "round recenter", `aria-label="${follow ? "Show full route" : "Recenter map"}"`) : ""}${
           spots
             ? [
@@ -3323,6 +3544,733 @@
         );
       }
 
+      // Each slot is an independent example. The screen menu can start midway through a task.
+      function socialModel(id) {
+        return {
+          joined: ["together", "locationShare"].includes(id),
+          checked: ["together", "locationShare"].includes(id),
+          live: id === "together",
+          west: ["together", "locationShare"].includes(id),
+          posted: id === "published",
+          member: ["club", "membership", "challenge"].includes(id),
+          friend: !["friends", "request", "rider", "profile"].includes(id),
+          handle: "kai",
+          replies: [],
+          chat: [],
+          audience: "Friends",
+          mode: "Distance",
+        };
+      }
+      function portrait(i, pos = "") {
+        const [skyColor, light, hill, coat] = [
+          ["#995270", "#ffd5a5", "#723c55", "#ff935d"],
+          ["#406784", "#aff5dc", "#265061", "#70d5c7"],
+          ["#6c5791", "#f9bfcf", "#513e73", "#c39dff"],
+          ["#c36a45", "#ffdf8c", "#783555", "#f8c364"],
+        ][i];
+        const key = "rider" + artSerial++;
+        return (
+          `<div class="avatar" aria-hidden="true" ${pos}>` +
+          svg(
+            60,
+            60,
+            grad(key, [skyColor, light]) +
+              rect(0, 0, 60, 60, `url(#${key})`) +
+              dot(42, 19, 10, light) +
+              path("M0 36L13 21 30 37 50 29 60 36V60H0Z", hill) +
+              path(
+                "M7 60Q10 46 22 44L24 38Q13 29 20 20T40 18L45 29 42 32 40 41 33 42 36 46Q49 47 54 60Z",
+                "#231d31",
+              ) +
+              path("M15 27Q15 10 30 10Q42 10 44 23L48 25 34 26 28 33 18 32Z", coat) +
+              path("M21 21L25 15 30 15 26 21ZM30 21L34 15 38 18 35 21Z", hill) +
+              path("M11 60L18 49 15 43 32 46 43 60Z", coat),
+          ) +
+          "</div>"
+        );
+      }
+      function clubMark() {
+        return (
+          `<div class="badgeArt">` +
+          svg(
+            72,
+            76,
+            path("M36 2 69 17V54L36 74 3 54V17Z", "#292139", "#ffc092", 3) +
+              dot(43, 28, 15, "#ffb384") +
+              path("M6 48L27 20 44 42 54 31 66 47V52L36 70 6 52Z", "#765477") +
+              path("M14 55L35 33 44 44 52 38 65 52 36 70Z", "#211c33") +
+              path("M26 43L35 33 42 42 34 39Z", "#ffe7be") +
+              path("M27 63Q55 52 36 51T41 46Q20 47 36 52T23 60Z", "#ffa97a"),
+          ) +
+          "</div>"
+        );
+      }
+      function socialMap(style, showRiders = false) {
+        const cells = style === "tiles";
+        const overlay = cells
+          ? seq(5, (r) =>
+              seq(6, (k) => {
+                const x = 68 + k * 49 + (r % 2) * 24.5,
+                  y = 120 + r * 42.5;
+                const tint = ["#91e3d1", "#ffae80", "#c4a9fc"][(k + Math.floor(r / 2)) % 3];
+                if ((r === 0 && k < 2) || (r === 4 && k > 3) || (k === 0 && r > 2)) return "";
+                return path(
+                  `M${x} ${y - 26}l22 13v26l-22 13-22-13v-26z`,
+                  tint,
+                  tint,
+                  1.8,
+                  `fill-opacity="${(r + k) % 4 === 0 ? 0.6 : 0.22}"`,
+                );
+              }),
+            )
+          : "";
+        const map = atlas("social", 0, !cells, false, overlay);
+        const view = style === "post" ? "0 107 390 301" : "0 27 390 392";
+        return (
+          `<svg class="graphic" aria-hidden="true" viewBox="${view}">${map}</svg>` +
+          (showRiders
+            ? [
+                [23, 46],
+                [54, 38],
+                [78, 54],
+              ]
+                .map(([x, y], i) => portrait(i, `style="left:${x}%;top:${y}%"`))
+                .join("")
+            : "")
+        );
+      }
+      function elevation() {
+        const d =
+          "M0 48L13 47 29 41 40 43 64 29 75 34 81 30 93 36 101 26 113 23 120 13 130 17 139 7 151 22 164 19 176 28 187 24 194 32 209 29 228 44 239 41 256 48 270 40 300 46 320 43 345 48";
+        return svg(
+          345,
+          60,
+          grad("rise", ["#94e2d0aa", "#94e2d000"]) +
+            path(d + "V60H0Z", "url(#rise)") +
+            path(d, "none", "#94e2d0", 2.5),
+        );
+      }
+
+      function socialScreen(s, search) {
+        const a = s.social,
+          id = s.id;
+        const person = (to, i, name, detail) =>
+          btn(to, portrait(i) + `<span>${name}<small>${detail}</small></span>` + ic("next"), "byline");
+        const tab = segment(
+          [
+            ["community", "Feed"],
+            ["events", "Rides"],
+            ["discover", "Discover"],
+          ],
+          id,
+        );
+        const home = (body) =>
+          page(
+            "Community",
+            "",
+            tab + body,
+            round("compose", "plus", "Share a ride") +
+              round("friends", "people", "Friends") +
+              round("activity", "bell", "Activity") +
+              round("profile", "gear", "Profile and privacy"),
+            true,
+          );
+        const people = () =>
+          a.blocked
+            ? ""
+            : `<div class="people">${[0, 1, 2, 3].map((i) => portrait(i)).join("")}<span>${a.joined ? 8 : 7} going · Alex hosts</span></div>`;
+        const via = () => btn("trail", socialMap("post"), "postMap", 'aria-label="View Creek Path"');
+        const meta = stats(["Distance", "14.8 mi"], ["Time", "42:18"], ["Climb", "612 ft"]);
+        const toggle = (key, i, label, count = "") =>
+          btn("social-" + key, ic(i) + count, "", `aria-label="${label}" aria-pressed="${!!a[key]}"`);
+        const reactions = `<div class="responses">${toggle("liked", "heart", "Like ride", 12 + Number(!!a.liked))}${btn("comments", ic("chat") + (2 + a.replies.length), "", 'aria-label="Comments"')}${toggle("saved", "save", "Save route")}</div>`;
+        const mine = () =>
+          `<div class="recap">${logoMark()} &nbsp; @${a.handle} · ${a.audience}<div class="big">14.8 mi</div><small>${a.mode === "Distance" ? "Distance only" : "42:18 · 612 ft climbed"}</small></div>`;
+        const meetup = a.blocked
+          ? ""
+          : row(
+              "meet",
+              "date",
+              "Saturday ride",
+              a.joined
+                ? "Going · 9 AM · " + (a.west ? "West" : "East") + " shelter"
+                : "9 AM · Foothills · Easy pace",
+            );
+        const liveRow = row(
+          "together",
+          "pin",
+          "Ride together",
+          a.pending ? "Stop pending" : a.lost ? "No signal" : a.live ? "Sharing with this ride" : "Location off",
+        );
+        const privacy = row("safety", "shield", "Privacy and safety");
+        const permission = round("safety", "shield", "Privacy and safety");
+        const clubLink = row(
+          "club",
+          "peak",
+          "Foothills",
+          a.member ? "Member · 38 riders" : "Local club · 37 riders",
+        );
+        const input = (kind, label) =>
+          `<div class="reply"><input data-pref="${kind}" aria-label="${label}" maxlength="180" placeholder="${label}">${round("social-" + kind, "send", "Send")}</div>`;
+        const blocked = note("Alex is blocked. Manage blocked riders in Privacy and safety.") + privacy;
+        const clubStat = () =>
+          btn(
+            "challenge",
+            `<span class="groupLine"><span><b>186</b> / 250 mi<small>December distance · 6 days left</small></span>${ic("next")}</span>` +
+              svg(
+                310,
+                45,
+                seq(31, (i) => {
+                  const h = 8 + ((i * 31) % 23) + Math.floor(i / 3);
+                  return rect(i * 10, 44 - h, 6, h, i < 23 ? "#94e2d0" : "#51465d", 2);
+                }),
+              ),
+            "clubProgress",
+          );
+        const profileRow = row("profile", "edit", "My profile", "@" + a.handle);
+        const friendAction = a.friend
+          ? cta("messages", "Message Alex")
+          : cta("social-invite", a.invited ? "Cancel invitation" : "Invite Alex", a.invited);
+        const mapPage = (style, title, status, body, markers = false) =>
+          `<div class="eventMap">${socialMap(style, markers)}<div class="bar">${round("back", "back", "Back")}<b>${communityTitles[id] === title ? "" : communityTitles[id]}</b>${permission}</div></div><div class="pad meetSheet"><div class="status">${status}</div><h1>${title}</h1>${body}</div>`;
+        switch (id) {
+          case "community":
+            return home(
+              (a.posted
+                ? mine() + row("published", "edit", "Manage my post")
+                : a.removed
+                  ? note("Post removed. Your ride is still in History.")
+                  : "") +
+                (a.blocked || a.muted
+                  ? ""
+                  : person("rider", 0, "Alex Rivera", "Creek Path · 26 min ago") +
+                    "<h2>Golden hour on the creek</h2>" +
+                    via() +
+                    meta +
+                    reactions) +
+                person("club", 2, "Foothills", "Club ride · Yesterday") +
+                meetup +
+                row("compose", "plus", "Share a ride") +
+                row("messages", "chat", "Messages") +
+                privacy,
+            );
+          case "events":
+            return home(
+              "<h3>Invitations</h3>" +
+                ((a.blocked ? blocked : meetup + people()) + (a.checked || a.lost ? liveRow : "")) +
+                (a.hosting ? row("planRide", "date", "Sunday roll", "Hosting · 10 AM") : "") +
+                cta("planRide", a.hosting ? "Manage Sunday roll" : "Plan a ride") +
+                clubLink +
+                row("compose", "plus", "Share a ride"),
+            );
+          case "discover":
+            return home(
+              "<h3>Featured route</h3><h2>Creek Path</h2>" +
+                via() +
+                row(
+                  "trail",
+                  "map",
+                  "14.8 mi · Paved",
+                  a.saved ? "Saved to your routes" : "View route and segments",
+                ) +
+                clubLink +
+                row("build", "garage", "Canyon cruiser", "Board build · Refloat") +
+                row("territory", "target", "Territory") +
+                row("friends", "people", "Find riders"),
+            );
+          case "friends":
+            return page(
+              "Friends",
+              "Invitations need both riders to agree.",
+              search("riders") +
+                (a.blocked
+                  ? privacy
+                  : row(
+                      "rider",
+                      "people",
+                      "Alex Rivera",
+                      a.friend ? "@alex · Friends" : a.invited ? "@alex · Invitation sent" : "@alex · Foothills",
+                    ) +
+                    (a.friend
+                      ? row("messages", "chat", "Messages")
+                      : a.invited
+                        ? row("request", "people", "Preview Alex’s invitation", "Switch to Alex’s view")
+                        : "")) +
+                clubLink +
+                profileRow,
+              round("activity", "bell", "Activity"),
+            );
+          case "rider":
+            return page(
+              "Alex Rivera",
+              "@alex · Foothills",
+              a.blocked
+                ? blocked
+                : person(
+                    "friends",
+                    0,
+                    "Alex Rivera",
+                    a.friend ? "Friends" : a.invited ? "Invitation sent" : "Rides an EUC and a board",
+                  ) +
+                    friendAction +
+                    (a.invited ? row("request", "people", "View as Alex", "Respond to your invitation") : "") +
+                    (a.friend ? stats(["Rides", "31"], ["Distance", "408 mi"], ["Climb", "12k ft"]) : "") +
+                    row("build", "garage", "Canyon cruiser", "Shared board build") +
+                    clubLink +
+                    privacy,
+              permission,
+            );
+          case "request":
+            return page(
+              "Invitation",
+              "Viewing as Alex",
+              a.blocked
+                ? note("Invitation unavailable.")
+                : a.friend
+                  ? note("You’re friends.") + cta("friends", "Back to @" + a.handle)
+                  : a.declined
+                    ? note("Invitation declined.") + cta("friends", "Back to @" + a.handle)
+                    : person("friends", 1, "@" + a.handle, "Wants to be friends") +
+                      note("Accept to exchange messages. Your live location stays off.") +
+                      cta("social-accept", "Accept and return to @" + a.handle) +
+                      cta("social-decline", "Decline", true),
+            );
+          case "messages":
+            return page(
+              "Alex Rivera",
+              a.friend ? "Direct messages" : "Friends only",
+              a.blocked
+                ? blocked
+                : !a.friend
+                  ? friendAction + row("rider", "people", "View Alex’s profile")
+                  : '<div class="bubble">Want to ride on Saturday?</div>' +
+                    meetup +
+                    '<div class="bubble mine">I’m in. Is the path clear?</div><div class="bubble">Yes! We’ll take the west side.</div>' +
+                    a.chat.map((t) => '<div class="bubble mine">' + escapeText(t) + "</div>").join("") +
+                    input("chat", "Message Alex") +
+                    privacy,
+              permission,
+            );
+          case "comments":
+            return page(
+              "Comments",
+              "Golden hour on the creek",
+              a.blocked
+                ? blocked
+                : person("rider", 0, "Alex Rivera", "The west side is open again.") +
+                    '<div class="bubble">Thanks for checking!<small>Jo · 10 min ago</small></div>' +
+                    a.replies.map((t) => '<div class="bubble mine">' + escapeText(t) + "</div>").join("") +
+                    input("replies", "Add a comment") +
+                    privacy,
+            );
+          case "planRide":
+            if (!a.member)
+              return page("Sunday roll", "Club ride", note("Join Foothills to host a club ride.") + clubLink);
+            return page(
+              "Sunday roll",
+              a.hosting ? "You’re hosting" : "New group ride",
+              pair("Sunday", "10 AM") +
+                pair("Area", "Foothills") +
+                pair("Meet at", "North gate") +
+                note("The club sees the area. Only confirmed riders see the gate.") +
+                cta("social-host", a.hosting ? "Cancel ride" : "Invite Foothills", a.hosting),
+            );
+          case "meet":
+            return page(
+              "Saturday ride",
+              "Saturday · 9 AM · Foothills",
+              a.blocked
+                ? blocked
+                : people() +
+                    (a.joined
+                      ? pair("Meet at", a.west ? "West shelter" : "East shelter") +
+                        via() +
+                        (a.change
+                          ? note(
+                              "Alex moved the start from East to West shelter. Confirm the new route before checking in.",
+                            ) + cta("social-confirm", "Confirm new route")
+                          : a.checked
+                            ? liveRow + cta("social-leave", "Leave ride", true)
+                            : cta("social-check", "Check in without location") +
+                              cta("social-change", "Simulate a route change", true)) +
+                        (!a.checked ? cta("social-leave", "Cancel RSVP", true) : "")
+                      : note(
+                          "Easy pace · 14.8 mi on paved paths. Join to see the meeting point. Location sharing is optional.",
+                        ) +
+                        cta("social-join", "Join ride") +
+                        clubLink),
+            );
+          case "together":
+            if (!a.checked)
+              return page(
+                "Saturday ride",
+                "You’ve left this ride.",
+                (a.lost ? cta("social-signal", "Reconnect to confirm stop") : meetup) +
+                  row("compose", "plus", "Share a ride"),
+              );
+            return mapPage(
+              "ride",
+              "Saturday ride",
+              a.pending
+                ? "Stopped here · Waiting for signal"
+                : a.lost
+                  ? "Signal lost · Locations expired"
+                  : a.live
+                    ? "● Sharing live · 3 riders on map"
+                    : "Checked in · Location off",
+              "<p>" +
+                (a.pending
+                  ? "Your phone stopped sending. Reconnect to confirm removal."
+                  : a.lost
+                    ? "Other riders can’t see a fresh position."
+                    : "Creek Path · " + (a.west ? "West" : "East") + " shelter") +
+                "</p>" +
+                (a.live
+                  ? cta("social-stop", "Stop sharing")
+                  : a.lost
+                    ? ""
+                    : cta("locationShare", "Share my location")) +
+                cta("social-signal", a.lost ? "Reconnect" : "Simulate signal loss", true) +
+                (!a.lost ? row("social-leave", "x", "Leave ride") + row("compose", "plus", "Share a ride") : ""),
+              a.live && !a.lost,
+            );
+          case "locationShare":
+            return page(
+              "Share location",
+              "Saturday ride",
+              !a.checked
+                ? meetup
+                : a.lost || a.live
+                  ? liveRow
+                  : pair("Who can see you", "Checked-in riders") +
+                    pair("Until", "You leave or it ends") +
+                    note(
+                      "Your position appears on the group map. You can stop at any time. Each ride needs new permission.",
+                    ) +
+                    cta("social-live", "Share for this ride") +
+                    cta("together", "Keep location off", true),
+            );
+          case "compose":
+            return page(
+              "Share a ride",
+              "Creek Path · Saved on this phone",
+              a.posted
+                ? mine() + cta("published", "View post")
+                : "<h3>Audience</h3>" +
+                    segment(
+                      [
+                        ["social-Friends", "Friends"],
+                        ["social-Club", "Foothills"],
+                      ],
+                      "social-" + a.audience,
+                    ) +
+                    "<h3>Include</h3>" +
+                    segment(
+                      [
+                        ["social-Distance", "Distance only"],
+                        ["social-Stats", "Ride stats"],
+                      ],
+                      "social-" + a.mode,
+                    ) +
+                    "<h3>Post preview</h3>" +
+                    mine() +
+                    "<p>Route, location, music and device details stay on your phone.</p>" +
+                    (a.audience === "Club" && !a.member
+                      ? clubLink
+                      : cta("social-publish", "Share with " + (a.audience === "Club" ? "Foothills" : "friends"))),
+            );
+          case "published":
+            return page(
+              "My post",
+              a.posted ? "Shared with " + (a.audience === "Club" ? "Foothills" : "friends") : "Only on this phone",
+              a.posted
+                ? mine() +
+                    (a.friend ? person("rider", 0, "Alex Rivera", "Let’s do that one again!") : "") +
+                    cta("community", "See in feed") +
+                    cta("social-withdraw", "Remove post", true)
+                : note("Your original ride is still in History.") + cta("compose", "Choose what to share"),
+            );
+
+          case "club":
+            return page(
+              "Foothills",
+              "Boulder · " + (a.member ? 38 : 37) + " riders",
+              clubMark() +
+                "<h2>Foothills riders</h2><small>Weekend rides for all wheels</small>" +
+                (a.member ? clubStat() : cta("social-member", "Join club")) +
+                (a.blocked ? "" : "<h3>Next ride</h3>") +
+                meetup +
+                people() +
+                row("membership", "people", "Members", a.member ? "Manage membership" : "Club details") +
+                row("territory", "target", "Territory", "Explore this week’s tiles") +
+                row("planRide", "plus", "Plan a ride"),
+              round("back", "back", "Back"),
+              true,
+            );
+          case "membership":
+            return page(
+              "Foothills",
+              a.member ? "You’re a member" : "Open club",
+              (a.blocked ? "" : person("rider", 0, "Alex Rivera", "Organizer")) +
+                (a.member
+                  ? person("profile", 1, "@" + a.handle, "Member") + check("Club announcements", true)
+                  : "") +
+                note("Joining leaves challenges and territory off. Leaving ends your participation in both.") +
+                cta("social-member", a.member ? "Leave club" : "Join club", a.member),
+            );
+          case "challenge":
+            return page(
+              "December distance",
+              "Foothills · 6 days left",
+              '<div class="summit">' +
+                svg(
+                  180,
+                  180,
+                  dot(90, 90, 77, "none", 'stroke="#51425e" stroke-width="13"') +
+                    dot(
+                      90,
+                      90,
+                      77,
+                      "none",
+                      'stroke="#94e2d0" stroke-width="13" stroke-linecap="round" stroke-dasharray="360 484" transform="rotate(-90 90 90)"',
+                    ) +
+                    txt(90, 97, "186", 46, "#fff5e8", 600, "middle") +
+                    txt(90, 121, "of 250 miles", 14, "#d3c9df", 500, "middle"),
+                ) +
+                "</div>" +
+                pair("Riders", a.challenge ? "15" : "14") +
+                pair("Miles to go", "64") +
+                note("Count distance from future rides toward the club goal. Routes stay private.") +
+                (a.member
+                  ? cta("social-challenge", a.challenge ? "Leave challenge" : "Join challenge", a.challenge)
+                  : clubLink) +
+                row("territory", "target", "Territory"),
+            );
+          case "territory":
+            return mapPage(
+              "tiles",
+              "Territory",
+              a.tiles ? "Participating · Foothills" : "Preview · Participation off",
+              "<p>Mint for Foothills, peach for Mesa and violet for North Loop. Tiles show weekly club totals.</p>" +
+                (a.member
+                  ? cta("social-tiles", a.tiles ? "Stop contributing" : "Contribute future rides", a.tiles)
+                  : clubLink) +
+                note("Only counts in shared tiles appear. No rider locations or individual tracks."),
+            );
+          case "trail":
+            return mapPage(
+              "route",
+              "Creek Path",
+              a.following ? "Following · 14.8 mi left" : "Paved · Easy · 14.8 mi",
+              elevation() +
+                pair("Climb", "612 ft") +
+                cta("social-following", a.following ? "End guidance" : "Follow route") +
+                cta("social-saved", a.saved ? "Remove saved route" : "Save route", true) +
+                row("segmentInfo", "peak", "Canyon bend", "1.2 mi · Uphill"),
+            );
+          case "segmentInfo":
+            return page(
+              "Canyon bend",
+              "Creek Path · Personal history",
+              elevation() +
+                stats(["Length", "1.2 mi"], ["Climb", "98 ft"], ["Rides", "4"]) +
+                pair("Last ride", "8:12") +
+                pair("Previous ride", "8:43") +
+                check("Show in my history", true) +
+                row("trail", "map", "Full route"),
+            );
+          case "build":
+            return page(
+              "Canyon cruiser",
+              "Shared build · Onewheel",
+              '<div class="summit">' +
+                vehicle(1, "#94e2d0") +
+                "</div>" +
+                pair("Controller", "VESC") +
+                pair("Package", "Refloat") +
+                row("tuneInfo", "tune", "Trail comfort", "View tune details") +
+                cta("social-buildSaved", a.buildSaved ? "Remove bookmark" : "Bookmark build", a.buildSaved) +
+                privacy,
+            );
+          case "tuneInfo":
+            return page(
+              "Trail comfort",
+              "Read-only preview",
+              pair("Package", "Refloat") +
+                pair("Intended use", "Trail") +
+                note("Compatibility with your controller is unknown. No settings will be written.") +
+                cta(
+                  "social-tuneSaved",
+                  a.tuneSaved ? "Remove from saved tunes" : "Save for comparison",
+                  a.tuneSaved,
+                ),
+            );
+          case "profile":
+            return page(
+              "My profile",
+              "Visible to friends",
+              person("friends", 1, "@" + a.handle, "Find friends") +
+                '<label>Rider handle<input data-pref="handle" required pattern="[A-Za-z0-9_]{2,18}" maxlength="18" title="Use 2 to 18 letters, numbers or underscores" value="' +
+                a.handle +
+                '"></label>' +
+                cta("social-handle", "Save handle") +
+                check("Allow handle search", false) +
+                privacy +
+                row("compose", "plus", "Share a ride") +
+                row("community", "people", "Community"),
+            );
+          case "activity":
+            return page(
+              "Activity",
+              "Your invitations and updates",
+              (a.blocked
+                ? ""
+                : meetup +
+                  (a.friend
+                    ? person("messages", 0, "Alex Rivera", "Sent you a message")
+                    : row("rider", "people", "View Alex’s profile"))) +
+                (a.posted ? row("published", "heart", "View your post") : "") +
+                clubLink +
+                "<h3>Notifications</h3>" +
+                check("Ride changes", true) +
+                check("Messages", true) +
+                check("Weekly digest") +
+                privacy,
+            );
+          case "safety":
+            return page(
+              "Privacy and safety",
+              "Manage who can reach you",
+              profileRow +
+                (a.checked || a.lost ? liveRow : pair("Live location", "Off")) +
+                check("Allow handle search") +
+                check("Hide notification previews", true) +
+                "<h3>Alex Rivera</h3>" +
+                (a.blocked ? "" : cta("social-muted", a.muted ? "Unmute posts" : "Mute posts", true)) +
+                row("flagRider", "shield", a.reported ? "View report" : "Report rider") +
+                note("Blocking ends the friendship, stops live sharing and hides direct messages.") +
+                cta("social-block", a.blocked ? "Unblock Alex" : "Block Alex", true),
+            );
+          case "flagRider":
+            return page(
+              "Report rider",
+              "Alex Rivera",
+              a.reported
+                ? note("Report queued for review. Alex can’t see who reported it.") + privacy
+                : "<h3>Reason</h3>" +
+                    segment(
+                      [
+                        ["social-Spam", "Spam"],
+                        ["social-Abuse", "Harassment"],
+                      ],
+                      "social-" + (a.reason || "Spam"),
+                    ) +
+                    note("Moderators receive the profile and your reason. Your location stays private.") +
+                    cta("social-report", "Submit report"),
+            );
+        }
+      }
+      function socialAction(s, action, phone) {
+        const a = s.social;
+        switch (action) {
+          case "chat":
+          case "replies": {
+            const message = s.prefs[action]?.trim();
+            if (!message) {
+              phone.querySelector("[data-pref]").focus();
+              return false;
+            }
+            a[action].push(message);
+            s.prefs[action] = "";
+            break;
+          }
+          case "handle": {
+            const el = phone.querySelector('[data-pref="handle"]');
+            if (!el.reportValidity()) return false;
+            a.handle = el.value;
+            return "friends";
+          }
+          case "invite":
+            a.invited = !a.invited;
+            a.declined = false;
+            break;
+          case "accept":
+          case "decline":
+            a.invited = false;
+            a.friend = action === "accept";
+            a.declined = !a.friend;
+            return a.friend ? "friends" : null;
+          case "host":
+            a.hosting = !a.hosting;
+            return "events";
+          case "join":
+            a.joined = true;
+            break;
+          case "change":
+          case "confirm":
+            a.change = action === "change";
+            a.west = true;
+            break;
+          case "check":
+            a.checked = true;
+            return "together";
+          case "live":
+            a.live = true;
+            return "together";
+          case "signal":
+            a.lost = !a.lost;
+            if (!a.lost) a.pending = false;
+            break;
+          case "stop":
+            a.live = false;
+            a.pending = !!a.lost;
+            break;
+          case "leave":
+            if (a.live && a.lost) a.pending = true;
+            a.joined = a.checked = a.live = a.change = false;
+            return "events";
+          case "Friends":
+          case "Club":
+            a.audience = action;
+            break;
+          case "Stats":
+          case "Distance":
+            a.mode = action;
+            break;
+          case "publish":
+          case "withdraw":
+            a.posted = action === "publish";
+            a.removed = !a.posted;
+            return a.posted ? "published" : "community";
+          case "member":
+            a.member = !a.member;
+            if (!a.member) {
+              a.challenge = a.tiles = false;
+              if (a.audience === "Club" && a.posted) {
+                a.posted = false;
+                a.removed = true;
+              }
+            }
+            break;
+          case "Spam":
+          case "Abuse":
+            a.reason = action;
+            break;
+          case "report":
+            a.reported = true;
+            break;
+          case "block":
+            a.blocked = !a.blocked;
+            if (a.blocked) {
+              if (a.live && a.lost) a.pending = true;
+              a.live = a.joined = a.checked = a.invited = a.friend = a.change = false;
+              s.prefs.chat = s.prefs.replies = "";
+            }
+            break;
+          default:
+            a[action] = !a[action];
+        }
+      }
       function content(s) {
         const { id } = s,
           j = ["vehicle", "remove"].includes(id) ? s.managed : s.vehicleIndex,
@@ -3346,6 +4294,7 @@
           `<input type="search" aria-label="Search ${what}" placeholder="Search ${what}"><div class="noMatch" hidden>${note("No matches. Try another name.") + cta("clear", "Clear search", true)}</div>`;
         const list = (ids) =>
           ids.map(([id, icon, label, subtitle]) => row(id, icon, label, subtitle)).join("");
+        if (Object.hasOwn(communityTitles, id)) return socialScreen(s, search);
         const intro = (text) => `<h3>${text}</h3>`;
         const { issue, file } = s;
         const fileSummary = (item) => `${item.device} · ${item.duration} · ${item.size}`;
@@ -3798,6 +4747,7 @@
                   .map(([id, i]) => btn(id, ic(i) + titles[id], "shortcut"))
                   .join("")}</div>` +
                 list([
+                  ["community", "people", "Community", "Friends, rides and clubs"],
                   ["garage", "garage", "Garage", "Switch or manage vehicles"],
                   ["player", "music", "Music", s.song ? "Long Way Home" : "Afterglow"],
                   ["captures", "signal"],
@@ -4055,6 +5005,8 @@
         review: "drive",
         remove: "vehicle",
         help: "more",
+        ...Object.fromEntries(Object.keys(communityTitles).map((key) => [key, "community"])),
+        community: "more",
         ride: "devices",
         detail: "history",
         charging: "map",
@@ -4100,6 +5052,7 @@
         const example = ["reviewBug", "pendingBug"].includes(id);
         return {
           id,
+          social: socialModel(id),
           files,
           device: files[0].device,
           file: files[0],
@@ -4244,11 +5197,24 @@
           render(top);
           phone.querySelector(".scroll")?.focus({ preventScroll: true });
         }
+        phone.onkeydown = (e) => {
+          if (e.key === "Enter" && !e.isComposing) e.target.closest(".reply")?.querySelector("button").click();
+        };
         phone.onclick = (e) => {
           const button = e.target.closest("button");
           if (!button) return;
           let to = button.dataset.to;
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (to?.startsWith("social-")) {
+            const action = to.slice(7);
+            const target = socialAction(s, action, phone);
+            if (target === false) return;
+            if (target) return open(target, 0, true);
+            const sent = ["chat", "replies"].includes(action);
+            render(sent ? 1e5 : top);
+            phone.querySelector(sent ? ".reply input" : `[data-to="${to}"]`)?.focus({ preventScroll: true });
+            return;
+          }
           if (button.dataset.spot && s.spot !== Number(button.dataset.spot)) {
             s.spot = Number(button.dataset.spot);
             for (const key of ["Name", "Connector", "Directions", "Outlets"]) delete s.prefs[key];
@@ -4546,12 +5512,24 @@
         // Direct screen links also support mixed-case keys such as retryConnect.
         const screenKey = key?.replace(/^screen-/, "");
         const screen = Object.keys(titles).find((id) => id.toLowerCase() === screenKey);
-        if (screen && group === "Explore") ids = [screen, ...ids.filter((x) => x !== screen)].slice(0, 3);
-        const options = Object.entries(titles)
-          .sort((a, b) => a[1].localeCompare(b[1]))
-          .map(([id, t]) => `<option value="${id}">${t}</option>`)
-          .join("");
-        app.innerHTML = `<div class="toolbar">${Object.keys(sets)
+        if (screen && group === "Explore") {
+          const others = Object.hasOwn(communityTitles, screen) ? sets.Social : ids;
+          ids = [screen, ...others.filter((x) => x !== screen)].slice(0, 3);
+        }
+        const social = Object.hasOwn(communitySets, group) || Object.hasOwn(communityTitles, screen);
+        const screenMenu = (community) => {
+          const entries = Object.entries(titles)
+            .filter(([id]) => Object.hasOwn(communityTitles, id) === community)
+            .sort((a, b) => a[1].localeCompare(b[1]))
+            .map(([id, t]) => `<option value="${id}">${t}</option>`)
+            .join("");
+          return `<optgroup label="${community ? "Community" : "Horizon"}">${entries}</optgroup>`;
+        };
+        const options = screenMenu(social) + screenMenu(!social);
+        const groups = social
+          ? [...Object.keys(communitySets), "Explore"]
+          : [...Object.keys(sets).filter((name) => !Object.hasOwn(communitySets, name)), "Social"];
+        app.innerHTML = `<div class="toolbar">${groups
           .map((k) => btn(k, k, "", `aria-pressed="${k === group}"`))
           .join(
             "",
