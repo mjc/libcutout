@@ -333,11 +333,15 @@ struct HorizonPortraitLayout: Sendable {
     let scenicHeight: CGFloat
 
     init(visibleHeight: CGFloat) {
-        // Keep a compact metrics budget until the scene and lower readings can
-        // both fit without pushing the summary row behind the host tab bar.
+        // Keep a compact metrics budget on ordinary phone heights, while letting
+        // taller screens use their extra room for a larger scenic instrument.
         compact = visibleHeight < 680
         scale = max(0.55, visibleHeight / Self.referenceContentHeight)
-        scenicHeight = (Self.referenceScenicHeight * scale).rounded()
+        let summaryClearance =
+            visibleHeight >= 680 && visibleHeight < Self.referenceContentHeight
+            ? (Self.referenceContentHeight - visibleHeight) * 0.36
+            : 0
+        scenicHeight = (Self.referenceScenicHeight * scale - summaryClearance).rounded()
     }
 }
 
@@ -1078,10 +1082,15 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .frame(width: width, alignment: .top)
 
-        ScrollView(.vertical, showsIndicators: false) {
+        if showsMoreReadings || showsFootpads || hasFooter || visibleHeight < 450 {
+            ScrollView(.vertical, showsIndicators: false) {
+                content
+            }
+            .frame(width: width, height: visibleHeight, alignment: .top)
+        } else {
             content
+                .frame(width: width, height: visibleHeight, alignment: .top)
         }
-        .frame(width: width, height: visibleHeight, alignment: .top)
     }
 
     private func landscapeBody(visibleHeight: CGFloat, width: CGFloat) -> some View {
