@@ -1917,15 +1917,16 @@
     {
       "brand": "Ninebot",
       "model": "Ninebot One family",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_has_multiple_stock_pack_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "Ninebot One 220Wh pack",
+          "advertised_wh": 220,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 55.5,
+              "basis": "marketed",
+              "source_note": "Copied as stated in the listed model manual/specification."
             }
           ],
           "amp_hours": null,
@@ -1935,9 +1936,86 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://api5-bj.ninebot.com/h5/Instructions/one?language=zh",
+              "publisher": "Ninebot One User Manual",
+              "source_type": "manual",
+              "supports": [
+                "220 Wh",
+                "55.5 V"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
+          ]
+        },
+        {
+          "name": "Ninebot One 320Wh pack",
+          "advertised_wh": 320,
+          "voltages": [
+            {
+              "value_v": 55.5,
+              "basis": "marketed",
+              "source_note": "Copied as stated in the listed model manual/specification."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://api5-bj.ninebot.com/h5/Instructions/one?language=zh",
+              "publisher": "Ninebot One User Manual",
+              "source_type": "manual",
+              "supports": [
+                "320 Wh",
+                "55.5 V"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            }
+          ],
+          "caveats": [
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
+          ]
+        },
+        {
+          "name": "Ninebot One 340Wh pack",
+          "advertised_wh": 340,
+          "voltages": [
+            {
+              "value_v": 55.5,
+              "basis": "marketed",
+              "source_note": "Copied as stated in the listed model manual/specification."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://api5-bj.ninebot.com/h5/Instructions/one?language=zh",
+              "publisher": "Ninebot One User Manual",
+              "source_type": "manual",
+              "supports": [
+                "340 Wh",
+                "55.5 V"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            }
+          ],
+          "caveats": [
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
           ]
         }
       ]
@@ -1945,15 +2023,16 @@
     {
       "brand": "Ninebot",
       "model": "Ninebot One Z family",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_has_multiple_stock_pack_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "Ninebot One Z6 pack",
+          "advertised_wh": 530,
           "voltages": [
             {
               "value_v": null,
-              "basis": "unknown"
+              "basis": "unknown",
+              "source_note": "Copied as stated in the listed model manual/specification."
             }
           ],
           "amp_hours": null,
@@ -1963,9 +2042,96 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://device.report/m/804de25c0b174e933d2804ee91d9751c29327845809e709d728c3e5b1b23a4c7",
+              "publisher": "Ninebot One Z series manual (third-party mirror)",
+              "source_type": "manual",
+              "supports": [
+                "Z6",
+                "530 Wh"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
+          ]
+        },
+        {
+          "name": "Ninebot One Z8 pack",
+          "advertised_wh": 872,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown",
+              "source_note": "Copied as stated in the listed model manual/specification."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://device.report/m/804de25c0b174e933d2804ee91d9751c29327845809e709d728c3e5b1b23a4c7",
+              "publisher": "Ninebot One Z series manual (third-party mirror)",
+              "source_type": "manual",
+              "supports": [
+                "Z8",
+                "872 Wh"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            }
+          ],
+          "caveats": [
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
+          ]
+        },
+        {
+          "name": "Ninebot One Z10 pack",
+          "advertised_wh": 995,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown",
+              "source_note": "Copied as stated in the listed model manual/specification."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://device.report/m/804de25c0b174e933d2804ee91d9751c29327845809e709d728c3e5b1b23a4c7",
+              "publisher": "Ninebot One Z series manual (third-party mirror)",
+              "source_type": "manual",
+              "supports": [
+                "Z10",
+                "995 Wh"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            },
+            {
+              "url": "https://www.segway.com.my/consumer-product/segway-one-z10/",
+              "publisher": "Segway Malaysia",
+              "source_type": "manufacturer",
+              "supports": [
+                "Z10",
+                "995 Wh"
+              ],
+              "note": "Manufacturer product page confirms the Z10 rated battery capacity."
+            }
+          ],
+          "caveats": [
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
           ]
         }
       ]
@@ -2098,15 +2264,16 @@
     {
       "brand": "Ninebot",
       "model": "ES series",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_has_multiple_stock_pack_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "ES1/ES2 internal pack",
+          "advertised_wh": 187,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Copied as stated in the listed model manual/specification."
             }
           ],
           "amp_hours": null,
@@ -2116,9 +2283,53 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://www.manualslib.com/guide/3338926/segway-ninebot-es1-es2-es4-es-series-kickscooter-manual.html",
+              "publisher": "Segway ES series specifications (manual mirror)",
+              "source_type": "manual",
+              "supports": [
+                "ES1 / ES2 187 Wh",
+                "36 V nominal"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
+          ]
+        },
+        {
+          "name": "ES4 with external battery",
+          "advertised_wh": 374,
+          "voltages": [
+            {
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Copied as stated in the listed model manual/specification."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://www.manualslib.com/guide/3338926/segway-ninebot-es1-es2-es4-es-series-kickscooter-manual.html",
+              "publisher": "Segway ES series specifications (manual mirror)",
+              "source_type": "manual",
+              "supports": [
+                "ES4 374 Wh",
+                "36 V nominal"
+              ],
+              "note": "Published battery specification; model identification remains reference-only."
+            }
+          ],
+          "caveats": [
+            "Protocol family does not resolve this exact model or battery generation for live stock-spec lookup."
           ]
         }
       ]
@@ -2292,27 +2503,42 @@
     {
       "brand": "Shimano",
       "model": "STEPS / EW-EN100",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_has_multiple_stock_pack_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "Shimano STEPS BT-E8010-A",
+          "advertised_wh": 504,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Copied as stated in the listed model manual/specification."
             }
           ],
-          "amp_hours": null,
+          "amp_hours": 14,
           "topology": {
             "series_cells": null,
             "parallel_cells": null,
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://productinfo.shimano.com/specifications.html/product/BT-E8010-A",
+              "publisher": "Shimano Product Information",
+              "source_type": "manufacturer",
+              "supports": [
+                "BT-E8010-A",
+                "36 V nominal",
+                "14 Ah",
+                "504 Wh energy content",
+                "468 Wh rated capacity"
+              ],
+              "note": "Official Shimano specs list 504 Wh energy content / 468 Wh rated capacity and note the Japanese BT-E8010-A has 468 Wh; do not conflate values."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "Representative Shimano STEPS battery; EW-EN100 is an interface device and does not identify host bicycle battery. Shimano distinguishes 504 Wh energy content from 468 Wh rated capacity, and lists the Japanese version as 468 Wh."
           ]
         }
       ]
