@@ -336,23 +336,27 @@ impl MobileFakeDemoDevice {
 
         let mut step =
             ingest_telemetry_for_frame(&self.session_state, &inner, &frame, monotonic_ms, false);
-        if inner.profile == DemoVehicleProfile::ElectricUnicycle && step.result.error.is_none() {
+        if inner.profile == DemoVehicleProfile::ElectricUnicycle
+            && step.result.error.is_none()
+            && step.telemetry.speed_observed_at_ms
+                == Some(MobileMonotonicMillisDto {
+                    milliseconds: monotonic_ms,
+                })
+        {
             // Veteran reports current magnitude without a reliable polarity. The simulator
             // owns the signed direction, so use it for this successfully ingested demo sample.
             let at = MobileMonotonicMillisDto {
                 milliseconds: monotonic_ms,
             };
             let milliamps = frame.battery_current_milliamps;
-            let value = if milliamps > 0 {
-                BatteryCurrent::CurrentOut {
+            let value = match milliamps.cmp(&0) {
+                std::cmp::Ordering::Greater => BatteryCurrent::CurrentOut {
                     milliamps: milliamps.unsigned_abs(),
-                }
-            } else if milliamps < 0 {
-                BatteryCurrent::CurrentIn {
+                },
+                std::cmp::Ordering::Less => BatteryCurrent::CurrentIn {
                     milliamps: milliamps.unsigned_abs(),
-                }
-            } else {
-                BatteryCurrent::Zero
+                },
+                std::cmp::Ordering::Equal => BatteryCurrent::Zero,
             };
             step.telemetry.battery_current = Some(BatteryCurrentReading {
                 value,
@@ -370,14 +374,13 @@ impl MobileFakeDemoDevice {
                 verification: MobileVerificationStatusDto::Unverified,
             });
             step.telemetry.power_observed_at_ms = Some(at);
-            step.telemetry.power_flow = Some(if milliamps > 0 {
-                PowerFlowDirection::Discharge
-            } else if milliamps < 0 && frame.speed_mm_per_s > 0 {
-                PowerFlowDirection::Regeneration
-            } else if milliamps < 0 {
-                PowerFlowDirection::Charging
-            } else {
-                PowerFlowDirection::Zero
+            step.telemetry.power_flow = Some(match milliamps.cmp(&0) {
+                std::cmp::Ordering::Greater => PowerFlowDirection::Discharge,
+                std::cmp::Ordering::Less if frame.speed_mm_per_s > 0 => {
+                    PowerFlowDirection::Regeneration
+                }
+                std::cmp::Ordering::Less => PowerFlowDirection::Unknown,
+                std::cmp::Ordering::Equal => PowerFlowDirection::Zero,
             });
         }
         step
