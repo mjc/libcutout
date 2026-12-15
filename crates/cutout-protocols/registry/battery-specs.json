@@ -1460,7 +1460,8 @@
           ],
           "caveats": [
             "Exact live protocol identity is available from hardware revision 1..=2999 (OnewheelGeneration::OriginalLfp); advertised capacity source is secondary and not a current Future Motion spec."
-          ]
+          ],
+          "stock": true
         }
       ],
       "repository_identity": {
@@ -1506,7 +1507,8 @@
           ],
           "caveats": [
             "Exact live protocol identity is available from hardware revision 3000..=3999 (OnewheelGeneration::PlusLfp); advertised capacity source is secondary and not a current Future Motion spec."
-          ]
+          ],
+          "stock": true
         }
       ],
       "repository_identity": {
@@ -1561,7 +1563,8 @@
           ],
           "caveats": [
             "Exact live protocol identity is available from hardware revision 4000..=4999 (OnewheelGeneration::XrNmc); advertised capacity source is secondary and not a current Future Motion spec."
-          ]
+          ],
+          "stock": true
         }
       ],
       "repository_identity": {
@@ -1743,6 +1746,18 @@
       "cycling sensor families",
       "FarDriver/Nanjing controllers",
       "Zero Gen3 family model/year mapping"
+    ],
+    "stark_varg_pack_note": "Manuals distinguish 6.48 kWh for VARG MX 1.0 (and replacement battery product shorthand 6.5 kWh) from 7.2 kWh for VARG MX 1.2 Standard 60hp; do not collapse to one family value.",
+    "zero_pack_note": "Zero Gen3 BLE is a protocol family, not a vehicle model. 2018 manufacturer manual references are examples and capacities retain maximum versus nominal distinction.",
+    "unresolved_models_without_defensible_stock_pack": [
+      "KingSong models outside KS-S22 Pro",
+      "InMotion V1 family",
+      "Tuya BLE board family",
+      "FreeSK8 and Robogotchi custom/bridge boards",
+      "LENZOD scooter family",
+      "XBOT/LebiTEC Variant 3",
+      "cycling sensor categories",
+      "FarDriver/Nanjing controller family"
     ]
   },
   "exceptions": [
@@ -1892,7 +1907,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -1920,7 +1936,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -2170,7 +2187,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -2198,7 +2216,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -2226,7 +2245,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -2450,7 +2470,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -2478,7 +2499,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -2506,7 +2528,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
@@ -2829,40 +2852,74 @@
     {
       "brand": "Stark",
       "model": "VARG",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_multiple_generations_and_hardware",
       "variants": [
         {
-          "name": null,
+          "name": "VARG MX 1.0 Gen 1 / Gen 2",
           "advertised_wh": 6480,
           "voltages": [
             {
               "value_v": 420,
               "basis": "unknown",
-              "source_note": "Value copied as stated by the listed source; basis retained from explicit source language."
+              "source_note": "Exact stated voltage from the listed manufacturer manual/product source; the source does not label nominal/full-charge basis."
             }
           ],
           "amp_hours": null,
           "topology": {
             "series_cells": null,
             "parallel_cells": null,
-            "cell_chemistry": null,
+            "cell_chemistry": "Lithium-ion",
             "evidence": null
           },
           "sources": [
             {
               "url": "https://assets.starkfuture.com/technical-documents/varg_owners_manual.pdf#page=31",
               "publisher": "Stark VARG Owners Manual",
-              "source_type": "manufacturer",
+              "source_type": "manufacturer_manual",
               "supports": [
-                "6480 Wh",
-                "420 V (unknown)"
+                "6.48 kWh",
+                "420 V"
               ],
-              "note": "Exact model-family evidence; listed row remains reference-only until live product identity is bound."
+              "note": "Exact source wording retained; no derived Wh or voltage values."
             }
           ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
-            "Reference-only; current repository protocol family does not resolve this exact make/model for live stock-spec lookup."
+            "Protocol family does not resolve this exact model/year or pack identity for live stock-spec lookup.",
+            "Stark replacement battery page calls the same earlier pack 6.5 kWh; the owner manual gives 6.48 kWh, retained as exact manual value."
+          ]
+        },
+        {
+          "name": "VARG MX 1.2 Standard 60hp",
+          "advertised_wh": 7200,
+          "voltages": [
+            {
+              "value_v": 420,
+              "basis": "unknown",
+              "source_note": "Exact stated voltage from the listed manufacturer manual/product source; the source does not label nominal/full-charge basis."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": "Lithium-ion",
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://assets.starkfuture.com/technical-documents/Stark-VARG-MX-1.2-Owners-Manual-ENG-2025-07.pdf#page=33",
+              "publisher": "Stark VARG MX 1.2 Owners Manual",
+              "source_type": "manufacturer_manual",
+              "supports": [
+                "7.2 kWh",
+                "420 V"
+              ],
+              "note": "Exact source wording retained; no derived Wh or voltage values."
+            }
+          ],
+          "caveats": [
+            "Protocol family does not resolve this exact model/year or pack identity for live stock-spec lookup.",
+            "The 2025 MX 1.2 manual lists the Alpha battery as None; this variant applies only to Standard 60hp."
           ]
         }
       ]
@@ -2870,27 +2927,72 @@
     {
       "brand": "Zero Motorcycles",
       "model": "Gen3 BLE",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_multiple_models_years_and_pack_options",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "Zero ZF7.2 (maximum / nominal capacity, 2018 S/SR/DS/DSR manual)",
+          "advertised_wh": 7200,
           "voltages": [
             {
               "value_v": null,
-              "basis": "unknown"
+              "basis": "unknown",
+              "source_note": "Manual does not state pack voltage in cited capacity table."
             }
           ],
           "amp_hours": null,
           "topology": {
             "series_cells": null,
             "parallel_cells": null,
-            "cell_chemistry": null,
+            "cell_chemistry": "Lithium-ion",
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://media.zeromotorcycles.com/resources/owners-manuals/2018/2018-Zero-Owners-Manual-S-SR-DS-DSR.pdf#page=120",
+              "publisher": "Zero Motorcycles",
+              "source_type": "manufacturer_manual",
+              "supports": [
+                "ZF7.2 maximum capacity 7.2 kWh",
+                "ZF7.2 nominal capacity 6.3 kWh"
+              ],
+              "note": "Manufacturer manual explicitly distinguishes maximum from nominal pack capacity."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The manual is for 2018 S/SR/DS/DSR, not necessarily every bike using a Zero Gen3 BLE interface. Preserve 7.2 kWh max and 6.3 kWh nominal as separate values; nominal capacity is not entered as advertised_wh."
+          ]
+        },
+        {
+          "name": "Zero ZF14.4 (maximum / nominal capacity, 2018 S/SR/DS/DSR manual)",
+          "advertised_wh": 14400,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown",
+              "source_note": "Manual does not state pack voltage in cited capacity table."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": "Lithium-ion",
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://media.zeromotorcycles.com/resources/owners-manuals/2018/2018-Zero-Owners-Manual-S-SR-DS-DSR.pdf#page=120",
+              "publisher": "Zero Motorcycles",
+              "source_type": "manufacturer_manual",
+              "supports": [
+                "ZF14.4 maximum capacity 14.4 kWh",
+                "ZF14.4 nominal capacity 12.6 kWh"
+              ],
+              "note": "Manufacturer manual explicitly distinguishes maximum from nominal pack capacity."
+            }
+          ],
+          "caveats": [
+            "The manual is for 2018 S/SR/DS/DSR, not necessarily every bike using a Zero Gen3 BLE interface. Preserve 14.4 kWh max and 12.6 kWh nominal as separate values; nominal capacity is not entered as advertised_wh."
           ]
         }
       ]
@@ -2918,7 +3020,8 @@
           },
           "sources": [],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "No stock pack value is assigned: protocol family spans third-party/custom batteries or lacks an exact vehicle model; further exact model and pack identification is required."
           ]
         }
       ]
