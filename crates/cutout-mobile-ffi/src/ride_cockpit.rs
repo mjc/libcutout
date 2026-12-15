@@ -21,29 +21,14 @@ use crate::{
 /// Configurable primary Ride instrument presentation.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
 pub enum MobileRideFaceStyleDto {
-    /// Combined rolling headroom trace and segmented load envelope strip.
-    Fused,
-    /// Rolling 10-second headroom trace with explicit dropout gaps.
-    TrailMap,
-    /// Full-width 20-segment horizontal load envelope with alarm gate.
-    EnvelopeRibbon,
-    /// Oversized speed over a broad diagonal closing headroom field.
-    RoadSign,
-    /// Visually still rectangular speed window over a solid state plate.
-    MechanicalCounter,
-    /// Open swept arc headroom dial with alarm tick and crisp endpoints.
-    SweptArc,
+    /// Scenic sunset landscape over headroom and battery pair.
+    Horizon,
 }
 
 impl From<RideFaceStyle> for MobileRideFaceStyleDto {
     fn from(value: RideFaceStyle) -> Self {
         match value {
-            RideFaceStyle::Fused => Self::Fused,
-            RideFaceStyle::TrailMap => Self::TrailMap,
-            RideFaceStyle::EnvelopeRibbon => Self::EnvelopeRibbon,
-            RideFaceStyle::RoadSign => Self::RoadSign,
-            RideFaceStyle::MechanicalCounter => Self::MechanicalCounter,
-            RideFaceStyle::SweptArc => Self::SweptArc,
+            RideFaceStyle::Horizon => Self::Horizon,
         }
     }
 }
@@ -51,12 +36,7 @@ impl From<RideFaceStyle> for MobileRideFaceStyleDto {
 impl From<MobileRideFaceStyleDto> for RideFaceStyle {
     fn from(value: MobileRideFaceStyleDto) -> Self {
         match value {
-            MobileRideFaceStyleDto::Fused => Self::Fused,
-            MobileRideFaceStyleDto::TrailMap => Self::TrailMap,
-            MobileRideFaceStyleDto::EnvelopeRibbon => Self::EnvelopeRibbon,
-            MobileRideFaceStyleDto::RoadSign => Self::RoadSign,
-            MobileRideFaceStyleDto::MechanicalCounter => Self::MechanicalCounter,
-            MobileRideFaceStyleDto::SweptArc => Self::SweptArc,
+            MobileRideFaceStyleDto::Horizon => Self::Horizon,
         }
     }
 }
@@ -796,7 +776,7 @@ mod tests {
     fn defaults_and_normalization_round_trip_through_ffi_dtos() {
         let euc_defaults =
             mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle);
-        assert_eq!(euc_defaults.face_style, MobileRideFaceStyleDto::Fused);
+        assert_eq!(euc_defaults.face_style, MobileRideFaceStyleDto::Horizon);
         assert_eq!(euc_defaults.palette, MobileRidePaletteDto::TrailPine);
         assert!(
             euc_defaults
@@ -811,7 +791,7 @@ mod tests {
 
         let normalized =
             mobile_normalize_ride_display_preferences(MobileRideDisplayPreferencesDto {
-                face_style: MobileRideFaceStyleDto::RoadSign,
+                face_style: MobileRideFaceStyleDto::Horizon,
                 palette: MobileRidePaletteDto::GraphiteSignal,
                 tiles: vec![
                     MobileRideTelemetryTileKindDto::Power,
@@ -821,6 +801,7 @@ mod tests {
                 show_envelope_ribbon: false,
                 alarm_headroom_permille: 999,
             });
+        assert_eq!(normalized.face_style, MobileRideFaceStyleDto::Horizon);
         assert_eq!(
             normalized.tiles,
             vec![MobileRideTelemetryTileKindDto::Power]

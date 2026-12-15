@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS ride_display_preferences (
         device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
-        face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc')),
+        face_style TEXT NOT NULL CHECK (face_style IN ('horizon')),
         palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
         tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
         show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
@@ -25,12 +25,12 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
             |row| row.get(0),
         )
         .optional()?;
-    if table_sql.is_some_and(|sql| !sql.contains("'swept_arc'")) {
+    if table_sql.is_some_and(|sql| !sql.contains("'horizon'") || sql.contains("'fused'")) {
         connection.execute_batch(
             "DROP TABLE IF EXISTS ride_display_preferences_migrated;
              CREATE TABLE ride_display_preferences_migrated (
                  device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
-                 face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc')),
+                 face_style TEXT NOT NULL CHECK (face_style IN ('horizon')),
                  palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
                  tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
                  show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
@@ -39,7 +39,7 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
              );
              INSERT INTO ride_display_preferences_migrated
                  (device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille)
-             SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille
+             SELECT device_identity, 'horizon', palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille
                FROM ride_display_preferences;
              DROP TABLE ride_display_preferences;
              ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;",
@@ -96,7 +96,7 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
             |row| row.get(0),
         )
         .optional()?;
-    if !table_sql.is_some_and(|sql| sql.contains("'swept_arc'")) {
+    if !table_sql.is_some_and(|sql| sql.contains("'horizon'") && !sql.contains("'fused'")) {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
     Ok(())

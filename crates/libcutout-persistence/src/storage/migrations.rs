@@ -2722,7 +2722,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_v65_migrates_ride_display_preferences_to_accept_swept_arc() {
+    fn schema_v65_migrates_ride_display_preferences_to_horizon() {
         let mut connection = Connection::open_in_memory().unwrap();
         initialize_current_schema(&connection).unwrap();
         connection
@@ -2758,11 +2758,11 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(kept, "fused");
+        assert_eq!(kept, "horizon");
 
         connection
             .execute(
-                "UPDATE ride_display_preferences SET face_style = 'swept_arc' WHERE device_identity = 'wheel-1'",
+                "UPDATE ride_display_preferences SET face_style = 'horizon' WHERE device_identity = 'wheel-1'",
                 [],
             )
             .unwrap();
