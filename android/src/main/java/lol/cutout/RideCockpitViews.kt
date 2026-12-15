@@ -677,7 +677,7 @@ internal class HorizonBackdropDrawable(
             for (i in 0 until 5) {
                 val x = if (skyTime == MobileHorizonSkyTimeDto.MORNING) 256f else 91f
                 val y = 245f + abs(2 - i) * 5f + nextRand().toFloat() * 5f
-                val bird = Path().apply { moveTo(px(x + i * 13f - 7f), py(y - 2f)); quadTo(px(x + i * 13f - 2f), py(y - 3f), px(x + i * 13f), py(y + 2f)); quadTo(px(x + i * 13f + 3f), py(y - 3f), px(x + i * 13f + 8f), py(y - 2f) }
+                val bird = Path().apply { moveTo(px(x + i * 13f - 7f), py(y - 2f)); quadTo(px(x + i * 13f - 2f), py(y - 3f), px(x + i * 13f), py(y + 2f)); quadTo(px(x + i * 13f + 3f), py(y - 3f), px(x + i * 13f + 8f), py(y - 2f)) }
                 canvas.drawPath(bird, strokePaint)
             }
         }
@@ -752,7 +752,7 @@ internal class HorizonBackdropDrawable(
         }
         fillPaint.shader = null
 
-        if (!original) drawSeasonalFlora(canvas, season, hills, skyTime == MobileHorizonSkyTimeDto.NIGHT, px, py, pr, nextRand)
+        if (!original) drawSeasonalFlora(canvas, season, hills, skyTime == MobileHorizonSkyTimeDto.NIGHT, { px(it) }, { py(it) }, { pr(it) }, { nextRand() })
 
         // 7. 55 foreground valley dots (#ffc597).
         for (i in 0 until FOREGROUND_DOT_COUNT) {
