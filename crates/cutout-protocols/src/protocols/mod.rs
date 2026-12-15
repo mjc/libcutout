@@ -238,13 +238,6 @@ impl<C: ReadOnlyProtocolCodec> GenericReadOnlySession<C> {
         self.codec.notification_buffer_state()
     }
 
-    pub(crate) fn identified_pack_energy(
-        &self,
-        series_cells: Option<u16>,
-    ) -> Option<cutout_core::Energy> {
-        self.host.session().0.identified_pack_energy(series_cells)
-    }
-
     /// Returns the next host polling tick timestamp requested by the active codec, if any.
     #[must_use]
     pub fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
@@ -642,6 +635,13 @@ impl CatalogProtocolSession {
     #[must_use]
     pub fn next_tick_at(&self) -> Option<MonotonicTimestamp> {
         self.host.session().0.next_tick_at()
+    }
+
+    pub(crate) fn identified_pack_energy(
+        &self,
+        series_cells: Option<u16>,
+    ) -> Option<cutout_core::Energy> {
+        self.host.session().0.identified_pack_energy(series_cells)
     }
 
     /// Drives one typed input through `HostSession`, returning outputs, refusal, and BMS summaries.
