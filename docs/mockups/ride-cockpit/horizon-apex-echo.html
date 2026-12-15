@@ -1,0 +1,928 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cutout Ride · Horizon, Apex and Echo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --foreground: #f5f4f6;
+      --background: #121318;
+      --muted-foreground: #afb1bd;
+      --secondary: #25272e;
+    }
+    body {
+      max-width: 1200px;
+      margin-inline: auto;
+      padding: 16px;
+    }
+    .rangeGroup {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+    #note {
+      font-size: 13px;
+      color: var(--muted-foreground);
+      text-align: center;
+      margin: 12px 0;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin-block: 0;
+      background: var(--background);
+      font-family: var(--font-sans, system-ui);
+      color: var(--foreground, #ddd);
+    }
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      padding: 0;
+      border: 0;
+      background: none;
+      touch-action: manipulation;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--ring, #888);
+      outline-offset: 3px;
+    }
+    #views {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 11px;
+    }
+    article {
+      text-align: center;
+      min-width: 0;
+    }
+    .face {
+      display: block;
+      width: 100%;
+      overflow: hidden;
+      border-radius: 7.4% / 3.55%;
+      box-shadow: 0 0 0 1px #8884;
+      text-align: left;
+      position: relative;
+      aspect-ratio: 390/814;
+    }
+    .face svg {
+      width: 100%;
+      display: block;
+      height: auto;
+    }
+    svg text {
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    svg text.tech {
+      font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+    header,
+    footer,
+    nav {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    header {
+      margin: 0 0 14px;
+      font-size: 13px;
+    }
+    footer {
+      margin: 13px 0 3px;
+      font-size: 12px;
+      color: var(--muted-foreground, #aaa);
+    }
+    nav {
+      padding: 3px;
+      gap: 1px;
+      background: var(--secondary, #8882);
+      border-radius: 10px;
+    }
+    nav button {
+      font-size: 12px;
+      min-height: 36px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-weight: 550;
+    }
+    nav button[aria-pressed="true"] {
+      background: var(--foreground, #eee);
+      color: var(--background, #222);
+    }
+    nav button:hover:not([aria-pressed="true"]) {
+      background: #8882;
+    }
+    .label {
+      font-weight: 600;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin: 12px auto 0;
+    }
+    .label span {
+      font-weight: 450;
+      font-size: 13px;
+      color: var(--muted-foreground, #999);
+    }
+    #motion[hidden] {
+      display: none;
+    }
+    #motion {
+      color: var(--foreground, #fff);
+      display: flex;
+      gap: 6px;
+      font-weight: 600;
+      align-items: center;
+      padding: 6px 0;
+    }
+    body.single #views {
+      display: flex;
+      justify-content: center;
+    }
+    body.single article {
+      width: 100%;
+      max-width: 382px;
+    }
+    body.single article:not(.show) {
+      display: none;
+    }
+    body.single .label {
+      display: none;
+    }
+    body.single header {
+      justify-content: center;
+    }
+    @media (max-width: 790px) {
+      body {
+        padding: 9px;
+      }
+      header {
+        justify-content: center;
+      }
+    }
+    @media (max-width: 585px) {
+      .rangeGroup {
+        flex-direction: column;
+        width: 100%;
+        gap: 4px;
+      }
+      #range {
+        width: 100%;
+        justify-content: center;
+      }
+      #range button {
+        flex: 1 0 auto;
+      }
+      footer {
+        flex-direction: column;
+      }
+      #motion {
+        min-height: 40px;
+      }
+
+      header {
+        gap: 8px;
+        justify-content: center;
+        flex-direction: column;
+      }
+      nav button {
+        font-size: 12px;
+        padding: 8px 5px;
+      }
+      #views {
+        gap: 6px;
+      }
+      .label {
+        font-size: 11px;
+        gap: 4px;
+      }
+      .label span {
+        display: none;
+      }
+      header nav {
+        width: 100%;
+        justify-content: space-around;
+      }
+      header nav button {
+        flex: 1;
+        white-space: nowrap;
+      }
+      footer {
+        justify-content: space-around;
+      }
+    }
+  </style>
+  <header>
+    <nav id="pick" aria-label="View"></nav>
+    <nav id="states" aria-label="Ride state"></nav>
+  </header>
+  <div id="views"></div>
+  <footer>
+    <div class="rangeGroup">
+      <span>Est. range</span>
+      <nav id="range" aria-label="Estimated range"></nav>
+    </div>
+    <button id="motion"></button>
+  </footer>
+  <p id="note" role="status"></p>
+  <script>
+    const names = ["Horizon", "Apex", "Echo"],
+      modes = ["Cruise", "Push", "Alarm", "Signal lost"];
+    const $ = (id) => document.getElementById(id);
+    const narrow = matchMedia("(max-width: 585px)");
+    const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+    let focusIndex,
+      state,
+      rangeIndex,
+      playing = !motionPreference.matches,
+      now = 0;
+    // Independent design fixtures. There is no range calculation in the browser.
+    const data = [
+      { speed: "28.4", room: 58, bat: 78, trip: "14.8", power: "1.42", temp: "41", range: "24" },
+      { speed: "36.2", room: 24, bat: 74, trip: "16.2", power: "2.94", temp: "49", range: "18" },
+      { speed: "40.8", room: 11, bat: 70, trip: "16.9", power: "4.38", temp: "57", range: "15" },
+      { speed: "—", room: null, bat: null, trip: "16.9", power: "—", temp: "—", range: null },
+    ];
+    let speed, room, bat, trip, power, temp, lost, alertColor;
+    function lastMetric() {
+      if (!lost && rangeIndex === 0) return ["Est. range", data[state].range, "mi"];
+      if (!lost && rangeIndex === 1) return ["Est. range", "Learning", ""];
+      return ["Temp", temp, lost ? "" : "°C"];
+    }
+    const seq = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+    const txt = (x, y, str, size, color = "#fff", w = 500, anchor = "start", ls = 0, extra = "") =>
+      '<text x="' +
+      x +
+      '" y="' +
+      y +
+      '" text-anchor="' +
+      anchor +
+      '" font-size="' +
+      size +
+      '" font-weight="' +
+      w +
+      '" fill="' +
+      color +
+      '" letter-spacing="' +
+      ls +
+      '" ' +
+      extra +
+      ">" +
+      str +
+      "</text>";
+    const path = (d, fill, stroke = "none", sw = 1, extra = "") =>
+      '<path d="' +
+      d +
+      '" fill="' +
+      fill +
+      '" stroke="' +
+      stroke +
+      '" stroke-width="' +
+      sw +
+      '" ' +
+      extra +
+      "/>";
+    const line = (x, y, x2, y2, c, w = 1, ex = "") =>
+      path("M" + x + " " + y + "L" + x2 + " " + y2, "none", c, w, ex);
+    const rect = (x, y, w, h, c, r = 0, ex = "") =>
+      '<rect x="' +
+      x +
+      '" y="' +
+      y +
+      '" width="' +
+      w +
+      '" height="' +
+      h +
+      '" fill="' +
+      c +
+      '" rx="' +
+      r +
+      '" ' +
+      ex +
+      "/>";
+    const dot = (x, y, r, c, ex = "") =>
+      '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + c + '" ' + ex + "/>";
+    const grad = (id, colors, dir = 'x2="0" y2="1"') =>
+      '<linearGradient id="' +
+      id +
+      '" ' +
+      dir +
+      ">" +
+      colors.map((c, i) => '<stop offset="' + i / (colors.length - 1) + '" stop-color="' + c + '"/>').join("") +
+      "</linearGradient>";
+    const group = (transform, str) => '<g transform="' + transform + '">' + str + "</g>";
+    const mono = 'class="tech"';
+    const icons = [
+      "M3 18a10 10 0 1 1 18 0H3ZM12 13l5-6M5 12h1m6-7v1m6 6h1",
+      "M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17",
+      "M4 2v6m0 5v9M12 2v11m0 5v4M20 2v3m0 5v12M2 8h4v5H2zM10 13h4v5h-4zM18 5h4v5h-4z",
+      "M4 12h.1m7.9 0h.1m7.9 0h.1",
+      "M2 6h10m5 0h5M2 18h4m5 0h11M12 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M6 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0",
+      "M5 5l14 14M19 5L5 19",
+    ];
+    function icon(i, x, y, c, s = 1) {
+      return group(
+        "translate(" + x + " " + y + ") scale(" + s + ")",
+        path(icons[i], "none", c, i === 3 ? 4 : 1.9, 'stroke-linecap="round" stroke-linejoin="round"'),
+      );
+    }
+    function tabs(c, dim) {
+      return (
+        line(22, 722, 368, 722, dim, 1, 'opacity=".25"') +
+        seq(4, (i) => {
+          let x = 56 + i * 93,
+            ink = i === 0 ? c : dim;
+          return (
+            icon(i, x - 12, 741, ink) + txt(x, 784, ["Ride", "Map", "Tune", "More"][i], 13, ink, 600, "middle")
+          );
+        }) +
+        rect(137, 803, 116, 4, dim, 2, 'opacity=".54"')
+      );
+    }
+    function logo(x, y, color) {
+      return group(
+        "translate(" + x + " " + y + ")",
+        path("M27 1H12L0 13V25H15L22 18H8V15L15 8H21Z M27 10L12 25H20L27 18Z", color),
+      );
+    }
+    function topBar(color, ink, tech = false) {
+      return (
+        logo(23, 24, color) +
+        txt(
+          62,
+          44,
+          tech ? "NOSFET AERO" : "NOSFET Aero",
+          tech ? 15 : 18,
+          ink,
+          650,
+          "start",
+          tech ? 0.8 : -0.6,
+          tech ? mono : "",
+        ) +
+        icon(4, 292, 24, ink, 1.08) +
+        icon(5, 344, 24, ink, 1.08)
+      );
+    }
+    function status(y) {
+      if (!state) return "";
+      let str = ["", "Low headroom", "Headroom alarm", "Telemetry lost"][state];
+      return (
+        rect(0, y - 23, 390, 34, alertColor) + txt(195, y, "⚠  " + str, 16, "#110e10", 750, "middle", 0.05)
+      );
+    }
+    function metrics(y, xs, ink, dim, style, items) {
+      return items
+        .map(([key, val, unit], i) => {
+          let x = xs[i],
+            tech = style === 1,
+            mid = style === 2 ? "middle" : "start";
+          return (
+            txt(
+              x,
+              y,
+              tech ? key.toUpperCase() : key,
+              tech ? 13 : 15,
+              dim,
+              tech ? 650 : 500,
+              mid,
+              tech ? 1 : 0,
+              tech ? mono : "",
+            ) +
+            txt(
+              x,
+              y + 35,
+              val + '<tspan font-size="16" letter-spacing="0" fill="' + dim + '"> ' + unit + "</tspan>",
+              val === "Learning" ? 19 : tech ? 30 : 29,
+              ink,
+              tech ? 760 : 550,
+              mid,
+              -1.2,
+            )
+          );
+        })
+        .join("");
+    }
+    function batterySegments(x, y, width, h, c, base, n, skew = 0) {
+      return seq(n, (i) => {
+        let w = width / n;
+        return path(
+          "M" +
+            (x + i * w) +
+            " " +
+            (y + h) +
+            "l" +
+            skew +
+            " -" +
+            h +
+            "h" +
+            (w - 2) +
+            "l-" +
+            skew +
+            " " +
+            h +
+            "Z",
+          i < Math.round(((bat || 0) * n) / 100) ? c : base,
+        );
+      });
+    }
+    function val(n) {
+      return n === null ? "—" : n + "%";
+    }
+    function art(inside) {
+      return (
+        '<svg viewBox="0 0 390 814" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' + inside + "</svg>"
+      );
+    }
+    function horizon() {
+      // Repeat the same landscape on each render.
+      let seed = 177;
+      const rand = () => {
+        seed = (seed * 16807) % 2147483647;
+        return seed / 2147483647;
+      };
+      let c = "#ffad83",
+        ink = "#fff5e8",
+        dim = "#c9bdca",
+        accent = alertColor || c;
+      const ridge = (pts, col, rough = 1) => {
+        let d = "M-2 470";
+        for (let j = 1; j < pts.length; j++) {
+          let [x, y] = pts[j - 1],
+            [b, h] = pts[j];
+          for (let u = x; u < b; u += 1.5) {
+            let v =
+              y +
+              ((h - y) * (u - x)) / (b - x) +
+              rough * (Math.sin(u / 6) + 0.45 * Math.sin(u / 2) + rand() * 1.4);
+            d += "L" + u + " " + v.toFixed(1);
+          }
+        }
+        return path(d + "  L392 405 L392 470Z", col);
+      };
+      return art(
+        "<defs>" +
+          grad("sky", ["#161326", "#3c2e54", "#9b5873", "#ff966e", "#ffcc82"]) +
+          grad("sun", ["#fffecd", "#ffe5a1", "#ffa36a"]) +
+          grad("near", ["#261d34", "#121019"]) +
+          grad("trail", ["#fff1bf", "#ffad79", "#f76a58"]) +
+          '<radialGradient id="halo"><stop stop-color="#ffe997" stop-opacity=".87"/><stop offset="1" stop-color="#ff9345" stop-opacity="0"/></radialGradient><filter id="glow"><feGaussianBlur stdDeviation="5"/></filter></defs>' +
+          rect(0, 0, 390, 814, "#121019") +
+          rect(0, 0, 390, 358, "url(#sky)") +
+          dot(270, 314, 176, "url(#halo)") +
+          seq(61, () =>
+            dot(
+              rand() * 390,
+              rand() * 225,
+              0.35 + rand() * 0.66,
+              "white",
+              'opacity="' + (0.1 + rand() * 0.5) + '"',
+            ),
+          ) +
+          dot(270, 303, 57, "url(#sun)") +
+          seq(13, (i) =>
+            rect(
+              rand() * 350,
+              236 + rand() * 81,
+              32 + rand() * 98,
+              0.45 + rand() * 1.4,
+              "#fff1be",
+              1,
+              'opacity=".28"',
+            ),
+          ) +
+          ridge(
+            [
+              [0, 297],
+              [26, 284],
+              [64, 305],
+              [110, 284],
+              [122, 288],
+              [145, 278],
+              [173, 296],
+              [189, 292],
+              [225, 314],
+              [248, 315],
+              [278, 309],
+              [300, 314],
+              [344, 289],
+              [364, 297],
+              [390, 285],
+            ],
+            "#dc7565",
+            1.3,
+          ) +
+          ridge(
+            [
+              [0, 279],
+              [51, 299],
+              [74, 292],
+              [117, 314],
+              [145, 307],
+              [192, 326],
+              [224, 324],
+              [259, 339],
+              [322, 311],
+              [339, 313],
+              [390, 297],
+            ],
+            "#a54f5e",
+            1.5,
+          ) +
+          ridge(
+            [
+              [0, 308],
+              [29, 314],
+              [55, 311],
+              [77, 324],
+              [103, 322],
+              [168, 345],
+              [212, 343],
+              [257, 352],
+              [309, 326],
+              [323, 331],
+              [370, 305],
+              [390, 302],
+            ],
+            "#733b56",
+            1.8,
+          ) +
+          ridge(
+            [
+              [0, 325],
+              [28, 342],
+              [61, 343],
+              [106, 362],
+              [145, 355],
+              [173, 363],
+              [232, 355],
+              [250, 351],
+              [304, 342],
+              [332, 349],
+              [390, 322],
+            ],
+            "#452a47",
+            1.1,
+          ) +
+          ridge(
+            [
+              [0, 346],
+              [26, 356],
+              [73, 363],
+              [139, 381],
+              [219, 370],
+              [306, 361],
+              [390, 337],
+            ],
+            "url(#near)",
+            1.1,
+          ) +
+          seq(55, (i) => {
+            let x = rand() * 390,
+              y = 360 + rand() * 15 - Math.abs(x - 180) * 0.095;
+            return dot(x, y, 0.35 + rand() * 0.85, "#ffc597", 'opacity="' + (0.32 + rand() * 0.64) + '"');
+          }) +
+          path(
+            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 81 446",
+            "none",
+            "#ff805c",
+            6,
+            'filter="url(#glow)" opacity=".65"',
+          ) +
+          path(
+            "M248 347 C192 357 323 357 206 367 S85 384 164 390 S310 408 94 448 L80 451 C310 410 215 398 158 393 S86 376 205 366 S191 357 248 347",
+            "url(#trail)",
+          ) +
+          dot(81, 448, 11, "#fa7753", 'opacity=".25"') +
+          dot(81, 448, 5, ink) +
+          rect(0, 469, 390, 32, "#121019") +
+          topBar(c, ink) +
+          txt(190, 195, speed, 149, ink, 610, "middle", -10) +
+          txt(195, 225, "mph", 23, ink, 650, "middle", 0.2) +
+          status(263) +
+          txt(24, 498, "PWM headroom", 16, dim, 530) +
+          txt(23, 555, val(room), 54, accent, 625, "start", -2.6) +
+          txt(366, 498, "Battery", 16, dim, 530, "end") +
+          txt(367, 555, val(bat), 54, ink, 600, "end", -2.6) +
+          rect(24, 572, 150, 6, "#413648", 3) +
+          rect(24, 572, (room || 0) * 1.5, 6, accent, 3) +
+          line(54, 568, 54, 582, "#ff6657", 2) +
+          rect(215, 572, 151, 6, "#413648", 3) +
+          rect(215, 572, (bat || 0) * 1.51, 6, ink, 3) +
+          line(24, 612, 366, 612, "#382e3b") +
+          metrics(648, [24, 147, 276], ink, dim, 0, [
+            ["Trip", trip, "mi"],
+            ["Power", power, lost ? "" : "kW"],
+            lastMetric(),
+          ]) +
+          tabs(c, dim),
+      );
+    }
+    function apex() {
+      let color = alertColor || "#dcff31",
+        ink = "#f5f5ef",
+        dim = "#b4b5af",
+        blk = "#11120f";
+      let digits = {
+        2: "M0 29V13L13 0H58L70 12V45L57 58H23V77H70V100H0V49L13 36H47V22H23V29Z",
+        8: "M0 13L13 0H57L70 13V40L61 49L70 58V87L57 100H13L0 87V58L9 49L0 40ZM23 21V39H47V21ZM23 60V79H47V60Z",
+        4: "M35 0H61V55H70V77H61V100H38V77H0V53ZM38 26L20 55H38Z",
+        3: "M0 0H57L70 13V40L61 49L70 58V87L57 100H0V78H47V60H14V39H47V22H0Z",
+        6: "M70 0V22H23V37H57L70 50V87L57 100H13L0 87V13L13 0ZM23 58V79H47V58Z",
+        0: "M13 0H57L70 13V87L57 100H13L0 87V13ZM23 22V78H47V22Z",
+      };
+      let number = lost
+        ? rect(62, 44, 120, 13, blk)
+        : seq(3, (i) =>
+            group(
+              "translate(" + [0, 75, 173][i] + " 0)",
+              path(digits[speed.replace(".", "")[i]], blk, "none", 0, 'fill-rule="evenodd"'),
+            ),
+          ) + rect(150, 80, 18, 20, blk);
+      return art(
+        '<defs><pattern id="mesh" width="5" height="5" patternUnits="userSpaceOnUse">' +
+          dot(1.5, 1.5, 1, "#11120f", 'opacity=".3"') +
+          "</pattern></defs>" +
+          rect(0, 0, 390, 814, blk) +
+          path("M0 0H390V319H286L248 356H0Z", color) +
+          path("M0 56H390V96H229L177 150H0Z", "url(#mesh)") +
+          topBar(blk, blk, true) +
+          line(22, 68, 368, 68, blk, 1.4) +
+          txt(24, 105, "MPH", 22, blk, 800, "start", -0.8, 'font-style="italic"') +
+          txt(366, 104, lost ? "OFFLINE" : "RIDE", 14, blk, 700, "end", 1.5, mono) +
+          group("translate(48 127) skewX(-10) scale(1.32 1.51)", number) +
+          (!state
+            ? seq(12, (i) => path("M" + (22 + i * 13) + " 331l10 -22h7l-10 22Z", blk))
+            : txt(
+                23,
+                335,
+                "⚠ " + ["", "Low headroom", "Headroom alarm", "Telemetry lost"][state],
+                19,
+                blk,
+                800,
+              )) +
+          txt(23, 404, "PWM HEADROOM", 15, dim, 600, "start", 1, mono) +
+          txt(20, 470, val(room), 74, color, 830, "start", -4, 'font-style="italic"') +
+          seq(32, (i) => {
+            let x = 21 + i * 10.55,
+              h = 9 + Math.pow(i / 31, 2.5) * 122,
+              y = 526 - h,
+              l = ((i + 0.5) * 100) / 32;
+            return path(
+              "M" + x + " 526L" + (x + h * 0.184) + " " + y + "h7.7L" + (x + 7.7) + " 526Z",
+              l <= (room || 0) ? color : "#363932",
+            );
+          }) +
+          seq(
+            6,
+            (i) =>
+              line(21 + i * 67.65, 532, 21 + i * 67.65, 538, i === 1 ? "#ff775d" : dim, 1.5) +
+              txt(
+                21 + i * 67.65,
+                555,
+                i * 20,
+                13,
+                i === 1 ? "#ff775d" : dim,
+                600,
+                i === 0 ? "start" : i === 5 ? "end" : "middle",
+                0,
+                mono,
+              ),
+          ) +
+          txt(23, 601, "BATTERY", 14, dim, 600, "start", 0.7, mono) +
+          txt(366, 603, val(bat), 28, ink, 750, "end", -1) +
+          batterySegments(24, 615, 338, 9, ink, "#42433e", 32, 3) +
+          metrics(655, [23, 146, 275], ink, dim, 1, [
+            ["Trip", trip, "mi"],
+            ["Power", power, lost ? "" : "kW"],
+            lastMetric(),
+          ]) +
+          tabs("#dcff31", dim),
+      );
+    }
+    // Decorative motion. Only the right endpoint uses the current headroom fixture.
+    function wave(t) {
+      let lineD = "",
+        out = "",
+        base = room,
+        col = alertColor || "#8af9fa";
+      if (lost) return line(25, 352, 365, 352, "#586069", 1.4, 'stroke-dasharray="4 6"');
+      for (let i = 0; i < 40; i++) {
+        let z = i / 39,
+          d = "";
+        for (let j = 0; j <= 80; j++) {
+          let p = j / 80,
+            x = 365 - p * 375;
+          let m = 2 * Math.PI * (p * 1.32 + 0.032 * Math.sin(t * 0.85)),
+            k = Math.sin(Math.PI * p);
+          let y =
+            426 -
+            base * 1.75 +
+            Math.min(1, p * 4) * ((base - 51) * 1.42) +
+            k *
+              (56 * Math.sin(m * 1.32 - z * 3.5 + 0.21 * Math.cos(t)) +
+                39 * Math.sin(m * 1.94 + z * 3 + 0.24 * Math.sin(t * 0.88)) -
+                55 * (z - 0.5)) +
+            Math.sqrt(p) * (21 * Math.sin(m * 0.62 - z * 2) + 18 * (z - 0.6));
+          d += (j ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+        }
+        if (i === 0) lineD = d;
+        out += path(
+          d,
+          "none",
+          i === 0 ? col : "url(#thread)",
+          i === 0 ? 2.8 : 1.1,
+          'opacity="' + (i === 0 ? 1 : 0.85 - i * 0.012) + '"',
+        );
+      }
+      return (
+        path(lineD, "none", col, 7, 'opacity=".42" filter="url(#haze)"') +
+        out +
+        dot(365, 426 - base * 1.75, 12, col, 'opacity=".19"') +
+        dot(365, 426 - base * 1.75, 5.5, "white")
+      );
+    }
+    function echo() {
+      let c = "#8af9fa",
+        dim = "#a5b5bf",
+        ink = "#f3fbff",
+        acc = alertColor || c;
+      return art(
+        "<defs>" +
+          grad(
+            "thread",
+            alertColor
+              ? [alertColor, "#ffd7cd", alertColor]
+              : ["#545bb4", "#9c85ff", "#c7caff", "#67c9fb", "#78ffea"],
+            'x2="1" y2="0"',
+          ) +
+          '<radialGradient id="ocean"><stop stop-color="#183444"/><stop offset="1" stop-color="#06090e"/></radialGradient><filter id="haze" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="6"/></filter></defs>' +
+          rect(0, 0, 390, 814, "#06090e") +
+          '<ellipse cx="239" cy="344" rx="285" ry="275" fill="url(#ocean)"/>' +
+          topBar(c, ink) +
+          txt(192, 211, speed, 156, ink, 350, "middle", -11) +
+          txt(195, 249, "mph", 23, dim, 500, "middle", 1) +
+          seq(36, (i) => line(15 + i * 10.25, 458, 15 + i * 10.25, 458 - (i % 5 === 0 ? 9 : 4), "#638096", 1)) +
+          '<g id="ribbon" transform="' +
+          (state ? "translate(0 127) scale(1 .72)" : "translate(0 12)") +
+          '">' +
+          wave(now) +
+          "</g>" +
+          status(290) +
+          txt(23, 493, "PWM headroom", 17, dim, 500) +
+          txt(366, 493, "Power", 15, dim, 500, "end") +
+          txt(21, 560, val(room), 66, acc, 500, "start", -3) +
+          txt(366, 556, lost ? "—" : power + " kW", 32, ink, 450, "end", -1) +
+          line(25, 591, 365, 591, "#34404a") +
+          metrics(633, [75, 195, 315], ink, dim, 2, [
+            ["Battery", val(bat), ""],
+            ["Trip", trip, "mi"],
+            lastMetric(),
+          ]) +
+          rect(28, 687, 94, 4, "#323f48", 2) +
+          rect(28, 687, 0.94 * (bat || 0), 4, c, 2) +
+          tabs(c, dim),
+      );
+    }
+    const views = ["All", ...names],
+      ranges = ["Sample", "Learning", "Unavailable", "Off"];
+    const keys = (list) => list.map((name) => name.toLowerCase().replaceAll(" ", "-"));
+    function controls(id, options, onPick) {
+      const node = $(id);
+      options.forEach((name, i) => {
+        const button = document.createElement("button");
+        button.textContent = name;
+        button.onclick = () => {
+          onPick(i);
+          commitView();
+        };
+        node.append(button);
+      });
+    }
+    function mark(id, index) {
+      Array.from($(id).children).forEach((button, i) =>
+        button.setAttribute("aria-pressed", String(index === i)),
+      );
+    }
+    function fromLink() {
+      const [face, ride, range] = location.hash.slice(1).toLowerCase().split("/");
+      const selected = keys(views).indexOf(face);
+      focusIndex = selected < 0 ? (narrow.matches ? 0 : -1) : selected - 1;
+      state = Math.max(0, keys(modes).indexOf(ride));
+      rangeIndex = Math.max(0, keys(ranges).indexOf(range));
+      draw();
+    }
+    function commitView() {
+      const hash = [keys(views)[focusIndex + 1], keys(modes)[state], keys(ranges)[rangeIndex]].join("/");
+      // A sandboxed preview may prevent URL changes. Controls still work locally.
+      try {
+        history.replaceState(null, "", "#" + hash);
+      } catch (error) {
+        if (error.name !== "SecurityError") throw error;
+      }
+      draw();
+    }
+    controls("pick", views, (i) => (focusIndex = i - 1));
+    controls("states", modes, (i) => (state = i));
+    controls("range", ranges, (i) => (rangeIndex = i));
+    const screens = [horizon, apex, echo].map((render, i) => {
+      const item = document.createElement("article");
+      const button = document.createElement("button");
+      button.className = "face";
+      const label = document.createElement("button");
+      label.className = "label";
+      label.innerHTML = "<span>" + ["A", "B", "C"][i] + "</span>" + names[i];
+      label.onclick = button.onclick = () => {
+        focusIndex = focusIndex === -1 ? i : -1;
+        commitView();
+        button.focus({ preventScroll: true });
+      };
+      item.append(button, label);
+      $("views").append(item);
+      return { item, button, render };
+    });
+    function draw() {
+      ({ speed, room, bat, trip, power, temp } = data[state]);
+      lost = state === 3;
+      alertColor = [null, "#ffc248", "#ff6859", "#c1c6c9"][state];
+      document.body.classList.toggle("single", focusIndex !== -1);
+      mark("pick", focusIndex + 1);
+      mark("states", state);
+      mark("range", rangeIndex);
+      screens.forEach(({ item, button, render }, i) => {
+        item.classList.toggle("show", focusIndex === i);
+        const reading = lost
+          ? "Telemetry lost, trip " + trip + " mi"
+          : speed +
+            " mph, " +
+            val(room) +
+            " PWM headroom, " +
+            val(bat) +
+            " battery, trip " +
+            trip +
+            " mi, power " +
+            power +
+            " kW, " +
+            lastMetric().join(" ");
+        button.setAttribute(
+          "aria-label",
+          names[i] + ", " + modes[state] + ", " + reading + ". " + (focusIndex === -1 ? "Zoom in" : "Show all"),
+        );
+        button.innerHTML = render();
+      });
+      const note = lost
+        ? "Live readings cleared. Trip distance retained."
+        : [
+            "Est. range uses sample values.",
+            "More ride data is needed to estimate range.",
+            "Without a reliable estimate, temperature takes the slot.",
+            "Temperature takes the slot when range is off.",
+          ][rangeIndex];
+      $("note").textContent =
+        "Simulated ride · " +
+        note +
+        " " +
+        (focusIndex === -1 ? "Tap a screen to zoom." : "Tap the screen to compare all three.");
+      updateMotion();
+    }
+    let frame = 0,
+      prev = 0;
+    function updateMotion() {
+      cancelAnimationFrame(frame);
+      const visible = !lost && (focusIndex === -1 || focusIndex === 2);
+      $("motion").hidden = !visible;
+      $("motion").textContent = playing ? "Pause Echo" : "Play Echo";
+      if (visible && playing && !document.hidden) frame = requestAnimationFrame(loop);
+    }
+    function loop(t) {
+      if (t - prev > 65) {
+        now += Math.min(100, t - prev) * 0.001;
+        prev = t;
+        $("ribbon").innerHTML = wave(now);
+      }
+      frame = requestAnimationFrame(loop);
+    }
+    $("motion").onclick = () => {
+      playing = !playing;
+      updateMotion();
+    };
+    motionPreference.addEventListener("change", () => {
+      playing = !motionPreference.matches;
+      updateMotion();
+    });
+    document.addEventListener("visibilitychange", updateMotion);
+    window.addEventListener("hashchange", fromLink);
+    narrow.addEventListener("change", () => {
+      if (!location.hash) fromLink();
+    });
+    fromLink();
+  </script>
+</html>
