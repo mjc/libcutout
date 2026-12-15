@@ -13,6 +13,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -20,13 +21,18 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateAction
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateSection
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
+import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
+import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 
 internal fun formatGarageReadingAge(context: Context, observedAtMs: ULong?, nowMs: Long): String {
@@ -47,22 +53,123 @@ internal fun formatGarageReadingAge(context: Context, observedAtMs: ULong?, nowM
     }
 }
 
-/** Native Android rendering of the SwiftUI device picker. The bottom navigation belongs to the host. */
+/** Native Android rendering of the Horizon device picker. The bottom navigation belongs to the host. */
 class DevicePickerPanel(
     context: Context,
     private val onScan: () -> Unit,
     private val onOpenSettings: () -> Unit,
-    private val onOpenConfiguration: () -> Unit,
+    @Suppress("unused") private val onOpenConfiguration: () -> Unit = {},
     private val onConnect: (String) -> Unit,
     private val onRenameGarageVehicle: (String, String?) -> Unit = { _, _ -> },
     private val onRemoveGarageVehicle: (String) -> Unit = {},
     private val onStartDemo: (MobileDemoVehicleProfileDto) -> Unit = {},
     private val nowWallClockMs: () -> Long = System::currentTimeMillis,
+    private val onToggleRecordOnConnect: ((Boolean, (Result<Unit>) -> Unit) -> Unit)? = null,
+    private val onOpenLastRide: ((MobileRideRecordDto) -> Unit)? = null,
 ) : ScrollView(context) {
     private val appContext = context
     private val ui = CutoutUi(appContext)
+    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotInk = HorizonTokens.CANVAS
+    private val apricotBorder = 0xFFE07D58.toInt()
     private val content = ui.column()
     private val header = ui.row()
+
+    private val lastVehicleCard = ui.column().apply {
+        tag = "picker_last_vehicle_card"
+        setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(18))
+        background = ui.rounded(22)
+        visibility = View.GONE
+    }
+    private val lastVehicleIcon = GarageVehicleIcon(appContext)
+    private val lastVehicleName = ui.text("", 20f, true).apply {
+        tag = "picker_last_name"
+        maxLines = 1
+        setSingleLine(true)
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val lastVehicleSubtitle = ui.text("", 14f, false, ui.muted).apply {
+        tag = "picker_last_subtitle"
+        maxLines = 1
+        setSingleLine(true)
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val lastVehiclePresence = ui.text("", 13f, true, ui.muted).apply {
+        tag = "picker_last_presence"
+    }
+    private val lastVehicleConnect = Button(appContext).apply {
+        tag = "picker_last_connect"
+        isAllCaps = false
+        includeFontPadding = false
+        setSingleLine(true)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        textSize = 16f
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        elevation = 0f
+        stateListAnimator = null
+        val targetHeight = ui.dp(56)
+        minHeight = targetHeight
+        minimumHeight = targetHeight
+        maxHeight = targetHeight
+        setPadding(ui.dp(16), 0, ui.dp(16), 0)
+    }
+
+    private var bindingRecordOnConnect = false
+    private val recordOnConnectSwitch = Switch(appContext).apply {
+        tag = "picker_record_on_connect"
+        contentDescription = appContext.getString(R.string.picker_record_on_connect)
+        isEnabled = false
+        setOnCheckedChangeListener { _, checked ->
+            if (bindingRecordOnConnect) return@setOnCheckedChangeListener
+            val toggle = onToggleRecordOnConnect ?: return@setOnCheckedChangeListener
+            isEnabled = false
+            toggle(checked) { result ->
+                if (result.isFailure) {
+                    bindingRecordOnConnect = true
+                    isChecked = !checked
+                    bindingRecordOnConnect = false
+                }
+                isEnabled = true
+            }
+        }
+    }
+
+    private var lastSavedRide: MobileRideRecordDto? = null
+    private val lastRideCard = ui.row().apply {
+        tag = "picker_last_ride_card"
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        background = RippleDrawable(
+            ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
+            ui.rounded(18),
+            null,
+        )
+        minimumHeight = ui.dp(64)
+        isClickable = true
+        isFocusable = true
+        visibility = View.GONE
+        accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+        setOnClickListener { lastSavedRide?.let { onOpenLastRide?.invoke(it) } }
+    }
+    private val lastRideTitle = ui.text("", 16f, true).apply {
+        tag = "picker_last_ride_title"
+        maxLines = 1
+        setSingleLine(true)
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val lastRideMetrics = ui.text("", 14f, false, ui.muted).apply {
+        tag = "picker_last_ride_metrics"
+        maxLines = 1
+        setSingleLine(true)
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
     private val garageSection = ui.column().apply {
         tag = "picker_garage_section"
         visibility = View.GONE
@@ -102,8 +209,11 @@ class DevicePickerPanel(
 
     private val demoProfileButtons = listOf(
         DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE, R.string.demo_profile_euc, "demo_profile_euc"),
-        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD, R.string.demo_profile_vesc, "demo_profile_vesc"),
         DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD, R.string.demo_profile_eskate, "demo_profile_eskate"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD, R.string.demo_profile_vesc, "demo_profile_vesc"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_SCOOTER, R.string.demo_profile_scooter, "demo_profile_scooter"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_BIKE, R.string.demo_profile_ebike, "demo_profile_ebike"),
+        DemoProfileButtonSpec(MobileDemoVehicleProfileDto.ELECTRIC_MOTORCYCLE, R.string.demo_profile_emoto, "demo_profile_emoto"),
     )
 
     init {
@@ -115,35 +225,47 @@ class DevicePickerPanel(
 
         val brand = ui.text("CutOut", 17f, true)
         header.addView(brand, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
-        val gear = FrameLayout(appContext).apply {
-            tag = "picker_setup"
-            isClickable = true
-            isFocusable = true
-            contentDescription = appContext.getString(R.string.picker_open_setup)
-            addView(ui.icon(CutoutSymbol.GEAR, ui.foreground, 22), FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER))
-            setOnClickListener { onOpenConfiguration() }
-            minimumWidth = ui.dp(48); minimumHeight = ui.dp(48)
-            background = ui.rounded(12, ui.background, false)
-        }
-        header.addView(gear, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
         content.addView(header)
 
         val title = ui.title(appContext.getString(R.string.picker_title))
         title.contentDescription = appContext.getString(R.string.picker_title)
         content.addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
 
+        buildLastConnectedCard()
+        content.addView(lastVehicleCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
+
+        val recordCard = ui.row().apply {
+            tag = "picker_record_on_connect_card"
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
+            background = ui.rounded(18)
+            addView(
+                ui.text(appContext.getString(R.string.picker_record_on_connect), 16f, true),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(12) },
+            )
+            addView(recordOnConnectSwitch)
+        }
+        content.addView(recordCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+
+        buildLastRideCard()
+        content.addView(lastRideCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+
         val garageHeader = ui.text(appContext.getString(R.string.garage_section_title), 18f, true).apply {
             isAccessibilityHeading = true
             tag = "picker_garage_header"
         }
+        val garageSubtitle = ui.text(appContext.getString(R.string.picker_manage_saved_vehicles), 13f, false, ui.muted).apply {
+            tag = "picker_garage_subtitle"
+        }
         garageSection.addView(garageHeader, LinearLayout.LayoutParams(-1, -2))
+        garageSection.addView(garageSubtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
         garageSection.addView(garageRows, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         content.addView(garageSection, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
 
-        content.addView(ui.text(appContext.getString(R.string.picker_subtitle), 15f, false, ui.muted).apply {
+        content.addView(ui.text(appContext.getString(R.string.picker_find_another_vehicle), 15f, false, ui.muted).apply {
             tag = "picker_nearby_header"
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
 
         status.gravity = Gravity.CENTER_VERTICAL
         val indicator = FrameLayout(appContext)
@@ -210,6 +332,44 @@ class DevicePickerPanel(
         if (hasRendered) {
             renderNearby(lastPresentation, lastPermitted, lastEnabled, lastHasScanned)
         }
+    }
+
+    /** Updates the persisted Record on connect toggle without triggering a save callback. */
+    fun setRecordOnConnect(enabled: Boolean?, busy: Boolean = false) {
+        bindingRecordOnConnect = true
+        try {
+            recordOnConnectSwitch.isChecked = enabled == true
+            recordOnConnectSwitch.isEnabled = enabled != null && !busy
+        } finally {
+            bindingRecordOnConnect = false
+        }
+    }
+
+    /** Updates the 1-tap Last saved ride shortcut on Devices, omitting it when empty. */
+    fun setLastSavedRide(ride: MobileRideRecordDto?) {
+        lastSavedRide = ride
+        if (ride == null) {
+            lastRideCard.visibility = View.GONE
+            return
+        }
+        val recorded = if (ride.createdAtMilliseconds == 0uL) {
+            appContext.getString(R.string.ride_map_untitled)
+        } else {
+            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
+                .format(Date(ride.createdAtMilliseconds.toLong()))
+        }
+        val vehicleName = ride.associatedVehicleName?.takeIf(String::isNotBlank)
+            ?: ride.candidateVehicleName?.takeIf(String::isNotBlank)
+        lastRideTitle.text = if (vehicleName != null) "$recorded · $vehicleName" else recorded
+        val distanceText = RideMetricFormatting.distance(appContext, ride.summary.distanceMillimetres.toDouble() / 1000.0)
+        val durationText = when (val elapsed = ride.summary.elapsedTime) {
+            is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
+            is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
+            MobileRideElapsedTimeDto.Unavailable -> "--"
+        }
+        lastRideMetrics.text = "$distanceText · $durationText"
+        lastRideCard.contentDescription = "${appContext.getString(R.string.picker_last_saved_ride)}: ${lastRideTitle.text}, $distanceText, $durationText"
+        lastRideCard.visibility = View.VISIBLE
     }
 
     /** Refreshes visible presentation while retaining row views for stable device identities. */
@@ -284,7 +444,132 @@ class DevicePickerPanel(
         updateRecovery(permissionNeeded, bluetoothOff, value.problem, hasScanned && relevantDevices.isEmpty())
     }
 
+    private fun buildLastConnectedCard() {
+        val topRow = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        topRow.addView(
+            ui.text(
+                appContext.getString(R.string.picker_last_connected),
+                13f,
+                true,
+                if (ui.dark) HorizonTokens.PEACH else ui.brand,
+            ).apply { isAccessibilityHeading = true },
+            LinearLayout.LayoutParams(0, -2, 1f),
+        )
+        topRow.addView(lastVehiclePresence)
+        lastVehicleCard.addView(topRow)
+
+        val vehicleRow = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        lastVehicleIcon.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        vehicleRow.addView(lastVehicleIcon, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+        val labels = ui.column().apply {
+            addView(lastVehicleName)
+            addView(lastVehicleSubtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+        }
+        vehicleRow.addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(12) })
+        lastVehicleCard.addView(vehicleRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        lastVehicleCard.addView(lastVehicleConnect, LinearLayout.LayoutParams(-1, ui.dp(56)).apply { topMargin = ui.dp(14) })
+    }
+
+    private fun buildLastRideCard() {
+        val labels = ui.column().apply {
+            addView(ui.text(appContext.getString(R.string.picker_last_saved_ride), 12f, true, ui.muted))
+            addView(lastRideTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+            addView(lastRideMetrics, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+        }
+        lastRideCard.addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(10) })
+        lastRideCard.addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+    }
+
+    private fun vehicleKindLabel(kind: MobileVehicleKindDto): String = when (kind) {
+        MobileVehicleKindDto.ELECTRIC_UNICYCLE -> ui.label("vesc.vehicle.electric_unicycle")
+        MobileVehicleKindDto.ONEWHEEL -> ui.label("vesc.vehicle.float")
+        MobileVehicleKindDto.EBIKE -> ui.label("vesc.vehicle.bike")
+        MobileVehicleKindDto.ESKATE -> ui.label("vesc.vehicle.skateboard")
+        MobileVehicleKindDto.SCOOTER -> ui.label("device.type.scooter")
+        MobileVehicleKindDto.EMOTO -> ui.label("device.type.emoto")
+        MobileVehicleKindDto.UNKNOWN -> ui.label("vesc.vehicle.unknown")
+    }
+
+    private fun renderLastConnected() {
+        val hero = garageVehicles.firstOrNull()
+        if (hero == null) {
+            lastVehicleCard.visibility = View.GONE
+            return
+        }
+        lastVehicleCard.visibility = View.VISIBLE
+        lastVehicleIcon.kind = hero.vehicleKind
+        lastVehicleIcon.invalidate()
+
+        val customNickname = hero.nickname?.trim()?.takeIf { it.isNotEmpty() }
+        val primaryName = customNickname ?: hero.displayName
+        lastVehicleName.text = primaryName
+        val kindText = vehicleKindLabel(hero.vehicleKind)
+        lastVehicleSubtitle.text = if (customNickname != null && customNickname != hero.displayName) {
+            "$kindText · ${hero.displayName}"
+        } else {
+            kindText
+        }
+
+        val heroId = hero.platformIdentifier
+        val isNearby = lastPresentation.session?.connection?.token?.platformIdentifier
+            ?.equals(heroId, ignoreCase = true) == true ||
+            lastPresentation.devices.any { it.id.equals(heroId, ignoreCase = true) }
+        lastVehiclePresence.text = appContext.getString(
+            if (isNearby) R.string.picker_nearby_status else R.string.picker_out_of_reach_status,
+        )
+        lastVehiclePresence.setTextColor(if (isNearby) ui.highContrastGreen else ui.muted)
+
+        when (garageActionState(heroId)) {
+            GarageActionState.CONNECT -> {
+                lastVehicleConnect.isEnabled = true
+                lastVehicleConnect.text = appContext.getString(R.string.picker_connect)
+                lastVehicleConnect.setTextColor(apricotInk)
+                lastVehicleConnect.background = RippleDrawable(
+                    ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
+                    ui.rounded(14, apricotFill, outlined = false).apply {
+                        setStroke(ui.dp(1).coerceAtLeast(1), apricotBorder)
+                    },
+                    null,
+                )
+                lastVehicleConnect.contentDescription = appContext.getString(R.string.picker_connect_device, primaryName)
+                lastVehicleConnect.setOnClickListener {
+                    pendingGarageConnectId = heroId
+                    renderGarage()
+                    onConnect(heroId)
+                }
+            }
+            GarageActionState.CONNECTING -> {
+                lastVehicleConnect.isEnabled = false
+                lastVehicleConnect.text = appContext.getString(R.string.garage_connecting)
+                lastVehicleConnect.setTextColor(ui.muted)
+                lastVehicleConnect.background = ui.rounded(14, ui.background, outlined = true)
+                lastVehicleConnect.contentDescription = appContext.getString(R.string.garage_connecting)
+                lastVehicleConnect.setOnClickListener(null)
+            }
+            GarageActionState.RETRY -> {
+                lastVehicleConnect.isEnabled = true
+                lastVehicleConnect.text = appContext.getString(R.string.garage_retry)
+                lastVehicleConnect.setTextColor(ui.highContrastCaution)
+                val border = ui.rounded(14, ui.background, outlined = false).apply {
+                    setStroke(ui.dp(2).coerceAtLeast(1), ui.highContrastCaution)
+                }
+                lastVehicleConnect.background = RippleDrawable(
+                    ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
+                    border,
+                    null,
+                )
+                lastVehicleConnect.contentDescription = "${appContext.getString(R.string.garage_retry)} $primaryName"
+                lastVehicleConnect.setOnClickListener {
+                    pendingGarageConnectId = heroId
+                    renderGarage()
+                    onConnect(heroId)
+                }
+            }
+        }
+    }
+
     private fun renderGarage() {
+        renderLastConnected()
         if (garageVehicles.isEmpty()) {
             garageSection.visibility = View.GONE
             garageRows.removeAllViews()
@@ -342,8 +627,7 @@ class DevicePickerPanel(
         if (tokenId == null && pendingGarageConnectId == platformId) {
             return when {
                 lastPresentation.problem -> GarageActionState.RETRY
-                lastPresentation.phase != NativePhase.IDLE -> GarageActionState.CONNECTING
-                else -> GarageActionState.CONNECT
+                else -> GarageActionState.CONNECTING
             }
         }
         return GarageActionState.CONNECT
@@ -425,8 +709,8 @@ class DevicePickerPanel(
             }
             summary.addView(info, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
             addView(summary)
-            connect.minHeight = ui.dp(46)
-            connect.minimumHeight = ui.dp(46)
+            connect.minHeight = ui.dp(56)
+            connect.minimumHeight = ui.dp(56)
             connect.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             addView(connect, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(18) })
         }
@@ -624,7 +908,13 @@ class DevicePickerPanel(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
-            background = ui.rounded(22)
+            background = RippleDrawable(
+                ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
+                ui.rounded(22),
+                null,
+            )
+            isClickable = true
+            isFocusable = true
 
             glyph.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             addView(glyph, LayoutParams(ui.dp(44), ui.dp(44)))
@@ -695,6 +985,12 @@ class DevicePickerPanel(
 
             when (actionState) {
                 GarageActionState.CONNECT -> {
+                    isClickable = true
+                    setOnClickListener {
+                        pendingGarageConnectId = platformId
+                        renderGarage()
+                        onConnect(platformId)
+                    }
                     actionButton.isEnabled = true
                     actionButton.text = appContext.getString(R.string.picker_connect)
                     actionButton.setTextColor(Color.BLACK)
@@ -711,6 +1007,8 @@ class DevicePickerPanel(
                     }
                 }
                 GarageActionState.CONNECTING -> {
+                    isClickable = false
+                    setOnClickListener(null)
                     actionButton.isEnabled = false
                     actionButton.text = appContext.getString(R.string.garage_connecting)
                     actionButton.setTextColor(ui.muted)
@@ -719,6 +1017,12 @@ class DevicePickerPanel(
                     actionButton.setOnClickListener(null)
                 }
                 GarageActionState.RETRY -> {
+                    isClickable = true
+                    setOnClickListener {
+                        pendingGarageConnectId = platformId
+                        renderGarage()
+                        onConnect(platformId)
+                    }
                     actionButton.isEnabled = true
                     actionButton.text = appContext.getString(R.string.garage_retry)
                     actionButton.setTextColor(ui.highContrastCaution)
@@ -779,7 +1083,8 @@ class DevicePickerPanel(
         private fun showRemoveDialog(vehicle: MobileGarageVehicleDto) {
             val label = vehicle.nickname?.trim()?.takeIf { it.isNotEmpty() } ?: vehicle.displayName
             AlertDialog.Builder(appContext)
-                .setMessage(appContext.getString(R.string.garage_remove_confirm, label))
+                .setTitle(R.string.picker_remove_vehicle_title)
+                .setMessage(appContext.getString(R.string.picker_remove_vehicle_message, label))
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.garage_remove) { _, _ ->
                     onRemoveGarageVehicle(vehicle.platformIdentifier)

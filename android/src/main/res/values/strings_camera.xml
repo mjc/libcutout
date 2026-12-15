@@ -9,4 +9,17 @@
     <string name="camera_thumbnail_unavailable">A preview image is not available for this file.</string>
     <string name="camera_thumbnail_failed">The camera thumbnail could not be loaded.</string>
     <string name="camera_worker_busy">Camera is busy. Try again shortly.</string>
+    <string name="camera_connection_lost">Connection lost</string>
+    <string name="camera_offline_preview_stopped">The preview stopped. Check recording on the camera while it reconnects.</string>
+    <string name="camera_reconnect">Reconnect camera</string>
+    <string name="camera_truth_phone_downloads">Phone downloads</string>
+    <string name="camera_phone_downloads_count">%1$d saved on phone</string>
+    <string name="camera_phone_downloads_none">None on phone</string>
+    <string name="camera_media_title">Camera media</string>
+    <string name="camera_media_clips_count">%1$d clips on camera</string>
+    <string name="camera_media_last_known">Last known clips</string>
+    <string name="camera_media_on_camera">On camera</string>
+    <string name="camera_media_downloading">Downloading to phone…</string>
+    <string name="camera_media_download_paused">Download paused</string>
+    <string name="camera_media_saved_phone">Saved on this phone</string>
 </resources>

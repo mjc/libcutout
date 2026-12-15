@@ -5,10 +5,12 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.TextUtils
@@ -150,6 +152,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         min = 0
         max = 1
     }
+    private val dragHintView = ui.text(context.getString(R.string.ride_detail_drag_hint), 12f, false, ui.muted).apply {
+        tag = "ride_detail_drag_hint"
+    }
 
     var onCursorChanged: ((MobileRideDetailCursorDto) -> Unit)? = null
 
@@ -196,6 +201,10 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         addView(
             seekBar,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
+        )
+        addView(
+            dragHintView,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) },
         )
 
         chartView.onScrub = { elapsedMs -> seekToElapsedMs(elapsedMs) }
@@ -258,6 +267,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         background = ui.rounded(18, ui.card, outlined = true)
         readoutCard.background = ui.rounded(12, ui.background, outlined = true)
         titleView.setTextColor(ui.foreground)
+        dragHintView.setTextColor(ui.muted)
         for (i in 0 until metricLabelViews.size) metricLabelViews[i].setTextColor(ui.muted)
         gapBadgeView.setTextColor(ui.highContrastCaution)
         gapBadgeView.background = ui.rounded(8, ui.background, outlined = true).apply {
@@ -444,6 +454,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         private val singlePointDotRadius = ui.dp(3).toFloat()
         private val cursorDotRadius = ui.dp(4).toFloat()
         private val seriesPath = Path()
+        private val fillPath = Path()
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -456,6 +467,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             strokeWidth = ui.dp(1).coerceAtLeast(1).toFloat()
             pathEffect = DashPathEffect(floatArrayOf(ui.dp(4).toFloat(), ui.dp(4).toFloat()), 0f)
         }
+        private val speedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
@@ -494,7 +506,19 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             headroomPaint.color = ui.highContrastGreen
             batteryPaint.color = ui.cyan
             cursorLinePaint.color = ui.foreground
+            updateSpeedFillShader(height)
             invalidate()
+        }
+
+        private fun updateSpeedFillShader(h: Int) {
+            if (h <= 0) {
+                speedFillPaint.shader = null
+                return
+            }
+            val plotBottom = (h - padY).coerceAtLeast(padY + 1f)
+            val topTint = Color.argb(88, 255, 150, 110)
+            val bottomTint = Color.argb(0, 255, 150, 110)
+            speedFillPaint.shader = LinearGradient(0f, padY, 0f, plotBottom, topTint, bottomTint, Shader.TileMode.CLAMP)
         }
 
         fun updateTimeline(nextTimeline: MobileRideDetailTimelineDto, totalDurationMs: ULong) {
@@ -512,6 +536,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         private fun rebuildGeometryCache(w: Int, h: Int) {
             cachedWidth = w
             cachedHeight = h
+            updateSpeedFillShader(h)
             cachedGeometry = if (w > 0 && h > 0) {
                 computeGeometry(w, h)
             } else {
@@ -558,6 +583,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
 
             drawSeries(canvas, geometry.batterySegments, batteryPaint)
             drawSeries(canvas, geometry.headroomSegments, headroomPaint)
+            drawSpeedFill(canvas, geometry.speedSegments, plotBottom)
             drawSeries(canvas, geometry.speedSegments, speedPaint)
 
             val activeCursor = cursor ?: return
@@ -577,6 +603,22 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                     dotPaint.color = ui.brand
                     canvas.drawCircle(cursorX, dotY, cursorDotRadius, dotPaint)
                 }
+            }
+        }
+
+        private fun drawSpeedFill(canvas: Canvas, segments: List<List<PointF>>, plotBottom: Float) {
+            if (speedFillPaint.shader == null) return
+            for (s in 0 until segments.size) {
+                val segment = segments[s]
+                if (segment.size < 2) continue
+                fillPath.reset()
+                fillPath.moveTo(segment[0].x, plotBottom)
+                for (i in 0 until segment.size) {
+                    fillPath.lineTo(segment[i].x, segment[i].y)
+                }
+                fillPath.lineTo(segment[segment.size - 1].x, plotBottom)
+                fillPath.close()
+                canvas.drawPath(fillPath, speedFillPaint)
             }
         }
 

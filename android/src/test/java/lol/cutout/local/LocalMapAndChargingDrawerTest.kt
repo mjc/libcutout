@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
@@ -37,9 +38,15 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSystemClock
+import uniffi.cutout_mobile_ffi.MobileChargingConnectorDto
+import uniffi.cutout_mobile_ffi.MobileChargingCostDto
+import uniffi.cutout_mobile_ffi.MobileChargingInputDto
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
+import uniffi.cutout_mobile_ffi.MobileChargingSupplyDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileMapCoordinateDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
@@ -112,10 +119,12 @@ class LocalMapAndChargingDrawerTest {
             layoutPanel(panel)
 
             val save = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_save"))
+            val backToMap = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_back_to_map"))
             val discard = checkNotNull(panel.findViewWithTag<Button>("ride_map_action_discard"))
             assertTrue("Save button must be at least 56dp tall", save.height >= minTargetPx)
+            assertTrue("Back to Map button must be at least 56dp tall", backToMap.height >= minTargetPx)
             assertTrue("Discard button must be at least 56dp tall", discard.height >= minTargetPx)
-            assertTrue("Save and Discard must have generous spacing", discard.left - save.right >= minGapPx)
+            assertTrue("Finish ride actions must have generous vertical spacing", backToMap.top - save.bottom >= minGapPx && discard.top - backToMap.bottom >= minGapPx)
 
             assertTrue(discard.performClick())
             val confirmation = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
@@ -124,6 +133,143 @@ class LocalMapAndChargingDrawerTest {
             shadowOf(activity.mainLooper).idle()
             assertNull(await<MobileRideMapCoreSnapshotDto?> { done -> runtime.withCore({ it.currentSnapshot(now()) }, done) })
         } finally {
+            cleanupRide(runtime)
+            shadowOf(activity.mainLooper).idle()
+            panel.onHostDestroy()
+            charging.close()
+            runtime.close()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun chargingPinOrListRowOpensDetailInOneTapAndPreservesSelectionAndOfflineDraft() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = host.get()
+        val runtime = RideMapRuntime(activity)
+        val charging = AndroidChargingClient(activity, runtime)
+        var mapSurface: FakeMapSurface? = null
+        val panel = RideMapPanel(
+            activity,
+            runtime,
+            charging,
+            onRequestLocation = {},
+            onExport = {},
+            mapSurfaceFactory = { FakeMapSurface(it).also { surface -> mapSurface = surface } },
+        )
+        activity.setContentView(panel)
+        var createdSpotId: String? = null
+        var createdRevision = 0uL
+        try {
+            assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
+            val receipt = await<uniffi.cutout_mobile_ffi.MobileChargingWriteReceiptDto> { done ->
+                charging.withDatabase({ db ->
+                    db.saveChargingSpot(
+                        MobileChargingInputDto(
+                            coordinate = MobileMapCoordinateDto(40.7128, -74.0060),
+                            accessNote = "Beside the west picnic shelter",
+                            cost = MobileChargingCostDto.FREE,
+                            name = "Creekside plaza",
+                            venue = null,
+                            hours = null,
+                            terms = null,
+                            price = null,
+                            supplies = listOf(
+                                MobileChargingSupplyDto(
+                                    voltageVolts = 120u,
+                                    connectors = listOf(MobileChargingConnectorDto.Nema515),
+                                    outletCount = 2u,
+                                ),
+                            ),
+                        ),
+                    )
+                }, done)
+            }
+            createdSpotId = receipt.id
+            createdRevision = receipt.localRevision
+
+            assertTrue(panel.findViewWithTag<Button>("ride_map_mode_charging").performClick())
+            panel.setActive(true)
+            shadowOf(activity.mainLooper).idle()
+            mapSurface?.onViewportChanged?.invoke(MobileGeoBoundsDto(40.70, 40.73, -74.02, -73.99))
+            await<Unit> { done -> charging.withDatabase({ }, done) }
+            shadowOf(activity.mainLooper).idle()
+            layoutPanel(panel)
+
+            val drawer = checkNotNull(panel.findViewWithTag<View>("charging_bottom_drawer"))
+            val row = checkNotNull(drawer.findViewWithTag<View>("charging_spot_row_${receipt.id}"))
+            val rowText = collectText(row).joinToString(" ")
+            assertTrue("Row should show spot name", rowText.contains("Creekside plaza"))
+            assertTrue("Row should show outlet count", rowText.contains("2 outlets"))
+
+            // One tap on map pin opens Detail directly and centers map without intermediate popup.
+            mapSurface?.onChargingSpotSelected?.invoke(receipt.id)
+            await<Unit> { done -> charging.withDatabase({ }, done) }
+            shadowOf(activity.mainLooper).idle()
+            assertNull("No intermediate popup card should block one-tap detail", mapSurface?.lastPopup)
+            assertNotNull("Map must center cleanly on selected spot", mapSurface?.lastCenteredPoint)
+
+            val detailDialog = checkNotNull(ShadowDialog.getLatestDialog())
+            assertTrue(detailDialog.isShowing)
+            val detailDecor = checkNotNull(detailDialog.window?.decorView)
+            val detailTexts = collectText(detailDecor).joinToString(" ")
+            assertTrue(detailTexts.contains("Beside the west picnic shelter"))
+            assertTrue(detailTexts.contains(activity.getString(R.string.charging_last_report_unknown)))
+            assertNotNull(detailDecor.findViewWithTag<Button>("charging_detail_edit"))
+
+            // System Back dismisses detail while preserving selection in drawer.
+            assertTrue(panel.handleBack())
+            shadowOf(activity.mainLooper).idle()
+            assertFalse(detailDialog.isShowing)
+            val restoredRow = checkNotNull(panel.findViewWithTag<View>("charging_spot_row_${receipt.id}"))
+            assertTrue("Selected spot row should remain selected on return", restoredRow.isSelected)
+
+            // Editor draft survives cancel and reopen + saveUiState/restoreUiState.
+            val addButton = checkNotNull(panel.findViewWithTag<Button>("charging_drawer_add_spot"))
+            assertTrue(addButton.performClick())
+            shadowOf(activity.mainLooper).idle()
+            val editorDialog = checkNotNull(ShadowDialog.getLatestDialog())
+            val editorDecor = checkNotNull(editorDialog.window?.decorView)
+            editorDecor.findViewWithTag<EditText>("charging_editor_name").setText("Offline Draft Spot")
+            editorDecor.findViewWithTag<EditText>("charging_editor_access_note").setText("Behind oak tree")
+            assertTrue(editorDecor.findViewWithTag<Button>("charging_editor_cancel").performClick())
+            shadowOf(activity.mainLooper).idle()
+
+            assertTrue(addButton.performClick())
+            shadowOf(activity.mainLooper).idle()
+            val reopenedDecor = checkNotNull(checkNotNull(ShadowDialog.getLatestDialog()).window?.decorView)
+            assertEquals("Offline Draft Spot", reopenedDecor.findViewWithTag<EditText>("charging_editor_name").text.toString())
+            assertEquals("Behind oak tree", reopenedDecor.findViewWithTag<EditText>("charging_editor_access_note").text.toString())
+            assertEquals(View.VISIBLE, reopenedDecor.findViewWithTag<View>("charging_editor_draft_banner").visibility)
+
+            val savedBundle = panel.saveUiState()
+            assertTrue(reopenedDecor.findViewWithTag<Button>("charging_editor_cancel").performClick())
+            shadowOf(activity.mainLooper).idle()
+
+            val restoredPanel = RideMapPanel(
+                activity,
+                runtime,
+                charging,
+                onRequestLocation = {},
+                onExport = {},
+                mapSurfaceFactory = { FakeMapSurface(it) },
+            )
+            restoredPanel.restoreUiState(savedBundle)
+            shadowOf(activity.mainLooper).idle()
+            val restoredEditorDecor = checkNotNull(checkNotNull(ShadowDialog.getLatestDialog()).window?.decorView)
+            assertEquals("Offline Draft Spot", restoredEditorDecor.findViewWithTag<EditText>("charging_editor_name").text.toString())
+            assertEquals("Behind oak tree", restoredEditorDecor.findViewWithTag<EditText>("charging_editor_access_note").text.toString())
+            restoredPanel.onHostDestroy()
+        } finally {
+            createdSpotId?.let { id ->
+                try {
+                    await<Unit> { done ->
+                        charging.withDatabase({ db -> db.withdrawChargingSpot(id, createdRevision); Unit }, done)
+                    }
+                } catch (_: Exception) {
+                    // Best-effort cleanup.
+                }
+            }
             cleanupRide(runtime)
             shadowOf(activity.mainLooper).idle()
             panel.onHostDestroy()
@@ -449,16 +595,22 @@ class LocalMapAndChargingDrawerTest {
     }
 
     private class FakeMapSurface(context: Context) : FrameLayout(context), RideMapSurface {
+        var lastPopup: View? = null
+        var lastCenteredPoint: LatLng? = null
         override val view: View get() = this
         override var onViewportChanged: ((MobileGeoBoundsDto) -> Unit)? = null
         override var onChargingSpotSelected: ((String) -> Unit)? = null
         override fun show(projection: MobileRideMapRouteProjectionDto) = Unit
         override fun showCurrentLocation(latitude: Double, longitude: Double) = Unit
+        override fun centerOn(latitude: Double, longitude: Double) {
+            lastCenteredPoint = LatLng(latitude, longitude)
+        }
         override fun clearRoute() = Unit
         override fun currentMapCenter(): LatLng? = LatLng(40.7128, -74.0060)
         override fun currentCameraPosition(): CameraPosition? = null
         override fun restoreCameraPosition(position: CameraPosition?) = Unit
         override fun showChargingSpots(spots: List<MobileChargingSpotDto>, selectedId: String?) = Unit
+        override fun showChargingPopup(view: View?) { lastPopup = view }
         override fun recenter() = Unit
         override fun setActive(value: Boolean) = Unit
         override fun onHostStart() = Unit

@@ -8,16 +8,19 @@ import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -41,9 +44,7 @@ import uniffi.cutout_mobile_ffi.MobileMusicHistoryStatusDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
-import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
-import uniffi.cutout_mobile_ffi.mobileComputeRideHistoryRollup
 import uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
@@ -53,10 +54,27 @@ class RideHistoryPanel(
     context: Context,
     private val controller: RideHistoryController,
     private val mapView: RideMapSurface,
+    private val onOpenLiveMap: () -> Unit = {},
     private val onExport: (String) -> Unit,
 ) : ScrollView(context) {
+    private data class ListRenderKey(
+        val rideSignatures: List<String>,
+        val hasNextCursor: Boolean,
+        val loading: Boolean,
+        val loadingMore: Boolean,
+        val error: String?,
+        val hasActiveFilters: Boolean,
+        val fontScale: Float,
+        val screenWidthDp: Int,
+    )
+
     private val ui = CutoutUi(context)
+    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotInk = HorizonTokens.CANVAS
+    private val apricotBorder = 0xFFE07D58.toInt()
     private val content = ui.column()
+    private val listContainer = ui.column()
+    private val detailContainer = ui.column().apply { visibility = View.GONE }
     private var selectedPeriod = MobileRideHistoryPeriodDto.LAST30_DAYS
     private val rollupSection = ui.column().apply { tag = "ride_history_rollup_section" }
     private val periodSelector = ui.row().apply { tag = "ride_history_period_selector" }
@@ -78,8 +96,7 @@ class RideHistoryPanel(
     private val dateFilter = ui.action(context.getString(R.string.ride_map_last_30_days)) { showDateMenu() }
     private val vehicleFilter = ui.action(context.getString(R.string.ride_map_all_vehicles)) { showVehicleMenu() }
     private val clearFilters = ui.action("×", false) {
-        search.setText("")
-        controller.clearFilters()
+        clearSearchAndFilters()
     }.apply {
         tag = "ride_map_clear_filters"
         textSize = 22f
@@ -97,14 +114,26 @@ class RideHistoryPanel(
         minimumHeight = ui.dp(48)
         contentDescription = context.getString(R.string.ride_map_search)
     }
+    private val emptyStateCard = ui.column().apply {
+        tag = "ride_history_empty_state_card"
+        background = ui.rounded(18, ui.card, outlined = true)
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        visibility = View.GONE
+    }
     private val rows = ui.column()
     private val message = ui.text("", 14f, false, ui.muted)
     private var searchRunnable: Runnable? = null
+    private var suppressSearchWatcher = false
     private var exportError: String? = null
     private var musicForgetError: String? = null
     private var fittedRouteRideIdentity: ByteArray? = null
     private var activeDetailRideId: ByteArray? = null
-    private var explicitRouteFitRequested = false
+    private var lastSelectedRideKey: String? = null
+    private var savedListScrollY = 0
+    private var pendingRestoreScrollY: Int? = null
+    private var pendingFocusRideKey: String? = null
+    private var lastListKey: ListRenderKey? = null
+    private val rideRowsByKey = mutableMapOf<String, View>()
     private var activeTimelineView: RideDetailTimelineView? = null
     private val listeningEventRows = mutableListOf<View>()
     private var highlightedListeningIndex: Int? = null
@@ -113,7 +142,9 @@ class RideHistoryPanel(
         isFillViewport = true
         clipToPadding = false
         content.setPadding(0, 0, 0, ui.dp(12))
-        addView(content, LayoutParams(-1, -2))
+        addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(listContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(detailContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         periodSelector.background = ui.rounded(12, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
         periodSelector.setPadding(ui.dp(3), 0, ui.dp(3), 0)
@@ -139,7 +170,7 @@ class RideHistoryPanel(
                 if (index > 0) leftMargin = ui.dp(2)
             })
         }
-        rollupSection.addView(periodSelector, LinearLayout.LayoutParams(-1, -2))
+        rollupSection.addView(periodSelector, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val rollupRow1 = ui.row()
         val rollupRow2 = ui.row()
@@ -149,15 +180,15 @@ class RideHistoryPanel(
         rollupLongestView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_longest, "ride_history_rollup_longest")
         rollupPeakSpeedView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_peak_speed, "ride_history_rollup_peak_speed")
         rollupAvgSpeedView = addRollupMetricCell(rollupRow2, R.string.ride_history_rollup_avg_speed, "ride_history_rollup_avg_speed")
-        rollupCard.addView(rollupRow1, LinearLayout.LayoutParams(-1, -2))
-        rollupCard.addView(rollupRow2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
-        rollupSection.addView(rollupCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        rollupCard.addView(rollupRow1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        rollupCard.addView(rollupRow2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        rollupSection.addView(rollupCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         weeklyChartView.onWeekSelected = { bucket -> controller.toggleWeekFilter(bucket) }
-        rollupSection.addView(weeklyChartView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
-        content.addView(rollupSection, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
+        rollupSection.addView(weeklyChartView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        listContainer.addView(rollupSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) })
         refreshPeriodButtons()
 
-        content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        listContainer.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         filters.setPadding(ui.dp(4), 0, ui.dp(4), 0)
         filters.background = ui.rounded(14, ui.card, false).also { it.setStroke(ui.dp(1), ui.stroke) }
         filters.addView(dateFilter, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
@@ -165,14 +196,16 @@ class RideHistoryPanel(
         filters.addView(vehicleFilter, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
         filters.addView(ui.divider(), LinearLayout.LayoutParams(ui.dp(1), ui.dp(20)))
         filters.addView(clearFilters, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-        content.addView(filters, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        prChipsView.onSelectRideId = { idKey -> controller.selectRideById(idKey) }
-        content.addView(prChipsView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
-        content.addView(message, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
-        content.addView(rows, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        listContainer.addView(filters, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        prChipsView.onSelectRideId = { idKey -> openRideById(idKey) }
+        listContainer.addView(prChipsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        listContainer.addView(message, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+        listContainer.addView(emptyStateCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        listContainer.addView(rows, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (suppressSearchWatcher) return
                 searchRunnable?.let(::removeCallbacks)
                 val next = Runnable { controller.setSearch(s?.toString().orEmpty()) }
                 searchRunnable = next
@@ -181,6 +214,85 @@ class RideHistoryPanel(
             override fun afterTextChanged(s: Editable?) = Unit
         })
         message.visibility = View.GONE
+    }
+
+    private fun clearSearchAndFilters() {
+        searchRunnable?.let(::removeCallbacks)
+        searchRunnable = null
+        suppressSearchWatcher = true
+        search.setText("")
+        suppressSearchWatcher = false
+        controller.clearFilters()
+    }
+
+    private fun openRide(ride: MobileRideRecordDto) {
+        if (controller.state.selected == null) {
+            savedListScrollY = scrollY
+        }
+        lastSelectedRideKey = rideIdKey(ride.id)
+        controller.select(ride)
+    }
+
+    private fun openRideById(idKey: String) {
+        if (controller.state.selected == null) {
+            savedListScrollY = scrollY
+        }
+        lastSelectedRideKey = idKey
+        controller.selectRideById(idKey)
+    }
+
+    fun openRideDetail(ride: MobileRideRecordDto) {
+        openRide(ride)
+    }
+
+    fun saveUiState(): Bundle = Bundle().apply {
+        putInt(STATE_VERSION_KEY, STATE_VERSION)
+        putString(STATE_SEARCH_KEY, search.text?.toString().orEmpty())
+        putString(STATE_PERIOD_KEY, selectedPeriod.name)
+        putBoolean(STATE_LAST_30_DAYS_KEY, controller.last30Days)
+        putBoolean(STATE_INCLUDE_SHORT_KEY, controller.includeShortRides)
+        controller.vehicleIdentity?.let { putString(STATE_VEHICLE_KEY, it) }
+        putInt(STATE_SCROLL_Y_KEY, if (controller.state.selected == null) scrollY else savedListScrollY)
+        (pendingFocusRideKey ?: lastSelectedRideKey)?.let { putString(STATE_FOCUSED_RIDE_KEY, it) }
+        controller.state.selected?.let { putString(STATE_SELECTED_RIDE_KEY, rideIdKey(it.id)) }
+    }
+
+    fun restoreUiState(saved: Bundle?) {
+        if (saved == null || saved.getInt(STATE_VERSION_KEY, 0) != STATE_VERSION) return
+        val restoredPeriod = saved.getString(STATE_PERIOD_KEY)?.let { name ->
+            MobileRideHistoryPeriodDto.entries.firstOrNull { it.name == name }
+        } ?: MobileRideHistoryPeriodDto.LAST30_DAYS
+        selectedPeriod = restoredPeriod
+        refreshPeriodButtons()
+
+        val restoredSearch = saved.getString(STATE_SEARCH_KEY).orEmpty()
+        searchRunnable?.let(::removeCallbacks)
+        searchRunnable = null
+        suppressSearchWatcher = true
+        search.setText(restoredSearch)
+        search.setSelection(restoredSearch.length)
+        suppressSearchWatcher = false
+
+        val restoredLast30 = saved.getBoolean(STATE_LAST_30_DAYS_KEY, true)
+        val restoredShort = saved.getBoolean(STATE_INCLUDE_SHORT_KEY, false)
+        val restoredVehicle = saved.getString(STATE_VEHICLE_KEY)
+        savedListScrollY = saved.getInt(STATE_SCROLL_Y_KEY, 0).coerceAtLeast(0)
+        pendingRestoreScrollY = savedListScrollY
+        lastSelectedRideKey = saved.getString(STATE_FOCUSED_RIDE_KEY)
+        pendingFocusRideKey = lastSelectedRideKey
+
+        controller.setLast30Days(restoredLast30)
+        controller.setIncludeShortRides(restoredShort)
+        controller.setVehicle(restoredVehicle)
+        controller.setSearch(restoredSearch)
+
+        val selectedRideKey = saved.getString(STATE_SELECTED_RIDE_KEY)
+        if (!selectedRideKey.isNullOrBlank()) {
+            lastSelectedRideKey = selectedRideKey
+            pendingFocusRideKey = selectedRideKey
+            controller.selectRideById(selectedRideKey)
+        }
+        render()
     }
 
     private fun addRollupMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
@@ -276,14 +388,23 @@ class RideHistoryPanel(
 
         val state = controller.state
         val selected = state.selected
-        val showListControls = selected == null
-        rollupSection.visibility = if (showListControls) View.VISIBLE else View.GONE
-        search.visibility = if (showListControls) View.VISIBLE else View.GONE
-        filters.visibility = if (showListControls) View.VISIBLE else View.GONE
         if (selected != null) {
+            if (activeDetailRideId == null) {
+                savedListScrollY = scrollY
+            }
+            listContainer.visibility = View.GONE
+            detailContainer.visibility = View.VISIBLE
             prChipsView.visibility = View.GONE
             renderDetail(selected, state)
         } else {
+            val returningFromDetail = activeDetailRideId != null
+            if (returningFromDetail) {
+                pendingRestoreScrollY = savedListScrollY
+                pendingFocusRideKey = lastSelectedRideKey
+            }
+            detailContainer.visibility = View.GONE
+            detailContainer.removeAllViews()
+            listContainer.visibility = View.VISIBLE
             renderRollup(state)
             renderPersonalRecords(state)
             renderList(state)
@@ -293,6 +414,8 @@ class RideHistoryPanel(
     /** Consume system Back only while a ride detail is open. */
     fun handleBack(): Boolean {
         if (controller.state.selected == null) return false
+        pendingRestoreScrollY = savedListScrollY
+        pendingFocusRideKey = lastSelectedRideKey
         activeDetailRideId = null
         mapView.clearDetailCursorMarker()
         mapView.setLayerMode(RideMapLayerMode.STANDARD)
@@ -313,99 +436,196 @@ class RideHistoryPanel(
         mapView.clearDetailCursorMarker()
         mapView.setLayerMode(RideMapLayerMode.STANDARD)
         state.listPreviewRoute?.let(mapView::show) ?: mapView.clearRoute()
-        rows.removeAllViews()
-        if (state.loading) {
-            message.text = context.getString(R.string.ride_map_loading_history)
-            message.visibility = View.VISIBLE
-        } else if (state.error != null) {
-            message.text = state.error
-            message.visibility = View.VISIBLE
-        } else if (state.rides.isEmpty()) {
-            message.text = context.getString(R.string.ride_map_empty_history)
-            message.visibility = View.VISIBLE
-        } else {
-            message.visibility = View.GONE
-        }
-        if (state.rides.isNotEmpty()) {
-            rows.addView(ui.text(context.getString(R.string.ride_map_recent), 20f, true),
-                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(10) })
-            val monthKeyFmt = SimpleDateFormat("yyyy-MM", Locale.US)
-            val monthTitleFmt = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-            val monthGroups = linkedMapOf<String, Pair<String, MutableList<MobileRideRecordDto>>>()
-            state.rides.forEach { ride ->
-                val (key, title) = if (ride.createdAtMilliseconds == 0uL) {
-                    "untitled" to context.getString(R.string.ride_map_untitled)
-                } else {
-                    val date = Date(ride.createdAtMilliseconds.toLong())
-                    monthKeyFmt.format(date) to monthTitleFmt.format(date)
-                }
-                monthGroups.getOrPut(key) { title to mutableListOf() }.second.add(ride)
+
+        when {
+            state.loading -> {
+                emptyStateCard.visibility = View.GONE
+                message.text = context.getString(R.string.ride_map_loading_history)
+                message.visibility = View.VISIBLE
             }
+            state.error != null -> {
+                message.visibility = View.GONE
+                renderEmptyOrErrorCard(
+                    cardTag = "ride_history_error_card",
+                    title = context.getString(R.string.ride_history_error_title),
+                    body = state.error,
+                    actionLabel = context.getString(R.string.ride_map_retry_detail),
+                    actionTag = "ride_history_error_retry",
+                ) { controller.refresh(preserveSelection = false) }
+            }
+            state.rides.isEmpty() && controller.hasActiveFilters -> {
+                message.visibility = View.GONE
+                renderEmptyOrErrorCard(
+                    cardTag = "ride_history_no_matches_card",
+                    title = context.getString(R.string.ride_history_no_matches_title),
+                    body = context.getString(R.string.ride_history_no_matches_body),
+                    actionLabel = context.getString(R.string.ride_history_clear_search),
+                    actionTag = "ride_history_clear_search",
+                ) { clearSearchAndFilters() }
+            }
+            state.rides.isEmpty() -> {
+                message.visibility = View.GONE
+                renderEmptyOrErrorCard(
+                    cardTag = "ride_history_empty_card",
+                    title = context.getString(R.string.ride_history_empty_title),
+                    body = context.getString(R.string.ride_history_empty_body),
+                    actionLabel = context.getString(R.string.ride_history_open_live_map),
+                    actionTag = "ride_history_open_live_map",
+                ) { onOpenLiveMap() }
+            }
+            else -> {
+                emptyStateCard.visibility = View.GONE
+                message.visibility = if (state.loadingMore) View.VISIBLE else View.GONE
+                if (state.loadingMore) {
+                    message.text = context.getString(R.string.ride_map_loading_history)
+                }
+            }
+        }
 
-            var groupIndex = 0
-            monthGroups.forEach { (monthKey, group) ->
-                val (monthTitle, groupRides) = group
-                val totalDistMm = groupRides.sumOf { it.summary.distanceMillimetres }
-                val formattedTotal = RideMetricFormatting.distance(context, totalDistMm.toDouble() / 1_000.0)
-                val summaryRes = if (groupRides.size == 1) R.string.ride_history_month_summary_one else R.string.ride_history_month_summary_many
-                val summaryText = context.getString(summaryRes, groupRides.size, formattedTotal)
+        val currentKey = ListRenderKey(
+            rideSignatures = state.rides.map { ride ->
+                val key = rideIdKey(ride.id)
+                "$key:${ride.summary.pointCount}:${state.projectedThumbnails[key]?.size ?: 0}:${state.contextThumbnailPoints[key]?.size ?: 0}"
+            },
+            hasNextCursor = state.nextCursor != null,
+            loading = state.loading,
+            loadingMore = state.loadingMore,
+            error = state.error,
+            hasActiveFilters = controller.hasActiveFilters,
+            fontScale = resources.configuration.fontScale,
+            screenWidthDp = resources.configuration.screenWidthDp,
+        )
 
-                val headerRow = ui.row().apply {
-                    tag = "ride_history_month_header_$monthKey"
-                    setPadding(ui.dp(2), ui.dp(4), ui.dp(2), ui.dp(4))
-                    contentDescription = "$monthTitle. $summaryText"
-                }
-                val titleView = ui.text(monthTitle, 15f, true, ui.foreground).apply {
-                    isAccessibilityHeading = true
-                }
-                val totalsView = ui.text(summaryText, 13f, true, ui.muted).apply {
-                    fontFeatureSettings = "tnum"
-                    gravity = Gravity.END
-                }
-                if (resources.configuration.fontScale >= 1.3f) {
-                    val stackedHeader = ui.column().apply {
-                        tag = "ride_history_month_header_$monthKey"
-                        contentDescription = "$monthTitle. $summaryText"
-                        addView(titleView)
-                        addView(totalsView.apply { gravity = Gravity.START }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(2) })
+        if (lastListKey != currentKey) {
+            lastListKey = currentKey
+            rideRowsByKey.clear()
+            rows.removeAllViews()
+            if (state.rides.isNotEmpty()) {
+                rows.addView(ui.text(context.getString(R.string.ride_map_recent), 20f, true),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(10) })
+                val monthKeyFmt = SimpleDateFormat("yyyy-MM", Locale.US)
+                val monthTitleFmt = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+                val monthGroups = linkedMapOf<String, Pair<String, MutableList<MobileRideRecordDto>>>()
+                state.rides.forEach { ride ->
+                    val (key, title) = if (ride.createdAtMilliseconds == 0uL) {
+                        "untitled" to context.getString(R.string.ride_map_untitled)
+                    } else {
+                        val date = Date(ride.createdAtMilliseconds.toLong())
+                        monthKeyFmt.format(date) to monthTitleFmt.format(date)
                     }
-                    rows.addView(stackedHeader, LinearLayout.LayoutParams(-1, -2).apply {
-                        if (groupIndex > 0) topMargin = ui.dp(14)
-                        bottomMargin = ui.dp(6)
-                    })
-                } else {
-                    headerRow.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
-                    headerRow.addView(totalsView, LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(12) })
-                    rows.addView(headerRow, LinearLayout.LayoutParams(-1, -2).apply {
-                        if (groupIndex > 0) topMargin = ui.dp(14)
-                        bottomMargin = ui.dp(6)
-                    })
+                    monthGroups.getOrPut(key) { title to mutableListOf() }.second.add(ride)
                 }
-                groupIndex += 1
 
-                groupRides.forEachIndexed { index, ride ->
-                    val key = rideIdKey(ride.id)
-                    val projectedThumb = state.projectedThumbnails[key].orEmpty()
-                    val thumbPoints = state.contextThumbnailPoints[key].orEmpty()
-                    val row = rideRow(ride, thumbPoints, projectedThumb)
-                    row.setOnClickListener { controller.select(ride) }
-                    rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-                        if (index > 0) topMargin = ui.dp(8)
-                    })
+                var groupIndex = 0
+                monthGroups.forEach { (monthKey, group) ->
+                    val (monthTitle, groupRides) = group
+                    val totalDistMm = groupRides.sumOf { it.summary.distanceMillimetres }
+                    val formattedTotal = RideMetricFormatting.distance(context, totalDistMm.toDouble() / 1_000.0)
+                    val summaryRes = if (groupRides.size == 1) R.string.ride_history_month_summary_one else R.string.ride_history_month_summary_many
+                    val summaryText = context.getString(summaryRes, groupRides.size, formattedTotal)
+
+                    val headerRow = ui.row().apply {
+                        tag = "ride_history_month_header_$monthKey"
+                        setPadding(ui.dp(2), ui.dp(4), ui.dp(2), ui.dp(4))
+                        contentDescription = "$monthTitle. $summaryText"
+                    }
+                    val titleView = ui.text(monthTitle, 15f, true, ui.foreground).apply {
+                        isAccessibilityHeading = true
+                    }
+                    val totalsView = ui.text(summaryText, 13f, true, ui.muted).apply {
+                        fontFeatureSettings = "tnum"
+                        gravity = Gravity.END
+                    }
+                    if (resources.configuration.fontScale >= 1.3f) {
+                        val stackedHeader = ui.column().apply {
+                            tag = "ride_history_month_header_$monthKey"
+                            contentDescription = "$monthTitle. $summaryText"
+                            addView(titleView)
+                            addView(totalsView.apply { gravity = Gravity.START }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
+                        }
+                        rows.addView(stackedHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            if (groupIndex > 0) topMargin = ui.dp(14)
+                            bottomMargin = ui.dp(6)
+                        })
+                    } else {
+                        headerRow.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        headerRow.addView(totalsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ui.dp(12) })
+                        rows.addView(headerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            if (groupIndex > 0) topMargin = ui.dp(14)
+                            bottomMargin = ui.dp(6)
+                        })
+                    }
+                    groupIndex += 1
+
+                    groupRides.forEachIndexed { index, ride ->
+                        val key = rideIdKey(ride.id)
+                        val projectedThumb = state.projectedThumbnails[key].orEmpty()
+                        val thumbPoints = state.contextThumbnailPoints[key].orEmpty()
+                        val row = rideRow(ride, thumbPoints, projectedThumb)
+                        row.setOnClickListener { openRide(ride) }
+                        rideRowsByKey[key] = row
+                        rows.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            if (index > 0) topMargin = ui.dp(8)
+                        })
+                    }
+                }
+            }
+            if (state.nextCursor != null) {
+                val button = ui.action(context.getString(R.string.ride_map_load_more)) { controller.loadMore() }.apply {
+                    tag = "ride_map_load_more"
+                    isEnabled = !state.loadingMore
+                }
+                rows.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(10) })
+            }
+        }
+
+        val targetScrollY = pendingRestoreScrollY
+        val focusKey = pendingFocusRideKey
+        if ((targetScrollY != null || focusKey != null) && !state.loading) {
+            if (state.rides.isNotEmpty() || state.error != null) {
+                pendingRestoreScrollY = null
+                pendingFocusRideKey = null
+                val y = targetScrollY ?: 0
+                scrollTo(0, y)
+                post {
+                    if (controller.state.selected == null) {
+                        scrollTo(0, y)
+                        focusKey?.let { rideRowsByKey[it]?.requestFocus() }
+                    }
                 }
             }
         }
-        if (state.nextCursor != null) {
-            val button = ui.action(context.getString(R.string.ride_map_load_more)) { controller.loadMore() }.apply {
-                tag = "ride_map_load_more"
-                isEnabled = !state.loadingMore
-            }
-            rows.addView(button, LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(10) })
-        }
-        if (state.loadingMore) {
-            message.text = context.getString(R.string.ride_map_loading_history)
-            message.visibility = View.VISIBLE
-        }
+    }
+
+    private fun renderEmptyOrErrorCard(
+        cardTag: String,
+        title: String,
+        body: String,
+        actionLabel: String,
+        actionTag: String,
+        onAction: () -> Unit,
+    ) {
+        emptyStateCard.tag = cardTag
+        emptyStateCard.removeAllViews()
+        emptyStateCard.addView(ui.text(title, 20f, true).apply {
+            isAccessibilityHeading = true
+        })
+        emptyStateCard.addView(
+            ui.text(body, 14f, false, ui.muted),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) },
+        )
+        emptyStateCard.addView(
+            ui.gloveButton(
+                title = actionLabel,
+                fill = apricotFill,
+                textColor = apricotInk,
+                borderColor = apricotBorder,
+                minHeightDp = 56,
+                onClick = onAction,
+            ).apply { tag = actionTag },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(14) },
+        )
+        emptyStateCard.visibility = View.VISIBLE
     }
 
     private fun rideRow(
@@ -477,13 +697,15 @@ class RideHistoryPanel(
     }
 
     private fun renderDetail(ride: MobileRideRecordDto, state: RideHistoryState) {
-        val preservedCursorElapsedMs = if (activeDetailRideId?.contentEquals(ride.id.bytes) == true) {
+        val isNewDetail = activeDetailRideId?.contentEquals(ride.id.bytes) != true
+        val preservedCursorElapsedMs = if (!isNewDetail) {
             activeTimelineView?.currentCursor()?.cursorElapsedMs
         } else {
             null
         }
         activeDetailRideId = ride.id.bytes.copyOf()
-        rows.removeAllViews()
+        lastSelectedRideKey = rideIdKey(ride.id)
+        detailContainer.removeAllViews()
         activeTimelineView = null
         listeningEventRows.clear()
         highlightedListeningIndex = null
@@ -493,23 +715,50 @@ class RideHistoryPanel(
         val detailAggregates = state.detailAggregates.takeIf { routeMatchesRide }
             ?: detailTimeline?.let { mobileComputeRideDetailAggregates(buildAggregateSamplesFromTimeline(it)) }
         val back = ui.action(context.getString(R.string.ride_map_back_to_history)) {
-            activeDetailRideId = null
-            mapView.clearDetailCursorMarker()
-            mapView.setLayerMode(RideMapLayerMode.STANDARD)
-            controller.closeDetail()
+            handleBack()
+        }.apply { tag = "ride_detail_back_button" }
+        detailContainer.addView(back, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)))
+        detailContainer.addView(ui.text(context.getString(R.string.ride_map_detail), 22f, true).apply {
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(14) })
+        detailContainer.addView(ui.text(recordedAt(ride.createdAtMilliseconds), 15f, false, ui.muted),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+        detailContainer.addView(ui.text(vehicleLabel(ride), 16f, true),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+
+        val summaryCard = ui.column().apply {
+            tag = "ride_detail_summary_card"
+            background = ui.rounded(18, ui.card, outlined = true)
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         }
-        rows.addView(back, LinearLayout.LayoutParams(-1, ui.dp(48)))
-        rows.addView(ui.text(context.getString(R.string.ride_map_detail), 22f, true),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
-        rows.addView(ui.text(recordedAt(ride.createdAtMilliseconds), 15f, false, ui.muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-        rows.addView(ui.text(vehicleLabel(ride), 16f, true),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        rows.addView(ui.text("${distance(ride)} · ${context.getString(R.string.ride_map_elapsed_time, elapsed(ride))} · " +
-            context.getString(R.string.ride_map_moving_time, moving(ride)), 14f, false, ui.muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        rows.addView(ui.text("${context.getString(R.string.ride_map_average_speed)} · ${averageSpeed(ride)}", 14f, false, ui.muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        val statsRow = ui.row()
+        if (resources.configuration.fontScale >= 1.3f) statsRow.orientation = LinearLayout.VERTICAL
+        val climbText = detailAggregates?.elevationGainMm?.let(::formatElevationFeet) ?: context.getString(R.string.unavailable)
+        listOf(
+            R.string.live_map_distance to distance(ride),
+            R.string.ride_history_rollup_time to elapsed(ride),
+            R.string.live_map_climb to climbText,
+        ).forEachIndexed { index, (labelRes, valueText) ->
+            val cell = ui.column().apply {
+                addView(ui.text(context.getString(labelRes), 12f, false, ui.muted))
+                addView(ui.text(valueText, 19f, true).apply { fontFeatureSettings = "tnum" },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
+            }
+            val lp = if (statsRow.orientation == LinearLayout.VERTICAL) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (index > 0) topMargin = ui.dp(8)
+                }
+            } else {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            statsRow.addView(cell, lp)
+        }
+        summaryCard.addView(statsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        summaryCard.addView(
+            ui.text("${context.getString(R.string.ride_map_moving_time, moving(ride))} · ${context.getString(R.string.ride_map_average_speed)} ${averageSpeed(ride)}", 13f, false, ui.muted),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
+        )
+        detailContainer.addView(summaryCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
 
         val layerSwitcher = RideMapLayerSwitcherView(context).apply {
             setSelectedMode(state.mapLayerMode)
@@ -519,13 +768,13 @@ class RideHistoryPanel(
             }
         }
         mapView.setLayerMode(state.mapLayerMode)
-        rows.addView(layerSwitcher, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        detailContainer.addView(layerSwitcher, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
 
         val hasSpeedColoredRoute = route?.routePresence == MobileRideMapRoutePresenceDto.VISIBLE &&
             (route.points.any { it.speedIntensity != MobileRideSpeedIntensityTierDto.UNKNOWN } ||
                 detailTimeline?.points?.isNotEmpty() == true)
         if (hasSpeedColoredRoute) {
-            rows.addView(RideIntensityLegendView(context), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+            detailContainer.addView(RideIntensityLegendView(context), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         }
 
         val timelineView = if (detailTimeline != null && detailTimeline.points.isNotEmpty()) {
@@ -541,7 +790,7 @@ class RideHistoryPanel(
                     }
                     highlightListeningEvent(cursor.activeListeningEventIndex?.toInt())
                 }
-                rows.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+                detailContainer.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
             }
         } else {
             mapView.clearDetailCursorMarker()
@@ -552,80 +801,162 @@ class RideHistoryPanel(
             val aggregatesView = RideDetailAggregatesView(context).apply {
                 setAggregates(detailAggregates)
             }
-            rows.addView(aggregatesView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+            detailContainer.addView(aggregatesView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
         }
 
-        route?.let { route ->
-            val routeText = when (route.routePresence) {
-                MobileRideMapRoutePresenceDto.VISIBLE -> context.getString(R.string.ride_map_recorded_points_detail,
-                    ride.summary.pointCount.toInt())
-                MobileRideMapRoutePresenceDto.EMPTY_VIEWPORT -> context.getString(R.string.ride_map_no_route)
-                MobileRideMapRoutePresenceDto.EMPTY_RIDE -> context.getString(R.string.ride_map_no_route)
+        route?.let { projectedRoute ->
+            when (projectedRoute.routePresence) {
+                MobileRideMapRoutePresenceDto.VISIBLE -> {
+                    if (projectedRoute.backgroundGapCount > 0uL) {
+                        detailContainer.addView(
+                            ui.text(context.getString(R.string.live_map_route_interrupted), 13f, false, ui.highContrastCaution),
+                            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
+                        )
+                    }
+                }
+                MobileRideMapRoutePresenceDto.EMPTY_VIEWPORT, MobileRideMapRoutePresenceDto.EMPTY_RIDE -> {
+                    detailContainer.addView(
+                        ui.text(context.getString(R.string.ride_map_no_route), 14f, false, ui.muted),
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
+                    )
+                }
             }
-            rows.addView(ui.text(routeText, 14f, false, ui.muted),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
-            if (route.routePresence == MobileRideMapRoutePresenceDto.VISIBLE) {
-                rows.addView(ui.text(context.getString(R.string.ride_map_projected_points, route.points.size), 13f, false, ui.muted), spaced())
-                if (route.sourcePointCount > route.points.size.toULong()) {
-                    rows.addView(ui.text(context.getString(R.string.ride_map_points_truncated), 13f, false, ui.muted), spaced())
-                    rows.addView(ui.action(context.getString(R.string.ride_map_route_preview)) {
-                        explicitRouteFitRequested = true
-                        controller.select(ride)
-                    }, LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(6) })
-                }
-                rows.addView(ui.text(context.getString(R.string.ride_map_segments_detail, route.sourceSegmentCount.toInt()), 13f, false, ui.muted), spaced())
-                if (route.candidateSegmentCount > route.displayedSegmentCount) {
-                    rows.addView(ui.text(context.getString(R.string.ride_map_segments_omitted), 13f, false, ui.muted), spaced())
-                }
-                route.segments.forEachIndexed { index, segment ->
-                    rows.addView(ui.text(context.getString(R.string.ride_map_segment_points,
-                        index + 1, segment.visiblePointCount.toInt()) + " · " + segmentReason(segment.startReason),
-                        13f, false, ui.muted), spaced())
-                }
-                if (route.backgroundGapCount > 0uL) rows.addView(ui.text(
-                    context.getString(R.string.ride_map_background_gaps, route.backgroundGapCount.toInt()),
-                    13f, false, ui.muted), spaced())
-            }
-            val shouldFit = shouldFitHistoryRoute(fittedRouteRideIdentity, ride.id.bytes, explicitRouteFitRequested)
-            val speedSegments = buildSpeedColoredRouteSegments(route, detailTimeline)
+            val shouldFit = shouldFitHistoryRoute(fittedRouteRideIdentity, ride.id.bytes, explicitFit = false)
+            val speedSegments = buildSpeedColoredRouteSegments(projectedRoute, detailTimeline)
             if (speedSegments.isNotEmpty()) {
-                mapView.showSpeedColoredRoute(route, speedSegments, fitCamera = shouldFit)
+                mapView.showSpeedColoredRoute(projectedRoute, speedSegments, fitCamera = shouldFit)
             } else {
-                mapView.showRoute(route, fitCamera = shouldFit)
+                mapView.showRoute(projectedRoute, fitCamera = shouldFit)
             }
             if (shouldFit) fittedRouteRideIdentity = ride.id.bytes.copyOf()
-            explicitRouteFitRequested = false
         } ?: mapView.clearRoute()
+
         val detailListeningEvents = renderMusic(ride, state)
         if (timelineView != null && detailTimeline != null) {
             timelineView.setTimeline(detailTimeline, detailListeningEvents, initialElapsedMs = preservedCursorElapsedMs)
         }
         state.error?.let { error ->
-            rows.addView(ui.text(error, 14f, false, ui.red),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+            detailContainer.addView(ui.text(error, 14f, false, ui.red),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
             if (!state.loading) {
-                rows.addView(ui.action(context.getString(R.string.ride_map_retry_detail)) {
-                    explicitRouteFitRequested = true
+                detailContainer.addView(ui.action(context.getString(R.string.ride_map_retry_detail)) {
                     controller.select(ride)
-                }, LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(8) })
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
             }
         }
         exportError?.let {
-            rows.addView(ui.text(it, 14f, false, ui.red),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+            detailContainer.addView(ui.text(it, 14f, false, ui.red),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         }
-        if (state.loading) rows.addView(ui.text(context.getString(R.string.ride_map_loading), 14f, false, ui.muted),
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        rows.addView(ui.action(context.getString(R.string.ride_map_export_json)) { export(ride) },
-            LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(12) })
-        rows.addView(ui.action(context.getString(R.string.ride_map_share)) { shareSummary(ride) },
-            LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(8) })
+        if (state.loading) {
+            detailContainer.addView(ui.text(context.getString(R.string.ride_map_loading), 14f, false, ui.muted),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        }
+        detailContainer.addView(
+            ui.gloveButton(
+                title = context.getString(R.string.ride_map_share),
+                fill = apricotFill,
+                textColor = apricotInk,
+                borderColor = apricotBorder,
+                minHeightDp = 56,
+            ) { showShareRideDialog(ride, detailAggregates) }.apply { tag = "ride_detail_share_button" },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) },
+        )
+        detailContainer.addView(
+            ui.gloveButton(
+                title = context.getString(R.string.ride_map_export_json),
+                fill = ui.card,
+                textColor = ui.foreground,
+                borderColor = ui.drawerBorder,
+                minHeightDp = 56,
+            ) { export(ride) }.apply { tag = "ride_detail_export_button" },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) },
+        )
+        if (isNewDetail) {
+            scrollTo(0, 0)
+            post { if (controller.state.selected != null) scrollTo(0, 0) }
+        }
     }
 
-    private fun shareSummary(ride: MobileRideRecordDto) {
+    private fun showShareRideDialog(
+        ride: MobileRideRecordDto,
+        aggregates: uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto?,
+    ) {
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(8))
+        }
+        body.addView(ui.text(context.getString(R.string.ride_map_share), 22f, true).apply {
+            isAccessibilityHeading = true
+        })
+        body.addView(
+            ui.text(context.getString(R.string.ride_detail_share_subtitle), 13f, false, ui.muted),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) },
+        )
+        val metricsRow = ui.row()
+        val distCell = ui.column().apply {
+            addView(ui.text(context.getString(R.string.live_map_distance), 12f, false, ui.muted))
+            addView(ui.text(distance(ride), 19f, true).apply { fontFeatureSettings = "tnum" })
+        }
+        val timeCell = ui.column().apply {
+            addView(ui.text(context.getString(R.string.ride_history_rollup_time), 12f, false, ui.muted))
+            addView(ui.text(elapsed(ride), 19f, true).apply { fontFeatureSettings = "tnum" })
+        }
+        metricsRow.addView(distCell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        metricsRow.addView(timeCell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(metricsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+
+        val includeRouteSwitch = Switch(context).apply {
+            tag = "ride_detail_share_include_route"
+            text = context.getString(R.string.ride_detail_share_include_route)
+            textSize = 16f
+            setTextColor(ui.foreground)
+            isChecked = false
+            minimumHeight = ui.dp(48)
+        }
+        body.addView(includeRouteSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+
+        val warningBox = ui.column().apply {
+            background = ui.rounded(14, ui.card, outlined = true)
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            addView(ui.text(context.getString(R.string.ride_detail_share_route_warning), 13f, false, ui.muted))
+        }
+        body.addView(warningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+
+        val dialog = AlertDialog.Builder(context)
+            .setView(body)
+            .setPositiveButton(R.string.ride_map_share) { _, _ ->
+                if (includeRouteSwitch.isChecked) {
+                    export(ride)
+                } else {
+                    shareSummary(ride, aggregates)
+                }
+            }
+            .setNegativeButton(R.string.ride_detail_share_return, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+                isAllCaps = false
+                setBackgroundColor(apricotFill)
+                setTextColor(apricotInk)
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+                isAllCaps = false
+                setTextColor(ui.foreground)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun shareSummary(
+        ride: MobileRideRecordDto,
+        aggregates: uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto?,
+    ) {
+        val climbPart = aggregates?.elevationGainMm?.let {
+            " · ${context.getString(R.string.live_map_climb)} ${formatElevationFeet(it)}"
+        }.orEmpty()
         val summary = context.getString(R.string.ride_map_detail) + "\n" + distance(ride) + " · " +
             context.getString(R.string.ride_map_elapsed_time, elapsed(ride)) + " · " +
-            context.getString(R.string.ride_map_moving_time, moving(ride))
+            context.getString(R.string.ride_map_moving_time, moving(ride)) + climbPart
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, summary)
@@ -657,11 +988,11 @@ class RideHistoryPanel(
         if (events.isEmpty() && !canForget && state.musicError == null && history?.status != MobileMusicHistoryStatusDto.UNAVAILABLE) {
             return detailEvents
         }
-        rows.addView(ui.text(context.getString(R.string.ride_map_music_timeline), 18f, true), spaced())
+        detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_timeline), 18f, true), spaced())
         when {
             state.musicError != null || history?.status == MobileMusicHistoryStatusDto.UNAVAILABLE ->
-                rows.addView(ui.text(context.getString(R.string.ride_map_music_unavailable), 14f, false, ui.muted), spaced())
-            events.isEmpty() -> rows.addView(ui.text(context.getString(musicStateString(retainedState)), 14f, false, ui.muted), spaced())
+                detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_unavailable), 14f, false, ui.muted), spaced())
+            events.isEmpty() -> detailContainer.addView(ui.text(context.getString(musicStateString(retainedState)), 14f, false, ui.muted), spaced())
             else -> events.forEachIndexed { index, event ->
                 val item = event.title?.takeIf(String::isNotBlank) ?: context.getString(R.string.ride_map_music_event_no_title)
                 val artist = event.artist?.takeIf(String::isNotBlank)
@@ -685,7 +1016,7 @@ class RideHistoryPanel(
                         activeTimelineView?.seekToElapsedMs(detailEvents[index].elapsedMs)
                     }
                 }
-                eventRow.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                eventRow.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 if (contentLink != null) {
                     eventRow.addView(ui.action(context.getString(R.string.ride_map_open_spotify), false) {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(contentLink)))
@@ -693,14 +1024,14 @@ class RideHistoryPanel(
                         textSize = 13f
                         setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
                         minimumHeight = ui.dp(44)
-                    }, LinearLayout.LayoutParams(-2, ui.dp(44)).apply { marginStart = ui.dp(8) })
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)).apply { marginStart = ui.dp(8) })
                 }
                 listeningEventRows += eventRow
-                rows.addView(eventRow, spaced())
+                detailContainer.addView(eventRow, spaced())
             }
         }
-        musicForgetError?.let { rows.addView(ui.text(context.getString(R.string.ride_map_music_forget_failed), 14f, false, ui.red), spaced()) }
-        if (canForget) rows.addView(ui.action(context.getString(R.string.ride_map_music_forget)) {
+        musicForgetError?.let { detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_forget_failed), 14f, false, ui.red), spaced()) }
+        if (canForget) detailContainer.addView(ui.action(context.getString(R.string.ride_map_music_forget)) {
             AlertDialog.Builder(context).setMessage(R.string.ride_map_music_forget_confirm)
                 .setNegativeButton(R.string.charging_cancel, null)
                 .setPositiveButton(R.string.ride_map_music_forget) { _, _ ->
@@ -710,7 +1041,7 @@ class RideHistoryPanel(
                         render()
                     }
                 }.show()
-        }, LinearLayout.LayoutParams(-1, ui.dp(48)).apply { topMargin = ui.dp(8) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
         return detailEvents
     }
 
@@ -756,18 +1087,23 @@ class RideHistoryPanel(
         MobileMusicRideEventKindDto.PROVIDER_DISCONNECTED -> R.string.ride_map_music_kind_stopped
     }
 
-    private fun segmentReason(value: MobileRideSegmentStartReasonDto): String = context.getString(when (value) {
-        MobileRideSegmentStartReasonDto.INITIAL -> R.string.ride_map_segment_reason_initial
-        MobileRideSegmentStartReasonDto.RESUME -> R.string.ride_map_segment_reason_resume
-        MobileRideSegmentStartReasonDto.BACKGROUND_GAP -> R.string.ride_map_segment_reason_gap
-        MobileRideSegmentStartReasonDto.IMPORT_BOUNDARY -> R.string.ride_map_segment_reason_import
-        MobileRideSegmentStartReasonDto.STATIONARY -> R.string.ride_map_segment_reason_stationary
-    })
-
     private fun averageSpeed(ride: MobileRideRecordDto): String {
         val millimetres = ride.summary.averageSpeedMillimetresPerSecond ?: return "--"
         if (millimetres > Long.MAX_VALUE.toULong()) return "--"
         return "${RideMetricFormatting.speed(millimetres.toLong())} ${RideMetricFormatting.speedUnit(context)}"
+    }
+
+    private companion object {
+        const val STATE_VERSION = 1
+        const val STATE_VERSION_KEY = "history_ui.v"
+        const val STATE_SEARCH_KEY = "history_ui.search"
+        const val STATE_PERIOD_KEY = "history_ui.period"
+        const val STATE_LAST_30_DAYS_KEY = "history_ui.last_30_days"
+        const val STATE_INCLUDE_SHORT_KEY = "history_ui.include_short"
+        const val STATE_VEHICLE_KEY = "history_ui.vehicle"
+        const val STATE_SCROLL_Y_KEY = "history_ui.scroll_y"
+        const val STATE_FOCUSED_RIDE_KEY = "history_ui.focused_ride"
+        const val STATE_SELECTED_RIDE_KEY = "history_ui.selected_ride"
     }
 
     private fun spaced() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) }

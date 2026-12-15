@@ -1,29 +1,66 @@
 package lol.cutout
 
+import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Canvas
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.view.Gravity
-import android.view.View
-import android.widget.FrameLayout
+import android.graphics.drawable.GradientDrawable
 import android.os.Looper
-import android.widget.*
-import uniffi.cutout_mobile_ffi.*
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import uniffi.cutout_mobile_ffi.MobileLightingPlaybackDto
+import uniffi.cutout_mobile_ffi.MobileMelkClockDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingException
+import uniffi.cutout_mobile_ffi.MobileMelkLightingPatternDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingRestoreStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCore
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkScheduleDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
+import uniffi.cutout_mobile_ffi.mobileMelkLightingPatternCatalog
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Standalone MELK RGB route. Connection identity, profile validation and command framing stay Rust-owned. */
 class LightingPanel(
     context: Context,
     private val client: AndroidMelkLightingClient,
+    private val onCancel: () -> Unit = { client.stopIfUnpaired() },
+    private val onSubmitSchedule: ((MobileMelkScheduleDto, MobileMelkClockDto) -> Boolean)? = null,
     private val onRequestBluetooth: () -> Unit,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
-    private val root = ui.column().apply { setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(30)) }
-    private val connectionCard = ui.column().apply { setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14)); background = ui.rounded(20) }
-    private val connectionName = ui.text("", 18f, true)
-    private val connectionStatus = ui.text("", 14f, color = ui.muted)
+    private val root = ui.column().apply {
+        setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(30))
+    }
+    private val headerTitle = ui.title(ui.label("lighting.title"))
+    private val headerSubtitle = ui.text("", 14f, color = ui.muted).apply {
+        tag = "lighting.accessory.status"
+    }
+    private val connectionName = ui.text("", 16f, true).apply {
+        tag = "lighting.accessory.name"
+    }
     private val accessoryDetails = ImageButton(context).apply {
         tag = "lighting.accessory.details"
         contentDescription = ui.label("lighting.accessory.details")
@@ -33,68 +70,49 @@ class LightingPanel(
         isFocusable = true
         setOnClickListener { showDetails() }
     }
-    private val connectionActions = ui.row()
-    private val selector = ui.row().apply {
-        tag = "lighting.page-picker"
-        setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3))
-        background = ui.rounded(13, ui.card, outlined = false)
-    }
-    private val pageTabs = linkedMapOf<Page, TextView>()
+    private val headerRow = ui.row()
     private val controls = ui.column()
     private var active = false
-    private var page = Page.COLOR
     private var current: LightingPresentation? = null
+    private var showCustomColorWheel = false
+    private var showScheduleEditor = false
+    private var scheduleDraft = ScheduleDraft()
+    private var pendingSchedule: MobileMelkScheduleDto? = null
+    private var confirmedSchedule: MobileMelkScheduleDto? = null
+    private var scheduleError: String? = null
+    private var lastObservedCommandStatus: Int = 0
 
-    private enum class Page { COLOR, EFFECTS, MUSIC }
+    private data class ColorSwatch(
+        val key: String,
+        val labelRes: Int,
+        val red: Int,
+        val green: Int,
+        val blue: Int,
+    )
+
+    private data class ScheduleDraft(
+        val powerOn: Boolean = true,
+        val hour: Int? = null,
+        val minute: Int? = null,
+        val daysMask: Int = 0,
+        val enabled: Boolean = true,
+    )
 
     init {
         isFillViewport = true
         setBackgroundColor(ui.background)
         addView(root)
-        root.addView(ui.title(ui.label("lighting.title")))
-        root.addView(ui.space(14))
-        connectionCard.addView(ui.row().apply {
-            addView(TextView(context).apply { text = "●"; textSize = 22f; setTextColor(ui.cyan); gravity = Gravity.CENTER; contentDescription = null }, LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)))
-            addView(ui.space(4))
-            addView(ui.column().apply {
+        headerRow.addView(
+            ui.column().apply {
+                addView(headerTitle)
                 addView(connectionName)
-                addView(connectionStatus)
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(accessoryDetails, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-        })
-        connectionCard.addView(connectionActions)
-        root.addView(connectionCard)
-        root.addView(ui.space(14))
-        Page.values().forEach { item ->
-            val tab = TextView(context).apply {
-                tag = "lighting.tab.${item.name.lowercase()}"
-                text = ui.label("lighting.page.${item.name.lowercase()}")
-                textSize = 14f
-                setAutoSizeTextTypeUniformWithConfiguration(12, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                setTextColor(ui.foreground)
-                gravity = Gravity.CENTER
-                includeFontPadding = false
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                minHeight = ui.dp(44)
-                setPadding(ui.dp(4), 0, ui.dp(4), 0)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { page = item; updatePagePicker(); renderSelected() }
-                accessibilityDelegate = object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.className = Button::class.java.name
-                        info.isSelected = host.isSelected
-                    }
-                }
-            }
-            pageTabs[item] = tab
-            selector.addView(tab, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
-        }
-        updatePagePicker()
-        root.addView(selector)
-        root.addView(ui.space(14))
+                addView(headerSubtitle)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        headerRow.addView(accessoryDetails, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+        root.addView(headerRow)
+        root.addView(ui.space(16))
         root.addView(controls)
         render(client.currentPresentation())
         client.observe { render(it) }
@@ -109,342 +127,952 @@ class LightingPanel(
 
     fun render(value: LightingPresentation) {
         current = value
-        if (Looper.myLooper() != Looper.getMainLooper()) { post { render(value) }; return }
-            val snapshot = value.snapshot
-            connectionName.text = value.alias?.takeIf(String::isNotBlank) ?: snapshot.name ?: ui.label("lighting.default_name")
-            connectionName.tag = "lighting.accessory.name"
-            connectionStatus.text = when {
-                value.permissionMissing -> context.getString(R.string.lighting_bluetooth_permission)
-                snapshot.state is MobileMelkLightingSessionStateDto.Retrying -> (snapshot.state as MobileMelkLightingSessionStateDto.Retrying).let { context.getString(R.string.lighting_retrying, it.attempt.toInt(), maxOf(1, ((it.delayMilliseconds.toLong() + 999) / 1000).toInt())) }
-                snapshot.state is MobileMelkLightingSessionStateDto.Failed -> context.getString(R.string.lighting_failed, (snapshot.state as MobileMelkLightingSessionStateDto.Failed).reason)
-                else -> ui.label("lighting.state." + when (snapshot.state) {
-                    MobileMelkLightingSessionStateDto.Idle -> "idle"
-                    MobileMelkLightingSessionStateDto.Scanning -> "scanning"
-                    MobileMelkLightingSessionStateDto.Connecting -> "connecting"
-                    is MobileMelkLightingSessionStateDto.Retrying -> "retrying"
-                    MobileMelkLightingSessionStateDto.Discovering -> "discovering"
-                    MobileMelkLightingSessionStateDto.Ready -> "ready"
-                    MobileMelkLightingSessionStateDto.Disconnected -> "disconnected"
-                    is MobileMelkLightingSessionStateDto.Failed -> "failed"
-                })
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            post { render(value) }
+            return
+        }
+        val snapshot = value.snapshot
+        val commandStatus = snapshot.commandStatus.toInt()
+        if (commandStatus != lastObservedCommandStatus) {
+            if (commandStatus == COMMAND_CONFIRMED && pendingSchedule != null) {
+                confirmedSchedule = pendingSchedule
+                pendingSchedule = null
+                scheduleError = null
+            } else if (commandStatus == COMMAND_UNCONFIRMED && pendingSchedule != null) {
+                scheduleError = ui.label("lighting.error.schedule_failed")
             }
-            connectionStatus.tag = "lighting.accessory.status"
-            connectionStatus.setTextColor(if (snapshot.state == MobileMelkLightingSessionStateDto.Ready) ui.green else if (snapshot.state is MobileMelkLightingSessionStateDto.Failed || value.error != null) ui.red else ui.muted)
-            connectionActions.removeAllViews()
-            if (value.permissionMissing) connectionActions.addView(ui.action(context.getString(R.string.lighting_enable_bluetooth), primary = true, onClick = onRequestBluetooth))
-            else if (snapshot.state != MobileMelkLightingSessionStateDto.Ready) connectionActions.addView(ui.action(ui.label("lighting.choose_accessory"), primary = true, onClick = { showPairing() }))
-            val error = value.error
-            if (error != null) connectionActions.addView(ui.text(error, 13f, color = ui.orange).apply { setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(4)) })
-            updatePagePicker()
-            if (value.permissionMissing) { controls.removeAllViews(); return }
-            renderSelected()
-    }
-
-    private fun updatePagePicker() {
-        pageTabs.forEach { (item, tab) ->
-            val selected = page == item
-            tab.isSelected = selected
-            tab.typeface = Typeface.create("sans-serif", if (selected) Typeface.BOLD else Typeface.NORMAL)
-            tab.background = if (selected) ui.rounded(10, ui.stroke, outlined = false) else null
+            lastObservedCommandStatus = commandStatus
         }
-    }
 
-    private fun ready() = current?.snapshot?.state == MobileMelkLightingSessionStateDto.Ready && current?.permissionMissing == false
+        val ready = isReady(value)
+        val hasIdentity = value.pairedIdentifier != null || !snapshot.name.isNullOrBlank() || !value.alias.isNullOrBlank()
+        val displayName = value.alias?.takeIf(String::isNotBlank)
+            ?: snapshot.name?.takeIf(String::isNotBlank)
+            ?: ui.label("lighting.default_name")
+        connectionName.text = displayName
+        connectionName.visibility = if (ready || hasIdentity) View.VISIBLE else View.GONE
+        accessoryDetails.visibility = if (value.pairedIdentifier != null || ready) View.VISIBLE else View.GONE
 
-    private fun renderSelected() {
+        headerSubtitle.text = statusSummary(value)
+        headerSubtitle.setTextColor(
+            when {
+                ready -> ui.green
+                snapshot.state is MobileMelkLightingSessionStateDto.Failed || value.error != null -> ui.red
+                else -> ui.muted
+            },
+        )
+
         controls.removeAllViews()
-        val state = current?.requested ?: current?.confirmed ?: defaultState()
-        when (page) {
-            Page.COLOR -> renderColor(state)
-            Page.EFFECTS -> renderEffects(state)
-            Page.MUSIC -> renderMusic(state)
+        if (!ready) {
+            renderPairingOrReconnecting(value)
+            return
         }
-        renderBrightness(state)
-        renderPresets(state)
+        renderReadyControls(value)
     }
 
-    private fun renderColor(state: MobileMelkLightingRestoreStateDto) {
-        val card = card()
-        card.addView(powerControl(state))
-        card.addView(ui.text(ui.label("lighting.solid_color"), 18f, true))
-        val hsv = FloatArray(3).also { Color.RGBToHSV(state.red.toInt(), state.green.toInt(), state.blue.toInt(), it) }
-        val color = LightingColorWheelView(context, hsv[0], hsv[1]) { red, green, blue, final ->
-            client.setSolidColor(red, green, blue, preview = !final)
-        }.apply {
-            contentDescription = ui.label("lighting.color_wheel"); isEnabled = ready()
-            layoutParams = LinearLayout.LayoutParams(-1, ui.dp(248))
+    private fun isReady(value: LightingPresentation): Boolean =
+        value.snapshot.state == MobileMelkLightingSessionStateDto.Ready && !value.permissionMissing
+
+    private fun statusSummary(value: LightingPresentation): String {
+        val snapshot = value.snapshot
+        if (value.permissionMissing) return context.getString(R.string.lighting_bluetooth_permission)
+        val state = snapshot.state
+        if (value.pairedIdentifier == null && state == MobileMelkLightingSessionStateDto.Idle) {
+            return context.getString(R.string.lighting_no_accessory)
         }
-        card.addView(color)
-        card.addView(ui.action(ui.label("lighting.set_white")) { client.setSolidColor(255, 255, 255) }.apply { isEnabled = ready() })
-        controls.addView(card)
+        return when (state) {
+            is MobileMelkLightingSessionStateDto.Retrying ->
+                context.getString(
+                    R.string.lighting_retrying,
+                    state.attempt.toInt(),
+                    maxOf(1, ((state.delayMilliseconds.toLong() + 999) / 1000).toInt()),
+                )
+            is MobileMelkLightingSessionStateDto.Failed ->
+                context.getString(R.string.lighting_failed, state.reason)
+            MobileMelkLightingSessionStateDto.Idle -> ui.label("lighting.state.idle")
+            MobileMelkLightingSessionStateDto.Scanning -> ui.label("lighting.state.scanning")
+            MobileMelkLightingSessionStateDto.Connecting -> ui.label("lighting.state.connecting")
+            MobileMelkLightingSessionStateDto.Discovering -> ui.label("lighting.state.discovering")
+            MobileMelkLightingSessionStateDto.Ready -> ui.label("lighting.state.ready")
+            MobileMelkLightingSessionStateDto.Disconnected -> ui.label("lighting.state.disconnected")
+        }
     }
 
-    private fun powerControl(state: MobileMelkLightingRestoreStateDto): View = ui.row().apply {
-        addView(ui.text(ui.label("lighting.power"), 18f, true), LinearLayout.LayoutParams(0, -2, 1f))
+    private fun renderPairingOrReconnecting(value: LightingPresentation) {
+        val guidanceCard = card().apply { tag = "lighting.pairing.card" }
+        val guidanceText = if (value.permissionMissing) {
+            context.getString(R.string.lighting_bluetooth_permission)
+        } else {
+            context.getString(R.string.lighting_pair_guidance)
+        }
+        guidanceCard.addView(ui.text(guidanceText, 15f, color = ui.muted))
+        value.error?.let { errorMessage ->
+            guidanceCard.addView(ui.space(8))
+            guidanceCard.addView(ui.text(errorMessage, 14f, color = ui.red).apply {
+                tag = "lighting.error"
+            })
+        }
+        controls.addView(guidanceCard)
+        controls.addView(ui.space(14))
+
+        if (value.permissionMissing) {
+            controls.addView(
+                ui.action(context.getString(R.string.lighting_enable_bluetooth), primary = true, onClick = onRequestBluetooth)
+                    .apply { tag = "lighting.enable_bluetooth" },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            return
+        }
+
+        val rememberedId = value.pairedIdentifier
+        if (rememberedId != null) {
+            controls.addView(
+                ui.action(context.getString(R.string.lighting_reconnect), primary = true) {
+                    client.resume(rememberedId)
+                }.apply { tag = "lighting.reconnect" },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            controls.addView(ui.space(10))
+            controls.addView(
+                ui.action(ui.label("lighting.choose_accessory")) { showPairing() }
+                    .apply { tag = "lighting.choose_accessory" },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        } else {
+            if (value.candidates.isNotEmpty()) {
+                val foundCard = card().apply { tag = "lighting.candidates.card" }
+                foundCard.addView(ui.text(ui.label("lighting.pairing.nearby_title"), 15f, true))
+                foundCard.addView(ui.space(8))
+                value.candidates.forEachIndexed { index, candidate ->
+                    if (index > 0) foundCard.addView(ui.divider())
+                    val label = candidate.name?.takeIf(String::isNotBlank) ?: ui.label("lighting.pairing.unknown_name")
+                    foundCard.addView(
+                        ui.action("$label  ·  ${candidate.rssi} dBm") {
+                            client.selectCandidate(candidate.platformIdentifier)
+                        }.apply { tag = "lighting.candidate.${candidate.platformIdentifier}" },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                    )
+                }
+                controls.addView(foundCard)
+                controls.addView(ui.space(12))
+            }
+            controls.addView(
+                ui.action(context.getString(R.string.lighting_find_led_strip), primary = true) {
+                    if (value.snapshot.state == MobileMelkLightingSessionStateDto.Scanning && value.candidates.isNotEmpty()) {
+                        showPairing()
+                    } else {
+                        client.resume()
+                    }
+                }.apply { tag = "lighting.find_strip" },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
+        controls.addView(ui.space(10))
+        controls.addView(
+            ui.action(context.getString(R.string.cancel)) { onCancel() }
+                .apply { tag = "lighting.cancel" },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+    }
+
+    private fun renderReadyControls(value: LightingPresentation) {
+        val state = value.requested ?: value.confirmed ?: defaultReadyState()
+        val confirmed = value.confirmed
+        val commandStatus = value.snapshot.commandStatus.toInt()
+        val anyPending = commandStatus == COMMAND_REQUESTED ||
+            commandStatus == COMMAND_UNCONFIRMED ||
+            confirmed == null ||
+            confirmed != state
+
+        val mainCard = card()
+        val powerPending = isFieldPending(commandStatus, confirmed) { it.powerOn == state.powerOn }
+        mainCard.addView(powerControl(state, powerPending))
+        mainCard.addView(ui.space(14))
+
+        mainCard.addView(
+            ColorStripSampleView(
+                context = context,
+                red = state.red.toInt(),
+                green = state.green.toInt(),
+                blue = state.blue.toInt(),
+                powerOn = state.powerOn,
+            ).apply {
+                tag = "lighting.sample_strip"
+                contentDescription = context.getString(R.string.lighting_sample_strip_description)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(64))
+            },
+        )
+        mainCard.addView(ui.space(14))
+
+        val colorPending = isFieldPending(commandStatus, confirmed) {
+            it.red == state.red && it.green == state.green && it.blue == state.blue &&
+                (it.playback == null || it.playback == MobileLightingPlaybackDto.Solid) &&
+                (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid)
+        }
+        mainCard.addView(colorHeader(colorPending))
+        mainCard.addView(ui.space(10))
+        mainCard.addView(swatchRow(state))
+        if (showCustomColorWheel) {
+            mainCard.addView(ui.space(12))
+            val hsv = FloatArray(3).also {
+                Color.RGBToHSV(state.red.toInt(), state.green.toInt(), state.blue.toInt(), it)
+            }
+            mainCard.addView(
+                LightingColorWheelView(context, hsv[0], hsv[1]) { red, green, blue, final ->
+                    client.setSolidColor(red, green, blue, preview = !final)
+                }.apply {
+                    tag = "lighting.color_wheel"
+                    contentDescription = ui.label("lighting.color_wheel")
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(220))
+                },
+            )
+            mainCard.addView(ui.space(8))
+            mainCard.addView(
+                ui.action(ui.label("lighting.set_white")) { client.setSolidColor(255, 255, 255) }
+                    .apply { tag = "lighting.set_white" },
+            )
+        }
+
+        mainCard.addView(ui.space(16))
+        val brightnessPending = isFieldPending(commandStatus, confirmed) { it.brightness == state.brightness }
+        renderBrightness(mainCard, state, brightnessPending)
+
+        mainCard.addView(ui.space(14))
+        val effectPending = isFieldPending(commandStatus, confirmed) { it.playback == state.playback }
+        renderPrimaryEffectSelector(mainCard, state, effectPending)
+
+        mainCard.addView(ui.space(14))
+        renderScheduleRow(mainCard, commandStatus)
+
+        if (anyPending) {
+            mainCard.addView(ui.space(12))
+            mainCard.addView(
+                ui.column().apply {
+                    tag = "lighting.preview_notice"
+                    background = ui.rounded(14, ui.card)
+                    setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                    val notice = if (commandStatus == COMMAND_UNCONFIRMED) {
+                        context.getString(R.string.lighting_unconfirmed_note)
+                    } else {
+                        context.getString(R.string.lighting_preview_only_note)
+                    }
+                    addView(ui.text(notice, 13f, color = ui.muted))
+                },
+            )
+        } else {
+            mainCard.addView(ui.space(10))
+            mainCard.addView(
+                ui.text(context.getString(R.string.lighting_confirmed_status), 13f, color = ui.green)
+                    .apply { tag = "lighting.confirmed_notice" },
+            )
+        }
+
+        value.error?.let { err ->
+            mainCard.addView(ui.space(8))
+            mainCard.addView(ui.text(err, 13f, color = ui.orange).apply { tag = "lighting.control_error" })
+        }
+        controls.addView(mainCard)
+        controls.addView(ui.space(14))
+        renderPresets(value)
+    }
+
+    private fun isFieldPending(
+        commandStatus: Int,
+        confirmed: MobileMelkLightingRestoreStateDto?,
+        matchesConfirmed: (MobileMelkLightingRestoreStateDto) -> Boolean,
+    ): Boolean {
+        if (commandStatus == COMMAND_REQUESTED) return true
+        if (confirmed == null) return commandStatus == COMMAND_UNCONFIRMED
+        return !matchesConfirmed(confirmed)
+    }
+
+    private fun statusBadge(pending: Boolean, tagValue: String): TextView =
+        ui.text(
+            context.getString(if (pending) R.string.lighting_status_pending else R.string.lighting_status_confirmed),
+            12f,
+            bold = true,
+            color = if (pending) ui.orange else ui.green,
+        ).apply {
+            tag = tagValue
+            setPadding(ui.dp(8), 0, ui.dp(8), 0)
+        }
+
+    private fun powerControl(state: MobileMelkLightingRestoreStateDto, pending: Boolean): View = ui.row().apply {
+        addView(
+            ui.text(ui.label("lighting.power"), 17f, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        addView(statusBadge(pending, "lighting.power.status"))
         val toggle = Switch(context).apply {
-            isChecked = state.powerOn; isEnabled = ready(); contentDescription = ui.label("lighting.power"); tag = "lighting.power"
+            isChecked = state.powerOn
+            isEnabled = true
+            contentDescription = ui.label("lighting.power")
+            tag = "lighting.power"
             setOnCheckedChangeListener { _, checked -> client.setPower(checked) }
         }
         addView(toggle)
     }
 
-    private fun renderBrightness(state: MobileMelkLightingRestoreStateDto) {
-        val card = card()
-        card.addView(ui.row().apply {
-            addView(ui.text(ui.label("lighting.brightness"), 18f, true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ui.text(context.getString(R.string.lighting_percent, state.brightness.toInt()), 14f, color = ui.muted))
-        })
+    private fun colorHeader(pending: Boolean): View = ui.row().apply {
+        addView(
+            ui.text(ui.label("lighting.solid_color"), 16f, true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        addView(statusBadge(pending, "lighting.color.status"))
+        addView(
+            ui.text(
+                context.getString(if (showCustomColorWheel) R.string.lighting_hide_wheel else R.string.lighting_custom_color),
+                13f,
+                bold = true,
+                color = ui.brand,
+            ).apply {
+                tag = "lighting.custom_color_toggle"
+                minHeight = ui.dp(44)
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    showCustomColorWheel = !showCustomColorWheel
+                    current?.let(::render)
+                }
+            },
+        )
+    }
+
+    private fun swatchRow(state: MobileMelkLightingRestoreStateDto): View = ui.row().apply {
+        tag = "lighting.swatches"
+        gravity = Gravity.CENTER_VERTICAL
+        SWATCHES.forEachIndexed { index, swatch ->
+            if (index > 0) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            val selected = (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid) &&
+                state.red.toInt() == swatch.red &&
+                state.green.toInt() == swatch.green &&
+                state.blue.toInt() == swatch.blue
+            val circle = View(context).apply {
+                tag = "lighting.swatch.${swatch.key}"
+                contentDescription = context.getString(swatch.labelRes)
+                isClickable = true
+                isFocusable = true
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(swatch.red, swatch.green, swatch.blue))
+                    setStroke(
+                        ui.dp(if (selected) 3 else 1).coerceAtLeast(1),
+                        if (selected) ui.foreground else ui.stroke,
+                    )
+                }
+                accessibilityDelegate = buttonRole(selected)
+                setOnClickListener { client.setSolidColor(swatch.red, swatch.green, swatch.blue) }
+            }
+            addView(circle, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
+        }
+    }
+
+    private fun renderBrightness(parent: LinearLayout, state: MobileMelkLightingRestoreStateDto, pending: Boolean) {
+        val percentLabel = ui.text(
+            context.getString(R.string.lighting_percent, state.brightness.toInt()),
+            14f,
+            color = ui.muted,
+        ).apply { tag = "lighting.brightness.value" }
+        parent.addView(
+            ui.row().apply {
+                addView(
+                    ui.text(ui.label("lighting.brightness"), 16f, true),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(statusBadge(pending, "lighting.brightness.status"))
+                addView(percentLabel)
+            },
+        )
         val slider = SeekBar(context).apply {
-            max = 100; progress = state.brightness.toInt(); isEnabled = ready()
+            tag = "lighting.brightness"
+            max = 100
+            progress = state.brightness.toInt()
             contentDescription = ui.label("lighting.brightness")
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { if (fromUser) (seekBar?.parent as? LinearLayout)?.let { (it.getChildAt(0) as? LinearLayout)?.let { row -> (row.getChildAt(1) as? TextView)?.text = context.getString(R.string.lighting_percent, progress) } } }
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) percentLabel.text = context.getString(R.string.lighting_percent, progress)
+                }
+
                 override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(seekBar: SeekBar?) { if (ready()) seekBar?.let { client.setBrightness(it.progress) } }
+
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    seekBar?.let { client.setBrightness(it.progress) }
+                }
             })
         }
-        card.addView(slider)
-        controls.addView(card)
+        parent.addView(slider)
     }
 
-    private fun renderEffects(state: MobileMelkLightingRestoreStateDto) {
-        val card = card(); card.addView(powerControl(state)); card.addView(ui.text(ui.label("lighting.patterns"), 18f, true))
-        val patterns = mobileMelkLightingPatternCatalog().filter { it.verified }
-        val groups = mobileMelkLightingEffectGroups()
-        val currentPattern = (state.playback as? MobileLightingPlaybackDto.Effect)?.pattern?.toInt()
-        val groupNames = groups.map { it.name }
-        val selectedGroup = groups.firstOrNull { it.effectIds.any { id -> id.toUByte().toInt() == currentPattern } }?.name ?: groupNames.firstOrNull().orEmpty()
-        val spinner = Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, groupNames)
-            setSelection(groupNames.indexOf(selectedGroup).coerceAtLeast(0)); isEnabled = ready(); contentDescription = ui.label("lighting.pattern_group")
-        }
-        card.addView(spinner)
-        card.addView(ui.text(ui.label("lighting.quick_picks"), 15f, true, ui.muted))
-        val favorites = listOf(1, 16, 22, 75).mapNotNull { id -> patterns.firstOrNull { it.id.toInt() == id } }
-        addPatternRows(card, favorites, currentPattern)
-        card.addView(ui.text(ui.label("lighting.group_patterns"), 15f, true, ui.muted))
-        val rows = ui.column(); card.addView(rows)
-        fun populate() {
-            rows.removeAllViews()
-            val groupName = spinner.selectedItem?.toString()
-            val ids = groups.firstOrNull { it.name == groupName }?.effectIds?.map { it.toUByte().toInt() }?.toSet().orEmpty()
-            addPatternRows(rows, patterns.filter { it.id.toInt() in ids }, currentPattern)
-        }
-        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = populate()
-        }
-        populate()
-        card.addView(ui.text(ui.label("lighting.effect.speed"), 18f, true))
-        card.addView(ui.row().apply {
-            addView(ui.text(ui.label("lighting.slower"), 13f, color = ui.muted)); addView(ui.space(4)); addView(ui.text(ui.label("lighting.faster"), 13f, color = ui.muted))
-        })
-        val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed?.toInt() ?: 128
-        card.addView(SeekBar(context).apply { max = 255; progress = 255 - speed; isEnabled = ready(); contentDescription = ui.label("lighting.effect.speed")
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) = Unit
-                override fun onStartTrackingTouch(s: SeekBar?) = Unit
-                override fun onStopTrackingTouch(s: SeekBar?) { s?.let { client.setEffectSpeed(255 - it.progress) } }
-            }) })
-        controls.addView(card)
-    }
-
-    private fun addPatternRows(parent: LinearLayout, values: List<MobileMelkLightingPatternDto>, selected: Int?) {
-        values.chunked(2).forEach { group ->
-            parent.addView(ui.row().apply { group.forEach { pattern ->
-                val isSelected = pattern.id.toInt() == selected
-                val preview = EffectPreviewView(context, pattern.id.toInt(), pattern.group).apply { layoutParams = LinearLayout.LayoutParams(-1, ui.dp(70)) }
-                val title = ui.text(pattern.name, 14f, true).apply { gravity = Gravity.CENTER; maxLines = 2 }
-                val effectId = ui.text(context.getString(R.string.lighting_effect_id, pattern.id.toInt()), 11f, color = ui.muted).apply { gravity = Gravity.CENTER }
-                val button = ui.column().apply {
-                    tag = "lighting.effect.${pattern.id.toInt()}"; gravity = Gravity.CENTER
-                    setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)); background = ui.rounded(14, if (isSelected) Color.rgb(74, 45, 105) else ui.card)
-                    addView(preview); addView(ui.space(7)); addView(title); addView(effectId)
-                    isEnabled = ready(); isClickable = true; isFocusable = true; contentDescription = "${pattern.name}, ${context.getString(R.string.lighting_effect_id, pattern.id.toInt())}"
-                    accessibilityDelegate = object : View.AccessibilityDelegate() {
-                        override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                            super.onInitializeAccessibilityNodeInfo(host, info); info.className = Button::class.java.name; info.isSelected = isSelected
-                        }
-                    }
-                    setOnClickListener {
-                        val speed = (current?.requested?.playback as? MobileLightingPlaybackDto.Effect)?.speed ?: 128u
-                        client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, speed))
-                    }
-                }
-                addView(button, LinearLayout.LayoutParams(0, ui.dp(132), 1f)); addView(ui.space(5))
-            } })
-        }
-    }
-
-    private fun renderMusic(state: MobileMelkLightingRestoreStateDto) {
-        val card = card(); card.addView(powerControl(state)); card.addView(ui.text(ui.label("lighting.page.music"), 18f, true))
-        val names = listOf("flow_flash", "flash", "rainbow", "snake", "rainbow_2", "pulse", "flow", "pulse_2")
-        val labels = names.map { ui.label("lighting.music.effect.$it") }
-        val playback = state.playback as? MobileLightingPlaybackDto.Music
-        val selection = Spinner(context).apply { adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, labels); setSelection((playback?.effect?.toInt() ?: 0).coerceIn(0, labels.lastIndex)); isEnabled = ready(); contentDescription = ui.label("lighting.music.effect") }
-        card.addView(selection)
-        selection.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            private var initial = true
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (initial) { initial = false; return }
-                client.applyPlayback(MobileLightingPlaybackDto.Music(position.toUByte(), (playback?.sensitivity ?: 50u)))
+    private fun renderPrimaryEffectSelector(
+        parent: LinearLayout,
+        state: MobileMelkLightingRestoreStateDto,
+        pending: Boolean,
+    ) {
+        val verifiedPatterns = mobileMelkLightingPatternCatalog().filter { it.verified }
+        val activeLabel = when (val playback = state.playback) {
+            null, MobileLightingPlaybackDto.Solid -> ui.label("lighting.solid_color")
+            is MobileLightingPlaybackDto.Effect ->
+                verifiedPatterns.firstOrNull { it.id == playback.pattern }?.name
+                    ?: ui.label("lighting.patterns")
+            is MobileLightingPlaybackDto.Music -> {
+                val names = MUSIC_EFFECT_KEYS
+                val key = names.getOrElse(playback.effect.toInt()) { names.first() }
+                ui.label("lighting.music.effect.$key")
             }
         }
-        card.addView(ui.text(ui.label("lighting.sensitivity"), 17f, true))
-        val sensitivity = playback?.sensitivity?.toInt() ?: 50
-        card.addView(SeekBar(context).apply { max = 100; progress = sensitivity; isEnabled = ready(); contentDescription = ui.label("lighting.microphone_sensitivity")
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) = Unit
-                override fun onStartTrackingTouch(s: SeekBar?) = Unit
-                override fun onStopTrackingTouch(s: SeekBar?) { if (ready()) s?.let { client.applyPlayback(MobileLightingPlaybackDto.Music(selection.selectedItemPosition.toUByte(), it.progress.toUByte())) } }
-            }) })
-        card.addView(ui.action(ui.label("lighting.stop_music")) { client.stopMusic() }.apply { isEnabled = ready() })
-        controls.addView(card)
+        parent.addView(
+            ui.row().apply {
+                tag = "lighting.effect.selector"
+                minimumHeight = ui.dp(48)
+                isClickable = true
+                isFocusable = true
+                accessibilityDelegate = buttonRole(false)
+                addView(
+                    ui.column().apply {
+                        addView(ui.text(context.getString(R.string.lighting_effect_mode), 16f, true))
+                        addView(ui.text(activeLabel, 14f, color = ui.muted).apply { tag = "lighting.effect.current" })
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(statusBadge(pending, "lighting.effect.status"))
+                addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+                setOnClickListener { showEffectPicker(state, verifiedPatterns) }
+            },
+        )
+
+        when (val playback = state.playback) {
+            is MobileLightingPlaybackDto.Effect -> {
+                parent.addView(ui.space(8))
+                parent.addView(ui.text(ui.label("lighting.effect.speed"), 14f, true))
+                parent.addView(
+                    ui.row().apply {
+                        addView(ui.text(ui.label("lighting.slower"), 12f, color = ui.muted))
+                        addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                        addView(ui.text(ui.label("lighting.faster"), 12f, color = ui.muted))
+                    },
+                )
+                parent.addView(
+                    SeekBar(context).apply {
+                        tag = "lighting.effect.speed"
+                        max = 255
+                        progress = 255 - playback.speed.toInt()
+                        contentDescription = ui.label("lighting.effect.speed")
+                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                            override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) = Unit
+                            override fun onStartTrackingTouch(s: SeekBar?) = Unit
+                            override fun onStopTrackingTouch(s: SeekBar?) {
+                                s?.let { client.setEffectSpeed(255 - it.progress) }
+                            }
+                        })
+                    },
+                )
+            }
+            is MobileLightingPlaybackDto.Music -> {
+                parent.addView(ui.space(8))
+                parent.addView(ui.text(ui.label("lighting.sensitivity"), 14f, true))
+                parent.addView(
+                    SeekBar(context).apply {
+                        tag = "lighting.music.sensitivity"
+                        max = 100
+                        progress = playback.sensitivity.toInt()
+                        contentDescription = ui.label("lighting.microphone_sensitivity")
+                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                            override fun onProgressChanged(s: SeekBar?, p: Int, user: Boolean) = Unit
+                            override fun onStartTrackingTouch(s: SeekBar?) = Unit
+                            override fun onStopTrackingTouch(s: SeekBar?) {
+                                s?.let {
+                                    client.applyPlayback(
+                                        MobileLightingPlaybackDto.Music(playback.effect, it.progress.toUByte()),
+                                    )
+                                }
+                            }
+                        })
+                    },
+                )
+                parent.addView(ui.action(ui.label("lighting.stop_music")) { client.stopMusic() })
+            }
+            MobileLightingPlaybackDto.Solid, null -> Unit
+        }
     }
 
-    private fun renderPresets(state: MobileMelkLightingRestoreStateDto) {
-        val card = card(); card.addView(ui.text(ui.label("lighting.preset.scenes"), 18f, true))
-        val quick = listOf(Triple("lighting.preset.red", 255, 0 to 0), Triple("lighting.preset.blue", 0, 0 to 255), Triple("lighting.preset.night", 16, 20 to 32))
-        card.addView(ui.row().apply { quick.forEach { (key, red, rest) -> addView(ui.action(ui.label(key)) { client.setSolidColor(red, rest.first, rest.second) }.apply { isEnabled = ready() }, LinearLayout.LayoutParams(0, -2, 1f)) } })
-        current?.presets.orEmpty().forEach { preset ->
+    private fun showEffectPicker(
+        state: MobileMelkLightingRestoreStateDto,
+        verifiedPatterns: List<MobileMelkLightingPatternDto>,
+    ) {
+        val options = buildList {
+            add(ui.label("lighting.solid_color") to {
+                client.applyPlayback(MobileLightingPlaybackDto.Solid)
+            })
+            verifiedPatterns.forEach { pattern ->
+                add("${pattern.name} · ${pattern.group}" to {
+                    val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed ?: 128u
+                    client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, speed))
+                })
+            }
+            MUSIC_EFFECT_KEYS.forEachIndexed { index, key ->
+                add("${ui.label("lighting.page.music")}: ${ui.label("lighting.music.effect.$key")}" to {
+                    val sensitivity = (state.playback as? MobileLightingPlaybackDto.Music)?.sensitivity ?: 50u
+                    client.applyPlayback(MobileLightingPlaybackDto.Music(index.toUByte(), sensitivity))
+                })
+            }
+        }
+        AlertDialog.Builder(context)
+            .setTitle(R.string.lighting_effect_mode)
+            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun renderScheduleRow(parent: LinearLayout, commandStatus: Int) {
+        val scheduleSummary = when {
+            pendingSchedule != null -> formatScheduleSummary(pendingSchedule, R.string.lighting_status_pending)
+            confirmedSchedule != null -> formatScheduleSummary(confirmedSchedule, R.string.lighting_schedule_confirmed_session)
+            else -> context.getString(R.string.lighting_schedule_not_configured)
+        }
+        parent.addView(
+            ui.row().apply {
+                tag = "lighting.schedule.row"
+                minimumHeight = ui.dp(48)
+                isClickable = true
+                isFocusable = true
+                accessibilityDelegate = buttonRole(showScheduleEditor)
+                addView(
+                    ui.column().apply {
+                        addView(ui.text(context.getString(R.string.lighting_schedule_title), 16f, true))
+                        addView(ui.text(scheduleSummary, 13f, color = ui.muted).apply {
+                            tag = "lighting.schedule.summary"
+                        })
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+                setOnClickListener {
+                    showScheduleEditor = !showScheduleEditor
+                    current?.let(::render)
+                }
+            },
+        )
+        if (!showScheduleEditor) return
+
+        val editor = ui.column().apply {
+            tag = "lighting.schedule.editor"
+            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            background = ui.rounded(14, ui.card)
+        }
+        editor.addView(ui.text(context.getString(R.string.lighting_schedule_new_draft_note), 12f, color = ui.muted))
+        editor.addView(ui.space(8))
+        editor.addView(
+            ui.row().apply {
+                addView(
+                    ui.text(context.getString(R.string.lighting_schedule_action_power_on), 14f),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(
+                    Switch(context).apply {
+                        tag = "lighting.schedule.power_on"
+                        isChecked = scheduleDraft.powerOn
+                        setOnCheckedChangeListener { _, checked ->
+                            scheduleDraft = scheduleDraft.copy(powerOn = checked)
+                        }
+                    },
+                )
+            },
+        )
+        editor.addView(
+            ui.row().apply {
+                addView(
+                    ui.text(context.getString(R.string.lighting_schedule_enabled), 14f),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(
+                    Switch(context).apply {
+                        tag = "lighting.schedule.enabled"
+                        isChecked = scheduleDraft.enabled
+                        setOnCheckedChangeListener { _, checked ->
+                            scheduleDraft = scheduleDraft.copy(enabled = checked)
+                        }
+                    },
+                )
+            },
+        )
+        val timeText = scheduleDraft.let { draft ->
+            if (draft.hour != null && draft.minute != null) {
+                String.format(Locale.getDefault(), "%02d:%02d", draft.hour, draft.minute)
+            } else {
+                context.getString(R.string.lighting_schedule_time_unset)
+            }
+        }
+        editor.addView(
+            ui.action(context.getString(R.string.lighting_schedule_pick_time, timeText)) {
+                val now = Calendar.getInstance()
+                val initialHour = scheduleDraft.hour ?: now.get(Calendar.HOUR_OF_DAY)
+                val initialMinute = scheduleDraft.minute ?: now.get(Calendar.MINUTE)
+                TimePickerDialog(context, { _, pickedHour, pickedMinute ->
+                    setScheduleDraftTime(pickedHour, pickedMinute)
+                }, initialHour, initialMinute, true).show()
+            }.apply { tag = "lighting.schedule.pick_time" },
+        )
+        editor.addView(ui.space(6))
+        editor.addView(ui.text(context.getString(R.string.lighting_schedule_repeat_label), 13f, color = ui.muted))
+        editor.addView(
+            ui.row().apply {
+                WEEKDAY_BITS.forEachIndexed { index, (labelRes, bit) ->
+                    val selected = (scheduleDraft.daysMask and bit) != 0
+                    val chip = ui.text(context.getString(labelRes), 12f, bold = selected).apply {
+                        tag = "lighting.schedule.day.$bit"
+                        gravity = Gravity.CENTER
+                        minHeight = ui.dp(40)
+                        background = ui.rounded(8, if (selected) ui.brand else ui.card)
+                        setTextColor(if (selected) Color.BLACK else ui.foreground)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            scheduleDraft = scheduleDraft.copy(daysMask = scheduleDraft.daysMask xor bit)
+                            current?.let(::render)
+                        }
+                    }
+                    addView(chip, LinearLayout.LayoutParams(0, ui.dp(40), 1f).apply {
+                        if (index > 0) marginStart = ui.dp(4)
+                    })
+                }
+            },
+        )
+        scheduleError?.let { err ->
+            editor.addView(ui.space(6))
+            editor.addView(ui.text(err, 13f, color = ui.red).apply { tag = "lighting.schedule.error" })
+        }
+        editor.addView(ui.space(8))
+        editor.addView(
+            ui.action(context.getString(R.string.lighting_schedule_apply), primary = true) {
+                submitScheduleDraft()
+            }.apply { tag = "lighting.schedule.apply" },
+        )
+        parent.addView(editor)
+        if (commandStatus == COMMAND_REQUESTED && pendingSchedule != null) {
+            parent.addView(ui.space(4))
+            parent.addView(statusBadge(true, "lighting.schedule.status"))
+        }
+    }
+
+    internal fun setScheduleDraftTime(hour: Int, minute: Int) {
+        scheduleDraft = scheduleDraft.copy(hour = hour.coerceIn(0, 23), minute = minute.coerceIn(0, 59))
+        scheduleError = null
+        current?.let(::render)
+    }
+
+    internal fun submitScheduleDraft(nowCalendar: Calendar = Calendar.getInstance()): Boolean {
+        val hour = scheduleDraft.hour
+        val minute = scheduleDraft.minute
+        if (hour == null || minute == null) {
+            scheduleError = context.getString(R.string.lighting_schedule_choose_time_first)
+            current?.let(::render)
+            return false
+        }
+        val schedule = MobileMelkScheduleDto(
+            powerOn = scheduleDraft.powerOn,
+            hour = hour.toUByte(),
+            minute = minute.toUByte(),
+            days = scheduleDraft.daysMask.toUByte(),
+            enabled = scheduleDraft.enabled,
+        )
+        val isoWeekday = ((nowCalendar.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1
+        val clock = MobileMelkClockDto(
+            hour = nowCalendar.get(Calendar.HOUR_OF_DAY).toUByte(),
+            minute = nowCalendar.get(Calendar.MINUTE).toUByte(),
+            second = nowCalendar.get(Calendar.SECOND).toUByte(),
+            weekday = isoWeekday.toUByte(),
+        )
+        val accepted = try {
+            onSubmitSchedule?.invoke(schedule, clock) ?: MobileMelkLightingSessionCore().use { session ->
+                session.setSchedule(schedule, clock)
+            }
+        } catch (_: MobileMelkLightingException) {
+            scheduleError = ui.label("lighting.error.schedule_failed")
+            current?.let(::render)
+            return false
+        }
+        if (!accepted) {
+            scheduleError = ui.label("lighting.error.schedule_failed")
+            current?.let(::render)
+            return false
+        }
+        scheduleError = null
+        pendingSchedule = schedule
+        current?.let(::render)
+        return true
+    }
+
+    private fun formatScheduleSummary(schedule: MobileMelkScheduleDto?, stateRes: Int): String {
+        val item = schedule ?: return context.getString(R.string.lighting_schedule_not_configured)
+        val time = String.format(Locale.getDefault(), "%02d:%02d", item.hour.toInt(), item.minute.toInt())
+        val action = context.getString(if (item.powerOn) R.string.on else R.string.off)
+        return "$time · $action · ${context.getString(stateRes)}"
+    }
+
+    private fun renderPresets(value: LightingPresentation) {
+        val card = card()
+        card.addView(ui.text(ui.label("lighting.preset.scenes"), 17f, true))
+        card.addView(ui.space(8))
+        value.presets.forEach { preset ->
             val summary = presetSummary(preset.requested)
             val row = ui.column().apply {
-                tag = "lighting.preset.${preset.name}"; setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-                background = ui.rounded(14); isEnabled = ready(); isClickable = true; isFocusable = true
+                tag = "lighting.preset.${preset.name}"
+                setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+                background = ui.rounded(14)
+                isClickable = true
+                isFocusable = true
                 addView(ui.text(preset.name, 16f, true))
                 addView(ui.text(summary, 13f, color = ui.muted))
                 contentDescription = context.getString(R.string.lighting_preset_accessibility, preset.name, summary)
-                setOnClickListener { if (ready()) client.applyPreset(preset) }
-                setOnLongClickListener { android.app.AlertDialog.Builder(context).setItems(arrayOf(ui.label("lighting.preset.replace"), ui.label("lighting.preset.delete"))) { _, which -> if (which == 0) client.replacePreset(preset.name) else client.removePreset(preset.name) }.show(); true }
-                accessibilityDelegate = object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info); info.className = Button::class.java.name
-                    }
+                setOnClickListener { client.applyPreset(preset) }
+                setOnLongClickListener {
+                    AlertDialog.Builder(context)
+                        .setItems(arrayOf(ui.label("lighting.preset.replace"), ui.label("lighting.preset.delete"))) { _, which ->
+                            if (which == 0) client.replacePreset(preset.name) else client.removePreset(preset.name)
+                        }
+                        .show()
+                    true
                 }
+                accessibilityDelegate = buttonRole(false)
             }
-            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
+            card.addView(
+                row,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = ui.dp(8)
+                },
+            )
         }
-        val name = EditText(context).apply { hint = ui.label("lighting.preset.name"); setSingleLine(true); contentDescription = ui.label("lighting.preset.name") }
-        card.addView(ui.row().apply {
-            addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ui.action(ui.label("lighting.save")) { client.savePreset(name.text.toString()); name.text.clear() }.apply { isEnabled = ready() })
-        })
-        val confirmed = current?.confirmed
-        if (confirmed != null) card.addView(ui.text(context.getString(R.string.lighting_confirmed, confirmed.red.toInt(), confirmed.green.toInt(), confirmed.blue.toInt()), 13f, color = ui.muted))
-        val switch = Switch(context).apply { text = ui.label("lighting.restore.toggle"); isChecked = current?.restoreEnabled == true }
-        // Restore preference is Rust persisted; only expose the switch for a paired identity.
-        if (current?.snapshot?.platformIdentifier != null) {
-            card.addView(switch.apply { isEnabled = true; contentDescription = text; setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) } })
+        val name = EditText(context).apply {
+            hint = ui.label("lighting.preset.name")
+            setSingleLine(true)
+            contentDescription = ui.label("lighting.preset.name")
         }
-        current?.associatedVehicle?.let { card.addView(ui.text(context.getString(R.string.lighting_associated_vehicle, it), 13f, color = ui.muted)) }
+        card.addView(
+            ui.row().apply {
+                addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(
+                    ui.action(ui.label("lighting.save")) {
+                        client.savePreset(name.text.toString())
+                        name.text.clear()
+                    }.apply { tag = "lighting.preset.save" },
+                )
+            },
+        )
+        if (value.snapshot.platformIdentifier != null) {
+            card.addView(
+                Switch(context).apply {
+                    text = ui.label("lighting.restore.toggle")
+                    isChecked = value.restoreEnabled
+                    contentDescription = text
+                    setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) }
+                },
+            )
+        }
+        value.associatedVehicle?.let {
+            card.addView(ui.text(context.getString(R.string.lighting_associated_vehicle, it), 13f, color = ui.muted))
+        }
         controls.addView(card)
     }
 
-    private fun card() = ui.column().apply { setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16)); background = ui.rounded(20); addView(ui.space(2)) }
-    private fun defaultState() = MobileMelkLightingRestoreStateDto(false, 255u, 0u, 0u, 100u, null)
+    private fun card(): LinearLayout = ui.column().apply {
+        setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
+        background = ui.rounded(20)
+        addView(ui.space(2))
+    }
+
+    private fun defaultReadyState() = MobileMelkLightingRestoreStateDto(false, 255u, 255u, 255u, 100u, null)
 
     private fun showPairing() {
         val presentation = current ?: return
-        if (presentation.permissionMissing) { onRequestBluetooth(); return }
+        if (presentation.permissionMissing) {
+            onRequestBluetooth()
+            return
+        }
         val candidates = presentation.candidates
-        val labels = candidates.map { (it.name?.takeIf(String::isNotBlank) ?: ui.label("lighting.pairing.unknown_name")) + "  ·  ${it.rssi} dBm" }.toTypedArray()
+        val labels = candidates.map {
+            (it.name?.takeIf(String::isNotBlank) ?: ui.label("lighting.pairing.unknown_name")) + "  ·  ${it.rssi} dBm"
+        }.toTypedArray()
         if (labels.isEmpty()) {
-            android.app.AlertDialog.Builder(context).setTitle(ui.label("lighting.pairing.nearby_title"))
-                .setMessage(ui.label("lighting.connection.ready_to_scan"))
-                .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> client.resume() }.setNegativeButton(android.R.string.cancel, null).show()
-        } else android.app.AlertDialog.Builder(context).setTitle(ui.label("lighting.pairing.nearby_title"))
-            .setItems(labels) { _, which -> client.selectCandidate(candidates[which].platformIdentifier) }
-            .setNegativeButton(android.R.string.cancel, null).show()
+            AlertDialog.Builder(context)
+                .setTitle(ui.label("lighting.pairing.nearby_title"))
+                .setMessage(context.getString(R.string.lighting_pair_guidance))
+                .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> client.resume() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            AlertDialog.Builder(context)
+                .setTitle(ui.label("lighting.pairing.nearby_title"))
+                .setItems(labels) { _, which -> client.selectCandidate(candidates[which].platformIdentifier) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
     }
 
     private fun showDetails() {
         val presentation = current ?: return
-        if (presentation.pairedIdentifier == null) { showPairing(); return }
+        if (presentation.pairedIdentifier == null) {
+            showPairing()
+            return
+        }
         val name = EditText(context).apply {
-            setSingleLine(true); hint = ui.label("lighting.alias.placeholder"); setText(presentation.alias.orEmpty())
+            setSingleLine(true)
+            hint = ui.label("lighting.alias.placeholder")
+            setText(presentation.alias.orEmpty())
         }
         val content = ui.column().apply {
             setPadding(ui.dp(12), ui.dp(4), ui.dp(12), 0)
             addView(name)
             val restore = Switch(context).apply {
-                text = ui.label("lighting.restore.toggle"); isChecked = presentation.restoreEnabled
+                text = ui.label("lighting.restore.toggle")
+                isChecked = presentation.restoreEnabled
                 setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) }
             }
             addView(restore)
-            addView(ui.text(
-                if (presentation.associatedVehicle != null) context.getString(R.string.lighting_associated_vehicle, presentation.associatedVehicle)
-                else context.getString(R.string.lighting_association_none), 14f, color = ui.muted,
-            ))
+            addView(
+                ui.text(
+                    if (presentation.associatedVehicle != null) {
+                        context.getString(R.string.lighting_associated_vehicle, presentation.associatedVehicle)
+                    } else {
+                        context.getString(R.string.lighting_association_none)
+                    },
+                    14f,
+                    color = ui.muted,
+                ),
+            )
             val selectedVehicle = presentation.selectedVehicle
             if (selectedVehicle != null) {
-                addView(ui.action(
-                    context.getString(if (presentation.associatedVehicle == selectedVehicle) R.string.lighting_association_current else R.string.lighting_association_set_current),
-                ) { client.setAssociatedVehicle(if (presentation.associatedVehicle == selectedVehicle) null else selectedVehicle) })
+                addView(
+                    ui.action(
+                        context.getString(
+                            if (presentation.associatedVehicle == selectedVehicle) {
+                                R.string.lighting_association_current
+                            } else {
+                                R.string.lighting_association_set_current
+                            },
+                        ),
+                    ) {
+                        client.setAssociatedVehicle(
+                            if (presentation.associatedVehicle == selectedVehicle) null else selectedVehicle,
+                        )
+                    },
+                )
             }
             if (presentation.associatedVehicle != null && presentation.associatedVehicle != selectedVehicle) {
-                addView(ui.action(context.getString(R.string.lighting_association_clear)) { client.setAssociatedVehicle(null) })
+                addView(
+                    ui.action(context.getString(R.string.lighting_association_clear)) {
+                        client.setAssociatedVehicle(null)
+                    },
+                )
             }
         }
-        android.app.AlertDialog.Builder(context).setTitle(presentation.alias ?: presentation.snapshot.name ?: ui.label("lighting.default_name"))
+        AlertDialog.Builder(context)
+            .setTitle(presentation.alias ?: presentation.snapshot.name ?: ui.label("lighting.default_name"))
             .setView(content)
             .setPositiveButton(ui.label("lighting.save")) { _, _ -> client.setAlias(name.text.toString()) }
             .setNeutralButton(ui.label("lighting.forget")) { _, _ ->
-                android.app.AlertDialog.Builder(context).setTitle(ui.label("lighting.forget.confirm_title")).setMessage(ui.label("lighting.forget.confirm_message"))
-                    .setNegativeButton(android.R.string.cancel, null).setPositiveButton(ui.label("lighting.forget")) { _, _ -> client.forgetAccessory() }.show()
+                AlertDialog.Builder(context)
+                    .setTitle(ui.label("lighting.forget.confirm_title"))
+                    .setMessage(ui.label("lighting.forget.confirm_message"))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(ui.label("lighting.forget")) { _, _ -> client.forgetAccessory() }
+                    .show()
             }
-            .setNegativeButton(android.R.string.cancel, null).show()
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun presetSummary(requested: MobileMelkLightingRestoreStateDto): String = when (val playback = requested.playback) {
         is MobileLightingPlaybackDto.Effect -> context.getString(
             R.string.lighting_preset_effect_summary,
             mobileMelkLightingPatternCatalog().firstOrNull { it.id == playback.pattern }?.name
-                ?: context.getString(R.string.lighting_unknown_effect, playback.pattern.toInt()),
+                ?: ui.label("lighting.patterns"),
             playback.speed.toInt(),
         )
-        is MobileLightingPlaybackDto.Music -> context.getString(R.string.lighting_preset_music_summary, playback.sensitivity.toInt())
-        MobileLightingPlaybackDto.Solid, null -> context.getString(R.string.lighting_preset_solid_summary, requested.brightness.toInt())
+        is MobileLightingPlaybackDto.Music -> context.getString(
+            R.string.lighting_preset_music_summary,
+            playback.sensitivity.toInt(),
+        )
+        MobileLightingPlaybackDto.Solid, null -> context.getString(
+            R.string.lighting_preset_solid_summary,
+            requested.brightness.toInt(),
+        )
+    }
+
+    private fun buttonRole(selected: Boolean): View.AccessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = Button::class.java.name
+            info.isSelected = selected
+        }
+    }
+
+    private companion object {
+        const val COMMAND_REQUESTED = 1
+        const val COMMAND_CONFIRMED = 2
+        const val COMMAND_UNCONFIRMED = 3
+
+        val MUSIC_EFFECT_KEYS = listOf(
+            "flow_flash", "flash", "rainbow", "snake", "rainbow_2", "pulse", "flow", "pulse_2",
+        )
+
+        val SWATCHES = listOf(
+            ColorSwatch("peach", R.string.lighting_swatch_peach, 255, 138, 80),
+            ColorSwatch("pink", R.string.lighting_swatch_pink, 255, 155, 185),
+            ColorSwatch("lavender", R.string.lighting_swatch_lavender, 190, 150, 255),
+            ColorSwatch("sky", R.string.lighting_swatch_sky, 130, 200, 255),
+            ColorSwatch("mint", R.string.lighting_swatch_mint, 130, 225, 195),
+            ColorSwatch("warm_white", R.string.lighting_swatch_warm_white, 255, 245, 215),
+        )
+
+        val WEEKDAY_BITS = listOf(
+            R.string.lighting_day_mon to 1,
+            R.string.lighting_day_tue to 2,
+            R.string.lighting_day_wed to 4,
+            R.string.lighting_day_thu to 8,
+            R.string.lighting_day_fri to 16,
+            R.string.lighting_day_sat to 32,
+            R.string.lighting_day_sun to 64,
+        )
     }
 }
 
-/** Small static native rendering of the selected reference pattern, matching Swift's preview card role. */
-private class EffectPreviewView(context: Context, private val patternId: Int, private val group: String) : View(context) {
+/** Static illustrative LED dot strip sampling the currently selected color (never derived from effect IDs). */
+private class ColorStripSampleView(
+    context: Context,
+    private val red: Int,
+    private val green: Int,
+    private val blue: Int,
+    private val powerOn: Boolean,
+) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val backgroundRect = RectF()
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val widthPx = this.width.toFloat(); val heightPx = this.height.toFloat()
-        if (widthPx <= 0f || heightPx <= 0f) return
-        paint.color = Color.rgb(18, 18, 22); paint.style = Paint.Style.FILL
-        canvas.drawRoundRect(0f, 0f, widthPx, heightPx, 10f, 10f, paint)
-        val count = 30
-        val paddingX = widthPx * .08f; val paddingY = heightPx * .18f
-        val usableW = widthPx - paddingX * 2; val usableH = heightPx - paddingY * 2
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        backgroundRect.set(0f, 0f, w, h)
+        paint.color = Color.rgb(22, 18, 28)
+        paint.style = Paint.Style.FILL
+        canvas.drawRoundRect(backgroundRect, 16f * resources.displayMetrics.density, 16f * resources.displayMetrics.density, paint)
+
+        val count = 24
+        val padX = w * 0.08f
+        val usableW = w - padX * 2f
+        val dotColor = Color.rgb(red.coerceIn(0, 255), green.coerceIn(0, 255), blue.coerceIn(0, 255))
+        paint.color = dotColor
+        paint.alpha = if (powerOn) 235 else 64
+        val radius = 3f * resources.displayMetrics.density
         for (index in 0 until count) {
-            val progress = index.toFloat() / (count - 1)
-            val (x, y) = when (group) {
-                "Curtain" -> {
-                    val column = (index % 5) / 4f; val fall = (index / 5) / 5f
-                    paddingX + usableW * column to paddingY + usableH * (.18f + kotlin.math.abs(kotlin.math.sin(fall * Math.PI)).toFloat() * .72f)
-                }
-                "Run", "Run Back" -> {
-                    val direction = if (group == "Run Back") 1f - progress else progress
-                    paddingX + usableW * direction to paddingY + usableH * (.5f + kotlin.math.sin((progress * 3 + (patternId % 5) * .4f) * Math.PI).toFloat() * .3f)
-                }
-                "Water", "Flow" -> {
-                    val angle = progress * (if (patternId % 2 == 0) 2.5 else 3.5) * 2 * Math.PI
-                    val radius = minOf(usableW, usableH) * (.12f + progress * .35f)
-                    widthPx / 2 + kotlin.math.cos(angle).toFloat() * radius to heightPx / 2 + kotlin.math.sin(angle).toFloat() * radius * .72f
-                }
-                "Tail" -> paddingX + usableW * progress to paddingY + usableH * (.8f - progress * .55f)
-                else -> paddingX + usableW * progress to paddingY + usableH * (.5f + .3f * kotlin.math.sin(progress * 3 * Math.PI).toFloat())
-            }
-            val hue = ((patternId * 37 + index * 40) % 360).toFloat()
-            paint.color = Color.HSVToColor(floatArrayOf(hue, .9f, 1f))
-            canvas.drawCircle(x, y, uiRadius(), paint)
+            val t = index.toFloat() / (count - 1)
+            val x = padX + usableW * t
+            val y = h * 0.5f + sin(t * 2.0 * PI).toFloat() * (h * 0.22f)
+            canvas.drawCircle(x, y, radius, paint)
         }
+        paint.alpha = 255
     }
-    private fun uiRadius() = 2.5f * resources.displayMetrics.density
 }
 
 /** HSV color wheel with a movable hue/saturation marker and coalesced Rust-owned preview writes. */
@@ -458,19 +1086,29 @@ private class LightingColorWheelView(
     private val bitmap: Bitmap = Bitmap.createBitmap(bitmapSize, bitmapSize, Bitmap.Config.ARGB_8888).also { image ->
         val pixels = IntArray(bitmapSize * bitmapSize)
         val center = (bitmapSize - 1) / 2f
-        val radius = center * .94f
-        for (y in 0 until bitmapSize) for (x in 0 until bitmapSize) {
-            val dx = (x - center) / radius; val dy = (y - center) / radius
-            val distance = kotlin.math.sqrt(dx * dx + dy * dy)
-            if (distance <= 1f) {
-                val hue = ((Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())) + 360.0) % 360.0).toFloat()
-                pixels[y * bitmapSize + x] = Color.HSVToColor(floatArrayOf(hue, distance, 1f))
-            } else pixels[y * bitmapSize + x] = Color.TRANSPARENT
+        val radius = center * 0.94f
+        for (y in 0 until bitmapSize) {
+            for (x in 0 until bitmapSize) {
+                val dx = (x - center) / radius
+                val dy = (y - center) / radius
+                val distance = sqrt(dx * dx + dy * dy)
+                pixels[y * bitmapSize + x] = if (distance <= 1f) {
+                    val hue = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 360.0) % 360.0).toFloat()
+                    Color.HSVToColor(floatArrayOf(hue, distance, 1f))
+                } else {
+                    Color.TRANSPARENT
+                }
+            }
         }
         image.setPixels(pixels, 0, bitmapSize, 0, 0, bitmapSize, bitmapSize)
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 3f * resources.displayMetrics.density }
+    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * resources.displayMetrics.density
+    }
+    private val wheelRect = RectF()
     private var hue = initialHue
     private var saturation = initialSaturation
 
@@ -478,31 +1116,36 @@ private class LightingColorWheelView(
         super.onDraw(canvas)
         val diameter = minOf(width, height).toFloat()
         if (diameter <= 0f) return
-        val left = (width - diameter) / 2f; val top = (height - diameter) / 2f
-        val wheel = android.graphics.RectF(left, top, left + diameter, top + diameter)
-        canvas.drawBitmap(bitmap, null, wheel, paint)
+        val left = (width - diameter) / 2f
+        val top = (height - diameter) / 2f
+        wheelRect.set(left, top, left + diameter, top + diameter)
+        canvas.drawBitmap(bitmap, null, wheelRect, paint)
         val angle = Math.toRadians(hue.toDouble())
-        val radius = diameter * .47f * saturation
-        val x = wheel.centerX() + kotlin.math.cos(angle).toFloat() * radius
-        val y = wheel.centerY() + kotlin.math.sin(angle).toFloat() * radius
+        val radius = diameter * 0.47f * saturation
+        val x = wheelRect.centerX() + cos(angle).toFloat() * radius
+        val y = wheelRect.centerY() + sin(angle).toFloat() * radius
         canvas.drawCircle(x, y, 9f * resources.displayMetrics.density, markerPaint)
     }
 
-    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+    override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false
         when (event.action) {
-            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP -> {
-                val diameter = minOf(width, height).toFloat(); if (diameter <= 0f) return false
-                val cx = width / 2f; val cy = height / 2f
-                val dx = event.x - cx; val dy = event.y - cy
-                val saturationValue = (kotlin.math.sqrt(dx * dx + dy * dy) / (diameter * .47f)).coerceIn(0f, 1f)
-                hue = ((Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())) + 360.0) % 360.0).toFloat()
-                saturation = saturationValue; invalidate()
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                val diameter = minOf(width, height).toFloat()
+                if (diameter <= 0f) return false
+                val cx = width / 2f
+                val cy = height / 2f
+                val dx = event.x - cx
+                val dy = event.y - cy
+                val saturationValue = (sqrt(dx * dx + dy * dy) / (diameter * 0.47f)).coerceIn(0f, 1f)
+                hue = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 360.0) % 360.0).toFloat()
+                saturation = saturationValue
+                invalidate()
                 val rgb = Color.HSVToColor(floatArrayOf(hue, saturation, 1f))
-                onColor(Color.red(rgb), Color.green(rgb), Color.blue(rgb), event.action == android.view.MotionEvent.ACTION_UP)
+                onColor(Color.red(rgb), Color.green(rgb), Color.blue(rgb), event.action == MotionEvent.ACTION_UP)
                 return true
             }
-            android.view.MotionEvent.ACTION_CANCEL -> return true
+            MotionEvent.ACTION_CANCEL -> return true
         }
         return super.onTouchEvent(event)
     }

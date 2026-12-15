@@ -5,10 +5,38 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Bundle
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
-import android.widget.*
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileCaptureEvidenceDto
+import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionLocalPayloadStateDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionOriginDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionPhaseDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionProgressListener
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionSourceDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionStatusDto
+import uniffi.cutout_mobile_ffi.MobileChargingException
+import uniffi.cutout_mobile_ffi.RideDatabaseHandle
+import uniffi.cutout_mobile_ffi.captureDisclosurePhrases
+import uniffi.cutout_mobile_ffi.captureNoteLimitBytes
+import uniffi.cutout_mobile_ffi.captureRemovalResultMessage
+import uniffi.cutout_mobile_ffi.captureScreenshotLimit
+import uniffi.cutout_mobile_ffi.captureScreenshotLimitMessage
+import uniffi.cutout_mobile_ffi.captureSubmissionErrorMessage
+import uniffi.cutout_mobile_ffi.captureSubmissionUnexpectedErrorMessage
+import uniffi.cutout_mobile_ffi.screenshotEvidenceJpegQuality
+import uniffi.cutout_mobile_ffi.screenshotEvidenceMaxEdgePixels
 import java.io.ByteArrayOutputStream
 
 internal fun captureSubmissionOriginLabel(context: Context, origin: MobileCaptureSubmissionOriginDto): String = when (origin) {
@@ -45,20 +73,41 @@ internal class CaptureEvidenceDialog(
         val prepare: () -> MobileCaptureSubmissionStatusDto,
         val send: (String, MobileCaptureSubmissionProgressListener) -> MobileCaptureSubmissionStatusDto,
         val remove: ((String, Boolean) -> MobileCaptureSubmissionStatusDto)? = null,
+        val save: ((String, List<ByteArray>) -> Pair<MobileCaptureSubmissionStatusDto?, MobileCaptureEvidenceDto>)? = null,
     )
 
     private val ui = CutoutUi(context)
     private val content = ui.column()
+    private val localStatusCard = ui.column().apply {
+        tag = "captures.evidence.local_status"
+        background = ui.rounded(16, ui.card)
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+    }
+    private val localFormatRow = ui.text("", 13f, color = ui.muted)
+    private val localPayloadRow = ui.text("", 13f, color = ui.muted).apply {
+        tag = "captures.evidence.local_payload"
+    }
+    private val includedDataRow = ui.text("", 13f, color = ui.muted).apply {
+        tag = "captures.evidence.included_data"
+    }
     private val note = EditText(context).apply {
-        hint = "Add a note"; minLines = 3; maxLines = 6
-        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        hint = context.getString(R.string.capture_evidence_note_hint)
+        minLines = 3
+        maxLines = 6
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         tag = "captures.evidence.note"
     }
     private var noteLimit = captureNoteLimitBytes().toInt()
     private var screenshotLimit = captureScreenshotLimit().toInt()
-    private val count = ui.text("0 / $noteLimit bytes", 13f, color = ui.muted)
+    private val count = ui.text("", 13f, color = ui.muted).apply {
+        tag = "captures.evidence.count"
+    }
     private val images = ui.column()
     private val message = ui.text("", 14f, color = ui.muted).apply { tag = "captures.send.error" }
+    private val receiptSummary = ui.text("", 13f, color = ui.green).apply {
+        tag = "captures.send.receipt"
+        visibility = View.GONE
+    }
     private val sendProgress = CaptureSendProgressView(context)
     private var screenshots = listOf<ByteArray>()
     private var status: MobileCaptureSubmissionStatusDto? = null
@@ -66,28 +115,78 @@ internal class CaptureEvidenceDialog(
     private var dirty = false
     private var loaded = false
     private var dismissed = false
+    private var suppressedProgrammaticTextChange = false
     internal var currentDialog: AlertDialog? = null
         private set
     internal var confirmationDialog: AlertDialog? = null
         private set
     internal var removalConfirmationDialog: AlertDialog? = null
         private set
-    private val add = ui.action("Add screenshots") { pickImages?.invoke(::importImages) }
-    private val save = ui.action("Save note and screenshots") { save() }
+    private val add = ui.action(context.getString(R.string.capture_evidence_add_screenshots_empty)) {
+        pickImages?.invoke(::importImages)
+    }
+    private val save = ui.action(context.getString(R.string.capture_evidence_save)) { save() }.apply {
+        tag = "captures.evidence.save"
+    }
     private val retryLoad = ui.action(context.getString(R.string.capture_retry_notes)) { refresh() }
         .apply { tag = "captures.evidence.retry" }
     private val send = ui.action(context.getString(R.string.capture_review_private_send), primary = true) { review() }
         .apply { tag = "captures.send.review" }
-    private val remove = ui.action("Cancel Send") { removeSent(false) }.apply { tag = "captures.send.remove" }
+    private val retrySend = ui.action(context.getString(R.string.capture_submission_retry_send), primary = true) { review() }
+        .apply {
+            tag = "captures.send.retry"
+            visibility = View.GONE
+        }
+    private val remove = ui.action(context.getString(R.string.capture_evidence_cancel_send)) { removeSent(false) }
+        .apply { tag = "captures.send.remove" }
+
+    fun saveDraftState(): Bundle = Bundle().apply {
+        putString(KEY_DRAFT_NOTE, note.text.toString())
+        putBoolean(KEY_DRAFT_DIRTY, dirty)
+    }
+
+    fun restoreDraftState(savedState: Bundle?) {
+        if (savedState == null) return
+        val restoredNote = savedState.getString(KEY_DRAFT_NOTE)
+        val restoredDirty = savedState.getBoolean(KEY_DRAFT_DIRTY, false)
+        if (restoredDirty && restoredNote != null) {
+            dirty = true
+            setNoteTextPreservingCursor(restoredNote)
+            update()
+        }
+    }
 
     fun show() {
+        dismissed = false
+        content.removeAllViews()
         content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(20))
-        content.addView(note); content.addView(count); content.addView(images)
-        content.addView(add); content.addView(save); content.addView(retryLoad); content.addView(send); content.addView(sendProgress)
-        content.addView(remove); content.addView(message)
-        val dialog = AlertDialog.Builder(context).setTitle("Recording notes")
+        localStatusCard.removeAllViews()
+        localStatusCard.addView(ui.text(context.getString(R.string.capture_evidence_local_section), 14f, true))
+        localStatusCard.addView(ui.space(4))
+        localStatusCard.addView(localFormatRow)
+        localStatusCard.addView(localPayloadRow)
+        localStatusCard.addView(includedDataRow)
+        content.addView(localStatusCard)
+        content.addView(ui.space(12))
+        content.addView(note)
+        content.addView(count)
+        content.addView(images)
+        content.addView(add)
+        content.addView(save)
+        content.addView(retryLoad)
+        content.addView(ui.space(8))
+        content.addView(send)
+        content.addView(retrySend)
+        content.addView(sendProgress)
+        content.addView(receiptSummary)
+        content.addView(remove)
+        content.addView(message)
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(R.string.capture_evidence_dialog_title)
             .setView(ScrollView(context).apply { addView(content) })
-            .setNegativeButton("Close", null).create()
+            .setNegativeButton(R.string.capture_evidence_close, null)
+            .create()
         currentDialog = dialog
         dialog.setOnDismissListener {
             dismissed = true
@@ -95,50 +194,122 @@ internal class CaptureEvidenceDialog(
         }
         dialog.show()
         note.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (!working && loaded) dirty = true
+                if (!suppressedProgrammaticTextChange && !working && loaded) dirty = true
                 update()
             }
-            override fun afterTextChanged(s: Editable?) {}
+
+            override fun afterTextChanged(s: Editable?) = Unit
         })
+        update()
         refresh()
     }
 
     private fun editable(): Boolean = captureEvidenceIsEditable(status?.phase)
 
+    private fun setNoteTextPreservingCursor(value: String) {
+        suppressedProgrammaticTextChange = true
+        try {
+            note.setText(value)
+            note.setSelection(value.length)
+        } finally {
+            suppressedProgrammaticTextChange = false
+        }
+    }
+
     private fun update() {
         val bytes = note.text.toString().toByteArray(Charsets.UTF_8).size
-        count.text = "$bytes / $noteLimit bytes"
+        count.text = context.getString(R.string.capture_evidence_byte_count, bytes, noteLimit)
+        count.setTextColor(if (bytes > noteLimit) ui.red else ui.muted)
         note.isEnabled = loaded && !working && editable()
-        add.text = "Add screenshots (${screenshots.size}/$screenshotLimit)"
+        add.text = context.getString(R.string.capture_evidence_add_screenshots, screenshots.size, screenshotLimit)
         add.isEnabled = loaded && !working && editable() && screenshots.size < screenshotLimit && pickImages != null
         save.isEnabled = loaded && !working && editable() && dirty && bytes <= noteLimit
-        retryLoad.visibility = if (!loaded && !working) android.view.View.VISIBLE else android.view.View.GONE
+        retryLoad.visibility = if (!loaded && !working) View.VISIBLE else View.GONE
         retryLoad.isEnabled = !working
-        send.isEnabled = captureSubmissionEvidenceIsReviewable(loaded, working, dirty) &&
-            captureSubmissionSendOffered(status?.phase)
-        remove.visibility = if (captureSubmissionCancelOffered(status?.phase)) {
-            android.view.View.VISIBLE
+
+        val currentStatus = status
+        localFormatRow.text = if (currentStatus != null) {
+            context.getString(
+                R.string.capture_evidence_format_origin,
+                captureSubmissionOriginLabel(context, currentStatus.origin),
+                captureSubmissionIntegrityLabel(context, currentStatus.integrity),
+            )
         } else {
-            android.view.View.GONE
+            context.getString(R.string.capture_evidence_format_default)
         }
-        remove.text = "Cancel Send"
+        localPayloadRow.text = when (currentStatus?.localPayloadState) {
+            MobileCaptureSubmissionLocalPayloadStateDto.REMOVAL_PENDING ->
+                context.getString(R.string.capture_evidence_local_removal_pending)
+            MobileCaptureSubmissionLocalPayloadStateDto.REMOVED ->
+                context.getString(R.string.capture_sent_local_deleted)
+            MobileCaptureSubmissionLocalPayloadStateDto.RETAINED, null ->
+                context.getString(R.string.capture_evidence_local_retained)
+        }
+        includedDataRow.text = if (currentStatus != null) {
+            val disclosures = buildList {
+                add(context.getString(R.string.capture_evidence_raw_bluetooth))
+                addAll(captureDisclosurePhrases(currentStatus.categories, screenshots.size.toUInt()))
+            }
+            context.getString(R.string.capture_batch_categories, disclosures.joinToString(", "))
+        } else {
+            context.getString(R.string.capture_evidence_included_default)
+        }
+
+        val canReview = captureSubmissionEvidenceIsReviewable(loaded, working, dirty) &&
+            captureSubmissionSendOffered(currentStatus?.phase)
+        val isFailedSend = currentStatus?.phase == MobileCaptureSubmissionPhaseDto.FAILED
+        send.visibility = if (isFailedSend) View.GONE else View.VISIBLE
+        send.isEnabled = canReview
+        retrySend.visibility = if (isFailedSend) View.VISIBLE else View.GONE
+        retrySend.isEnabled = canReview
+
+        remove.visibility = if (captureSubmissionCancelOffered(currentStatus?.phase)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        remove.text = context.getString(R.string.capture_evidence_cancel_send)
         remove.isEnabled = !working
+
+        val receiptId = currentStatus?.receipt?.operationId
+        if (currentStatus?.phase == MobileCaptureSubmissionPhaseDto.SENT && !receiptId.isNullOrBlank()) {
+            receiptSummary.visibility = View.VISIBLE
+            receiptSummary.text = context.getString(R.string.capture_evidence_receipt_confirmed, receiptId)
+        } else {
+            receiptSummary.visibility = View.GONE
+        }
     }
 
     private fun renderImages() {
         images.removeAllViews()
         screenshots.forEachIndexed { index, data ->
-            images.addView(ImageView(context).apply {
-                setImageBitmap(BitmapFactory.decodeByteArray(data, 0, data.size,
-                    BitmapFactory.Options().apply { inSampleSize = 4 }))
-                adjustViewBounds = true; maxHeight = ui.dp(160); contentDescription = "Screenshot ${index + 1}"
-            })
-            if (editable()) images.addView(ui.action("Remove screenshot ${index + 1}") {
-                screenshots = screenshots.filterIndexed { i, _ -> i != index }
-                dirty = true; renderImages(); update()
-            }.apply { isEnabled = !working })
+            images.addView(
+                ImageView(context).apply {
+                    setImageBitmap(
+                        BitmapFactory.decodeByteArray(
+                            data,
+                            0,
+                            data.size,
+                            BitmapFactory.Options().apply { inSampleSize = 4 },
+                        ),
+                    )
+                    adjustViewBounds = true
+                    maxHeight = ui.dp(160)
+                    contentDescription = context.getString(R.string.capture_evidence_screenshot_description, index + 1)
+                },
+            )
+            if (editable()) {
+                images.addView(
+                    ui.action(context.getString(R.string.capture_evidence_remove_screenshot, index + 1)) {
+                        screenshots = screenshots.filterIndexed { i, _ -> i != index }
+                        dirty = true
+                        renderImages()
+                        update()
+                    }.apply { isEnabled = !working },
+                )
+            }
         }
     }
 
@@ -148,12 +319,15 @@ internal class CaptureEvidenceDialog(
         done: (T) -> Unit,
     ) {
         if (working || dismissed) return
-        working = true; update()
+        working = true
+        update()
         charging.withDatabase(operation) { result ->
             if (dismissed) return@withDatabase
             onFinished()
             result.onSuccess(done).onFailure { message.text = captureSubmissionThrowableMessage(it) }
-            working = false; renderImages(); update()
+            working = false
+            renderImages()
+            update()
         }
     }
 
@@ -169,28 +343,64 @@ internal class CaptureEvidenceDialog(
     }
 
     private fun applyEvidence(next: MobileCaptureSubmissionStatusDto?, evidence: MobileCaptureEvidenceDto) {
-        status = next; note.setText(evidence.note); screenshots = evidence.screenshots
-        noteLimit = evidence.noteLimitBytes.toInt(); screenshotLimit = evidence.screenshotLimit.toInt()
-        loaded = true; dirty = false
+        status = next
+        if (!dirty) {
+            setNoteTextPreservingCursor(evidence.note)
+            screenshots = evidence.screenshots
+        }
+        noteLimit = evidence.noteLimitBytes.toInt()
+        screenshotLimit = evidence.screenshotLimit.toInt()
+        loaded = true
         message.text = when (next?.localPayloadState) {
-            MobileCaptureSubmissionLocalPayloadStateDto.REMOVAL_PENDING -> "Received privately · ${next.receipt?.operationId.orEmpty()} · Removing local capture payload"
-            MobileCaptureSubmissionLocalPayloadStateDto.REMOVED -> context.getString(R.string.capture_sent_local_deleted)
-            else -> when (next?.phase) {
-                MobileCaptureSubmissionPhaseDto.SENT -> "Received privately · ${next.receipt?.operationId.orEmpty()}"
-                MobileCaptureSubmissionPhaseDto.CANCELLED -> captureRemovalResultMessage(MobileCaptureSubmissionPhaseDto.CANCELLED)
+            MobileCaptureSubmissionLocalPayloadStateDto.REMOVAL_PENDING ->
+                context.getString(
+                    R.string.capture_evidence_received_removing,
+                    next.receipt?.operationId.orEmpty(),
+                )
+            MobileCaptureSubmissionLocalPayloadStateDto.REMOVED ->
+                context.getString(R.string.capture_sent_local_deleted)
+            MobileCaptureSubmissionLocalPayloadStateDto.RETAINED, null -> when (next?.phase) {
+                MobileCaptureSubmissionPhaseDto.SENT ->
+                    context.getString(R.string.capture_evidence_received, next.receipt?.operationId.orEmpty())
+                MobileCaptureSubmissionPhaseDto.CANCELLED ->
+                    captureRemovalResultMessage(MobileCaptureSubmissionPhaseDto.CANCELLED)
                 else -> ""
             }
         }
     }
 
-    private fun save() {
-        val text = note.text.toString(); val selected = screenshots
-        run({ database -> CaptureSubmissionClientHandle(database).use { client ->
-            val evidence = client.saveEvidence(source, text, selected)
-            client.status(source) to evidence
-        } }) { (next, evidence) ->
-            status = next; note.setText(evidence.note); screenshots = evidence.screenshots
-            dirty = false; message.text = "Saved"
+    internal fun save() {
+        val text = note.text.toString()
+        val bytes = text.toByteArray(Charsets.UTF_8).size
+        if (bytes > noteLimit) {
+            // Preserve unsaved draft text when validation rejects oversized input.
+            message.text = context.getString(R.string.capture_evidence_note_too_long, noteLimit)
+            update()
+            return
+        }
+        val selected = screenshots
+        val testSave = testOperations?.save
+        if (testSave != null) {
+            runTestOperation({ testSave(text, selected) }) { (next, evidence) ->
+                status = next
+                setNoteTextPreservingCursor(evidence.note)
+                screenshots = evidence.screenshots
+                dirty = false
+                message.text = context.getString(R.string.capture_evidence_saved)
+            }
+            return
+        }
+        run({ database ->
+            CaptureSubmissionClientHandle(database).use { client ->
+                val evidence = client.saveEvidence(source, text, selected)
+                client.status(source) to evidence
+            }
+        }) { (next, evidence) ->
+            status = next
+            setNoteTextPreservingCursor(evidence.note)
+            screenshots = evidence.screenshots
+            dirty = false
+            message.text = context.getString(R.string.capture_evidence_saved)
         }
     }
 
@@ -208,13 +418,21 @@ internal class CaptureEvidenceDialog(
     private fun showSendConfirmation(prepared: MobileCaptureSubmissionStatusDto) {
         status = prepared
         val categories = buildList {
-            add("raw Bluetooth evidence, event order and timing")
+            add(context.getString(R.string.capture_evidence_raw_bluetooth))
             addAll(captureDisclosurePhrases(prepared.categories, screenshots.size.toUInt()))
         }
-        val confirmation = AlertDialog.Builder(context).setTitle("Send this capture privately?")
-            .setMessage("Origin: ${captureSubmissionOriginLabel(context, prepared.origin)}. Integrity: ${captureSubmissionIntegrityLabel(context, prepared.integrity)}. Send ${categories.joinToString(", ")} to the CutOut maintainer for protocol support. Music is excluded. A matching receipt starts removal of the local capture payload.")
-            .setNegativeButton("Not now", null)
-            .setPositiveButton("Send privately", null)
+        val confirmation = AlertDialog.Builder(context)
+            .setTitle(R.string.capture_evidence_send_confirm_title)
+            .setMessage(
+                context.getString(
+                    R.string.capture_evidence_send_confirm_message,
+                    captureSubmissionOriginLabel(context, prepared.origin),
+                    captureSubmissionIntegrityLabel(context, prepared.integrity),
+                    categories.joinToString(", "),
+                ),
+            )
+            .setNegativeButton(R.string.capture_evidence_not_now, null)
+            .setPositiveButton(R.string.capture_evidence_send_privately, null)
             .create()
         confirmationDialog = confirmation
         confirmation.setOnShowListener {
@@ -224,17 +442,26 @@ internal class CaptureEvidenceDialog(
                 val listener = sendProgress.begin(prepared.operationId)
                 val test = testOperations
                 if (test != null) {
-                    runTestOperation({ test.send(prepared.operationId, listener) }, onFinished = {
-                        sendProgress.clear()
-                    }) { publishSendResult(it) }
-                } else run({ database ->
-                    val credential = charging.captureCredential()
-                    CaptureSubmissionClientHandle(database).use { client ->
-                        client.sendWithProgress(prepared.operationId, credential.identityId, credential.token, listener)
-                    }
-                }, onFinished = {
-                    sendProgress.clear()
-                }) { publishSendResult(it) }
+                    runTestOperation(
+                        { test.send(prepared.operationId, listener) },
+                        onFinished = { sendProgress.clear() },
+                    ) { publishSendResult(it) }
+                } else {
+                    run(
+                        { database ->
+                            val credential = charging.captureCredential()
+                            CaptureSubmissionClientHandle(database).use { client ->
+                                client.sendWithProgress(
+                                    prepared.operationId,
+                                    credential.identityId,
+                                    credential.token,
+                                    listener,
+                                )
+                            }
+                        },
+                        onFinished = { sendProgress.clear() },
+                    ) { publishSendResult(it) }
+                }
             }
         }
         confirmation.show()
@@ -242,11 +469,12 @@ internal class CaptureEvidenceDialog(
 
     private fun publishSendResult(next: MobileCaptureSubmissionStatusDto) {
         status = next
-        if (next.phase == MobileCaptureSubmissionPhaseDto.SENT && next.receipt != null) {
+        val receipt = next.receipt
+        if (next.phase == MobileCaptureSubmissionPhaseDto.SENT && receipt != null) {
             onReceiptConfirmed()
-            message.text = "Received privately · ${next.receipt!!.operationId} · Removing local capture payload"
+            message.text = context.getString(R.string.capture_evidence_received_removing, receipt.operationId)
         } else {
-            message.text = "Send has not completed. Retry to confirm its receipt."
+            message.text = context.getString(R.string.capture_evidence_send_incomplete)
         }
         onStatusChanged()
     }
@@ -256,12 +484,19 @@ internal class CaptureEvidenceDialog(
 
     private fun <T> runTestOperation(operation: () -> T, onFinished: () -> Unit, done: (T) -> Unit) {
         if (working || dismissed) return
-        working = true; update()
-        runCatching(operation).onSuccess(done).onFailure {
-            message.text = captureSubmissionThrowableMessage(it)
+        working = true
+        update()
+        try {
+            val result = operation()
+            done(result)
+        } catch (error: Exception) {
+            message.text = captureSubmissionThrowableMessage(error)
+        } finally {
+            onFinished()
+            working = false
+            renderImages()
+            update()
         }
-        onFinished()
-        working = false; renderImages(); update()
     }
 
     private fun removeSent(deleting: Boolean) {
@@ -279,9 +514,11 @@ internal class CaptureEvidenceDialog(
             val credential = charging.existingCaptureCredential()
             CaptureSubmissionClientHandle(database).use { client ->
                 if (deleting) {
-                    check(credential != null) { "The existing account is required to delete this sent copy." }
+                    check(credential != null) { context.getString(R.string.capture_evidence_account_required) }
                     client.delete(operation, credential.identityId, credential.token)
-                } else client.cancel(operation, credential?.identityId, credential?.token)
+                } else {
+                    client.cancel(operation, credential?.identityId, credential?.token)
+                }
             }
         }) { next ->
             status = next
@@ -295,30 +532,44 @@ internal class CaptureEvidenceDialog(
             message.text = captureScreenshotLimitMessage()
             return
         }
-        run({ _ -> uris.map { uri ->
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                throw MobileCaptureSubmissionException.InvalidScreenshot()
-            }
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = 1
-                val maxEdge = screenshotEvidenceMaxEdgePixels().toInt()
-                while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > maxEdge) inSampleSize *= 2
-            }
-            val bitmap = context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, options) }
-                ?: throw MobileCaptureSubmissionException.InvalidScreenshot()
-            try {
-                ByteArrayOutputStream().use { output ->
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, screenshotEvidenceJpegQuality().toInt(), output)) {
-                        throw MobileCaptureSubmissionException.InvalidScreenshot()
-                    }
-                    output.toByteArray()
+        run({ _ ->
+            uris.map { uri ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw MobileCaptureSubmissionException.InvalidScreenshot()
                 }
-            } finally { bitmap.recycle() }
-        } }) { imported ->
-            if (screenshots.size + imported.size > screenshotLimit) message.text = captureScreenshotLimitMessage()
-            else { screenshots += imported; dirty = true; message.text = "" }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = 1
+                    val maxEdge = screenshotEvidenceMaxEdgePixels().toInt()
+                    while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > maxEdge) inSampleSize *= 2
+                }
+                val bitmap = context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, options) }
+                    ?: throw MobileCaptureSubmissionException.InvalidScreenshot()
+                try {
+                    ByteArrayOutputStream().use { output ->
+                        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, screenshotEvidenceJpegQuality().toInt(), output)) {
+                            throw MobileCaptureSubmissionException.InvalidScreenshot()
+                        }
+                        output.toByteArray()
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }) { imported ->
+            if (screenshots.size + imported.size > screenshotLimit) {
+                message.text = captureScreenshotLimitMessage()
+            } else {
+                screenshots += imported
+                dirty = true
+                message.text = ""
+            }
         }
+    }
+
+    private companion object {
+        const val KEY_DRAFT_NOTE = "capture.evidence.draft_note"
+        const val KEY_DRAFT_DIRTY = "capture.evidence.draft_dirty"
     }
 }

@@ -1,11 +1,15 @@
 package lol.cutout
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.provider.Settings
-import android.view.View
+import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
@@ -18,12 +22,14 @@ class PhoneAlarmPanel(
 ) : LinearLayout(context) {
     private val ui = CutoutUi(context)
     private val configured = ui.column().apply { tag = "phone-alarm.configured" }
-    private val title = ui.text(context.getString(R.string.phone_alarm_title), 22f, true).apply {
+    private val title = ui.text(context.getString(R.string.phone_alarm_title), 28f, true).apply {
         isAccessibilityHeading = true
+    }
+    private val deviceTitle = ui.text("", 15f, color = ui.muted).apply {
+        tag = "phone-alarm.device-title"
     }
     private val summary = ui.text(context.getString(R.string.phone_alarm_summary), 15f, color = ui.muted)
     private val unavailable = ui.text(context.getString(R.string.phone_alarm_no_device), 15f, color = ui.muted)
-    private val deviceTitle = ui.text("", 17f, true).apply { isAccessibilityHeading = true }
     private val enabled = Switch(context).apply {
         text = context.getString(R.string.phone_alarm_enabled)
         textSize = 17f
@@ -31,8 +37,22 @@ class PhoneAlarmPanel(
         minimumHeight = ui.dp(48)
         tag = "phone-alarm.enabled"
     }
-    private val dutyTitle = ui.text(context.getString(R.string.phone_alarm_pwm_section), 17f, true).apply { isAccessibilityHeading = true }
-    private val dutyValue = ui.text("", 17f, true)
+    private val dutyTitle = ui.text(
+        context.getString(R.string.phone_alarm_pwm_section),
+        14f,
+        true,
+        ui.brand,
+    ).apply { isAccessibilityHeading = true }
+    private val dutyValue = ui.text("", 32f, true).apply {
+        tag = "phone-alarm.pwm-duty.value"
+    }
+    private val dutySlider = SeekBar(context).apply {
+        tag = "phone-alarm.pwm-duty.slider"
+        max = MAX_DUTY_PERCENT - MIN_DUTY_PERCENT
+        contentDescription = context.getString(R.string.phone_alarm_pwm_section)
+        progressTintList = ColorStateList.valueOf(ui.brand)
+        thumbTintList = ColorStateList.valueOf(ui.brand)
+    }
     private val dutyMinus = ui.action("−") { changeDuty(-1) }.apply {
         tag = "phone-alarm.pwm-duty.decrease"
         contentDescription = context.getString(R.string.phone_alarm_decrease_pwm)
@@ -41,59 +61,155 @@ class PhoneAlarmPanel(
         tag = "phone-alarm.pwm-duty.increase"
         contentDescription = context.getString(R.string.phone_alarm_increase_pwm)
     }
-    private val headroom = ui.text("", 17f)
-    private val pwmExplanation = ui.text(context.getString(R.string.phone_alarm_pwm_explanation), 14f, color = ui.muted)
-    private val sourceTitle = ui.text(context.getString(R.string.phone_alarm_source_section), 17f, true).apply { isAccessibilityHeading = true }
-    private val sourceExplanation = ui.text(context.getString(R.string.phone_alarm_source_explanation), 14f, color = ui.muted)
-    private val notificationsTitle = ui.text(context.getString(R.string.phone_alarm_notifications_section), 17f, true).apply { isAccessibilityHeading = true }
-    private val authorization = ui.text("", 15f, color = ui.muted)
+    private val headroom = ui.text("", 15f, color = ui.muted).apply {
+        tag = "phone-alarm.pwm-headroom.value"
+    }
+    private val pwmExplanation = ui.text("", 14f, color = ui.muted)
+    private val sourceExplanation = ui.text(
+        resolveString(
+            context,
+            "phone_alarm_source_horizon_explanation",
+            "The phone uses ride data. Vehicle warnings are configured separately.",
+        ),
+        14f,
+        color = ui.muted,
+    ).apply { tag = "phone-alarm.source.explanation" }
+    private val notificationsTitle = ui.text(
+        context.getString(R.string.phone_alarm_notifications_section),
+        17f,
+        true,
+    ).apply { isAccessibilityHeading = true }
+    private val authorization = ui.text("", 14f, color = ui.muted).apply {
+        tag = "phone-alarm.notifications.status"
+    }
+    private val notificationsChevron = ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16)
+    private val notificationsRow = ui.row().apply {
+        tag = "phone-alarm.notifications.row"
+        minimumHeight = ui.dp(48)
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { recoverNotificationsPermission() }
+    }
     private val requestPermission = ui.action(context.getString(R.string.phone_alarm_request_permission), primary = true) {
         client.notePermissionRequestStarted()
         onRequestNotificationPermission()
     }.apply { tag = "phone-alarm.permission.request" }
-    private val openSettings = ui.action(context.getString(R.string.phone_alarm_open_settings)) { openNotificationSettings() }
-        .apply { tag = "phone-alarm.permission.settings" }
+    private val openSettings = ui.action(context.getString(R.string.phone_alarm_open_settings)) {
+        openNotificationSettings()
+    }.apply { tag = "phone-alarm.permission.settings" }
+    private val previewButton = ui.action(
+        resolveString(context, "phone_alarm_preview_button", "Preview alarm"),
+        primary = true,
+    ) { showPreview() }.apply { tag = "phone-alarm.preview" }
+    private val previewCard = ui.column().apply {
+        tag = "phone-alarm.preview-card"
+        background = ui.rounded(18)
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        visibility = GONE
+    }
+    private val previewTitle = ui.text("", 17f, true)
+    private val previewBody = ui.text("", 15f)
+    private val previewNote = ui.text(
+        resolveString(
+            context,
+            "phone_alarm_preview_note",
+            "Preview only. No ride started, no notification sent, and no command sent to your vehicle.",
+        ),
+        13f,
+        color = ui.muted,
+    )
+    private val previewClose = ui.action(
+        resolveString(context, "phone_alarm_preview_close", "Close preview"),
+    ) { dismissPreview() }.apply { tag = "phone-alarm.preview-close" }
     private val error = ui.text("", 14f, color = ui.red)
     private var latest: PhoneAlarmPresentation = client.currentPresentation()
     private var observer: AutoCloseable? = null
     private var rendering = false
+    private var previewVisible = false
 
     init {
         orientation = VERTICAL
         setBackgroundColor(ui.background)
         setPadding(0, 0, 0, 0)
         addView(title)
-        addView(ui.space(8))
+        addView(ui.space(4))
+        addView(deviceTitle)
+        addView(ui.space(4))
         addView(summary)
-        addView(ui.space(24))
+        addView(ui.space(20))
         addView(unavailable)
         unavailable.visibility = GONE
         addView(configured)
-        configured.addView(deviceTitle)
-        configured.addView(ui.space(12))
+
         addCard(listOf(enabled))
-        configured.addView(ui.space(20))
-        configured.addView(dutyTitle)
-        configured.addView(ui.space(10))
-        val dutyLine = ui.row().apply {
-            addView(ui.text(context.getString(R.string.phone_alarm_pwm_duty), 16f), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(dutyValue, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        configured.addView(ui.space(18))
+
+        val thresholdCard = ui.column().apply {
+            background = ui.rounded(18)
+            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
         }
+        thresholdCard.addView(dutyTitle)
+        thresholdCard.addView(ui.space(6))
+        thresholdCard.addView(dutyValue)
+        thresholdCard.addView(ui.space(6))
+        thresholdCard.addView(dutySlider, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        thresholdCard.addView(ui.space(6))
+        thresholdCard.addView(headroom)
+        thresholdCard.addView(ui.space(4))
+        thresholdCard.addView(pwmExplanation)
+        thresholdCard.addView(ui.space(10))
         val controls = ui.row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(dutyMinus, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(dutyMinus, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(8) })
             addView(dutyPlus, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
-        addCard(listOf(dutyLine, controls, headroom, pwmExplanation))
-        configured.addView(ui.space(20))
-        configured.addView(sourceTitle)
-        configured.addView(ui.space(10))
+        thresholdCard.addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        configured.addView(thresholdCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        configured.addView(ui.space(14))
         addCard(listOf(sourceExplanation))
-        configured.addView(ui.space(20))
-        configured.addView(notificationsTitle)
-        configured.addView(ui.space(10))
-        addCard(listOf(authorization, requestPermission, openSettings))
+
+        configured.addView(ui.space(16))
+        val notificationLabels = ui.column().apply {
+            addView(notificationsTitle)
+            addView(ui.space(2))
+            addView(authorization)
+        }
+        notificationsRow.addView(ui.icon(CutoutSymbol.BELL, ui.brand, 22))
+        notificationsRow.addView(
+            notificationLabels,
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12) },
+        )
+        notificationsRow.addView(notificationsChevron)
+        addCard(listOf(notificationsRow, requestPermission, openSettings))
+
+        configured.addView(ui.space(18))
+        configured.addView(previewButton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        configured.addView(ui.space(12))
+
+        previewCard.addView(previewTitle)
+        previewCard.addView(ui.space(4))
+        previewCard.addView(previewBody)
+        previewCard.addView(ui.space(6))
+        previewCard.addView(previewNote)
+        previewCard.addView(ui.space(12))
+        previewCard.addView(previewClose, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        configured.addView(previewCard, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
         addView(error)
+
+        dutySlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (rendering || !fromUser) return
+                val next = (progress + MIN_DUTY_PERCENT).coerceIn(MIN_DUTY_PERCENT, MAX_DUTY_PERCENT)
+                val current = latest.preferences?.pwmDutyPercent?.toInt()
+                if (next != current) client.setPwmDutyPercent(next)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
         enabled.setOnCheckedChangeListener { _, checked ->
             if (rendering) return@setOnCheckedChangeListener
             if (checked && !latest.canSchedule) {
@@ -116,34 +232,73 @@ class PhoneAlarmPanel(
             val hasSettings = settings != null
             unavailable.visibility = if (hasSettings) GONE else VISIBLE
             configured.visibility = if (hasSettings) VISIBLE else GONE
-            deviceTitle.text = value.deviceLabel.orEmpty()
+            val label = value.deviceLabel.orEmpty()
+            deviceTitle.text = label
+            deviceTitle.visibility = if (label.isBlank()) GONE else VISIBLE
+            summary.visibility = if (hasSettings && label.isNotBlank()) GONE else VISIBLE
+            if (!hasSettings) previewVisible = false
             settings?.let { renderPreferences(it) }
             authorization.text = context.getString(authorizationString(value.authorization))
+            val needsRecovery = value.permissionRequestAvailable ||
+                value.authorization == AndroidPhoneAlarmAuthorization.DISABLED
+            notificationsRow.isClickable = needsRecovery
+            notificationsChevron.visibility = if (needsRecovery) VISIBLE else GONE
             requestPermission.visibility = if (value.permissionRequestAvailable) VISIBLE else GONE
             openSettings.visibility = if (value.authorization == AndroidPhoneAlarmAuthorization.DISABLED) VISIBLE else GONE
+            previewCard.visibility = if (hasSettings && previewVisible) VISIBLE else GONE
             error.text = value.error.orEmpty()
             error.visibility = if (value.error.isNullOrBlank()) GONE else VISIBLE
         } finally { rendering = false }
     }
 
     private fun renderPreferences(settings: MobilePhoneAlarmPreferencesDto) {
+        val duty = settings.pwmDutyPercent.toInt().coerceIn(MIN_DUTY_PERCENT, MAX_DUTY_PERCENT)
+        val remaining = settings.pwmHeadroomPercent.toInt().coerceIn(0, 99)
         enabled.isChecked = settings.enabled
         enabled.isEnabled = true
-        dutyValue.text = context.getString(R.string.phone_alarm_percent, settings.pwmDutyPercent.toInt())
-        dutyValue.contentDescription = context.getString(R.string.phone_alarm_pwm_duty_value, settings.pwmDutyPercent.toInt())
-        headroom.text = context.getString(R.string.phone_alarm_pwm_headroom_value, settings.pwmHeadroomPercent.toInt())
-        pwmExplanation.text = context.getString(
-            R.string.phone_alarm_pwm_explanation,
-            settings.pwmDutyPercent.toInt(), settings.pwmHeadroomPercent.toInt(),
-        )
-        dutyMinus.isEnabled = settings.pwmDutyPercent.toInt() > 1
-        dutyPlus.isEnabled = settings.pwmDutyPercent.toInt() < 100
+        dutyValue.text = context.getString(R.string.phone_alarm_percent, duty)
+        dutyValue.contentDescription = context.getString(R.string.phone_alarm_pwm_duty_value, duty)
+        val sliderProgress = duty - MIN_DUTY_PERCENT
+        if (dutySlider.progress != sliderProgress) dutySlider.progress = sliderProgress
+        headroom.text = resolveString(
+            context,
+            "phone_alarm_headroom_remaining_short",
+            "%1\$d%% headroom remaining",
+        ).let { pattern ->
+            if (pattern.contains("%1\$d")) String.format(pattern, remaining)
+            else context.getString(R.string.phone_alarm_pwm_headroom_value, remaining)
+        }
+        pwmExplanation.text = context.getString(R.string.phone_alarm_pwm_explanation, duty, remaining)
+        dutyMinus.isEnabled = duty > MIN_DUTY_PERCENT
+        dutyPlus.isEnabled = duty < MAX_DUTY_PERCENT
+        previewTitle.text = context.getString(R.string.phone_alarm_notification_pwm_title)
+        previewBody.text = context.getString(R.string.phone_alarm_notification_pwm_body, duty, remaining)
     }
 
     private fun changeDuty(delta: Int) {
         val current = latest.preferences?.pwmDutyPercent?.toInt() ?: return
-        val next = (current + delta).coerceIn(1, 100)
+        val next = (current + delta).coerceIn(MIN_DUTY_PERCENT, MAX_DUTY_PERCENT)
         if (next != current) client.setPwmDutyPercent(next)
+    }
+
+    private fun showPreview() {
+        if (latest.preferences == null) return
+        previewVisible = true
+        render(latest)
+    }
+
+    private fun dismissPreview() {
+        previewVisible = false
+        render(latest)
+    }
+
+    private fun recoverNotificationsPermission() {
+        if (latest.permissionRequestAvailable) {
+            client.notePermissionRequestStarted()
+            onRequestNotificationPermission()
+        } else if (latest.authorization == AndroidPhoneAlarmAuthorization.DISABLED) {
+            openNotificationSettings()
+        }
     }
 
     private fun authorizationString(value: AndroidPhoneAlarmAuthorization): Int = when (value) {
@@ -159,13 +314,17 @@ class PhoneAlarmPanel(
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { context.startActivity(intent) }
+        try {
+            context.startActivity(intent)
+        } catch (error: ActivityNotFoundException) {
+            Log.w(TAG, "Notification settings activity unavailable", error)
+        }
     }
 
     private fun addCard(children: List<View>) {
         val card = ui.column().apply {
             background = ui.rounded(18)
-            setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8))
+            setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
         }
         children.forEachIndexed { index, child ->
             if (index > 0) card.addView(ui.space(8))
@@ -189,5 +348,17 @@ class PhoneAlarmPanel(
     fun dispose() {
         observer?.close()
         observer = null
+    }
+
+    @Suppress("DiscouragedApi") // Resolves Wave 2 string keys until added to strings.xml.
+    private fun resolveString(context: Context, name: String, fallback: String): String {
+        val id = context.resources.getIdentifier(name, "string", context.packageName)
+        return if (id != 0) context.getString(id) else fallback
+    }
+
+    private companion object {
+        const val TAG = "PhoneAlarmPanel"
+        const val MIN_DUTY_PERCENT = 1
+        const val MAX_DUTY_PERCENT = 100
     }
 }

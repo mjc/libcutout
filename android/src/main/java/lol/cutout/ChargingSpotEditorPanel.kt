@@ -2,15 +2,33 @@ package lol.cutout
 
 import android.app.AlertDialog
 import android.content.Context
+import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileChargingConnectorDto
+import uniffi.cutout_mobile_ffi.MobileChargingCostDto
+import uniffi.cutout_mobile_ffi.MobileChargingInputDto
+import uniffi.cutout_mobile_ffi.MobileChargingPowerDraft
+import uniffi.cutout_mobile_ffi.MobileChargingPowerDraftOriginDto
+import uniffi.cutout_mobile_ffi.MobileChargingPriceBasisDto
+import uniffi.cutout_mobile_ffi.MobileChargingPriceDto
+import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
+import uniffi.cutout_mobile_ffi.MobileChargingSupplyDto
+import uniffi.cutout_mobile_ffi.MobileChargingTermsDto
+import uniffi.cutout_mobile_ffi.MobileChargingValidationDto
+import uniffi.cutout_mobile_ffi.MobileChargingVenueDto
+import uniffi.cutout_mobile_ffi.MobileMapCoordinateDto
+import uniffi.cutout_mobile_ffi.mobileChargingConnectorChoices
+import uniffi.cutout_mobile_ffi.mobileChargingPowerDraft
+import uniffi.cutout_mobile_ffi.mobileChargingPowerVoltageIsValid
+import uniffi.cutout_mobile_ffi.mobileChargingValidateEditor
 import java.math.BigDecimal
 import java.util.Currency
 import java.util.Locale
@@ -25,12 +43,29 @@ class ChargingSpotEditorPanel(
     initialInput: MobileChargingInputDto? = spot?.input,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
+    private val apricotFill = 0xFFFF966E.toInt()
+    private val apricotInk = HorizonTokens.CANVAS
+    private val apricotBorder = 0xFFE07D58.toInt()
     private val body = ui.column()
-    private val latitude = field(context.getString(R.string.charging_latitude), initialCoordinate.latitudeDegrees.toString(), true)
-    private val longitude = field(context.getString(R.string.charging_longitude), initialCoordinate.longitudeDegrees.toString(), true)
-    private val accessNote = field(context.getString(R.string.charging_access_note), initialInput?.accessNote.orEmpty(), false, true)
-    private val name = field(context.getString(R.string.charging_name), initialInput?.name.orEmpty())
-    private val hours = field(context.getString(R.string.charging_hours), initialInput?.hours.orEmpty())
+    private val draftNotice = ui.text(context.getString(R.string.charging_draft_restored), 13f, true, HorizonTokens.PEACH).apply {
+        tag = "charging_editor_draft_banner"
+        visibility = View.GONE
+    }
+    private val latitude = field(context.getString(R.string.charging_latitude), initialCoordinate.latitudeDegrees.toString(), true).apply {
+        tag = "charging_editor_latitude"
+    }
+    private val longitude = field(context.getString(R.string.charging_longitude), initialCoordinate.longitudeDegrees.toString(), true).apply {
+        tag = "charging_editor_longitude"
+    }
+    private val accessNote = field(context.getString(R.string.charging_access_note), initialInput?.accessNote.orEmpty(), false, true).apply {
+        tag = "charging_editor_access_note"
+    }
+    private val name = field(context.getString(R.string.charging_name), initialInput?.name.orEmpty()).apply {
+        tag = "charging_editor_name"
+    }
+    private val hours = field(context.getString(R.string.charging_hours), initialInput?.hours.orEmpty()).apply {
+        tag = "charging_editor_hours"
+    }
     private val price = field(context.getString(R.string.charging_price), initialInput?.price?.let(::priceText).orEmpty(), true)
     private val currency = field(context.getString(R.string.charging_currency), initialInput?.price?.currency ?: "USD")
     private val issue = ui.text("", 14f, false, ui.red)
@@ -50,8 +85,9 @@ class ChargingSpotEditorPanel(
     init {
         clipToPadding = false
         body.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(20))
-        addView(body, LayoutParams(-1, -2))
+        addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         body.addView(ui.text(context.getString(if (spot == null) R.string.charging_add else R.string.charging_edit), 24f, true))
+        body.addView(draftNotice, spaced())
         body.addView(latitude, spaced())
         body.addView(longitude, spaced())
         body.addView(accessNote, spaced())
@@ -70,10 +106,26 @@ class ChargingSpotEditorPanel(
         issue.visibility = View.GONE
         body.addView(issue, spaced())
         val actions = ui.row()
-        actions.addView(ui.action(context.getString(R.string.charging_cancel)) { onCancel() },
-            LinearLayout.LayoutParams(0, ui.dp(48), 1f))
-        actions.addView(ui.action(context.getString(R.string.charging_save), true) { save() },
-            LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply { leftMargin = ui.dp(8) })
+        actions.addView(
+            ui.gloveButton(
+                title = context.getString(R.string.charging_cancel),
+                fill = ui.card,
+                textColor = ui.foreground,
+                borderColor = ui.drawerBorder,
+                minHeightDp = 56,
+            ) { onCancel() }.apply { tag = "charging_editor_cancel" },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        actions.addView(
+            ui.gloveButton(
+                title = context.getString(R.string.charging_save),
+                fill = apricotFill,
+                textColor = apricotInk,
+                borderColor = apricotBorder,
+                minHeightDp = 56,
+            ) { save() }.apply { tag = "charging_editor_save" },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = ui.dp(10) },
+        )
         body.addView(actions, spaced())
         initialInput?.supplies.orEmpty().forEach(::addRestoredSupply)
         if (initialInput?.supplies.isNullOrEmpty()) {
@@ -81,6 +133,84 @@ class ChargingSpotEditorPanel(
         }
         updateCost()
         updateSelectors()
+    }
+
+    fun setDraftRestoredNotice(visible: Boolean) {
+        draftNotice.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun saveDraftState(): Bundle = Bundle().apply {
+        putInt(DRAFT_VERSION_KEY, DRAFT_VERSION)
+        putString(KEY_LAT, latitude.text?.toString().orEmpty())
+        putString(KEY_LON, longitude.text?.toString().orEmpty())
+        putString(KEY_ACCESS_NOTE, accessNote.text?.toString().orEmpty())
+        putString(KEY_NAME, name.text?.toString().orEmpty())
+        putString(KEY_HOURS, hours.text?.toString().orEmpty())
+        putString(KEY_COST, cost.name)
+        venue?.let { putString(KEY_VENUE, it.name) }
+        terms?.let { putString(KEY_TERMS, it.name) }
+        putString(KEY_PRICE, price.text?.toString().orEmpty())
+        putString(KEY_CURRENCY, currency.text?.toString().orEmpty())
+        priceBasis?.let { putString(KEY_BASIS, it.name) }
+        if (issue.visibility == View.VISIBLE && !issue.text.isNullOrBlank()) {
+            putString(KEY_ISSUE, issue.text.toString())
+        }
+        putInt(KEY_SCROLL_Y, scrollY)
+        putInt(KEY_SUPPLY_COUNT, supplyRows.size)
+        supplyRows.forEachIndexed { index, row ->
+            putBundle("$KEY_SUPPLY_PREFIX$index", row.saveDraftState())
+        }
+    }
+
+    fun restoreDraftState(saved: Bundle?) {
+        if (saved == null || saved.getInt(DRAFT_VERSION_KEY, 0) != DRAFT_VERSION) return
+        latitude.setText(saved.getString(KEY_LAT).orEmpty())
+        longitude.setText(saved.getString(KEY_LON).orEmpty())
+        accessNote.setText(saved.getString(KEY_ACCESS_NOTE).orEmpty())
+        name.setText(saved.getString(KEY_NAME).orEmpty())
+        hours.setText(saved.getString(KEY_HOURS).orEmpty())
+        cost = saved.getString(KEY_COST)?.let { value ->
+            MobileChargingCostDto.entries.firstOrNull { it.name == value }
+        } ?: MobileChargingCostDto.FREE
+        venue = saved.getString(KEY_VENUE)?.let { value ->
+            MobileChargingVenueDto.entries.firstOrNull { it.name == value }
+        }
+        terms = saved.getString(KEY_TERMS)?.let { value ->
+            MobileChargingTermsDto.entries.firstOrNull { it.name == value }
+        }
+        price.setText(saved.getString(KEY_PRICE).orEmpty())
+        currency.setText(saved.getString(KEY_CURRENCY).orEmpty().ifEmpty { "USD" })
+        priceBasis = saved.getString(KEY_BASIS)?.let { value ->
+            MobileChargingPriceBasisDto.entries.firstOrNull { it.name == value }
+        }
+        val restoredIssue = saved.getString(KEY_ISSUE)
+        if (!restoredIssue.isNullOrBlank()) {
+            showIssue(restoredIssue)
+        } else {
+            issue.text = ""
+            issue.visibility = View.GONE
+        }
+
+        supplyRows.toList().forEach { row ->
+            supplies.removeView(row.root)
+            supplyRows.remove(row)
+            row.close()
+        }
+        val supplyCount = saved.getInt(KEY_SUPPLY_COUNT, 0).coerceIn(0, 8)
+        for (index in 0 until supplyCount) {
+            val rowBundle = saved.getBundle("$KEY_SUPPLY_PREFIX$index") ?: continue
+            val base = mobileChargingPowerDraft(countryCode, venue == MobileChargingVenueDto.EV_CHARGING_STATION)
+            val draft = base.edit(null)
+            base.close()
+            addPowerRow(draft, null)
+            supplyRows.lastOrNull()?.restoreDraftState(rowBundle)
+        }
+        updateCost()
+        updateSelectors()
+        val targetScroll = saved.getInt(KEY_SCROLL_Y, 0).coerceAtLeast(0)
+        if (targetScroll > 0) {
+            post { scrollTo(0, targetScroll) }
+        }
     }
 
     fun close() {
@@ -427,6 +557,55 @@ class ChargingSpotEditorPanel(
             draft.close()
         }
 
+        fun saveDraftState(): Bundle = Bundle().apply {
+            putString(ROW_VOLTAGE, voltage.text?.toString().orEmpty())
+            putString(ROW_OUTLETS, outletCount.text?.toString().orEmpty())
+            putBoolean(ROW_SUGGESTED, isSuggested())
+            putBoolean(ROW_CONFIRMED, draft.snapshot().includedSupply != null)
+            putInt(ROW_CONNECTOR_COUNT, selectedConnectors.size)
+            selectedConnectors.forEachIndexed { index, connector ->
+                val itemBundle = Bundle()
+                when (connector) {
+                    is MobileChargingConnectorDto.Other -> {
+                        itemBundle.putBoolean(ROW_CONN_IS_OTHER, true)
+                        itemBundle.putString(ROW_CONN_OTHER_LABEL, connector.label)
+                    }
+                    else -> {
+                        itemBundle.putBoolean(ROW_CONN_IS_OTHER, false)
+                        itemBundle.putInt(ROW_CONN_CATALOG_INDEX, ChargingConnectorArtwork.catalog.indexOf(connector))
+                    }
+                }
+                putBundle("$ROW_CONN_PREFIX$index", itemBundle)
+            }
+        }
+
+        fun restoreDraftState(saved: Bundle) {
+            applying = true
+            voltage.setText(saved.getString(ROW_VOLTAGE).orEmpty())
+            outletCount.setText(saved.getString(ROW_OUTLETS).orEmpty())
+            selectedConnectors.clear()
+            val count = saved.getInt(ROW_CONNECTOR_COUNT, 0).coerceAtLeast(0)
+            for (index in 0 until count) {
+                val itemBundle = saved.getBundle("$ROW_CONN_PREFIX$index") ?: continue
+                if (itemBundle.getBoolean(ROW_CONN_IS_OTHER, false)) {
+                    val label = itemBundle.getString(ROW_CONN_OTHER_LABEL)?.ifBlank { null } ?: continue
+                    selectedConnectors += MobileChargingConnectorDto.Other(label)
+                } else {
+                    val catalogIdx = itemBundle.getInt(ROW_CONN_CATALOG_INDEX, -1)
+                    ChargingConnectorArtwork.catalog.getOrNull(catalogIdx)?.let { selectedConnectors += it }
+                }
+            }
+            setConnectorLabel()
+            applying = false
+            if (saved.getBoolean(ROW_SUGGESTED, false)) {
+                val base = mobileChargingPowerDraft(countryCode, false)
+                replaceDraft(if (saved.getBoolean(ROW_CONFIRMED, false)) base.confirm().also { base.close() } else base)
+            } else {
+                syncManualEdit()
+            }
+            refreshConfirm()
+        }
+
         fun isSuggested(): Boolean = draft.snapshot().origin == MobileChargingPowerDraftOriginDto.SUGGESTED
 
         fun setCountry(code: String?) {
@@ -605,4 +784,34 @@ class ChargingSpotEditorPanel(
     }
 
     private fun connectorText(value: MobileChargingConnectorDto): String = ChargingConnectorArtwork.label(ui, value)
+
+    private companion object {
+        const val DRAFT_VERSION = 1
+        const val DRAFT_VERSION_KEY = "charging_editor.v"
+        const val KEY_LAT = "charging_editor.lat"
+        const val KEY_LON = "charging_editor.lon"
+        const val KEY_ACCESS_NOTE = "charging_editor.access_note"
+        const val KEY_NAME = "charging_editor.name"
+        const val KEY_HOURS = "charging_editor.hours"
+        const val KEY_COST = "charging_editor.cost"
+        const val KEY_VENUE = "charging_editor.venue"
+        const val KEY_TERMS = "charging_editor.terms"
+        const val KEY_PRICE = "charging_editor.price"
+        const val KEY_CURRENCY = "charging_editor.currency"
+        const val KEY_BASIS = "charging_editor.basis"
+        const val KEY_ISSUE = "charging_editor.issue"
+        const val KEY_SCROLL_Y = "charging_editor.scroll_y"
+        const val KEY_SUPPLY_COUNT = "charging_editor.supply_count"
+        const val KEY_SUPPLY_PREFIX = "charging_editor.supply_"
+
+        const val ROW_VOLTAGE = "row.voltage"
+        const val ROW_OUTLETS = "row.outlets"
+        const val ROW_SUGGESTED = "row.suggested"
+        const val ROW_CONFIRMED = "row.confirmed"
+        const val ROW_CONNECTOR_COUNT = "row.conn_count"
+        const val ROW_CONN_PREFIX = "row.conn_"
+        const val ROW_CONN_IS_OTHER = "row.conn.other"
+        const val ROW_CONN_OTHER_LABEL = "row.conn.label"
+        const val ROW_CONN_CATALOG_INDEX = "row.conn.idx"
+    }
 }

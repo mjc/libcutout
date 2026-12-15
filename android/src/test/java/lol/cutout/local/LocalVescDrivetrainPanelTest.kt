@@ -1,6 +1,7 @@
 package lol.cutout.local
 
 import android.app.Activity
+import android.os.Looper
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
@@ -8,15 +9,50 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
-import lol.cutout.*
-import org.junit.Assert.*
+import lol.cutout.AndroidBleClient
+import lol.cutout.BlePresentation
+import lol.cutout.CutoutApplication
+import lol.cutout.CutoutUi
+import lol.cutout.DrivetrainPanel
+import lol.cutout.MainActivity
+import lol.cutout.NativeReceipt
+import lol.cutout.PevSession
+import lol.cutout.R
+import lol.cutout.SettingsPanel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileDeviceIdentityDto
+import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileSessionOutputDto
+import uniffi.cutout_mobile_ffi.MobileSettingsDto
+import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
+import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
+import uniffi.cutout_mobile_ffi.MobileVescApplicationQueryStateDto
+import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
+import uniffi.cutout_mobile_ffi.MobileVescDrivetrainException
+import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -27,14 +63,12 @@ class LocalVescDrivetrainPanelTest {
     /** Host UI proof with simulated BLE observations; selection and saves use production owners. */
     @Test
     @Config(qualifiers = "w430dp-h932dp-night-xhdpi")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun mainActivitySelectsEskateOpensTuneAndReopensTheDurableDrivetrain() {
         val host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
         var activity = host.get()
         val app = activity.application as CutoutApplication
         val client = app.bluetooth
-        // Only the BLE observation is simulated. The Activity, dialog, native callbacks,
-        // Rust session and database owner remain the production instances.
         client.observe(null)
         client.stopScan()
         awaitResult<Boolean> { client.diagnosticRecordingEnabled(it) }.getOrThrow()
@@ -45,10 +79,11 @@ class LocalVescDrivetrainPanelTest {
         val token = standardVesc(state, id)
         fun observeFixture() {
             val current = checkNotNull(state.deviceSessionSnapshot().connection.token)
-            val frame = BlePresentation(session = state.deviceSessionSnapshot(),
-                telemetry = state.connectionTelemetrySnapshot(current), settings = state.settings())
-            // Recreation reads the application-owned BLE frame before attaching the
-            // Activity observer. Simulate that retained observation at its owner too.
+            val frame = BlePresentation(
+                session = state.deviceSessionSnapshot(),
+                telemetry = state.connectionTelemetrySnapshot(current),
+                settings = state.settings(),
+            )
             val owner = org.robolectric.util.ReflectionHelpers.getField<android.os.Handler>(client, "owner")
             awaitResult<Unit> { done ->
                 check(owner.post {
@@ -91,27 +126,35 @@ class LocalVescDrivetrainPanelTest {
             assertTrue(speed.isShown)
             assertEquals(CutoutUi(activity).label("ride.hero.value.unavailable"), speed.text.toString())
             assertEquals("--", speed.text.toString())
-            NativeSurfaceCapture.save(activity.window.decorView, "host-main-eskate-ride-missing-geometry",
-                widthDp = 430, heightDp = 932)
+            NativeSurfaceCapture.save(
+                activity.window.decorView,
+                "host-main-eskate-ride-missing-geometry",
+                widthDp = 430,
+                heightDp = 932,
+            )
             val openTune = checkNotNull(activity.window.decorView.findViewWithTag<View>("ride.open-tune"))
             assertTrue(openTune.isShown)
             assertTrue(openTune.performClick())
             val editor = checkNotNull(activity.window.decorView.findViewWithTag<View>("vesc.drivetrain.editor"))
             assertTrue(editor.isShown)
-            awaitEnabled(editor)
+            awaitEnabled(editor, "vesc.drivetrain.review")
             field(editor, "wheel-diameter").setText("90.125")
             field(editor, "motor-pole-pairs").setText("7")
             field(editor, "reduction").setText("2.750")
+            assertTrue(editor.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
+            assertTrue(editor.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
             assertTrue(editor.findViewWithTag<Button>("vesc.drivetrain.save").performClick())
-            awaitEnabled(editor)
+            awaitEnabled(editor, "vesc.drivetrain.review")
             val expected = MobileVescDrivetrainDraft("90.125", "7", "2.75")
             assertEquals(expected, state.connectionVescDrivetrain(token))
             assertEquals("2.75", field(editor, "reduction").text.toString())
-            NativeSurfaceCapture.save(activity.window.decorView, "host-main-eskate-tune-saved",
-                widthDp = 430, heightDp = 932)
+            NativeSurfaceCapture.save(
+                activity.window.decorView,
+                "host-main-eskate-tune-saved",
+                widthDp = 430,
+                heightDp = 932,
+            )
 
-            // A new connection clears the Rust in-memory profile. Its real Tune loader
-            // must recover geometry from the app database, rather than a view draft.
             val reconnected = standardVesc(state, id)
             assertNull(state.connectionVescDrivetrain(reconnected))
             awaitResult<Unit> { done ->
@@ -121,7 +164,7 @@ class LocalVescDrivetrainPanelTest {
                 }, done)
             }.getOrThrow()
             observeFixture()
-            awaitEnabled(editor)
+            awaitEnabled(editor, "vesc.drivetrain.review")
             assertEquals(expected, state.connectionVescDrivetrain(reconnected))
             assertEquals("90.125", field(editor, "wheel-diameter").text.toString())
             assertEquals("2.75", field(editor, "reduction").text.toString())
@@ -136,7 +179,7 @@ class LocalVescDrivetrainPanelTest {
             val recreated = checkNotNull(activity.window.decorView.findViewWithTag<View>("vesc.drivetrain.editor"))
             assertNotSame(editor, recreated)
             assertTrue(recreated.isShown)
-            awaitEnabled(recreated)
+            awaitEnabled(recreated, "vesc.drivetrain.review")
             assertEquals("90.125", field(recreated, "wheel-diameter").text.toString())
             assertEquals("7", field(recreated, "motor-pole-pairs").text.toString())
             assertEquals("2.75", field(recreated, "reduction").text.toString())
@@ -167,28 +210,34 @@ class LocalVescDrivetrainPanelTest {
             val panel = DrivetrainPanel(activity, client::loadVescDrivetrain, client::saveVescDrivetrain)
             activity.setContentView(panel)
             panel.bind(token)
-            awaitEnabled(panel)
+            awaitEnabled(panel, "vesc.drivetrain.review")
             field(panel, "wheel-diameter").setText("90.125")
             field(panel, "motor-pole-pairs").setText("7")
             field(panel, "reduction").setText("2.750")
+            panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick()
+            assertEquals("90.125", panel.findViewWithTag<TextView>("vesc.drivetrain.review.wheel-diameter").text.toString())
+            assertEquals("7", panel.findViewWithTag<TextView>("vesc.drivetrain.review.motor-pole-pairs").text.toString())
+            assertEquals("2.750", panel.findViewWithTag<TextView>("vesc.drivetrain.review.reduction").text.toString())
             panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick()
-            awaitEnabled(panel)
+            awaitEnabled(panel, "vesc.drivetrain.review")
             assertEquals("90.125", field(panel, "wheel-diameter").text.toString())
             assertEquals("2.75", field(panel, "reduction").text.toString())
             val saved = awaitResult<MobileVescDrivetrainDraft?> { client.loadVescDrivetrain(token, it) }.getOrThrow()
             assertEquals("90.125", saved?.wheelDiameterMm)
             field(panel, "reduction").setText("0")
+            panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick()
             panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick()
-            awaitEnabled(panel)
+            awaitEnabled(panel, "vesc.drivetrain.review")
             assertNotNull(field(panel, "reduction").error)
+            // Typed values stay intact after validation failure so the user can correct them.
+            assertEquals("0", field(panel, "reduction").text.toString())
             assertEquals(saved, awaitResult<MobileVescDrivetrainDraft?> { client.loadVescDrivetrain(token, it) }.getOrThrow())
 
-            // A fresh attempt loses its in-memory geometry and must use the same app database.
             val reconnected = standardVesc(state, token.platformIdentifier)
             val reopened = DrivetrainPanel(activity, client::loadVescDrivetrain, client::saveVescDrivetrain)
             activity.setContentView(reopened)
             reopened.bind(reconnected)
-            awaitEnabled(reopened)
+            awaitEnabled(reopened, "vesc.drivetrain.review")
             assertEquals("90.125", field(reopened, "wheel-diameter").text.toString())
             assertEquals("2.75", field(reopened, "reduction").text.toString())
             assertTrue(awaitResult<MobileVescDrivetrainDraft> { done ->
@@ -199,6 +248,69 @@ class LocalVescDrivetrainPanelTest {
             val closed = CountDownLatch(1)
             client.close { closed.countDown() }
             assertTrue(awaitWithMainLooper(closed, 10, TimeUnit.SECONDS))
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun reviewStepRetainsTypedValuesOnValidationFailureAndInvalidatesOnVehicleSwitch() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val first = MobileConnectionAttemptTokenDto(platformIdentifier = "first-board", generation = 1UL)
+            val second = MobileConnectionAttemptTokenDto(platformIdentifier = "second-board", generation = 2UL)
+            val savedAttempts = mutableListOf<MobileConnectionAttemptTokenDto>()
+            val panel = DrivetrainPanel(
+                activity,
+                load = { token, done ->
+                    val draft = if (token == first) {
+                        MobileVescDrivetrainDraft("90", "7", "2.5")
+                    } else {
+                        MobileVescDrivetrainDraft("105", "10", "3.0")
+                    }
+                    done(Result.success(draft))
+                },
+                save = { token, draft, done ->
+                    savedAttempts += token
+                    if (draft.motorPolePairs == "0") {
+                        done(Result.failure(MobileVescDrivetrainException.InvalidMotorPolePairs()))
+                    } else {
+                        done(Result.success(draft))
+                    }
+                },
+            )
+            activity.setContentView(panel)
+            panel.bind(first)
+            field(panel, "wheel-diameter").setText("95")
+            field(panel, "motor-pole-pairs").setText("0")
+            field(panel, "reduction").setText("2.8")
+            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.edit").performClick())
+            assertFalse(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
+            assertEquals("95", field(panel, "wheel-diameter").text.toString())
+            assertEquals("0", field(panel, "motor-pole-pairs").text.toString())
+
+            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
+            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick())
+            assertEquals(1, savedAttempts.size)
+            assertFalse(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
+            assertNotNull(field(panel, "motor-pole-pairs").error)
+            assertEquals("95", field(panel, "wheel-diameter").text.toString())
+            assertEquals("0", field(panel, "motor-pole-pairs").text.toString())
+            assertEquals("2.8", field(panel, "reduction").text.toString())
+
+            field(panel, "motor-pole-pairs").setText("7")
+            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
+            assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
+            // Switching vehicles while reviewing must invalidate the stale review and load the replacement vehicle.
+            panel.bind(second)
+            assertFalse(panel.findViewWithTag<View>("vesc.drivetrain.review-screen").isShown)
+            assertEquals("105", field(panel, "wheel-diameter").text.toString())
+            assertEquals("10", field(panel, "motor-pole-pairs").text.toString())
+            assertEquals("3.0", field(panel, "reduction").text.toString())
+            assertEquals(1, savedAttempts.size)
+        } finally {
             host.pause().stop().destroy()
         }
     }
@@ -249,11 +361,14 @@ class LocalVescDrivetrainPanelTest {
             CutoutSessionStateHandle().use { state ->
                 standardVesc(state, "tune-persistence")
                 var choicesOpened = 0
-                val panel = SettingsPanel(host.get(), "test-owner",
+                val panel = SettingsPanel(
+                    host.get(),
+                    "test-owner",
                     onChooseVehicleKind = { choicesOpened++ },
                     loadDrivetrain = { _, done -> done(Result.success(MobileVescDrivetrainDraft("90.125", "7", "2.75"))) },
                     saveDrivetrain = { _, draft, done -> done(Result.success(draft)) },
-                    submit = { _, _, _, _ -> })
+                    submit = { _, _, _, _ -> },
+                )
                 host.get().setContentView(panel)
                 val value = BlePresentation(session = state.deviceSessionSnapshot())
                 panel.renderVehicleSetup(value)
@@ -283,26 +398,29 @@ class LocalVescDrivetrainPanelTest {
             val second = MobileConnectionAttemptTokenDto(platformIdentifier = "second", generation = 2UL)
             val loads = mutableListOf<(Result<MobileVescDrivetrainDraft?>) -> Unit>()
             val saves = mutableListOf<(Result<MobileVescDrivetrainDraft>) -> Unit>()
-            val panel = DrivetrainPanel(activity,
+            val panel = DrivetrainPanel(
+                activity,
                 load = { _, completed -> loads += completed },
-                save = { _, _, completed -> saves += completed })
+                save = { _, _, completed -> saves += completed },
+            )
             activity.setContentView(panel)
             panel.bind(first)
             loads.removeAt(0)(Result.failure(IllegalStateException("storage unavailable")))
-            assertFalse(panel.findViewWithTag<Button>("vesc.drivetrain.save").isEnabled)
+            assertFalse(panel.findViewWithTag<Button>("vesc.drivetrain.review").isEnabled)
             assertTrue(panel.findViewWithTag<View>("vesc.drivetrain.retry-load").isShown)
             panel.findViewWithTag<View>("vesc.drivetrain.retry-load").performClick()
             loads.removeAt(0)(Result.success(null))
             field(panel, "wheel-diameter").setText("90.125")
             field(panel, "motor-pole-pairs").setText("7")
             field(panel, "reduction").setText("2.750")
+            panel.findViewWithTag<View>("vesc.drivetrain.review").performClick()
             panel.findViewWithTag<View>("vesc.drivetrain.save").performClick()
             panel.bind(second)
             loads.removeAt(0)(Result.success(MobileVescDrivetrainDraft("105.5", "10", "1.125")))
             saves.removeAt(0)(Result.success(MobileVescDrivetrainDraft("90.125", "7", "2.750")))
             assertEquals("105.5", field(panel, "wheel-diameter").text.toString())
             assertEquals("1.125", field(panel, "reduction").text.toString())
-            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.save").isEnabled)
+            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").isEnabled)
         } finally { host.pause().stop().destroy() }
     }
 
@@ -313,12 +431,14 @@ class LocalVescDrivetrainPanelTest {
         try {
             val token = MobileConnectionAttemptTokenDto(platformIdentifier = "comma", generation = 1UL)
             var saved: MobileVescDrivetrainDraft? = null
-            val panel = DrivetrainPanel(activity,
+            val panel = DrivetrainPanel(
+                activity,
                 load = { _, completed -> completed(Result.success(MobileVescDrivetrainDraft("90.125", "7", "2.75"))) },
                 save = { _, draft, completed ->
                     saved = draft
                     completed(Result.success(draft))
-                })
+                },
+            )
             activity.setContentView(panel)
             panel.bind(token)
             val diameter = field(panel, "wheel-diameter")
@@ -333,6 +453,7 @@ class LocalVescDrivetrainPanelTest {
             reduction.setText("2,5")
             assertEquals("210,5", diameter.text.toString())
             assertEquals("2,5", reduction.text.toString())
+            assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.review").performClick())
             assertTrue(panel.findViewWithTag<Button>("vesc.drivetrain.save").performClick())
             assertEquals(MobileVescDrivetrainDraft("210.5", "7", "2.5"), saved)
             assertEquals("210.5", diameter.text.toString())
@@ -348,7 +469,9 @@ class LocalVescDrivetrainPanelTest {
             val attempt = MobileConnectionAttemptTokenDto(platformIdentifier = "draft-wheel", generation = 1UL)
             val persisted = MobileVescDrivetrainDraft("90", "7", "2.5")
             var failNextLoad = false
-            fun panel() = SettingsPanel(activity, "drivetrain-recreation",
+            fun panel() = SettingsPanel(
+                activity,
+                "drivetrain-recreation",
                 loadDrivetrain = { _, done ->
                     if (failNextLoad) {
                         failNextLoad = false
@@ -358,7 +481,8 @@ class LocalVescDrivetrainPanelTest {
                     }
                 },
                 saveDrivetrain = { _, draft, done -> done(Result.success(draft)) },
-                submit = { _, _, _, _ -> })
+                submit = { _, _, _, _ -> },
+            )
             fun show(panel: SettingsPanel, value: BlePresentation) {
                 activity.setContentView(panel)
                 panel.restoreUiState(null)
@@ -453,7 +577,7 @@ class LocalVescDrivetrainPanelTest {
 
     private fun awaitCondition(message: String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val main = shadowOf(Looper.getMainLooper())
         val pause = CountDownLatch(1)
         while (!condition() && System.nanoTime() < deadline) {
             main.idle()
@@ -465,16 +589,16 @@ class LocalVescDrivetrainPanelTest {
 
     private fun field(panel: View, name: String): EditText = checkNotNull(panel.findViewWithTag("vesc.drivetrain.$name"))
 
-    private fun awaitEnabled(panel: View) {
+    private fun awaitEnabled(panel: View, tag: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val main = shadowOf(Looper.getMainLooper())
         val pause = CountDownLatch(1)
-        while (!panel.findViewWithTag<Button>("vesc.drivetrain.save").isEnabled && System.nanoTime() < deadline) {
+        while (!panel.findViewWithTag<Button>(tag).isEnabled && System.nanoTime() < deadline) {
             main.idle()
-            if (!panel.findViewWithTag<Button>("vesc.drivetrain.save").isEnabled) pause.await(10, TimeUnit.MILLISECONDS)
+            if (!panel.findViewWithTag<Button>(tag).isEnabled) pause.await(10, TimeUnit.MILLISECONDS)
         }
         main.idle()
-        assertTrue("Drivetrain callback did not complete", panel.findViewWithTag<Button>("vesc.drivetrain.save").isEnabled)
+        assertTrue("Drivetrain callback did not complete", panel.findViewWithTag<Button>(tag).isEnabled)
     }
 
     private fun <T> awaitResult(start: ((Result<T>) -> Unit) -> Unit): Result<T> {
@@ -491,8 +615,13 @@ class LocalVescDrivetrainPanelTest {
         state.connectionLinkEstablished(token)
         val outputs = mutableListOf<MobileSessionOutputDto>()
         val session = PevSession(state, token, { clock }, { outputs += it }) { _, _, _ -> }
-        session.notification(byteArrayOf(), byteArrayOf(2, 20, 157.toByte(), 7, 1, 2, 97, 98, 99, 49, 50, 51, 0,
-            117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208.toByte(), 3))
+        session.notification(
+            byteArrayOf(),
+            byteArrayOf(
+                2, 20, 157.toByte(), 7, 1, 2, 97, 98, 99, 49, 50, 51, 0,
+                117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208.toByte(), 3,
+            ),
+        )
         val query = outputs.first { it.applicationQuery != null }
         session.applicationQueryReceipt(checkNotNull(query.applicationQuery), 0U, 1U, NativeReceipt.SUBMITTED)
         val awaiting = state.deviceSessionSnapshot().identity?.vescApplicationQuery as MobileVescApplicationQueryStateDto.AwaitingResponse

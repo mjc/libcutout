@@ -1,10 +1,23 @@
 package lol.cutout
 
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileChargingFilterDto
+import uniffi.cutout_mobile_ffi.MobileChargingInputDto
+import uniffi.cutout_mobile_ffi.MobileChargingPageDto
+import uniffi.cutout_mobile_ffi.MobileChargingReconciliation
+import uniffi.cutout_mobile_ffi.MobileChargingResolutionDto
+import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
+import uniffi.cutout_mobile_ffi.MobileChargingStatusDto
+import uniffi.cutout_mobile_ffi.MobileChargingSyncConflictDto
+import uniffi.cutout_mobile_ffi.MobileChargingVoteDto
+import uniffi.cutout_mobile_ffi.MobileChargingWriteReceiptDto
+import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileMapPointCursorDto
+import uniffi.cutout_mobile_ffi.mobileChargingVoteSelection
 
 data class ChargingMapState(
     val spots: List<MobileChargingSpotDto> = emptyList(),
     val selected: MobileChargingSpotDto? = null,
+    val loadingSelectionId: String? = null,
     val cursor: MobileMapPointCursorDto? = null,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
@@ -144,7 +157,7 @@ class ChargingMapController(private val client: AndroidChargingClient) {
         if (disposed) return
         val generation = ++selectionGeneration
         if (id == null) {
-            state = state.copy(selected = null, error = null)
+            state = state.copy(selected = null, loadingSelectionId = null, error = null)
             notifyChanged()
             return
         }
@@ -152,13 +165,14 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             state = state.copy(
                 spots = state.spots.filterNot { it.id == id },
                 selected = null,
+                loadingSelectionId = null,
                 error = null,
             )
             notifyChanged()
             return
         }
         val existing = state.spots.firstOrNull { it.id == id }
-        state = state.copy(selected = existing, error = null)
+        state = state.copy(selected = existing, loadingSelectionId = id, error = null)
         notifyChanged()
         val requestTicket = reconciliation.beginObservation()
         client.withDatabase({ it.chargingSpot(id) }) { result ->
@@ -166,12 +180,13 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             result.fold(
                 onSuccess = { spot ->
                     if (spot == null) {
-                        state = state.copy(selected = null, error = "Charging spot is unavailable.")
+                        state = state.copy(selected = null, loadingSelectionId = null, error = "Charging spot is unavailable.")
                     } else {
+                        state = state.copy(loadingSelectionId = null)
                         applyReadback(requestTicket, spot, establishSelection = true)
                     }
                 },
-                onFailure = { error -> state = state.copy(error = error.message) },
+                onFailure = { error -> state = state.copy(loadingSelectionId = null, error = error.message) },
             )
             notifyChanged()
         }

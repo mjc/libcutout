@@ -4,13 +4,19 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutIcon
 import lol.cutout.DiagnosticCapturePanel
+import lol.cutout.NearbyPev
 import lol.cutout.R
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -18,9 +24,18 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionCategoriesDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionLocalPayloadStateDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionOriginDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionPhaseDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionReceiptDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionSourceDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionStatusDto
+import uniffi.cutout_mobile_ffi.MobileCaptureHistorySubmissionDto
+import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import uniffi.cutout_mobile_ffi.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-night-xhdpi", application = LocalTestApplication::class)
@@ -37,26 +52,43 @@ class LocalDiagnosticCapturePanelTest {
             charging = (activity.application as CutoutApplication).charging,
         )
         val receipt = MobileCaptureSubmissionReceiptDto(
-            operationId = "fixed-operation", sha256 = "a".repeat(64), bytes = 100uL,
+            operationId = "fixed-operation",
+            sha256 = "a".repeat(64),
+            bytes = 100uL,
             receivedAtMilliseconds = 1_700_000_000_000uL,
         )
         val status = MobileCaptureSubmissionStatusDto(
-            operationId = "fixed-operation", phase = MobileCaptureSubmissionPhaseDto.SENT,
-            origin = MobileCaptureSubmissionOriginDto.UNKNOWN, integrity = MobileCaptureIntegrityDto.Unknown,
+            operationId = "fixed-operation",
+            phase = MobileCaptureSubmissionPhaseDto.SENT,
+            origin = MobileCaptureSubmissionOriginDto.UNKNOWN,
+            integrity = MobileCaptureIntegrityDto.Unknown,
             localPayloadState = MobileCaptureSubmissionLocalPayloadStateDto.RETAINED,
             categories = MobileCaptureSubmissionCategoriesDto(
-                deviceIdentifiers = true, location = false, notes = false,
-                annotations = false, settingsObservations = false,
+                deviceIdentifiers = true,
+                location = false,
+                notes = false,
+                annotations = false,
+                settingsObservations = false,
             ),
-            droppedMessages = 0uL, byteCount = 100uL, receipt = receipt, failure = null,
+            droppedMessages = 0uL,
+            byteCount = 100uL,
+            receipt = receipt,
+            failure = null,
         )
         val entry = MobileLiveCaptureHistoryEntryDto(
-            liveCaptureId = "interrupted-id", interrupted = true, integrity = MobileCaptureIntegrityDto.Unknown,
-            recording = null, platformIdentifier = "wheel", startedAtMilliseconds = 100uL,
-            finishedAtMilliseconds = 200uL, eventCount = 1uL, storedBytes = 100uL,
+            liveCaptureId = "interrupted-id",
+            interrupted = true,
+            integrity = MobileCaptureIntegrityDto.Unknown,
+            recording = null,
+            platformIdentifier = "wheel",
+            startedAtMilliseconds = 100uL,
+            finishedAtMilliseconds = 200uL,
+            eventCount = 1uL,
+            storedBytes = 100uL,
             submission = MobileCaptureHistorySubmissionDto(
                 source = MobileCaptureSubmissionSourceDto.LiveCapture("interrupted-id"),
-                sourceArtifactId = "interrupted-id", status = status,
+                sourceArtifactId = "interrupted-id",
+                status = status,
             ),
         )
 
@@ -104,9 +136,52 @@ class LocalDiagnosticCapturePanelTest {
         }
     }
 
+    @Test
+    fun newCaptureWorksheetPreservesTypedNotesAndObservationsWhenStartFails() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val bluetooth = (activity.application as CutoutApplication).bluetooth
+        val panel = DiagnosticCapturePanel(activity, bluetooth, {})
+        activity.setContentView(panel)
+        try {
+            panel.openNewCaptureWorksheet(NearbyPev("AA:BB:CC:DD:EE:FF", "NOSFET Aero", -55, false, null, "NOSFET Aero"))
+            assertNotNull(panel.findViewWithTag<View>("captures.worksheet"))
+            val noteInput = checkNotNull(panel.findViewWithTag<EditText>("captures.worksheet.note"))
+            noteInput.setText("Pedal dip observed at 18 mph")
+
+            checkNotNull(panel.findViewWithTag<View>("captures.worksheet.record_settings")).performClick()
+            val settingsNotes = checkNotNull(panel.findViewWithTag<EditText>("captures.settings.notes"))
+            settingsNotes.setText("Keep note on validation failure")
+            assertFalse(panel.saveSettingsObservation())
+            assertNotNull(panel.findViewWithTag<View>("captures.settings.error"))
+            assertEquals(
+                "Keep note on validation failure",
+                panel.findViewWithTag<EditText>("captures.settings.notes")?.text?.toString(),
+            )
+
+            checkNotNull(panel.findViewWithTag<EditText>("captures.settings.value")).setText("Medium")
+            assertTrue(panel.saveSettingsObservation())
+            assertNotNull(panel.findViewWithTag<View>("captures.worksheet"))
+            assertEquals(
+                "Pedal dip observed at 18 mph",
+                panel.findViewWithTag<EditText>("captures.worksheet.note")?.text?.toString(),
+            )
+
+            panel.startWorksheetCapture()
+            assertNotNull(panel.findViewWithTag<View>("captures.worksheet.error"))
+            assertEquals(
+                "Pedal dip observed at 18 mph",
+                panel.findViewWithTag<EditText>("captures.worksheet.note")?.text?.toString(),
+            )
+        } finally {
+            panel.dispose()
+            host.pause().stop().destroy()
+        }
+    }
+
     private fun findText(root: View, value: String): TextView {
         if (root is TextView && root.text.toString() == value) return root
-        if (root is android.view.ViewGroup) {
+        if (root is ViewGroup) {
             for (index in 0 until root.childCount) {
                 runCatching { findText(root.getChildAt(index), value) }.getOrNull()?.let { return it }
             }

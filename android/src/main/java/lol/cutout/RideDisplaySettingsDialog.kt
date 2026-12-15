@@ -36,6 +36,7 @@ object RideDisplaySettingsDialog {
         deviceIdentity: String,
         vehicleKind: MobileVehicleKindDto,
         initialPreferences: MobileRideDisplayPreferencesDto? = null,
+        persistChanges: Boolean = true,
         onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
     ): AlertDialog {
         val session = DialogSession(
@@ -44,6 +45,7 @@ object RideDisplaySettingsDialog {
             normalizedIdentity = deviceIdentity.ifBlank { DEFAULT_DEVICE_IDENTITY },
             vehicleKind = vehicleKind,
             initialPreferences = initialPreferences,
+            persistChanges = persistChanges,
             onPreferencesSaved = onPreferencesSaved,
         )
         return session.show()
@@ -87,6 +89,7 @@ object RideDisplaySettingsDialog {
         private val normalizedIdentity: String,
         private val vehicleKind: MobileVehicleKindDto,
         private val initialPreferences: MobileRideDisplayPreferencesDto?,
+        private val persistChanges: Boolean,
         private val onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
     ) {
         private val ui = CutoutUi(context)
@@ -343,6 +346,14 @@ object RideDisplaySettingsDialog {
             saving = true
             statusMessage.visibility = View.GONE
             val toSave = mobileNormalizeRideDisplayPreferences(draft)
+            if (!persistChanges) {
+                saving = false
+                onPreferencesSaved(toSave)
+                if (!dismissed) {
+                    dialog.dismiss()
+                }
+                return
+            }
             refreshUi()
             app.rides.withDatabase({ db ->
                 db.saveRideDisplayPreferences(normalizedIdentity, toSave)

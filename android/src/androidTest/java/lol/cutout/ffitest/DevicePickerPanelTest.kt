@@ -20,22 +20,22 @@ import uniffi.cutout_mobile_ffi.mobileDiscoveryCandidateFromAdvertisement
 
 open class DevicePickerPanelTest {
     @Test
-    fun recoveryActionsRequestPermissionAndOpenSettingsSeparately() {
+    open fun recoveryActionsRequestPermissionAndOpenSettingsSeparately() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         var scans = 0
         var settings = 0
-        var configuration = 0
         lateinit var panel: DevicePickerPanel
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            panel = DevicePickerPanel(context, { scans++ }, { settings++ }, { configuration++ }, {})
+            panel = DevicePickerPanel(context, { scans++ }, { settings++ }, {}, {})
             panel.render(BlePresentation(), permitted = false, enabled = false, hasScanned = false)
 
             check(tagged<Button>(panel, "picker_recovery_primary").performClick())
             check(scans == 1 && settings == 0) { "Permission action did not request Nearby access" }
             check(tagged<Button>(panel, "picker_recovery_settings").performClick())
             check(settings == 1) { "Secondary recovery action did not open app settings" }
-            check(tagged<View>(panel, "picker_setup").performClick())
-            check(configuration == 1) { "Setup gear did not open configuration" }
+            check(panel.findViewWithTag<View>("picker_setup") == null) {
+                "Retired setup gear must not appear on Devices"
+            }
         }
     }
 

@@ -4,14 +4,62 @@ import android.app.AlertDialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
+import android.text.format.Formatter
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.*
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.BaseAdapter
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
 import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileCaptureBatchRowDto
+import uniffi.cutout_mobile_ffi.MobileCaptureBatchSession
+import uniffi.cutout_mobile_ffi.MobileCaptureDisclosureCategory
+import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
+import uniffi.cutout_mobile_ffi.MobileCaptureLifecycleSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileCaptureObservationSourceDto
+import uniffi.cutout_mobile_ffi.MobileCaptureObservedValueDto
+import uniffi.cutout_mobile_ffi.MobileCaptureOriginDto
+import uniffi.cutout_mobile_ffi.MobileCaptureResearchCatalogDto
+import uniffi.cutout_mobile_ffi.MobileCaptureResearchProfileDto
+import uniffi.cutout_mobile_ffi.MobileCaptureResearchProfileSelectionDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSettingObservationValueDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSettingsDraftDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSettingsObservationDto
+import uniffi.cutout_mobile_ffi.MobileCaptureStageDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchCandidateDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchEligibilityDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchItemPhaseDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchProgressDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchProgressListener
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchReviewListener
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSourceKindDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionOriginDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
+import uniffi.cutout_mobile_ffi.captureResearchCatalogs
+import uniffi.cutout_mobile_ffi.captureSubmissionErrorMessage
+import uniffi.cutout_mobile_ffi.captureSubmissionFailureMessage
+import uniffi.cutout_mobile_ffi.includedCaptureCategories
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 internal fun projectReviewedCaptureCandidate(
     context: Context,
@@ -32,7 +80,9 @@ internal fun projectReviewedCaptureCandidate(
         sourceSha256 = value.sourceSha256,
         transferBytes = value.transferBytes,
         transferSha256 = value.transferSha256,
-        categories = value.categories?.let { includedCaptureCategories(it).map { category -> batchCategoryLabel(context, category) } } ?: emptyList(),
+        categories = value.categories?.let {
+            includedCaptureCategories(it).map { category -> batchCategoryLabel(context, category) }
+        } ?: emptyList(),
         noteBytes = value.evidence?.noteBytes?.toULong() ?: 0uL,
         screenshotCount = value.evidence?.screenshots ?: 0u,
         receipt = value.status?.receipt?.operationId,
@@ -56,7 +106,19 @@ class DiagnosticCapturePanel(
     private val onRequestBluetooth: () -> Unit = {},
     private val charging: AndroidChargingClient? = null,
     private val pickScreenshots: (((List<android.net.Uri>) -> Unit) -> Unit)? = null,
+    private val onRecordSettingsObservation: (
+        (MobileCaptureSettingsDraftDto, (Result<MobileCaptureSettingsObservationDto>) -> Unit) -> Unit
+    )? = null,
 ) : ScrollView(context) {
+    private enum class ScreenMode { HOME, NEW_CAPTURE_WORKSHEET, RECORD_SETTINGS_WORKSHEET }
+
+    private data class RecordedSettingEntry(
+        val settingTitle: String,
+        val observedValue: String,
+        val notes: String,
+        val source: MobileCaptureObservationSourceDto,
+    )
+
     private val ui = CutoutUi(context)
     private val content = ui.column()
     private val renderHandler = Handler(Looper.getMainLooper())
@@ -65,20 +127,66 @@ class DiagnosticCapturePanel(
     private var bleState = bluetooth.latestPresentation
     private var disposed = false
     private var batchReview: CaptureSubmissionBatchDialog? = null
+
+    private var screenMode = ScreenMode.HOME
+    private var settingsReturnMode = ScreenMode.HOME
+    private var draftDevice: NearbyPev? = null
+    private var draftNote = ""
+    private var worksheetError: String? = null
+    private var startingCapture = false
+    private var activeStartedElapsedMs: Long? = null
+    private val elapsedTicker = object : Runnable {
+        override fun run() {
+            if (disposed || screenMode != ScreenMode.HOME) return
+            val stage = captureState.lifecycle.attempt?.stage
+            if (stage == MobileCaptureStageDto.RECORDING) {
+                activeTimeLabel?.text = formatElapsed(activeElapsedSeconds())
+                renderHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+    private var activeTimeLabel: TextView? = null
+
+    // Record settings worksheet draft retained across validation failures and screen transitions.
+    private val catalogs: List<MobileCaptureResearchCatalogDto> = captureResearchCatalogs()
+    private var settingsProfileIndex = 0
+    private var settingsFieldIndex = 0
+    private var settingsSource = MobileCaptureObservationSourceDto.MANUFACTURER_APP
+    private var settingsObservedValue = ""
+    private var settingsNotes = ""
+    private var settingsError: String? = null
+    private var savingSettingsObservation = false
+    private val stagedObservations = mutableListOf<RecordedSettingEntry>()
+    private val activeObservations = mutableListOf<RecordedSettingEntry>()
+
     private val captureObserver = bluetooth.diagnostics.observe { next ->
-        if (!disposed) { captureState = next; scheduleRender() }
+        if (!disposed) {
+            val previousStage = captureState.lifecycle.attempt?.stage
+            val nextStage = next.lifecycle.attempt?.stage
+            if (nextStage == MobileCaptureStageDto.RECORDING && previousStage != MobileCaptureStageDto.RECORDING) {
+                activeStartedElapsedMs = SystemClock.elapsedRealtime()
+            } else if (nextStage == null || nextStage in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)) {
+                activeStartedElapsedMs = null
+                activeObservations.clear()
+            }
+            captureState = next
+            scheduleRender()
+        }
     }
     private val bleObserver = bluetooth.addObserver { next ->
         val relevantChange = next.phase != bleState.phase || next.session?.connection != bleState.session?.connection ||
             next.devices.map { it.id to (it.advertisedName ?: it.name) } !=
             bleState.devices.map { it.id to (it.advertisedName ?: it.name) }
-        if (!disposed) { bleState = next; if (relevantChange) scheduleRender() }
+        if (!disposed) {
+            bleState = next
+            if (relevantChange) scheduleRender()
+        }
     }
 
     init {
         setBackgroundColor(ui.background)
         isFillViewport = true
-        addView(content, LayoutParams(-1, -2))
+        addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.tag = "captures.home"
         render()
         refresh()
@@ -93,6 +201,7 @@ class DiagnosticCapturePanel(
         disposed = true
         batchReview?.abandon()
         renderHandler.removeCallbacks(queuedRender)
+        renderHandler.removeCallbacks(elapsedTicker)
         captureObserver.close()
         bleObserver.close()
     }
@@ -104,60 +213,142 @@ class DiagnosticCapturePanel(
 
     private fun render() {
         if (disposed) return
+        renderHandler.removeCallbacks(elapsedTicker)
+        activeTimeLabel = null
         content.removeAllViews()
         content.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(28))
+
+        when (screenMode) {
+            ScreenMode.HOME -> renderHome()
+            ScreenMode.NEW_CAPTURE_WORKSHEET -> renderNewCaptureWorksheet()
+            ScreenMode.RECORD_SETTINGS_WORKSHEET -> renderRecordSettingsWorksheet()
+        }
+    }
+
+    private fun renderHome() {
+        content.tag = "captures.home"
         content.addView(ui.title(context.getString(R.string.capture_title)))
-        content.addView(ui.space(18))
+        content.addView(ui.text(context.getString(R.string.capture_subtitle), 14f, color = ui.muted))
+        content.addView(ui.space(16))
 
         val lifecycle = captureState.lifecycle
         val attempt = lifecycle.attempt
-        if (attempt != null && attempt.stage !in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)) {
+        val hasActiveAttempt = attempt != null && attempt.stage !in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)
+        if (hasActiveAttempt && attempt != null) {
             section(context.getString(R.string.capture_active)) {
+                tag = "captures.active.card"
                 val stage = stageLabel(attempt.stage)
-                addView(ui.text(stage, 18f, true))
+                val timeLabel = ui.text(formatElapsed(activeElapsedSeconds()), 22f, true).apply {
+                    tag = "captures.active.time"
+                }
+                activeTimeLabel = timeLabel
+                addView(
+                    ui.row().apply {
+                        addView(
+                            ui.column().apply {
+                                addView(ui.text(context.getString(R.string.capture_status_label), 12f, color = ui.muted))
+                                addView(ui.text(stage, 18f, true, color = ui.brand).apply { tag = "captures.active.stage" })
+                            },
+                            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                        )
+                        addView(
+                            ui.column().apply {
+                                gravity = Gravity.END
+                                addView(ui.text(context.getString(R.string.capture_time_label), 12f, color = ui.muted))
+                                addView(timeLabel)
+                            },
+                        )
+                    },
+                )
                 captureState.deviceName?.takeIf(String::isNotBlank)?.let {
+                    addView(ui.space(6))
                     addView(ui.text(it, 15f, color = ui.muted))
                 }
                 captureState.fileName?.let { addView(ui.text(it, 13f, color = ui.muted)) }
                 captureState.note?.takeIf(String::isNotBlank)?.let { addView(ui.text(it, 14f, color = ui.muted)) }
                 captureState.writerStatus?.let { status ->
-                    addView(ui.text(context.getString(
-                        R.string.capture_writer_status, status.queuedMessages.toString(),
-                        android.text.format.Formatter.formatShortFileSize(context, status.bytesWritten.toLong()),
-                    ), 14f, color = ui.muted))
-                    addView(ui.text(context.getString(R.string.capture_notification_count, captureState.notificationCount.toString()), 14f, color = ui.muted))
+                    addView(
+                        ui.text(
+                            context.getString(
+                                R.string.capture_writer_status,
+                                status.queuedMessages.toString(),
+                                Formatter.formatShortFileSize(context, status.bytesWritten.toLong()),
+                            ),
+                            14f,
+                            color = ui.muted,
+                        ),
+                    )
+                    addView(
+                        ui.text(
+                            context.getString(R.string.capture_notification_count, captureState.notificationCount.toString()),
+                            14f,
+                            color = ui.muted,
+                        ),
+                    )
                     status.lastError?.let { addView(ui.text(it, 14f, color = ui.red)) }
                 }
+                addView(ui.space(10))
+                addView(
+                    ui.navigationRow(context.getString(R.string.capture_settings_worksheet_title), CutoutSymbol.SETTINGS) {
+                        settingsReturnMode = ScreenMode.HOME
+                        screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
+                        render()
+                    }.apply {
+                        tag = "captures.active.record-settings"
+                        background = ui.rounded(14, ui.card)
+                    },
+                )
+                if (activeObservations.isNotEmpty()) {
+                    addView(ui.space(8))
+                    activeObservations.forEach { entry ->
+                        addView(
+                            ui.text("${entry.settingTitle}: ${entry.observedValue}", 13f, color = ui.muted),
+                        )
+                    }
+                }
                 if (attempt.origin == MobileCaptureOriginDto.MANUAL &&
-                    attempt.stage in setOf(MobileCaptureStageDto.RECORDING, MobileCaptureStageDto.SAVE_FAILED)) {
+                    attempt.stage in setOf(MobileCaptureStageDto.RECORDING, MobileCaptureStageDto.SAVE_FAILED)
+                ) {
                     addView(ui.space(12))
-                    val actionLabel = if (attempt.stage == MobileCaptureStageDto.SAVE_FAILED)
-                        R.string.capture_retry_save else R.string.capture_stop
-                    addView(ui.action(context.getString(actionLabel), primary = true) {
-                        bluetooth.finishManualCapture { admitted ->
-                            if (!admitted) Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
-                            refresh()
-                        }
-                    }.apply { tag = "captures.active.stop" })
+                    val actionLabel = if (attempt.stage == MobileCaptureStageDto.SAVE_FAILED) {
+                        R.string.capture_retry_save
+                    } else {
+                        R.string.capture_stop
+                    }
+                    addView(
+                        ui.action(context.getString(actionLabel), primary = true) {
+                            bluetooth.finishManualCapture { admitted ->
+                                if (!admitted) Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
+                                refresh()
+                            }
+                        }.apply { tag = "captures.active.stop" },
+                    )
                 } else if (attempt.origin == MobileCaptureOriginDto.AUTOMATIC) {
                     addView(ui.space(6))
                     addView(ui.text(context.getString(R.string.capture_automatic_description), 13f, color = ui.muted))
                 }
+                addView(ui.space(8))
+                addView(ui.text(context.getString(R.string.capture_leave_note), 12f, color = ui.muted))
+            }
+            if (attempt.stage == MobileCaptureStageDto.RECORDING) {
+                renderHandler.postDelayed(elapsedTicker, 1000L)
             }
             content.addView(ui.space(18))
-        }
-
-        section(context.getString(R.string.capture_manual_new)) {
-            addView(ui.text(context.getString(R.string.capture_privacy), 14f, color = ui.muted))
-            addView(ui.space(8))
-            addView(ui.action(context.getString(R.string.capture_manual_new), primary = true) {
-                if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth()
-                else chooseDevice(lifecycle)
-            }.apply {
-                tag = "captures.manual.start"
-                isEnabled = canStartManual(lifecycle)
-            })
-            if (!lifecycle.canStart) addView(ui.text(stageLabel(attempt?.stage), 14f, color = ui.muted))
+        } else {
+            content.addView(
+                ui.action(context.getString(R.string.capture_manual_new), primary = true) {
+                    if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth()
+                    else chooseDevice(lifecycle)
+                }.apply {
+                    tag = "captures.manual.start"
+                    isEnabled = canStartManual(lifecycle)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            if (!lifecycle.canStart) {
+                content.addView(ui.space(6))
+                content.addView(ui.text(stageLabel(attempt?.stage), 14f, color = ui.muted))
+            }
         }
 
         (captureState.error ?: captureState.historyError ?: captureState.managedCaptureCleanupError)?.let { message ->
@@ -166,29 +357,31 @@ class DiagnosticCapturePanel(
         }
 
         content.addView(ui.space(22))
-        section(context.getString(R.string.capture_recent)) {
+        section(context.getString(R.string.capture_saved_on_phone)) {
             charging?.let { community ->
-                addView(ui.action(context.getString(R.string.capture_batch_review), primary = true) {
-                    val existing = batchReview?.takeIf { it.retainsReview }
-                    if (existing != null) {
-                        existing.show()
-                    } else {
-                        val dialog = CaptureSubmissionBatchDialog(
-                            context = context,
-                            charging = community,
-                            directories = listOf(
-                                File(context.filesDir, "DiagnosticCaptures"),
-                                File(context.cacheDir, "diagnostic-exports"),
-                            ),
-                            onFinished = { receiptConfirmed ->
-                                if (receiptConfirmed) bluetooth.diagnostics.deduplicateManagedCaptureFiles()
-                                bluetooth.diagnostics.refreshHistory()
-                            },
-                        )
-                        batchReview = dialog
-                        dialog.show()
-                    }
-                }.apply { tag = "captures.batch.review" })
+                addView(
+                    ui.action(context.getString(R.string.capture_batch_review), primary = true) {
+                        val existing = batchReview?.takeIf { it.retainsReview }
+                        if (existing != null) {
+                            existing.show()
+                        } else {
+                            val dialog = CaptureSubmissionBatchDialog(
+                                context = context,
+                                charging = community,
+                                directories = listOf(
+                                    File(context.filesDir, "DiagnosticCaptures"),
+                                    File(context.cacheDir, "diagnostic-exports"),
+                                ),
+                                onFinished = { receiptConfirmed ->
+                                    if (receiptConfirmed) bluetooth.diagnostics.deduplicateManagedCaptureFiles()
+                                    bluetooth.diagnostics.refreshHistory()
+                                },
+                            )
+                            batchReview = dialog
+                            dialog.show()
+                        }
+                    }.apply { tag = "captures.batch.review" },
+                )
                 addView(ui.space(8))
             }
             if (captureState.loading) addView(ProgressBar(context).apply { isIndeterminate = true })
@@ -196,53 +389,474 @@ class DiagnosticCapturePanel(
                 addView(ui.text(context.getString(R.string.capture_empty), 15f, color = ui.muted))
             }
             captureState.captures.forEachIndexed { index, entry ->
-                if (index > 0) { addView(ui.space(8)); addView(ui.divider()); addView(ui.space(8)) }
+                if (index > 0) {
+                    addView(ui.space(8))
+                    addView(ui.divider())
+                    addView(ui.space(8))
+                }
                 addView(historyRow(entry))
             }
             captureState.nextCursor?.let {
-                addView(ui.action(context.getString(R.string.capture_load_more)) {
-                    bluetooth.diagnostics.refreshHistory(it)
-                }.apply { isEnabled = !captureState.loading })
+                addView(
+                    ui.action(context.getString(R.string.capture_load_more)) {
+                        bluetooth.diagnostics.refreshHistory(it)
+                    }.apply { isEnabled = !captureState.loading },
+                )
             }
             addView(ui.space(10))
-            addView(ui.text(context.getString(R.string.capture_privacy), 13f, color = ui.muted))
+            addView(
+                ui.column().apply {
+                    background = ui.rounded(14, ui.card)
+                    setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                    addView(ui.text(context.getString(R.string.capture_privacy_summary), 13f, color = ui.muted))
+                },
+            )
         }
         if (captureState.sessionArtifacts.isNotEmpty()) {
             content.addView(ui.space(18))
             section(context.getString(R.string.capture_this_session)) {
                 captureState.sessionArtifacts.asReversed().forEachIndexed { index, artifact ->
-                    if (index > 0) { addView(ui.space(8)); addView(ui.divider()); addView(ui.space(8)) }
-                    addView(ui.text(artifact.deviceName?.takeIf(String::isNotBlank)
-                        ?: context.getString(R.string.capture_untitled), 17f, true))
+                    if (index > 0) {
+                        addView(ui.space(8))
+                        addView(ui.divider())
+                        addView(ui.space(8))
+                    }
+                    addView(
+                        ui.text(
+                            artifact.deviceName?.takeIf(String::isNotBlank)
+                                ?: context.getString(R.string.capture_untitled),
+                            17f,
+                            true,
+                        ),
+                    )
                     artifact.description?.takeIf(String::isNotBlank)?.let { addView(ui.text(it, 14f, color = ui.muted)) }
-                    addView(ui.text(context.getString(
-                        R.string.capture_writer_status, artifact.status.queuedMessages.toString(),
-                        android.text.format.Formatter.formatShortFileSize(context, artifact.status.bytesWritten.toLong()),
-                    ), 14f, color = ui.muted))
-                    addView(ui.text(context.getString(R.string.capture_notification_count, artifact.notificationCount.toString()), 14f, color = ui.muted))
+                    addView(
+                        ui.text(
+                            context.getString(
+                                R.string.capture_writer_status,
+                                artifact.status.queuedMessages.toString(),
+                                Formatter.formatShortFileSize(context, artifact.status.bytesWritten.toLong()),
+                            ),
+                            14f,
+                            color = ui.muted,
+                        ),
+                    )
+                    addView(
+                        ui.text(
+                            context.getString(R.string.capture_notification_count, artifact.notificationCount.toString()),
+                            14f,
+                            color = ui.muted,
+                        ),
+                    )
                     artifact.error?.let { addView(ui.text(it, 14f, color = ui.orange)) }
-                    addView(ui.action(context.getString(R.string.capture_share)) {
-                        bluetooth.diagnostics.exportSessionArtifact(artifact) { result ->
-                            result.onSuccess(onShare).onFailure {
-                                Toast.makeText(context, it.message ?: context.getString(R.string.capture_error), Toast.LENGTH_LONG).show()
+                    addView(
+                        ui.action(context.getString(R.string.capture_share)) {
+                            bluetooth.diagnostics.exportSessionArtifact(artifact) { result ->
+                                result.onSuccess(onShare).onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        it.message ?: context.getString(R.string.capture_error),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
                             }
-                        }
-                    }.apply { tag = "captures.session.${artifact.id}.share" })
+                        }.apply { tag = "captures.session.${artifact.id}.share" },
+                    )
                 }
             }
         }
         content.addView(ui.space(20))
     }
 
+    private fun renderNewCaptureWorksheet() {
+        val device = draftDevice ?: run {
+            screenMode = ScreenMode.HOME
+            renderHome()
+            return
+        }
+        val deviceTitle = device.advertisedName?.takeIf(String::isNotBlank) ?: device.name
+        content.tag = "captures.worksheet"
+        content.addView(
+            ui.row().apply {
+                addView(
+                    ui.action(context.getString(R.string.back)) {
+                        worksheetError = null
+                        screenMode = ScreenMode.HOME
+                        render()
+                    }.apply { tag = "captures.worksheet.cancel" },
+                )
+            },
+        )
+        content.addView(ui.space(8))
+        content.addView(ui.title(context.getString(R.string.capture_new_title)))
+        content.addView(ui.text(deviceTitle, 14f, color = ui.muted).apply { tag = "captures.worksheet.device" })
+        content.addView(ui.space(16))
+
+        val card = ui.column().apply {
+            background = ui.rounded(22)
+            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        }
+        card.addView(
+            ui.row().apply {
+                addView(
+                    ui.column().apply {
+                        addView(ui.text(context.getString(R.string.capture_status_label), 12f, color = ui.muted))
+                        addView(ui.text(context.getString(R.string.capture_ready_status), 18f, true, color = ui.brand))
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(
+                    ui.column().apply {
+                        gravity = Gravity.END
+                        addView(ui.text(context.getString(R.string.capture_time_label), 12f, color = ui.muted))
+                        addView(ui.text("00:00", 18f, true))
+                    },
+                )
+            },
+        )
+        card.addView(ui.space(12))
+        card.addView(ui.divider())
+        card.addView(
+            ui.navigationRow(context.getString(R.string.capture_settings_worksheet_title), CutoutSymbol.SETTINGS) {
+                settingsReturnMode = ScreenMode.NEW_CAPTURE_WORKSHEET
+                screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
+                render()
+            }.apply { tag = "captures.worksheet.record_settings" },
+        )
+        val subtitlePrompt = if (stagedObservations.isEmpty()) {
+            context.getString(R.string.capture_add_observation_hint)
+        } else {
+            context.getString(R.string.capture_observations_count, stagedObservations.size)
+        }
+        card.addView(ui.text(subtitlePrompt, 13f, color = ui.muted).apply { tag = "captures.worksheet.observations_count" })
+        if (stagedObservations.isNotEmpty()) {
+            card.addView(ui.space(6))
+            stagedObservations.forEach { entry ->
+                card.addView(ui.text("${entry.settingTitle}: ${entry.observedValue}", 13f, color = ui.muted))
+            }
+        }
+        card.addView(ui.space(12))
+
+        val noteInput = EditText(context).apply {
+            tag = "captures.worksheet.note"
+            hint = context.getString(R.string.capture_description)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+            maxLines = 4
+            setText(draftNote)
+            setSelection(text.length)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    draftNote = s?.toString().orEmpty()
+                }
+
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+        }
+        card.addView(noteInput)
+        card.addView(ui.space(12))
+        card.addView(
+            ui.column().apply {
+                background = ui.rounded(14, ui.card)
+                setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                addView(ui.text(context.getString(R.string.capture_stay_on_phone_note), 13f, color = ui.muted))
+            },
+        )
+        worksheetError?.let { err ->
+            card.addView(ui.space(10))
+            card.addView(ui.text(err, 14f, color = ui.red).apply { tag = "captures.worksheet.error" })
+        }
+        card.addView(ui.space(14))
+        card.addView(
+            ui.action(context.getString(R.string.capture_start), primary = true) {
+                startWorksheetCapture()
+            }.apply {
+                tag = "captures.worksheet.start"
+                isEnabled = !startingCapture
+            },
+        )
+        content.addView(card)
+    }
+
+    private fun renderRecordSettingsWorksheet() {
+        val deviceName = draftDevice?.let { it.advertisedName?.takeIf(String::isNotBlank) ?: it.name }
+            ?: captureState.deviceName?.takeIf(String::isNotBlank)
+            ?: context.getString(R.string.capture_untitled)
+
+        content.tag = "captures.settings.worksheet"
+        content.addView(
+            ui.row().apply {
+                addView(
+                    ui.action(context.getString(R.string.back)) {
+                        settingsError = null
+                        screenMode = settingsReturnMode
+                        render()
+                    }.apply { tag = "captures.settings.cancel" },
+                )
+            },
+        )
+        content.addView(ui.space(8))
+        content.addView(ui.title(context.getString(R.string.capture_settings_worksheet_title)))
+        content.addView(ui.text(deviceName, 14f, color = ui.muted))
+        content.addView(ui.space(16))
+
+        val card = ui.column().apply {
+            background = ui.rounded(22)
+            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        }
+
+        if (catalogs.isNotEmpty()) {
+            settingsProfileIndex = settingsProfileIndex.coerceIn(0, catalogs.lastIndex)
+            card.addView(ui.text(context.getString(R.string.capture_settings_profile_label), 13f, color = ui.muted))
+            val profileSpinner = Spinner(context).apply {
+                tag = "captures.settings.profile"
+                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, catalogs.map { it.model })
+                setSelection(settingsProfileIndex)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        if (settingsProfileIndex != position) {
+                            settingsProfileIndex = position
+                            settingsFieldIndex = 0
+                            render()
+                        }
+                    }
+                }
+            }
+            card.addView(profileSpinner)
+            card.addView(ui.space(8))
+
+            val catalog = catalogs[settingsProfileIndex]
+            val fieldLabels = catalog.fields.map { ui.label(it.labelKey) }
+            if (fieldLabels.isNotEmpty()) {
+                settingsFieldIndex = settingsFieldIndex.coerceIn(0, fieldLabels.lastIndex)
+                card.addView(ui.text(context.getString(R.string.capture_settings_setting_label), 13f, color = ui.muted))
+                val fieldSpinner = Spinner(context).apply {
+                    tag = "captures.settings.field"
+                    adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, fieldLabels)
+                    setSelection(settingsFieldIndex)
+                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                            settingsFieldIndex = position
+                        }
+                    }
+                }
+                card.addView(fieldSpinner)
+                card.addView(ui.space(8))
+            }
+        }
+
+        val sources = MobileCaptureObservationSourceDto.values().toList()
+        card.addView(ui.text(context.getString(R.string.capture_settings_source_label), 13f, color = ui.muted))
+        val sourceSpinner = Spinner(context).apply {
+            tag = "captures.settings.source"
+            adapter = ArrayAdapter(
+                context,
+                android.R.layout.simple_spinner_dropdown_item,
+                sources.map(::observationSourceLabel),
+            )
+            setSelection(sources.indexOf(settingsSource).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    settingsSource = sources[position]
+                }
+            }
+        }
+        card.addView(sourceSpinner)
+        card.addView(ui.space(10))
+
+        card.addView(ui.text(context.getString(R.string.capture_settings_observed_value_label), 13f, color = ui.muted))
+        card.addView(
+            EditText(context).apply {
+                tag = "captures.settings.value"
+                hint = context.getString(R.string.capture_settings_observed_value_label)
+                setSingleLine(true)
+                setText(settingsObservedValue)
+                setSelection(text.length)
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                        settingsObservedValue = s?.toString().orEmpty()
+                    }
+
+                    override fun afterTextChanged(s: Editable?) = Unit
+                })
+            },
+        )
+        card.addView(ui.space(10))
+
+        card.addView(ui.text(context.getString(R.string.capture_settings_notes_label), 13f, color = ui.muted))
+        card.addView(
+            EditText(context).apply {
+                tag = "captures.settings.notes"
+                hint = context.getString(R.string.capture_settings_notes_label)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                minLines = 2
+                maxLines = 4
+                setText(settingsNotes)
+                setSelection(text.length)
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                        settingsNotes = s?.toString().orEmpty()
+                    }
+
+                    override fun afterTextChanged(s: Editable?) = Unit
+                })
+            },
+        )
+        settingsError?.let { err ->
+            card.addView(ui.space(10))
+            card.addView(ui.text(err, 14f, color = ui.red).apply { tag = "captures.settings.error" })
+        }
+        card.addView(ui.space(14))
+        card.addView(
+            ui.action(context.getString(R.string.capture_settings_return), primary = true) {
+                saveSettingsObservation()
+            }.apply {
+                tag = "captures.settings.save"
+                isEnabled = !savingSettingsObservation
+            },
+        )
+        content.addView(card)
+    }
+
+    internal fun startWorksheetCapture() {
+        val device = draftDevice ?: return
+        val lifecycle = captureState.lifecycle
+        if (!canStartManual(lifecycle, device.id)) {
+            worksheetError = context.getString(R.string.capture_start_failed)
+            render()
+            return
+        }
+        startingCapture = true
+        worksheetError = null
+        render()
+        bluetooth.startManualCapture(device.id, stagedObservationSummary(), draftNote) { started ->
+            startingCapture = false
+            if (!started) {
+                // Keep typed notes and staged observations intact when starting fails.
+                worksheetError = context.getString(R.string.capture_start_failed)
+                render()
+            } else {
+                activeObservations.clear()
+                activeObservations.addAll(stagedObservations)
+                stagedObservations.clear()
+                draftDevice = null
+                draftNote = ""
+                worksheetError = null
+                screenMode = ScreenMode.HOME
+                render()
+            }
+            refresh()
+        }
+    }
+
+    internal fun saveSettingsObservation(): Boolean {
+        val trimmedValue = settingsObservedValue.trim()
+        if (trimmedValue.isEmpty()) {
+            settingsError = context.getString(R.string.capture_settings_value_required)
+            render()
+            return false
+        }
+        val catalog = catalogs.getOrNull(settingsProfileIndex)
+        val field = catalog?.fields?.getOrNull(settingsFieldIndex)
+        val settingTitle = field?.let { ui.label(it.labelKey) }
+            ?: context.getString(R.string.capture_settings_setting_label)
+        val entry = RecordedSettingEntry(
+            settingTitle = settingTitle,
+            observedValue = trimmedValue,
+            notes = settingsNotes.trim(),
+            source = settingsSource,
+        )
+
+        val recordingActive = captureState.lifecycle.attempt?.stage == MobileCaptureStageDto.RECORDING
+        val recorder = onRecordSettingsObservation
+        if (recordingActive && recorder != null && catalog != null && field != null) {
+            val draft = MobileCaptureSettingsDraftDto(
+                profile = MobileCaptureResearchProfileDto(
+                    profileId = catalog.profileId,
+                    pevCategory = catalog.pevCategory,
+                    model = catalog.model,
+                    firmware = null,
+                    selection = MobileCaptureResearchProfileSelectionDto.MANUAL,
+                ),
+                observedAtMs = null,
+                source = settingsSource,
+                values = listOf(
+                    MobileCaptureSettingObservationValueDto(
+                        settingId = field.id,
+                        value = MobileCaptureObservedValueDto.Entered(trimmedValue),
+                        unit = field.unitHint,
+                        note = settingsNotes.trim().takeIf(String::isNotEmpty),
+                    ),
+                ),
+                note = settingsNotes.trim().takeIf(String::isNotEmpty),
+            )
+            savingSettingsObservation = true
+            settingsError = null
+            render()
+            recorder(draft) { result ->
+                savingSettingsObservation = false
+                result.onSuccess {
+                    activeObservations += entry
+                    settingsObservedValue = ""
+                    settingsNotes = ""
+                    settingsError = null
+                    screenMode = settingsReturnMode
+                    render()
+                }.onFailure { err ->
+                    settingsError = err.message ?: context.getString(R.string.capture_error)
+                    render()
+                }
+            }
+            return true
+        }
+
+        if (recordingActive) {
+            activeObservations += entry
+        } else {
+            stagedObservations += entry
+        }
+        settingsObservedValue = ""
+        settingsNotes = ""
+        settingsError = null
+        screenMode = settingsReturnMode
+        render()
+        return true
+    }
+
+    private fun stagedObservationSummary(): String? = stagedObservations.takeIf { it.isNotEmpty() }
+        ?.joinToString("; ") { "${it.settingTitle}=${it.observedValue}" }
+
+    private fun observationSourceLabel(source: MobileCaptureObservationSourceDto): String = when (source) {
+        MobileCaptureObservationSourceDto.WHEEL_DISPLAY -> context.getString(R.string.capture_settings_source_wheel)
+        MobileCaptureObservationSourceDto.MANUFACTURER_APP -> context.getString(R.string.capture_settings_source_app)
+        MobileCaptureObservationSourceDto.OTHER -> context.getString(R.string.capture_settings_source_other)
+    }
+
+    private fun activeElapsedSeconds(): Long {
+        val started = activeStartedElapsedMs ?: return 0L
+        return ((SystemClock.elapsedRealtime() - started) / 1000L).coerceAtLeast(0L)
+    }
+
+    private fun formatElapsed(seconds: Long): String =
+        String.format(Locale.getDefault(), "%02d:%02d", seconds / 60L, seconds % 60L)
+
     private fun section(title: String, build: LinearLayout.() -> Unit) {
         val block = ui.column().apply {
             addView(ui.text(title, 20f, true).apply { isAccessibilityHeading = true })
             addView(ui.space(9))
-            addView(ui.column().apply {
-                setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-                background = ui.rounded(22)
-                build()
-            })
+            addView(
+                ui.column().apply {
+                    setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+                    background = ui.rounded(22)
+                    build()
+                },
+            )
         }
         content.addView(block)
     }
@@ -260,53 +874,86 @@ class DiagnosticCapturePanel(
         row.addView(ui.text(entry.recording?.advertisedName ?: entry.platformIdentifier, 17f, true))
         val started = Date(entry.startedAtMilliseconds.toLong())
         row.addView(ui.text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(started), 14f, color = ui.muted))
-        row.addView(ui.text("${entry.eventCount} events · ${android.text.format.Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", 14f, color = ui.muted))
-        if (entry.interrupted) row.addView(ui.text(context.getString(R.string.capture_interrupted), 14f, color = ui.orange))
-        else row.addView(ui.text(when (entry.integrity) {
-            MobileCaptureIntegrityDto.Complete -> context.getString(R.string.capture_complete)
-            is MobileCaptureIntegrityDto.Incomplete -> context.getString(R.string.capture_incomplete)
-            MobileCaptureIntegrityDto.Unknown -> context.getString(R.string.capture_integrity_unknown)
-        }, 14f, color = ui.muted))
+        row.addView(
+            ui.text(
+                "${entry.eventCount} events · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
+                14f,
+                color = ui.muted,
+            ),
+        )
+        if (entry.interrupted) {
+            row.addView(ui.text(context.getString(R.string.capture_interrupted), 14f, color = ui.orange))
+        } else {
+            row.addView(
+                ui.text(
+                    when (entry.integrity) {
+                        MobileCaptureIntegrityDto.Complete -> context.getString(R.string.capture_complete)
+                        is MobileCaptureIntegrityDto.Incomplete -> context.getString(R.string.capture_incomplete)
+                        MobileCaptureIntegrityDto.Unknown -> context.getString(R.string.capture_integrity_unknown)
+                    },
+                    14f,
+                    color = ui.muted,
+                ),
+            )
+        }
         val buttons = ui.row()
-        buttons.addView(ui.action(context.getString(R.string.capture_share)) {
-            bluetooth.diagnostics.export(entry.liveCaptureId) { result ->
-                result.onSuccess(onShare).onFailure {
-                    Toast.makeText(context, it.message ?: context.getString(R.string.capture_error), Toast.LENGTH_LONG).show()
+        buttons.addView(
+            ui.action(context.getString(R.string.capture_share)) {
+                bluetooth.diagnostics.export(entry.liveCaptureId) { result ->
+                    result.onSuccess(onShare).onFailure {
+                        Toast.makeText(
+                            context,
+                            it.message ?: context.getString(R.string.capture_error),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 }
-            }
-        }.apply { tag = "captures.history.${entry.liveCaptureId}.share" })
+            }.apply { tag = "captures.history.${entry.liveCaptureId}.share" },
+        )
         val badge = captureHistorySendBadge(entry.submission.status)
         if (badge != null) {
-            val sentLabel = if (badge == MobileCaptureHistoryBadge.LOCAL_DELETED) {
-                R.string.capture_sent_local_deleted
-            } else {
-                R.string.capture_sent_privately
+            val sentLabel = when (badge) {
+                MobileCaptureHistoryBadge.LOCAL_DELETED -> R.string.capture_sent_local_deleted
+                MobileCaptureHistoryBadge.SENT -> R.string.capture_sent_privately
             }
-            row.addView(ui.icon(CutoutSymbol.CHECK, ui.green, 18).apply {
-                tag = "captures.history.${entry.liveCaptureId}.sent.icon"
-                contentDescription = context.getString(sentLabel)
-            })
-            row.addView(ui.text(context.getString(sentLabel), 14f, color = ui.green)
-                .apply { tag = "captures.history.${entry.liveCaptureId}.sent" })
+            row.addView(
+                ui.icon(CutoutSymbol.CHECK, ui.green, 18).apply {
+                    tag = "captures.history.${entry.liveCaptureId}.sent.icon"
+                    contentDescription = context.getString(sentLabel)
+                },
+            )
+            row.addView(
+                ui.text(context.getString(sentLabel), 14f, color = ui.green)
+                    .apply { tag = "captures.history.${entry.liveCaptureId}.sent" },
+            )
         }
         charging?.let { community ->
-            row.addView(ui.action(context.getString(R.string.capture_review_private_send)) {
-                CaptureEvidenceDialog(
-                    context,
-                    community,
-                    entry.submission.source,
-                    pickScreenshots,
-                    onReceiptConfirmed = {
-                        bluetooth.diagnostics.deduplicateManagedCaptureFiles()
-                    },
-                    onStatusChanged = {
-                        bluetooth.diagnostics.refreshHistory()
-                    },
-                ).show()
-            }.apply { tag = "captures.history.${entry.liveCaptureId}.notes" })
+            row.addView(
+                ui.action(context.getString(R.string.capture_review_private_send)) {
+                    CaptureEvidenceDialog(
+                        context,
+                        community,
+                        entry.submission.source,
+                        pickScreenshots,
+                        onReceiptConfirmed = {
+                            bluetooth.diagnostics.deduplicateManagedCaptureFiles()
+                        },
+                        onStatusChanged = {
+                            bluetooth.diagnostics.refreshHistory()
+                        },
+                    ).show()
+                }.apply { tag = "captures.history.${entry.liveCaptureId}.notes" },
+            )
         }
         row.addView(buttons)
         return row
+    }
+
+    internal fun openNewCaptureWorksheet(device: NearbyPev) {
+        draftDevice = device
+        worksheetError = null
+        screenMode = ScreenMode.NEW_CAPTURE_WORKSHEET
+        render()
     }
 
     private fun chooseDevice(lifecycle: MobileCaptureLifecycleSnapshotDto) {
@@ -315,7 +962,7 @@ class DiagnosticCapturePanel(
         val connectedCandidate = connectedId?.let { id ->
             bleState.devices.firstOrNull { it.id == id } ?: NearbyPev(
                 id = id,
-                name = bleState.session?.identity?.model ?: "Connected device",
+                name = bleState.session?.identity?.model ?: context.getString(R.string.connected),
                 rssi = 0,
                 suggested = false,
                 advertisedName = bleState.session?.identity?.model,
@@ -325,9 +972,11 @@ class DiagnosticCapturePanel(
             item.id.isNotBlank() && (connectedId == null || item.id == connectedId)
         }
         if (candidates.isEmpty()) {
-            AlertDialog.Builder(context).setMessage(R.string.capture_no_devices)
+            AlertDialog.Builder(context)
+                .setMessage(R.string.capture_no_devices)
                 .setPositiveButton(R.string.capture_scan) { _, _ -> requestBluetoothOrScan() }
-                .setNegativeButton(android.R.string.cancel, null).show()
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
             return
         }
         val labels = candidates.map { item ->
@@ -336,39 +985,9 @@ class DiagnosticCapturePanel(
         }.toTypedArray()
         AlertDialog.Builder(context)
             .setTitle(R.string.capture_choose_device)
-            .setItems(labels) { _, which -> descriptionDialog(candidates[which], lifecycle) }
+            .setItems(labels) { _, which -> openNewCaptureWorksheet(candidates[which]) }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
-    }
-
-    private fun descriptionDialog(device: NearbyPev, lifecycle: MobileCaptureLifecycleSnapshotDto) {
-        val input = EditText(context).apply {
-            hint = context.getString(R.string.capture_description)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 2
-            maxLines = 4
-        }
-        val wrapper = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ui.dp(24), ui.dp(8), ui.dp(24), 0)
-            addView(input, LinearLayout.LayoutParams(-1, -2))
-        }
-        val name = device.advertisedName?.takeIf(String::isNotBlank) ?: device.name
-        AlertDialog.Builder(context).setTitle(name).setView(wrapper)
-            .setPositiveButton(R.string.capture_start, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create().also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        if (!canStartManual(lifecycle, device.id)) return@setOnClickListener
-                        bluetooth.startManualCapture(device.id, null, input.text.toString()) { started ->
-                            if (!started) Toast.makeText(context, R.string.capture_start_failed, Toast.LENGTH_LONG).show()
-                            refresh()
-                        }
-                        dialog.dismiss()
-                    }
-                }
-            }.show()
     }
 
     private fun requestBluetoothOrScan() {
@@ -447,11 +1066,13 @@ internal interface CaptureSubmissionBatchOperations {
     ) {
         review(completed)
     }
+
     fun sendSelected(
         sourceArtifactIds: List<String>,
         progress: (CaptureBatchProgress) -> Unit,
         completed: (Result<CaptureBatchSummary>) -> Unit,
     )
+
     fun requestCancel()
 
     /** False when no review is running. The caller then sends the finished plan. */
@@ -485,7 +1106,9 @@ internal class CaptureSubmissionBatchDialog(
     private var candidateAdapter: CaptureBatchCandidateAdapter? = null
     private val batchOperations by lazy {
         testOperations ?: RustCaptureSubmissionBatchOperations(
-            context = context, charging = charging, directories = directories,
+            context = context,
+            charging = charging,
+            directories = directories,
         )
     }
 
@@ -516,7 +1139,8 @@ internal class CaptureSubmissionBatchDialog(
             dividerHeight = ui.dp(1).coerceAtLeast(1)
             isFastScrollEnabled = true
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(360),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ui.dp(360),
             )
             tag = "captures.batch.candidates"
         }
@@ -546,31 +1170,33 @@ internal class CaptureSubmissionBatchDialog(
         itemResults.clear()
         summary = null
         renderCurrent()
-        operations().reviewIncremental({ row -> main.post { upsertCandidate(row) } }) { result -> main.post {
-            result.onSuccess { rows ->
-                candidates = rows
-                session.finishReview(
-                    rows.map {
-                        MobileCaptureBatchRowDto(
-                            sourceArtifactId = it.sourceArtifactId,
-                            eligible = it.eligible,
-                            checking = it.checking,
-                        )
-                    },
-                    false,
-                )
-            }.onFailure {
-                session.failReview()
-                reviewError = context.getString(R.string.capture_batch_review_failed)
+        operations().reviewIncremental({ row -> main.post { upsertCandidate(row) } }) { result ->
+            main.post {
+                result.onSuccess { rows ->
+                    candidates = rows
+                    session.finishReview(
+                        rows.map {
+                            MobileCaptureBatchRowDto(
+                                sourceArtifactId = it.sourceArtifactId,
+                                eligible = it.eligible,
+                                checking = it.checking,
+                            )
+                        },
+                        false,
+                    )
+                }.onFailure {
+                    session.failReview()
+                    reviewError = context.getString(R.string.capture_batch_review_failed)
+                }
+                if (session.isAwaitingCommit()) {
+                    val committed = operations().takeCommittedSummary()
+                    if (committed != null) showSummary(committed, session.attempt())
+                    else drive(session.commitSummaryMissing(session.attempt()))
+                } else {
+                    drive(session.reviewSettled())
+                }
             }
-            if (session.isAwaitingCommit()) {
-                val committed = operations().takeCommittedSummary()
-                if (committed != null) showSummary(committed, session.attempt())
-                else drive(session.commitSummaryMissing(session.attempt()))
-            } else {
-                drive(session.reviewSettled())
-            }
-        } }
+        }
     }
 
     private fun upsertCandidate(row: CaptureBatchCandidate) {
@@ -592,13 +1218,19 @@ internal class CaptureSubmissionBatchDialog(
         confirmationDialog = AlertDialog.Builder(context)
             .setTitle(R.string.capture_batch_confirm_title)
             .setMessage(
-                if (prompt.confirmsPendingScan) context.getString(R.string.capture_batch_confirm_all)
-                else context.getString(R.string.capture_batch_confirm_message, session.selectedCount().toInt()),
+                if (prompt.confirmsPendingScan) {
+                    context.getString(R.string.capture_batch_confirm_all)
+                } else {
+                    context.getString(R.string.capture_batch_confirm_message, session.selectedCount().toInt())
+                },
             )
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(
-                if (prompt.coversEligible) R.string.capture_batch_send_local
-                else R.string.capture_batch_send_selected_local,
+                if (prompt.coversEligible) {
+                    R.string.capture_batch_send_local
+                } else {
+                    R.string.capture_batch_send_selected_local
+                },
                 null,
             )
             .create()
@@ -664,8 +1296,13 @@ internal class CaptureSubmissionBatchDialog(
             event.phase == MobileCaptureSubmissionBatchItemPhaseDto.CLEANED
         progressText = context.getString(
             R.string.capture_batch_progress,
-            event.current.toLong(), event.total.toLong(), event.sent.toLong(), event.cleaned.toLong(),
-            event.failed.toLong(), event.skipped.toLong(), event.cancelled.toLong(),
+            event.current.toLong(),
+            event.total.toLong(),
+            event.sent.toLong(),
+            event.cleaned.toLong(),
+            event.failed.toLong(),
+            event.skipped.toLong(),
+            event.cancelled.toLong(),
         )
         itemResults[event.sourceArtifactId] = event.message
         renderCurrent()
@@ -677,7 +1314,11 @@ internal class CaptureSubmissionBatchDialog(
         receiptConfirmed = receiptConfirmed || next.sent > 0uL || next.cleaned > 0uL
         progressText = context.getString(
             R.string.capture_batch_result,
-            next.sent.toLong(), next.cleaned.toLong(), next.failed.toLong(), next.skipped.toLong(), next.cancelled.toLong(),
+            next.sent.toLong(),
+            next.cleaned.toLong(),
+            next.failed.toLong(),
+            next.skipped.toLong(),
+            next.cancelled.toLong(),
         )
         if (next.pendingCleanupSourceArtifactIds.isNotEmpty()) {
             progressText += " · " + context.getString(
@@ -699,8 +1340,13 @@ internal class CaptureSubmissionBatchDialog(
         reviewDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = true
         reviewDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
             isEnabled = canSend()
-            setText(if (session.prompt().coversEligible) R.string.capture_batch_send
-            else R.string.capture_batch_send_selected)
+            setText(
+                if (session.prompt().coversEligible) {
+                    R.string.capture_batch_send
+                } else {
+                    R.string.capture_batch_send_selected
+                },
+            )
         }
         content.addView(ui.text(context.getString(R.string.capture_batch_explanation), 14f, color = ui.muted))
         content.addView(ui.space(10))
@@ -710,33 +1356,67 @@ internal class CaptureSubmissionBatchDialog(
         }
         reviewError?.let { error ->
             content.addView(ui.text(error, 14f, color = ui.red))
-            if (!session.isSending()) content.addView(ui.action(context.getString(
-                if (session.failedIds().isEmpty()) R.string.capture_batch_retry_review else R.string.capture_batch_retry_failed,
-            )) {
-                if (session.failedIds().isEmpty()) beginReview() else retryFailedReview()
-            }.apply { tag = if (session.failedIds().isEmpty()) "captures.batch.retryReview" else "captures.batch.reviewFailedAgain" })
+            if (!session.isSending()) {
+                content.addView(
+                    ui.action(
+                        context.getString(
+                            if (session.failedIds().isEmpty()) {
+                                R.string.capture_batch_retry_review
+                            } else {
+                                R.string.capture_batch_retry_failed
+                            },
+                        ),
+                    ) {
+                        if (session.failedIds().isEmpty()) beginReview() else retryFailedReview()
+                    }.apply {
+                        tag = if (session.failedIds().isEmpty()) {
+                            "captures.batch.retryReview"
+                        } else {
+                            "captures.batch.reviewFailedAgain"
+                        }
+                    },
+                )
+            }
         }
-        content.addView(ui.text(context.getString(
-            R.string.capture_batch_counts,
-            session.selectedCount().toInt(),
-            session.eligibleCount().toInt(),
-            session.skippedCount().toInt(),
-        ), 14f, true))
+        content.addView(
+            ui.text(
+                context.getString(
+                    R.string.capture_batch_counts,
+                    session.selectedCount().toInt(),
+                    session.eligibleCount().toInt(),
+                    session.skippedCount().toInt(),
+                ),
+                14f,
+                true,
+            ),
+        )
         progressText?.let { content.addView(ui.text(it, 14f, color = ui.muted)) }
         if (session.isSending()) {
             content.addView(ui.space(8))
-            content.addView(ui.action(context.getString(R.string.capture_batch_stop)) {
-                if (session.requestStop()) {
-                    operations().requestCancel()
-                    renderCurrent()
-                }
-            }.apply { isEnabled = !session.didRequestStop(); tag = "captures.batch.stop" })
+            content.addView(
+                ui.action(context.getString(R.string.capture_batch_stop)) {
+                    if (session.requestStop()) {
+                        operations().requestCancel()
+                        renderCurrent()
+                    }
+                }.apply {
+                    isEnabled = !session.didRequestStop()
+                    tag = "captures.batch.stop"
+                },
+            )
         } else if (summary != null && session.requiresFreshReview()) {
-            content.addView(ui.action(context.getString(R.string.capture_batch_review_again)) { beginReview() }
-                .apply { isEnabled = !session.isReviewing(); tag = "captures.batch.reviewAgain" })
+            content.addView(
+                ui.action(context.getString(R.string.capture_batch_review_again)) { beginReview() }
+                    .apply {
+                        isEnabled = !session.isReviewing()
+                        tag = "captures.batch.reviewAgain"
+                    },
+            )
         } else if (summary != null && session.failedIds().isNotEmpty()) {
-            content.addView(ui.action(context.getString(R.string.capture_batch_retry_failed)) { retryFailedReview() }
-                .apply { tag = "captures.batch.reviewFailedAgain" })
+            content.addView(
+                ui.action(context.getString(R.string.capture_batch_retry_failed)) { retryFailedReview() }
+                    .apply { tag = "captures.batch.reviewFailedAgain" },
+            )
         }
     }
 
@@ -760,33 +1440,73 @@ internal class CaptureSubmissionBatchDialog(
             row.removeAllViews()
             val title = candidate.displayName ?: candidate.sourceKind
             if (candidate.eligible) {
-                row.addView(CheckBox(context).apply {
-                    text = title
-                    tag = "captures.batch.candidate.${candidate.sourceArtifactId}"
-                    setOnCheckedChangeListener(null)
-                    isChecked = session.isSelected(candidate.sourceArtifactId)
-                    isEnabled = !session.isSending() && !session.didFinish()
-                    setOnCheckedChangeListener { _, checked ->
-                        session.setSelected(candidate.sourceArtifactId, checked)
-                        reviewHeader?.let(::render)
-                    }
-                })
+                row.addView(
+                    CheckBox(context).apply {
+                        text = title
+                        tag = "captures.batch.candidate.${candidate.sourceArtifactId}"
+                        setOnCheckedChangeListener(null)
+                        isChecked = session.isSelected(candidate.sourceArtifactId)
+                        isEnabled = !session.isSending() && !session.didFinish()
+                        setOnCheckedChangeListener { _, checked ->
+                            session.setSelected(candidate.sourceArtifactId, checked)
+                            reviewHeader?.let(::render)
+                        }
+                    },
+                )
             } else {
                 row.addView(ui.text(title, 15f, true))
-                row.addView(ui.text(
-                    candidate.skipReason ?: context.getString(R.string.capture_batch_skipped),
-                    13f,
-                    color = if (candidate.checking) ui.muted else ui.orange,
-                ))
+                row.addView(
+                    ui.text(
+                        candidate.skipReason ?: context.getString(R.string.capture_batch_skipped),
+                        13f,
+                        color = if (candidate.checking) ui.muted else ui.orange,
+                    ),
+                )
             }
-            row.addView(ui.text(context.getString(R.string.capture_batch_origin_integrity, candidate.origin, candidate.integrity), 13f, color = ui.muted))
-            row.addView(ui.text(context.getString(R.string.capture_batch_source, candidate.sourceBytes.toLong(), candidate.sourceSha256 ?: context.getString(R.string.capture_batch_unavailable)), 12f, color = ui.muted))
-            val transfer = candidate.transferBytes?.let { bytes -> candidate.transferSha256?.let { sha ->
-                context.getString(R.string.capture_batch_transfer, bytes.toLong(), sha)
-            } } ?: context.getString(R.string.capture_batch_transfer_unavailable)
+            row.addView(
+                ui.text(
+                    context.getString(R.string.capture_batch_origin_integrity, candidate.origin, candidate.integrity),
+                    13f,
+                    color = ui.muted,
+                ),
+            )
+            row.addView(
+                ui.text(
+                    context.getString(
+                        R.string.capture_batch_source,
+                        candidate.sourceBytes.toLong(),
+                        candidate.sourceSha256 ?: context.getString(R.string.capture_batch_unavailable),
+                    ),
+                    12f,
+                    color = ui.muted,
+                ),
+            )
+            val transfer = candidate.transferBytes?.let { bytes ->
+                candidate.transferSha256?.let { sha ->
+                    context.getString(R.string.capture_batch_transfer, bytes.toLong(), sha)
+                }
+            } ?: context.getString(R.string.capture_batch_transfer_unavailable)
             row.addView(ui.text(transfer, 12f, color = ui.muted))
-            if (candidate.categories.isNotEmpty()) row.addView(ui.text(context.getString(R.string.capture_batch_categories, candidate.categories.joinToString()), 12f, color = ui.muted))
-            row.addView(ui.text(context.getString(R.string.capture_batch_evidence, candidate.noteBytes.toLong(), candidate.screenshotCount.toLong()), 12f, color = ui.muted))
+            if (candidate.categories.isNotEmpty()) {
+                row.addView(
+                    ui.text(
+                        context.getString(R.string.capture_batch_categories, candidate.categories.joinToString()),
+                        12f,
+                        color = ui.muted,
+                    ),
+                )
+            }
+            row.addView(
+                ui.text(
+                    context.getString(
+                        R.string.capture_batch_evidence,
+                        candidate.noteBytes.toLong(),
+                        candidate.screenshotCount.toLong(),
+                    ),
+                    12f,
+                    color = ui.muted,
+                ),
+            )
             candidate.receipt?.let { row.addView(ui.text(context.getString(R.string.capture_sent_privately), 13f, color = ui.green)) }
             itemResults[candidate.sourceArtifactId]?.let {
                 val failed = session.failedIds().contains(candidate.sourceArtifactId)
@@ -802,6 +1522,12 @@ private class RustCaptureSubmissionBatchOperations(
     private val charging: AndroidChargingClient,
     private val directories: List<File>,
 ) : CaptureSubmissionBatchOperations {
+    private data class PreparedSend(
+        val client: CaptureSubmissionClientHandle,
+        val plan: CaptureSubmissionBatchPlanHandle,
+        val credential: MobileChargingIdentityDto,
+    )
+
     @Volatile private var client: CaptureSubmissionClientHandle? = null
     @Volatile private var plan: CaptureSubmissionBatchPlanHandle? = null
 
@@ -839,7 +1565,7 @@ private class RustCaptureSubmissionBatchOperations(
             val reviewedPlan = checkNotNull(plan) { "Review the captures before sending." }
             val client = this.client ?: CaptureSubmissionClientHandle(database)
             val credential = charging.captureCredential()
-            Triple(client, reviewedPlan, credential)
+            PreparedSend(client, reviewedPlan, credential)
         }) { prepared ->
             prepared.onFailure { completed(Result.failure(it)) }
             prepared.onSuccess { (client, reviewedPlan, credential) ->
@@ -874,7 +1600,11 @@ private class RustCaptureSubmissionBatchOperations(
     override fun commitSendAll(progress: (CaptureBatchProgress) -> Unit): Boolean {
         val client = client ?: return false
         // The review already occupies the single capture worker. Read the stored identity here.
-        val credential = runCatching { charging.existingCaptureCredential() }.getOrNull() ?: return false
+        val credential = try {
+            charging.existingCaptureCredential()
+        } catch (_: Exception) {
+            null
+        } ?: return false
         val publishProgress = progress
         val listener = object : MobileCaptureSubmissionBatchProgressListener {
             override fun onProgress(progress: MobileCaptureSubmissionBatchProgressDto) {
@@ -915,11 +1645,15 @@ private class RustCaptureSubmissionBatchOperations(
             MobileCaptureSubmissionBatchItemPhaseDto.CURRENT -> {
                 val sent = value.bytesSent
                 val total = value.totalBytes
-                if (sent != null && total != null) context.getString(
-                    R.string.capture_batch_bytes_progress,
-                    android.text.format.Formatter.formatShortFileSize(context, sent.toLong()),
-                    android.text.format.Formatter.formatShortFileSize(context, total.toLong()),
-                ) else context.getString(R.string.capture_batch_preparing)
+                if (sent != null && total != null) {
+                    context.getString(
+                        R.string.capture_batch_bytes_progress,
+                        Formatter.formatShortFileSize(context, sent.toLong()),
+                        Formatter.formatShortFileSize(context, total.toLong()),
+                    )
+                } else {
+                    context.getString(R.string.capture_batch_preparing)
+                }
             }
             MobileCaptureSubmissionBatchItemPhaseDto.SENT -> context.getString(R.string.capture_batch_receipt_saved)
             MobileCaptureSubmissionBatchItemPhaseDto.CLEANED -> context.getString(R.string.capture_batch_cleaned)

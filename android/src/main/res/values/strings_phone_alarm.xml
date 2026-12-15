@@ -60,4 +60,9 @@
     <string name="phone_alarm_stop_roll">Board stopped balancing because of roll. Re-engage only when safe.</string>
     <string name="phone_alarm_stop_switch_full">Board stopped balancing because the footpad released. Re-engage only when safe.</string>
     <string name="phone_alarm_stop_switch_half">Board stopped balancing because half the footpad released. Re-engage only when safe.</string>
+    <string name="phone_alarm_source_horizon_explanation">The phone uses ride data. Vehicle warnings are configured separately.</string>
+    <string name="phone_alarm_headroom_remaining_short">%1$d%% headroom remaining</string>
+    <string name="phone_alarm_preview_button">Preview alarm</string>
+    <string name="phone_alarm_preview_note">Preview only. No ride started, no notification sent, and no command sent to your vehicle.</string>
+    <string name="phone_alarm_preview_close">Close preview</string>
 </resources>

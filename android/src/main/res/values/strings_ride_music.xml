@@ -78,4 +78,14 @@
     <string name="music_soundcloud_play_failed">SoundCloud playback failed. Choose the track again to retry.</string>
     <string name="music_soundcloud_choose_music">Choose music</string>
     <string name="music_soundcloud_ready">Search for a playable track, then choose it to start the queue.</string>
+    <string name="music_now_playing_title">Now playing</string>
+    <string name="music_live_player_subtitle">Live player</string>
+    <string name="music_live_player_provider">Live player · %1$s</string>
+    <string name="music_privacy_heading">Privacy</string>
+    <string name="music_ride_listening_history">Ride listening history</string>
+    <string name="music_history_privacy_card">Save song titles, artists and play times privately on this phone during rides. No audio is recorded.</string>
+    <string name="music_open_player">Open player</string>
+    <string name="music_provider_disconnected">Disconnected</string>
+    <string name="music_provider_selected">Selected</string>
+    <string name="music_state_authorization_needed_short">Permission needed</string>
 </resources>

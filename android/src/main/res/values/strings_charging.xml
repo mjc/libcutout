@@ -118,4 +118,29 @@
     <string name="charging_basis_hour">Per hour</string>
     <string name="charging_basis_kwh">Per kWh</string>
     <string name="charging_basis_purchase">Purchase</string>
+    <string name="charging_spots_title">Charging spots</string>
+    <string name="charging_community_spot">Community spot</string>
+    <string name="charging_pending_spot">Saved on this device</string>
+    <string name="charging_outlets_label">Outlets</string>
+    <string name="charging_supply_label">Supply</string>
+    <string name="charging_access_label">Access</string>
+    <string name="charging_finding_outlets">Finding the outlets</string>
+    <string name="charging_no_directions">No access notes added yet.</string>
+    <string name="charging_last_report">Last report</string>
+    <string name="charging_last_report_unknown">Unknown</string>
+    <string name="charging_edit_spot">Edit spot</string>
+    <string name="charging_report_problem">Report a problem</string>
+    <string name="charging_sync_issues_title">Sync issues</string>
+    <string name="charging_your_edit">Your edit</string>
+    <string name="charging_community_label">Community</string>
+    <string name="charging_review_edit_button">Review edit</string>
+    <string name="charging_draft_restored">Offline draft restored.</string>
+    <plurals name="charging_edits_need_review">
+        <item quantity="one">%d edit needs review</item>
+        <item quantity="other">%d edits need review</item>
+    </plurals>
+    <plurals name="charging_saved_edits_count">
+        <item quantity="one">%d saved edit</item>
+        <item quantity="other">%d saved edits</item>
+    </plurals>
 </resources>

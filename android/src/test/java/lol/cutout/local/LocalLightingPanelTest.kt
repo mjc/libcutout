@@ -1,12 +1,308 @@
 package lol.cutout.local
 
-import lol.cutout.ffitest.LightingPanelTest
+import android.app.Activity
+import android.content.Intent
+import android.content.res.Configuration
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.Switch
+import android.widget.TextView
+import lol.cutout.AndroidMelkLightingClient
+import lol.cutout.CutoutUi
+import lol.cutout.LightingPanel
+import lol.cutout.LightingPresentation
+import lol.cutout.MainActivity
+import lol.cutout.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.cutout_mobile_ffi.MobileLightingPlaybackDto
+import uniffi.cutout_mobile_ffi.MobileMelkClockDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCandidateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingRestoreStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkScheduleDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
+import uniffi.cutout_mobile_ffi.mobileMelkLightingPatternCatalog
+import java.util.Calendar
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class LocalLightingPanelTest : LightingPanelTest()
+class LocalLightingPanelTest {
+    @Test
+    fun unconfiguredStateShowsPairingGuidanceFindAndCancelWithoutDisabledControlsOrHardcodedRed() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val client = AndroidMelkLightingClient(activity.applicationContext)
+        var cancelled = 0
+        try {
+            val panel = LightingPanel(activity, client, onRequestBluetooth = {}, onCancel = { cancelled++ })
+            panel.render(
+                LightingPresentation(
+                    snapshot = MobileMelkLightingSessionSnapshotDto(
+                        MobileMelkLightingSessionStateDto.Idle, null, null, 0u, false,
+                    ),
+                    candidates = emptyList(),
+                    pairedIdentifier = null,
+                    alias = null,
+                    associatedVehicle = null,
+                    restoreEnabled = false,
+                    requested = null,
+                    confirmed = null,
+                    presets = emptyList(),
+                    permissionMissing = false,
+                ),
+            )
+            val texts = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }
+            assertTrue(texts.contains(activity.getString(R.string.lighting_pair_guidance)))
+            assertNotNull(panel.findViewWithTag<View>("lighting.find_strip"))
+            val cancel = checkNotNull(panel.findViewWithTag<View>("lighting.cancel"))
+            assertTrue(cancel.performClick())
+            assertEquals(1, cancelled)
+            assertNull(panel.findViewWithTag<View>("lighting.power"))
+            assertNull(panel.findViewWithTag<View>("lighting.brightness"))
+            assertNull(panel.findViewWithTag<View>("lighting.page-picker"))
+        } finally {
+            client.stop()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun rememberedAccessoryRetryingStatePreservesIdentityAndReconnectActionInPlace() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val client = AndroidMelkLightingClient(activity.applicationContext)
+        try {
+            val panel = LightingPanel(activity, client, onRequestBluetooth = {})
+            panel.render(
+                LightingPresentation(
+                    snapshot = MobileMelkLightingSessionSnapshotDto(
+                        MobileMelkLightingSessionStateDto.Retrying(2u, 4000u),
+                        "melk-1",
+                        "MELK-OC21",
+                        0u,
+                        false,
+                    ),
+                    candidates = listOf(MobileMelkLightingSessionCandidateDto("melk-1", "MELK-OC21", -62)),
+                    pairedIdentifier = "melk-1",
+                    alias = "Underdeck strip",
+                    associatedVehicle = "veh-1",
+                    restoreEnabled = true,
+                    requested = null,
+                    confirmed = null,
+                    presets = emptyList(),
+                    permissionMissing = false,
+                ),
+            )
+            assertEquals("Underdeck strip", panel.findViewWithTag<TextView>("lighting.accessory.name")?.text?.toString())
+            assertTrue(
+                panel.findViewWithTag<TextView>("lighting.accessory.status")?.text?.toString()
+                    ?.contains("attempt 2") == true,
+            )
+            assertNotNull(panel.findViewWithTag<View>("lighting.reconnect"))
+            assertNull(panel.findViewWithTag<View>("lighting.power"))
+        } finally {
+            client.stop()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun readyControlsShowSingleEffectSelectorPendingFeedbackAndNoRawEffectIds() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val client = AndroidMelkLightingClient(activity.applicationContext)
+        try {
+            val panel = LightingPanel(activity, client, onRequestBluetooth = {})
+            val requested = MobileMelkLightingRestoreStateDto(
+                true, 255u, 138u, 80u, 85u, MobileLightingPlaybackDto.Effect(1u, 128u),
+            )
+            val confirmed = MobileMelkLightingRestoreStateDto(
+                true, 255u, 138u, 80u, 50u, MobileLightingPlaybackDto.Solid,
+            )
+            val presets = listOf(
+                MobileRgbLightingPresetDto("Desk", MobileMelkLightingRestoreStateDto(false, 255u, 0u, 0u, 64u, MobileLightingPlaybackDto.Solid)),
+                MobileRgbLightingPresetDto("Wave", requested),
+            )
+            panel.render(
+                LightingPresentation(
+                    snapshot = MobileMelkLightingSessionSnapshotDto(
+                        MobileMelkLightingSessionStateDto.Ready, "melk-1", "LED strip", 1u, true,
+                    ),
+                    candidates = emptyList(),
+                    pairedIdentifier = "melk-1",
+                    alias = "LED strip",
+                    associatedVehicle = null,
+                    restoreEnabled = true,
+                    requested = requested,
+                    confirmed = confirmed,
+                    presets = presets,
+                    permissionMissing = false,
+                ),
+            )
+            assertNull(panel.findViewWithTag<View>("lighting.page-picker"))
+            assertNotNull(panel.findViewWithTag<Switch>("lighting.power"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.sample_strip"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.swatches"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.brightness"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.effect.selector"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.schedule.row"))
+            assertNotNull(panel.findViewWithTag<View>("lighting.preview_notice"))
+            assertEquals(
+                activity.getString(R.string.lighting_status_pending),
+                panel.findViewWithTag<TextView>("lighting.brightness.status")?.text?.toString(),
+            )
+            val allText = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }
+            assertFalse(allText.any { it.startsWith("ID ") || it.matches(Regex("^Effect \\d+$")) })
+            assertTrue(allText.contains(activity.getString(R.string.lighting_preset_solid_summary, 64)))
+            assertTrue(
+                allText.contains(
+                    activity.getString(
+                        R.string.lighting_preset_effect_summary,
+                        mobileMelkLightingPatternCatalog().first { it.id.toInt() == 1 }.name,
+                        128,
+                    ),
+                ),
+            )
+        } finally {
+            client.stop()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun scheduleStartsUnconfiguredAndSubmitsExplicitDraftWithoutFakeDefaults() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val client = AndroidMelkLightingClient(activity.applicationContext)
+        val submitted = mutableListOf<Pair<MobileMelkScheduleDto, MobileMelkClockDto>>()
+        try {
+            val panel = LightingPanel(
+                activity,
+                client,
+                onRequestBluetooth = {},
+                onSubmitSchedule = { schedule, clock ->
+                    submitted += schedule to clock
+                    true
+                },
+            )
+            val ready = LightingPresentation(
+                snapshot = MobileMelkLightingSessionSnapshotDto(
+                    MobileMelkLightingSessionStateDto.Ready, "melk-1", "LED strip", 0u, true,
+                ),
+                candidates = emptyList(),
+                pairedIdentifier = "melk-1",
+                alias = "LED strip",
+                associatedVehicle = null,
+                restoreEnabled = true,
+                requested = MobileMelkLightingRestoreStateDto(true, 255u, 138u, 80u, 85u, null),
+                confirmed = MobileMelkLightingRestoreStateDto(true, 255u, 138u, 80u, 85u, null),
+                presets = emptyList(),
+                permissionMissing = false,
+            )
+            panel.render(ready)
+            assertEquals(
+                activity.getString(R.string.lighting_schedule_not_configured),
+                panel.findViewWithTag<TextView>("lighting.schedule.summary")?.text?.toString(),
+            )
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.schedule.row")).performClick())
+            assertFalse(panel.submitScheduleDraft())
+            assertNotNull(panel.findViewWithTag<View>("lighting.schedule.error"))
+            assertTrue(submitted.isEmpty())
+
+            panel.setScheduleDraftTime(21, 30)
+            val clockSource = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 14)
+                set(Calendar.MINUTE, 15)
+                set(Calendar.SECOND, 5)
+                set(Calendar.DAY_OF_WEEK, Calendar.WEDNESDAY)
+            }
+            assertTrue(panel.submitScheduleDraft(clockSource))
+            assertEquals(1, submitted.size)
+            assertEquals(MobileMelkScheduleDto(true, 21u, 30u, 0u, true), submitted.single().first)
+            assertEquals(MobileMelkClockDto(14u, 15u, 5u, 3u), submitted.single().second)
+
+            panel.render(
+                ready.copy(
+                    snapshot = ready.snapshot.copy(commandStatus = 2u),
+                ),
+            )
+            assertTrue(
+                panel.findViewWithTag<TextView>("lighting.schedule.summary")?.text?.toString()
+                    ?.contains(activity.getString(R.string.lighting_schedule_confirmed_session)) == true,
+            )
+        } finally {
+            client.stop()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun accessoryDetailsStaysCompactAtLargeFontScale() {
+        val host = Robolectric.buildActivity(MainActivity::class.java, Intent(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            MainActivity::class.java,
+        )).setup().visible()
+        val activity = host.get()
+        val client = AndroidMelkLightingClient(activity.applicationContext)
+        try {
+            listOf(1f, 2f).forEach { fontScale ->
+                val config = Configuration(activity.resources.configuration).apply { this.fontScale = fontScale }
+                val context = activity.createConfigurationContext(config)
+                val panel = LightingPanel(context, client, onRequestBluetooth = {})
+                panel.render(
+                    LightingPresentation(
+                        MobileMelkLightingSessionSnapshotDto(
+                            MobileMelkLightingSessionStateDto.Ready, "melk-1", "LED strip", 2u, true,
+                        ),
+                        emptyList(),
+                        "melk-1",
+                        "LED strip",
+                        null,
+                        false,
+                        null,
+                        null,
+                        emptyList(),
+                    ),
+                )
+                activity.setContentView(panel)
+                val width = (393 * context.resources.displayMetrics.density).toInt()
+                val heightLimit = (1600 * context.resources.displayMetrics.density).toInt()
+                panel.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(heightLimit, View.MeasureSpec.AT_MOST),
+                )
+                panel.layout(0, 0, width, panel.measuredHeight)
+                val details = checkNotNull(panel.findViewWithTag<ImageButton>("lighting.accessory.details"))
+                assertEquals((44 * context.resources.displayMetrics.density).toInt(), details.measuredWidth)
+                val node = details.createAccessibilityNodeInfo()
+                assertEquals(ImageButton::class.java.name, node.className)
+                assertEquals(CutoutUi(context).label("lighting.accessory.details"), node.contentDescription)
+            }
+        } finally {
+            client.stop()
+            host.pause().stop().destroy()
+        }
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                yieldAll(descendants(view.getChildAt(index)))
+            }
+        }
+    }
+}

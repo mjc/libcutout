@@ -1,33 +1,56 @@
 package lol.cutout
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
+import android.provider.Settings
+import android.text.TextUtils
+import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import androidx.core.content.FileProvider
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileCameraOnboardRecordingStateDto
+import uniffi.cutout_mobile_ffi.MobileCameraPreviewStateDto
+import uniffi.cutout_mobile_ffi.MobileNovatekMediaEntryDto
+import uniffi.cutout_mobile_ffi.MobileNovatekReadOnlySnapshotDto
+import uniffi.cutout_mobile_ffi.mobileNovatekMediaThumbnailsSupported
 import java.io.File
 
 /** Native camera route. The Rust session owns camera identity, read evidence, and command authorization. */
 class CameraPanel(
     context: Context,
     private val client: AndroidCameraClient,
+    private val onOpenWifiSettings: () -> Unit = {
+        try {
+            context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (error: ActivityNotFoundException) {
+            Log.w(TAG, "Unable to open Android Wi-Fi settings", error)
+        }
+    },
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
     private val content = ui.column()
     private val statusCard = ui.column()
     private val captureCard = ui.column()
-    private val statusTitle = ui.text("", 20f, true)
+    private val statusTitle = ui.text("", 20f, true).apply { tag = "camera.connection.title" }
     private val statusDetail = ui.text("", 14f, color = ui.muted)
+    private val offlineNotice = ui.column().apply {
+        tag = "camera.offline.notice"
+        background = ui.rounded(14, ui.card)
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = ui.muted))
+        visibility = View.GONE
+    }
     private val error = ui.text("", 14f, color = ui.red)
-    private val connect = ui.action("", true) { client.loadEvidence() }
+    private val connect = ui.action("", true) { handleReconnectAction() }
     private val captureTitle = ui.text(ui.label("camera.truth.title"), 17f, true)
     private val truthRows = ui.column()
     private val recordingControls = ui.row()
@@ -36,11 +59,32 @@ class CameraPanel(
     private val stillStatus = ui.text("", 13f, color = ui.muted)
     private val previewSurface = SurfaceView(context)
     private val previewStatus = ui.text("", 13f, color = ui.muted)
+    private val previewLostBanner = ui.column().apply {
+        tag = "camera.preview.lost_banner"
+        background = ui.rounded(14, ui.card)
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = ui.muted))
+        addView(ui.space(10))
+        addView(
+            ui.action(context.getString(R.string.camera_reconnect), primary = true) {
+                previewRequested = true
+                previewStartIssued = false
+                previewSurface.visibility = View.VISIBLE
+                client.loadEvidence()
+                launchPreviewIfReady()
+            }.apply { tag = "camera.preview.reconnect" },
+        )
+        visibility = View.GONE
+    }
     private val previewControls = ui.row()
-    private val mediaTitle = ui.text(ui.label("camera.evidence.media_title"), 17f, true)
+    private val mediaTitle = ui.text(context.getString(R.string.camera_media_title), 17f, true)
+    private val mediaSubtitle = ui.text("", 13f, color = ui.muted).apply { tag = "camera.media.subtitle" }
     private val mediaRows = ui.column()
     private val loadMedia = ui.action(ui.label("camera.evidence.media_title")) { client.loadMedia() }
-    private val loadMoreMedia = ui.action(ui.label("camera.evidence.media_load_more")) { mediaPage++ ; renderMedia(currentState.evidence!!) }
+    private val loadMoreMedia = ui.action(ui.label("camera.evidence.media_load_more")) {
+        mediaPage++
+        (currentState.evidence ?: retainedLastEvidence)?.let(::renderMedia)
+    }
     private val filesCard = ui.column()
     private var active = false
     private var observation: AutoCloseable? = null
@@ -49,16 +93,26 @@ class CameraPanel(
     private var previewStartIssued = false
     private var currentState = client.current()
     private var lastConnected = false
+    private var hadSessionBefore = false
     private var mediaPage = 1
+    private var retainedLastEvidence: MobileNovatekReadOnlySnapshotDto? = null
+    private val retainedDownloaded = linkedMapOf<String, File>()
+    private val retainedThumbnails = linkedMapOf<String, ByteArray>()
+    private var retainedDownloadingPath: String? = null
+    private var pausedDownloadPath: String? = null
     private val holderCallback = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
             client.setPreviewSurface(holder.surface)
             launchPreviewIfReady()
         }
+
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             client.setPreviewSurface(holder.surface)
         }
-        override fun surfaceDestroyed(holder: SurfaceHolder) { client.setPreviewSurface(null) }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            client.setPreviewSurface(null)
+        }
     }
 
     init {
@@ -67,12 +121,15 @@ class CameraPanel(
         content.setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(32))
         content.addView(ui.title(ui.label("navigation.section.camera")))
         content.addView(ui.space(20))
+
         statusCard.background = ui.rounded(24)
         statusCard.tag = "camera.setup.card"
         statusCard.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         statusCard.addView(statusTitle)
         statusCard.addView(ui.space(8))
         statusCard.addView(statusDetail)
+        statusCard.addView(offlineNotice)
+        statusCard.addView(ui.space(10))
         statusCard.addView(connect)
         statusCard.addView(error)
         content.addView(statusCard)
@@ -89,22 +146,30 @@ class CameraPanel(
         captureCard.addView(recordingStatus)
         captureCard.addView(stillButton)
         captureCard.addView(stillStatus)
-        previewSurface.setBackgroundColor(android.graphics.Color.BLACK)
+        previewSurface.setBackgroundColor(Color.BLACK)
         previewSurface.visibility = View.GONE
         previewSurface.setOnClickListener { /* Keep the preview surface passive, like SwiftUI. */ }
         previewSurface.holder.addCallback(holderCallback)
-        captureCard.addView(previewSurface, LinearLayout.LayoutParams(-1, ui.dp(190)).apply {
-            topMargin = ui.dp(14)
-        })
+        captureCard.addView(
+            previewSurface,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(190)).apply {
+                topMargin = ui.dp(14)
+            },
+        )
         captureCard.addView(previewStatus)
+        captureCard.addView(ui.space(8))
+        captureCard.addView(previewLostBanner)
         captureCard.addView(previewControls)
         content.addView(captureCard)
         content.addView(ui.space(16))
 
         filesCard.apply {
-            background = ui.rounded(24); setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
+            tag = "camera.files.card"
+            background = ui.rounded(24)
+            setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
         }
         filesCard.addView(mediaTitle)
+        filesCard.addView(mediaSubtitle)
         loadMedia.tag = "camera.files.load"
         filesCard.addView(loadMedia)
         filesCard.addView(mediaRows)
@@ -127,23 +192,74 @@ class CameraPanel(
     fun setActive(value: Boolean) {
         if (active == value) return
         active = value
-        client.setActive(value)
-        if (!value && previewRequested) {
-            previewRequested = false
-            previewStartIssued = false
-            client.stopPreview()
+        if (!value) {
+            if (previewRequested) {
+                previewRequested = false
+                previewStartIssued = false
+                client.stopPreview()
+            }
+            // Keep client active while a phone download is in progress so navigating away does not abort the transfer.
+            if (currentState.downloadingPath == null && retainedDownloadingPath == null) {
+                client.setActive(false)
+            }
+        } else {
+            client.setActive(true)
+            render(client.current())
+        }
+    }
+
+    private fun handleReconnectAction() {
+        if (!currentState.wifiReady) {
+            client.setActive(true)
+            onOpenWifiSettings()
+        } else {
+            client.loadEvidence()
         }
     }
 
     fun render(state: CameraPanelState) {
         currentState = state
+        if (state.evidence != null) {
+            retainedLastEvidence = if (state.evidence.media != null || retainedLastEvidence?.media == null) {
+                state.evidence
+            } else {
+                state.evidence.copy(media = retainedLastEvidence?.media)
+            }
+            hadSessionBefore = true
+        }
+        if (state.downloaded.isNotEmpty()) retainedDownloaded.putAll(state.downloaded)
+        if (state.thumbnails.isNotEmpty()) retainedThumbnails.putAll(state.thumbnails)
+        if (state.downloadingPath != null) {
+            retainedDownloadingPath = state.downloadingPath
+            if (pausedDownloadPath == state.downloadingPath) pausedDownloadPath = null
+        } else if (retainedDownloadingPath != null) {
+            val previous = retainedDownloadingPath
+            retainedDownloadingPath = null
+            if (previous != null && !retainedDownloaded.containsKey(previous)) {
+                pausedDownloadPath = previous
+            }
+        }
+
+        val isConnected = state.connection == CameraConnectionState.CONNECTED && state.evidence != null
+        val isLostOrFailed = !isConnected && (
+            hadSessionBefore ||
+                state.error != null ||
+                state.connection == CameraConnectionState.WIFI_REQUIRED
+            )
+
         statusTitle.text = when (state.connection) {
-            CameraConnectionState.NOT_CONFIGURED -> ui.label("camera.connection.not_configured")
+            CameraConnectionState.NOT_CONFIGURED -> ui.label(
+                if (isLostOrFailed) "camera.connection.not_configured" else "camera.connection.not_configured",
+            )
             CameraConnectionState.WIFI_REQUIRED -> ui.label("camera.connection.wifi_required")
             CameraConnectionState.DISCOVERING -> ui.label("camera.connection.discovering")
             CameraConnectionState.CONNECTED -> ui.label("camera.connection.connected")
             CameraConnectionState.UNSUPPORTED -> ui.label("camera.connection.unsupported")
         }
+        if (isLostOrFailed && hadSessionBefore && state.connection != CameraConnectionState.DISCOVERING) {
+            statusTitle.text = context.getString(R.string.camera_connection_lost)
+        }
+
         statusDetail.text = when (state.connection) {
             CameraConnectionState.NOT_CONFIGURED -> ui.label("camera.connection.detail.not_configured")
             CameraConnectionState.WIFI_REQUIRED -> ui.label("camera.connection.detail.wifi_required")
@@ -151,55 +267,99 @@ class CameraPanel(
             CameraConnectionState.CONNECTED -> ui.label("camera.connection.detail.connected")
             CameraConnectionState.UNSUPPORTED -> ui.label("camera.connection.detail.unsupported")
         }
+
+        offlineNotice.visibility = if (isLostOrFailed && state.connection != CameraConnectionState.DISCOVERING) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+
         error.text = state.error.orEmpty()
-        connect.text = ui.label(if (state.isReading) "camera.origin.reading" else "camera.origin.read")
-        connect.tag = "camera.connect"
-        connect.isEnabled = active && state.wifiReady && !state.isReading
-        connect.visibility = if (state.connection == CameraConnectionState.CONNECTED) View.GONE else View.VISIBLE
-        statusDetail.visibility = if (state.connection == CameraConnectionState.CONNECTED) View.GONE else View.VISIBLE
         error.visibility = if (state.error == null) View.GONE else View.VISIBLE
-        val evidence = state.evidence
-        val isConnected = state.connection == CameraConnectionState.CONNECTED && evidence != null
+
+        connect.text = when {
+            state.isReading -> ui.label("camera.origin.reading")
+            isLostOrFailed -> context.getString(R.string.camera_reconnect)
+            else -> ui.label("camera.origin.read")
+        }
+        connect.tag = "camera.connect"
+        connect.isEnabled = !state.isReading && (isLostOrFailed || (active && state.wifiReady))
+        connect.visibility = if (isConnected) View.GONE else View.VISIBLE
+        statusDetail.visibility = if (isConnected || offlineNotice.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+
         captureCard.visibility = if (isConnected) View.VISIBLE else View.GONE
-        filesCard.visibility = if (isConnected) View.VISIBLE else View.GONE
+        val displayEvidence = state.evidence ?: retainedLastEvidence
+        val hasOfflineMedia = displayEvidence?.media != null || retainedDownloaded.isNotEmpty() || pausedDownloadPath != null
+        filesCard.visibility = if (isConnected || hasOfflineMedia) View.VISIBLE else View.GONE
+
         if (isConnected && !lastConnected) {
             previewSurface.visibility = View.VISIBLE
             previewRequested = true
             previewSurface.post(::launchPreviewIfReady)
         }
         lastConnected = isConnected
-        if (evidence == null) return
 
+        if (!isConnected) {
+            if (hasOfflineMedia && displayEvidence != null) {
+                renderMedia(displayEvidence, offline = true)
+            }
+            return
+        }
+
+        val evidence = state.evidence ?: return
         truthRows.removeAllViews()
         truthRows.addView(truthRow(ui.label("camera.truth.preview"), previewLabel(state.preview?.preview)))
         truthRows.addView(truthRow(ui.label("camera.truth.recording"), recordingLabel(state.preview?.onboardRecording)))
-        truthRows.addView(truthRow(ui.label("camera.truth.storage"),
-            ui.label(if (evidence.storagePresent) "camera.storage.present" else "camera.storage.missing")))
-        captureTitle.contentDescription = "${ui.label("camera.truth.title")}, ${ui.label("camera.evidence.firmware")}: ${evidence.firmwareVersion}"
+        truthRows.addView(
+            truthRow(
+                ui.label("camera.truth.storage"),
+                ui.label(if (evidence.storagePresent) "camera.storage.present" else "camera.storage.missing"),
+            ),
+        )
+        truthRows.addView(truthRow(context.getString(R.string.camera_truth_phone_downloads), phoneDownloadsSummary()))
+        captureTitle.contentDescription =
+            "${ui.label("camera.truth.title")}, ${ui.label("camera.evidence.firmware")}: ${evidence.firmwareVersion}"
 
         val supportsRecording = evidence.configuration.any { it.commandId.toInt() == 2001 && it.status.toInt() == 0 }
         recordingControls.removeAllViews()
         val commandInFlight = state.recordingRequest == CameraRequestState.IN_FLIGHT ||
             state.stillRequest == CameraRequestState.IN_FLIGHT
         if (supportsRecording) {
-            recordingControls.addView(ui.action(ui.label(if (state.recordingRequest == CameraRequestState.IN_FLIGHT)
-                "camera.recording.requesting" else "camera.recording.request_start"), true) { client.requestRecording(true) }.apply {
-                tag = "camera.recording.request-start"; isEnabled = !commandInFlight
-            },
-                LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply { marginEnd = ui.dp(8) })
-            recordingControls.addView(ui.action(ui.label("camera.recording.request_stop")) { client.requestRecording(false) }.apply {
-                tag = "camera.recording.request-stop"; isEnabled = !commandInFlight
-            },
-                LinearLayout.LayoutParams(0, ui.dp(48), 1f))
+            recordingControls.addView(
+                ui.action(
+                    ui.label(
+                        if (state.recordingRequest == CameraRequestState.IN_FLIGHT) {
+                            "camera.recording.requesting"
+                        } else {
+                            "camera.recording.request_start"
+                        },
+                    ),
+                    true,
+                ) { client.requestRecording(true) }.apply {
+                    tag = "camera.recording.request-start"
+                    isEnabled = !commandInFlight
+                },
+                LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply { marginEnd = ui.dp(8) },
+            )
+            recordingControls.addView(
+                ui.action(ui.label("camera.recording.request_stop")) { client.requestRecording(false) }.apply {
+                    tag = "camera.recording.request-stop"
+                    isEnabled = !commandInFlight
+                },
+                LinearLayout.LayoutParams(0, ui.dp(48), 1f),
+            )
             recordingStatus.text = requestLabel(state.recordingRequest, "camera.recording.request_start_sent")
             recordingStatus.visibility = if (state.recordingRequest == null) View.GONE else View.VISIBLE
         } else {
             recordingControls.addView(ui.text(ui.label("camera.recording.unavailable"), 14f, color = ui.muted))
             recordingStatus.visibility = View.GONE
         }
+
         val supportsStill = evidence.configuration.any { it.commandId.toInt() == 1001 && it.status.toInt() == 0 }
         stillButton.visibility = if (supportsStill) View.VISIBLE else View.GONE
-        stillButton.text = ui.label(if (state.stillRequest == CameraRequestState.IN_FLIGHT) "camera.still.requesting" else "camera.still.request")
+        stillButton.text = ui.label(
+            if (state.stillRequest == CameraRequestState.IN_FLIGHT) "camera.still.requesting" else "camera.still.request",
+        )
         stillButton.tag = "camera.still.request"
         stillButton.isEnabled = !commandInFlight
         stillStatus.text = requestLabel(state.stillRequest, "camera.still.request_sent", "camera.still.requesting")
@@ -207,41 +367,92 @@ class CameraPanel(
 
         val preview = state.preview?.preview ?: MobileCameraPreviewStateDto.STOPPED
         previewStatus.text = previewLabel(preview)
-        if (preview !in listOf(MobileCameraPreviewStateDto.STOPPED, MobileCameraPreviewStateDto.UNAVAILABLE)) {
+        val previewLost = preview in setOf(
+            MobileCameraPreviewStateDto.INTERRUPTED,
+            MobileCameraPreviewStateDto.UNAVAILABLE,
+            MobileCameraPreviewStateDto.STALE,
+        ) || state.operationError != null
+        previewLostBanner.visibility = if (previewLost) View.VISIBLE else View.GONE
+        if (preview !in setOf(MobileCameraPreviewStateDto.STOPPED, MobileCameraPreviewStateDto.UNAVAILABLE)) {
             previewSurface.visibility = View.VISIBLE
         } else if (!previewRequested) {
             previewSurface.visibility = View.GONE
         }
         previewControls.removeAllViews()
-        val previewStarted = preview !in listOf(MobileCameraPreviewStateDto.STOPPED, MobileCameraPreviewStateDto.INTERRUPTED)
+        val previewStarted = preview !in setOf(
+            MobileCameraPreviewStateDto.STOPPED,
+            MobileCameraPreviewStateDto.INTERRUPTED,
+        )
         if (previewStarted) {
-            previewControls.addView(ui.action(ui.label("camera.preview.stop")) {
-                previewRequested = false; previewStartIssued = false; client.stopPreview()
-            }.apply { tag = "camera.preview.stop" })
+            previewControls.addView(
+                ui.action(ui.label("camera.preview.stop")) {
+                    previewRequested = false
+                    previewStartIssued = false
+                    client.stopPreview()
+                }.apply { tag = "camera.preview.stop" },
+            )
         } else {
-            previewControls.addView(ui.action(ui.label("camera.preview.start")) {
-                previewRequested = true; previewStartIssued = false; saveRequested = false
-                previewSurface.visibility = View.VISIBLE; launchPreviewIfReady()
-            }.apply { tag = "camera.preview.start" })
+            previewControls.addView(
+                ui.action(ui.label("camera.preview.start")) {
+                    previewRequested = true
+                    previewStartIssued = false
+                    saveRequested = false
+                    previewSurface.visibility = View.VISIBLE
+                    launchPreviewIfReady()
+                }.apply { tag = "camera.preview.start" },
+            )
         }
-        previewControls.addView(ui.action(ui.label("camera.preview.save"), true) {
-            previewRequested = true; previewStartIssued = false; saveRequested = true
-            previewSurface.visibility = View.VISIBLE; launchPreviewIfReady()
-        }, LinearLayout.LayoutParams(-2, ui.dp(48)).apply { marginStart = ui.dp(8) })
+        previewControls.addView(
+            ui.action(ui.label("camera.preview.save"), true) {
+                previewRequested = true
+                previewStartIssued = false
+                saveRequested = true
+                previewSurface.visibility = View.VISIBLE
+                launchPreviewIfReady()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(48)).apply {
+                marginStart = ui.dp(8)
+            },
+        )
 
-        renderMedia(evidence)
+        renderMedia(evidence, offline = false)
         state.savedPreviewFile?.let { file ->
-            previewControls.addView(ui.action(ui.label("camera.preview.export")) { share(file) },
-                LinearLayout.LayoutParams(-2, ui.dp(48)).apply { marginStart = ui.dp(8) })
+            previewControls.addView(
+                ui.action(ui.label("camera.preview.export")) { share(file) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(48)).apply {
+                    marginStart = ui.dp(8)
+                },
+            )
         }
-        state.operationError?.let { error.text = it; error.visibility = View.VISIBLE }
+        state.operationError?.let {
+            error.text = it
+            error.visibility = View.VISIBLE
+        }
     }
 
-    private fun renderMedia(evidence: MobileNovatekReadOnlySnapshotDto) {
+    private fun phoneDownloadsSummary(): String {
+        val activeDownload = currentState.downloadingPath ?: retainedDownloadingPath
+        val downloadedCount = retainedDownloaded.size
+        return when {
+            activeDownload != null -> context.getString(R.string.camera_media_downloading)
+            downloadedCount > 0 -> context.getString(R.string.camera_phone_downloads_count, downloadedCount)
+            pausedDownloadPath != null -> context.getString(R.string.camera_media_download_paused)
+            else -> context.getString(R.string.camera_phone_downloads_none)
+        }
+    }
+
+    private fun renderMedia(evidence: MobileNovatekReadOnlySnapshotDto, offline: Boolean = false) {
         val media = evidence.media.orEmpty()
         mediaRows.removeAllViews()
         mediaPage = mediaPage.coerceAtLeast(1)
-        loadMedia.visibility = if (evidence.media != null) View.GONE else View.VISIBLE
+        loadMedia.visibility = if (!offline && evidence.media == null) View.VISIBLE else View.GONE
+        mediaSubtitle.text = when {
+            offline && evidence.media != null -> context.getString(R.string.camera_media_last_known)
+            evidence.media != null -> context.getString(R.string.camera_media_clips_count, media.size)
+            else -> ""
+        }
+        mediaSubtitle.visibility = if (mediaSubtitle.text.isNullOrBlank()) View.GONE else View.VISIBLE
+
         if (evidence.media == null) return
         if (media.isEmpty()) {
             mediaRows.addView(ui.text(ui.label("camera.evidence.metadata_only"), 14f, color = ui.muted))
@@ -250,35 +461,7 @@ class CameraPanel(
         mediaRows.addView(ui.space(8))
         media.take(mediaPage * 100).forEachIndexed { index, entry ->
             if (index > 0) mediaRows.addView(ui.divider())
-            val row = ui.column()
-            row.setPadding(0, ui.dp(12), 0, ui.dp(12))
-            val top = ui.row()
-            val details = ui.column().apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            details.addView(ui.text(entry.name, 14f, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-            details.addView(ui.text(entry.time, 12f, color = ui.muted))
-            top.addView(details)
-            top.addView(ui.action(ui.label(if (stateIsDownloading(entry.path)) "camera.evidence.media_cancel" else "camera.evidence.media_download")) {
-                if (stateIsDownloading(entry.path)) client.cancelDownload() else client.download(entry)
-            })
-            row.addView(top)
-            stateThumb(entry.path)?.let { bytes ->
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bitmap ->
-                    row.addView(ImageView(context).apply { setImageBitmap(bitmap); adjustViewBounds = true; maxHeight = ui.dp(110) })
-                }
-            }
-            val buttons = ui.row()
-            stateDownloaded(entry.path)?.let { file ->
-                buttons.addView(ui.text(ui.label("camera.evidence.media_saved"), 12f, color = ui.muted))
-                buttons.addView(ui.action(ui.label("camera.evidence.media_export")) { share(file) },
-                    LinearLayout.LayoutParams(-2, ui.dp(44)).apply { marginStart = ui.dp(8) })
-            }
-            if (mobileNovatekMediaThumbnailsSupported(evidence.firmwareVersion, evidence.configuration)) {
-                val thumbnailButton = ui.action(ui.label("camera.evidence.thumbnail_request")) { client.loadThumbnail(entry) }
-                thumbnailButton.isEnabled = currentState.thumbnailPath == null || currentState.thumbnailPath == entry.path
-                buttons.addView(thumbnailButton, LinearLayout.LayoutParams(-2, ui.dp(44)).apply { marginStart = ui.dp(8) })
-            }
-            if (buttons.childCount > 0) row.addView(buttons)
-            mediaRows.addView(row)
+            mediaRows.addView(mediaRow(evidence, entry, offline))
         }
         loadMoreMedia.visibility = if (mediaPage * 100 < media.size) View.VISIBLE else View.GONE
         if (loadMoreMedia.parent == null) mediaRows.addView(loadMoreMedia)
@@ -286,9 +469,97 @@ class CameraPanel(
         mediaRows.addView(ui.text(ui.label("camera.evidence.media_local_only"), 12f, color = ui.muted))
     }
 
-    private fun stateIsDownloading(path: String) = currentState.downloadingPath == path
-    private fun stateDownloaded(path: String) = currentState.downloaded[path]
-    private fun stateThumb(path: String) = currentState.thumbnails[path]
+    private fun mediaRow(
+        evidence: MobileNovatekReadOnlySnapshotDto,
+        entry: MobileNovatekMediaEntryDto,
+        offline: Boolean,
+    ): View {
+        val row = ui.column()
+        row.setPadding(0, ui.dp(12), 0, ui.dp(12))
+        val top = ui.row()
+        val details = ui.column().apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        details.addView(
+            ui.text(entry.name, 14f, true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            },
+        )
+        val locationState = when {
+            stateIsDownloading(entry.path) -> context.getString(R.string.camera_media_downloading)
+            stateDownloaded(entry.path) != null -> context.getString(R.string.camera_media_saved_phone)
+            pausedDownloadPath == entry.path -> context.getString(R.string.camera_media_download_paused)
+            else -> context.getString(R.string.camera_media_on_camera)
+        }
+        details.addView(ui.text("${entry.time} · $locationState", 12f, color = ui.muted))
+        top.addView(details)
+
+        val downloading = stateIsDownloading(entry.path)
+        if (!offline || downloading) {
+            top.addView(
+                ui.action(
+                    ui.label(if (downloading) "camera.evidence.media_cancel" else "camera.evidence.media_download"),
+                ) {
+                    if (downloading) {
+                        pausedDownloadPath = entry.path
+                        client.cancelDownload()
+                    } else {
+                        pausedDownloadPath = null
+                        client.download(entry)
+                    }
+                }.apply { tag = "camera.media.action.${entry.path}" },
+            )
+        }
+        row.addView(top)
+
+        stateThumb(entry.path)?.let { bytes ->
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bitmap ->
+                row.addView(
+                    ImageView(context).apply {
+                        setImageBitmap(bitmap)
+                        adjustViewBounds = true
+                        maxHeight = ui.dp(110)
+                    },
+                )
+            }
+        }
+        val buttons = ui.row()
+        stateDownloaded(entry.path)?.let { file ->
+            buttons.addView(ui.text(ui.label("camera.evidence.media_saved"), 12f, color = ui.muted))
+            buttons.addView(
+                ui.action(ui.label("camera.evidence.media_export")) { share(file) }.apply {
+                    tag = "camera.media.export.${entry.path}"
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)).apply {
+                    marginStart = ui.dp(8)
+                },
+            )
+        }
+        if (!offline && mobileNovatekMediaThumbnailsSupported(evidence.firmwareVersion, evidence.configuration)) {
+            val thumbnailButton = ui.action(ui.label("camera.evidence.thumbnail_request")) {
+                client.loadThumbnail(entry)
+            }
+            thumbnailButton.isEnabled = currentState.thumbnailPath == null || currentState.thumbnailPath == entry.path
+            buttons.addView(
+                thumbnailButton,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)).apply {
+                    marginStart = ui.dp(8)
+                },
+            )
+        }
+        if (buttons.childCount > 0) row.addView(buttons)
+        return row
+    }
+
+    private fun stateIsDownloading(path: String): Boolean =
+        currentState.downloadingPath == path || retainedDownloadingPath == path
+
+    private fun stateDownloaded(path: String): File? =
+        currentState.downloaded[path] ?: retainedDownloaded[path]
+
+    private fun stateThumb(path: String): ByteArray? =
+        currentState.thumbnails[path] ?: retainedThumbnails[path]
 
     private fun launchPreviewIfReady() {
         if (!active || !previewRequested || previewStartIssued || !previewSurface.holder.surface.isValid) return
@@ -298,45 +569,69 @@ class CameraPanel(
 
     private fun truthRow(title: String, value: String): View = ui.row().apply {
         setPadding(0, ui.dp(7), 0, ui.dp(7))
-        addView(ui.text(title, 14f), LinearLayout.LayoutParams(0, -2, 1f))
-        addView(ui.text(value, 14f, color = ui.muted), LinearLayout.LayoutParams(-2, -2))
+        addView(ui.text(title, 14f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(
+            ui.text(value, 14f, color = ui.muted),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         contentDescription = "$title, $value"
     }
 
-    private fun previewLabel(state: MobileCameraPreviewStateDto?): String = ui.label(when (state) {
-        MobileCameraPreviewStateDto.BUFFERING -> "camera.preview.buffering"
-        MobileCameraPreviewStateDto.LIVE -> "camera.preview.live"
-        MobileCameraPreviewStateDto.STALE -> "camera.preview.stale"
-        MobileCameraPreviewStateDto.INTERRUPTED -> "camera.preview.interrupted"
-        MobileCameraPreviewStateDto.UNAVAILABLE -> "camera.preview.unavailable"
-        else -> "camera.preview.stopped"
-    })
+    private fun previewLabel(state: MobileCameraPreviewStateDto?): String = ui.label(
+        when (state) {
+            MobileCameraPreviewStateDto.BUFFERING -> "camera.preview.buffering"
+            MobileCameraPreviewStateDto.LIVE -> "camera.preview.live"
+            MobileCameraPreviewStateDto.STALE -> "camera.preview.stale"
+            MobileCameraPreviewStateDto.INTERRUPTED -> "camera.preview.interrupted"
+            MobileCameraPreviewStateDto.UNAVAILABLE -> "camera.preview.unavailable"
+            MobileCameraPreviewStateDto.STOPPED, null -> "camera.preview.stopped"
+        },
+    )
 
-    private fun recordingLabel(state: MobileCameraOnboardRecordingStateDto?): String = ui.label(when (state) {
-        MobileCameraOnboardRecordingStateDto.STOPPED -> "camera.recording.stopped"
-        MobileCameraOnboardRecordingStateDto.RECORDING -> "camera.recording.active"
-        else -> "camera.recording.unknown"
-    })
+    private fun recordingLabel(state: MobileCameraOnboardRecordingStateDto?): String = ui.label(
+        when (state) {
+            MobileCameraOnboardRecordingStateDto.STOPPED -> "camera.recording.stopped"
+            MobileCameraOnboardRecordingStateDto.RECORDING -> "camera.recording.active"
+            MobileCameraOnboardRecordingStateDto.UNKNOWN, null -> "camera.recording.unknown"
+        },
+    )
 
     private fun requestLabel(
-        state: CameraRequestState?, acknowledged: String, requesting: String = "camera.recording.requesting",
-    ): String = ui.label(when (state) {
-        CameraRequestState.IN_FLIGHT -> requesting
-        CameraRequestState.ACKNOWLEDGED -> acknowledged
-        CameraRequestState.REFUSED -> "camera.command.refused"
-        CameraRequestState.UNKNOWN -> "camera.command.unknown"
-        CameraRequestState.TIMED_OUT -> "camera.command.timed_out"
-        CameraRequestState.FAILED -> "camera.command.failed"
-        null -> "camera.command.unknown"
-    })
+        state: CameraRequestState?,
+        acknowledged: String,
+        requesting: String = "camera.recording.requesting",
+    ): String = ui.label(
+        when (state) {
+            CameraRequestState.IN_FLIGHT -> requesting
+            CameraRequestState.ACKNOWLEDGED -> acknowledged
+            CameraRequestState.REFUSED -> "camera.command.refused"
+            CameraRequestState.UNKNOWN -> "camera.command.unknown"
+            CameraRequestState.TIMED_OUT -> "camera.command.timed_out"
+            CameraRequestState.FAILED -> "camera.command.failed"
+            null -> "camera.command.unknown"
+        },
+    )
 
     private fun share(file: File) {
-        runCatching {
+        try {
             val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
-            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "application/octet-stream"; putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }, ui.label("camera.evidence.media_export")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.onFailure { currentState = currentState.copy(operationError = it.localizedMessage) }
+            context.startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    ui.label("camera.evidence.media_export"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to export camera media", error)
+            currentState = currentState.copy(operationError = error.localizedMessage)
+        }
+    }
+
+    private companion object {
+        const val TAG = "CutoutCameraPanel"
     }
 }

@@ -177,7 +177,8 @@ class NativeProductionSurfaceScreenshotTest {
             }.performClick()
             check(open(R.string.more))
             NativeSurfaceCapture.save(activity.window.decorView, "app-more-dark")
-            check(open(R.string.pack))
+            check(open(R.string.configuration))
+            check(checkNotNull(activity.window.decorView.findViewWithTag<View>("settings.open-pack")).performClick())
             val tag = "pack.metric.${activity.getString(R.string.voltage)}"
             val voltage = checkNotNull(activity.window.decorView.findViewWithTag<android.widget.TextView>(tag))
             val text = voltage.text.toString()
