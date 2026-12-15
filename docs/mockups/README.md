@@ -2,6 +2,8 @@
 
 **[Open the library](index.html)** in a browser from a checkout of `main`. Select a collection, choose a view and interact with the phones. **Open separately** gives you the underlying HTML and its route. The examples use simulated readings.
 
+The [hosted library](https://cutout.lol/demo) uses the same [catalog](catalog.js). Visitors with the demo password can open a collection, search for a task and copy a link to share it. For example, [My clubs](https://cutout.lol/demo#community/groups) goes straight to club memberships after sign-in. See [server setup](cutout-site/README.md#password-protected-demo-library) for publishing changes.
+
 ## Which design to implement
 
 Horizon is the only Ride design. Open the **current interactive HTML on main** and perform the task before implementing or reviewing a screen. Record the route and states you checked. Use the links below even when a ticket has an older attachment. The phone or watch inside the viewer is the design. The surrounding selectors, zoom controls and simulation tools belong to the viewer.

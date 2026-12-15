@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{
     Form, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Extension, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Extension, RawQuery, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
@@ -52,6 +52,12 @@ const FILES: &[Asset] = &[
     demo_asset!("cutout-site/testflight.html", "text/html"),
     demo_asset!("cutout-site/testflight.js", "text/javascript"),
     demo_asset!("cutout-site/testflight.css", "text/css"),
+    demo_asset!("cutout-site/site.css", "text/css"),
+    Asset {
+        path: "/demo/cutout-site/assets/app-icon.png",
+        body: include_bytes!("../../../../docs/mockups/cutout-site/assets/app-icon.png"),
+        content_type: "image/png",
+    },
 ];
 
 struct Access {
@@ -80,19 +86,19 @@ impl Access {
         })
     }
 
-    fn sign_in(&self, source: String, password: &str) -> Result<Uuid, StatusCode> {
+    fn sign_in(&self, source: &str, password: &str) -> Result<Uuid, StatusCode> {
         let mut visitors = self
             .visitors
             .lock()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let now = Instant::now();
         visitors.failures.retain(|_, (expires, _)| *expires > now);
-        if visitors.failures.len() >= MAX_SOURCES && !visitors.failures.contains_key(&source) {
+        if visitors.failures.len() >= MAX_SOURCES && !visitors.failures.contains_key(source) {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
         let (_, count) = visitors
             .failures
-            .entry(source.clone())
+            .entry(source.to_owned())
             .or_insert((now + Duration::from_secs(60), 0));
         if *count >= 8 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
@@ -101,7 +107,7 @@ impl Access {
             *count += 1;
             return Err(StatusCode::UNAUTHORIZED);
         }
-        visitors.failures.remove(&source);
+        visitors.failures.remove(source);
         visitors.sessions.retain(|_, expires| *expires > now);
         if visitors.sessions.len() >= MAX_SESSIONS {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
@@ -146,10 +152,12 @@ pub(super) fn router() -> Router {
     };
     let path = PathBuf::from(directory).join("demo-password");
     match std::fs::read_to_string(path) {
-        Ok(value) => match Access::new(&value) {
-            Some(access) => return routes(Arc::new(access)),
-            None => tracing::warn!("Invalid demo-password credential. Demo library disabled."),
-        },
+        Ok(value) => {
+            if let Some(access) = Access::new(&value) {
+                return routes(Arc::new(access));
+            }
+            tracing::warn!("Invalid demo-password credential. Demo library disabled.");
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => tracing::warn!("Cannot read demo-password credential. Demo library disabled."),
     }
@@ -161,19 +169,13 @@ fn routes(access: Arc<Access>) -> Router {
     for &asset in FILES {
         protected = protected.route(asset.path, get(move || async move { serve(asset) }));
     }
-    // The simulated signup page uses the public brand assets and site links.
+    // Preserve the public page and language selected in the simulated signup.
     let protected = protected
         .route(
-            "/demo/cutout-site/site.css",
-            get(|| async { Redirect::temporary("/site.css") }),
-        )
-        .route(
-            "/demo/cutout-site/assets/app-icon.png",
-            get(|| async { Redirect::temporary("/assets/app-icon.png") }),
-        )
-        .route(
             "/demo/cutout-site/index.html",
-            get(|| async { Redirect::temporary("/") }),
+            get(|RawQuery(query): RawQuery| async move {
+                Redirect::temporary(&format!("/?{}", query.unwrap_or_default()))
+            }),
         )
         .route_layer(middleware::from_fn_with_state(
             access.clone(),
@@ -250,7 +252,7 @@ async fn login(
     let Ok(source) = registration_source(peer.ip(), proxy.map(|p| p.0), &headers) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match access.sign_in(crate::signup::source_key(source), &form.password) {
+    match access.sign_in(&crate::signup::source_key(source), &form.password) {
         Ok(session) => session_redirect(&session.to_string(), SESSION_LIFETIME.as_secs()),
         Err(status) => {
             let message = match status {
@@ -289,20 +291,20 @@ mod tests {
             assert!(Access::new(invalid).is_none());
         }
         let access = Access::new(password).expect("fixture access");
-        let visitor = || "192.0.2.1".to_owned();
+        let visitor = "192.0.2.1";
         for _ in 0..8 {
             assert_eq!(
-                access.sign_in(visitor(), "incorrect"),
+                access.sign_in(visitor, "incorrect"),
                 Err(StatusCode::UNAUTHORIZED)
             );
         }
         assert_eq!(
-            access.sign_in(visitor(), password),
+            access.sign_in(visitor, password),
             Err(StatusCode::TOO_MANY_REQUESTS)
         );
-        assert!(access.sign_in("192.0.2.2".into(), password).is_ok());
+        assert!(access.sign_in("192.0.2.2", password).is_ok());
         tokio::time::advance(Duration::from_secs(61)).await;
-        let session = access.sign_in(visitor(), password).expect("signed in");
+        let session = access.sign_in(visitor, password).expect("signed in");
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,

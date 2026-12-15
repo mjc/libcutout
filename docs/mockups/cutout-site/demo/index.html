@@ -97,6 +97,17 @@ const displayNames = {
   Recovery:'Connection recovery', Reports:'Report a problem', Captures:'Bluetooth captures',
   'Charging · outlets and voting':'Outlets & voting', 'Leaderboards · providers and submissions':'Leaderboard submissions'
 };
+// Include tasks that are a few taps inside a walkthrough.
+const keywords = {
+  Progress:'fog of war city percentage coverage eligible miles trails device',
+  Contribute:'trail access legal status charging spots reputation',
+  Reviews:'moderation voting trust reports',
+  Invites:'facebook reddit planned rides club links',
+  Calendar:'facebook reddit calendar event import',
+  Reminders:'push notifications quiet hours', Groups:'memberships multiple clubs calendar',
+  'All six vehicles':'onewheel euc eskate scooter ebike emoto',
+  'Apple Watch':'wearable wrist', 'Request an invite':'testflight'
+};
 function sidebar(open) {
   const visible = compact.matches && open;
   document.body.classList.toggle('browsing',visible);
@@ -129,13 +140,15 @@ if(typeof demoCollections!=='undefined'){
       link.href='#'+slug(group)+'/'+slug(name);
       link.onclick=()=>{ if(compact.matches) sidebar(false); };
       details.append(link);
-      views.push({details,section,title,tip,link,url:'/demo/'+url,search:[group,section,name,title].join(' ').toLowerCase()});
+      const search=[group,section,name,title,keywords[name]].join(' ').toLowerCase();
+      views.push({section,title,tip,link,url:'/demo/'+url,search});
     }
   }
 }
 function filter() {
   const query=field.value.trim().toLowerCase();
-  for(const demo of views) demo.link.hidden=!demo.search.includes(query);
+  const words=query.split(/\s+/);
+  for(const demo of views) demo.link.hidden=!words.every(word=>demo.search.includes(word));
   let visible=0;
   for(const group of nav.querySelectorAll('details')) {
     const count=group.querySelectorAll('a:not([hidden])').length;

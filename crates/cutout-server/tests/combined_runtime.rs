@@ -94,6 +94,28 @@ async fn demo_is_password_protected_only_on_the_website() {
             .header(HOST, SITE_HOST)
             .header("cookie", cookie)
     };
+    assert_demo_library(&client, address, get).await;
+    let logout = post("/demo/logout")
+        .header("cookie", cookie)
+        .send()
+        .await
+        .expect("logout");
+    assert_eq!(logout.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        get("/demo/catalog.js")
+            .send()
+            .await
+            .expect("signed out")
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+async fn assert_demo_library(
+    client: &Client,
+    address: SocketAddr,
+    get: impl Fn(&str) -> reqwest::RequestBuilder,
+) {
     for path in [
         "/demo/catalog.js",
         "/demo/ride-cockpit/horizon-drive.html",
@@ -103,8 +125,12 @@ async fn demo_is_password_protected_only_on_the_website() {
         "/demo/ride-competition/index.html",
         "/demo/ride-competition/refined.css",
         "/demo/cutout-site/testflight.html",
+        "/demo/cutout-site/testflight.js",
+        "/demo/cutout-site/testflight.css",
+        "/demo/cutout-site/site.css",
+        "/demo/cutout-site/assets/app-icon.png",
     ] {
-        let blocked = request(&client, address, SITE_HOST, path).await;
+        let blocked = request(client, address, SITE_HOST, path).await;
         assert_eq!(blocked.status(), StatusCode::UNAUTHORIZED, "{path}");
         let page = get(path).send().await.expect("demo");
         assert_eq!(page.status(), StatusCode::OK, "{path}");
@@ -128,20 +154,12 @@ async fn demo_is_password_protected_only_on_the_website() {
             .status(),
         StatusCode::NOT_FOUND
     );
-    let logout = post("/demo/logout")
-        .header("cookie", cookie)
+    let guide = get("/demo/cutout-site/index.html?page=guide&lang=es")
         .send()
         .await
-        .expect("logout");
-    assert_eq!(logout.status(), StatusCode::SEE_OTHER);
-    assert_eq!(
-        get("/demo/catalog.js")
-            .send()
-            .await
-            .expect("signed out")
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
+        .expect("website link");
+    assert_eq!(guide.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(guide.headers()["location"], "/?page=guide&lang=es");
 }
 
 #[tokio::test]

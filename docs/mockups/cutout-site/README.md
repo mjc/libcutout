@@ -1,6 +1,23 @@
 # CutOut website mockup
 
-Run from the repository root:
+## Password-protected demo library
+
+`cutout-server` serves [the demo library](https://cutout.lol/demo) on the website host. Anyone with the shared password can browse the interactive examples. Visitors do not need a rider account. **Copy link** shares the selected example without the password. **Open** runs it in its own tab.
+
+Supply a randomly generated password in a private file outside the repository. Use one line of 12 to 256 UTF-8 bytes without leading or trailing spaces or control characters. For systemd, add a credential to the existing service alongside its other credentials, using the actual path on the host.
+
+```ini
+[Service]
+LoadCredential=demo-password:/var/lib/cutout-rides/secrets/demo-password
+```
+
+The server reads `$CREDENTIALS_DIRECTORY/demo-password` at startup. A missing or invalid credential leaves the library disabled and its routes return 404. Use HTTPS. Sessions expire after eight hours or when the visitor signs out. To rotate access, replace the file and restart the service. Restarting clears all sessions.
+
+Edit [the shared catalog](../catalog.js) to update both libraries. When adding a new file, include it and its dependencies in [the server allowlist](../../../crates/cutout-server/src/site/demo.rs). Rebuild and deploy the server to publish changes. The archive and screenshot collections stay in the checkout. The signup demo uses sample data and sends no requests to the signup API.
+
+## Public website preview
+
+Run the preview from the repository root.
 
 ```sh
 devenv shell -- python3 -m http.server 4186 --bind 127.0.0.1 --directory docs/mockups/cutout-site
