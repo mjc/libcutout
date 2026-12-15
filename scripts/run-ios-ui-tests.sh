@@ -282,12 +282,18 @@ xcodebuild_args=(
 )
 
 if [[ "$destination" == platform=iOS,* ]]; then
+  cutout_validate_xcode_auth_env || exit
+  auth_args=()
+  while IFS= read -r -d '' arg; do
+    auth_args+=("$arg")
+  done < <(cutout_xcode_auth_args)
   xcodebuild_args=(
     -project "$root/$project"
     -scheme "$scheme"
     -destination "$destination"
     -derivedDataPath "$derived_data"
     -allowProvisioningUpdates
+    ${auth_args[@]+"${auth_args[@]}"}
     CODE_SIGNING_ALLOWED=YES
     CODE_SIGNING_REQUIRED=YES
     CODE_SIGN_STYLE=Automatic

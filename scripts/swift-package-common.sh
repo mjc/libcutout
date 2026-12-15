@@ -91,6 +91,23 @@ cutout_require_complete_ios_ui_test_summary() {
   printf '%s\n' "$test_count"
 }
 
+cutout_validate_xcode_auth_env() {
+  local path="${CUTOUT_APPSTORE_AUTH_KEY_PATH:-}"
+  local key_id="${CUTOUT_APPSTORE_AUTH_KEY_ID:-}"
+  local issuer_id="${CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID:-}"
+  if [[ -z "$path" && -z "$key_id" && -z "$issuer_id" ]]; then
+    return 0
+  fi
+  if [[ -z "$path" || -z "$key_id" || -z "$issuer_id" ]]; then
+    echo "CUTOUT_APPSTORE_AUTH_KEY_PATH, CUTOUT_APPSTORE_AUTH_KEY_ID, and CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID must either all be set or all be unset" >&2
+    return 1
+  fi
+  if [[ ! -f "$path" ]]; then
+    echo "CUTOUT_APPSTORE_AUTH_KEY_PATH does not point to an existing file: $path" >&2
+    return 1
+  fi
+}
+
 cutout_xcode_auth_args() {
   if [[ -n "${CUTOUT_APPSTORE_AUTH_KEY_PATH:-}" ]]; then
     printf '%s\0' \

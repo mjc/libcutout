@@ -707,13 +707,16 @@ devenv tasks run deploy:ios-device
 devenv tasks run export:ios-ad-hoc-ipa
 ```
 
-The profile also accepts optional App Store Connect values for ad-hoc export:
+The profile also accepts optional App Store Connect API key values for device
+deployment, physical iOS UI tests, and ad-hoc export:
 `CUTOUT_APPSTORE_AUTH_KEY_PATH`, `CUTOUT_APPSTORE_AUTH_KEY_ID`, and
 `CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID`. Store private key material with the same
 profile and keyring options. For `CUTOUT_APPSTORE_AUTH_KEY_PATH`, store the
 private-key contents (the PEM text), not the pathname of an existing `.p8`
 file; `as_path = true` materializes those contents as a temporary path only
-while the export command runs. SecretSpec does not commit the material.
+while the command runs. When all three values are set, `xcodebuild` authenticates
+with the App Store Connect API key instead of Xcode's interactive Apple Account
+session. SecretSpec does not commit the material.
 
 `devenv tasks run export:ios-ad-hoc-ipa` archives and exports a
 release-testing IPA with the `ios-ad-hoc-export` scope. It uses Xcode's current

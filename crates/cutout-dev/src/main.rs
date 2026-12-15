@@ -685,6 +685,14 @@ fn deploy_ios(root: &Path, launch_intent: IosLaunchIntent) -> Result<()> {
         .context("CUTOUT_IOS_DEVELOPMENT_TEAM is required for iPhone deployment")?;
     let spotify_client_id = spotify_client_id()?;
     let bundle_id = env::var("CUTOUT_IOS_APP_BUNDLE_ID").ok();
+    let auth_key_path = env::var("CUTOUT_APPSTORE_AUTH_KEY_PATH").ok();
+    let auth_key_id = env::var("CUTOUT_APPSTORE_AUTH_KEY_ID").ok();
+    let auth_key_issuer_id = env::var("CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID").ok();
+    let appstore_auth_args = ios_appstore_auth_arguments(
+        auth_key_path.as_deref(),
+        auth_key_id.as_deref(),
+        auth_key_issuer_id.as_deref(),
+    )?;
     let destination = format!("platform=iOS,id={device}");
     let mut build = command("xcodebuild");
     build.current_dir(root.join("swift/CutoutMobile")).args([
@@ -697,6 +705,7 @@ fn deploy_ios(root: &Path, launch_intent: IosLaunchIntent) -> Result<()> {
         "-derivedDataPath",
     ]);
     build.arg(&derived_data).arg("-allowProvisioningUpdates");
+    build.args(&appstore_auth_args);
     build.args(ios_signing_arguments(Some(&team), bundle_id.as_deref())?);
     build.arg(format!("SPOTIFY_CLIENT_ID={spotify_client_id}"));
     build.arg("build");
@@ -1022,6 +1031,37 @@ fn ios_signing_arguments(team: Option<&str>, bundle_id: Option<&str>) -> Result<
         arguments.push(format!("PRODUCT_BUNDLE_IDENTIFIER={bundle_id}"));
     }
     Ok(arguments)
+}
+
+fn ios_appstore_auth_arguments(
+    key_path: Option<&str>,
+    key_id: Option<&str>,
+    issuer_id: Option<&str>,
+) -> Result<Vec<String>> {
+    let key_path = key_path.map(str::trim).filter(|value| !value.is_empty());
+    let key_id = key_id.map(str::trim).filter(|value| !value.is_empty());
+    let issuer_id = issuer_id.map(str::trim).filter(|value| !value.is_empty());
+
+    match (key_path, key_id, issuer_id) {
+        (None, None, None) => Ok(Vec::new()),
+        (Some(path), Some(id), Some(issuer)) => {
+            ensure!(
+                Path::new(path).is_file(),
+                "CUTOUT_APPSTORE_AUTH_KEY_PATH does not point to an existing file: {path}"
+            );
+            Ok(vec![
+                "-authenticationKeyPath".to_owned(),
+                path.to_owned(),
+                "-authenticationKeyID".to_owned(),
+                id.to_owned(),
+                "-authenticationKeyIssuerID".to_owned(),
+                issuer.to_owned(),
+            ])
+        }
+        _ => bail!(
+            "CUTOUT_APPSTORE_AUTH_KEY_PATH, CUTOUT_APPSTORE_AUTH_KEY_ID, and CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID must either all be set or all be unset"
+        ),
+    }
 }
 
 fn device_list_output_path(root: &Path, process_id: u32) -> PathBuf {
@@ -2455,6 +2495,50 @@ mod tests {
                 "CODE_SIGN_IDENTITY=Apple Development",
                 "DEVELOPMENT_TEAM=TEAM",
                 "PRODUCT_BUNDLE_IDENTIFIER=org.example.cutout",
+            ]
+        );
+    }
+
+    #[test]
+    fn ios_appstore_auth_arguments_validates_all_or_none_and_emits_xcodebuild_flags() {
+        assert_eq!(
+            ios_appstore_auth_arguments(None, None, None).unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            ios_appstore_auth_arguments(Some(""), Some(" "), None).unwrap(),
+            Vec::<String>::new()
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let key_file = temp.path().join("AuthKey_TEST123456.p8");
+        fs::write(
+            &key_file,
+            "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        let key_path = key_file.to_str().unwrap();
+
+        assert!(ios_appstore_auth_arguments(Some(key_path), Some("KEY123"), None).is_err());
+        assert!(ios_appstore_auth_arguments(None, Some("KEY123"), Some("ISSUER123")).is_err());
+        assert!(
+            ios_appstore_auth_arguments(
+                Some(temp.path().join("missing.p8").to_str().unwrap()),
+                Some("KEY123"),
+                Some("ISSUER123"),
+            )
+            .is_err()
+        );
+
+        assert_eq!(
+            ios_appstore_auth_arguments(Some(key_path), Some("KEY123"), Some("ISSUER123")).unwrap(),
+            [
+                "-authenticationKeyPath",
+                key_path,
+                "-authenticationKeyID",
+                "KEY123",
+                "-authenticationKeyIssuerID",
+                "ISSUER123",
             ]
         );
     }
