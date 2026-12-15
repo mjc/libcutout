@@ -183,6 +183,7 @@ pub struct DeviceDetectionSession {
     begode_reassembler: BegodeFrameReassembler,
     veteran_reassembler: VeteranFrameReassembler,
     vesc_decoder: VescReadOnlyStreamDecoder,
+    vesc_prefix: Option<(Option<GattChannel>, Vec<u8>)>,
     catalog_probes: Vec<CatalogDetectorProbe>,
     next_begode_query: usize,
 }
@@ -436,6 +437,7 @@ impl DeviceDetectionSession {
             begode_reassembler: BegodeFrameReassembler::default(),
             veteran_reassembler: VeteranFrameReassembler::default(),
             vesc_decoder: VescReadOnlyStreamDecoder::default(),
+            vesc_prefix: None,
             catalog_probes: Vec::new(),
             next_begode_query: 0,
         }
@@ -456,6 +458,7 @@ impl DeviceDetectionSession {
                 self.refresh_resolution(state, None, None, current.protocol);
             }
             DeviceDetectionEvent::Gatt { gatt } => {
+                self.vesc_prefix = None;
                 state.identity_mut().gatt.clear();
                 state.identity_mut().gatt.extend_from_slice(gatt);
                 self.catalog_probes.clear();
@@ -523,6 +526,55 @@ impl DeviceDetectionSession {
         matches
     }
 
+    /// Native promotes the attempt on the final callback of the identifying frame.
+    /// Join its prefix once, only if these bytes complete a valid reply on the same UART.
+    pub(crate) fn take_vesc_notification(
+        &mut self,
+        channel: [u8; 16],
+        service: Option<[u8; 16]>,
+        bytes: &[u8],
+    ) -> Option<Vec<u8>> {
+        let (source, mut prefix) = self.vesc_prefix.take()?;
+        if channel != crate::VESC_NOTIFY_CHANNEL.as_bytes()
+            || service != source.map(GattChannel::as_bytes)
+        {
+            return None;
+        }
+        if prefix.len().checked_add(bytes.len())?
+            > crate::session::MAX_VESC_NOTIFICATION_BATCH_BYTES
+        {
+            return None;
+        }
+        prefix.extend_from_slice(bytes);
+        let frame_len = crate::vesc_codec::uart_frame_len(&prefix)?;
+        crate::VescReadOnlyCodec::decode_reply(prefix.get(..frame_len)?).ok()?;
+        Some(prefix)
+    }
+
+    fn remember_vesc_prefix(
+        &mut self,
+        channel: GattChannel,
+        service: Option<GattChannel>,
+        bytes: &[u8],
+    ) {
+        let buffered = self.vesc_decoder.buffered_bytes();
+        if channel != crate::VESC_NOTIFY_CHANNEL || buffered.is_empty() {
+            self.vesc_prefix = None;
+            return;
+        }
+        // A detector may also be observing unrelated services during discovery.
+        if let Some((source, prefix)) = &mut self.vesc_prefix
+            && *source == service
+            && buffered.strip_suffix(bytes) == Some(prefix.as_slice())
+        {
+            prefix.extend_from_slice(bytes);
+        } else {
+            self.vesc_prefix = bytes
+                .ends_with(buffered)
+                .then(|| (service, buffered.to_vec()));
+        }
+    }
+
     fn observe_channel_notification(
         &mut self,
         state: &mut CutoutSessionState,
@@ -563,6 +615,10 @@ impl DeviceDetectionSession {
             }
             _ => false,
         };
+
+        if current.protocol == ProtocolFamilyState::Unknown && !vesc_reply {
+            self.remember_vesc_prefix(channel, service, bytes);
+        }
 
         let observed_builtin = [
             veteran_frame
@@ -2504,6 +2560,41 @@ mod tests {
 
         assert_eq!(first.protocol, ProtocolFamilyState::Unknown);
         assert_eq!(resolved.protocol, ProtocolFamilyState::Vesc);
+    }
+
+    #[test]
+    fn vesc_handoff_is_one_shot_and_requires_the_original_service_and_checksum() {
+        let mut detector = ProtocolDetectionSession::new();
+        let mut state = cutout_core::CutoutSessionState::default();
+        let channel = crate::VESC_NOTIFY_CHANNEL;
+        let service = crate::NORDIC_UART_SERVICE_CHANNEL;
+        let frame = [
+            2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104,
+            0, 38, 208, 3,
+        ];
+        let (prefix, tail) = frame.split_at(20);
+        for bytes in [prefix, tail] {
+            let _ = detector.observe(
+                &mut state,
+                DeviceDetectionEvent::NotificationOnChannel {
+                    channel,
+                    service: Some(service),
+                    bytes,
+                },
+            );
+        }
+        let take = |decoder: &mut ProtocolDetectionSession, source: GattChannel, bytes: &[u8]| {
+            decoder.take_vesc_notification(channel.as_bytes(), Some(source.as_bytes()), bytes)
+        };
+        assert!(take(&mut detector.clone(), BEGODE_SERVICE_CHANNEL, tail).is_none());
+        let mut corrupt = tail.to_vec();
+        corrupt[0] ^= 1;
+        assert!(take(&mut detector.clone(), service, &corrupt).is_none());
+        assert_eq!(
+            take(&mut detector, service, tail).as_deref(),
+            Some(frame.as_slice())
+        );
+        assert!(take(&mut detector, service, tail).is_none());
     }
 
     #[test]

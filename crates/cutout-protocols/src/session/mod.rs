@@ -35,7 +35,7 @@ use crate::{
     begode_falcon_target_voltage_profile, decode_veteran_bms_page, util::u64_to_i64_saturating,
 };
 
-const MAX_VESC_NOTIFICATION_BATCH_BYTES: usize = VESC_MAX_FRAME_LEN * 16;
+pub(crate) const MAX_VESC_NOTIFICATION_BATCH_BYTES: usize = VESC_MAX_FRAME_LEN * 16;
 const MAX_VESC_NOTIFICATION_DISPATCHES: usize = MAX_VESC_NOTIFICATION_BATCH_BYTES;
 
 #[derive(Clone, Copy)]

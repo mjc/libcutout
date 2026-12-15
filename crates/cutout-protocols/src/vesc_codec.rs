@@ -1045,9 +1045,15 @@ impl VescReadOnlyStreamDecoder {
         self.last_hardware_identity.as_ref()
     }
 
+    pub(crate) fn buffered_bytes(&self) -> &[u8] {
+        self.buffer
+            .get(self.read_position..self.write_position)
+            .unwrap_or_default()
+    }
+
     /// Remaining bytes of a split UART frame, excluding any following application frame.
     pub(crate) fn pending_frame_bytes(&self) -> Option<usize> {
-        let buffered = self.buffer.get(self.read_position..self.write_position)?;
+        let buffered = self.buffered_bytes();
         uart_frame_len(buffered)?
             .checked_sub(buffered.len())
             .filter(|n| *n > 0)

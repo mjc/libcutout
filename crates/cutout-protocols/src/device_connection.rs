@@ -1057,6 +1057,31 @@ impl DeviceConnectionSession {
         {
             return None;
         }
+        if let SessionInputDto::Notification {
+            channel,
+            service,
+            bytes,
+            monotonic_ms,
+        } = input
+            && self.state.connection.is_verified(token)
+            && let Some(bytes) = self
+                .detector
+                .take_vesc_notification(*channel, *service, bytes)
+            && self
+                .device
+                .as_ref()
+                .is_some_and(|device| device.identity().protocol == ProtocolFamily::Vesc)
+        {
+            return self.ingest_validated(
+                token,
+                &SessionInputDto::Notification {
+                    channel: *channel,
+                    service: *service,
+                    bytes,
+                    monotonic_ms: *monotonic_ms,
+                },
+            );
+        }
         self.ingest_validated(token, input)
     }
 
@@ -2374,6 +2399,85 @@ mod tests {
         let replacement = begin(&mut owner, "B");
         assert!(!owner.configure_vesc_board_profile(&token, profile));
         assert!(read(&mut owner, &replacement).telemetry.speed.is_none());
+    }
+
+    #[test]
+    fn fragmented_vesc_verification_does_not_swallow_the_next_refloat_info() {
+        let mut owner = DeviceConnectionSession::default();
+        let token = begin(&mut owner, "VESC");
+        let channel = crate::VESC_NOTIFY_CHANNEL;
+        let service = Some(crate::NORDIC_UART_SERVICE_CHANNEL);
+        let (prefix, final_chunk) = VESC_REPLY.split_at(20);
+        let at = cutout_core::MonotonicMillisDto { milliseconds: 1 };
+        for chunk in [&prefix[..2], &prefix[2..], final_chunk] {
+            let _ = owner.observe_for_attempt(
+                &token,
+                DeviceDetectionEvent::NotificationOnChannel {
+                    channel,
+                    service,
+                    bytes: chunk,
+                },
+            );
+            owner.resolve(&token, false, MonotonicTimestamp::new(1));
+        }
+        let step = owner
+            .ingest(
+                &token,
+                &SessionInputDto::LinkUp {
+                    monotonic_ms: at,
+                    max_write_len: None,
+                },
+            )
+            .unwrap();
+        let query = step
+            .result
+            .outputs
+            .iter()
+            .find_map(|item| match item {
+                SessionOutput::Transport(cutout_core::TransportAction::Write { bytes, .. }) => {
+                    bytes.application_query()
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(owner.mark_application_query_transport(
+            &token,
+            query.id.get(),
+            0,
+            1,
+            cutout_core::ApplicationQueryTransportStatus::Submitted,
+            MonotonicTimestamp::new(1),
+        ));
+        let input = |bytes: &[u8]| SessionInputDto::Notification {
+            service: service.map(GattChannel::as_bytes),
+            channel: channel.as_bytes(),
+            bytes: bytes.to_vec(),
+            monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 2 },
+        };
+        // Native forwards only the callback that promoted the attempt, then live UART bytes.
+        let _ = owner.ingest(&token, &input(final_chunk)).unwrap();
+        let mut payload = [0_u8; 60];
+        payload[..4].copy_from_slice(&[101, 0, 2, 0]);
+        payload[4..11].copy_from_slice(b"Refloat");
+        payload[24..27].copy_from_slice(&[1, 3, 0]);
+        let mut info = arrayvec::ArrayVec::new();
+        crate::refloat_codec::encode_custom_app_frame(&payload, &mut info).unwrap();
+        for chunk in info.chunks(20) {
+            let _ = owner.ingest(&token, &input(chunk)).unwrap();
+        }
+        let identity = drivetrain_tick(&mut owner, &token, 2_001)
+            .session
+            .identity
+            .unwrap();
+        assert_eq!(
+            identity.vesc_application,
+            Some(crate::VescApplicationDiscovery::Refloat)
+        );
+        assert_eq!(identity.vehicle_kind(), cutout_core::VehicleKind::Onewheel);
+        assert_eq!(
+            identity.vesc_application_query,
+            Some(crate::VescApplicationQueryState::Resolved)
+        );
     }
 
     #[test]
