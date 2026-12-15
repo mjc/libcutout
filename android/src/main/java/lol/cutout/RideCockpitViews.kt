@@ -362,6 +362,15 @@ internal class HorizonBackdropDrawable(
     private var season: MobileHorizonSeasonDto = MobileHorizonSeasonDto.SUMMER,
     private var skyTime: MobileHorizonSkyTimeDto = MobileHorizonSkyTimeDto.SUNSET,
 ) : Drawable() {
+    /** Animation time is deliberately opt-in; static previews and Robolectric start at phase zero. */
+    var phaseSeconds: Float = 0f
+        set(value) {
+            val normalized = if (value.isFinite()) value.coerceAtLeast(0f) else 0f
+            if (field != normalized) {
+                field = normalized
+                invalidateSelf()
+            }
+        }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val staleFilter: ColorMatrixColorFilter by lazy {
         val matrix = ColorMatrix().apply { setSaturation(0.18f) }
@@ -407,6 +416,7 @@ internal class HorizonBackdropDrawable(
         if (width <= 0 || height <= 0) return
         val bitmap = ensureBitmap(width, height)
         canvas.drawBitmap(bitmap, bounds.left.toFloat(), bounds.top.toFloat(), bitmapPaint)
+        drawAnimatedHorizonDetails(canvas, width, height)
         drawFootpadRidges(canvas, width, height)
         washDrawable?.let { wash ->
             wash.bounds = bounds
@@ -565,6 +575,112 @@ internal class HorizonBackdropDrawable(
         badgePaint.style = Paint.Style.FILL
         badgePaint.color = HorizonTokens.INK
         canvas.drawText(labels, cx, baseline, badgePaint)
+    }
+
+    /** Small moving accents layered over the cached landscape so animation never rebuilds its bitmap. */
+    private fun drawAnimatedHorizonDetails(canvas: Canvas, width: Int, height: Int) {
+        if (phaseSeconds <= 0f || width <= 0 || height <= 0) return
+        val sx = width / REF_W
+        val sy = height / REF_H
+        val scale = minOf(sx, sy)
+        val phase = phaseSeconds
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        fun x(value: Float) = value * sx
+        fun y(value: Float) = value * sy
+        fun wrap(value: Float, size: Float): Float = ((value % size) + size) % size
+
+        if (season == MobileHorizonSeasonDto.SUMMER) {
+            // Eighteen fireflies share the reference valley, with distinct drift and flicker cycles.
+            repeat(FIREFLY_COUNT) { i ->
+                val seed = (i * 73 + 19) % 421
+                val baseX = seed - 35f
+                val baseY = 365f + ((i * 47 + 13) % 84)
+                val t = phase + i * 0.73f
+                val fx = x(wrap(baseX + sin(t * 0.42f + i) * 12f, 455f) - 35f)
+                val fy = y(baseY + sin(t * 0.7f + i * 1.9f) * 5f)
+                val pulse = (0.28f + 0.72f * (0.5f + 0.5f * sin(t * (1.1f + i % 4 * 0.17f)))).coerceIn(0f, 1f)
+                paint.color = cockpitColorWithAlpha(FIREFLY_GLOW_COLOR, pulse * 0.8f)
+                paint.maskFilter = BlurMaskFilter((3.8f + 2f * pulse) * scale, BlurMaskFilter.Blur.NORMAL)
+                canvas.drawCircle(fx, fy, (2f + pulse * 2f) * scale, paint)
+                paint.maskFilter = null
+                paint.color = cockpitColorWithAlpha(FIREFLY_CORE_COLOR, pulse)
+                canvas.drawCircle(fx, fy, (0.65f + pulse * 0.45f) * scale, paint)
+            }
+        } else {
+            val count = if (season == MobileHorizonSeasonDto.WINTER) 56 else 23
+            repeat(count) { i ->
+                val seed = (i * 67 + 29) % 421
+                val baseX = seed - 35f
+                val startY = when (season) {
+                    MobileHorizonSeasonDto.WINTER -> 276f + ((i * 17) % 40)
+                    else -> 300f + ((i * 11) % 17)
+                }
+                val fall = phase * (if (season == MobileHorizonSeasonDto.WINTER) 12f else 7f) + i * 19f
+                val px = x(wrap(baseX + sin(phase * 0.8f + i) * 13f + 35f, 420f) - 35f)
+                val py = y(wrap(startY + fall, 150f) + 275f)
+                paint.color = when (season) {
+                    MobileHorizonSeasonDto.SPRING -> 0xCCFFCEE6.toInt()
+                    MobileHorizonSeasonDto.AUTUMN -> 0xCCF2A774.toInt()
+                    else -> 0xD8F6FCFF.toInt()
+                }
+                val radius = (if (season == MobileHorizonSeasonDto.WINTER) 1f else 2f) * scale
+                if (season == MobileHorizonSeasonDto.WINTER) canvas.drawCircle(px, py, radius, paint)
+                else {
+                    canvas.save()
+                    canvas.rotate((i * 31f + phase * 28f) % 360f, px, py)
+                    canvas.drawOval(px - radius * 2, py - radius, px + radius * 2, py + radius, paint)
+                    canvas.restore()
+                }
+            }
+        }
+
+        // Twinkle overlay across all night scenes and a slow drift for the fine cloud streaks.
+        if (skyTime == MobileHorizonSkyTimeDto.NIGHT || skyTime == MobileHorizonSkyTimeDto.DUSK) {
+            repeat(24) { i ->
+                val twinkle = (0.15f + 0.7f * (0.5f + 0.5f * sin(phase * 1.7f + i * 2.13f))).coerceIn(0f, 1f)
+                paint.color = cockpitColorWithAlpha(Color.WHITE, twinkle)
+                canvas.drawCircle(x(((i * 83 + 11) % 392).toFloat()), y(((i * 37 + 17) % 220).toFloat()), (0.5f + twinkle) * scale, paint)
+            }
+        }
+        paint.color = cockpitColorWithAlpha(CLOUD_STREAK_COLOR, 0.32f)
+        repeat(CLOUD_COUNT) { i ->
+            val cx = wrap((i * 41f + phase * 2.4f) % 420f, 420f) - 20f
+            val cy = 236f + (i * 29 % 81)
+            val rect = RectF(x(cx), y(cy), x(cx + 32f + (i * 17 % 98)), y(cy + 1.2f))
+            canvas.drawRoundRect(rect, scale, scale, paint)
+        }
+        if (skyTime in DAY_TIMES) {
+            paint.color = cockpitColorWithAlpha(0xFFFFFEFA.toInt(), 0.16f)
+            repeat(6) { i ->
+                val cx = wrap(-93f + i * 81f + phase * 1.8f, 486f) - 93f
+                val cy = 225f + (i * 13 % 46)
+                canvas.drawOval(x(cx), y(cy - 4f), x(cx + 62f), y(cy + 2f), paint)
+            }
+        }
+
+        // Traveler pulse glides along the same S-curve used by the static trail.
+        val trail = Path().apply {
+            moveTo(x(248f), y(347f))
+            cubicTo(x(192f), y(357f), x(323f), y(357f), x(206f), y(367f))
+            cubicTo(x(89f), y(377f), x(85f), y(384f), x(164f), y(390f))
+            cubicTo(x(243f), y(396f), x(310f), y(408f), x(81f), y(446f))
+        }
+        val measure = PathMeasure(trail, false)
+        val distance = (phase % 7f) / 7f * measure.length
+        val traveler = Path()
+        measure.getSegment((distance - 16f * scale).coerceAtLeast(0f), distance, traveler, true)
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = cockpitColorWithAlpha(sceneAccent(), 0.8f)
+        paint.strokeWidth = 3.5f * scale
+        paint.maskFilter = BlurMaskFilter(3f * scale, BlurMaskFilter.Blur.NORMAL)
+        canvas.drawPath(traveler, paint)
+        paint.maskFilter = null
+        paint.style = Paint.Style.FILL
+        val pos = FloatArray(2)
+        measure.getPosTan(distance, pos, null)
+        paint.color = sceneInk()
+        canvas.drawCircle(pos[0], pos[1], 2.5f * scale, paint)
     }
 
     private fun renderSceneBitmap(width: Int, height: Int): Bitmap {
@@ -764,24 +880,26 @@ internal class HorizonBackdropDrawable(
             canvas.drawCircle(px(dx), py(dy), dr, fillPaint)
         }
 
-        // 7b. 18 deterministic summer fireflies scattered across the dark valley as subtle sparkles.
-        fillPaint.maskFilter = BlurMaskFilter(pr(1.6f).coerceAtLeast(0.8f), BlurMaskFilter.Blur.NORMAL)
-        fillPaint.color = FIREFLY_GLOW_COLOR
-        val glowR = pr(2.4f).coerceAtLeast(1.1f)
-        val coreR = pr(0.95f).coerceAtLeast(0.6f)
-        val fireflies = ArrayList<Pair<Float, Float>>(FIREFLY_COUNT)
-        for (i in 0 until FIREFLY_COUNT) {
-            val fx = (nextRand() * 420.0 - 35.0).toFloat()
-            val fy = (365.0 + nextRand() * 84.0).toFloat()
-            val cx = px(fx)
-            val cy = py(fy)
-            fireflies.add(cx to cy)
-            canvas.drawCircle(cx, cy, glowR, fillPaint)
-        }
-        fillPaint.maskFilter = null
-        fillPaint.color = FIREFLY_CORE_COLOR
-        for ((cx, cy) in fireflies) {
-            canvas.drawCircle(cx, cy, coreR, fillPaint)
+        // 7b. Deterministic fireflies belong to summer scenes only.
+        if (season == MobileHorizonSeasonDto.SUMMER) {
+            fillPaint.maskFilter = BlurMaskFilter(pr(1.6f).coerceAtLeast(0.8f), BlurMaskFilter.Blur.NORMAL)
+            fillPaint.color = FIREFLY_GLOW_COLOR
+            val glowR = pr(2.4f).coerceAtLeast(1.1f)
+            val coreR = pr(0.95f).coerceAtLeast(0.6f)
+            val fireflies = ArrayList<Pair<Float, Float>>(FIREFLY_COUNT)
+            for (i in 0 until FIREFLY_COUNT) {
+                val fx = (nextRand() * 420.0 - 35.0).toFloat()
+                val fy = (365.0 + nextRand() * 84.0).toFloat()
+                val cx = px(fx)
+                val cy = py(fy)
+                fireflies.add(cx to cy)
+                canvas.drawCircle(cx, cy, glowR, fillPaint)
+            }
+            fillPaint.maskFilter = null
+            fillPaint.color = FIREFLY_CORE_COLOR
+            for ((cx, cy) in fireflies) {
+                canvas.drawCircle(cx, cy, coreR, fillPaint)
+            }
         }
 
         // 8. Soft #ff805c glow under the S-shaped light trail.

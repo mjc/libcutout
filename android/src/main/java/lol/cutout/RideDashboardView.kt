@@ -1,5 +1,6 @@
 package lol.cutout
 
+import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -12,12 +13,7 @@ import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.text.SpannableString
-import android.text.Spanned
 import android.text.TextUtils
-import android.text.style.ForegroundColorSpan
-import android.text.style.RelativeSizeSpan
-import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -167,6 +163,9 @@ class RideDashboardView(
     private var horizonSpeedContainerView: View? = null
     private var horizonTopInsetPx: Int = 0
     private var horizonBackdropDrawable: HorizonBackdropDrawable? = null
+    private var horizonAnimator: ValueAnimator? = null
+    private var horizonAnimationStale = true
+    private val horizonMetricUnitViews = mutableMapOf<String, TextView>()
     private var horizonWashDrawable: HorizonWarningWashDrawable? = null
     private var horizonEdgeView: HorizonWarningEdgeView? = null
     private var currentHorizonAlertLevel: HorizonAlertLevel = HorizonAlertLevel.NONE
@@ -491,7 +490,15 @@ class RideDashboardView(
                     if (powerMw != null && speedMmPerS != null) {
                         val batteryPercent = snapshot.batteryLevelReported?.value?.value
                             ?: snapshot.batteryLevelEstimated?.value?.value
-                        efficiency.recordSample(observedAt, powerMw, speedMmPerS, batteryPercent, null)
+                        val batteryObservedAt = if (snapshot.batteryLevelReported != null) {
+                            snapshot.batteryLevelReportedObservedAtMs
+                        } else {
+                            snapshot.batteryLevelEstimatedObservedAtMs
+                        }
+                        efficiency.recordSample(
+                            observedAt, powerMw, speedMmPerS, batteryPercent,
+                            snapshot.packCapacityWh, batteryObservedAt?.milliseconds,
+                        )
                     }
                     lastObservedSnapshot = snapshot
                     lastObservedAtMs = observedAt
@@ -602,7 +609,7 @@ class RideDashboardView(
         } else null
 
         val speedQuantity = liveSnapshot?.speed?.takeIf { speedFresh }?.let { rideSpeedDisplay(it.value.value.toLong()) }
-        val speed = speedQuantity?.text ?: ui.label("ride.hero.value.unavailable")
+        val speed = speedQuantity?.text ?: "—"
         val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
             ?: context.getString(R.string.unavailable)
         val unavailable = context.getString(R.string.unavailable)
@@ -827,6 +834,7 @@ class RideDashboardView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         detachedAfterAttach = false
+        syncHorizonAnimator()
         if (demoState != null) return
         val current = latestPresentation ?: return
         if (cockpitTracker == null) {
@@ -859,6 +867,8 @@ class RideDashboardView(
 
     override fun onDetachedFromWindow() {
         detachedAfterAttach = true
+        horizonAnimator?.cancel()
+        horizonAnimator = null
         loadingPreferencesTarget = null
         loadingPreferencesGeneration += 1
         cancelStalenessRefresh()
@@ -1540,12 +1550,13 @@ class RideDashboardView(
         )
 
         val metricsRow = ui.row().apply { gravity = Gravity.TOP }
+        horizonMetricUnitViews.clear()
         horizonTripValueView = addHorizonMetricCell(metricsRow, R.string.ride_tile_trip_distance, "ride.horizon.metric.trip", weight = 1f, addStartGap = false)
         if (horizonDriveMode) {
             horizonPowerValueView = null
             horizonTempValueView = null
         } else {
-            horizonPowerValueView = addHorizonMetricCell(metricsRow, R.string.ride_tile_power, "ride.horizon.metric.power", weight = 1f, addStartGap = true)
+            horizonPowerValueView = addHorizonMetricCell(metricsRow, R.string.ride_tile_power, "ride.horizon.metric.power", weight = 1f, addStartGap = false)
             horizonTempValueView = null
         }
         horizonEfficiencyValueView = addHorizonMetricCellWithLabel(metricsRow, "Efficiency", "ride.horizon.metric.efficiency")
@@ -1615,14 +1626,16 @@ class RideDashboardView(
         weight: Float = 1f,
         addStartGap: Boolean,
     ): TextView {
-        val cell = ui.column().apply { gravity = Gravity.START }
-        val label = ui.text(context.getString(labelRes), 15f, false, HorizonTokens.MUTED).apply {
+        val cell = ui.column().apply { gravity = Gravity.CENTER }
+        val label = ui.text(context.getString(labelRes), 12f, false, HorizonTokens.MUTED).apply {
+            gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
         }
-        val value = ui.text(context.getString(R.string.unavailable), 29f, false, HorizonTokens.INK).apply {
+        val value = ui.text(context.getString(R.string.unavailable), 22f, false, HorizonTokens.INK).apply {
+            gravity = Gravity.CENTER
             typeface = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                 Typeface.create(Typeface.SANS_SERIF, 600, false)
             } else {
@@ -1633,9 +1646,16 @@ class RideDashboardView(
             setSingleLine(true)
             fontFeatureSettings = "tnum"
             setHorizontallyScrolling(false)
-            setAutoSizeTextTypeUniformWithConfiguration(18, 29, 1, TypedValue.COMPLEX_UNIT_SP)
+            setAutoSizeTextTypeUniformWithConfiguration(14, 22, 1, TypedValue.COMPLEX_UNIT_SP)
             tag = valueTag
         }
+        val unit = ui.text("", 11f, false, HorizonTokens.MUTED).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setSingleLine(true)
+            tag = "$valueTag.unit"
+        }
+        horizonMetricUnitViews[valueTag] = unit
         cell.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         cell.addView(
             value,
@@ -1643,6 +1663,7 @@ class RideDashboardView(
                 topMargin = ui.dp(4)
             },
         )
+        cell.addView(unit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         parent.addView(
             cell,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
@@ -1653,7 +1674,7 @@ class RideDashboardView(
     }
 
     private fun addHorizonMetricCellWithLabel(parent: LinearLayout, title: String, valueTag: String): TextView {
-        val value = addHorizonMetricCell(parent, R.string.power, valueTag, weight = 1f, addStartGap = true)
+        val value = addHorizonMetricCell(parent, R.string.power, valueTag, weight = 1f, addStartGap = false)
         val label = (value.parent as? LinearLayout)?.getChildAt(0) as? TextView
         label?.text = title
         return value
@@ -1720,6 +1741,8 @@ class RideDashboardView(
         bannerWarning: String?,
         thermalReadback: MobileRiderThermalReadbackDto?,
     ) {
+        horizonAnimationStale = !telemetryFresh
+        syncHorizonAnimator()
         contentDescription = statusText
         val useHorizon = surfaceKey?.showInstruments == true
         updateHorizonSceneInk()
@@ -1803,8 +1826,6 @@ class RideDashboardView(
             !telemetryFresh -> null
             controllerTemperature?.value?.value != null -> "Controller ${format(controllerTemperature.value.value.toDouble() / 1000.0, 0)}°C"
             motorTemperature?.value?.value != null -> "Motor ${format(motorTemperature.value.value.toDouble() / 1000.0, 0)}°C"
-            snapshot?.operatingState == RideOperatingState.CHARGING -> "Charging"
-            snapshot?.operatingState == RideOperatingState.PARKED || snapshot?.operatingState == RideOperatingState.STANDING -> "Idle"
             else -> null
         }
         horizonStatusPill?.apply { text = contextText.orEmpty(); visibility = if (contextText == null) GONE else VISIBLE }
@@ -1863,8 +1884,15 @@ class RideDashboardView(
             horizonPowerFlowView?.update(flow, formatPowerFlow(flow))
         }
 
+        val identity = latestPresentation?.session?.identity
+        val footpadVehicleKind = when {
+            identity?.vehicleKind != null && identity.vehicleKind != MobileVehicleKindDto.UNKNOWN -> identity.vehicleKind
+            identity?.protocol == MobileProtocolFamilyDto.VESC &&
+                identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT && snapshot?.footpad != null -> MobileVehicleKindDto.ONEWHEEL
+            else -> MobileVehicleKindDto.UNKNOWN
+        }
         val ridgeProjection = mobileProjectHorizonFootpadRidge(
-            latestPresentation?.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE,
+            footpadVehicleKind,
             snapshot?.footpad,
             !telemetryFresh,
         )
@@ -1921,15 +1949,24 @@ class RideDashboardView(
         val target = view ?: return
         target.setTextColor(HorizonTokens.INK)
         val boundary = value.lastIndexOf(' ')
-        target.text = if (boundary < 0) {
-            value
-        } else {
-            SpannableString(value).apply {
-                setSpan(StyleSpan(Typeface.NORMAL), boundary + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(RelativeSizeSpan(0.55f), boundary + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(ForegroundColorSpan(HorizonTokens.MUTED), boundary + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+        val key = target.tag as? String
+        target.text = if (boundary < 0) value else value.substring(0, boundary)
+        horizonMetricUnitViews[key]?.text = if (boundary < 0) "" else value.substring(boundary + 1)
+    }
+
+    private fun syncHorizonAnimator() {
+        val canAnimate = isAttachedToWindow && horizonBackdropDrawable != null && !horizonAnimationStale &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && ValueAnimator.areAnimatorsEnabled()
+        if (!canAnimate) {
+            horizonAnimator?.takeIf { it.isStarted && !it.isPaused }?.pause()
+            return
         }
+        val animator = horizonAnimator ?: ValueAnimator.ofFloat(0f, 7f).apply {
+            duration = 7_000L
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { value -> horizonBackdropDrawable?.phaseSeconds = value.animatedValue as Float }
+        }.also { horizonAnimator = it }
+        if (animator.isPaused) animator.resume() else if (!animator.isStarted) animator.start()
     }
 
     private fun formatPowerFlow(flow: MobileHorizonPowerFlowDto): String {
