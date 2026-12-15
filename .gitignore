@@ -1,4 +1,5 @@
 /target/
+/android/.gradle/
 /android/target/android-tests/gradle-cache/
 /android/wear/build/
 .build/
