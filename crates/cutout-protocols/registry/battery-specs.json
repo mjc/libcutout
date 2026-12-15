@@ -1424,6 +1424,232 @@
           ]
         }
       ]
+    },
+    {
+      "brand": "Future Motion",
+      "model": "Onewheel Original",
+      "support_tier": "reference_only_no_live_model_identity",
+      "variants": [
+        {
+          "name": "Original",
+          "advertised_wh": 130,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown",
+              "source_note": "No exact advertised or rated pack voltage retained from primary source in this catalog."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 16,
+            "parallel_cells": null,
+            "cell_chemistry": "LiFePO4",
+            "evidence": "Protocol identifies hardware revisions 1..=2999 as OriginalLfp; parallel count is not established by cited product sources."
+          },
+          "sources": [
+            {
+              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
+              "publisher": "West Virginia University Science Behind the Sport",
+              "source_type": "other",
+              "supports": [
+                "Original Onewheel battery 130 Wh"
+              ],
+              "note": "Secondary educational source; voltage not published."
+            }
+          ],
+          "caveats": [
+            "Exact live protocol identity is available from hardware revision 1..=2999 (OnewheelGeneration::OriginalLfp); advertised capacity source is secondary and not a current Future Motion spec."
+          ]
+        }
+      ],
+      "repository_identity": {
+        "manufacturer": "Future Motion",
+        "model": "Onewheel Original",
+        "support_tier": "read_only_hardware_revision_generation",
+        "hardware_revision_min": 1,
+        "hardware_revision_max": 2999
+      }
+    },
+    {
+      "brand": "Future Motion",
+      "model": "Onewheel+",
+      "support_tier": "reference_only_no_live_model_identity",
+      "variants": [
+        {
+          "name": "Plus",
+          "advertised_wh": 130,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown",
+              "source_note": "No exact advertised or rated pack voltage retained from primary source in this catalog."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 16,
+            "parallel_cells": null,
+            "cell_chemistry": "LiFePO4",
+            "evidence": "Protocol identifies hardware revisions 3000..=3999 as PlusLfp; parallel count is not established by cited product sources."
+          },
+          "sources": [
+            {
+              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
+              "publisher": "West Virginia University Science Behind the Sport",
+              "source_type": "other",
+              "supports": [
+                "Onewheel+ battery 130 Wh"
+              ],
+              "note": "Secondary educational source; voltage not published."
+            }
+          ],
+          "caveats": [
+            "Exact live protocol identity is available from hardware revision 3000..=3999 (OnewheelGeneration::PlusLfp); advertised capacity source is secondary and not a current Future Motion spec."
+          ]
+        }
+      ],
+      "repository_identity": {
+        "manufacturer": "Future Motion",
+        "model": "Onewheel+",
+        "support_tier": "read_only_hardware_revision_generation",
+        "hardware_revision_min": 3000,
+        "hardware_revision_max": 3999
+      }
+    },
+    {
+      "brand": "Future Motion",
+      "model": "Onewheel+ XR",
+      "support_tier": "reference_only_no_live_model_identity",
+      "variants": [
+        {
+          "name": "XR",
+          "advertised_wh": 324,
+          "voltages": [
+            {
+              "value_v": null,
+              "basis": "unknown",
+              "source_note": "No exact advertised or rated pack voltage retained from primary source in this catalog."
+            }
+          ],
+          "amp_hours": null,
+          "topology": {
+            "series_cells": 15,
+            "parallel_cells": null,
+            "cell_chemistry": "NMC",
+            "evidence": "Protocol identifies hardware revisions 4000..=4999 as XrNmc; parallel count is not established by cited product sources."
+          },
+          "sources": [
+            {
+              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
+              "publisher": "West Virginia University Science Behind the Sport",
+              "source_type": "other",
+              "supports": [
+                "Onewheel+ XR battery 324 Wh"
+              ],
+              "note": "Secondary educational source; voltage not published."
+            },
+            {
+              "url": "https://manuals.plus/onewheel/onewheel-xr-electric-skateboard-user-manual.pdf#page=27",
+              "publisher": "Future Motion manual mirror",
+              "source_type": "manual",
+              "supports": [
+                "XR NMC battery chemistry"
+              ],
+              "note": "Manual mirror does not give pack Wh in extracted section."
+            }
+          ],
+          "caveats": [
+            "Exact live protocol identity is available from hardware revision 4000..=4999 (OnewheelGeneration::XrNmc); advertised capacity source is secondary and not a current Future Motion spec."
+          ]
+        }
+      ],
+      "repository_identity": {
+        "manufacturer": "Future Motion",
+        "model": "Onewheel+ XR",
+        "support_tier": "read_only_hardware_revision_generation",
+        "hardware_revision_min": 4000,
+        "hardware_revision_max": 4999
+      }
+    },
+    {
+      "repository_identity": {
+        "manufacturer": "KingSong",
+        "model": "KS-S22Pro",
+        "support_tier": "read_only_protocol_model_banner"
+      },
+      "brand": "KingSong",
+      "model": "KS-S22 Pro",
+      "variants": [
+        {
+          "name": "KS-S22 Pro (2220 Wh pack)",
+          "stock": true,
+          "advertised_wh": 2220,
+          "amp_hours": null,
+          "voltages": [
+            {
+              "value_v": 111,
+              "basis": "nominal",
+              "source_note": "Current KingSong product listing reports rated voltage 111 V DC."
+            },
+            {
+              "value_v": 126,
+              "basis": "full_charge",
+              "source_note": "Manufacturer manual lists top charging voltage 126 V; its specification page calls the charger 126 V."
+            }
+          ],
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": "Samsung 50S 21700",
+            "evidence": "KingSong Pro+ product page states 120 cells; pack topology not specified in sources."
+          },
+          "sources": [
+            {
+              "url": "https://www.kingsong.com/pages/s22-pro-spec",
+              "publisher": "KingSong",
+              "source_type": "manufacturer",
+              "supports": [
+                "KS S22 PRO model",
+                "2220 Wh",
+                "126 V charger output"
+              ],
+              "note": "Manufacturer spec table markets 2220Wh, 126V charger."
+            },
+            {
+              "url": "https://www.kingsong.com/products/kingsong-s22-pro",
+              "publisher": "KingSong",
+              "source_type": "manufacturer",
+              "supports": [
+                "2220 Wh",
+                "Samsung 50S 21700",
+                "120 cells",
+                "111 V nominal",
+                "126 V charger"
+              ],
+              "note": "Current S22 Pro+ listing; naming suffix differs from KS-S22 Pro device banner, so used for common battery evidence only."
+            },
+            {
+              "url": "https://www.it5.lt/index.php?attachment_id=154&dispatch=attachments.getfile#page=6",
+              "publisher": "KingSong S22 Pro manual (hosted by it5.lt)",
+              "source_type": "manual",
+              "supports": [
+                "Model No KS-S22 Pro",
+                "rated 111 V",
+                "top charging 126 V",
+                "2220 Wh",
+                "smart BMS"
+              ],
+              "note": "Manual excerpt identifies exact model string and smart BMS; hosted by a third party."
+            }
+          ],
+          "repository_topology_evidence": "crates/cutout-protocols/src/protocols/kingsong.rs test `KS-S22Pro` banner",
+          "caveats": [
+            "Smart BMS is documented, but source catalog has no actual reported cell configuration for this wheel; topology stays unknown.",
+            "The protocol tests expose an exact banner string but no authenticated real-device sample is cited here."
+          ]
+        }
+      ]
     }
   ],
   "coverage": {
@@ -1490,7 +1716,7 @@
       }
     ],
     "reference_only_inventory_source": "docs/mockups/cutout-site/locales/en.json vehicles.items[].libraryNote",
-    "reference_only_count": 27,
+    "reference_only_count": 24,
     "inmotion_v2_model_ids": {
       "6": "V11",
       "7": "V12",
@@ -1498,7 +1724,15 @@
       "9": "V14"
     },
     "backfire_model_identity": "Backfire protocol admission does not identify an exact model; archived Zealot S test vector is reference-only.",
-    "sherman_model_id_note": "IDs 0 and 1 currently collapse to the same protocol profile; they may cover classic Sherman and Sherman Max, but their numeric mapping is not verified. Keep both variants unavailable until a live model banner, firmware mapping, or pack label resolves the generation."
+    "sherman_model_id_note": "IDs 0 and 1 currently collapse to the same protocol profile; they may cover classic Sherman and Sherman Max, but their numeric mapping is not verified. Keep both variants unavailable until a live model banner, firmware mapping, or pack label resolves the generation.",
+    "exact_entry_count": 21,
+    "onewheel_hardware_revisions": {
+      "1-2999": "Onewheel Original",
+      "3000-3999": "Onewheel+",
+      "4000-4999": "Onewheel+ XR",
+      "5000-5999": "Pint/Pint X excluded from scope",
+      "6000-6999": "GT/GT-S excluded from scope"
+    }
   },
   "exceptions": [
     {
@@ -1537,129 +1771,6 @@
     }
   ],
   "reference_only_models": [
-    {
-      "brand": "Future Motion",
-      "model": "Onewheel Original",
-      "support_tier": "reference_only_no_live_model_identity",
-      "variants": [
-        {
-          "name": "Original",
-          "advertised_wh": 130,
-          "voltages": [
-            {
-              "value_v": null,
-              "basis": "unknown"
-            }
-          ],
-          "amp_hours": null,
-          "topology": {
-            "series_cells": null,
-            "parallel_cells": null,
-            "cell_chemistry": null,
-            "evidence": null
-          },
-          "sources": [
-            {
-              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
-              "publisher": "West Virginia University Science Behind the Sport",
-              "source_type": "other",
-              "supports": [
-                "Original Onewheel battery 130 Wh"
-              ],
-              "note": "Secondary educational source; voltage not published."
-            }
-          ],
-          "caveats": [
-            "Public repo names unencrypted Original boards; a specific board model/pack must be identified before mapping capacity."
-          ]
-        }
-      ]
-    },
-    {
-      "brand": "Future Motion",
-      "model": "Onewheel+",
-      "support_tier": "reference_only_no_live_model_identity",
-      "variants": [
-        {
-          "name": "Plus",
-          "advertised_wh": 130,
-          "voltages": [
-            {
-              "value_v": null,
-              "basis": "unknown"
-            }
-          ],
-          "amp_hours": null,
-          "topology": {
-            "series_cells": null,
-            "parallel_cells": null,
-            "cell_chemistry": null,
-            "evidence": null
-          },
-          "sources": [
-            {
-              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
-              "publisher": "West Virginia University Science Behind the Sport",
-              "source_type": "other",
-              "supports": [
-                "Onewheel+ battery 130 Wh"
-              ],
-              "note": "Secondary educational source; voltage not published."
-            }
-          ],
-          "caveats": [
-            "Public repo says locked stock boards are unsupported; no exact model identity in protocol."
-          ]
-        }
-      ]
-    },
-    {
-      "brand": "Future Motion",
-      "model": "Onewheel+ XR",
-      "support_tier": "reference_only_no_live_model_identity",
-      "variants": [
-        {
-          "name": "XR",
-          "advertised_wh": 324,
-          "voltages": [
-            {
-              "value_v": null,
-              "basis": "unknown"
-            }
-          ],
-          "amp_hours": null,
-          "topology": {
-            "series_cells": null,
-            "parallel_cells": null,
-            "cell_chemistry": "NMC",
-            "evidence": "Manufacturer manual identifies NMC battery; public secondary source gives 324Wh."
-          },
-          "sources": [
-            {
-              "url": "https://sciencebehindthesport.wvu.edu/skateboarding/one-wheel",
-              "publisher": "West Virginia University Science Behind the Sport",
-              "source_type": "other",
-              "supports": [
-                "Onewheel+ XR battery 324 Wh"
-              ],
-              "note": "Secondary educational source; voltage not published."
-            },
-            {
-              "url": "https://manuals.plus/onewheel/onewheel-xr-electric-skateboard-user-manual.pdf#page=27",
-              "publisher": "Future Motion manual mirror",
-              "source_type": "manual",
-              "supports": [
-                "XR NMC battery chemistry"
-              ],
-              "note": "Manual mirror does not give pack Wh in extracted section."
-            }
-          ],
-          "caveats": [
-            "Public repo supports only legacy unencrypted boards; model must be resolved outside current live identity."
-          ]
-        }
-      ]
-    },
     {
       "brand": "Backfire",
       "model": "Zealot S",
@@ -1950,11 +2061,12 @@
       "variants": [
         {
           "name": null,
-          "advertised_wh": null,
+          "advertised_wh": 280,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Value copied as stated by the listed source; basis retained from explicit source language."
             }
           ],
           "amp_hours": null,
@@ -1964,9 +2076,21 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://manuals.plus/m/3fd03c5f5a99b38c941f0ebc49a68c1ff99530c5f2126463fba9a01c299c363f.pdf#page=17",
+              "publisher": "Xiaomi Mijia Electric Scooter Owner Guide",
+              "source_type": "manual",
+              "supports": [
+                "280 Wh",
+                "36 V (nominal)"
+              ],
+              "note": "Exact model-family evidence; listed row remains reference-only until live product identity is bound."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "Reference-only; current repository protocol family does not resolve this exact make/model for live stock-spec lookup."
           ]
         }
       ]
@@ -2006,11 +2130,12 @@
       "variants": [
         {
           "name": null,
-          "advertised_wh": null,
+          "advertised_wh": 551,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Value copied as stated by the listed source; basis retained from explicit source language."
             }
           ],
           "amp_hours": null,
@@ -2020,9 +2145,21 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://assets.segway-cdn.com/User-Manuals/Multi-Language-UM/UM_KickScooter-MAX-G30_ENG-FR-DE-IT-SP_compressed.pdf#page=10",
+              "publisher": "Segway Ninebot MAX G30 manual",
+              "source_type": "manufacturer",
+              "supports": [
+                "551 Wh",
+                "36 V (nominal)"
+              ],
+              "note": "Exact model-family evidence; listed row remains reference-only until live product identity is bound."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "Reference-only; current repository protocol family does not resolve this exact make/model for live stock-spec lookup."
           ]
         }
       ]
@@ -2034,11 +2171,12 @@
       "variants": [
         {
           "name": null,
-          "advertised_wh": null,
+          "advertised_wh": 360,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "marketed",
+              "source_note": "Value copied as stated by the listed source; basis retained from explicit source language."
             }
           ],
           "amp_hours": null,
@@ -2048,9 +2186,21 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://epowerfun.de/ePF-1-Blue-eScooter-mit-Strassenzulassung",
+              "publisher": "ePowerFun manufacturer product page",
+              "source_type": "manufacturer",
+              "supports": [
+                "360 Wh",
+                "36 V (marketed)"
+              ],
+              "note": "Exact model-family evidence; listed row remains reference-only until live product identity is bound."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "Reference-only; current repository protocol family does not resolve this exact make/model for live stock-spec lookup."
           ]
         }
       ]
@@ -2174,11 +2324,12 @@
       "variants": [
         {
           "name": null,
-          "advertised_wh": null,
+          "advertised_wh": 252,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "marketed",
+              "source_note": "Value copied as stated by the listed source; basis retained from explicit source language."
             }
           ],
           "amp_hours": null,
@@ -2188,9 +2339,21 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://tenways.zendesk.com/hc/en-us/articles/61547011690265-What-batteries-do-TENWAYS-e-bikes-use",
+              "publisher": "TENWAYS Help Center",
+              "source_type": "manufacturer",
+              "supports": [
+                "252 Wh",
+                "36 V (marketed)"
+              ],
+              "note": "Exact model-family evidence; listed row remains reference-only until live product identity is bound."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "Reference-only; current repository protocol family does not resolve this exact make/model for live stock-spec lookup."
           ]
         }
       ]
@@ -2314,11 +2477,12 @@
       "variants": [
         {
           "name": null,
-          "advertised_wh": null,
+          "advertised_wh": 6480,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 420,
+              "basis": "unknown",
+              "source_note": "Value copied as stated by the listed source; basis retained from explicit source language."
             }
           ],
           "amp_hours": null,
@@ -2328,9 +2492,21 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://assets.starkfuture.com/technical-documents/varg_owners_manual.pdf#page=31",
+              "publisher": "Stark VARG Owners Manual",
+              "source_type": "manufacturer",
+              "supports": [
+                "6480 Wh",
+                "420 V (unknown)"
+              ],
+              "note": "Exact model-family evidence; listed row remains reference-only until live product identity is bound."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first.",
+            "Reference-only; current repository protocol family does not resolve this exact make/model for live stock-spec lookup."
           ]
         }
       ]
