@@ -1,13 +1,12 @@
 # Cutout iOS Test UI Mockups v2
 
-The original archive assets in this directory are disposable implementation
-mockups for wiring CutoutApp test screens. The EUC Tune redesign below is the
-current production visual reference.
+These assets document earlier iOS designs. Use the [interactive library](../../index.html)
+for current screens, including [Horizon Tune](../../ride-cockpit/horizon-apex-echo.html#app/tune).
 
 ## Source
 
 - Original archive: `source/cutout-screen-mockups-v2.zip`
-- BMS archive: `source/cutout-bms-mockups.zip`
+- BMS archives: `source/cutout-bms-mockups.zip` and `source/cutout-dumb-bms-screen.zip`
 - Extracted assets and source spec: `screens/`
 - Spec file: `screens/cutout-screen-mockups-spec-v2.md`
 - Combined sheet: `screens/cutout-screen-mockups-v2-sheet.png`
@@ -35,8 +34,7 @@ and tracker work can reference stable repo paths.
 
 The newly authored [Tune interaction sheet](screens/cutout-11-euc-tune.png)
 extends this visual direction with four 390x844 scroll positions covering all
-18 editable Aero settings and the wheel actions. It represents the production
-screen, without validation scaffolding or explanatory annotations.
+18 editable Aero settings and the wheel actions in that revision.
 [Editable SVG](screens/cutout-11-euc-tune.svg) and
 [interaction contract and PEV research](screens/cutout-11-euc-tune-spec.md)
 are attached to the final comp comment on `LIBCU-664` (comment #6951), with

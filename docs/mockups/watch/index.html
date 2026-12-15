@@ -5,12 +5,12 @@
 <title>CutOut · Apple Watch</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;color:var(--foreground,CanvasText);font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color-scheme:light dark}
+body{margin:0;color:var(--foreground,CanvasText);font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color-scheme:dark;background:#121019;--foreground:#fff6ec}
 main{max-width:1000px;margin:auto}
 nav,footer{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:5px}
 button{color:inherit;font:inherit;cursor:pointer;background:none;border:0;padding:9px 12px;border-radius:22px;font-weight:550}
 button:hover{background:#89899022}
-button[aria-pressed=true]{color:#171500;background:#ffd629}
+button[aria-pressed=true]{color:#211522;background:#ffac76}
 section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 16px;padding:24px 5px}
 figure{margin:0;text-align:center;min-width:0}
 .watch{position:relative;display:block;width:94%;max-width:242px;margin:auto;padding:0;border-radius:26% / 22%;background:linear-gradient(132deg,#272729,#777879 12%,#242526 25%,#535458 52%,#19191b 76%,#68696a 92%,#242424);box-shadow:0 5px 10px #0003,inset 0 0 2px #ffffff98}
@@ -32,7 +32,7 @@ footer{font-size:13px}
 <footer></footer>
 </main>
 <script>
-const gold='#ffd629', blue='#65d9ff', green='#70ef96', red='#ff615c', amber='#ffac44', gray='#a5a5af', white='#fff'
+const gold='#ffac76', blue='#91d9ff', green='#69e7d0', red='#ff776d', amber='#ffc063', gray='#c4bccf', white='#fff6ec'
 const text=(x,y,value,size=16,color=white,anchor='middle',weight=600)=>
   `<text x="${x}" y="${y}" fill="${color}" font-size="${size}" text-anchor="${anchor}" font-weight="${weight}">${value}</text>`
 const mid=(...args)=>text(105,...args)
