@@ -1,5 +1,6 @@
 import CutoutMobile
 import CutoutMobileFFI
+import Foundation
 
 func liveSafetyBars(for state: EucRideScreenState) -> [PevSafetyBar] {
     guard let telemetry = state.telemetry else { return [] }
@@ -247,13 +248,7 @@ func vescMotorConfigurationRows(_ configuration: MobileVescMotorConfigurationDto
 }
 
 private func rideDecimalText(_ value: Double) -> String {
-    let formatter = NumberFormatter()
-    formatter.numberStyle = .decimal
-    formatter.locale = .current
-    formatter.usesGroupingSeparator = false
-    formatter.minimumFractionDigits = 0
-    formatter.maximumFractionDigits = 3
-    return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.3f", value)
+    value.formatted(.number.grouping(.never).precision(.fractionLength(0...3)))
 }
 
 private func vescDebugMetricValue(_ metricValue: PevDashboardMetricValue, format key: String) -> PevDashboardMetricValue
