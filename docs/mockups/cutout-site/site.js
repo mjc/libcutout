@@ -186,7 +186,7 @@ function vehicles(t) {
     <div class="section-heading"><p class="eyebrow">${escape(v.tag)}</p><h2>${escape(v.title)}</h2><p class="lead">${escape(v.body)}</p></div>
     <ul class="vehicle-list">${v.items.map(item=>`<li>${vehicleIcon(item.kind)}
       <div><h3>${escape(item.name)}</h3><p>${escape(item.alphaStatus)}</p>
-      <small class="${item.owned ? 'owned' : 'needed'}">${escape(item.owned ? v.owned : v.needed)}</small><details><summary>${escape(item.detail)}</summary><p>${escape(item.libraryNote)}</p></details></div>
+      <small class="${item.owned ? 'owned' : 'needed'}">${escape(item.owned ? v.owned : v.needed)}</small><details><summary>${escape(v.provisional)}</summary><p>${escape(item.libraryNote)}</p></details></div>
     </li>`).join('')}</ul>
     ${link('support',v.link,'text-link')}
   </div></section>`;
@@ -291,8 +291,13 @@ function guide(t) {
     <div class="guide-more">${t.capabilities.items.slice(2).map(item=>`<article><h3>${escape(item.title)}</h3><p>${escape(item.body)}</p></article>`).join('')}</div>
   </div></section>${cta(t)}`;
 }
+function provisionalModels(t, question) {
+  const rows = t.vehicles.items.map(item => [item.name, item.libraryNote]);
+  rows.push([question.provisional, question.bmsModels]);
+  return `<ul>${rows.map(([name, models]) => `<li><strong>${escape(name)}</strong><br>${escape(models)}</li>`).join('')}</ul>`;
+}
 function support(t) {
-  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.support)}</p><h1>${escape(t.support.title)}</h1><p class="lead">${escape(t.support.body)}</p></div></section><div class="wrap support-layout"><section><label class="search">${icon('search')}<input type="search" id="faq-search" placeholder="${escape(t.support.search)}" aria-label="${escape(t.support.search)}"></label><h2 class="faq-heading">${escape(t.support.faq)}</h2><div class="faq">${t.support.questions.map((question,index)=>`<details data-faq="${index}"><summary>${escape(question.title)}${icon('plus')}</summary><p>${escape(question.body)}</p>${question.items ? `<ul>${question.items.map(item => `<li><strong>${escape(item.title)}</strong><br>${escape(item.body)} <a href="${escape(item.url)}">${escape(item.link)}</a></li>`).join('')}</ul>` : ''}</details>`).join('')}</div><p class="no-results" hidden>${escape(t.support.empty)}</p></section><aside class="support-aside">${icon('help')}<h2>${escape(t.support.contactTitle)}</h2><p>${escape(t.support.contactBody)}</p><a class="button" href="https://github.com/mjc/libcutout/issues/new?title=CutOut%20support%20request">${escape(t.support.contactLink)}${icon('arrow')}</a><p class="small">${escape(t.support.publicNote)}</p><hr style="border:0;border-top:1px solid #cbd1bf;margin:24px 0"><p class="small">${escape(t.support.reportNote)}</p></aside></div>`;
+  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.support)}</p><h1>${escape(t.support.title)}</h1><p class="lead">${escape(t.support.body)}</p></div></section><div class="wrap support-layout"><section><label class="search">${icon('search')}<input type="search" id="faq-search" placeholder="${escape(t.support.search)}" aria-label="${escape(t.support.search)}"></label><h2 class="faq-heading">${escape(t.support.faq)}</h2><div class="faq">${t.support.questions.map((question,index)=>`<details data-faq="${index}"><summary>${escape(question.title)}${icon('plus')}</summary><p>${escape(question.body)}</p>${question.provisional ? provisionalModels(t,question) : ''}${question.items ? `<ul>${question.items.map(item => `<li><strong>${escape(item.title)}</strong><br>${escape(item.body)} <a href="${escape(item.url)}">${escape(item.link)}</a></li>`).join('')}</ul>` : ''}</details>`).join('')}</div><p class="no-results" hidden>${escape(t.support.empty)}</p></section><aside class="support-aside">${icon('help')}<h2>${escape(t.support.contactTitle)}</h2><p>${escape(t.support.contactBody)}</p><a class="button" href="https://github.com/mjc/libcutout/issues/new?title=CutOut%20support%20request">${escape(t.support.contactLink)}${icon('arrow')}</a><p class="small">${escape(t.support.publicNote)}</p><hr style="border:0;border-top:1px solid #cbd1bf;margin:24px 0"><p class="small">${escape(t.support.reportNote)}</p></aside></div>`;
 }
 function signup(t) {
   if (signupReceived) {
