@@ -26,6 +26,30 @@
         justify-content: center;
         gap: 6px;
       }
+      #sensors {
+        font-size: 13px;
+        gap: 8px 14px;
+      }
+      #sensors label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #sensors output {
+        min-width: 52px;
+        font-variant-numeric: tabular-nums;
+      }
+      #sensors input {
+        width: 116px;
+        accent-color: #e88755;
+      }
+      #sensors p {
+        margin: 0;
+        width: 100%;
+        text-align: center;
+        font-size: 12px;
+        opacity: 0.78;
+      }
       nav {
         margin: 10px auto 7px;
       }
@@ -262,6 +286,30 @@
       ><select id="time" aria-label="Time of day"></select>
       <button id="units" aria-label="Switch distance units">mi / mph</button>
       <button id="play">Play ride</button><button id="motion">Pause motion</button>
+    </section>
+    <section id="sensors" aria-label="Footpad simulation" hidden>
+      <label
+        >Left<input type="range" id="left" min="0" max="3300" step="10" value="2880" /><output
+          for="left"
+          id="leftVolts"
+          >2.88 V</output
+        ></label
+      >
+      <label
+        >Right<input type="range" id="right" min="0" max="3300" step="10" value="1680" /><output
+          for="right"
+          id="rightVolts"
+          >1.68 V</output
+        ></label
+      >
+      <select aria-label="Reported contact" id="contact">
+        <option value="both">Both active</option>
+        <option value="left">Left only</option>
+        <option value="right">Right only</option>
+        <option value="none">No contact</option>
+        <option value="unknown">Unknown contact</option>
+      </select>
+      <p>First screen only · Voltage controls the glow. Contact controls the L and R markers.</p>
     </section>
     <main aria-label="Simulated Ride screens"></main>
     <footer>Simulated readings · Select a screen to enlarge it</footer>
@@ -923,6 +971,7 @@
           room: 58,
           range: 38,
           watts: 1420,
+          wh: 29.6,
           context: "Controller  41°C",
         },
         wheel: {
@@ -933,7 +982,8 @@
           room: 43,
           range: 14,
           watts: 680,
-          context: "Both pads active",
+          wh: 18.4,
+          pads: true,
         },
         skate: {
           name: "Skateboard",
@@ -973,14 +1023,24 @@
         },
       };
       const examples = {
-        compare: ["Compare", ["euc", "skate", "scooter/regen"]],
+        compare: ["Compare", ["wheel", "skate", "scooter/regen"]],
         vehicles: ["All six", ["euc", "wheel", "skate", "scooter", "bike", "moto"]],
+        pads: [
+          "Footpads",
+          ["wheel/custom", "wheel/left", "wheel/right", "wheel/clear", "wheel/digital", "wheel/stale"],
+        ],
         power: ["Power flow", ["skate", "skate/coast", "skate/regen"]],
         alerts: ["Warnings", ["wheel/low", "moto/hot", "scooter/limited"]],
         gaps: ["Missing data", ["bike/learning", "skate/unknown", "scooter/lost"]],
         idle: ["Stopped", ["skate/park", "bike/charge", "scooter/idle"]],
       };
       const scenario = {
+        custom: "Adjustable",
+        left: "Left contact",
+        right: "Right contact",
+        clear: "No contact",
+        digital: "Contact only",
+        stale: "Stale sensors",
         ride: "Power draw",
         regen: "Regen",
         coast: "Coasting",
@@ -1061,6 +1121,126 @@
       function bar(x, pct, col) {
         return rect(x, 573, 150, 8, base, 4) + (pct === null ? "" : rect(x, 573, 1.5 * pct, 8, col, 4));
       }
+      // Illustrative Refloat signal range for the viewer only. Contact is a separate decoded input.
+      const sampleMaxMv = 3300;
+      const padExamples = {
+        ride: { contact: "both", mv: [2880, 1680] },
+        custom: { contact: "both", mv: [2880, 1680] },
+        left: { contact: "left", mv: [2650, 240] },
+        right: { contact: "right", mv: [120, 3010] },
+        clear: { contact: "none", mv: [0, 0] },
+        digital: { contact: "both", mv: [null, null] },
+        stale: { contact: "unknown", mv: [null, null] },
+      };
+      const contactNames = {
+        both: "Both active",
+        left: "Left only",
+        right: "Right only",
+        none: "No contact",
+        unknown: "Pads unavailable",
+      };
+      function contactRidges(sample, tint) {
+        const { contact, mv } = sample;
+        function ridge(side, index) {
+          const active = contact === "both" || contact === side;
+          const unknown = contact === "unknown";
+          const amount = mv[index] === null ? null : Math.max(0, Math.min(1, mv[index] / sampleMaxMv));
+          const id = "sensor" + side;
+          const curve = "M-4 382 Q32 390 65 414 C98 438 134 441 183 464";
+          const bank = curve + " L184 471 H-4 Z";
+          const glow =
+            amount > 0
+              ? '<defs><linearGradient id="' +
+                id +
+                '" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="' +
+                (26 + 156 * amount) +
+                '" y2="0">' +
+                '<stop stop-color="#fff3c9"/><stop offset=".35" stop-color="' +
+                tint +
+                '"/><stop offset=".78" stop-color="#fc7650"/><stop offset="1" stop-color="#fa7254" stop-opacity="0"/></linearGradient></defs>' +
+                path(
+                  curve,
+                  "none",
+                  "url(#" + id + ")",
+                  32,
+                  'filter="url(#glow)" opacity="' + 0.34 * amount + '"',
+                ) +
+                path(curve, "none", "url(#" + id + ")", 14, 'filter="url(#glow)" opacity="' + amount + '"') +
+                path(
+                  curve,
+                  "none",
+                  "url(#" + id + ")",
+                  2 + 4 * amount,
+                  'opacity="' + (0.22 + 0.78 * amount) + '"',
+                ) +
+                seq(3, (i) =>
+                  group(
+                    "translate(0 " + (9 + i * 7) + ")",
+                    path(
+                      curve,
+                      "none",
+                      "url(#" + id + ")",
+                      1.6,
+                      'opacity="' + (0.62 * amount) / (1 + i) + '"',
+                    ),
+                  ),
+                )
+              : "";
+          const layer =
+            path(bank, "#151220") +
+            path(curve, "none", "#71667a", 1.5, unknown ? 'stroke-dasharray="4 6"' : "") +
+            glow;
+          const x = index === 0 ? 35 : 355;
+          return (
+            group(index === 0 ? "translate(0 0)" : "translate(390 0) scale(-1 1)", layer) +
+            dot(
+              x,
+              410,
+              16,
+              active ? ivory : "#181622",
+              'stroke="' +
+                (active ? ivory : muted) +
+                '" stroke-width="2"' +
+                (unknown ? ' stroke-dasharray="3 4"' : ""),
+            ) +
+            label(
+              x,
+              416,
+              unknown ? "?" : index === 0 ? "L" : "R",
+              17,
+              active ? "#211522" : ivory,
+              "middle",
+              750,
+            )
+          );
+        }
+        return (
+          '<g class="pads">' +
+          ridge("left", 0) +
+          ridge("right", 1) +
+          label(195, 450, contactNames[contact], 16, ivory, "middle", 630) +
+          "</g>"
+        );
+      }
+      function balanceRow(v, power, unit, distance, mult) {
+        const data = [
+          ["Trip", (14.8 * mult).toFixed(1), distance],
+          ["Power", power, unit],
+          ["Efficiency", (v.wh / mult).toFixed(1), "Wh/" + distance],
+          ["Est. range", Math.round(v.range * mult), distance],
+        ];
+        return data
+          .map(([title, num, u], i) => {
+            const x = [53, 143, 239, 332][i];
+            return (
+              label(x, 638, title, 15, muted, "middle") +
+              value(x, 674, num, "", ivory, 29, "middle") +
+              label(x, 697, u, 15, muted, "middle")
+            );
+          })
+          .join("");
+      }
+
       function instruments(v, mode, watts, speed) {
         const lost = mode === "lost",
           balance = !!v.balance,
@@ -1100,14 +1280,12 @@
           mult = metric ? 1.609344 : 1;
         const amount = lost ? null : v.battery;
         const bottomLeft = tile(24, "Trip", (14.8 * mult).toFixed(1), distance);
-        const middle = balance
-          ? tile(151, "Power", num, unit)
-          : tile(
-              141,
-              "Efficiency",
-              lost || mode === "learning" ? "—" : (v.wh / mult).toFixed(1),
-              lost || mode === "learning" ? "" : "Wh/" + distance,
-            );
+        const middle = tile(
+          141,
+          "Efficiency",
+          lost || mode === "learning" ? "—" : (v.wh / mult).toFixed(1),
+          lost || mode === "learning" ? "" : "Wh/" + distance,
+        );
         const right =
           mode === "hot"
             ? tile(366, "Motor", "89", "°C", "end")
@@ -1122,9 +1300,7 @@
           value(366, 550, amount === null ? "—" : amount + "%", "", ivory, 51, "end") +
           bar(216, amount, ivory) +
           line(24, 609, 366, 609, base) +
-          bottomLeft +
-          middle +
-          right
+          (balance ? balanceRow(v, num, unit, distance, mult) : bottomLeft + middle + right)
         );
       }
       function phone(entry, i) {
@@ -1132,10 +1308,29 @@
           v = vehicles[key],
           p = sceneColors(season, time);
         const lost = mode === "lost",
-          stopped = ["charge", "idle", "park"].includes(mode);
+          stopped = ["charge", "idle", "park", "clear"].includes(mode);
         const watts =
-          { regen: -640, coast: 0, park: 0, charge: 350, idle: 18, limited: 440, hot: 1750 }[mode] ?? v.watts;
-        const speed = stopped ? 0 : mode === "regen" ? 17.2 : mode === "coast" ? 20.1 : v.mph;
+          {
+            left: 42,
+            right: 42,
+            clear: 0,
+            regen: -640,
+            coast: 0,
+            park: 0,
+            charge: 350,
+            idle: 18,
+            limited: 440,
+            hot: 1750,
+          }[mode] ?? v.watts;
+        const speed = stopped
+          ? 0
+          : ["left", "right"].includes(mode)
+            ? 1.3
+            : mode === "regen"
+              ? 17.2
+              : mode === "coast"
+                ? 20.1
+                : v.mph;
         const warning = {
           hot: "Motor hot · 89°C",
           limited: "Power limited",
@@ -1156,6 +1351,7 @@
           (lost ? 'style="filter:saturate(.18)"' : "") +
           ">" +
           landscape(season, time, p) +
+          (v.pads ? contactRidges(padExamples[mode] ?? padExamples.ride, p.accent) : "") +
           "</g>" +
           header +
           txt(
@@ -1226,6 +1422,7 @@
         document
           .querySelectorAll("nav button")
           .forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view));
+        $("sensors").hidden = view !== "pads" || zoom > 0;
         main.classList.toggle("zoom", zoom !== -1);
         main.innerHTML = examples[view][1]
           .map((entry, i) => (i === zoom || zoom === -1 ? phone(entry, i) : ""))
@@ -1361,6 +1558,21 @@
         elapsed = 0;
         render();
       }
+      $("sensors").oninput = () => {
+        padExamples.custom.contact = $("contact").value;
+        for (const [i, side] of ["left", "right"].entries()) {
+          const mv = $(side).valueAsNumber;
+          padExamples.custom.mv[i] = mv;
+          $(side + "Volts").textContent = (mv / 1000).toFixed(2) + " V";
+          $(side).setAttribute("aria-valuetext", $(side + "Volts").textContent);
+        }
+        const card = main.querySelector('[data-index="0"]');
+        card.querySelector(".pads").outerHTML = scopeSvg(
+          contactRidges(padExamples.custom, sceneColors(season, time).accent),
+          "ride0-",
+        );
+        describe(card);
+      };
       window.onhashchange = fromHash;
       fromHash();
     </script>
