@@ -1,12 +1,13 @@
-//! Shared access to a fixed set of interactive examples on the website host.
-use super::{Asset, serve};
+//! Shared access to the interactive demo library on the website host.
+mod library;
+
 use crate::{
     TrustedProxy,
     http::{constant_time_eq, deadline, registration::registration_source, sha256_bytes},
 };
 use axum::{
     Form, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Extension, RawQuery, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, RawQuery, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
@@ -28,37 +29,6 @@ const MAX_SESSIONS: usize = 1024;
 const MAX_SOURCES: usize = 4096;
 const LOGIN_PAGE: &str = include_str!("../../../../docs/mockups/cutout-site/demo/login.html");
 const LIBRARY: &str = include_str!("../../../../docs/mockups/cutout-site/demo/index.html");
-
-macro_rules! demo_asset {
-    ($path:literal, $kind:literal) => {
-        Asset {
-            path: concat!("/demo/", $path),
-            body: include_bytes!(concat!("../../../../docs/mockups/", $path)),
-            content_type: concat!($kind, "; charset=utf-8"),
-        }
-    };
-}
-
-// Never expose the mockup directory as a static file tree. Only these live
-// examples and their dependencies may be embedded by the library.
-const FILES: &[Asset] = &[
-    demo_asset!("catalog.js", "text/javascript"),
-    demo_asset!("ride-cockpit/horizon-drive.html", "text/html"),
-    demo_asset!("ride-cockpit/horizon-app.html", "text/html"),
-    demo_asset!("watch/index.html", "text/html"),
-    demo_asset!("charging-spots/index.html", "text/html"),
-    demo_asset!("ride-competition/index.html", "text/html"),
-    demo_asset!("ride-competition/refined.css", "text/css"),
-    demo_asset!("cutout-site/testflight.html", "text/html"),
-    demo_asset!("cutout-site/testflight.js", "text/javascript"),
-    demo_asset!("cutout-site/testflight.css", "text/css"),
-    demo_asset!("cutout-site/site.css", "text/css"),
-    Asset {
-        path: "/demo/cutout-site/assets/app-icon.png",
-        body: include_bytes!("../../../../docs/mockups/cutout-site/assets/app-icon.png"),
-        content_type: "image/png",
-    },
-];
 
 struct Access {
     password_digest: [u8; 32],
@@ -165,18 +135,8 @@ pub(super) fn router() -> Router {
 }
 
 fn routes(access: Arc<Access>) -> Router {
-    let mut protected = Router::new();
-    for &asset in FILES {
-        protected = protected.route(asset.path, get(move || async move { serve(asset) }));
-    }
-    // Preserve the public page and language selected in the simulated signup.
-    let protected = protected
-        .route(
-            "/demo/cutout-site/index.html",
-            get(|RawQuery(query): RawQuery| async move {
-                Redirect::temporary(&format!("/?{}", query.unwrap_or_default()))
-            }),
-        )
+    let protected = Router::new()
+        .route("/demo/{*path}", get(asset))
         .route_layer(middleware::from_fn_with_state(
             access.clone(),
             require_access,
@@ -186,6 +146,7 @@ fn routes(access: Arc<Access>) -> Router {
         .route("/demo/", get(|| async { Redirect::temporary("/demo") }))
         .route("/demo/logout", post(logout))
         .merge(protected)
+        .layer(Extension(library::start()))
         .layer(DefaultBodyLimit::max(2048))
         .layer(middleware::from_fn(deadline))
         .layer(middleware::from_fn(private_response))
@@ -229,12 +190,24 @@ async fn require_access(
     }
 }
 
-async fn index(State(access): State<Arc<Access>>, headers: HeaderMap) -> Html<&'static str> {
-    Html(if access.signed_in(&headers) {
-        LIBRARY
+async fn index(
+    State(access): State<Arc<Access>>,
+    Extension(library): Extension<library::Library>,
+    headers: HeaderMap,
+) -> Response {
+    if access.signed_in(&headers) {
+        library.borrow().viewer()
     } else {
-        LOGIN_PAGE
-    })
+        Html(LOGIN_PAGE).into_response()
+    }
+}
+
+async fn asset(
+    Extension(library): Extension<library::Library>,
+    Path(path): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    library.borrow().asset(&path, query.as_deref())
 }
 
 #[derive(serde::Deserialize)]

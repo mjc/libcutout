@@ -136,15 +136,25 @@ async fn assert_demo_library(
         assert_eq!(page.status(), StatusCode::OK, "{path}");
         assert_eq!(page.headers()["cache-control"], "private, no-store");
     }
-    assert!(
-        get("/demo")
-            .send()
-            .await
-            .expect("library")
-            .text()
-            .await
-            .expect("body")
-            .contains("<iframe")
+    let viewer = get("/demo").send().await.expect("library");
+    assert_eq!(
+        viewer
+            .headers()
+            .get("x-cutout-demo-revision")
+            .and_then(|v| v.to_str().ok()),
+        Some("bundled")
+    );
+    let html = viewer.text().await.expect("body");
+    assert!(html.contains("<iframe"));
+    let pinned = "/demo/v/bundled/catalog.js";
+    assert!(html.contains(pinned));
+    assert_eq!(
+        request(client, address, SITE_HOST, pinned).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get(pinned).send().await.expect("catalog").status(),
+        StatusCode::OK
     );
     assert_eq!(
         get("/demo/ios-test-ui/v3/index.html")
