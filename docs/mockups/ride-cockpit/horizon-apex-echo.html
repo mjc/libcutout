@@ -1565,6 +1565,54 @@
     .phone [data-screen="journey"] .row {
       min-height: 12cqw;
     }
+    .phone .coverage {
+      width: 100%;
+      display: flex;
+      gap: 3cqw;
+      justify-content: space-between;
+      align-items: center;
+      margin: 2cqw 0 3cqw;
+      padding: 2cqw 0 3cqw;
+      border-bottom: 1px solid var(--hair);
+    }
+    .phone .coverage b {
+      display: block;
+      font-size: 5.8cqw;
+      letter-spacing: -0.2cqw;
+      margin-top: 1cqw;
+    }
+    .phone .coverage span:first-child b {
+      color: var(--mint);
+    }
+    .phone .coverage span:nth-child(3) b {
+      color: var(--accent);
+    }
+    .phone .coverage .ic {
+      color: var(--dim);
+      width: 4cqw;
+    }
+    .phone .fogPick {
+      display: grid;
+      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+      gap: 2cqw;
+      margin-bottom: 2cqw;
+    }
+    .phone .fogPick label {
+      font-size: 3.6cqw;
+      color: var(--dim);
+    }
+    #app .phone .fogPick select {
+      padding: 2cqw 1cqw;
+      color: #fff5e8;
+      min-height: 11cqw;
+      font-size: 3.8cqw;
+    }
+    .phone .coverage[aria-expanded="true"] .ic {
+      transform: rotate(90deg);
+    }
+    .phone [data-screen="areas"] .meetSheet h1 {
+      font-size: 6.8cqw;
+    }
 
   </style>
   <main id="app"></main>
@@ -3029,8 +3077,8 @@
       const app = $("app");
       const communitySets = {
         Social: ["community", "together", "club"],
-        Progress: ["journey", "patches", "standings"],
-        Quests: ["quests", "areas", "weekGoal"],
+        Progress: ["areas", "journey", "patches"],
+        Quests: ["quests", "weekGoal", "standings"],
         Rewards: ["patchDetail", "entryReview", "recap"],
         Reminders: ["dailyPush", "lockPreview", "digest"],
         People: ["friends", "rider", "messages"],
@@ -3813,7 +3861,7 @@
         ["First light", "Save your first ride.", "#ffae80", "#924561"],
         ["Three paths", "Ride three different paths.", "#8de4ce", "#286574"],
         ["Night sky", "Reach level 3.", "#c7adff", "#61469e"],
-        ["Trailhead", "Visit four areas.", "#b1dc86", "#42705e"],
+        ["Trailhead", "Discover four trail segments.", "#b1dc86", "#42705e"],
         ["Switchback", "Save ten rides.", "#ff8f96", "#8f3865"],
         ["High country", "Reach level 5.", "#ffd27a", "#a95c30"],
         ["Atlas", "Discover eight trail segments.", "#8bcfff", "#365598"],
@@ -3930,7 +3978,12 @@
                   g.sample ? "Complete · 40 XP earned" : "2 of 3 rides · 40 XP",
                 ) +
                 sample +
-                row("areas", "map", "Trail explorer", fogXP(g) + " XP · Fog of war") +
+                row(
+                  "areas",
+                  "map",
+                  "Trail explorer",
+                  cityCoverage(g).percent + " of Hollow Creek · " + fogXP(g) + " XP",
+                ) +
                 book +
                 row("dailyPush", "bell", "Daily reminder", scheduleLine(g.notice)) +
                 weekly +
@@ -3982,7 +4035,7 @@
                 row(
                   "areas",
                   "map",
-                  "Visit eight areas",
+                  "Discover eight trail segments",
                   `${Math.min(8, areas)} of 8 · 25 XP${areas >= 8 ? " earned" : ""}`,
                 ) +
                 row("weekGoal", "date", "Set a weekly goal", "Complete · 10 XP included") +
@@ -4216,8 +4269,163 @@
             break;
         }
       }
-
-      function fogXP(){return 0} function fogCount(){return 0} function fogScreen(){return ""}
+      const fogDevices = ["EUC", "Onewheel", "Skateboard", "Scooter", "E-bike", "E-moto"];
+      const fogTrails = [
+        {
+          id: "glassfern",
+          name: "Glassfern Loop",
+          district: "West End",
+          tenths: 18,
+          status: "allowed",
+          devices: fogDevices,
+          d: "M47 339 C77 302 99 330 119 291 S146 260 168 278 S197 315 220 281 S252 246 277 266 S309 306 339 274",
+        },
+        {
+          id: "moonbridge",
+          name: "Moonbridge Cut",
+          district: "Foothills",
+          tenths: 32,
+          status: "allowed",
+          devices: ["EUC", "Onewheel", "E-bike", "E-moto"],
+          d: "M54 173 C83 193 103 226 133 211 S170 173 197 196 S231 247 258 231 S302 181 338 204",
+        },
+        {
+          id: "willow",
+          name: "Willow Steps",
+          status: "closed",
+          d: "M67 370 C88 346 91 315 120 314 S153 347 177 329 S202 282 227 293 S266 337 291 315",
+        },
+        {
+          id: "unknown",
+          name: "Uncharted Spur",
+          status: "unknown",
+          d: "M37 250 C87 244 98 203 145 222 S217 263 252 232 S301 207 352 223",
+        },
+        {
+          id: "restricted",
+          name: "Quiet Garden",
+          status: "restricted",
+          d: "M52 119 C95 144 115 113 153 133 S207 171 244 143 S303 122 340 155",
+        },
+      ];
+      function fogXP(g) {
+        return (g?.revealed?.length || 0) * 10;
+      }
+      function fogCount(g) {
+        return g?.revealed?.length || 0;
+      }
+      function fogMap(g) {
+        const { seen: revealed } = cityCoverage(g);
+        const paths = fogTrails
+          .map((t, i) => {
+            const active = t.id === (g.trail || fogTrails[0].id);
+            const open = fogAccess(t, g) === "allowed",
+              lit = open && revealed.has(t.id);
+            const colors = lit
+              ? ["#b8ffe8", "#58e6c5"]
+              : open
+                ? [active ? "#ffae80" : "#afa0c6", "#443d57"]
+                : ["#544c61", "#3b3549"];
+            return `<g opacity="${lit ? 1 : open ? 0.88 : 0.55}"><path d="${t.d}" fill="none" stroke="#171621" stroke-width="13" stroke-linecap="round"/><path d="${t.d}" fill="none" stroke="${colors[0]}" stroke-width="${lit ? 8 : active ? 6 : 4}" stroke-linecap="round" ${lit ? 'filter="url(#fogGlow)"' : ""}/>${lit ? `<path d="${t.d}" fill="none" stroke="${colors[1]}" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 10"/>` : ""}<circle cx="${[47, 54, 67, 37, 52][i]}" cy="${[339, 173, 370, 250, 119][i]}" r="5" fill="${lit ? "#e5fff5" : colors[1]}"/></g>`;
+          })
+          .join("");
+        const holes = fogTrails
+          .filter((t) => revealed.has(t.id))
+          .map((t) => `<path d="${t.d}" stroke="black" fill="none" stroke-width="58" stroke-linecap="round"/>`)
+          .join("");
+        return `<svg class="graphic fog-map" viewBox="0 38 390 346" role="img" aria-label="Private fictional trail atlas with explored and fogged routes"><defs><filter id="fogGlow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><linearGradient id="fogWash" x2=".8" y2="1"><stop stop-color="#12131b" stop-opacity=".32"/><stop offset="1" stop-color="#191524" stop-opacity=".78"/></linearGradient><pattern id="fogDots" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#c4b9d6" opacity=".23"/></pattern><mask id="fogCleared"><rect width="390" height="430" fill="white"/>${holes}</mask></defs>${atlas("social", 0, false, false, "")}<rect width="390" height="430" fill="url(#fogWash)" mask="url(#fogCleared)"/><rect width="390" height="430" fill="url(#fogDots)" opacity=".52" mask="url(#fogCleared)"/>${paths}</svg>`;
+      }
+      function fogAccess(t, g) {
+        if (t.status !== "allowed") return t.status;
+        return t.devices.includes(g.device || fogDevices[0]) ? "allowed" : "restricted";
+      }
+      function cityCoverage(g) {
+        const eligible = fogTrails.filter((t) => fogAccess(t, g) === "allowed");
+        const seen = new Set(g.covered?.[g.device || fogDevices[0]] || []);
+        const sum = (trails) => trails.reduce((total, t) => total + t.tenths, 0);
+        const total = sum(eligible),
+          done = sum(eligible.filter((t) => seen.has(t.id)));
+        return { eligible, seen, done, total, percent: total ? Math.floor((100 * done) / total) + "%" : "—" };
+      }
+      function fogScreen(s) {
+        const g = s.social.progress,
+          device = g.device || fogDevices[0],
+          t = fogTrails.find((t) => t.id === g.trail) || fogTrails[0];
+        const { eligible, seen, done, total, percent } = cityCoverage(g);
+        const state = fogAccess(t, g),
+          earned = g.revealed?.includes(t.id),
+          visited = seen.has(t.id);
+        const status = {
+          closed: "Closed · No XP",
+          restricted: "Restricted for this device · No XP",
+          unknown: "Access unverified · No XP",
+          allowed: visited
+            ? "Revealed · Already counted"
+            : "Open to " + device + " · " + (t.tenths / 10).toFixed(1) + " mi",
+        };
+        const chooser = `<div class="fogPick"><label>Device<select data-pref="fogDevice">${fogDevices.map((d) => `<option ${device === d ? "selected" : ""}>${d}</option>`).join("")}</select></label><label>Mapped trail<select data-pref="fogTrail">${fogTrails.map((x) => `<option value="${x.id}" ${x.id === t.id ? "selected" : ""}>${x.name}</option>`).join("")}</select></label></div>`;
+        const breakdown = eligible
+          .map((x) =>
+            pair(
+              x.district,
+              `${seen.has(x.id) ? (x.tenths / 10).toFixed(1) : "0.0"} / ${(x.tenths / 10).toFixed(1)} mi`,
+            ),
+          )
+          .join("");
+        const summary = btn(
+          "fog-detail",
+          `<span><small>City coverage</small><b>${percent}</b></span><span><small>Eligible miles</small><b>${(done / 10).toFixed(1)} / ${(total / 10).toFixed(1)}</b></span><span><small>Trail XP</small><b>${fogXP(g)}</b></span>${ic("next")}`,
+          "coverage",
+          `aria-expanded="${!!g.detail}"`,
+        );
+        return (
+          `<div class="eventMap">${fogMap(g)}<div class="bar">${round("back", "back", "Back")}<b>Trail explorer</b>${round("journey", "medal", "My progress")}</div></div>` +
+          `<div class="pad meetSheet"><div class="status">Private · Fictional city</div><h1>Hollow Creek</h1>${summary}` +
+          (g.detail
+            ? breakdown +
+              `<p>${fogTrails.length - eligible.length} trails excluded for ${device}. Only verified open miles count. Demo access register · Dec 15.</p>`
+            : "") +
+          chooser +
+          `<div class="${state === "allowed" ? "status" : "hot"}" role="status">${status[state]}</div>` +
+          (state === "allowed" && !visited
+            ? cta("fog-ride", earned ? "Reveal for " + device + " · 0 XP" : "Finish demo ride · +10 XP")
+            : cta("fog-next", "Find another trail", true)) +
+          "<p>Each trail earns XP once across all devices. City coverage tracks each device separately.</p>" +
+          row("journey", "peak", "My progress", progressStats(g).xp + " XP") +
+          row("quests", "medal", "Weekly quests") +
+          cta("fog-reset", "Reset demo exploration", true) +
+          "</div>"
+        );
+      }
+      function fogAction(s, action) {
+        const g = s.social.progress;
+        if (action.startsWith("device:"))
+          g.device = fogDevices.includes(action.slice(7)) ? action.slice(7) : fogDevices[0];
+        if (action.startsWith("trail:")) {
+          const t = fogTrails.find((x) => x.id === action.slice(6));
+          if (t) g.trail = t.id;
+        }
+        if (action === "detail") g.detail = !g.detail;
+        if (action === "next") {
+          const { eligible, seen } = cityCoverage(g);
+          g.trail = (
+            eligible.find((x) => !seen.has(x.id)) ||
+            fogTrails[(fogTrails.findIndex((x) => x.id === (g.trail || fogTrails[0].id)) + 1) % fogTrails.length]
+          ).id;
+        }
+        if (action === "ride") {
+          const t = fogTrails.find((x) => x.id === g.trail) || fogTrails[0],
+            device = g.device || fogDevices[0];
+          if (fogAccess(t, g) !== "allowed") return;
+          g.covered ??= {};
+          g.covered[device] = [...new Set([...(g.covered[device] || []), t.id])];
+          g.revealed = [...new Set([...(g.revealed || []), t.id])];
+        }
+        if (action === "reset") {
+          g.revealed = [];
+          g.covered = {};
+        }
+      }
 
       function socialScreen(s, search) {
         if (Object.hasOwn(progressTitles, s.id)) return progressScreen(s);
