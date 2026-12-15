@@ -1732,7 +1732,18 @@
       "4000-4999": "Onewheel+ XR",
       "5000-5999": "Pint/Pint X excluded from scope",
       "6000-6999": "GT/GT-S excluded from scope"
-    }
+    },
+    "remaining_unresolved_reference_families": [
+      "INMOTION V1 family",
+      "KingSong model family outside KS-S22 Pro",
+      "Tuya BLE board family",
+      "FreeSK8 and Robogotchi custom/bridge boards",
+      "LENZOD scooter family",
+      "XBOT/LebiTEC Variant 3",
+      "cycling sensor families",
+      "FarDriver/Nanjing controllers",
+      "Zero Gen3 family model/year mapping"
+    ]
   },
   "exceptions": [
     {
@@ -2587,15 +2598,16 @@
     {
       "brand": "Mahle / ebikemotion",
       "model": "ebikemotion system family",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_representative_battery_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "MAHLE ebikemotion X35 internal battery (i250)",
+          "advertised_wh": 250,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Source identifies 36 V system and internal 250Wh battery."
             }
           ],
           "amp_hours": null,
@@ -2605,9 +2617,21 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://device.report/m/6bc51e13a35e74f3ea73e45306dc577c25dd4718d375b39f77803e8983f22566.pdf#page=21",
+              "publisher": "MAHLE X35 system manual (third-party copy)",
+              "source_type": "manual",
+              "supports": [
+                "X35 system",
+                "36 V",
+                "250Wh internal battery"
+              ],
+              "note": "Source identifies 36 V system and internal 250Wh battery."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "Representative X35 system pack; supported protocol identifies system family, not host bicycle or battery SKU."
           ]
         }
       ]
@@ -2615,27 +2639,108 @@
     {
       "brand": "Bosch",
       "model": "Smart System LDI",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_representative_battery_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "Bosch Smart System PowerTube 500",
+          "advertised_wh": 500,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Bosch official battery table lists these Smart System models at 36V with stated Ah and Wh."
             }
           ],
-          "amp_hours": null,
+          "amp_hours": 13.4,
           "topology": {
             "series_cells": null,
             "parallel_cells": null,
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://www.bosch-ebike.com/en/products/batteries",
+              "publisher": "Bosch eBike Systems",
+              "source_type": "manufacturer",
+              "supports": [
+                "PowerTube 500",
+                "36 V nominal",
+                "13.4 Ah"
+              ],
+              "note": "Bosch official battery table lists these Smart System models at 36V with stated Ah and Wh."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "Representative Bosch Smart System option; protocol family does not identify the host bicycle or installed pack."
+          ]
+        },
+        {
+          "name": "Bosch Smart System PowerTube 625",
+          "advertised_wh": 625,
+          "voltages": [
+            {
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Bosch official battery table lists these Smart System models at 36V with stated Ah and Wh."
+            }
+          ],
+          "amp_hours": 16.7,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://www.bosch-ebike.com/en/products/batteries",
+              "publisher": "Bosch eBike Systems",
+              "source_type": "manufacturer",
+              "supports": [
+                "PowerTube 625",
+                "36 V nominal",
+                "16.7 Ah"
+              ],
+              "note": "Bosch official battery table lists these Smart System models at 36V with stated Ah and Wh."
+            }
+          ],
+          "caveats": [
+            "Representative Bosch Smart System option; protocol family does not identify the host bicycle or installed pack."
+          ]
+        },
+        {
+          "name": "Bosch Smart System PowerTube 750",
+          "advertised_wh": 750,
+          "voltages": [
+            {
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Bosch official battery table lists these Smart System models at 36V with stated Ah and Wh."
+            }
+          ],
+          "amp_hours": 20.1,
+          "topology": {
+            "series_cells": null,
+            "parallel_cells": null,
+            "cell_chemistry": null,
+            "evidence": null
+          },
+          "sources": [
+            {
+              "url": "https://www.bosch-ebike.com/en/products/batteries",
+              "publisher": "Bosch eBike Systems",
+              "source_type": "manufacturer",
+              "supports": [
+                "PowerTube 750",
+                "36 V nominal",
+                "20.1 Ah"
+              ],
+              "note": "Bosch official battery table lists these Smart System models at 36V with stated Ah and Wh."
+            }
+          ],
+          "caveats": [
+            "Representative Bosch Smart System option; protocol family does not identify the host bicycle or installed pack."
           ]
         }
       ]
@@ -2643,15 +2748,16 @@
     {
       "brand": "Fiido",
       "model": "Fiido model family",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_representative_battery_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "Fiido D3 Pro",
+          "advertised_wh": 280.8,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "nominal",
+              "source_note": "Fiido press kit explicitly lists 36 V and 280.8 Wh."
             }
           ],
           "amp_hours": null,
@@ -2661,9 +2767,20 @@
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://fiidoofficial.com/download/press-kit/D3pro-Product-introduction.pdf",
+              "publisher": "Fiido",
+              "source_type": "manufacturer",
+              "supports": [
+                "36 V",
+                "280.8 Wh"
+              ],
+              "note": "Fiido press kit explicitly lists 36 V and 280.8 Wh."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "A sample Fiido model, not a live model identity from protocol family."
           ]
         }
       ]
@@ -2671,27 +2788,40 @@
     {
       "brand": "Cowboy",
       "model": "Cowboy model family",
-      "support_tier": "reference_only_no_exact_live_model_pack_identity",
+      "support_tier": "reference_only_family_representative_battery_variants",
       "variants": [
         {
-          "name": null,
-          "advertised_wh": null,
+          "name": "Cowboy 3",
+          "advertised_wh": 360,
           "voltages": [
             {
-              "value_v": null,
-              "basis": "unknown"
+              "value_v": 36,
+              "basis": "marketed",
+              "source_note": "Cowboy 3 battery table lists 360 Wh and 10 Ah; charger is listed at 36 V."
             }
           ],
-          "amp_hours": null,
+          "amp_hours": 10,
           "topology": {
             "series_cells": null,
             "parallel_cells": null,
             "cell_chemistry": null,
             "evidence": null
           },
-          "sources": [],
+          "sources": [
+            {
+              "url": "https://help.cowboy.com/en/articles/2314621-cowboy-3-key-specifications",
+              "publisher": "Cowboy Help Center",
+              "source_type": "manufacturer",
+              "supports": [
+                "360 Wh",
+                "36 V charger",
+                "10 Ah"
+              ],
+              "note": "Cowboy 3 battery table lists 360 Wh and 10 Ah; charger is listed at 36 V."
+            }
+          ],
           "caveats": [
-            "The public vehicle library names this device family, platform, or controller, but current repository identity does not bind a single factory stock pack variant. Do not assign a family-wide Wh or voltage. Resolve exact product model and battery label/configuration first."
+            "A sample Cowboy model, not a live model identity from protocol family."
           ]
         }
       ]
