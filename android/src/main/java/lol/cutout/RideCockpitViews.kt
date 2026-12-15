@@ -885,6 +885,7 @@ internal class HorizonBatteryView(
         val unavailable = context.getString(R.string.unavailable)
         val pctString = batteryPercent?.let { "${if (batteryEstimated) "≈" else ""}$it%" } ?: unavailable
         percentView.text = pctString
+        labelView.text = context.getString(if (batteryEstimated) R.string.estimated_battery else R.string.battery)
         percentView.setTextColor(HorizonTokens.INK)
         trackView.update(batteryPercent, HorizonTokens.INK, HorizonTokens.TRACK)
         contentDescription = buildString {
@@ -926,6 +927,89 @@ internal class HorizonBatteryView(
             canvas.drawRoundRect(rect, radius, radius, paint)
         }
     }
+}
+
+/** Compact PWM headroom readout with its configured alarm threshold marked on the track. */
+internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
+    private val label = TextView(context).apply {
+        text = context.getString(R.string.pwm_headroom)
+        textSize = 14f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(HorizonTokens.MUTED)
+        includeFontPadding = false
+    }
+    private val value = TextView(context).apply {
+        textSize = 42f
+        typeface = cockpitSemiboldTypeface()
+        letterSpacing = -0.04f
+        fontFeatureSettings = "tnum"
+        setTextColor(HorizonTokens.PEACH)
+        includeFontPadding = false
+        maxLines = 1
+        setSingleLine(true)
+    }
+    private val track = HeadroomTrack(context)
+
+    init {
+        orientation = VERTICAL
+        tag = "euc.ride.headroom"
+        addView(label, LayoutParams(-1, -2))
+        addView(value, LayoutParams(-1, 0, 1f))
+        addView(track, LayoutParams(-1, dp(context, 8)).apply { topMargin = dp(context, 8) })
+    }
+
+    fun update(permille: Int?, thresholdPermille: Int, alert: HorizonAlertLevel, stale: Boolean, supported: Boolean = true) {
+        if (!supported) {
+            visibility = GONE
+            tag = null
+            label.text = ""
+            value.text = ""
+            contentDescription = null
+            return
+        }
+        visibility = VISIBLE
+        tag = "euc.ride.headroom"
+        label.text = context.getString(R.string.pwm_headroom)
+        val available = permille?.coerceIn(0, 1_000)
+        value.text = available?.let { "${ridePermillePercentLabel(it.toLong()).text}%" } ?: "--"
+        val color = when {
+            stale || available == null -> HorizonTokens.MUTED
+            alert == HorizonAlertLevel.ALARM -> HorizonTokens.CORAL
+            alert == HorizonAlertLevel.CAUTION -> HorizonTokens.AMBER
+            else -> HorizonTokens.PEACH
+        }
+        value.setTextColor(color)
+        track.update(available, thresholdPermille.coerceIn(0, 1_000), color, stale)
+        contentDescription = if (available == null) "${context.getString(R.string.pwm_headroom)} unavailable" else
+            "${context.getString(R.string.pwm_headroom)} ${value.text}, alarm at ${ridePermillePercentLabel(thresholdPermille.toLong()).text}%"
+    }
+
+    private class HeadroomTrack(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var valuePermille: Int? = null
+        private var thresholdPermille = 200
+        private var fill = HorizonTokens.PEACH
+        private var stale = false
+        fun update(value: Int?, threshold: Int, color: Int, isStale: Boolean) {
+            valuePermille = value; thresholdPermille = threshold; fill = color; stale = isStale; invalidate()
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val radius = height / 2f
+            val center = height / 2f
+            paint.color = HorizonTokens.TRACK
+            canvas.drawRoundRect(0f, center - radius, width.toFloat(), center + radius, radius, radius, paint)
+            if (!stale) {
+                paint.color = fill
+                canvas.drawRoundRect(0f, center - radius, width * ((valuePermille ?: 0) / 1_000f), center + radius, radius, radius, paint)
+            }
+            paint.color = HorizonTokens.CORAL
+            val x = width * (thresholdPermille / 1_000f)
+            canvas.drawRect(x - dp(context, 1) / 2f, 0f, x + dp(context, 1) / 2f, height.toFloat(), paint)
+        }
+    }
+
+    companion object { private fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density).toInt().coerceAtLeast(1) }
 }
 
 /** High-contrast geometric warning plate with live TalkBack announcement support. */

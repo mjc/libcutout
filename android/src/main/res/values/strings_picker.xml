@@ -1,5 +1,5 @@
 <resources>
-    <string name="picker_title">Choose device</string>
+    <string name="picker_title">Devices</string>
     <string name="picker_subtitle">Nearby Bluetooth devices</string>
     <string name="picker_open_setup">Open setup</string>
     <string name="picker_status_permission_denied">Bluetooth permission is needed to find nearby devices.</string>

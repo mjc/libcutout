@@ -45,6 +45,10 @@ class LocalProductionAppTest : ProductionAppTest() {
             val activity = host.get()
             val decor = activity.window.decorView
             assertTrue(visibleText(activity, activity.getString(R.string.picker_title)))
+            listOf(R.string.ride, R.string.map, R.string.configuration, R.string.more).forEach { tab ->
+                assertNotNull(decor.findViewWithTag<View>("navigation.$tab"))
+            }
+            assertNull(decor.findViewWithTag<View>("navigation.${R.string.devices}"))
             assertNotNull(decor.findViewWithTag<View>("picker_record_on_connect"))
             assertNull(decor.findViewWithTag<View>("picker_setup"))
 
@@ -63,10 +67,10 @@ class LocalProductionAppTest : ProductionAppTest() {
 
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).performClick())
             assertTrue(checkNotNull(decor.findViewWithTag<View>("permissions.screen")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("nested.back")).performClick())
+            assertTrue(children(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).isShown)
 
-            clickDescription(activity, activity.getString(R.string.devices))
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("navigation.${R.string.ride}")).performClick())
             assertTrue(visibleText(activity, activity.getString(R.string.picker_title)))
         } finally {
             host.pause().stop().destroy()
@@ -99,7 +103,7 @@ class LocalProductionAppTest : ProductionAppTest() {
             scroll.scrollTo(0, 120)
             search.setText("pcap")
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.captures")).performClick())
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("nested.back")).performClick())
+            assertTrue(children(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
 
             assertEquals("pcap", checkNotNull(decor.findViewWithTag<EditText>("more.search")).text.toString())
             assertNotNull(decor.findViewWithTag<View>("more.captures"))
@@ -153,7 +157,7 @@ class LocalProductionAppTest : ProductionAppTest() {
             assertNotNull("Expected Ride Detail to open directly from Last saved ride", detailBack)
             assertTrue(detailBack!!.isShown)
 
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("nested.back")).isShown.not())
+            assertTrue(children(decor).none { it.tag == "nested.back" && it.isShown })
             val backField = MainActivity::class.java.getDeclaredMethod("navigateBack").apply {
                 isAccessible = true
             }

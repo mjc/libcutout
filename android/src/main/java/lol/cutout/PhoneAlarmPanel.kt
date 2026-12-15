@@ -141,10 +141,7 @@ class PhoneAlarmPanel(
         addCard(listOf(enabled))
         configured.addView(ui.space(18))
 
-        val thresholdCard = ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-        }
+        val thresholdCard = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         thresholdCard.addView(dutyTitle)
         thresholdCard.addView(ui.space(6))
         thresholdCard.addView(dutyValue)

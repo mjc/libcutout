@@ -130,6 +130,7 @@ class AndroidSoundCloudPanel(
 
     init {
         orientation = VERTICAL
+        addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.music_soundcloud_brand), "", HorizonHeaderStyle.DETAIL), LayoutParams(-1, -2))
         tag = "music.soundcloud.player"
         setBackgroundColor(HorizonChromeColors.CANVAS)
         setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(20))

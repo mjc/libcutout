@@ -568,10 +568,15 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertEquals(View.VISIBLE, rideNav.visibility)
             assertEquals(View.VISIBLE, tuneNav.visibility)
 
-            val dropoutBtn = tagged<Button>(root, "demo_trigger_dropout")
-            val exitBtn = tagged<Button>(root, "demo_exit_button")
-            assertTrue("Expected >= 56dp glove target for dropout button", dropoutBtn.height >= ui.dp(56))
-            assertTrue("Expected >= 56dp glove target for exit button", exitBtn.height >= ui.dp(56))
+            val dropoutBtn = tagged<TextView>(root, "demo_trigger_dropout")
+            val exitBtn = tagged<TextView>(root, "demo_exit_button")
+            assertTrue("Expected a compact dropout control", dropoutBtn.height >= ui.dp(32))
+            assertTrue("Expected a compact exit control", exitBtn.height >= ui.dp(32))
+            val parkedToggle = tagged<TextView>(root, "demo_mode_parked_toggle")
+            assertEquals(activity.getString(R.string.demo_riding), parkedToggle.text.toString())
+            assertTrue(parkedToggle.performClick())
+            shadowOf(activity.mainLooper).idle()
+            assertEquals(activity.getString(R.string.demo_parked), parkedToggle.text.toString())
 
             // Open Tune -> Battery pack while EUC demo is active. The fake currently reports 45
             // groups with no verified series count, so Pack must preserve readings and avoid
@@ -649,7 +654,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertEquals("VESC", tagged<TextView>(root, "vesc.debug.row.protocol").text.toString())
             assertTrue(rideNav.performClick())
             shadowOf(activity.mainLooper).idle()
-            assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
+            assertTrue(tagged<TextView>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()
 
             // 3. E-Skate Demo profile: Standard VESC (no headroom), inline Drivetrain + Vehicle type in Tune, dropout + exit.
@@ -672,9 +677,9 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             assertTrue(rideNav.performClick())
             shadowOf(activity.mainLooper).idle()
-            assertTrue(tagged<Button>(root, "demo_trigger_dropout").performClick())
+            assertTrue(tagged<TextView>(root, "demo_trigger_dropout").performClick())
             assertEquals(ui.label("ride.hero.value.unavailable"), tagged<TextView>(root, "ride.hero.speed").text.toString())
-            assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
+            assertTrue(tagged<TextView>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()
             assertFalse(demoCtrl.isActive)
 
@@ -698,7 +703,7 @@ class LocalPhase2AnalyticsAndDemoTest {
                 }
                 assertTrue(rideNav.performClick())
                 shadowOf(activity.mainLooper).idle()
-                assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
+                assertTrue(tagged<TextView>(root, "demo_exit_button").performClick())
                 shadowOf(activity.mainLooper).idle()
                 assertFalse(demoCtrl.isActive)
             }
@@ -790,7 +795,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             layoutAtPhoneSize(activity, root)
             assertEquals(gpsTextBefore, findTag(root, "ride.gps.speed")?.let { (it as TextView).text.toString() })
 
-            assertTrue(tagged<Button>(root, "demo_exit_button").performClick())
+            assertTrue(tagged<TextView>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()
         } finally {
             controller.pause().stop().destroy()

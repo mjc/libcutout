@@ -22,7 +22,7 @@ open class ProductionAppTest {
         check(activity.window.decorView.findViewWithTag<View>("more.search") != null)
         check(activity.window.decorView.findViewWithTag<View>("more.permissions")?.performClick() == true)
         check(visibleText(activity, context.getString(R.string.setup_location)))
-        clickDescription(activity, context.getString(R.string.devices))
+        check(activity.window.decorView.findViewWithTag<View>("navigation.${R.string.ride}").performClick())
         check(visibleText(activity, context.getString(R.string.picker_title)))
     }
 

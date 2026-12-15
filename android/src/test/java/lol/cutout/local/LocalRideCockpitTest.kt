@@ -21,7 +21,6 @@ import lol.cutout.R
 import lol.cutout.RideCockpitPalette
 import lol.cutout.RideDashboardView
 import lol.cutout.RideDisplaySettingsDialog
-import lol.cutout.SetupPanel
 import lol.cutout.ffitest.productionReplayPresentation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -497,7 +496,7 @@ class LocalRideCockpitTest {
     }
 
     @Test
-    fun rideDisplayPreferencesRoundTripThroughRustDatabaseAndDialogAndSetupPanel() {
+    fun rideDisplayPreferencesRoundTripThroughRustDatabaseAndDialog() {
         val app = RuntimeEnvironment.getApplication() as CutoutApplication
         val deviceId = "cockpit-roundtrip-wheel"
         val custom = MobileRideDisplayPreferencesDto(
@@ -527,25 +526,10 @@ class LocalRideCockpitTest {
         )
         check(loaded == custom) { "Persisted preferences mismatch: expected $custom, got $loaded" }
 
-        // Exercise RideDisplaySettingsDialog + SetupPanel entry point
+        // Exercise RideDisplaySettingsDialog.
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         try {
-            var setupOpened = 0
-            val setup = SetupPanel(
-                activity,
-                app,
-                onMusic = {},
-                onCaptures = {},
-                onLocation = {},
-                onNotifications = {},
-                onOpenUrl = {},
-                onRideDisplay = { setupOpened++ },
-            )
-            activity.setContentView(setup)
-            tagged<View>(setup, "setup.ride-display").performClick()
-            check(setupOpened == 1) { "SetupPanel did not trigger Ride display customization" }
-
             var savedFromDialog: MobileRideDisplayPreferencesDto? = null
             val saveLatch = CountDownLatch(1)
             val dialog = RideDisplaySettingsDialog.show(

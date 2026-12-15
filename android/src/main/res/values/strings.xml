@@ -29,6 +29,7 @@
     <string name="speed">Speed</string>
     <string name="speed_unit">mph</string>
     <string name="battery">Battery</string>
+    <string name="estimated_battery">Est. Battery</string>
     <string name="voltage">Pack</string>
     <string name="power">Power</string>
     <string name="pwm_headroom">PWM headroom</string>
@@ -183,6 +184,9 @@
     <string name="demo_banner_message">Simulated telemetry — not saved</string>
     <string name="demo_trigger_dropout">Test dropout</string>
     <string name="demo_exit_button">Exit demo</string>
+    <string name="demo_riding">Riding</string>
+    <string name="demo_parked">Parked</string>
+    <string name="demo_signal_dropout">Signal dropout</string>
     <string name="demo_status_active">Demo live</string>
     <string name="watches_title">Watches</string>
     <string name="watches_wear">Wear OS</string>

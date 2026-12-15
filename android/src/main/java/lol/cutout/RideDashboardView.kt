@@ -160,6 +160,7 @@ class RideDashboardView(
     internal var hostOwnsWarningChrome: Boolean = false
     internal var onHorizonChromeChanged: (() -> Unit)? = null
     private var horizonBatteryView: HorizonBatteryView? = null
+    private var horizonHeadroomView: HorizonHeadroomView? = null
     private var horizonTripValueView: TextView? = null
     private var horizonPowerValueView: TextView? = null
     private var horizonTempValueView: TextView? = null
@@ -180,9 +181,9 @@ class RideDashboardView(
     private var demoState: DemoDashboardState? = null
     private var demoBannerView: LinearLayout? = null
     private var demoBannerBadgeView: TextView? = null
-    private var demoBannerMessageView: TextView? = null
-    private var demoDropoutButton: Button? = null
-    private var demoExitButton: Button? = null
+    private var demoDropoutButton: TextView? = null
+    private var demoExitButton: TextView? = null
+    private var demoParkedButton: TextView? = null
 
     private enum class DisplayKind { EUC, STANDARD_VESC, VESC, UNKNOWN }
 
@@ -971,6 +972,7 @@ class RideDashboardView(
         headingLogoView = null
         headingView = null
         horizonBatteryView = null
+        horizonHeadroomView = null
         horizonTripValueView = null
         horizonPowerValueView = null
         horizonTempValueView = null
@@ -991,9 +993,9 @@ class RideDashboardView(
         emptyStatusView = null
         demoBannerView = null
         demoBannerBadgeView = null
-        demoBannerMessageView = null
         demoDropoutButton = null
         demoExitButton = null
+        demoParkedButton = null
 
         val palette = HorizonTokens.PALETTE
         val isDemo = demoState != null
@@ -1139,20 +1141,29 @@ class RideDashboardView(
     private fun buildDemoBanner(palette: RideCockpitPalette): LinearLayout {
         val banner = ui.row().apply {
             tag = "demo_mode_banner"
-            setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4))
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-            contentDescription = "${context.getString(R.string.demo_banner_badge)}: ${context.getString(R.string.demo_banner_message)}"
-        }
+        }.also { demoBannerView = it }
         val badge = ui.text(context.getString(R.string.demo_banner_badge), 11.5f, true).apply {
             setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3))
         }.also { demoBannerBadgeView = it }
-        val msg = ui.text(context.getString(R.string.demo_banner_message), 12.5f, true).apply {
-            maxLines = 1
-            setSingleLine(true)
-            ellipsize = TextUtils.TruncateAt.END
-        }.also { demoBannerMessageView = it }
-        banner.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
-        banner.addView(msg, LinearLayout.LayoutParams(0, -2, 1f))
+        val parked = ui.action("", primary = false) {
+            demoState?.onSetParked?.invoke(demoState?.parked != true)
+        }.apply { tag = "demo_mode_parked_toggle"; minimumHeight = ui.dp(36); minHeight = ui.dp(36); setPadding(ui.dp(8), 0, ui.dp(8), 0) }
+            .also { demoParkedButton = it }
+        val dropout = ui.action(context.getString(R.string.demo_signal_dropout), primary = false) {
+            demoState?.onTriggerDropout?.invoke()
+        }.apply { tag = "demo_trigger_dropout"; minimumHeight = ui.dp(36); minHeight = ui.dp(36); setPadding(ui.dp(8), 0, ui.dp(8), 0) }
+            .also { demoDropoutButton = it }
+        val exit = ui.action(context.getString(R.string.demo_exit_button), primary = false) {
+            demoState?.onExitDemo?.invoke()
+        }.apply { tag = "demo_exit_button"; minimumHeight = ui.dp(36); minHeight = ui.dp(36); setPadding(ui.dp(8), 0, ui.dp(8), 0) }
+            .also { demoExitButton = it }
+        banner.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
+        banner.addView(parked, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(4) })
+        banner.addView(dropout, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(4) })
+        banner.addView(exit, LinearLayout.LayoutParams(0, -2, 1f))
         styleDemoBanner(palette)
         return banner
     }
@@ -1163,7 +1174,12 @@ class RideDashboardView(
             background = cockpitCardDrawable(context, palette.caution, palette.caution, radiusDp = 6f, strokeDp = 0f)
             setTextColor(cockpitContrastInk(palette.caution))
         }
-        demoBannerMessageView?.setTextColor(palette.ink)
+        demoParkedButton?.apply {
+            text = context.getString(if (demoState?.parked == true) R.string.demo_parked else R.string.demo_riding)
+            setTextColor(palette.ink)
+            background = cockpitCardDrawable(context, palette.card, palette.caution, radiusDp = 14f, strokeDp = 1f)
+            contentDescription = "Vehicle state: $text. Tap to change."
+        }
         demoDropoutButton?.apply {
             setTextColor(palette.ink)
             background = RippleDrawable(
@@ -1180,51 +1196,6 @@ class RideDashboardView(
                 null,
             )
         }
-    }
-
-    private fun buildDemoControlsBar(palette: RideCockpitPalette): LinearLayout {
-        val stacked = resources.configuration.fontScale >= 1.4f
-        val bar = LinearLayout(context).apply {
-            tag = "demo_controls_bar"
-            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        }
-        val dropoutBtn = ui.gloveButton(
-            title = context.getString(R.string.demo_trigger_dropout),
-            fill = palette.card,
-            textColor = palette.ink,
-            borderColor = palette.caution,
-            borderWidthDp = 1.5f,
-            minHeightDp = 56,
-        ) {
-            demoState?.onTriggerDropout?.invoke()
-        }.apply {
-            tag = "demo_trigger_dropout"
-            contentDescription = context.getString(R.string.demo_trigger_dropout)
-        }.also { demoDropoutButton = it }
-
-        val exitBtn = ui.gloveButton(
-            title = context.getString(R.string.demo_exit_button),
-            fill = palette.card,
-            textColor = palette.ink,
-            borderColor = palette.alert,
-            borderWidthDp = 1.5f,
-            minHeightDp = 56,
-        ) {
-            demoState?.onExitDemo?.invoke()
-        }.apply {
-            tag = "demo_exit_button"
-            contentDescription = context.getString(R.string.demo_exit_button)
-        }.also { demoExitButton = it }
-
-        val firstParams = if (stacked) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
-        val secondParams = if (stacked) {
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) }
-        } else {
-            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(10) }
-        }
-        bar.addView(dropoutBtn, firstParams)
-        bar.addView(exitBtn, secondParams)
-        return bar
     }
 
     private fun createHorizonSurface(
@@ -1325,7 +1296,7 @@ class RideDashboardView(
             heroContainer.addView(
                 speedBlock,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-                    topMargin = horizonTopInsetPx + ((if (isDemo) 88f else 62f) * sy).roundToInt()
+                    topMargin = horizonTopInsetPx + ((if (isDemo) 108f else 62f) * sy).roundToInt()
                 },
             )
             if (isDemo) {
@@ -1361,12 +1332,6 @@ class RideDashboardView(
             root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
 
-        if (isDemo) {
-            val demoBar = buildDemoControlsBar(palette).apply {
-                setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(8))
-            }
-            root.addView(demoBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
 
         HorizonWarningEdgeView(context).also { edge ->
             horizonEdgeView = edge
@@ -1396,7 +1361,7 @@ class RideDashboardView(
             }
         }
         (horizonSpeedContainerView?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            val targetTop = horizonTopInsetPx + ((if (isDemo) 88f else 62f) * sy).roundToInt()
+            val targetTop = horizonTopInsetPx + ((if (isDemo) 108f else 62f) * sy).roundToInt()
             if (params.topMargin != targetTop) {
                 params.topMargin = targetTop
                 horizonSpeedContainerView?.layoutParams = params
@@ -1470,8 +1435,12 @@ class RideDashboardView(
     }
 
     private fun populateHorizonLowerPanel(panel: LinearLayout) {
+        val summary = ui.row().apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = ui.dp(108) }
+        val headroom = HorizonHeadroomView(context).also { horizonHeadroomView = it }
+        summary.addView(headroom, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(18) })
         val battery = HorizonBatteryView(context, ::showDetails).also { horizonBatteryView = it }
-        panel.addView(battery, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        summary.addView(battery, LinearLayout.LayoutParams(0, ui.dp(108), 1f))
+        panel.addView(summary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         panel.addView(
             View(context).apply { setBackgroundColor(HorizonTokens.DIVIDER) },
@@ -1724,6 +1693,18 @@ class RideDashboardView(
             voltageText = if (displayKind == DisplayKind.VESC) vescVoltage else voltageText,
             cellSpreadMv = bms?.cellDelta?.value?.value,
         )
+        val liveHeadroom = if (headroomFresh) {
+            (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
+                ?: traceProjection.latestHeadroomPermille?.toInt()
+        } else null
+        val supportsHeadroom = displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC
+        val headroomAlert = when {
+            liveHeadroom == null -> HorizonAlertLevel.STALE
+            liveHeadroom <= alarmBoundary -> HorizonAlertLevel.ALARM
+            liveHeadroom <= alarmBoundary + 120 || traceProjection.trend == MobileHeadroomTrendDto.DIPPING -> HorizonAlertLevel.CAUTION
+            else -> HorizonAlertLevel.NONE
+        }
+        horizonHeadroomView?.update(liveHeadroom, alarmBoundary, headroomAlert, !headroomFresh, supportsHeadroom)
         val unavailable = context.getString(R.string.unavailable)
         setHorizonQuantity(horizonTripValueView, resolveHorizonTripText(snapshot, demoState, telemetryFresh))
         setHorizonQuantity(horizonPowerValueView, if (telemetryFresh) powerText else unavailable)

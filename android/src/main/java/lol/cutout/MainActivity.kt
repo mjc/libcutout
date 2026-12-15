@@ -151,7 +151,7 @@ class MainActivity : Activity() {
         }
         nestedToolbar = ui.row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(ui.dp(16), 0, ui.dp(16), 0) }
         nestedToolbar.addView(ui.action("‹ ${getString(R.string.back)}") { navigateBack() }.apply {
-            tag = "nested.back"
+            tag = "legacy.nested.back"
             background = null; setTextColor(ui.brand); contentDescription = getString(R.string.back)
             minHeight = ui.dp(44); minimumHeight = ui.dp(44); setPadding(ui.dp(8), 0, ui.dp(8), 0)
         }, LinearLayout.LayoutParams(-2, ui.dp(44)))
@@ -252,8 +252,7 @@ class MainActivity : Activity() {
         bottomNavigation = ui.row().apply {
             background = ui.rounded(44); setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5))
         }
-        for ((id, symbol) in listOf(R.string.devices to CutoutSymbol.DEVICES,
-            R.string.ride to CutoutSymbol.RIDE, R.string.map to CutoutSymbol.MAP,
+        for ((id, symbol) in listOf(R.string.ride to CutoutSymbol.RIDE, R.string.map to CutoutSymbol.MAP,
             R.string.configuration to CutoutSymbol.SETTINGS, R.string.more to CutoutSymbol.MORE)) {
             val item = navigationItem(id, symbol)
             navigation[id] = item
@@ -861,7 +860,7 @@ class MainActivity : Activity() {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms, ::requestNotifications)
                 phoneAlarms = panel
                 addPanel(id, ScrollView(this).apply {
-                    setPadding(ui.dp(24), ui.dp(20), ui.dp(24), ui.dp(28))
+                    isFillViewport = true
                     addView(panel)
                 })
             }
@@ -876,10 +875,10 @@ class MainActivity : Activity() {
                 permissionsPanel = panel; addPanel(id, panel)
             }
             R.string.setup_account_section -> {
-                val panel = CommunityAccountPanel(this, app)
+                val panel = CommunityAccountPanel(this, app, ::navigateBack)
                 communityAccountPanel = panel; addPanel(id, panel)
             }
-            R.string.more_privacy_support -> addPanel(id, PrivacySupportPanel(this) { url ->
+            R.string.more_privacy_support -> addPanel(id, PrivacySupportPanel(this, ::navigateBack) { url ->
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             })
             R.string.music -> {
@@ -906,7 +905,7 @@ class MainActivity : Activity() {
                 val panel = AndroidSoundCloudPanel(this, app.soundCloudMusic)
                 soundCloud = panel
                 addPanel(id, ScrollView(this).apply {
-                    setPadding(0, ui.dp(12), 0, ui.dp(20))
+                    isFillViewport = true
                     addView(panel, android.widget.FrameLayout.LayoutParams(-1, -2))
                 })
             }
@@ -937,9 +936,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateNestedToolbar() {
-        val connectedGarage = page == R.string.devices && (demoController.isActive || latest.session?.connection?.token != null)
-        nestedToolbar.visibility = if (page in nestedPages || connectedGarage) View.VISIBLE else View.GONE
-        nestedTitle.text = if (connectedGarage) getString(R.string.garage_section_title) else getString(page)
+        nestedToolbar.visibility = View.GONE
     }
 
     private fun renderMore() {
@@ -1318,6 +1315,8 @@ class MainActivity : Activity() {
             else -> finish()
         }
     }
+    internal fun backFromHorizonHeader() = navigateBack()
+
     private fun setMusicHidden(hidden: Boolean) {
         musicHidden = hidden; preferences.edit().putBoolean("music.hidden", hidden).apply()
         updateCompactPlayer(app.music.latestPresentation)
@@ -1329,7 +1328,7 @@ class MainActivity : Activity() {
         restoreMusicDivider?.visibility = visibility
     }
     private fun updateCompactPlayer(value: AndroidMusicPresentation) {
-        compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page == R.string.map) View.VISIBLE else View.GONE
+        compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page in setOf(R.string.ride, R.string.map)) View.VISIBLE else View.GONE
     }
     private fun applyWindowPadding() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
@@ -1369,13 +1368,8 @@ class MainActivity : Activity() {
             else if (page == R.string.pack || page == R.string.vesc_debug) R.string.configuration
             else if (page in nestedPages || page == R.string.more ||
                 (page == R.string.devices && (demoController.isActive || latest.session?.connection?.token != null))) R.string.more
+            else if (page == R.string.devices) R.string.ride
             else page
-        val horizonSelectedTint = when (horizonAlert) {
-            HorizonAlertLevel.CAUTION -> HorizonTokens.AMBER
-            HorizonAlertLevel.ALARM -> HorizonTokens.CORAL
-            HorizonAlertLevel.STALE -> HorizonTokens.MUTED
-            HorizonAlertLevel.NONE -> HorizonTokens.PEACH
-        }
         navigation.forEach { (itemId, item) ->
             val selected = itemId == selectedId; item.isSelected = selected
             val rippleColor = if (horizonChrome) 0x18FFF5E8 else if (ui.dark) 0x22FFFFFF else 0x11000000
@@ -1385,7 +1379,7 @@ class MainActivity : Activity() {
                 null,
             )
             val tint = if (horizonChrome) {
-                if (selected) horizonSelectedTint else HorizonTokens.MUTED
+                if (selected) HorizonTokens.PEACH else HorizonTokens.MUTED
             } else {
                 if (selected) ui.brand else ui.foreground
             }
@@ -1394,6 +1388,7 @@ class MainActivity : Activity() {
         }
     }
     private fun navigationItem(id: Int, symbol: CutoutSymbol) = ui.column().apply {
+        tag = "navigation.$id"
         gravity = Gravity.CENTER; minimumHeight = ui.dp(58)
         addView(ui.icon(symbol, size = 25)); addView(ui.space(3))
         addView(ui.text(if (id == R.string.configuration) getString(R.string.tune) else getString(id), 11f, true).apply {
@@ -1401,7 +1396,10 @@ class MainActivity : Activity() {
         })
         isClickable = true; isFocusable = true; contentDescription = getString(id)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        setOnClickListener { showPage(id) }
+        setOnClickListener {
+            if (id == R.string.ride && !demoController.isActive && latest.session?.connection?.token == null) showPage(R.string.devices)
+            else showPage(id)
+        }
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info); info.className = Button::class.java.name; info.isSelected = host.isSelected

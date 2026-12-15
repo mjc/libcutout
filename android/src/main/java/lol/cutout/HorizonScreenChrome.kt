@@ -1,6 +1,7 @@
 package lol.cutout
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -82,16 +83,18 @@ internal class HorizonScreenHeaderView(
             })
             top.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
             trailingAction?.let { top.addView(it) }
-        } else if (onBack != null) {
+        } else if (style == HorizonHeaderStyle.DETAIL) {
+            val backAction = onBack ?: context.findMainActivity()?.let { activity -> { activity.backFromHorizonHeader() } }
             top.addView(TextView(context).apply {
                 text = "‹"
                 textSize = 32f
                 gravity = Gravity.CENTER
                 setTextColor(HorizonChromeColors.MUTED_INK)
                 contentDescription = "Back"
+                tag = "nested.back"
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { onBack() }
+                setOnClickListener { backAction?.invoke() }
                 background = ripple(context, HorizonScreenChrome.roundedDrawable(context, Color.TRANSPARENT, Color.TRANSPARENT, 24f, 0f))
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = -dp(7) }
             })
@@ -115,6 +118,15 @@ internal class HorizonScreenHeaderView(
         }
         content.addView(subtitleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, -2).apply { topMargin = dp(5) })
         addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+    }
+
+    private fun Context.findMainActivity(): MainActivity? {
+        var current: Context = this
+        while (current is ContextWrapper) {
+            if (current is MainActivity) return current
+            current = current.baseContext
+        }
+        return current as? MainActivity
     }
 
     fun updateTitle(value: CharSequence) { titleView.text = value }

@@ -30,9 +30,9 @@ class LocalGarageNavigationTest {
             assertTrue(visibleText(host.get(), host.get().getString(R.string.watches_title)))
             assertTrue(visible("watches.alarms").performClick())
             assertTrue(visibleText(host.get(), host.get().getString(R.string.phone_alarm_title)))
-            assertTrue(visible("nested.back").performClick())
+            assertTrue(descendants(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
             visible("watches.alarms")
-            assertTrue(visible("nested.back").performClick())
+            assertTrue(descendants(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
             visible("more.watches")
         } finally { host.pause().stop().destroy() }
     }

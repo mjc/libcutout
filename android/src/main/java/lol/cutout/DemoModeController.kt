@@ -37,7 +37,9 @@ data class DemoDashboardState(
     val drivetrainDraft: MobileVescDrivetrainDraft?,
     val phoneDrive: MobilePhoneDriveSnapshotDto,
     val inDropout: Boolean,
+    val parked: Boolean,
     val onTriggerDropout: () -> Unit,
+    val onSetParked: (Boolean) -> Unit,
     val onExitDemo: () -> Unit,
 )
 
@@ -359,7 +361,9 @@ class DemoModeController(
             drivetrainDraft = drivetrainDraft,
             phoneDrive = phoneDriveSnapshot,
             inDropout = inDropout,
+            parked = device.isParked(),
             onTriggerDropout = { triggerDropout() },
+            onSetParked = ::setParked,
             onExitDemo = { stop() },
         )
         latestState = published

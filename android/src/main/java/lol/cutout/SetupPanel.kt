@@ -187,21 +187,18 @@ class PermissionsPanel(
 class CommunityAccountPanel(
     context: Context,
     app: CutoutApplication,
+    onBack: () -> Unit,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
-    private val statusView = ui.text(context.getString(R.string.setup_account_loading), 14f, color = ui.muted).apply {
-        tag = "account.status"
-    }
+    private val statusView = HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.setup_account_loading), "account.status")
     private val errorView = ui.text("", 13f, color = ui.red).apply {
         tag = "account.error"
         visibility = View.GONE
     }
-    private val reloadButton = ui.action(context.getString(R.string.setup_account_reload)) { }.apply {
-        tag = "account.reload"
+    private val reloadButton = HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.setup_account_reload), "account.reload") { }.apply {
         visibility = View.GONE
     }
-    private val deleteButton = ui.action(context.getString(R.string.setup_account_delete), primary = true) { }.apply {
-        tag = "account.delete"
+    private val deleteButton = HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.setup_account_delete), "account.delete") { }.apply {
         visibility = View.GONE
     }
     private val controller = CommunityAccountController(context, app, statusView, errorView, reloadButton, deleteButton)
@@ -209,22 +206,18 @@ class CommunityAccountPanel(
     init {
         tag = "account.screen"
         isFillViewport = true
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         val page = ui.column().apply {
-            setPadding(ui.dp(24), ui.dp(20), ui.dp(24), ui.dp(28))
+            setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
         }
         addView(page)
-        page.addView(ui.title(context.getString(R.string.setup_account_section)))
-        page.addView(ui.space(20))
-        val card = ui.column().apply {
-            background = ui.rounded(18)
-            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-            addView(statusView, LayoutParams(-1, -2))
-            addView(errorView, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-            addView(reloadButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
-            addView(deleteButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
-        }
-        page.addView(card, LayoutParams(-1, -2))
+        page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.setup_account_section), "", HorizonHeaderStyle.DETAIL, onBack).apply {
+            layoutParams = LayoutParams(-1, -2).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
+        })
+        page.addView(statusView, LayoutParams(-1, -2).apply { topMargin = ui.dp(16) })
+        page.addView(errorView, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        page.addView(reloadButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
+        page.addView(deleteButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
         refresh()
     }
 
@@ -234,6 +227,7 @@ class CommunityAccountPanel(
 /** Standalone Privacy policy and Support subpage reached directly from More. */
 class PrivacySupportPanel(
     context: Context,
+    onBack: () -> Unit,
     private val onOpenUrl: (String) -> Unit,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
@@ -241,146 +235,27 @@ class PrivacySupportPanel(
     init {
         tag = "privacy_support.screen"
         isFillViewport = true
-        setBackgroundColor(ui.background)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         val page = ui.column().apply {
-            setPadding(ui.dp(24), ui.dp(20), ui.dp(24), ui.dp(28))
+            setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
         }
         addView(page)
-        page.addView(ui.title(context.getString(R.string.more_privacy_support)))
-        page.addView(ui.space(4))
-        page.addView(ui.text(context.getString(R.string.more_privacy_support_summary), 15f, color = ui.muted))
-        page.addView(ui.space(20))
-
-        val card = ui.column().apply { background = ui.rounded(18) }
-        card.addView(ui.navigationRow(context.getString(R.string.setup_privacy), CutoutSymbol.INFO) {
-            onOpenUrl("https://cutout.lol/privacy-policy")
-        }.apply { tag = "privacy_support.privacy" })
-        card.addView(ui.divider())
-        card.addView(ui.navigationRow(context.getString(R.string.setup_support), CutoutSymbol.SIGNAL) {
-            onOpenUrl("https://cutout.lol/support")
-        }.apply { tag = "privacy_support.support" })
-        page.addView(card, LayoutParams(-1, -2))
-    }
-}
-
-/** Legacy Setup view retained for unit test compatibility; navigation routes directly from More. */
-class SetupPanel(
-    context: Context,
-    private val app: CutoutApplication,
-    private val onMusic: () -> Unit,
-    private val onCaptures: () -> Unit,
-    private val onLocation: () -> Unit,
-    private val onNotifications: () -> Unit,
-    private val onOpenUrl: (String) -> Unit,
-    private val onRideDisplay: () -> Unit = {},
-    private val onWatches: () -> Unit = {},
-) : ScrollView(context) {
-    private val ui = CutoutUi(context)
-    private val page = ui.column()
-    private val error = ui.text("", 14f, color = ui.orange)
-    private val retrySettings = ui.action(context.getString(R.string.setup_retry)) { reload() }.apply {
-        tag = "setup.retry"
-        visibility = View.GONE
-    }
-    private var binding = false
-    private val autostart = toggle(context.getString(R.string.setup_ride_autostart)) { enabled ->
-        app.rides.withCore({ it.setRideAutostartEnabled(enabled) }) { result ->
-            finishSettingChange(result)
-        }
-    }
-    private val accountStatus = ui.text(context.getString(R.string.setup_account_loading), 14f, color = ui.muted)
-    private val accountError = ui.text("", 13f, color = ui.red)
-    private val accountReload = ui.action(context.getString(R.string.setup_account_reload)) { }.apply { visibility = View.GONE }
-    private val accountDelete = ui.action(context.getString(R.string.setup_account_delete), primary = true) { }.apply { visibility = View.GONE }
-    private val accountController = CommunityAccountController(
-        context,
-        app,
-        accountStatus,
-        accountError,
-        accountReload,
-        accountDelete,
-    )
-
-    init {
-        setBackgroundColor(ui.background)
-        page.setPadding(ui.dp(24), ui.dp(20), ui.dp(24), ui.dp(28))
-        addView(page)
-        page.addView(ui.title(context.getString(R.string.setup)))
-        page.addView(ui.space(20))
-        page.addView(autostart)
+        page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.more_privacy_support), "", HorizonHeaderStyle.DETAIL, onBack).apply {
+            layoutParams = LayoutParams(-1, -2).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
+        })
         page.addView(ui.space(12))
-        page.addView(ui.action(context.getString(R.string.ride_display_settings), onClick = onRideDisplay).apply {
-            tag = "setup.ride-display"
-        })
+        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_privacy_support_summary)), LayoutParams(-1, -2))
         page.addView(ui.space(20))
-        page.addView(ui.action(context.getString(R.string.watches_title), onClick = onWatches).apply {
-            tag = "setup.watches"
-        })
-        page.addView(ui.space(20))
-        page.addView(ui.action(context.getString(R.string.music), onClick = onMusic))
-        page.addView(ui.space(20))
-        page.addView(ui.action(context.getString(R.string.captures), onClick = onCaptures))
-        page.addView(ui.space(20))
-        page.addView(ui.action(context.getString(R.string.setup_location), onClick = onLocation))
-        page.addView(ui.action(context.getString(R.string.setup_notifications), onClick = onNotifications))
-        page.addView(ui.space(20))
-        page.addView(ui.action(context.getString(R.string.setup_privacy)) { onOpenUrl("https://cutout.lol/privacy-policy") })
-        page.addView(ui.action(context.getString(R.string.setup_support)) { onOpenUrl("https://cutout.lol/support") })
-        page.addView(ui.space(20))
-        page.addView(section(R.string.setup_account_section) {
-            addView(accountStatus, LayoutParams(-1, -2))
-            addView(accountError, LayoutParams(-1, -2))
-            addView(accountReload, LayoutParams(-1, -2))
-            addView(accountDelete, LayoutParams(-1, -2))
-        })
-        page.addView(error)
-        error.visibility = View.GONE
-        page.addView(retrySettings)
-        reload()
-    }
 
-    fun reload(clearFailure: Boolean = true) {
-        if (clearFailure) {
-            error.visibility = View.GONE
-            retrySettings.visibility = View.GONE
-            accountController.refreshAccount()
-        }
-        autostart.isEnabled = false
-        app.rides.withCore({ it.rideAutostartEnabled() }) { result ->
-            result.onSuccess { binding = true; autostart.isChecked = it; binding = false; autostart.isEnabled = true }
-                .onFailure { showFailure(R.string.setup_load_failed) }
-        }
-    }
-
-    private fun section(title: Int, content: LinearLayout.() -> Unit): LinearLayout = ui.column().apply {
-        background = ui.rounded(18)
-        setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
-        addView(ui.text(context.getString(title), 15f, true), LayoutParams(-1, -2))
-        addView(ui.space(8))
-        content()
-    }
-
-    private fun <T> finishSettingChange(result: Result<T>) {
-        if (result.isSuccess) {
-            reload()
-        } else {
-            showFailure()
-            // Read back the effective value without clearing the write failure.
-            reload(clearFailure = false)
-        }
-    }
-
-    private fun toggle(title: String, changed: (Boolean) -> Unit) = Switch(context).apply {
-        text = title; textSize = 17f; setTextColor(ui.foreground)
-        setPadding(0, ui.dp(12), 0, ui.dp(12)); minHeight = ui.dp(48)
-        isEnabled = false
-        setOnCheckedChangeListener { _, selected -> if (!binding) { isEnabled = false; changed(selected) } }
-    }
-
-    private fun showFailure(message: Int = R.string.setup_save_failed) {
-        error.text = context.getString(message)
-        error.visibility = View.VISIBLE
-        retrySettings.visibility = View.VISIBLE
+        val privacy = ui.navigationRow(context.getString(R.string.setup_privacy), CutoutSymbol.INFO) {
+            onOpenUrl("https://cutout.lol/privacy-policy")
+        }.apply { tag = "privacy_support.privacy" }
+        val support = ui.navigationRow(context.getString(R.string.setup_support), CutoutSymbol.SIGNAL) {
+            onOpenUrl("https://cutout.lol/support")
+        }.apply { tag = "privacy_support.support" }
+        page.addView(privacy, LayoutParams(-1, -2))
+        page.addView(ui.divider(), LayoutParams(-1, ui.dp(1)))
+        page.addView(support, LayoutParams(-1, -2))
     }
 }
 
