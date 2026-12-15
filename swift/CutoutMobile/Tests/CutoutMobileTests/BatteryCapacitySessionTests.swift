@@ -74,7 +74,7 @@ final class BatteryCapacitySessionTests: XCTestCase {
             token: token,
             input: MobileSessionInputDto(
                 kind: .linkUp, monotonicMs: .init(milliseconds: 10), maxWriteLen: nil,
-                channel: Data(), service: Data(), bytes: Data()
+                channel: Data(), bytes: Data(), service: Data()
             ))
 
         let step = try XCTUnwrap(
@@ -82,7 +82,7 @@ final class BatteryCapacitySessionTests: XCTestCase {
                 token: token,
                 input: MobileSessionInputDto(
                     kind: .notification, monotonicMs: .init(milliseconds: 120), maxWriteLen: nil,
-                    channel: notify, service: service, bytes: frame
+                    channel: notify, bytes: frame, service: service
                 )))
         let bmsDTO = try XCTUnwrap(step.result.outputs.compactMap(\.bmsSnapshot).last)
         let bms = BmsSnapshot(bmsDTO)
