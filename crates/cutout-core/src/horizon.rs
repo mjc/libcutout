@@ -166,6 +166,11 @@ impl RideEfficiencyTracker {
             self.previous = Some(current);
             return;
         };
+        if previous.pack_capacity_wh != current.pack_capacity_wh {
+            self.reset();
+            self.previous = Some(current);
+            return;
+        }
         let Some(elapsed) = timestamp_ms.checked_sub(previous.timestamp_ms) else {
             self.previous = Some(current);
             return;
@@ -270,7 +275,7 @@ pub fn estimate_ride_efficiency(
         (Some(percent), Some(capacity)) => Some(u64::from(capacity) * u64::from(percent) / 100),
         _ => None,
     };
-    let range = remaining_wh.filter(|wh| *wh > 0).map(|wh| {
+    let range = remaining_wh.map(|wh| {
         u32::try_from(u128::from(wh) * 10_000 / u128::from(km_tenths)).unwrap_or(u32::MAX)
     });
     RideEfficiencyProjection {
@@ -563,6 +568,32 @@ mod tests {
             estimate_ride_efficiency(50_000, 0, None, None, false).status,
             RideEfficiencyStatus::Learning
         );
+    }
+
+    #[test]
+    fn range_requires_an_identified_pack_and_distinguishes_zero_from_unknown() {
+        let mut tracker = RideEfficiencyTracker::new();
+        for i in 0..=30 {
+            tracker.record_sample(i * 1_000, 720_000, 10_000, Some(50), Some(900));
+        }
+        let ready = tracker.projection(30_000, false);
+        assert_eq!(ready.estimated_range_meters, Some(22_500));
+        tracker.record_sample(31_000, 720_000, 10_000, Some(0), Some(900));
+        assert_eq!(
+            tracker.projection(31_000, false).estimated_range_meters,
+            Some(0)
+        );
+        tracker.record_sample(32_000, 720_000, 10_000, Some(50), Some(1_110));
+        assert_eq!(
+            tracker.projection(32_000, false).status,
+            RideEfficiencyStatus::Learning
+        );
+        for i in 33..=63 {
+            tracker.record_sample(i * 1_000, 720_000, 10_000, Some(50), None);
+        }
+        let unknown = tracker.projection(63_000, false);
+        assert_eq!(unknown.wh_per_km_tenths, Some(200));
+        assert_eq!(unknown.estimated_range_meters, None);
     }
 
     #[test]
