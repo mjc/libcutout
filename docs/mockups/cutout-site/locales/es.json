@@ -15,7 +15,7 @@
     "title": "Conoce",
     "accent": "tu recorrido.",
     "fullTitle": "Conoce tu recorrido",
-    "body": "Consulta tu PEV, sigue un recorrido y revisa después la ruta y la música. Usa el modo Demo para explorar sin conectar hardware.",
+    "body": "Consulta telemetría en directo, graba rutas, ajusta la configuración del vehículo y revisa recorridos guardados con historial musical opcional. Prueba el modo Demo sin conectar hardware.",
     "note": "Ride · Map · Tune · More · Onewheel VESC · EUC · Eskate · Scooter · Ebike · Emoto",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."
@@ -30,7 +30,7 @@
   },
   "screenshots": {
     "live": "Cockpit Horizon Ride para una EUC NOSFET Aero, con batería, voltaje, temperatura y mapa de 84 celdas.",
-    "musicHistory": "Historial Horizon Ride con ruta guardada, detalles del recorrido y línea de tiempo musical.",
+    "musicHistory": "Historial de Horizon con una ruta guardada, detalles del recorrido e historial musical.",
     "history": "Horizon Live Map con ruta y lecturas del recorrido en directo.",
     "charging": "Horizon Charging Map con puntos de la comunidad y estado de edición sin conexión.",
     "rgb": "Controles de efectos RGB de CutOut para un accesorio de iluminación MELK conectado.",
@@ -38,8 +38,8 @@
   },
   "vehicles": {
     "tag": "Tipos de vehículos",
-    "title": "Seis tipos de vehículo. Una aplicación para tus recorridos.",
-    "body": "CutOut contempla seis tipos de vehículo: Onewheel con VESC y Refloat, EUC, eskate, scooter, ebike y emoto. Las funciones dependen del modelo y firmware.",
+    "title": "Seis tipos de vehículo",
+    "body": "CutOut contempla seis tipos de vehículo: Onewheel con VESC y Refloat, EUC, eskate, scooter, ebike y emoto. Las lecturas y controles disponibles dependen del modelo y del firmware.",
     "owned": "Hardware del desarrollador",
     "needed": "Necesitamos capturas de la comunidad",
     "items": [
@@ -82,65 +82,65 @@
     ],
     "link": "Ayuda a añadir soporte para tu PEV"
   },
-  "featuresTag": "Durante todo el recorrido",
+  "featuresTag": "Dentro de la aplicación",
   "featuresTitle": "Ride, Map, Tune y More.",
-  "featuresBody": "Explora el cockpit, las rutas, los puntos de carga, los ajustes del vehículo y el historial en una sola aplicación.",
+  "featuresBody": "Telemetría en directo, rutas, puntos de carga, ajustes del vehículo y recorridos guardados en una sola aplicación.",
   "features": [
     {
       "title": "Cockpit Horizon Ride",
-      "body": "Consulta velocidad, batería, potencia, temperatura y mapa de celdas mientras conduces. El modo Demo funciona sin hardware."
+      "body": "Consulta velocidad, batería, potencia, temperatura y el mapa de celdas mientras conduces. El modo Demo funciona sin hardware."
     },
     {
       "title": "Live Map y carga",
-      "body": "Sigue una ruta grabada, encuentra puntos de carga de la comunidad y edita sus datos sin conexión; se sincronizan al reconectarte."
+      "body": "Sigue tu ruta, encuentra puntos de carga de la comunidad y edita sus datos sin conexión; los cambios se sincronizan al reconectarte."
     },
     {
       "title": "Ajusta tu PEV",
-      "body": "Configura las opciones disponibles para tu vehículo y firmware, desde luces y pantalla hasta límites y sensación de conducción."
+      "body": "Configura las opciones compatibles de tu vehículo, como luces, pantalla, límites de velocidad y sensación de conducción."
     }
   ],
   "steps": [
     {
       "title": "Conecta tu PEV.",
-      "body": "Conecta tu PEV compatible por Bluetooth para ver sus lecturas y controles."
+      "body": "Vincula un PEV compatible por Bluetooth para ver lecturas y controles en directo."
     },
     {
       "title": "Sal a rodar.",
-      "body": "Registra la ruta y los datos del dispositivo. Consulta la pantalla cuando lo necesites y mantén la atención en el camino."
+      "body": "Graba tu ruta y la telemetría. Echa un vistazo a la pantalla cuando lo necesites y mantén la atención en el camino."
     },
     {
-      "title": "Revísalo después.",
-      "body": "Abre los recorridos guardados, consulta la ruta y descubre qué hizo diferente a cada salida."
+      "title": "Revisa tus recorridos.",
+      "body": "Abre los recorridos guardados en tu teléfono para consultar la ruta, la telemetría registrada y el historial musical opcional."
     }
   ],
-  "stepsLink": "Descubre cómo funciona un recorrido",
+  "stepsLink": "Ver cómo funciona",
   "cta": "Lleva CutOut en tu próximo recorrido.",
   "footer": {
-    "description": "Una aplicación para tus recorridos en vehículos eléctricos personales. Desarrollada en abierto.",
+    "description": "Aplicación de código abierto para recorridos en vehículos eléctricos personales.",
     "privacy": "Privacidad",
     "signupPrivacy": "Privacidad del registro",
-    "built": "Para riders. Con la comunidad."
+    "built": "Desarrollada con la comunidad de PEV."
   },
   "guide": {
     "title": "Un recorrido,\nde principio a fin.",
-    "body": "Explora Ride, Map, Tune y More. Conecta un PEV o usa el modo Demo sin hardware.",
+    "body": "Usa Ride, Map, Tune y More con un PEV conectado, o prueba el modo Demo sin hardware.",
     "contents": "En esta página",
     "sections": [
       {
         "short": "Antes de salir",
-        "title": "Empieza por tu dispositivo.",
-        "body": "Elige tu PEV entre los dispositivos Bluetooth cercanos o abre el modo Demo para explorar la aplicación sin hardware.",
+        "title": "Conecta tu PEV",
+        "body": "Elige tu PEV entre los dispositivos Bluetooth cercanos o abre el modo Demo sin hardware.",
         "points": [
           "Los Onewheels con VESC usan el firmware Refloat.",
           "Las funciones de EUC dependen del modelo y firmware.",
-          "Eskates, scooters, ebikes y emotos son tipos contemplados; las funciones varían según el modelo y firmware.",
+          "Las funciones de eskate, scooter, ebike y emoto varían según el modelo y el firmware.",
           "Configura las luces RGB externas y una cámara Wi-Fi compatible antes de salir."
         ],
         "preview": "Selección del dispositivo"
       },
       {
         "short": "Durante el recorrido",
-        "title": "Basta con una mirada.",
+        "title": "Lecturas en directo y mapa",
         "body": "Usa el cockpit Horizon Ride para lecturas en directo, Map para rutas y puntos de carga, y Tune para los ajustes compatibles.",
         "points": [
           "Consulta velocidad, batería, potencia, temperatura y lecturas de celdas disponibles.",
@@ -152,12 +152,12 @@
       },
       {
         "short": "Al terminar",
-        "title": "El recorrido sigue ahí.",
-        "body": "Abre un recorrido guardado para ver la ruta, sus detalles y el historial musical si está activado.",
+        "title": "Revisa los recorridos guardados",
+        "body": "Abre un recorrido guardado para ver la ruta, los datos registrados y el historial musical si está activado.",
         "points": [
           "Explora el mapa y los recorridos guardados.",
           "Revisa los datos después de parar.",
-          "Encuentra las canciones que acompañaron tu recorrido."
+          "Consulta qué canciones escuchaste durante el recorrido."
         ],
         "preview": "Detalle del recorrido"
       }
@@ -167,8 +167,8 @@
     "compatibilityLink": "Consultar las preguntas de compatibilidad"
   },
   "support": {
-    "title": "Una ayuda\npara el camino.",
-    "body": "Compatibilidad, luces, cámaras, música y el proyecto detrás de la aplicación. Encuentra una respuesta o contacta con nosotros.",
+    "title": "Ayuda y\ncompatibilidad",
+    "body": "Respuestas sobre compatibilidad de PEV, luces RGB, cámaras Wi-Fi, historial musical y el proyecto de código abierto.",
     "search": "Buscar en las preguntas",
     "faq": "Preguntas frecuentes",
     "empty": "No hay preguntas que coincidan. Prueba otra palabra o contacta con el proyecto.",
@@ -180,7 +180,7 @@
     "questions": [
       {
         "title": "¿Para qué tipos de PEV es CutOut?",
-        "body": "CutOut está pensado para Onewheels con VESC y Refloat, EUCs, eskates, scooters, ebikes y emotos. El desarrollador tiene hardware VESC Onewheel + Refloat y EUC. Los demás tipos necesitan capturas de datos de la comunidad. Las funciones de cada modelo y firmware requieren implementación y validación."
+        "body": "CutOut está pensado para Onewheels con VESC y Refloat, EUCs, eskates, scooters, ebikes y emotos. El desarrollador tiene hardware VESC Onewheel (Refloat) y EUC; el soporte para eskates, scooters, ebikes y emotos necesita capturas de la comunidad. Las funciones de cada modelo y firmware requieren implementación y validación."
       },
       {
         "title": "¿Se admitirán dispositivos con comunicaciones cifradas?",
@@ -196,7 +196,7 @@
       },
       {
         "title": "¿Qué luces RGB por Bluetooth son compatibles?",
-        "body": "Los dispositivos MELK ya son compatibles y tenemos previsto añadir más. El objetivo es admitir todos los dispositivos RGB por Bluetooth sin cifrado. Elige colores, blanco, brillo y efectos compatibles, y guarda tus ajustes con nombre. Los efectos disponibles dependen del controlador y del firmware."
+        "body": "Los dispositivos MELK ya funcionan y el objetivo es admitir todos los controladores RGB Bluetooth sin cifrado. Elige colores, blanco, brillo y efectos compatibles, y guarda preajustes con nombre. Los efectos disponibles dependen del controlador y del firmware."
       },
       {
         "title": "¿Qué cámaras Wi-Fi funcionan con CutOut?",
@@ -282,11 +282,11 @@
       },
       {
         "title": "¿Por qué CutOut es de código abierto?",
-        "body": "Queremos facilitar mejores aplicaciones para PEV. Compartir los protocolos y las bibliotecas permite que otros desarrolladores se centren en sus propias ideas. También estamos creando una aplicación que nos guste usar y que le resulte útil a la comunidad. Los recorridos reales ayudan a mejorar las bibliotecas compartidas."
+        "body": "Compartir las implementaciones de protocolos y las bibliotecas permite a otros desarrolladores crear aplicaciones para PEV sin empezar de cero. Usar la aplicación en recorridos reales también prueba y mejora esas bibliotecas compartidas."
       },
       {
         "title": "¿Puedo crear mi propia aplicación con las bibliotecas?",
-        "body": "Sí. Todo el código de CutOut es abierto, incluidas las bibliotecas Rust y los enlaces para aplicaciones móviles. El proyecto está en fase alfa: las API siguen cambiando y la compatibilidad depende del modelo y del firmware. El código incluye documentación y ejemplos para empezar.",
+        "body": "Sí. Todo el código de CutOut es abierto, incluidas las bibliotecas Rust y los enlaces para aplicaciones móviles. Como el proyecto está en fase alfa, las API siguen cambiando y la compatibilidad varía según el modelo y el firmware. El repositorio incluye documentación y ejemplos.",
         "items": [
           {
             "title": "CutOut en GitHub",
@@ -306,7 +306,7 @@
       },
       {
         "title": "¿Puedo ver qué escuchaba durante un recorrido?",
-        "body": "Sí. Activa el historial musical para guardar las canciones que escuchas durante el recorrido. CutOut guarda los datos de las canciones con tu recorrido, no el audio."
+        "body": "Sí. Activa el historial musical para guardar los datos de las canciones con tu recorrido en tu teléfono. CutOut guarda los metadatos de las pistas, no el audio."
       },
       {
         "title": "¿Puedo registrar un recorrido sin conectar un PEV?",
@@ -323,57 +323,57 @@
     ]
   },
   "soundtrack": {
-    "tag": "La música del camino",
-    "title": "¿Cuál fue tu banda sonora?",
-    "body": "Guarda qué escuchabas durante cada recorrido. Vuelve a descubrir las canciones que acompañaron tu ruta favorita.",
-    "preview": "Las canciones de tu recorrido"
+    "tag": "Historial musical del recorrido",
+    "title": "Consulta qué estabas escuchando.",
+    "body": "Activa esta opción para registrar títulos y artistas junto con tus recorridos guardados en tu teléfono. CutOut guarda los metadatos de las pistas, no el audio.",
+    "preview": "Canciones de un recorrido guardado"
   },
   "tune": {
     "tag": "Ajustes de EUC",
     "title": "Los controles que admite tu rueda.",
-    "body": "Consulta los ajustes de EUC disponibles en un solo lugar: iluminación, pantalla, avisador, velocidad, PWM y sensación de conducción."
+    "body": "Configura los ajustes de EUC compatibles: luces, pantalla, avisador, límites de velocidad, PWM y sensación de conducción."
   },
   "accessories": [
     {
-      "tag": "Iluminación RGB externa por Bluetooth",
-      "title": "Dale tu propio color.",
-      "body": "Elige los colores, ajusta el brillo y encuentra el efecto que va con tu equipo. Guarda tus combinaciones favoritas para el próximo recorrido.",
-      "preview": "Iluminación RGB externa y ajustes guardados",
+      "tag": "Luces RGB por Bluetooth",
+      "title": "Controla la iluminación RGB externa.",
+      "body": "Ajusta colores, blanco, brillo y efectos compatibles en controladores RGB Bluetooth, y guarda preajustes con nombre.",
+      "preview": "Iluminación RGB externa y preajustes",
       "link": "Ver luces compatibles"
     },
     {
       "tag": "Cámaras Wi-Fi",
-      "title": "Tu cámara, aquí mismo.",
-      "body": "Ve la imagen de una cámara Wi-Fi compatible, inicia o detén la grabación y toma fotos desde CutOut. Explora los archivos de la cámara y descarga los vídeos que quieras conservar.",
+      "title": "Vista previa y control de cámaras Wi-Fi.",
+      "body": "Ve la imagen en directo, inicia o detén la grabación, toma fotos, explora los archivos guardados y descarga clips en tu teléfono cuando el firmware de la cámara lo admita.",
       "preview": "Vista previa, controles y archivos de la cámara",
       "link": "Ver cámaras compatibles"
     }
   ],
   "openSource": {
-    "tag": "Desarrollado en abierto",
-    "title": "Crea algo propio.",
-    "body": "El código de CutOut es abierto. Aprovecha sus protocolos y bibliotecas para PEV y dedica más tiempo a tus propias ideas.",
-    "link": "Conoce el proyecto"
+    "tag": "Código abierto",
+    "title": "Desarrolla sobre las bibliotecas compartidas.",
+    "body": "Los protocolos de PEV, las bibliotecas Rust y los enlaces móviles de CutOut son de código abierto para que otros desarrolladores creen sus propias aplicaciones.",
+    "link": "Sobre el proyecto"
   },
   "about": {
-    "title": "Mejores recorridos.\nMás espacio para ideas.",
-    "body": "CutOut es una aplicación creada por un rider, con la comunidad de PEV. Todo el código es abierto y el proyecto está en fase alfa.",
+    "title": "Herramientas abiertas\npara riders de PEV.",
+    "body": "CutOut es una aplicación de recorridos de código abierto creada por un rider con la comunidad de PEV. El proyecto está en fase alfa.",
     "sections": [
       {
-        "title": "Mejores aplicaciones para PEV.",
-        "body": "Queremos mejores aplicaciones para todos los PEV. Compartir el trabajo de protocolos y las bibliotecas da a otros desarrolladores más tiempo para probar nuevas ideas."
+        "title": "Bibliotecas de protocolos compartidas",
+        "body": "Publicar los protocolos y las bibliotecas principales permite que otros desarrolladores reutilicen el soporte de dispositivos en lugar de rehacerlo desde cero."
       },
       {
-        "title": "Una aplicación para salir a rodar.",
-        "body": "Estamos creando una aplicación que nos guste usar y que le resulte útil a la comunidad. Los recorridos y dispositivos reales también ayudan a mejorar las bibliotecas compartidas."
+        "title": "Probado en recorridos reales",
+        "body": "Usar la aplicación a diario somete las bibliotecas compartidas a hardware y recorridos reales, lo que ayuda a detectar fallos de protocolo sobre el terreno."
       },
       {
-        "title": "Construye sobre lo que ya existe.",
-        "body": "Usa las bibliotecas Rust de protocolos de dispositivos y accesorios, datos de recorridos, mapas, metadatos musicales y almacenamiento, con enlaces para aplicaciones móviles. Las API están en fase alfa y siguen cambiando."
+        "title": "Núcleo en Rust y enlaces móviles",
+        "body": "Las bibliotecas Rust cubren protocolos de dispositivos y accesorios, datos de recorridos, mapas, metadatos del historial musical y almacenamiento local, con enlaces para aplicaciones móviles. Las API siguen en fase alfa y cambian."
       }
     ],
-    "source": "Explora el código y las bibliotecas",
-    "faq": "Lee las preguntas sobre el proyecto"
+    "source": "Ver el código en GitHub",
+    "faq": "Leer las preguntas sobre el proyecto"
   },
   "signup": {
     "join": "Apúntate a la lista de la alfa",
@@ -384,7 +384,7 @@
     "benefits": [
       "Datos del recorrido en directo y rutas guardadas",
       "Luces RGB externas y cámaras Wi-Fi",
-      "La música que acompañó tu recorrido"
+      "Historial musical opcional del recorrido"
     ],
     "formTitle": "Cuéntanos qué conduces.",
     "formIntro": "El correo es obligatorio. Los datos del vehículo y los accesorios son opcionales.",
@@ -436,14 +436,14 @@
     "submit": "Apuntarme a la lista de la alfa",
     "sending": "Enviando la solicitud…",
     "loading": "Preparando el formulario…",
-    "closed": "Ahora mismo no aceptamos solicitudes para la alfa. Vuelve a consultar más adelante.",
-    "configError": "El formulario no está disponible ahora. Inténtalo más tarde.",
+    "closed": "Las solicitudes para la alfa están cerradas ahora mismo. Vuelve más adelante.",
+    "configError": "El formulario no está disponible ahora mismo. Inténtalo más tarde.",
     "retrySetup": "Volver a preparar el formulario",
     "invalid": "Revisa tu correo y los datos del formulario, y vuelve a intentarlo. Tus datos siguen aquí.",
     "emailInvalid": "Introduce un correo electrónico válido.",
-    "challengeRequired": "Completa la comprobación de seguridad para enviar tu solicitud.",
-    "challengeError": "Hay que actualizar la comprobación de seguridad. Vuelve a intentarlo.",
-    "rateLimited": "Se han enviado demasiadas solicitudes desde esta conexión. Espera un poco antes de volver a intentarlo. Tus datos siguen aquí.",
+    "challengeRequired": "Completa la comprobación de seguridad antes de enviar la solicitud.",
+    "challengeError": "Hay que recargar la comprobación de seguridad. Vuelve a intentarlo.",
+    "rateLimited": "Demasiadas solicitudes desde esta conexión. Espera un poco y vuelve a intentarlo; tus datos siguen aquí.",
     "serviceUnavailable": "No pudimos confirmar tu solicitud. Tus datos siguen aquí. Vuelve a intentarlo sin cambiarlos para comprobar si se recibió.",
     "error": "No pudimos confirmar tu solicitud. Tus datos siguen aquí. Vuelve a intentarlo sin cambiarlos para comprobar si se recibió.",
     "receivedTitle": "Recibimos tu solicitud.",
@@ -462,7 +462,7 @@
     "privacyCloudflare": "Cloudflare Turnstile comprueba señales del navegador y de interacción para ayudar a proteger este formulario. No verifica quién es dueño de un correo electrónico. El formulario no incluye tu correo ni tus datos del PEV en los datos de la comprobación.",
     "privacyRetentionTitle": "Conservación",
     "privacyRetention": "Las solicitudes de registro se eliminan de la base de datos del servidor y del documento privado correspondiente después de 90 días. Las copias históricas pueden permanecer en copias de seguridad u otros registros conforme a políticas de conservación independientes.",
-    "privacyContact": "Para consultar otra información sobre privacidad del proyecto, visita la Política de privacidad actual.",
+    "privacyContact": "Para consultar la privacidad de la aplicación y del directorio de carga, abre la Política de privacidad principal.",
     "privacyPolicyLink": "Abrir la Política de privacidad",
     "privacyBack": "Volver a la solicitud de la alfa",
     "removeRequestLink": "Solicitar la eliminación de un registro",

@@ -15,7 +15,7 @@
     "title": "Know",
     "accent": "your ride.",
     "fullTitle": "Know your ride",
-    "body": "Check your PEV, follow a ride, and see its route and music later. Use Demo mode to explore without connecting hardware.",
+    "body": "See live telemetry, record routes, adjust vehicle settings, and review saved rides with optional listening history. Try Demo mode without connecting hardware.",
     "note": "Ride · Map · Tune · More · VESC Onewheel · EUC · Eskate · Scooter · Ebike · Emoto",
     "stampTitle": "Made by a rider.",
     "stampBody": "Built with the PEV community."
@@ -30,7 +30,7 @@
   },
   "screenshots": {
     "live": "Horizon Ride cockpit for a NOSFET Aero EUC, with battery, voltage, temperature, and an 84-cell pack map.",
-    "musicHistory": "Horizon Ride history with a saved route, ride details, and the music timeline.",
+    "musicHistory": "Horizon ride history showing a saved route, ride details, and listening history.",
     "history": "Horizon Live Map with a ride route and live ride readings.",
     "charging": "Horizon Charging Map with community spots and offline edit status.",
     "rgb": "CutOut RGB effects controls for a connected MELK lighting accessory.",
@@ -38,8 +38,8 @@
   },
   "vehicles": {
     "tag": "PEV coverage",
-    "title": "Six vehicle types. One ride companion.",
-    "body": "CutOut supports six vehicle types: VESC Onewheel with Refloat, EUC, eskate, scooter, ebike, and emoto. Available features depend on the model and firmware.",
+    "title": "Six vehicle types",
+    "body": "CutOut covers six vehicle types: VESC Onewheel with Refloat, EUC, eskate, scooter, ebike, and emoto. Available readings and controls depend on the model and firmware.",
     "owned": "Developer-owned hardware",
     "needed": "Community captures needed",
     "items": [
@@ -82,9 +82,9 @@
     ],
     "link": "Help add support for your PEV"
   },
-  "featuresTag": "Along for the whole ride",
+  "featuresTag": "Inside the app",
   "featuresTitle": "Ride, Map, Tune, and More.",
-  "featuresBody": "Explore the cockpit, routes, charging spots, vehicle settings, and ride history in one app.",
+  "featuresBody": "Live telemetry, routes, charging spots, vehicle settings, and saved rides in one app.",
   "features": [
     {
       "title": "Horizon Ride cockpit",
@@ -92,55 +92,55 @@
     },
     {
       "title": "Live Map and charging",
-      "body": "Follow a recorded route, find community charging spots, and edit spot details offline until you reconnect."
+      "body": "Track your route, find community charging spots, and edit spot details offline; changes sync when you reconnect."
     },
     {
       "title": "Tune your PEV",
-      "body": "Adjust the settings available for your vehicle and firmware, from lighting and display to limits and ride feel."
+      "body": "Adjust supported vehicle settings, including lights, display, speed limits, and ride feel."
     }
   ],
   "steps": [
     {
       "title": "Connect your PEV.",
-      "body": "Connect your supported PEV over Bluetooth to see its readings and controls."
+      "body": "Pair a supported PEV over Bluetooth to view live readings and controls."
     },
     {
       "title": "Go for a ride.",
-      "body": "Record your route and device data. Use the ride screen for a quick check, and keep your attention on the road."
+      "body": "Record your route and telemetry. Glance at the ride screen when needed and keep your attention on the road."
     },
     {
-      "title": "Look back later.",
-      "body": "Open your saved rides, review the route, and find the details that made this one different."
+      "title": "Review your rides.",
+      "body": "Open saved rides on your phone to check the route, recorded telemetry, and optional listening history."
     }
   ],
-  "stepsLink": "See how a ride works",
+  "stepsLink": "See how it works",
   "cta": "Take CutOut on your next ride.",
   "footer": {
-    "description": "A ride companion for personal electric vehicles. Built in the open.",
+    "description": "Open-source ride app for personal electric vehicles.",
     "privacy": "Privacy",
     "signupPrivacy": "Signup privacy",
-    "built": "For riders. With the community."
+    "built": "Built with the PEV community."
   },
   "guide": {
     "title": "A ride, from\nstart to finish.",
-    "body": "Explore Ride, Map, Tune, and More. Connect a PEV or use Demo mode without hardware.",
+    "body": "Use Ride, Map, Tune, and More with a connected PEV, or try Demo mode without hardware.",
     "contents": "On this page",
     "sections": [
       {
         "short": "Before the ride",
-        "title": "Start with your device.",
-        "body": "Choose your PEV from nearby Bluetooth devices, or open Demo mode to explore the app without hardware.",
+        "title": "Connect your PEV",
+        "body": "Choose your PEV from nearby Bluetooth devices, or open Demo mode without hardware.",
         "points": [
           "VESC Onewheels use Refloat firmware.",
           "EUC capabilities depend on the model and firmware.",
-          "Eskates, scooters, ebikes, and emotos are supported vehicle types; capabilities vary by model and firmware.",
+          "Eskate, scooter, ebike, and emoto capabilities vary by model and firmware.",
           "Set up your external RGB lights and a supported Wi-Fi camera before you head out."
         ],
         "preview": "Device selection"
       },
       {
         "short": "During the ride",
-        "title": "A quick look is enough.",
+        "title": "Live readings and map",
         "body": "Use the Horizon Ride cockpit for live readings, Map for routes and charging spots, and Tune for supported settings.",
         "points": [
           "See available speed, battery, power, temperature, and battery cell readings.",
@@ -152,12 +152,12 @@
       },
       {
         "short": "After the ride",
-        "title": "The ride is still there.",
-        "body": "Open a saved ride to see its route, ride details, and music history when enabled.",
+        "title": "Review saved rides",
+        "body": "Open a saved ride to see the route, recorded details, and listening history when enabled.",
         "points": [
           "Browse the map and your saved rides.",
           "Review recorded data after you stop.",
-          "Find the songs that went with your ride."
+          "See which songs you listened to during the ride."
         ],
         "preview": "Saved ride detail"
       }
@@ -167,12 +167,12 @@
     "compatibilityLink": "Read the compatibility FAQ"
   },
   "support": {
-    "title": "A little help\nfor the road.",
-    "body": "PEV compatibility, lights, cameras, music and the project behind the app. Find an answer here, or get in touch.",
+    "title": "Support and\ncompatibility",
+    "body": "Answers on PEV compatibility, RGB lights, Wi-Fi cameras, listening history, and the open-source project.",
     "search": "Search the questions",
     "faq": "Common questions",
     "empty": "No matching questions. Try another word, or contact the project.",
-    "contactTitle": "Still need a hand?",
+    "contactTitle": "Need more help?",
     "contactBody": "Ask a question or report an app problem on the public GitHub project.",
     "contactLink": "Get help on GitHub",
     "publicNote": "GitHub reports are public and require a GitHub account. Keep private locations, credentials, and diagnostic files out of public reports.",
@@ -180,7 +180,7 @@
     "questions": [
       {
         "title": "Which PEV types is CutOut for?",
-        "body": "CutOut is intended for VESC-powered Onewheels running Refloat, EUCs, eskates, scooters, ebikes and emotos. The developer owns VESC Onewheel + Refloat and EUC hardware. Eskate, scooter, ebike and emoto support needs community captures. Individual model and firmware capabilities still need implementation and validation."
+        "body": "CutOut targets VESC-powered Onewheels running Refloat, EUCs, eskates, scooters, ebikes, and emotos. The developer owns VESC Onewheel (Refloat) and EUC hardware; eskate, scooter, ebike, and emoto support needs community captures. Individual model and firmware capabilities still need implementation and validation."
       },
       {
         "title": "Will you support devices with encrypted communications?",
@@ -188,7 +188,7 @@
       },
       {
         "title": "How can I help add support for my PEV?",
-        "body": "Community data captures are needed for eskates, scooters, ebikes and emotos. Contact the project with the device model and firmware to ask for capture instructions. Do not post private captures in a public GitHub issue; recordings can contain device identifiers and location."
+        "body": "Community data captures are needed for eskates, scooters, ebikes, and emotos. Contact the project with the device model and firmware to ask for capture instructions. Do not post private captures in a public GitHub issue; recordings can contain device identifiers and location."
       },
       {
         "title": "Does a stock Onewheel work?",
@@ -196,7 +196,7 @@
       },
       {
         "title": "Which Bluetooth RGB lights work?",
-        "body": "MELK devices are supported now, with more planned. Our goal is to support all non-encrypted Bluetooth RGB devices. Choose colors, white, brightness and supported effects, and save named presets. Available effects depend on the controller and firmware."
+        "body": "MELK devices work today, and the goal is to support all non-encrypted Bluetooth RGB controllers. Choose colors, white, brightness, and supported effects, and save named presets. Available effects depend on the controller and firmware."
       },
       {
         "title": "Which Wi-Fi cameras work with CutOut?",
@@ -282,15 +282,15 @@
       },
       {
         "title": "Why is CutOut open source?",
-        "body": "We want to make it easier to build better PEV apps. Sharing the protocol work and libraries lets other developers focus on their own ideas. We are also building an app we enjoy using and the community finds useful. Real rides help improve the shared libraries, too."
+        "body": "Sharing protocol implementations and libraries lets other developers build PEV apps without starting from scratch. Building an app we use on real rides also tests and improves those shared libraries."
       },
       {
         "title": "Can I build my own app with the libraries?",
-        "body": "Yes. All CutOut code is open source, including reusable Rust libraries and mobile bindings. The project is in alpha: APIs are still changing, and device coverage varies by model and firmware. The source includes documentation and examples to help you get started.",
+        "body": "Yes. All CutOut code is open source, including the Rust libraries and mobile bindings. Because the project is in alpha, APIs are still changing and device coverage varies by model and firmware. The repository includes documentation and examples.",
         "items": [
           {
             "title": "CutOut on GitHub",
-            "body": "Source, library documentation and examples.",
+            "body": "Source, library documentation, and examples.",
             "url": "https://github.com/mjc/libcutout",
             "link": "Explore the project"
           }
@@ -306,7 +306,7 @@
       },
       {
         "title": "Can I see what I was listening to on a ride?",
-        "body": "Yes. Turn on listening history to save the songs you listen to during a ride. CutOut saves song details with your ride, not audio."
+        "body": "Yes. Turn on ride listening history to save song details with your ride on your phone. CutOut saves track metadata, not audio."
       },
       {
         "title": "Can I record a ride without connecting a PEV?",
@@ -323,56 +323,56 @@
     ]
   },
   "soundtrack": {
-    "tag": "The music along the way",
-    "title": "What was your soundtrack?",
-    "body": "Keep track of what you were listening to on each ride. Rediscover the songs that went with a favorite route.",
-    "preview": "The songs from your ride"
+    "tag": "Ride listening history",
+    "title": "See what you were listening to.",
+    "body": "Opt in to log song titles and artists with your saved rides on your phone. CutOut saves track metadata, not audio.",
+    "preview": "Songs from a saved ride"
   },
   "tune": {
     "tag": "EUC settings",
     "title": "The controls your wheel supports.",
-    "body": "See available EUC settings in one place, from lighting and display preferences to beeper, speed, PWM, and ride-feel controls."
+    "body": "Adjust supported EUC settings for lights, display, beeper, speed limits, PWM, and ride feel."
   },
   "accessories": [
     {
-      "tag": "External Bluetooth RGB lighting",
-      "title": "Make it your kind of bright.",
-      "body": "Choose your colors, set the brightness and find an effect that fits your setup. Save your favorite looks as presets, ready for the next ride.",
+      "tag": "Bluetooth RGB lights",
+      "title": "Control external RGB lighting.",
+      "body": "Set colors, white, brightness, and supported effects on Bluetooth RGB controllers, and save named presets.",
       "preview": "External RGB lighting and presets",
       "link": "See supported lights"
     },
     {
       "tag": "Wi-Fi cameras",
-      "title": "Your ride camera. Right here.",
-      "body": "Preview a supported Wi-Fi camera, start and stop recording, or take a photo from CutOut. Browse the camera’s footage and download the clips you want to keep.",
-      "preview": "Camera preview, controls and footage",
+      "title": "Preview and manage Wi-Fi cameras.",
+      "body": "View a live preview, start or stop recording, take photos, browse stored footage, and download clips to your phone when supported by your camera firmware.",
+      "preview": "Camera preview, controls, and footage",
       "link": "See camera compatibility"
     }
   ],
   "openSource": {
-    "tag": "Built in the open",
-    "title": "Build something of your own.",
-    "body": "The code behind CutOut is open source. Build on its PEV protocols and libraries, and spend more time on your own ideas.",
-    "link": "Meet the project"
+    "tag": "Open source",
+    "title": "Build on the shared libraries.",
+    "body": "CutOut’s PEV protocols, Rust libraries, and mobile bindings are open source so other developers can build their own PEV apps.",
+    "link": "About the project"
   },
   "about": {
-    "title": "A better ride.\nMore room for ideas.",
-    "body": "CutOut is a ride app built by a rider, with the PEV community. All the code is open source, and the project is in alpha.",
+    "title": "Open-source tools\nfor PEV riders.",
+    "body": "CutOut is an open-source ride app built by a rider with the PEV community. The project is in alpha.",
     "sections": [
       {
-        "title": "Better PEV apps.",
-        "body": "We want every PEV app to be better. Sharing the protocol work and useful libraries gives other developers more time to try new ideas."
+        "title": "Shared protocol libraries",
+        "body": "Publishing the protocol work and core libraries lets other PEV developers reuse device support instead of rebuilding it from scratch."
       },
       {
-        "title": "An app worth riding with.",
-        "body": "We are building an app we enjoy using and the community finds useful. Real rides and devices help improve the shared libraries, too."
+        "title": "Tested on real rides",
+        "body": "Building an everyday riding app puts real hardware and rides in front of the shared libraries, catching protocol and field issues early."
       },
       {
-        "title": "Build on what is here.",
-        "body": "Use the Rust libraries for device and accessory protocols, ride data, maps, music metadata and persistence, with mobile bindings for app integration. The APIs are alpha and still changing."
+        "title": "Rust core and mobile bindings",
+        "body": "The Rust libraries cover device and accessory protocols, ride data, maps, listening-history metadata, and local storage, with mobile bindings for app integration. APIs are still in alpha and changing."
       }
     ],
-    "source": "Explore the source and libraries",
+    "source": "View source on GitHub",
     "faq": "Read the project FAQ"
   },
   "signup": {
@@ -384,7 +384,7 @@
     "benefits": [
       "Live ride data and saved routes",
       "External RGB lights and Wi-Fi cameras",
-      "The songs that went with your ride"
+      "Optional ride listening history"
     ],
     "formTitle": "Tell us what you ride.",
     "formIntro": "Email is required. The vehicle and accessory details are optional.",
@@ -436,14 +436,14 @@
     "submit": "Join the alpha list",
     "sending": "Sending request…",
     "loading": "Preparing the signup form…",
-    "closed": "We’re not accepting alpha requests right now. Please check back later.",
-    "configError": "The signup form is unavailable right now. Please try again later.",
+    "closed": "Alpha requests are closed right now. Check back later.",
+    "configError": "The signup form is unavailable right now. Try again later.",
     "retrySetup": "Retry form setup",
     "invalid": "Check your email address and form details, then try again. Your entries are still here.",
     "emailInvalid": "Enter a valid email address.",
-    "challengeRequired": "Please complete the security check to send your request.",
-    "challengeError": "The security check needs a refresh. Please try again.",
-    "rateLimited": "Too many requests came from this connection. Wait a little while, then try again. Your entries are still here.",
+    "challengeRequired": "Complete the security check before submitting.",
+    "challengeError": "The security check needs to reload. Try again.",
+    "rateLimited": "Too many requests from this connection. Wait a bit and try again; your entries are still here.",
     "serviceUnavailable": "We couldn’t confirm your request. Your entries are still here. Retry without changing them to safely check whether it was received.",
     "error": "We couldn’t confirm your request. Your entries are still here. Retry without changing them to safely check whether it was received.",
     "receivedTitle": "We received your request.",
@@ -462,7 +462,7 @@
     "privacyCloudflare": "Cloudflare Turnstile checks browser and interaction signals to help protect this form. It does not verify who owns an email address. The form does not include your email or PEV details in the challenge data.",
     "privacyRetentionTitle": "Retention",
     "privacyRetention": "Signup requests are removed from the server database and matching private project document after 90 days. Historical copies may remain in backups or other records under separate retention policies.",
-    "privacyContact": "For the project’s other privacy information, see the existing Privacy Policy.",
+    "privacyContact": "For app and charging-directory privacy details, see the main Privacy Policy.",
     "privacyPolicyLink": "Open the Privacy Policy",
     "privacyBack": "Return to the alpha request",
     "removeRequestLink": "Request removal of a signup record",
