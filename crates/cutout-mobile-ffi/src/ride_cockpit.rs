@@ -28,12 +28,13 @@ pub fn mobile_ride_shows_footpad_stop(
     operating_state: crate::RideOperatingState,
     speed_mm_per_s: Option<i32>,
 ) -> bool {
-    !matches!(
-        operating_state,
-        crate::RideOperatingState::Parked | crate::RideOperatingState::Charging
-    ) || speed_mm_per_s
-        .map(CoreSpeed::from_millimetres_per_second)
-        .is_some_and(CoreSpeed::is_moving)
+    use crate::RideOperatingState::{Charging, Parked, Riding, Standing, Unknown};
+    match operating_state {
+        Parked | Charging => speed_mm_per_s
+            .map(CoreSpeed::from_millimetres_per_second)
+            .is_some_and(CoreSpeed::is_moving),
+        Riding | Standing | Unknown => true,
+    }
 }
 
 /// Configurable primary Ride instrument presentation.
