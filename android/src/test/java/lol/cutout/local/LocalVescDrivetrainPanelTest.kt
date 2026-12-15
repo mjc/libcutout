@@ -20,6 +20,7 @@ import lol.cutout.PevSession
 import lol.cutout.R
 import lol.cutout.RideDashboardView
 import lol.cutout.SettingsPanel
+import lol.cutout.wireBytes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -114,13 +115,13 @@ class LocalVescDrivetrainPanelTest {
             2, 20, 157.toByte(), 7, 1, 2, 97, 98, 99, 49, 50, 51, 0,
             117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208.toByte(), 3,
         )
-        session.notification(byteArrayOf(), identity)
+        val channel = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e").wireBytes()
+        val service = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e").wireBytes()
+        session.notification(channel, service, identity)
         val query = checkNotNull(outputs.first { it.applicationQuery != null }.applicationQuery)
         session.applicationQueryReceipt(query, 0U, 1U, NativeReceipt.SUBMITTED)
-        val firmware = byteArrayOf(157.toByte(), 7, 0, 0) + "abc123\u0000userhash\u0000".encodeToByteArray()
-        session.notification(byteArrayOf(), vescFrame(firmware))
-        session.notification(byteArrayOf(), refloatInfoFrame())
-        session.notification(byteArrayOf(), vescFrame(byteArrayOf(
+        session.notification(channel, service, refloatInfoFrame())
+        session.notification(channel, service, vescFrame(byteArrayOf(
             50, 0, 2, 161.toByte(), 138.toByte(), 0, 0, 0, 0, 0, 4, 0, 0, 3, 221.toByte(),
             1, 119, 255.toByte(), 255.toByte(), 170.toByte(), 43, 0, 7,
         )))
@@ -138,12 +139,12 @@ class LocalVescDrivetrainPanelTest {
         val framedResponse = vescFrame(response)
         framedResponse.asList().chunked(20).forEach { bytes ->
             clock += 1UL
-            session.notification(byteArrayOf(), bytes.toByteArray())
+            session.notification(channel, service, bytes.toByteArray())
         }
         assertEquals(1UL, state.deviceSessionSnapshot().vescMotorConfigurationRevision)
         framedResponse.asList().chunked(20).forEach { bytes ->
             clock += 1UL
-            session.notification(byteArrayOf(), bytes.toByteArray())
+            session.notification(channel, service, bytes.toByteArray())
         }
         assertEquals(1UL, state.deviceSessionSnapshot().vescMotorConfigurationRevision)
         val config = checkNotNull(state.connectionVescMotorConfiguration(token))
