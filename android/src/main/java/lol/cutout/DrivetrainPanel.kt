@@ -32,6 +32,11 @@ class DrivetrainPanel(
     private var reviewedToken: MobileConnectionAttemptTokenDto? = null
     private var reviewedDraft: MobileVescDrivetrainDraft? = null
     private var lastLoadedDraft: MobileVescDrivetrainDraft? = null
+    private var controllerSuggestion: MobileVescDrivetrainDraft? = null
+    private var applyingDraft = false
+    private var diameterEdited = false
+    private var polesEdited = false
+    private var reductionEdited = false
     private var vehicleKindLabel: String? = null
 
     private val editContainer = ui.column().apply { tag = "vesc.drivetrain.edit-step" }
@@ -188,6 +193,10 @@ class DrivetrainPanel(
         reviewedToken = null
         reviewedDraft = null
         lastLoadedDraft = null
+        controllerSuggestion = null
+        diameterEdited = false
+        polesEdited = false
+        reductionEdited = false
         clearFailure()
         applyDraft(null)
         updateStepVisibility()
@@ -228,6 +237,7 @@ class DrivetrainPanel(
                 loaded = true
                 lastLoadedDraft = draft
                 applyDraft(draft)
+                if (draft == null) applyControllerSuggestion()
                 applyPendingEditors()
             }.onFailure { showFailure(it, loading = true) }
             updateStepVisibility()
@@ -264,7 +274,11 @@ class DrivetrainPanel(
         pendingEditors = null
         pendingAttempt = null
         clearFailure()
+        diameterEdited = false
+        polesEdited = false
+        reductionEdited = false
         applyDraft(lastLoadedDraft)
+        if (lastLoadedDraft == null) applyControllerSuggestion()
         updateStepVisibility()
         updateEnabled()
     }
@@ -317,9 +331,41 @@ class DrivetrainPanel(
     )
 
     private fun applyDraft(draft: MobileVescDrivetrainDraft?) {
-        diameter.setText(draft?.wheelDiameterMm.orEmpty())
-        poles.setText(draft?.motorPolePairs.orEmpty())
-        reduction.setText(draft?.motorToWheelRatio.orEmpty())
+        applyingDraft = true
+        try {
+            diameter.setText(draft?.wheelDiameterMm.orEmpty())
+            poles.setText(draft?.motorPolePairs.orEmpty())
+            reduction.setText(draft?.motorToWheelRatio.orEmpty())
+        } finally {
+            applyingDraft = false
+        }
+    }
+
+    /** Controller values are suggestions for this attempt; they are never persisted implicitly. */
+    fun updateControllerSuggestion(attempt: MobileConnectionAttemptTokenDto?, draft: MobileVescDrivetrainDraft?) {
+        if (attempt == null || token != attempt) return
+        val previous = controllerSuggestion
+        controllerSuggestion = draft
+        if (loaded && lastLoadedDraft == null) {
+            applySuggestionField(diameter, previous?.wheelDiameterMm.orEmpty(), draft?.wheelDiameterMm.orEmpty(), diameterEdited)
+            applySuggestionField(poles, previous?.motorPolePairs.orEmpty(), draft?.motorPolePairs.orEmpty(), polesEdited)
+            applySuggestionField(reduction, previous?.motorToWheelRatio.orEmpty(), draft?.motorToWheelRatio.orEmpty(), reductionEdited)
+        }
+    }
+
+    private fun applyControllerSuggestion() {
+        val draft = controllerSuggestion ?: return
+        applySuggestionField(diameter, "", draft.wheelDiameterMm, diameterEdited)
+        applySuggestionField(poles, "", draft.motorPolePairs, polesEdited)
+        applySuggestionField(reduction, "", draft.motorToWheelRatio, reductionEdited)
+    }
+
+    private fun applySuggestionField(editor: EditText, previous: String, next: String, edited: Boolean) {
+        if (edited) return
+        val current = editor.text.toString()
+        if (current != previous && current.isNotBlank()) return
+        applyingDraft = true
+        try { editor.setText(next) } finally { applyingDraft = false }
     }
 
     private fun applyPendingEditors() {
@@ -336,6 +382,9 @@ class DrivetrainPanel(
             )
             if (item.getBoolean("focused")) editor.requestFocus()
         }
+        diameterEdited = true
+        polesEdited = true
+        reductionEdited = true
         if (saved.getBoolean("reviewing", false)) {
             reviewedToken = token
             reviewedDraft = currentDraft()
@@ -399,7 +448,14 @@ class DrivetrainPanel(
         if (decimal) keyListener = DecimalKeyListener() else inputType = InputType.TYPE_CLASS_NUMBER
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { if (loaded && !busy) clearFailure() }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!applyingDraft && loaded) when (id) {
+                    "wheel-diameter" -> diameterEdited = true
+                    "motor-pole-pairs" -> polesEdited = true
+                    "reduction" -> reductionEdited = true
+                }
+                if (loaded && !busy) clearFailure()
+            }
             override fun afterTextChanged(s: Editable?) {}
         })
     }

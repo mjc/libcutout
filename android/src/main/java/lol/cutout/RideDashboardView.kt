@@ -69,6 +69,7 @@ import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationQueryStateDto
+import uniffi.cutout_mobile_ffi.VescBatteryType
 import uniffi.cutout_mobile_ffi.MobileVescRideOperatingModeDto
 import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
@@ -624,6 +625,10 @@ class RideDashboardView(
         val boardAngleText = liveSnapshot?.pitch?.value?.value?.let { format(it.toDouble() / 1000, 1) + "°" } ?: unavailable
         val vescTemperatureText = liveSnapshot?.controllerTemperature?.value?.value?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable
         val footpadText = liveSnapshot?.footpad?.let(::footpadText).orEmpty()
+        val vescMotorConfiguration = value.vescMotorConfiguration.takeIf {
+            displayKind in setOf(DisplayKind.VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
+                readiness == MobileConnectionReadinessDto.VERIFIED
+        }
 
         val guidanceWarning = if (headroomFresh &&
             (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC) &&
@@ -668,6 +673,27 @@ class RideDashboardView(
                 )
                 add(RideDetailReading(ui.label("vesc.metric.trip"), recordingTripText()))
                 add(RideDetailReading(ui.label("vesc.metric.ride_time"), recordingDurationText()))
+            }
+            vescMotorConfiguration?.seriesCells?.let { cells ->
+                add(RideDetailReading(ui.label("vesc.configuration.mc.si_battery_cells"), "${cells}S"))
+            }
+            vescMotorConfiguration?.batteryType?.let { type ->
+                val choice = when (type) {
+                    VescBatteryType.LI_ION -> ui.label("vesc.configuration.choice.mc.si_battery_type.0")
+                    VescBatteryType.LI_IRON -> ui.label("vesc.configuration.choice.mc.si_battery_type.1")
+                    VescBatteryType.LEAD_ACID -> ui.label("vesc.configuration.choice.mc.si_battery_type.2")
+                    VescBatteryType.OTHER -> null
+                }
+                choice?.let { add(RideDetailReading(ui.label("vesc.configuration.mc.si_battery_type"), it)) }
+            }
+            if (vescMotorConfiguration?.configuredCapacityMah != null || vescMotorConfiguration?.ratedPackEnergyWh != null) {
+                val capacityText = vescMotorConfiguration?.configuredCapacityMah?.let { preciseFormat(it / 1000.0) + " Ah" }
+                val energyText = vescMotorConfiguration?.ratedPackEnergyWh?.let { "$it Wh" }
+                val value = listOfNotNull(capacityText, energyText).joinToString(" · ")
+                add(RideDetailReading(ui.label("vesc.configuration.mc.si_battery_ah"), value))
+            }
+            vescMotorConfiguration?.wheelDiameterMicrometres?.let { diameter ->
+                add(RideDetailReading(ui.label("vesc.drivetrain.wheel_diameter"), preciseFormat(diameter / 1000.0) + " mm"))
             }
             if (showsBoardDistances()) {
                 add(RideDetailReading(ui.label("vesc.metric.trip"), boardDistanceText(liveSnapshot?.tripDistance)))
@@ -2145,6 +2171,8 @@ class RideDashboardView(
     }
 
     private fun format(value: Double, digits: Int): String = String.format(Locale.getDefault(), "%.$digits" + "f", value)
+
+    private fun preciseFormat(value: Double): String = format(value, 3).trimEnd('0').trimEnd('.', ',')
 
     companion object {
         private const val TELEMETRY_STALE_AFTER_MS = 2_000UL

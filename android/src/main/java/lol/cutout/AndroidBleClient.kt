@@ -26,6 +26,7 @@ data class BlePresentation(
     val phase: NativePhase = NativePhase.IDLE,
     val session: MobileDeviceSessionSnapshotDto? = null,
     val telemetry: MobileTelemetrySnapshotDto? = null,
+    val vescMotorConfiguration: MobileVescMotorConfigurationDto? = null,
     val settings: MobileSettingsDto? = null,
     val bms: MobileBmsSnapshotDto? = null,
     val problem: Boolean = false,
@@ -113,7 +114,7 @@ class AndroidBleClient(
             val active = connection
             if (active != null) active.finishTransport(failed = true)
             else view = view.copy(scanning = false, phase = NativePhase.IDLE, session = null,
-                telemetry = null, settings = null, bms = null, problem = true)
+                telemetry = null, vescMotorConfiguration = null, settings = null, bms = null, problem = true)
             stopScanOnOwner()
             publish()
         }
@@ -281,7 +282,7 @@ class AndroidBleClient(
     }
 
     private fun startConnection(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto, recordOnly: Boolean = false) {
-        view = view.copy(phase = NativePhase.CONNECTING, telemetry = null, settings = null, bms = null,
+        view = view.copy(phase = NativePhase.CONNECTING, telemetry = null, vescMotorConfiguration = null, settings = null, bms = null,
             session = state.deviceSessionSnapshot(), problem = false, notificationCount = 0UL)
         val next = Connection(token, device, recordOnly)
         connection = next
@@ -303,7 +304,7 @@ class AndroidBleClient(
         else {
             state.disconnectConnectionAttempt()
             view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
-                telemetry = null, settings = null, bms = null)
+                telemetry = null, vescMotorConfiguration = null, settings = null, bms = null)
             publish()
         }
     }
@@ -475,13 +476,15 @@ class AndroidBleClient(
                 pendingRetry = null
                 pendingRetryDevice = null
                 cancelRetryTimer?.invoke(); cancelRetryTimer = null
-                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), problem = true)
+                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), telemetry = null,
+                    vescMotorConfiguration = null, settings = null, bms = null, problem = true)
             }
             MobileConnectionRetryDecisionDto.Rejected -> {
                 pendingRetry = null
                 pendingRetryDevice = null
                 cancelRetryTimer?.invoke(); cancelRetryTimer = null
-                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), problem = true)
+                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), telemetry = null,
+                    vescMotorConfiguration = null, settings = null, bms = null, problem = true)
             }
         }
     }
@@ -571,7 +574,11 @@ class AndroidBleClient(
     private fun refreshAfterStorage(token: MobileConnectionAttemptTokenDto) {
         if (!state.connectionAttemptIsCurrent(token)) return
         view = view.copy(session = state.deviceSessionSnapshot(),
-            telemetry = state.connectionTelemetrySnapshot(token), settings = state.settings())
+            telemetry = state.connectionTelemetrySnapshot(token), settings = state.settings(),
+            vescMotorConfiguration = state.connectionVescMotorConfiguration(token))
+        connection?.takeIf { it.token == token }?.let {
+            it.observedMotorConfigurationRevision = view.session?.vescMotorConfigurationRevision
+        }
         publish()
     }
 
@@ -630,6 +637,7 @@ class AndroidBleClient(
         private var nativeNotificationCount = 0UL
         private var captureWriteId = 0UL
         var captureLinkUp = false
+        var observedMotorConfigurationRevision: ULong? = null
         private var drivetrainRestoreStarted = false
         private var retired = false
         private var ending = false
@@ -657,7 +665,12 @@ class AndroidBleClient(
                 if (snapshot.connection.deadlineMs == null) {
                     cancelDeadline?.invoke(); cancelDeadline = null
                 }
-                view = view.copy(session = snapshot, telemetry = telemetry, settings = settings)
+                val motorConfiguration = if (observedMotorConfigurationRevision != snapshot.vescMotorConfigurationRevision) {
+                    observedMotorConfigurationRevision = snapshot.vescMotorConfigurationRevision
+                    state.connectionVescMotorConfiguration(token)
+                } else view.vescMotorConfiguration
+                view = view.copy(session = snapshot, telemetry = telemetry, settings = settings,
+                    vescMotorConfiguration = motorConfiguration)
                 val identity = snapshot.identity
                 if (!drivetrainRestoreStarted && identity?.protocol == MobileProtocolFamilyDto.VESC &&
                     identity.vescApplication == MobileVescApplicationDiscoveryDto.ABSENT) {
@@ -991,7 +1004,7 @@ class AndroidBleClient(
                         retire(invalidate = false)
                         connection = null
                         view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
-                            telemetry = null, settings = null, bms = null, problem = true)
+                            telemetry = null, vescMotorConfiguration = null, settings = null, bms = null, problem = true)
                         if (!replaced) scheduleRustRetry(retryDevice, retryToken)
                         publish()
                         connectPendingOnOwner()
@@ -1030,7 +1043,7 @@ class AndroidBleClient(
                         retire(invalidate = false)
                         connection = null
                         view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
-                            telemetry = null, settings = null, bms = null, problem = true)
+                            telemetry = null, vescMotorConfiguration = null, settings = null, bms = null, problem = true)
                         publish()
                         return@after
                     }
@@ -1096,7 +1109,7 @@ class AndroidBleClient(
                 retire(invalidate = false)
                 connection = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
-                    telemetry = null, settings = null, bms = null, problem = true)
+                    telemetry = null, vescMotorConfiguration = null, settings = null, bms = null, problem = true)
                 scheduleRustRetry(device, token)
             } else {
                 if (failed) restoreAttemptedId = device.address
@@ -1104,7 +1117,7 @@ class AndroidBleClient(
                 retire(invalidate = false)
                 connection = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
-                    telemetry = null, settings = null, bms = null, problem = failed)
+                    telemetry = null, vescMotorConfiguration = null, settings = null, bms = null, problem = failed)
             }
             publish()
             connectPendingOnOwner()

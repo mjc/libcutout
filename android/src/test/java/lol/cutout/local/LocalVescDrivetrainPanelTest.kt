@@ -18,6 +18,7 @@ import lol.cutout.MainActivity
 import lol.cutout.NativeReceipt
 import lol.cutout.PevSession
 import lol.cutout.R
+import lol.cutout.RideDashboardView
 import lol.cutout.SettingsPanel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,10 +49,10 @@ import uniffi.cutout_mobile_ffi.MobileSettingsDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
-import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationQueryStateDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainException
+import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -60,6 +61,147 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = LocalTestApplication::class)
 class LocalVescDrivetrainPanelTest {
+    @Test
+    fun controllerGeometryArrivingAfterEmptyLoadOnlyFillsUntouchedFields() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val attempt = MobileConnectionAttemptTokenDto(platformIdentifier = "late-config", generation = 1UL)
+        var finishLoad: ((Result<MobileVescDrivetrainDraft?>) -> Unit)? = null
+        var saved = false
+        try {
+            val panel = DrivetrainPanel(
+                activity,
+                load = { _, done -> finishLoad = done },
+                save = { _, _, done -> saved = true; done(Result.failure(IllegalStateException("unexpected save"))) },
+            )
+            activity.setContentView(panel)
+            panel.bind(attempt)
+            val initial = MobileVescDrivetrainDraft("90", "14", "2.5")
+            panel.updateControllerSuggestion(attempt, initial)
+            checkNotNull(finishLoad)(Result.success(null))
+            awaitEnabled(panel, "vesc.drivetrain.review")
+            assertEquals("90", field(panel, "wheel-diameter").text.toString())
+            assertEquals("14", field(panel, "motor-pole-pairs").text.toString())
+
+            field(panel, "wheel-diameter").setText("91")
+            panel.updateControllerSuggestion(attempt, MobileVescDrivetrainDraft("95", "16", "3"))
+            assertEquals("91", field(panel, "wheel-diameter").text.toString())
+            assertEquals("16", field(panel, "motor-pole-pairs").text.toString())
+            assertEquals("3", field(panel, "reduction").text.toString())
+            assertFalse(saved)
+
+            val nextAttempt = attempt.copy(generation = 2UL)
+            panel.bind(nextAttempt)
+            assertEquals("", field(panel, "wheel-diameter").text.toString())
+            assertEquals("", field(panel, "motor-pole-pairs").text.toString())
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun fragmentedRefloatMotorConfigFromRustPrefillsStandardEditorWithoutSaving() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val state = CutoutSessionStateHandle()
+        val id = "android-refloat-config-${UUID.randomUUID()}"
+        val token = checkNotNull(state.beginConnectionAttempt(id, 0UL).token)
+        state.connectionLinkEstablished(token)
+        var clock = 1UL
+        val outputs = mutableListOf<MobileSessionOutputDto>()
+        val session = PevSession(state, token, { clock }, { outputs += it }) { _, _, _ -> }
+        val identity = byteArrayOf(
+            2, 20, 157.toByte(), 7, 1, 2, 97, 98, 99, 49, 50, 51, 0,
+            117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208.toByte(), 3,
+        )
+        session.notification(byteArrayOf(), identity)
+        val query = checkNotNull(outputs.first { it.applicationQuery != null }.applicationQuery)
+        session.applicationQueryReceipt(query, 0U, 1U, NativeReceipt.SUBMITTED)
+        val firmware = byteArrayOf(157, 7, 0, 0) + "abc123\u0000userhash\u0000".encodeToByteArray()
+        session.notification(byteArrayOf(), vescFrame(firmware))
+        session.notification(byteArrayOf(), refloatInfoFrame())
+        session.notification(byteArrayOf(), vescFrame(byteArrayOf(
+            50, 0, 2, 161.toByte(), 138.toByte(), 0, 0, 0, 0, 0, 4, 0, 0, 3, 221.toByte(),
+            1, 119, 255.toByte(), 255.toByte(), 170.toByte(), 43, 0, 7,
+        )))
+        assertEquals(MobileVescApplicationDiscoveryDto.REFLOAT, state.deviceSessionSnapshot().identity?.vescApplication)
+
+        val motor = ByteArray(488)
+        motor.putIntBE(0, 1_470_992_211)
+        motor[452] = 30
+        motor.putFloatBE(453, 1.25f)
+        motor.putFloatBE(457, 0.279_125f)
+        motor[461] = 0
+        motor[462] = 20
+        motor.putFloatBE(463, 10.5f)
+        val response = byteArrayOf(14) + motor
+        val framedResponse = vescFrame(response)
+        framedResponse.asList().chunked(20).forEach { bytes ->
+            clock += 1UL
+            session.notification(byteArrayOf(), bytes.toByteArray())
+        }
+        assertEquals(1UL, state.deviceSessionSnapshot().vescMotorConfigurationRevision)
+        framedResponse.asList().chunked(20).forEach { bytes ->
+            clock += 1UL
+            session.notification(byteArrayOf(), bytes.toByteArray())
+        }
+        assertEquals(1UL, state.deviceSessionSnapshot().vescMotorConfigurationRevision)
+        val config = checkNotNull(state.connectionVescMotorConfiguration(token))
+        assertEquals(20.toUByte(), config.seriesCells)
+        assertEquals(10_500u, config.configuredCapacityMah)
+        assertEquals(777u, config.ratedPackEnergyWh)
+        assertEquals("279.125", config.drivetrainDraft?.wheelDiameterMm)
+
+        val panel = DrivetrainPanel(
+            activity,
+            load = { attempt, done -> done(Result.success(state.connectionVescDrivetrain(attempt))) },
+            save = { _, _, done -> done(Result.failure(IllegalStateException("unexpected save"))) },
+        )
+        try {
+            activity.setContentView(panel)
+            panel.bind(token)
+            panel.updateControllerSuggestion(token, config.drivetrainDraft)
+            awaitEnabled(panel, "vesc.drivetrain.review")
+            assertEquals("279.125", field(panel, "wheel-diameter").text.toString())
+            assertEquals("15", field(panel, "motor-pole-pairs").text.toString())
+            assertEquals("1.25", field(panel, "reduction").text.toString())
+            field(panel, "wheel-diameter").setText("280")
+            panel.updateControllerSuggestion(token, config.drivetrainDraft)
+            assertEquals("280", field(panel, "wheel-diameter").text.toString())
+            assertNull(state.connectionVescDrivetrain(token))
+
+            val ride = RideDashboardView(activity, {}, {})
+            val sessionSnapshot = state.deviceSessionSnapshot()
+            activity.setContentView(ride)
+            ride.render(BlePresentation(
+                session = sessionSnapshot.copy(connection = sessionSnapshot.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED)),
+                telemetry = state.connectionTelemetrySnapshot(token),
+                vescMotorConfiguration = config,
+            ))
+            val details = ride.currentDetailsSnapshot().associate { it.label to it.value }
+            val labels = CutoutUi(activity)
+            assertEquals("20S", details[labels.label("vesc.configuration.mc.si_battery_cells")])
+            assertEquals(labels.label("vesc.configuration.choice.mc.si_battery_type.0"), details[labels.label("vesc.configuration.mc.si_battery_type")])
+            assertEquals("10.5 Ah · 777 Wh", details[labels.label("vesc.configuration.mc.si_battery_ah")])
+            assertEquals("279.125 mm", details[labels.label("vesc.drivetrain.wheel_diameter")])
+            ride.render(BlePresentation(
+                session = sessionSnapshot.copy(
+                    connection = sessionSnapshot.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
+                    identity = sessionSnapshot.identity?.copy(vescApplication = MobileVescApplicationDiscoveryDto.ABSENT),
+                ),
+                telemetry = state.connectionTelemetrySnapshot(token),
+                vescMotorConfiguration = config,
+            ))
+            assertEquals("10.5 Ah · 777 Wh", ride.currentDetailsSnapshot().associate { it.label to it.value }[labels.label("vesc.configuration.mc.si_battery_ah")])
+            state.beginConnectionAttempt("other-controller", clock + 1UL)
+            assertEquals(0UL, state.deviceSessionSnapshot().vescMotorConfigurationRevision)
+            assertNull(state.connectionVescMotorConfiguration(token))
+        } finally {
+            state.disconnectConnectionAttempt()
+            host.pause().stop().destroy()
+        }
+    }
+
     /** Host UI proof with simulated BLE observations; selection and saves use production owners. */
     @Test
     @Config(qualifiers = "w430dp-h932dp-night-xhdpi")
@@ -629,3 +771,36 @@ class LocalVescDrivetrainPanelTest {
         return token
     }
 }
+
+private fun refloatInfoFrame(): ByteArray {
+    val app = ByteArray(60)
+    app[0] = 101
+    app[1] = 0
+    app[2] = 2
+    "Refloat".encodeToByteArray().copyInto(app, 4)
+    app[24] = 1
+    app[25] = 3
+    app[26] = 0
+    app.putIntBE(51, 1_000)
+    return vescFrame(byteArrayOf(36) + app)
+}
+
+private fun vescFrame(payload: ByteArray): ByteArray {
+    val header = if (payload.size <= 255) byteArrayOf(2, payload.size.toByte())
+    else byteArrayOf(3, (payload.size shr 8).toByte(), payload.size.toByte())
+    var crc = 0
+    payload.forEach { byte ->
+        crc = crc xor ((byte.toInt() and 0xff) shl 8)
+        repeat(8) { crc = if ((crc and 0x8000) != 0) ((crc shl 1) xor 0x1021) and 0xffff else (crc shl 1) and 0xffff }
+    }
+    return header + payload + byteArrayOf((crc shr 8).toByte(), crc.toByte(), 3)
+}
+
+private fun ByteArray.putIntBE(offset: Int, value: Int) {
+    this[offset] = (value shr 24).toByte()
+    this[offset + 1] = (value shr 16).toByte()
+    this[offset + 2] = (value shr 8).toByte()
+    this[offset + 3] = value.toByte()
+}
+
+private fun ByteArray.putFloatBE(offset: Int, value: Float) = putIntBE(offset, value.toRawBits())

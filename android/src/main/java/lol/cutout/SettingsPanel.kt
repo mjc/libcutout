@@ -400,6 +400,10 @@ class SettingsPanel(
         drivetrain.visibility = if (showInlineDrivetrain) View.VISIBLE else View.GONE
         drivetrain.setVehicleKindLabel(vehicleKindLabel(identity))
         drivetrain.bind(token.takeIf { standardVesc })
+        drivetrain.updateControllerSuggestion(
+            token.takeIf { standardVesc },
+            value.vescMotorConfiguration?.drivetrainDraft,
+        )
 
         val showPhoneControl = token != null &&
             (phoneControlAvailability is MobilePhoneDriveAvailabilityDto.Ready ||
