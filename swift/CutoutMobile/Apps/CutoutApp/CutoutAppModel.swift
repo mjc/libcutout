@@ -80,6 +80,15 @@ final class CutoutAppModel {
     @ObservationIgnored private var batterySetupRestoreToken: ConnectionAttemptToken?
     @ObservationIgnored private var batterySetupRestoreTask: Task<Void, Never>?
     @ObservationIgnored private var batterySetupPackRevision: UInt64?
+    @ObservationIgnored private var batterySetupPollKey: BatterySetupPollKey?
+
+    private struct BatterySetupPollKey: Equatable {
+        let token: ConnectionAttemptToken
+        let operatingState: RideOperatingState
+        let packCapacityWh: UInt32?
+        let bmsSeriesGroups: Int
+        let movingBySpeed: Bool?
+    }
     @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
     @ObservationIgnored private var rideDisplayPreferencesSaveTask: Task<Void, Never>?
     @ObservationIgnored private var horizonScenePreferencesSaveTask: Task<Void, Never>?
@@ -474,7 +483,9 @@ final class CutoutAppModel {
     }
 
     func loadBatterySetup(token: ConnectionAttemptToken) -> MobileBatterySetupDto? {
-        guard device.deviceSessionSnapshot?.connection.token == token else { return nil }
+        guard device.deviceSessionSnapshot?.connection.token == token,
+            device.deviceSessionSnapshot?.connection.readiness == .verified
+        else { return nil }
         let value = activeCore.rideSessionStateHandle.connectionBatterySetup(token: token)
         applyBatterySetup(value)
         return value
@@ -515,8 +526,11 @@ final class CutoutAppModel {
             batterySetupRestoreTask?.cancel()
             batterySetup = nil
             batterySetupPackRevision = nil
+            batterySetupPollKey = nil
         }
-        guard let token = snapshot.connection.token, snapshot.identity != nil,
+        guard let token = snapshot.connection.token,
+            snapshot.connection.readiness == .verified,
+            snapshot.identity != nil,
             batterySetupRestoreToken != token
         else { return }
         batterySetupRestoreTask?.cancel()
@@ -547,6 +561,25 @@ final class CutoutAppModel {
             batterySetupPackRevision = revision
         }
         batterySetup = value
+    }
+
+    private func refreshBatterySetupWhenEvidenceChanges(from displayState: RideDisplayState) {
+        guard phase == .live, let token = device.deviceSessionSnapshot?.connection.token,
+            device.deviceSessionSnapshot?.connection.readiness == .verified,
+            device.deviceSessionSnapshot?.identity != nil,
+            let telemetry = displayState.telemetry
+        else { return }
+        let key = BatterySetupPollKey(
+            token: token,
+            operatingState: telemetry.operatingState,
+            packCapacityWh: telemetry.packCapacityWh,
+            bmsSeriesGroups: device.bmsSnapshot?.groups.count ?? 0,
+            movingBySpeed: telemetry.speed.map { $0.value.magnitude >= 500 }
+        )
+        guard key != batterySetupPollKey else { return }
+        batterySetupPollKey = key
+        guard batterySetupRestoreTask == nil, batterySetupRestoreToken == token else { return }
+        _ = loadBatterySetup(token: token)
     }
 
     var cockpitSessionPeaks: MobileRideSessionPeaksDto {
@@ -947,6 +980,7 @@ final class CutoutAppModel {
     }
 
     private func observeCockpitTelemetry(from displayState: RideDisplayState) {
+        refreshBatterySetupWhenEvidenceChanges(from: displayState)
         guard phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
         else {
             return
@@ -1673,6 +1707,9 @@ final class CutoutAppModel {
                 bmsSnapshot: { [weak self] bmsSnapshot in
                     guard let self, !self.isDemoActive else { return }
                     self.device.bmsSnapshot = bmsSnapshot
+                    if let displayState = self.latestPlatformDisplayState {
+                        self.refreshBatterySetupWhenEvidenceChanges(from: displayState)
+                    }
                 },
                 phoneLocation: { [weak self] snapshot, receivedAt in
                     self?.mapLocationSample = snapshot.latestSample
@@ -1704,7 +1741,9 @@ final class CutoutAppModel {
                     if self.batterySetupRestoreTask == nil,
                         let token = snapshot.connection.token,
                         self.batterySetupRestoreToken == token
-                    { _ = self.loadBatterySetup(token: token) }
+                    {
+                        _ = self.loadBatterySetup(token: token)
+                    }
                     self.refreshRideDisplayPreferencesForActiveDevice()
                     self.phoneDrive.refresh()
                     self.syncLiveActivity()

@@ -629,10 +629,12 @@ struct DeviceTuneRouteView: View {
                 choice.dismiss(from: &vehicleKindChoice)
             }
         }
-        .sheet(item: Binding(
-            get: { batterySetupToken.map(BatterySetupSheetToken.init(token:)) },
-            set: { batterySetupToken = $0?.token }
-        )) { presentation in
+        .sheet(
+            item: Binding(
+                get: { batterySetupToken.map(BatterySetupSheetToken.init(token:)) },
+                set: { batterySetupToken = $0?.token }
+            )
+        ) { presentation in
             BatteryCapacitySetupView(model: model, token: presentation.token)
         }
         .sheet(isPresented: $showsDisplaySettings) {
@@ -751,9 +753,12 @@ struct DeviceTuneRouteView: View {
             HorizonSectionLabel(localizedAppText("tune.section.on_this_phone"))
 
             if let token = model.device.deviceSessionSnapshot?.connection.token,
+                model.device.deviceSessionSnapshot?.connection.readiness == .verified,
                 model.device.deviceSessionSnapshot?.identity != nil
             {
-                Button { batterySetupToken = token } label: {
+                Button {
+                    batterySetupToken = token
+                } label: {
                     tuneNavigationRow(
                         title: localizedAppText("battery.setup.title"),
                         subtitle: model.batteryCapacitySummary,

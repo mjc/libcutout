@@ -103,13 +103,15 @@ struct BatteryCapacitySetupView: View {
                         Button {
                             Task { await save() }
                         } label: {
-                            if isSaving { ProgressView() }
-                            else {
-                                Text(localizedAppText(
-                                    setup?.needsReview == true
-                                        ? "battery.setup.conflict.confirm_action"
-                                        : "battery.setup.save"
-                                ))
+                            if isSaving {
+                                ProgressView()
+                            } else {
+                                Text(
+                                    localizedAppText(
+                                        setup?.needsReview == true
+                                            ? "battery.setup.conflict.confirm_action"
+                                            : "battery.setup.save"
+                                    ))
                             }
                         }
                         .disabled(isSaving || !hasEntry)
@@ -127,28 +129,36 @@ struct BatteryCapacitySetupView: View {
                     }
                 } else if setup?.canEdit == false {
                     Section {
-                        Text(localizedAppText("battery.setup.read_only"))
+                        Text(localizedAppText("battery.setup.stop_to_edit"))
                             .foregroundStyle(.secondary)
                     }
                 } else if setup == nil {
                     Section { ProgressView() }
                 } else {
                     Section {
-                        if setup?.savedWh != nil {
+                        if setup?.capacityWh != nil {
                             Button(localizedAppText("battery.setup.edit")) { beginEditing(replacing: false) }
                                 .accessibilityIdentifier("battery.setup.edit")
                             Button(localizedAppText("battery.setup.replace")) { beginEditing(replacing: true) }
                                 .accessibilityIdentifier("battery.setup.replace")
-                            Button(role: .destructive) {
-                                Task { await reset() }
-                            } label: {
-                                Text(localizedAppText("battery.setup.reset"))
+                            if setup?.savedWh != nil {
+                                Button(role: .destructive) {
+                                    Task { await reset() }
+                                } label: {
+                                    Text(localizedAppText("battery.setup.reset"))
+                                }
+                                .disabled(isSaving)
+                                .accessibilityIdentifier("battery.setup.reset")
                             }
-                            .disabled(isSaving)
-                            .accessibilityIdentifier("battery.setup.reset")
                         } else {
-                            Button(localizedAppText("battery.setup.set_capacity")) { beginEditing(replacing: true) }
-                                .accessibilityIdentifier("battery.setup.edit")
+                            Button(
+                                localizedAppText(
+                                    setup?.capacityWh == nil ? "battery.setup.set_capacity" : "battery.setup.edit"
+                                )
+                            ) {
+                                beginEditing(replacing: setup?.capacityWh == nil)
+                            }
+                            .accessibilityIdentifier("battery.setup.edit")
                         }
                     }
                 }
@@ -185,6 +195,7 @@ struct BatteryCapacitySetupView: View {
             .onChange(of: model.batterySetup?.capacityWh) { _, _ in refreshReadbackIfIdle() }
             .onChange(of: model.batterySetup?.seriesCells) { _, _ in refreshReadbackIfIdle() }
             .onChange(of: model.batterySetup?.needsReview) { _, _ in refreshReadbackIfIdle() }
+            .onChange(of: model.batterySetup?.canEdit) { _, _ in refreshReadbackIfIdle() }
         }
     }
 
@@ -211,14 +222,15 @@ struct BatteryCapacitySetupView: View {
             nominalVolts = ""
             mode = setup?.candidates.isEmpty == false ? .variant : .wattHours
         } else {
-            wattHours = setup?.savedWh.map(String.init) ?? ""
-            mode = setup?.selectedVariantId != nil && setup?.candidates.isEmpty == false
+            wattHours = (setup?.savedWh ?? setup?.capacityWh).map(String.init) ?? ""
+            mode =
+                setup?.savedWh != nil && setup?.selectedVariantId != nil && setup?.candidates.isEmpty == false
                 ? .variant : .wattHours
         }
     }
 
     private func refreshReadbackIfIdle() {
-        guard !isEditing, model.device.deviceSessionSnapshot?.connection.token == token else { return }
+        guard model.device.deviceSessionSnapshot?.connection.token == token else { return }
         setup = model.batterySetup
     }
 
@@ -246,10 +258,11 @@ struct BatteryCapacitySetupView: View {
         setup = model.loadBatterySetup(token: token)
         if let setup {
             selectedVariantID = setup.selectedVariantId
-            isEditing = setup.savedWh == nil || setup.needsReview
-            mode = !setup.candidates.isEmpty && (setup.savedWh == nil || setup.selectedVariantId != nil)
+            isEditing = setup.capacityWh == nil || setup.needsReview
+            mode =
+                !setup.candidates.isEmpty && (setup.savedWh == nil || setup.selectedVariantId != nil)
                 ? .variant : .wattHours
-            wattHours = setup.savedWh.map(String.init) ?? ""
+            wattHours = (setup.savedWh ?? setup.capacityWh).map(String.init) ?? ""
         }
     }
 
