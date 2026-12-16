@@ -471,6 +471,15 @@ struct ContentView: View {
                         .accessibilityIdentifier(tab.accessibilityIdentifier)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
+                    if availableTabs.contains(where: { $0.id == .ride && $0.isSelected }),
+                        model.phoneDrive.canPresentSettings
+                    {
+                        RidePhoneSettingsGearButton {
+                            _ = model.phoneDrive.requestSettingsFromRideNavigation()
+                        }
+                        .foregroundStyle(RideHorizonTheme.peach)
+                        .frame(width: 54, height: 65)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .accessibilityElement(children: .contain)

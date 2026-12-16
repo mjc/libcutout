@@ -9495,7 +9495,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertFalse(brake.isEnabled)
         XCTAssertFalse(throttle.isEnabled)
         XCTAssertFalse(phoneApp.buttons["ride.phone-control.activate"].exists)
-        XCTAssertTrue(phoneApp.tabBars.buttons["Tune"].isHittable)
+        XCTAssertTrue(phoneApp.buttons["dashboard.nav.tune"].isHittable)
         XCTAssertFalse(phoneElement("phone-control.area").exists)
         XCTAssertFalse(phoneElement("phone-control.preview-receipts").exists)
         let speed = phoneElement("ride.hero.speed")
@@ -9515,7 +9515,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         try openPhoneDriveSettings()
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertFalse(throttle.isEnabled, "Opening Tune settings must retire the activation")
         keepPhoneScreenshot("inactive-standard-vesc-buttons")
 
@@ -9531,7 +9531,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(phoneApp.textFields["ride.phone-control.brake-current"].exists)
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertTrue(throttle.waitForExistence(timeout: 10), phoneApp.debugDescription)
         XCTAssertFalse(throttle.isEnabled, "The saved layout must not restore its activation")
         XCTAssertFalse(throttle.label.contains("Held"))
@@ -9549,7 +9549,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
             XCTAssertTrue(button.isEnabled)
             XCTAssertGreaterThanOrEqual(button.frame.width, 44)
             XCTAssertGreaterThanOrEqual(button.frame.height, 100)
-            XCTAssertLessThanOrEqual(button.frame.maxY, phoneApp.tabBars.firstMatch.frame.minY)
+            XCTAssertLessThanOrEqual(button.frame.maxY, phoneApp.buttons["dashboard.nav.ride"].frame.minY)
         }
         XCTAssertLessThan(brake.frame.midX, throttle.frame.midX)
         XCTAssertGreaterThan(brake.frame.minY, phoneElement("vesc.ride.tripDistance").frame.maxY)
@@ -9568,20 +9568,23 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertEqual(Set(crossing.map(\.generation)).count, 1)
         XCTAssertFalse(crossing.contains { $0.phase == "pressed:brake" })
         keepPhoneScreenshot("active-preview-buttons")
-        let tuneTab = phoneApp.tabBars.buttons["Tune"]
+        let gear = phoneApp.buttons["ride.phone-control.settings"]
+        XCTAssertTrue(gear.isHittable)
+        XCTAssertFalse(area.frame.intersects(gear.frame))
+        let tuneTab = phoneApp.buttons["dashboard.nav.tune"]
         XCTAssertTrue(tuneTab.isHittable, "Tune tab must remain reachable while armed")
         let beforeSettings = try phoneReceiptBaseline()
         try openPhoneDriveSettings()
         try awaitPhoneReceiptPhase("cancelled:navigation", after: beforeSettings)
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertTrue(throttle.waitForExistence(timeout: 5))
         XCTAssertFalse(throttle.isEnabled, "Dismissing settings must not re-arm input")
         try openPhoneReadings()
-        phoneApp.tabBars.buttons["Map"].tap()
+        phoneApp.buttons["dashboard.nav.map"].tap()
         XCTAssertTrue(phoneElement("ride-map.screen").waitForExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertTrue(throttle.waitForExistence(timeout: 5))
         XCTAssertFalse(throttle.label.contains("Held"))
         keepPhoneScreenshot("preview-buttons")
@@ -9599,8 +9602,11 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         let header = phoneElement("dashboard.top.navigation")
         XCTAssertLessThanOrEqual(area.frame.minY, header.frame.minY + 1)
         XCTAssertGreaterThanOrEqual(area.frame.maxY, phoneElement("vesc.ride.tripDistance").frame.maxY)
-        XCTAssertLessThanOrEqual(area.frame.maxY, phoneApp.tabBars.firstMatch.frame.minY + 1)
-        let tuneTab = phoneApp.tabBars.buttons["Tune"]
+        XCTAssertLessThanOrEqual(area.frame.maxY, phoneApp.buttons["dashboard.nav.ride"].frame.minY + 1)
+        let gear = phoneApp.buttons["ride.phone-control.settings"]
+        XCTAssertTrue(gear.isHittable)
+        XCTAssertFalse(area.frame.intersects(gear.frame))
+        let tuneTab = phoneApp.buttons["dashboard.nav.tune"]
         XCTAssertTrue(tuneTab.isHittable, "Tune tab must remain reachable while armed")
         XCTAssertFalse(
             area.frame.intersects(tuneTab.frame),
@@ -9632,9 +9638,9 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertFalse(crossing.contains { $0.phase == "pressed:brake" })
         // Real returned Rust observations establish the sampled held/canceled states.
         // This one-segment drag does not prove reentry or controlled multitouch.
-        phoneApp.tabBars.buttons["Map"].tap()
+        phoneApp.buttons["dashboard.nav.map"].tap()
         XCTAssertTrue(phoneElement("ride-map.screen").waitForExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertFalse(area.exists)
         try activatePhoneInput()
         XCTAssertTrue(area.waitForExistence(timeout: 5))
@@ -9657,24 +9663,24 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(brake.waitForExistence(timeout: 5), phoneApp.debugDescription)
         XCTAssertFalse(brake.isEnabled)
         XCTAssertFalse(throttle.isEnabled)
-        XCTAssertTrue(phoneApp.tabBars.buttons["Tune"].isHittable)
+        XCTAssertTrue(phoneApp.buttons["dashboard.nav.tune"].isHittable)
 
         try activatePhoneInput()
 
         let header = phoneElement("dashboard.top.navigation")
-        let tuneTab = phoneApp.tabBars.buttons["Tune"]
+        let tuneTab = phoneApp.buttons["dashboard.nav.tune"]
         XCTAssertTrue(header.exists)
         XCTAssertTrue(tuneTab.waitForExistence(timeout: 5), phoneApp.debugDescription)
         XCTAssertTrue(tuneTab.isHittable)
         XCTAssertFalse(tuneTab.frame.isEmpty)
 
-        let tabs = phoneApp.tabBars.firstMatch
+        let dockItem = phoneApp.buttons["dashboard.nav.ride"]
         for button in [brake, throttle] {
             XCTAssertTrue(button.isEnabled)
             XCTAssertTrue(button.isHittable, phoneApp.debugDescription)
             XCTAssertGreaterThanOrEqual(button.frame.width, 44)
             XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-            XCTAssertLessThanOrEqual(button.frame.maxY, tabs.frame.minY + 1)
+            XCTAssertLessThanOrEqual(button.frame.maxY, dockItem.frame.minY + 1)
         }
         XCTAssertFalse(brake.frame.intersects(throttle.frame))
         XCTAssertLessThan(brake.frame.maxX, throttle.frame.minX)
@@ -9683,14 +9689,14 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         try awaitPhoneReceipts(["pressed:throttle", "idle"], after: beforeHold)
         keepPhoneScreenshot("phone-control-buttons-large")
 
-        let map = tabs.buttons["Map"]
+        let map = phoneApp.buttons["dashboard.nav.map"]
         XCTAssertTrue(map.isHittable)
         map.tap()
         XCTAssertTrue(phoneElement("ride-map.screen").waitForExistence(timeout: 5))
-        tabs.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertTrue(throttle.waitForExistence(timeout: 5))
         XCTAssertFalse(throttle.isEnabled, "Leaving Ride must end the explicit activation")
-        XCTAssertTrue(phoneApp.tabBars.buttons["Tune"].isHittable)
+        XCTAssertTrue(phoneApp.buttons["dashboard.nav.tune"].isHittable)
     }
 
     func testPhoneSettingsLimitFailureStaysVisibleAtAccessibilityDynamicType() throws {
@@ -9755,7 +9761,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         let header = phoneElement("dashboard.top.navigation")
         let lowerReading = phoneElement("vesc.ride.tripDistance")
         let player = phoneElement("music.compact-player")
-        let tabs = phoneApp.tabBars.firstMatch
+        let dockItem = phoneApp.buttons["dashboard.nav.ride"]
         XCTAssertTrue(header.exists)
         XCTAssertTrue(lowerReading.exists)
         XCTAssertGreaterThan(lowerReading.frame.height, 0)
@@ -9763,7 +9769,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         keepPhoneScreenshot("phone-control-area-large-before-input")
         XCTAssertLessThanOrEqual(area.frame.minY, header.frame.minY + 1)
         XCTAssertGreaterThanOrEqual(area.frame.maxY, lowerReading.frame.maxY)
-        XCTAssertLessThanOrEqual(area.frame.maxY, tabs.frame.minY + 1)
+        XCTAssertLessThanOrEqual(area.frame.maxY, dockItem.frame.minY + 1)
         XCTAssertLessThanOrEqual(area.frame.maxY, player.frame.minY + 1)
         for point in [CGVector(dx: 0.05, dy: 0.05), CGVector(dx: 0.95, dy: 0.95)] {
             let beforeHold = try phoneReceiptBaseline()
@@ -9773,12 +9779,12 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         }
         keepPhoneScreenshot("phone-control-area-large")
 
-        XCTAssertTrue(tabs.buttons["Map"].isHittable)
-        tabs.buttons["Map"].tap()
+        XCTAssertTrue(phoneApp.buttons["dashboard.nav.map"].isHittable)
+        phoneApp.buttons["dashboard.nav.map"].tap()
         XCTAssertTrue(phoneElement("ride-map.screen").waitForExistence(timeout: 5))
-        tabs.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertFalse(area.exists, "Area interception must end when leaving Ride")
-        XCTAssertTrue(phoneApp.tabBars.buttons["Tune"].isHittable)
+        XCTAssertTrue(phoneApp.buttons["dashboard.nav.tune"].isHittable)
         try activatePhoneInput()
         XCTAssertTrue(phoneApp.buttons["music.expand"].isHittable)
         phoneApp.buttons["music.expand"].tap()
@@ -9795,13 +9801,13 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(phoneElement("ride.phone-control.mode").label.hasSuffix("Disabled"))
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertFalse(phoneElement("phone-control.buttons").exists)
         XCTAssertFalse(phoneElement("phone-control.area").exists)
         try openPhoneDriveSettings()
         XCTAssertFalse(phoneApp.buttons["ride.phone-control.activate"].exists)
         phoneApp.buttons["ride.phone-control.done"].tap()
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         try openPhoneReadings()
         keepPhoneScreenshot("phone-control-disabled")
     }
@@ -9812,7 +9818,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         try selectPhoneMode("Buttons")
         try activatePhoneInput()
 
-        let tuneTab = phoneApp.tabBars.buttons["Tune"]
+        let tuneTab = phoneApp.buttons["dashboard.nav.tune"]
         XCTAssertTrue(tuneTab.isHittable, "Tune tab must stay reachable while control is armed")
         let throttle = phoneApp.buttons["phone-control.throttle"]
         XCTAssertTrue(throttle.isEnabled)
@@ -9829,7 +9835,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(phoneElement("ride.phone-control.limits-error").waitForExistence(timeout: 5))
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertTrue(throttle.waitForExistence(timeout: 5))
         XCTAssertFalse(throttle.isEnabled, "Dismissing the settings sheet must leave input disarmed")
     }
@@ -9915,10 +9921,10 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(trip.exists)
         XCTAssertLessThanOrEqual(energy.frame.maxY, trip.frame.minY + 1)
 
-        let tabs = phoneApp.tabBars.firstMatch
+        let dockItem = phoneApp.buttons["dashboard.nav.ride"]
         let player = phoneElement("music.compact-player")
         XCTAssertTrue(player.waitForExistence(timeout: 5), phoneApp.debugDescription)
-        XCTAssertLessThanOrEqual(player.frame.maxY, tabs.frame.minY + 1)
+        XCTAssertLessThanOrEqual(player.frame.maxY, dockItem.frame.minY + 1)
         if mode == "Buttons" {
             try activatePhoneInput()
             for id in ["phone-control.brake", "phone-control.throttle"] {
@@ -9948,7 +9954,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
             XCTAssertFalse(phoneApp.buttons["ride.phone-control.activate"].exists)
             phoneApp.buttons["ride.phone-control.done"].tap()
             XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
-            phoneApp.tabBars.buttons["Ride"].tap()
+            phoneApp.buttons["dashboard.nav.ride"].tap()
             XCTAssertFalse(phoneElement("phone-control.buttons").exists)
             XCTAssertFalse(phoneElement("phone-control.area").exists)
             XCTAssertFalse(phoneApp.buttons["phone-control.brake"].exists)
@@ -9957,13 +9963,13 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         }
 
         keepPhoneScreenshot("populated-eskate-\(mode)")
-        XCTAssertTrue(tabs.buttons["Map"].isHittable)
-        tabs.buttons["Map"].tap()
+        XCTAssertTrue(phoneApp.buttons["dashboard.nav.map"].isHittable)
+        phoneApp.buttons["dashboard.nav.map"].tap()
         XCTAssertTrue(phoneElement("ride-map.screen").waitForExistence(timeout: 5))
-        tabs.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertTrue(energy.waitForExistence(timeout: 5))
         XCTAssertFalse(phoneElement("phone-control.area").exists)
-        XCTAssertTrue(tabs.buttons["Tune"].isHittable)
+        XCTAssertTrue(phoneApp.buttons["dashboard.nav.tune"].isHittable)
         if mode == "Buttons" {
             XCTAssertFalse(phoneApp.buttons["phone-control.brake"].isEnabled)
             XCTAssertFalse(phoneApp.buttons["phone-control.throttle"].isEnabled)
@@ -10039,7 +10045,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertFalse(phoneElement("ride.phone-control.error").exists)
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
         XCTAssertTrue(phoneApp.buttons["ride.readings.open"].waitForExistence(timeout: 5), phoneApp.debugDescription)
     }
 
@@ -10072,7 +10078,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         let sheet = phoneElement("ride.phone-control.settings-sheet")
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), phoneApp.debugDescription)
         XCTAssertFalse(phoneElement("ride.phone-control.activation-error").exists)
-        phoneApp.tabBars.buttons["Ride"].tap()
+        phoneApp.buttons["dashboard.nav.ride"].tap()
     }
 
     /// A short drag flings this form. Move slowly and stop when the control can
@@ -10106,21 +10112,11 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
     }
 
     private func openPhoneDriveSettings() throws {
-        let tuneTab = phoneApp.tabBars.buttons["Tune"]
-        XCTAssertTrue(tuneTab.waitForExistence(timeout: 10), phoneApp.debugDescription)
-        XCTAssertTrue(tuneTab.isHittable, phoneApp.debugDescription)
-        tuneTab.tap()
-        let tuneScreen = phoneElement("settings.screen.tune")
-        XCTAssertTrue(tuneScreen.waitForExistence(timeout: 5), phoneApp.debugDescription)
-        let row = phoneApp.buttons["tune.open-phone-control"]
-        if !row.isHittable {
-            for _ in 0..<4 where !row.isHittable {
-                tuneScreen.swipeUp()
-            }
-        }
-        XCTAssertTrue(row.waitForExistence(timeout: 5), phoneApp.debugDescription)
-        XCTAssertTrue(row.isHittable, phoneApp.debugDescription)
-        row.tap()
+        let gear = phoneApp.buttons["ride.phone-control.settings"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 10), phoneApp.debugDescription)
+        XCTAssertTrue(gear.isHittable, phoneApp.debugDescription)
+        XCTAssertGreaterThanOrEqual(gear.frame.minX, phoneApp.buttons["dashboard.nav.more"].frame.maxX)
+        gear.tap()
         XCTAssertTrue(
             phoneElement("ride.phone-control.settings-sheet").waitForExistence(timeout: 5),
             phoneApp.debugDescription)

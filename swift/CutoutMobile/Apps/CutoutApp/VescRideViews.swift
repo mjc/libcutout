@@ -253,6 +253,16 @@ struct VescRideScreenView: View {
         return presentation.dashboardTiles.map { staleClearedTile($0, stale: stale) }
     }
 
+    private var headerPhoneSettings: (() -> Void)? {
+        #if os(iOS)
+            // The iOS dock stays reachable while the entire Ride panel accepts input.
+            nil
+        #else
+            guard let phoneDrive, phoneDrive.canPresentSettings else { return nil }
+            return { _ = phoneDrive.requestSettingsFromRideNavigation() }
+        #endif
+    }
+
     private var horizonFace: some View {
         let preferences = effectivePreferences
         let projection = effectiveProjection
@@ -395,11 +405,7 @@ struct VescRideScreenView: View {
                     ? RideHorizonSceneColors.resolve(scenePreferences).ink
                     : RideHorizonSceneColors.resolve(scenePreferences).accent,
                 onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
-                onOpenPhoneSettings: phoneDrive != nil
-                    ? {
-                        guard phoneDrive?.requestSettingsFromRideNavigation() == true else { return }
-                        showsPhoneDriveSettings = true
-                    } : nil,
+                onOpenPhoneSettings: headerPhoneSettings,
                 onDisconnect: disconnect
             )
         }
