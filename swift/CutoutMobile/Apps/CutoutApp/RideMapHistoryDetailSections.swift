@@ -301,6 +301,7 @@ struct RideMapHistoryDetailSummary: View {
     let detailTimeline: MobileRideDetailTimelineDto?
     let detailAggregates: MobileRideDetailTelemetryAggregatesDto?
     let timelineListeningEvents: [MobileRideDetailListeningEventInputDto]
+    let timelineProjectionHandle: MobileRideDetailTimelineHandle?
     @Binding var cursorElapsedMs: UInt64
     let activeListeningEventIndex: Int?
     let onSelectListeningEvent: ((Int, MobileMusicRideEventDto) -> Void)?
@@ -341,6 +342,7 @@ struct RideMapHistoryDetailSummary: View {
         detailTimeline: MobileRideDetailTimelineDto? = nil,
         detailAggregates: MobileRideDetailTelemetryAggregatesDto? = nil,
         timelineListeningEvents: [MobileRideDetailListeningEventInputDto] = [],
+        timelineProjectionHandle: MobileRideDetailTimelineHandle? = nil,
         cursorElapsedMs: Binding<UInt64> = .constant(0),
         activeListeningEventIndex: Int? = nil,
         onSelectListeningEvent: ((Int, MobileMusicRideEventDto) -> Void)? = nil
@@ -377,6 +379,7 @@ struct RideMapHistoryDetailSummary: View {
         self.detailTimeline = detailTimeline
         self.detailAggregates = detailAggregates
         self.timelineListeningEvents = timelineListeningEvents
+        self.timelineProjectionHandle = timelineProjectionHandle
         self._cursorElapsedMs = cursorElapsedMs
         self.activeListeningEventIndex = activeListeningEventIndex
         self.onSelectListeningEvent = onSelectListeningEvent
@@ -420,6 +423,7 @@ struct RideMapHistoryDetailSummary: View {
                     RideDetailSyncedTimelineView(
                         timeline: detailTimeline,
                         listeningEvents: timelineListeningEvents,
+                        projectionHandle: timelineProjectionHandle,
                         cursorElapsedMs: $cursorElapsedMs
                     )
                     .padding(.top, 4)

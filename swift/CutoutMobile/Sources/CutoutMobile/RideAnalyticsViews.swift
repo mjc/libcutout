@@ -444,6 +444,8 @@ public struct RideDetailGapBand: Equatable, Sendable {
 
 /// Gap-preserving interactive timeline chart, accessible scrubber, and synced cursor readout bar.
 public struct RideDetailSyncedTimelineView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -451,19 +453,26 @@ public struct RideDetailSyncedTimelineView: View {
 
     public let timeline: MobileRideDetailTimelineDto
     public let listeningEvents: [MobileRideDetailListeningEventInputDto]
+    public let projectionHandle: MobileRideDetailTimelineHandle?
     @Binding public var cursorElapsedMs: UInt64
+    @State private var replayClock: MobileRideReplayClockHandle?
+    @State private var replayPlaying = false
+    @State private var replayRate = MobileRideReplayRateDto.normal
+    @State private var lastClockPublishedElapsedMs: UInt64?
     public let speedUnit: String
     public let onCursorChange: ((MobileRideDetailCursorDto) -> Void)?
 
     public init(
         timeline: MobileRideDetailTimelineDto,
         listeningEvents: [MobileRideDetailListeningEventInputDto] = [],
+        projectionHandle: MobileRideDetailTimelineHandle? = nil,
         cursorElapsedMs: Binding<UInt64>,
         speedUnit: String = RideUnits.speedUnit,
         onCursorChange: ((MobileRideDetailCursorDto) -> Void)? = nil
     ) {
         self.timeline = timeline
         self.listeningEvents = listeningEvents
+        self.projectionHandle = projectionHandle
         self._cursorElapsedMs = cursorElapsedMs
         self.speedUnit = speedUnit
         self.onCursorChange = onCursorChange
@@ -560,11 +569,9 @@ public struct RideDetailSyncedTimelineView: View {
     }
 
     private var cursor: MobileRideDetailCursorDto {
-        Self.projectCursor(
-            timeline: timeline,
-            listeningEvents: listeningEvents,
-            cursorElapsedMs: cursorElapsedMs
-        )
+        projectionHandle?.cursorAt(elapsedMs: cursorElapsedMs)
+            ?? Self.projectCursor(
+                timeline: timeline, listeningEvents: listeningEvents, cursorElapsedMs: cursorElapsedMs)
     }
 
     private var hasSpeedTrace: Bool {
@@ -594,6 +601,7 @@ public struct RideDetailSyncedTimelineView: View {
 
         VStack(alignment: .leading, spacing: 8) {
             readoutBar(readout: resolvedReadout)
+            replayControls
             chartCanvas(cursor: activeCursor)
             scrubberSlider
             Text("Drag to follow the ride.")
@@ -605,8 +613,116 @@ public struct RideDetailSyncedTimelineView: View {
         .onChange(of: activeCursor) { _, updated in
             onCursorChange?(updated)
         }
+        .onAppear {
+            ensureReplayClock()
+        }
+        .onChange(of: timeline.totalDurationMs) { _, _ in
+            replayClock?.pause(nowMs: monotonicNowMs())
+            replayClock = nil
+            replayPlaying = false
+            ensureReplayClock()
+        }
+        .onChange(of: cursorElapsedMs) { _, elapsed in
+            if lastClockPublishedElapsedMs == elapsed {
+                lastClockPublishedElapsedMs = nil
+                return
+            }
+            guard let replayClock else { return }
+            let now = monotonicNowMs()
+            _ = replayClock.seek(elapsedMs: elapsed, nowMs: now)
+            replayPlaying = replayClock.pause(nowMs: now).playing
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { pauseReplay() }
+        }
+        .onDisappear { pauseReplay(updateCursor: false) }
+        .task(id: replayPlaying) {
+            guard replayPlaying else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 100))
+                guard !Task.isCancelled, let replayClock else { return }
+                let state = replayClock.tick(nowMs: monotonicNowMs())
+                lastClockPublishedElapsedMs = state.elapsedMs
+                cursorElapsedMs = state.elapsedMs
+                replayPlaying = state.playing
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride-detail.synced-timeline")
+    }
+
+    private var replayControls: some View {
+        HStack(spacing: 12) {
+            Button {
+                ensureReplayClock()
+                guard let replayClock else { return }
+                let state =
+                    replayPlaying
+                    ? replayClock.pause(nowMs: monotonicNowMs())
+                    : replayClock.play(nowMs: monotonicNowMs())
+                replayPlaying = state.playing
+                lastClockPublishedElapsedMs = state.elapsedMs
+                cursorElapsedMs = state.elapsedMs
+            } label: {
+                Label(
+                    pevLocalizedText(replayPlaying ? "ride_analytics.replay.pause" : "ride_analytics.replay.play"),
+                    systemImage: replayPlaying ? "pause.fill" : "play.fill"
+                )
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("ride-detail.replay.toggle")
+
+            Menu {
+                ForEach([MobileRideReplayRateDto.half, .normal, .double, .quadruple], id: \.self) { rate in
+                    Button(rateTitle(rate)) {
+                        ensureReplayClock()
+                        guard let replayClock else { return }
+                        let state = replayClock.setRate(rate: rate, nowMs: monotonicNowMs())
+                        replayRate = state.rate
+                        replayPlaying = state.playing
+                        lastClockPublishedElapsedMs = state.elapsedMs
+                        cursorElapsedMs = state.elapsedMs
+                    }
+                }
+            } label: {
+                Text(rateTitle(replayRate)).frame(minWidth: 52, minHeight: 44)
+            }
+            .accessibilityLabel(pevLocalizedText("ride_analytics.replay.rate"))
+            .accessibilityIdentifier("ride-detail.replay.rate")
+
+        }
+    }
+
+    private func ensureReplayClock() {
+        guard replayClock == nil else { return }
+        replayClock = MobileRideReplayClockHandle(durationMs: effectiveDurationMs)
+        let now = monotonicNowMs()
+        _ = replayClock?.setRate(rate: replayRate, nowMs: now)
+        _ = replayClock?.seek(elapsedMs: cursorElapsedMs, nowMs: now)
+    }
+
+    private func pauseReplay(updateCursor: Bool = true) {
+        guard let replayClock else { return }
+        let state = replayClock.pause(nowMs: monotonicNowMs())
+        replayPlaying = false
+        if updateCursor {
+            lastClockPublishedElapsedMs = state.elapsedMs
+            cursorElapsedMs = state.elapsedMs
+        }
+    }
+
+    private func rateTitle(_ rate: MobileRideReplayRateDto) -> String {
+        switch rate {
+        case .half: "0.5×"
+        case .normal: "1×"
+        case .double: "2×"
+        case .quadruple: "4×"
+        }
+    }
+
+    private func monotonicNowMs() -> UInt64 {
+        DispatchTime.now().uptimeNanoseconds / 1_000_000
     }
 
     private func headerRow(readout: RideDetailCursorReadout) -> some View {

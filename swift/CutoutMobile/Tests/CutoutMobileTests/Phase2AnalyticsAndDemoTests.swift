@@ -7,6 +7,43 @@ import XCTest
 
 @MainActor
 final class Phase2AnalyticsAndDemoTests: XCTestCase {
+    func testRideDataReplaySeeksTheSharedCursorAndSongMetadata() {
+        let timeline = MobileRideDetailTimelineDto(
+            points: [
+                MobileRideDetailPointDto(
+                    elapsedMs: 0, latitudeE7: 400_000_000, longitudeE7: -105_000_000,
+                    speedMmPerS: 5_000, headroomPermille: 500, batteryPercent: 80,
+                    segmentId: 0, connectedToPrevious: false
+                ),
+                MobileRideDetailPointDto(
+                    elapsedMs: 10_000, latitudeE7: 400_010_000, longitudeE7: -105_010_000,
+                    speedMmPerS: 6_000, headroomPermille: 400, batteryPercent: 70,
+                    segmentId: 1, connectedToPrevious: false
+                ),
+            ],
+            totalDurationMs: 10_000,
+            gapCount: 1,
+            gapThresholdMs: 2_000
+        )
+        let events = [
+            MobileRideDetailListeningEventInputDto(
+                elapsedMs: 7_000, trackTitle: "Saved song", artist: "Saved artist"
+            )
+        ]
+        let projection = MobileRideDetailTimelineHandle(timeline: timeline, listeningEvents: events)
+        let clock = MobileRideReplayClockHandle(durationMs: timeline.totalDurationMs)
+        let started = clock.play(nowMs: 100)
+        XCTAssertTrue(started.playing)
+        let gapCursor = projection.cursorAt(elapsedMs: clock.seek(elapsedMs: 5_000, nowMs: 200).elapsedMs)
+        XCTAssertTrue(gapCursor.inGap)
+        XCTAssertNil(gapCursor.speedMmPerS)
+
+        let songCursor = projection.cursorAt(elapsedMs: clock.seek(elapsedMs: 7_000, nowMs: 300).elapsedMs)
+        XCTAssertEqual(songCursor.activeListeningEventIndex, 0)
+        XCTAssertEqual(songCursor.segmentId, 1)
+        XCTAssertEqual(clock.pause(nowMs: 400).elapsedMs, 7_000)
+    }
+
     func testWeeklySeriesChartFiltersRidesAndRenders() throws {
         let nowMs: UInt64 = 1_800_000_000_000
         let dayMs: UInt64 = 24 * 60 * 60 * 1_000

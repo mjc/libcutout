@@ -74,6 +74,7 @@ struct RideMapHistoryDetailView: View {
     let close: () -> Void
     @State private var startedSelectionTaskID: String?
     @State private var cursorElapsedMs: UInt64 = 0
+    @State private var timelineProjectionHandle: MobileRideDetailTimelineHandle?
     @State private var mapLayerStyle: RideMapLayerStyle = .standard
 
     private var coloredRouteSegments: [RideDetailColoredSegment] {
@@ -124,11 +125,12 @@ struct RideMapHistoryDetailView: View {
 
     private var detailCursor: MobileRideDetailCursorDto? {
         guard let detailTimeline, !detailTimeline.points.isEmpty else { return nil }
-        return RideDetailSyncedTimelineView.projectCursor(
-            timeline: detailTimeline,
-            listeningEvents: timelineListeningEvents,
-            cursorElapsedMs: cursorElapsedMs
-        )
+        return timelineProjectionHandle?.cursorAt(elapsedMs: cursorElapsedMs)
+            ?? RideDetailSyncedTimelineView.projectCursor(
+                timeline: detailTimeline,
+                listeningEvents: timelineListeningEvents,
+                cursorElapsedMs: cursorElapsedMs
+            )
     }
 
     private var scrubCursorCoordinate: CLLocationCoordinate2D? {
@@ -376,6 +378,7 @@ struct RideMapHistoryDetailView: View {
                                     detailTimeline: detailTimeline,
                                     detailAggregates: detailAggregates,
                                     timelineListeningEvents: timelineListeningEvents,
+                                    timelineProjectionHandle: timelineProjectionHandle,
                                     cursorElapsedMs: $cursorElapsedMs,
                                     activeListeningEventIndex: detailCursor?.activeListeningEventIndex.map(Int.init),
                                     onSelectListeningEvent: { _, event in
@@ -390,6 +393,7 @@ struct RideMapHistoryDetailView: View {
                                         cursorElapsedMs = maxMs > 0 ? min(targetMs, maxMs) : targetMs
                                     }
                                 )
+                                .id(activeHistoryID)
                             } else if !isWaitingForInitialProjection && activeHistoryID != nil && routeState != .loading
                             {
                                 RideMapHistoryDetailUnavailableState(
@@ -410,14 +414,40 @@ struct RideMapHistoryDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: selectionTaskID) {
             startedSelectionTaskID = selectionTaskID
-            cursorElapsedMs = 0
+            cursorElapsedMs = detailTimeline?.points.first?.elapsedMs ?? 0
+            resetTimelineProjection()
             ensureSelection(initialHistoryID)
         }
         .onChange(of: detailTimeline) { _, updatedTimeline in
             cursorElapsedMs = updatedTimeline?.points.first?.elapsedMs ?? 0
+            resetTimelineProjection()
+        }
+        .onChange(of: timelineListeningEvents) { _, _ in
+            resetTimelineProjection()
+        }
+        .onChange(of: activeHistoryID) { _, _ in
+            cursorElapsedMs = 0
+            resetTimelineProjection()
+        }
+        .onChange(of: selectedRide == nil) { _, deleted in
+            if deleted {
+                cursorElapsedMs = 0
+                timelineProjectionHandle = nil
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride-map.detail")
+    }
+
+    private func resetTimelineProjection() {
+        guard let detailTimeline else {
+            timelineProjectionHandle = nil
+            return
+        }
+        timelineProjectionHandle = MobileRideDetailTimelineHandle(
+            timeline: detailTimeline,
+            listeningEvents: timelineListeningEvents
+        )
     }
 
     private func distanceText(for summary: MobileRideMapSummaryDto) -> String {

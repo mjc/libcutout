@@ -5193,6 +5193,30 @@
         }
       }
     },
+    "ride_analytics.replay.play": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Play ride data" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Reproducir datos del viaje" } }
+      }
+    },
+    "ride_analytics.replay.pause": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Pause ride data" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Pausar datos del viaje" } }
+      }
+    },
+    "ride_analytics.replay.rate": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Ride data playback rate" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Velocidad de reproducción de datos del viaje" } }
+      }
+    },
+    "ride_analytics.replay.seek": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Seek through ride data" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Buscar en los datos del viaje" } }
+      }
+    },
     "ride_analytics.cursor.elapsed": {
       "localizations": {
         "en": {
