@@ -138,11 +138,9 @@ public enum RideCockpitTelemetryFormatter {
         phoneLocation: PhoneLocationReadback,
         now: MonotonicMilliseconds,
         isStale: Bool,
-        speedUnit: String = RideUnits.speedUnit,
         useMetricUnits: Bool = false,
         rideDistanceMillimetres: UInt64? = nil
     ) -> [RideCockpitTileReading] {
-        _ = speedUnit
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         return kinds.map { kind in
             tileReading(
@@ -301,7 +299,7 @@ public enum RideCockpitTelemetryFormatter {
                         return availableReading(
                             kind: kind,
                             value: RideUnits.distanceText(
-                                millimetres: odometer.value,
+                                millimeters: odometer.value,
                                 useMetricUnits: useMetricUnits
                             ),
                             unit: distanceUnit
@@ -315,7 +313,7 @@ public enum RideCockpitTelemetryFormatter {
                         return availableReading(
                             kind: kind,
                             value: RideUnits.distanceText(
-                                millimetres: tripMm,
+                                millimeters: tripMm,
                                 useMetricUnits: useMetricUnits
                             ),
                             unit: distanceUnit
@@ -425,7 +423,7 @@ public enum RideCockpitTelemetryFormatter {
             return availableReading(
                 kind: kind,
                 value: RideUnits.distanceText(
-                    millimetres: distance.value,
+                    millimeters: distance.value,
                     useMetricUnits: useMetricUnits
                 ),
                 unit: distanceUnit
@@ -437,7 +435,7 @@ public enum RideCockpitTelemetryFormatter {
             return availableReading(
                 kind: kind,
                 value: RideUnits.distanceText(
-                    millimetres: tripMm,
+                    millimeters: tripMm,
                     useMetricUnits: useMetricUnits
                 ),
                 unit: distanceUnit
@@ -451,7 +449,7 @@ public enum RideCockpitTelemetryFormatter {
             return availableReading(
                 kind: kind,
                 value: RideUnits.speedText(
-                    millimetresPerSecond: Int64(speed), useMetricUnits: useMetricUnits
+                    millimetersPerSecond: Int64(speed), useMetricUnits: useMetricUnits
                 ),
                 unit: RideUnits.speedUnit(useMetricUnits: useMetricUnits)
             )
@@ -561,11 +559,9 @@ public enum RideCockpitTelemetryFormatter {
         legacyTiles: [PevDashboardTile] = [],
         rideDistanceMillimetres: UInt64? = nil,
         isStale: Bool,
-        speedUnit: String = RideUnits.speedUnit,
         useMetricUnits: Bool = false,
         now: MonotonicMilliseconds = MonotonicMilliseconds(0)
     ) -> (trip: RideHorizonSummaryMetric, power: RideHorizonSummaryMetric, temperature: RideHorizonSummaryMetric) {
-        _ = speedUnit
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let emptyLocation = PhoneLocationReadback(
             snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
@@ -578,7 +574,7 @@ public enum RideCockpitTelemetryFormatter {
                 return availableReading(
                     kind: .tripDistance,
                     value: RideUnits.distanceText(
-                        millimetres: preservedTripMm,
+                        millimeters: preservedTripMm,
                         useMetricUnits: useMetricUnits
                     ),
                     unit: distanceUnit
@@ -775,7 +771,6 @@ public struct RideCockpitSessionStrip: View {
     let sessionPeaks: MobileRideSessionPeaksDto
     let palette: RideCockpitPaletteTokens
     let compact: Bool
-    let speedUnit: String
     let useMetricUnits: Bool
 
     public init(
@@ -783,14 +778,12 @@ public struct RideCockpitSessionStrip: View {
         sessionPeaks: MobileRideSessionPeaksDto,
         palette: RideCockpitPaletteTokens,
         compact: Bool = false,
-        speedUnit: String = RideUnits.speedUnit,
         useMetricUnits: Bool = false
     ) {
         self.rideDistanceMillimetres = rideDistanceMillimetres
         self.sessionPeaks = sessionPeaks
         self.palette = palette
         self.compact = compact
-        self.speedUnit = speedUnit
         self.useMetricUnits = useMetricUnits
     }
 
@@ -798,11 +791,11 @@ public struct RideCockpitSessionStrip: View {
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let distanceText =
             rideDistanceMillimetres.map {
-                RideUnits.distanceText(millimetres: $0, useMetricUnits: useMetricUnits) + " \(distanceUnit)"
+                RideUnits.distanceText(millimeters: $0, useMetricUnits: useMetricUnits) + " \(distanceUnit)"
             } ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
         let maxSpeedText =
             sessionPeaks.maxSpeedMmPerS.map {
-                RideUnits.speedText(millimetresPerSecond: Int64($0), useMetricUnits: useMetricUnits)
+                RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetricUnits)
                     + " \(RideUnits.speedUnit(useMetricUnits: useMetricUnits))"
             } ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
         let peakPwmText =

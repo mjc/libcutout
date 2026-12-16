@@ -1640,7 +1640,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let showEstimatedRange: Bool
     let rideDistanceMillimetres: UInt64?
     let sessionPeaks: MobileRideSessionPeaksDto
-    let speedUnit: String
     let useMetricUnits: Bool
     let footpad: FootpadTelemetry?
     let scenePreferences: MobileHorizonScenePreferencesDto
@@ -1688,7 +1687,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         showEstimatedRange: Bool = true,
         rideDistanceMillimetres: UInt64?,
         sessionPeaks: MobileRideSessionPeaksDto,
-        speedUnit: String,
         useMetricUnits: Bool = false,
         footpad: FootpadTelemetry? = nil,
         showsFootpads: Bool = false,
@@ -1729,7 +1727,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.showEstimatedRange = showEstimatedRange
         self.rideDistanceMillimetres = rideDistanceMillimetres
         self.sessionPeaks = sessionPeaks
-        self.speedUnit = speedUnit
         self.useMetricUnits = useMetricUnits
         self.footpad = footpad
         self.showsFootpads = showsFootpads
@@ -2271,10 +2268,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         {
             let distanceMillimetres = Int64(clamping: meters).multipliedReportingOverflow(by: 1_000)
             let safeMillimetres = distanceMillimetres.overflow ? Int64.max : distanceMillimetres.partialValue
-            let distanceDisplay = RideUnits.distanceDisplay(
-                millimetres: safeMillimetres, useMetricUnits: useMetricUnits
+            let distance = RideUnits.distanceText(
+                millimeters: safeMillimetres, useMetricUnits: useMetricUnits
             )
-            let distance = distanceDisplay.text
             value = pevLocalizedText("ride.horizon.range.approximate_value", distance)
             showsEstimatedRange = true
             let spokenUnit =
@@ -2387,7 +2383,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     sessionPeaks: sessionPeaks,
                     palette: RideHorizonTheme.cockpitPalette,
                     compact: true,
-                    speedUnit: speedUnit,
                     useMetricUnits: useMetricUnits
                 )
                 if let sessionStripAccessibilityIdentifier {
@@ -2625,7 +2620,6 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         showEstimatedRange: Bool = true,
         rideDistanceMillimetres: UInt64?,
         sessionPeaks: MobileRideSessionPeaksDto,
-        speedUnit: String,
         useMetricUnits: Bool = false,
         footpad: FootpadTelemetry? = nil,
         showsFootpads: Bool = false,
@@ -2666,7 +2660,6 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             showEstimatedRange: showEstimatedRange,
             rideDistanceMillimetres: rideDistanceMillimetres,
             sessionPeaks: sessionPeaks,
-            speedUnit: speedUnit,
             useMetricUnits: useMetricUnits,
             footpad: footpad,
             showsFootpads: showsFootpads,

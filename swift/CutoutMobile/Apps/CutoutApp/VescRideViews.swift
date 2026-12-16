@@ -24,7 +24,7 @@ extension RideCockpitHeroSpeed {
         readout: RideHeroReadout,
         captionText: String,
         gpsText: String? = nil,
-        speedUnit: String = RideUnits.speedUnit,
+        useMetricUnits: Bool = false,
         clearsVisualValue: Bool = false
     ) -> RideCockpitHeroSpeed {
         let clearsSpeed = clearsVisualValue || readout.isStale
@@ -39,7 +39,7 @@ extension RideCockpitHeroSpeed {
             : readout.accessibilityValue
         return RideCockpitHeroSpeed(
             valueText: valueText,
-            unitText: readout.displayUnit ?? speedUnit,
+            unitText: readout.displayUnit ?? RideUnits.speedUnit(useMetricUnits: useMetricUnits),
             gpsText: clearsVisualValue ? nil : gpsText,
             captionText: captionText,
             accessibilityValue: accessibilityValue,
@@ -271,13 +271,12 @@ struct VescRideScreenView: View {
             useMetricUnits: preferences.useMetricUnits,
             rideDistanceMillimetres: rideDistanceMillimetres
         )
-        let speedUnit = speedReadout.displayUnit ?? RideUnits.speedUnit
         let gpsTile = readings.first { $0.kind == .gpsSpeed }
         let heroSpeed = RideCockpitHeroSpeed.from(
             readout: speedReadout,
             captionText: localizedAppText("vesc.speed.caption"),
             gpsText: gpsTile?.isAvailable == true ? gpsTile?.value : nil,
-            speedUnit: speedUnit,
+            useMetricUnits: preferences.useMetricUnits,
             clearsVisualValue: isTelemetryStale
         )
         let freshSnapshotSpeedMmPerS: UInt32? = {
@@ -291,7 +290,6 @@ struct VescRideScreenView: View {
             vescSnapshot: liveSnapshot,
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
-            speedUnit: speedUnit,
             useMetricUnits: preferences.useMetricUnits,
             now: now
         )
@@ -376,7 +374,6 @@ struct VescRideScreenView: View {
             rideDistanceMillimetres: isTelemetryStale
                 ? nil : (rideDistanceMillimetres ?? liveSnapshot?.tripDistance?.value),
             sessionPeaks: sessionPeaks,
-            speedUnit: speedUnit,
             useMetricUnits: preferences.useMetricUnits,
             footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
             showsFootpads: showsFootpads,

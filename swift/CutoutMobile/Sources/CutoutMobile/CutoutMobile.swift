@@ -2442,7 +2442,7 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
         }
         return .available(
             value: RideUnits.speedText(
-                millimetresPerSecond: Int64(speed.value),
+                millimetersPerSecond: Int64(speed.value),
                 useMetricUnits: useMetricUnits
             ),
             unit: RideUnits.speedUnit(useMetricUnits: useMetricUnits),
@@ -2478,7 +2478,7 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
             : boardSpeed.value
         return .available(
             value: RideUnits.speedText(
-                millimetresPerSecond: Int64(displayedSpeed),
+                millimetersPerSecond: Int64(displayedSpeed),
                 useMetricUnits: useMetricUnits
             ),
             unit: RideUnits.speedUnit(useMetricUnits: useMetricUnits),

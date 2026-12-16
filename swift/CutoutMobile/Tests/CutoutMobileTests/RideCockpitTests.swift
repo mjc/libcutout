@@ -22,7 +22,7 @@ final class RideCockpitTests: XCTestCase {
             telemetry: telemetry,
             rideDistanceMillimetres: 27_198_000,
             isStale: true,
-            speedUnit: "mph"
+            useMetricUnits: false
         )
         XCTAssertEqual(staleSummary.trip.value, "16.9")
         XCTAssertEqual(staleSummary.trip.unit, "mi")
@@ -110,7 +110,7 @@ final class RideCockpitTests: XCTestCase {
             telemetry: telemetry,
             rideDistanceMillimetres: 27_198_000,
             isStale: false,
-            speedUnit: "mph"
+            useMetricUnits: false
         )
 
         for size in [CGSize(width: 390, height: 814), CGSize(width: 814, height: 390)] {
@@ -146,7 +146,7 @@ final class RideCockpitTests: XCTestCase {
                     maxPowerMilliwatts: 2_400_000,
                     maxTemperatureMillicelsius: 45_000
                 ),
-                speedUnit: "mph",
+                useMetricUnits: false,
                 showsFootpads: true,
                 onOpenReadings: {}
             ) {
@@ -563,7 +563,7 @@ final class RideCockpitTests: XCTestCase {
             phoneLocation: phoneLocation,
             now: now,
             isStale: false,
-            speedUnit: "km/h"
+            useMetricUnits: true
         )
         XCTAssertEqual(unknownReadings.count, 1)
         XCTAssertEqual(unknownReadings[0].value, "?12.4")
@@ -583,7 +583,7 @@ final class RideCockpitTests: XCTestCase {
             phoneLocation: phoneLocation,
             now: now,
             isStale: false,
-            speedUnit: "km/h"
+            useMetricUnits: true
         )
         XCTAssertEqual(zeroUnknownReadings[0].value, "0.0")
         XCTAssertEqual(zeroUnknownReadings[0].accessibilityValue, "0.0 A")
@@ -601,7 +601,7 @@ final class RideCockpitTests: XCTestCase {
             phoneLocation: phoneLocation,
             now: now,
             isStale: false,
-            speedUnit: "km/h"
+            useMetricUnits: true
         )
         XCTAssertEqual(dischargingReadings[0].value, "12.4")
         XCTAssertEqual(dischargingReadings[0].accessibilityValue, "12.4 A out")

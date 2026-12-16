@@ -29,6 +29,17 @@ final class VescRideScreenPresentationTests: XCTestCase {
         XCTAssertEqual(value, RideUnits.speedText(millimetersPerSecond: -10_500))
     }
 
+    func testStaleVehicleSpeedKeepsMetricUnitWithoutSubstitutingGPS() {
+        let hero = RideCockpitHeroSpeed.from(
+            readout: .unavailable(freshness: .stale, severity: .caution),
+            captionText: "Speed", gpsText: "36.0", useMetricUnits: true)
+        XCTAssertTrue(hero.isUnavailableOrStale)
+        XCTAssertEqual(hero.valueText, RideCockpitTelemetryFormatter.unavailablePlaceholder)
+        XCTAssertEqual(hero.unitText, "km/h")
+        XCTAssertEqual(hero.gpsText, "36.0")
+        XCTAssertFalse(hero.accessibilityValue.contains("36.0"))
+    }
+
     func testMetricRideHeroUsesMetricValueAndUnitFromRawSpeed() {
         let snapshot = VescRideSnapshot(
             title: "VESC", vehicleKind: .eskate, application: .absent,

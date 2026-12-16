@@ -22,7 +22,7 @@ public enum ScreenshotEvidencePolicy {
 
 public enum RideUnits {
     public static var speedUnit: String {
-        localizedUnit(rideSpeedDisplay(millimetresPerSecond: 0).unit, speed: "mph", distance: "mi")
+        speedUnit(useMetricUnits: false)
     }
     public static let distanceUnitImperial = "mi"
     public static let distanceUnitMetric = "km"
@@ -33,33 +33,12 @@ public enum RideUnits {
     public static let temperatureUnit = "°C"
     public static let percentUnit = "%"
 
-    public static func speedDisplay(
-        millimetresPerSecond: Int64,
-        useMetricUnits: Bool
-    ) -> MobileRideQuantityDisplayDto {
-        rideSpeedDisplayForUnits(
-            millimetresPerSecond: millimetresPerSecond,
-            useMetricUnits: useMetricUnits
-        )
-    }
-
-    public static func distanceDisplay(
-        millimetres: Int64,
-        useMetricUnits: Bool
-    ) -> MobileRideQuantityDisplayDto {
-        rideDistanceDisplayForUnits(millimetres: millimetres, useMetricUnits: useMetricUnits)
-    }
-
     public static func speedUnit(useMetricUnits: Bool) -> String {
-        localizedUnit(
-            speedDisplay(millimetresPerSecond: 0, useMetricUnits: useMetricUnits).unit,
-            speed: useMetricUnits ? "km/h" : "mph", distance: useMetricUnits ? "km" : "mi")
+        localizedUnit(rideSpeedDisplayForUnits(millimetresPerSecond: 0, useMetricUnits: useMetricUnits).unit)
     }
 
     public static func distanceUnit(useMetricUnits: Bool) -> String {
-        localizedUnit(
-            distanceDisplay(millimetres: 0, useMetricUnits: useMetricUnits).unit,
-            speed: useMetricUnits ? "km/h" : "mph", distance: useMetricUnits ? "km" : "mi")
+        localizedUnit(rideDistanceDisplayForUnits(millimetres: 0, useMetricUnits: useMetricUnits).unit)
     }
 
     public static func speedValue(millimetersPerSecond: Int32) -> Double {
@@ -75,8 +54,8 @@ public enum RideUnits {
         return rideSpeedDisplay(millimetresPerSecond: millimetresPerSecond).text
     }
 
-    public static func speedText(millimetresPerSecond: Int64, useMetricUnits: Bool) -> String {
-        speedDisplay(millimetresPerSecond: millimetresPerSecond, useMetricUnits: useMetricUnits).text
+    public static func speedText(millimetersPerSecond: Int64, useMetricUnits: Bool) -> String {
+        rideSpeedDisplayForUnits(millimetresPerSecond: millimetersPerSecond, useMetricUnits: useMetricUnits).text
     }
 
     public static func voltageText<T: BinaryInteger>(millivolts: T, fractionDigits: Int = 1) -> String {
@@ -113,12 +92,9 @@ public enum RideUnits {
     }
 
     public static func distanceUnit(forSpeedUnit speedUnit: String) -> String {
-        _ = speedUnit
-        return localizedUnit(
-            rideDistanceDisplay(millimetres: 0).unit,
-            speed: "mph",
-            distance: distanceUnitImperial
-        )
+        // History and Garage retain their original mile-based format until they
+        // have a vehicle preference. Ride passes useMetricUnits explicitly.
+        distanceUnit(useMetricUnits: false)
     }
 
     public static func distanceText<T: BinaryInteger>(
@@ -139,8 +115,8 @@ public enum RideUnits {
         distanceText(millimeters: millimetres, unit: unit, fractionDigits: fractionDigits)
     }
 
-    public static func distanceText<T: BinaryInteger>(millimetres: T, useMetricUnits: Bool) -> String {
-        distanceDisplay(millimetres: Int64(clamping: millimetres), useMetricUnits: useMetricUnits).text
+    public static func distanceText<T: BinaryInteger>(millimeters: T, useMetricUnits: Bool) -> String {
+        rideDistanceDisplayForUnits(millimetres: Int64(clamping: millimeters), useMetricUnits: useMetricUnits).text
     }
 
     private static func scaledValue(_ display: MobileRideQuantityDisplayDto) -> Double {
@@ -152,20 +128,16 @@ public enum RideUnits {
         return Double(display.scaled) / scale
     }
 
-    private static func localizedUnit(
-        _ unit: MobileRideDisplayUnitDto,
-        speed: String,
-        distance: String
-    ) -> String {
+    private static func localizedUnit(_ unit: MobileRideDisplayUnitDto) -> String {
         switch unit {
         case .milesPerHour:
-            speed
+            "mph"
         case .kilometresPerHour:
-            speed
+            "km/h"
         case .miles:
-            distance
+            distanceUnitImperial
         case .kilometres:
-            distance
+            distanceUnitMetric
         case .kilowatts:
             powerUnit
         case .percent:

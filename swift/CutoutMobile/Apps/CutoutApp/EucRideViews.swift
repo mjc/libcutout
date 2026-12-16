@@ -141,7 +141,6 @@ struct EucRideScreenView: View {
                 phoneLocation: phoneLocationReadback,
                 now: now,
                 isStale: isTelemetryStale,
-                speedUnit: speedReadout.displayUnit ?? RideUnits.speedUnit,
                 useMetricUnits: preferences.useMetricUnits,
                 rideDistanceMillimetres: rideDistanceMillimetres
             )
@@ -164,13 +163,11 @@ struct EucRideScreenView: View {
                 alarmThresholdPermille: preferences.alarmHeadroomPermille
             )
         let readings = currentTileReadings(preferences: preferences)
-        let speedUnit = speedReadout.displayUnit ?? RideUnits.speedUnit
         let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
             telemetry: rideState?.telemetry,
             legacyTiles: dashboardTiles,
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
-            speedUnit: speedUnit,
             useMetricUnits: preferences.useMetricUnits,
             now: now
         )
@@ -179,7 +176,7 @@ struct EucRideScreenView: View {
             readout: speedReadout,
             captionText: localizedAppText("euc.speed.caption"),
             gpsText: gpsText,
-            speedUnit: speedUnit,
+            useMetricUnits: preferences.useMetricUnits,
             clearsVisualValue: isTelemetryStale
         )
 
@@ -248,7 +245,6 @@ struct EucRideScreenView: View {
             showEstimatedRange: preferences.showEstimatedRange,
             rideDistanceMillimetres: resolvedRideDistanceMm,
             sessionPeaks: sessionPeaks,
-            speedUnit: speedUnit,
             useMetricUnits: preferences.useMetricUnits,
             onOpenReadings: { showsReadings = true }
         ) {
@@ -316,7 +312,7 @@ func eucGpsSpeedTile(
 ) -> PevDashboardTile {
     let speed = readback.speed.millimetersPerSecond
     let display = speed.map {
-        RideUnits.speedText(millimetresPerSecond: Int64($0), useMetricUnits: useMetricUnits)
+        RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetricUnits)
     }
     return PevDashboardTile(
         kind: .gpsSpeed,

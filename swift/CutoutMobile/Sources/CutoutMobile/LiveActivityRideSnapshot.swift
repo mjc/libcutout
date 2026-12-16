@@ -657,7 +657,7 @@ extension LiveActivityRideSnapshot {
             .map { speed in
                 value(
                     label: localizedLiveActivityText("live_activity.label.speed"),
-                    value: RideUnits.speedText(millimetresPerSecond: Int64(speed), useMetricUnits: useMetricUnits),
+                    value: RideUnits.speedText(millimetersPerSecond: Int64(speed), useMetricUnits: useMetricUnits),
                     unit: unit,
                     normalizedProgress: RideUnits.speedValue(millimetersPerSecond: speed) / 50,
                     source: .liveTelemetry,
@@ -763,7 +763,7 @@ extension LiveActivityRideSnapshot {
             .map {
                 LiveActivityRideValue.available(
                     label: localizedLiveActivityText("live_activity.label.distance"),
-                    value: RideUnits.distanceText(millimetres: $0.value, useMetricUnits: useMetricUnits),
+                    value: RideUnits.distanceText(millimeters: $0.value, useMetricUnits: useMetricUnits),
                     unit: unit,
                     source: .appLifecycle
                 )

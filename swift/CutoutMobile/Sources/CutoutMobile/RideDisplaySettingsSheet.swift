@@ -81,7 +81,7 @@ public struct RideDisplaySettingsView: View {
                     ZStack(alignment: .topLeading) {
                         RideHorizonBackdrop(scene: scenePreferences)
                         Text(
-                            "\(RideUnits.speedText(millimetresPerSecond: 12_700, useMetricUnits: preferences.useMetricUnits)) \(RideUnits.speedUnit(useMetricUnits: preferences.useMetricUnits))"
+                            "\(RideUnits.speedText(millimetersPerSecond: 12_700, useMetricUnits: preferences.useMetricUnits)) \(RideUnits.speedUnit(useMetricUnits: preferences.useMetricUnits))"
                         ).font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
                             RideHorizonSceneColors.resolve(scenePreferences).ink
                         ).padding(14)
