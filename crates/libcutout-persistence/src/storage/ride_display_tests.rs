@@ -264,61 +264,38 @@ fn ride_display_preferences_failed_legacy_rebuild_rolls_back_schema_and_rows() {
             .unwrap();
     }
 
-    let connection = rusqlite::Connection::open(&db_path).unwrap();
-    let old_schema: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let mut old_columns_statement = connection
-        .prepare("PRAGMA table_info(ride_display_preferences)")
-        .unwrap();
-    let old_columns: Vec<String> = old_columns_statement
-        .query_map([], |row| row.get(1))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    let old_row: (String, String, String, String, i64, i64, i64, i64) = connection
-        .query_row(
-            "SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille, show_estimated_range
-               FROM ride_display_preferences WHERE device_identity = 'wheel-preserved'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
-        )
-        .unwrap();
-    drop(connection);
-
+    let snapshot = || {
+        let connection = rusqlite::Connection::open(&db_path).unwrap();
+        let schema: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut statement = connection
+            .prepare(
+                "SELECT * FROM ride_display_preferences WHERE device_identity = 'wheel-preserved'",
+            )
+            .unwrap();
+        let columns: Vec<String> = statement
+            .column_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let values = statement
+            .query_row([], |row| {
+                (0..columns.len())
+                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap();
+        (schema, columns, values)
+    };
+    let before = snapshot();
     assert!(RideDatabase::open(&db_path).is_err());
-
+    assert_eq!(snapshot(), before);
     let connection = rusqlite::Connection::open(&db_path).unwrap();
-    let rolled_back_schema: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let mut rolled_back_columns_statement = connection
-        .prepare("PRAGMA table_info(ride_display_preferences)")
-        .unwrap();
-    let rolled_back_columns: Vec<String> = rolled_back_columns_statement
-        .query_map([], |row| row.get(1))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    let rolled_back_row: (String, String, String, String, i64, i64, i64, i64) = connection
-        .query_row(
-            "SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille, show_estimated_range
-               FROM ride_display_preferences WHERE device_identity = 'wheel-preserved'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
-        )
-        .unwrap();
-    assert_eq!(rolled_back_schema, old_schema);
-    assert_eq!(rolled_back_columns, old_columns);
-    assert_eq!(rolled_back_row, old_row);
     assert_eq!(
         connection
             .query_row(
