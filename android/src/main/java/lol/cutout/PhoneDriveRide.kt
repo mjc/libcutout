@@ -300,7 +300,7 @@ private class DrivePads(
     pulse: (MobilePhoneDriveActionDto) -> Unit,
 ) : LinearLayout(context) {
     private val ui = CutoutUi(context)
-    private val ridges = if (buttons) null else PhoneDriveRidges(context) { invalidate() }
+    private val ridges = if (buttons) null else PhoneDriveRidges(context) { postInvalidateOnAnimation() }
     private val brake = pad(MobilePhoneDriveActionDto.BRAKE, pulse)
     private val throttle = pad(MobilePhoneDriveActionDto.THROTTLE, pulse)
 
@@ -332,11 +332,6 @@ private class DrivePads(
         super.dispatchDraw(canvas)
     }
 
-    override fun onDetachedFromWindow() {
-        ridges?.feedback(null)
-        super.onDetachedFromWindow()
-    }
-
     fun region(x: Float, y: Float): MobilePhoneDriveActionDto? {
         if (y < brake.top || y >= brake.bottom) return null
         return when {
@@ -365,10 +360,10 @@ private class DrivePads(
                     if (throttle) accent else HorizonChromeColors.SECONDARY_BUTTON_FILL,
                     if (held) Color.WHITE else Color.TRANSPARENT, 20f, 3f)
             } else {
-                ridges?.feedback(pressed)
                 invalidate()
             }
         }
+        ridges?.feedback(pressed)
         update(brake, false, pressed == MobilePhoneDriveActionDto.BRAKE)
         update(throttle, true, pressed == MobilePhoneDriveActionDto.THROTTLE)
     }

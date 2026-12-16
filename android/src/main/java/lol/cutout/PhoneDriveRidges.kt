@@ -8,10 +8,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.SystemClock
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveActionDto
 
 /** The foreground of horizon-app.html#app/skateboard. The touch targets remain full halves. */
-internal class PhoneDriveRidges(context: Context, invalidate: () -> Unit) {
+internal class PhoneDriveRidges(context: Context, private val nextFrame: () -> Unit) {
     private val crest = Path().apply {
         moveTo(-2f, 354f)
         cubicTo(45f, 360f, 62f, 382f, 99f, 395f)
@@ -53,17 +54,20 @@ internal class PhoneDriveRidges(context: Context, invalidate: () -> Unit) {
     private val mint = wash(MINT)
     private val peach = wash(PEACH)
     private var pressed: MobilePhoneDriveActionDto? = null
-    private val light = ValueAnimator.ofFloat(.24f, 1f).apply {
-        duration = 110
-        interpolator = android.view.animation.DecelerateInterpolator()
-        addUpdateListener { invalidate() }
-    }
+    private var heldSince = 0L
 
     fun feedback(action: MobilePhoneDriveActionDto?) {
         if (action == pressed) return
-        light.cancel()
         pressed = action
-        if (action != null && ValueAnimator.areAnimatorsEnabled()) light.start()
+        heldSince = SystemClock.uptimeMillis()
+    }
+
+    private fun intensity(): Float {
+        val duration = 110f * ValueAnimator.getDurationScale()
+        if (duration <= 0f) return 1f
+        val remaining = (1f - (SystemClock.uptimeMillis() - heldSince) / duration).coerceIn(0f, 1f)
+        if (remaining > 0f) nextFrame()
+        return 1f - .76f * remaining * remaining
     }
 
     fun draw(canvas: Canvas, width: Int, height: Int) {
@@ -82,7 +86,7 @@ internal class PhoneDriveRidges(context: Context, invalidate: () -> Unit) {
 
     private fun side(canvas: Canvas, right: Boolean, active: Boolean) {
         val accent = if (right) PEACH else MINT
-        val intensity = if (!active) .24f else if (light.isStarted) light.animatedValue as Float else 1f
+        val intensity = if (active) intensity() else .24f
         fill.color = 0xFF121019.toInt()
         canvas.drawPath(bank, fill)
         fill.shader = if (right) peach else mint

@@ -110,6 +110,35 @@ class LocalPhoneDriveTest {
             touch("drive.THROTTLE", MotionEvent.ACTION_MOVE)
             assertFalse(left.isSelected || right.isSelected)
             touch("drive.THROTTLE", MotionEvent.ACTION_UP)
+
+            // The second finger lands on the dock, outside the Ride panel.
+            touch("drive.BRAKE", MotionEvent.ACTION_DOWN)
+            val now = SystemClock.uptimeMillis()
+            val pointers = arrayOf(left, requireNotNull(root.findViewWithTag<View>("navigation.${R.string.configuration}")))
+            val properties = Array(2) { i -> MotionEvent.PointerProperties().apply {
+                id = i
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            } }
+            val coords = Array(2) { i -> MotionEvent.PointerCoords().apply {
+                val location = IntArray(2)
+                pointers[i].getLocationOnScreen(location)
+                x = location[0] + pointers[i].width / 2f
+                y = location[1] + pointers[i].height / 2f
+            } }
+            val second = MotionEvent.obtain(now, now,
+                MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2, properties, coords, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try {
+                assertTrue(activity.dispatchTouchEvent(second))
+                assertTrue(snapshot().phase is MobilePhoneDriveInputPhaseDto.Cancelled)
+                assertFalse(left.isSelected || right.isSelected)
+                second.action = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                assertTrue(activity.dispatchTouchEvent(second))
+            } finally {
+                second.recycle()
+            }
+            touch("drive.BRAKE", MotionEvent.ACTION_UP)
+            assertEquals(MobilePhoneDriveInputPhaseDto.Idle, snapshot().phase)
             click(root, "navigation.${R.string.configuration}")
             assertFalse(snapshot().availability is MobilePhoneDriveAvailabilityDto.Active)
             click(root, "navigation.${R.string.ride}")
