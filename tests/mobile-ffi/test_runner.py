@@ -193,6 +193,9 @@ class EmulatorSelectionTests(unittest.TestCase):
             test.write_bytes(b"instrumentation")
             run = runner.Run.__new__(runner.Run)
             run.receipt = {}
+            run.env = {"ANDROID_HOME": str(root), "CUTOUT_ANDROID_BUILD_TOOLS": "fixture"}
+            signer = "ab" * 32
+            run.command = Mock(return_value=f"Signer #1 certificate SHA-256 digest: {signer}")
             with patch.object(runner, "ROOT", root):
                 for libraries in ({"lib/arm64-v8a/libcutout_mobile_ffi.so": b"rust"},
                                   {"lib/x86_64/libjnidispatch.so": b"jna"}):
@@ -205,6 +208,8 @@ class EmulatorSelectionTests(unittest.TestCase):
                     archive.writestr("lib/x86_64/libcutout_mobile_ffi.so", b"rust")
                 run.check_apks([app, test], "x86_64")
                 self.assertIn("lib/x86_64/libcutout_mobile_ffi.so", run.receipt["packaged_libraries"])
+                self.assertEqual(run.receipt["apk_signer_sha256"], signer)
+                self.assertEqual([call.args[0][-1] for call in run.command.call_args_list], [str(app), str(test)])
 
 
 class InstrumentationTests(unittest.TestCase):
