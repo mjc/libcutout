@@ -1341,6 +1341,15 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
             accessibilityValue: reading.accessibilityValue
         )
     }
+
+    public static func rangeSlot(
+        range: RideHorizonSummaryMetric,
+        temperature: RideHorizonSummaryMetric,
+        showEstimatedRange: Bool,
+        hasThermalWarning: Bool
+    ) -> RideHorizonSummaryMetric {
+        hasThermalWarning || !showEstimatedRange ? temperature : range
+    }
 }
 
 /// Full Horizon Ride cockpit screen composition shared by EUC, VESC/Refloat, and Demo.
@@ -1627,6 +1636,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let temperatureMetric: RideHorizonSummaryMetric
     let additionalTiles: [RideCockpitTileReading]
     let showSessionStrip: Bool
+    let showEstimatedRange: Bool
     let rideDistanceMillimetres: UInt64?
     let sessionPeaks: MobileRideSessionPeaksDto
     let speedUnit: String
@@ -1672,6 +1682,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         temperatureMetric: RideHorizonSummaryMetric,
         additionalTiles: [RideCockpitTileReading],
         showSessionStrip: Bool,
+        showEstimatedRange: Bool = true,
         rideDistanceMillimetres: UInt64?,
         sessionPeaks: MobileRideSessionPeaksDto,
         speedUnit: String,
@@ -1710,6 +1721,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.temperatureMetric = temperatureMetric
         self.additionalTiles = additionalTiles
         self.showSessionStrip = showSessionStrip
+        self.showEstimatedRange = showEstimatedRange
         self.rideDistanceMillimetres = rideDistanceMillimetres
         self.sessionPeaks = sessionPeaks
         self.speedUnit = speedUnit
@@ -2151,7 +2163,14 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
         let efficiency = efficiencyMetric(compact: compact, distanceUnit: distanceUnit)
         let range = rangeMetric(compact: compact, distanceUnit: distanceUnit)
-        let metrics = balance ? [tripMetric, powerMetric, efficiency, range] : [tripMetric, efficiency, range]
+        let lastMetric = RideHorizonSummaryMetric.rangeSlot(
+            range: range,
+            temperature: temperatureMetric,
+            showEstimatedRange: showEstimatedRange,
+            hasThermalWarning: warningTitle != nil
+        )
+        let metrics =
+            balance ? [tripMetric, powerMetric, efficiency, lastMetric] : [tripMetric, efficiency, lastMetric]
         let alignments: [HorizontalAlignment] =
             balance
             ? Array(repeating: .center, count: metrics.count)
@@ -2594,6 +2613,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         temperatureMetric: RideHorizonSummaryMetric,
         additionalTiles: [RideCockpitTileReading],
         showSessionStrip: Bool,
+        showEstimatedRange: Bool = true,
         rideDistanceMillimetres: UInt64?,
         sessionPeaks: MobileRideSessionPeaksDto,
         speedUnit: String,
@@ -2632,6 +2652,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             temperatureMetric: temperatureMetric,
             additionalTiles: additionalTiles,
             showSessionStrip: showSessionStrip,
+            showEstimatedRange: showEstimatedRange,
             rideDistanceMillimetres: rideDistanceMillimetres,
             sessionPeaks: sessionPeaks,
             speedUnit: speedUnit,

@@ -155,6 +155,62 @@ final class RideCockpitTests: XCTestCase {
         }
     }
 
+    func testHorizonTemperatureFallbackRequiresFreshTemperatureSample() {
+        let telemetry = TelemetrySnapshot(
+            at: MonotonicMilliseconds(5_000),
+            controllerTemperature: Temperature(value: 41_000),
+            controllerTemperatureObservedAt: MonotonicMilliseconds(4_500),
+            motorTemperature: Temperature(value: 45_000),
+            motorTemperatureObservedAt: MonotonicMilliseconds(1_000)
+        )
+        let fresh = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            isStale: false,
+            now: MonotonicMilliseconds(5_000)
+        )
+        XCTAssertEqual(fresh.temperature.value, "41")
+        XCTAssertEqual(fresh.temperature.unit, RideUnits.temperatureUnit)
+        XCTAssertTrue(fresh.temperature.accessibilityValue.contains("41"))
+        XCTAssertTrue(fresh.temperature.accessibilityValue.contains(RideUnits.temperatureUnit))
+
+        let lost = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            isStale: false,
+            now: MonotonicMilliseconds(40_000)
+        )
+        XCTAssertEqual(lost.temperature.value, RideCockpitTelemetryFormatter.unavailablePlaceholder)
+        XCTAssertEqual(lost.temperature.accessibilityValue, "unavailable")
+    }
+
+    func testHorizonRangeSlotUsesPreferenceAndPreservesThermalWarningPriority() {
+        let range = RideHorizonSummaryMetric(
+            label: "Est. range", value: "—", unit: "", accessibilityValue: "unavailable"
+        )
+        let temperature = RideHorizonSummaryMetric(
+            label: "Temperature", value: "41", unit: "°C", accessibilityValue: "41 °C"
+        )
+        XCTAssertEqual(
+            RideHorizonSummaryMetric.rangeSlot(
+                range: range, temperature: temperature, showEstimatedRange: true, hasThermalWarning: false
+            ),
+            range,
+            "Enabled but unsupported range stays explicitly unavailable"
+        )
+        XCTAssertEqual(
+            RideHorizonSummaryMetric.rangeSlot(
+                range: range, temperature: temperature, showEstimatedRange: false, hasThermalWarning: false
+            ),
+            temperature
+        )
+        XCTAssertEqual(
+            RideHorizonSummaryMetric.rangeSlot(
+                range: range, temperature: temperature, showEstimatedRange: true, hasThermalWarning: true
+            ),
+            temperature,
+            "A thermal warning restores the temperature reading in the final slot"
+        )
+    }
+
     func testHorizonBackdropGeometryIsDeterministic() throws {
         let geometry = HorizonArtworkGeometry.shared
         XCTAssertEqual(geometry.stars.count, 61)
@@ -321,18 +377,21 @@ final class RideCockpitTests: XCTestCase {
             vehicleKind: .electricUnicycle
         )
         XCTAssertEqual(eucDefaults, mobileDefaultRideDisplayPreferences(vehicleKind: .electricUnicycle))
+        XCTAssertTrue(eucDefaults.showEstimatedRange)
 
         let vescDefaults = try database.rideDisplayPreferences(
             deviceIdentity: "vesc-device-test-\(UUID().uuidString)",
             vehicleKind: .onewheel
         )
         XCTAssertEqual(vescDefaults, mobileDefaultRideDisplayPreferences(vehicleKind: .onewheel))
+        XCTAssertTrue(vescDefaults.showEstimatedRange)
 
         let custom = MobileRideDisplayPreferencesDto(
             faceStyle: .horizon,
             palette: .graphiteSignal,
             tiles: [.power, .packVoltage, .power, .controllerTemperature],
             showSessionStrip: false,
+            showEstimatedRange: false,
             alarmHeadroomPermille: 900
         )
         let saved = try database.saveRideDisplayPreferences(
@@ -343,6 +402,7 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(saved.palette, .graphiteSignal)
         XCTAssertEqual(saved.tiles, [.power, .packVoltage, .controllerTemperature])
         XCTAssertFalse(saved.showSessionStrip)
+        XCTAssertFalse(saved.showEstimatedRange)
         XCTAssertEqual(saved.alarmHeadroomPermille, 500)
 
         let reloaded = try database.rideDisplayPreferences(

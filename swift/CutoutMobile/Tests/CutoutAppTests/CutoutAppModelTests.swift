@@ -5097,6 +5097,7 @@ extension CutoutAppModelTests {
             palette: .trailPine,
             tiles: [.power, .packVoltage, .batteryCurrent, .controllerTemperature],
             showSessionStrip: false,
+            showEstimatedRange: false,
             alarmHeadroomPermille: 200
         )
         model1.saveRideDisplayPreferences(customized)
@@ -5143,6 +5144,7 @@ extension CutoutAppModelTests {
             palette: .graphiteSignal,
             tiles: [.packVoltage, .batteryCurrent, .motorCurrent, .controllerTemperature],
             showSessionStrip: true,
+            showEstimatedRange: true,
             alarmHeadroomPermille: 250
         )
         model3.saveRideDisplayPreferences(updatedForDevice)

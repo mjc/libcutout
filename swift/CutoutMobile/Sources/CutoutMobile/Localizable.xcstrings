@@ -4519,6 +4519,22 @@
         }
       }
     },
+    "ride.display.show_estimated_range": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show estimated range"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar autonomía estimada"
+          }
+        }
+      }
+    },
     "ride.display.tile.move_down": {
       "localizations": {
         "en": {

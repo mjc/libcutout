@@ -285,7 +285,8 @@ struct VescRideScreenView: View {
             vescSnapshot: liveSnapshot,
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
-            speedUnit: speedUnit
+            speedUnit: speedUnit,
+            now: now
         )
         let batteryPercent = (liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated).map {
             Int($0.value)
@@ -363,6 +364,7 @@ struct VescRideScreenView: View {
             temperatureMetric: summary.temperature,
             additionalTiles: additionalTiles,
             showSessionStrip: preferences.showSessionStrip,
+            showEstimatedRange: preferences.showEstimatedRange,
             rideDistanceMillimetres: isTelemetryStale
                 ? nil : (rideDistanceMillimetres ?? liveSnapshot?.tripDistance?.value),
             sessionPeaks: sessionPeaks,

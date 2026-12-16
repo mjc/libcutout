@@ -169,7 +169,8 @@ struct EucRideScreenView: View {
             legacyTiles: dashboardTiles,
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
-            speedUnit: speedUnit
+            speedUnit: speedUnit,
+            now: now
         )
         let gpsText = gpsSpeedTile.metricValue == .unavailable ? nil : gpsSpeedTile.value
         let heroSpeed = RideCockpitHeroSpeed.from(
@@ -241,6 +242,7 @@ struct EucRideScreenView: View {
             temperatureMetric: summary.temperature,
             additionalTiles: additionalTiles,
             showSessionStrip: preferences.showSessionStrip,
+            showEstimatedRange: preferences.showEstimatedRange,
             rideDistanceMillimetres: resolvedRideDistanceMm,
             sessionPeaks: sessionPeaks,
             speedUnit: speedUnit,

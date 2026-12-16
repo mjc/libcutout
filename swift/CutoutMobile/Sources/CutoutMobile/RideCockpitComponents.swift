@@ -557,13 +557,13 @@ public enum RideCockpitTelemetryFormatter {
         legacyTiles: [PevDashboardTile] = [],
         rideDistanceMillimetres: UInt64? = nil,
         isStale: Bool,
-        speedUnit: String = RideUnits.speedUnit
+        speedUnit: String = RideUnits.speedUnit,
+        now: MonotonicMilliseconds = MonotonicMilliseconds(0)
     ) -> (trip: RideHorizonSummaryMetric, power: RideHorizonSummaryMetric, temperature: RideHorizonSummaryMetric) {
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
         let emptyLocation = PhoneLocationReadback(
             snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
         )
-        let now = MonotonicMilliseconds(0)
 
         let tripReading: RideCockpitTileReading = {
             if let preservedTripMm = rideDistanceMillimetres ?? vescSnapshot?.tripDistance?.value
@@ -589,16 +589,44 @@ public enum RideCockpitTelemetryFormatter {
 
         let liveMetrics: [RideCockpitTileReading]
         if vescSnapshot != nil || telemetry != nil {
-            liveMetrics = tileReadings(
-                for: [.power, .temperature],
-                vescSnapshot: vescSnapshot,
-                telemetry: telemetry,
-                bmsSnapshot: nil,
-                phoneLocation: emptyLocation,
-                now: now,
-                isStale: isStale,
+            let power = tileReadings(
+                for: [.power], vescSnapshot: vescSnapshot, telemetry: telemetry,
+                bmsSnapshot: nil, phoneLocation: emptyLocation, now: now, isStale: isStale,
                 rideDistanceMillimetres: rideDistanceMillimetres
             )
+            let freshTemperatures: [Int32] = {
+                guard !isStale else { return [] }
+                var values: [Int32] = []
+                if telemetry == nil, let vescSnapshot {
+                    if RideDisplayPolicy.telemetryIsFresh(observedAt: vescSnapshot.lastUpdate, now: now) {
+                        values += [vescSnapshot.controllerTemperature?.value, vescSnapshot.motorTemperature?.value]
+                            .compactMap { $0 }
+                    }
+                }
+                if let telemetry {
+                    let sources: [(Temperature?, MonotonicMilliseconds?)] = [
+                        (telemetry.controllerTemperature, telemetry.controllerTemperatureObservedAt),
+                        (telemetry.motorTemperature, telemetry.motorTemperatureObservedAt),
+                        (telemetry.batteryTemperature, telemetry.batteryTemperatureObservedAt),
+                    ]
+                    values += sources.compactMap { temperature, observedAt in
+                        guard RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now) else { return nil }
+                        return temperature?.value
+                    }
+                }
+                return values
+            }()
+            let temperature: RideCockpitTileReading
+            if let maxTemp = freshTemperatures.max() {
+                temperature = availableReading(
+                    kind: .temperature,
+                    value: RideUnits.temperatureText(millicelsius: maxTemp, fractionDigits: 0),
+                    unit: RideUnits.temperatureUnit
+                )
+            } else {
+                temperature = unavailableReading(kind: .temperature)
+            }
+            liveMetrics = power + [temperature]
         } else {
             liveMetrics = tileReadings(
                 for: [.power, .temperature],

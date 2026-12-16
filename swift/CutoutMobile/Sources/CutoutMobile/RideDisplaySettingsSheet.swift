@@ -157,6 +157,24 @@ public struct RideDisplaySettingsView: View {
 
                 Section {
                     HorizonFlatRow(
+                        title: pevLocalizedText("ride.display.show_estimated_range"),
+                        leading: {
+                            Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                                .foregroundStyle(RideHorizonTheme.peach)
+                        },
+                        trailing: {
+                            Toggle(
+                                pevLocalizedText("ride.display.show_estimated_range"),
+                                isOn: Binding(
+                                    get: { preferences.showEstimatedRange },
+                                    set: { enabled in update { $0.showEstimatedRange = enabled } }
+                                )
+                            )
+                            .labelsHidden()
+                            .accessibilityIdentifier("ride.display.show-estimated-range")
+                        }
+                    )
+                    HorizonFlatRow(
                         title: pevLocalizedText("ride.display.session_strip"),
                         leading: {
                             Image(systemName: "rectangle.bottomthird.inset.filled").foregroundStyle(
