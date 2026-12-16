@@ -176,86 +176,67 @@ fn update_peak<T: Copy + Ord>(peak: &mut Option<RidePeakObservation<T>>, at_ms: 
     }
 }
 
-#[derive(Clone, Copy)]
-struct DutySpan {
-    start_ms: u64,
-    end_ms: u64,
-    pwm_permille: u16,
-}
-
+/// The integrated PWM between sample boundaries is linear. Its one-second
+/// difference can only peak when either end of the window crosses a sample.
+/// Use prefix areas so each candidate takes two binary searches, even on long rides.
 fn highest_supported_duty_interval(
     samples: &[RidePeakSample],
     max_gap_ms: u64,
 ) -> Option<SustainedDutyPeak> {
-    let spans: Vec<_> = samples
-        .windows(2)
-        .filter_map(|pair| {
-            let [start, end] = pair else {
-                return None;
-            };
-            let pwm = start.pwm_permille.filter(|pwm| *pwm <= 1_000)?;
-            end.pwm_permille.filter(|pwm| *pwm <= 1_000)?;
-            let elapsed = end.elapsed_ms.checked_sub(start.elapsed_ms)?;
-            (elapsed > 0 && elapsed <= max_gap_ms && start.segment_id == end.segment_id).then_some(
-                DutySpan {
-                    start_ms: start.elapsed_ms,
-                    end_ms: end.elapsed_ms,
-                    pwm_permille: pwm,
-                },
-            )
-        })
-        .collect();
-
-    let mut best: Option<SustainedDutyPeak> = None;
-    for (index, first) in spans.iter().enumerate() {
-        let mut run_end = first.end_ms;
-        let mut run_spans = vec![*first];
-        for span in spans.iter().skip(index + 1) {
-            if span.start_ms != run_end {
-                break;
-            }
-            run_end = span.end_ms;
-            run_spans.push(*span);
-        }
-        if run_end.saturating_sub(first.start_ms) < DUTY_WINDOW_MS {
+    let mut best: Option<(u128, u64)> = None;
+    let mut areas = Vec::new();
+    let runs = samples.chunk_by(|left, right| {
+        let step = right.elapsed_ms.saturating_sub(left.elapsed_ms);
+        (1..=max_gap_ms).contains(&step)
+            && left.segment_id == right.segment_id
+            && left.pwm_permille.is_some_and(|pwm| pwm <= 1_000)
+            && right.pwm_permille.is_some_and(|pwm| pwm <= 1_000)
+    });
+    for run in runs {
+        let first = run[0].elapsed_ms;
+        let last = run[run.len() - 1].elapsed_ms;
+        if last - first < DUTY_WINDOW_MS {
             continue;
         }
-
-        let mut candidates = vec![first.start_ms, run_end - DUTY_WINDOW_MS];
-        for span in &run_spans {
-            candidates.push(span.start_ms);
-            candidates.push(span.end_ms.saturating_sub(DUTY_WINDOW_MS));
+        areas.clear();
+        let mut area = 0_u128;
+        areas.push(area);
+        for pair in run.windows(2) {
+            area += duty_area(pair[0], pair[1].elapsed_ms);
+            areas.push(area);
         }
-        candidates.sort_unstable();
-        candidates.dedup();
-        for start_ms in candidates {
-            let Some(end_ms) = start_ms.checked_add(DUTY_WINDOW_MS) else {
-                continue;
-            };
-            if start_ms < first.start_ms || end_ms > run_end {
-                continue;
-            }
-            let weighted_pwm_ms: u128 = run_spans
-                .iter()
-                .map(|span| {
-                    let overlap_start = start_ms.max(span.start_ms);
-                    let overlap_end = end_ms.min(span.end_ms);
-                    u128::from(overlap_end.saturating_sub(overlap_start))
-                        * u128::from(span.pwm_permille)
-                })
-                .sum();
-            let average =
-                u16::try_from(weighted_pwm_ms / u128::from(DUTY_WINDOW_MS)).unwrap_or(1_000);
-            if best.is_none_or(|current| average > current.average_pwm_permille) {
-                best = Some(SustainedDutyPeak {
-                    start_ms,
-                    end_ms,
-                    average_pwm_permille: average,
-                });
+        let integral = |at_ms: u64| {
+            let i = run.partition_point(|p| p.elapsed_ms <= at_ms) - 1;
+            areas[i] + duty_area(run[i], at_ms)
+        };
+        for point in run {
+            for start in [
+                point.elapsed_ms,
+                point.elapsed_ms.saturating_sub(DUTY_WINDOW_MS),
+            ] {
+                if start < first || start > last - DUTY_WINDOW_MS {
+                    continue;
+                }
+                let weighted = integral(start + DUTY_WINDOW_MS) - integral(start);
+                if best
+                    .is_none_or(|(prior, at)| weighted > prior || (weighted == prior && start < at))
+                {
+                    best = Some((weighted, start));
+                }
             }
         }
     }
-    best
+    best.map(|(weighted, start_ms)| SustainedDutyPeak {
+        start_ms,
+        end_ms: start_ms + DUTY_WINDOW_MS,
+        average_pwm_permille: u16::try_from(weighted / u128::from(DUTY_WINDOW_MS)).unwrap_or(1_000),
+    })
+}
+
+fn duty_area(sample: RidePeakSample, until_ms: u64) -> u128 {
+    // Only supported runs of valid samples reach this integration step.
+    u128::from(sample.pwm_permille.expect("validated duty interval"))
+        * u128::from(until_ms - sample.elapsed_ms)
 }
 
 #[cfg(test)]
@@ -276,6 +257,35 @@ mod tests {
             wheel_speed_mm_per_s,
             gps_speed_mm_per_s,
         }
+    }
+
+    #[test]
+    fn long_ride_compares_exact_areas_before_rounding_and_keeps_the_earliest_tie() {
+        let mut input: Vec<_> = (0..=36_000)
+            .map(|i| sample(i * 100, Some(400), None, None))
+            .collect();
+        input[35_999].pwm_permille = Some(401);
+        let peak = compute_ride_peaks(&input, RidePeakConfig::default())
+            .sustained_duty_peak
+            .unwrap();
+        assert_eq!(peak.average_pwm_permille, 400);
+        assert_eq!(peak.start_ms, 3_599_000);
+    }
+
+    #[test]
+    fn simultaneous_pause_and_restart_do_not_join_adjacent_windows() {
+        let mut input: Vec<_> = (0..=5)
+            .map(|i| sample(i * 100, Some(900), None, None))
+            .collect();
+        input.extend((5..=10).map(|i| RidePeakSample {
+            segment_id: 2,
+            ..sample(i * 100, Some(800), None, None)
+        }));
+        assert!(
+            compute_ride_peaks(&input, RidePeakConfig::default())
+                .sustained_duty_peak
+                .is_none()
+        );
     }
 
     #[test]
