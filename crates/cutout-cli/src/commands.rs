@@ -3353,6 +3353,9 @@ fn print_vesc_reply_summary(reply: &VescReadOnlyReply) {
             battery_cells = config.battery_cells.get(),
             "vesc motor config"
         ),
+        VescReadOnlyReply::UnsupportedMotorConfig { signature } => {
+            info!(signature, "vesc motor configuration schema is unsupported");
+        }
         VescReadOnlyReply::MotorSetupConfig(geometry) => info!(
             motor_pole_pairs = geometry.motor_pole_pairs.get(),
             gear_ratio_denominator = geometry.gear_ratio_denominator.get(),
@@ -3415,6 +3418,10 @@ fn vesc_reply_json(reply: &VescReadOnlyReply) -> serde_json::Value {
             "wheel_circumference_mm": config.speed_geometry.map(|geometry| geometry.wheel_circumference.as_millimetres()),
             "battery_type": format!("{:?}", config.battery_type),
             "battery_cells": config.battery_cells.get(),
+        }),
+        VescReadOnlyReply::UnsupportedMotorConfig { signature } => serde_json::json!({
+            "type": "vesc_unsupported_motor_config",
+            "signature": signature,
         }),
         VescReadOnlyReply::MotorSetupConfig(geometry) => serde_json::json!({
             "type": "vesc_motor_setup_config",
@@ -8095,6 +8102,21 @@ mod tests {
         ] {
             assert_eq!(command_kind_name(kind), expected);
         }
+    }
+
+    #[test]
+    fn unsupported_vesc_motor_config_remains_explicit_in_json() {
+        let reply = VescReadOnlyReply::UnsupportedMotorConfig {
+            signature: 0x1234_abcd,
+        };
+
+        assert_eq!(
+            vesc_reply_json(&reply),
+            serde_json::json!({
+                "type": "vesc_unsupported_motor_config",
+                "signature": 0x1234_abcd_u32,
+            })
+        );
     }
 
     #[test]
