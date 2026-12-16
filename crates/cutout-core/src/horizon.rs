@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use crate::{FootpadContactState, FootpadTelemetry, VehicleKind};
+use crate::{ChargeMode, FootpadContactState, FootpadTelemetry, RideOperatingState, VehicleKind};
 
 /// The Horizon Balance presentation is used by self-balancing wheel vehicles.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -584,6 +584,275 @@ pub fn project_horizon_footpad_ridge(
     }
 }
 
+/// Telemetry and connection link condition for Horizon operating state display.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HorizonConnectionCondition {
+    /// Fresh telemetry stream is active.
+    #[default]
+    Live,
+    /// Establishing initial BLE transport.
+    Connecting,
+    /// Connected and verified, awaiting the first telemetry frame.
+    WaitingForData,
+    /// Re-establishing a dropped connection.
+    Reconnecting,
+    /// Last telemetry sample aged past the freshness budget.
+    DataStale,
+    /// Transport link dropped after having been live.
+    SignalLost,
+}
+
+/// Rider-facing Horizon operating state label.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonOperatingLabel {
+    /// Refloat package ready before rider engagement.
+    Ready,
+    /// Upright self-balancing at zero speed.
+    Balancing,
+    /// Explicitly parked or dismounted.
+    Parked,
+    /// External charger connected and charging below 100%.
+    Charging,
+    /// External charger connected at 100%.
+    BatteryFull,
+    /// Charging stopped while remaining stationary.
+    ChargingStopped,
+    /// Moving with positive draw (or unknown moving power).
+    Riding,
+    /// Moving with zero electrical power.
+    Coasting,
+    /// Moving with negative regenerative power.
+    Regen,
+    /// Stationary without parked or engagement evidence.
+    Stopped,
+    /// Stationary with measurable positive electrical draw.
+    IdleDraw,
+    /// Connecting to vehicle.
+    Connecting,
+    /// Waiting for first telemetry frame.
+    WaitingForData,
+    /// Telemetry aged past freshness window.
+    DataStale,
+    /// Telemetry link dropped.
+    SignalLost,
+    /// Attempting to reconnect.
+    Reconnecting,
+    /// First fresh frame after an offline/stale interval.
+    SignalRestored,
+}
+
+impl HorizonOperatingLabel {
+    /// Exact user-facing label matching the interactive Horizon states study.
+    #[must_use]
+    pub const fn display_text(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::Balancing => "Balancing",
+            Self::Parked => "Parked",
+            Self::Charging => "Charging",
+            Self::BatteryFull => "Battery full",
+            Self::ChargingStopped => "Charging stopped",
+            Self::Riding => "Riding",
+            Self::Coasting => "Coasting",
+            Self::Regen => "Regen",
+            Self::Stopped => "Stopped",
+            Self::IdleDraw => "Idle draw",
+            Self::Connecting => "Connecting",
+            Self::WaitingForData => "Waiting for data",
+            Self::DataStale => "Data stale",
+            Self::SignalLost => "Signal lost",
+            Self::Reconnecting => "Reconnecting",
+            Self::SignalRestored => "Signal restored",
+        }
+    }
+}
+
+/// Inputs required to evaluate Horizon's operating-state presentation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonOperatingInput {
+    /// Link/freshness state for the telemetry stream.
+    pub condition: HorizonConnectionCondition,
+    /// Vehicle category selecting Balance vs Drive semantics.
+    pub vehicle_kind: VehicleKind,
+    /// Protocol-decoded operating state when fresh.
+    pub operating_state: Option<RideOperatingState>,
+    /// Normalized charge mode when fresh.
+    pub charge_mode: Option<ChargeMode>,
+    /// Unsigned speed magnitude in millimetres per second when fresh.
+    pub speed_mm_per_s: Option<u32>,
+    /// Signed electrical power in milliwatts (`> 0` draw, `< 0` regen).
+    pub power_milliwatts: Option<i64>,
+    /// Fresh battery percentage (`0..=100`).
+    pub battery_percent: Option<u8>,
+    /// Whether Refloat package Ready vs Parked transitions apply.
+    pub is_refloat_package: bool,
+    /// Whether either footpad contact sensor currently detects pressure.
+    pub footpad_active: bool,
+}
+
+/// Complete UI projection derived from [`HorizonOperatingTracker`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HorizonOperatingProjection {
+    /// Resolved state classification.
+    pub label: HorizonOperatingLabel,
+    /// Non-empty hero subtitle / status badge string.
+    pub display_text: &'static str,
+    /// True when live readings, warnings, and pad contact markers must be withheld.
+    pub is_missing: bool,
+    /// True when scenic colors should desaturate (`saturate(0.16)`).
+    pub is_offline_desaturated: bool,
+    /// True on the frame a fresh live sample recovers after a stale/lost/reconnecting gap.
+    pub is_restored_transition: bool,
+    /// True when the speed hero is replaced by the charging percentage arc.
+    pub uses_charge_hero: bool,
+    /// True when the upper instrument row displays Pack voltage + Charge power/Battery.
+    pub uses_charge_panel: bool,
+    /// True when charging is active and below 100% (animates road spark).
+    pub charge_spark_active: bool,
+    /// True while riding/coasting/regenerating; false clears scenic road traveler motion.
+    pub is_moving: bool,
+    /// True when engagement/balancing should keep footpad ridge glow active (`800ms` settle).
+    pub pad_glow_engaged: bool,
+}
+
+/// Stateful per-connection tracker distinguishing `Ready` vs `Parked`,
+/// `Charging stopped` after unplugging/halting, and signal recovery transitions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonOperatingTracker {
+    has_engaged: bool,
+    was_charging: bool,
+    was_offline: bool,
+}
+
+impl HorizonOperatingTracker {
+    /// Creates a clean tracker for a new connection attempt.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            has_engaged: false,
+            was_charging: false,
+            was_offline: false,
+        }
+    }
+
+    /// Resets session history on disconnect or device switch.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Resolves the next operating state without discarding prior engagement or charging
+    /// continuity across temporary link loss.
+    pub fn update(&mut self, input: HorizonOperatingInput) -> HorizonOperatingProjection {
+        let missing_label = match input.condition {
+            HorizonConnectionCondition::Live => None,
+            HorizonConnectionCondition::Connecting => Some(HorizonOperatingLabel::Connecting),
+            HorizonConnectionCondition::WaitingForData => {
+                Some(HorizonOperatingLabel::WaitingForData)
+            }
+            HorizonConnectionCondition::Reconnecting => Some(HorizonOperatingLabel::Reconnecting),
+            HorizonConnectionCondition::DataStale => Some(HorizonOperatingLabel::DataStale),
+            HorizonConnectionCondition::SignalLost => Some(HorizonOperatingLabel::SignalLost),
+        };
+        if let Some(label) = missing_label {
+            if !matches!(input.condition, HorizonConnectionCondition::Connecting) {
+                self.was_offline = true;
+            }
+            return HorizonOperatingProjection {
+                label,
+                display_text: label.display_text(),
+                is_missing: true,
+                is_offline_desaturated: true,
+                is_restored_transition: false,
+                uses_charge_hero: false,
+                uses_charge_panel: false,
+                charge_spark_active: false,
+                is_moving: false,
+                pad_glow_engaged: false,
+            };
+        }
+
+        let is_restored_transition = self.was_offline;
+        self.was_offline = false;
+
+        let moving = input.speed_mm_per_s.is_some_and(|speed| speed > 0);
+        let explicitly_charging = !moving
+            && (input.operating_state == Some(RideOperatingState::Charging)
+                || input.charge_mode == Some(ChargeMode::Charging));
+        let explicitly_engaged =
+            moving || input.operating_state == Some(RideOperatingState::Riding);
+
+        let label = if explicitly_charging {
+            self.was_charging = true;
+            if input.battery_percent == Some(100) {
+                HorizonOperatingLabel::BatteryFull
+            } else {
+                HorizonOperatingLabel::Charging
+            }
+        } else if explicitly_engaged {
+            self.has_engaged = true;
+            self.was_charging = false;
+            if moving {
+                match input.power_milliwatts {
+                    Some(mw) if mw < 0 => HorizonOperatingLabel::Regen,
+                    Some(0) => HorizonOperatingLabel::Coasting,
+                    _ => HorizonOperatingLabel::Riding,
+                }
+            } else if horizon_ride_mode(input.vehicle_kind) == HorizonRideMode::Balance {
+                HorizonOperatingLabel::Balancing
+            } else {
+                HorizonOperatingLabel::Stopped
+            }
+        } else if self.was_charging
+            && (input.charge_mode == Some(ChargeMode::NotCharging)
+                || input.operating_state.is_some())
+        {
+            HorizonOperatingLabel::ChargingStopped
+        } else if input.operating_state == Some(RideOperatingState::Parked) {
+            if input.is_refloat_package && (!self.has_engaged || input.footpad_active) {
+                HorizonOperatingLabel::Ready
+            } else {
+                HorizonOperatingLabel::Parked
+            }
+        } else if input.power_milliwatts.is_some_and(|mw| mw > 0) {
+            HorizonOperatingLabel::IdleDraw
+        } else {
+            HorizonOperatingLabel::Stopped
+        };
+
+        HorizonOperatingProjection {
+            label,
+            display_text: label.display_text(),
+            is_missing: false,
+            is_offline_desaturated: false,
+            is_restored_transition,
+            uses_charge_hero: matches!(
+                label,
+                HorizonOperatingLabel::Charging | HorizonOperatingLabel::BatteryFull
+            ),
+            uses_charge_panel: matches!(
+                label,
+                HorizonOperatingLabel::Charging
+                    | HorizonOperatingLabel::BatteryFull
+                    | HorizonOperatingLabel::ChargingStopped
+            ),
+            charge_spark_active: label == HorizonOperatingLabel::Charging,
+            is_moving: matches!(
+                label,
+                HorizonOperatingLabel::Riding
+                    | HorizonOperatingLabel::Coasting
+                    | HorizonOperatingLabel::Regen
+            ),
+            pad_glow_engaged: matches!(
+                label,
+                HorizonOperatingLabel::Balancing
+                    | HorizonOperatingLabel::Riding
+                    | HorizonOperatingLabel::Coasting
+                    | HorizonOperatingLabel::Regen
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -825,6 +1094,144 @@ mod tests {
         assert_eq!(
             HorizonSkyTime::from_storage_key("dusk"),
             Some(HorizonSkyTime::Dusk)
+        );
+    }
+
+    #[test]
+    fn refloat_ready_balancing_and_parked_follow_engagement_history() {
+        let mut tracker = HorizonOperatingTracker::new();
+        let ready = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Onewheel,
+            operating_state: Some(RideOperatingState::Parked),
+            speed_mm_per_s: Some(0),
+            is_refloat_package: true,
+            footpad_active: true,
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(ready.label, HorizonOperatingLabel::Ready);
+        assert!(!ready.pad_glow_engaged);
+
+        let balancing = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Onewheel,
+            operating_state: Some(RideOperatingState::Riding),
+            speed_mm_per_s: Some(0),
+            power_milliwatts: Some(42_000),
+            is_refloat_package: true,
+            footpad_active: true,
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(balancing.label, HorizonOperatingLabel::Balancing);
+        assert!(balancing.pad_glow_engaged);
+        assert!(!balancing.is_moving);
+
+        let parked = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Onewheel,
+            operating_state: Some(RideOperatingState::Parked),
+            speed_mm_per_s: Some(0),
+            is_refloat_package: true,
+            footpad_active: false,
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(parked.label, HorizonOperatingLabel::Parked);
+        assert!(!parked.pad_glow_engaged);
+    }
+
+    #[test]
+    fn charging_full_and_interrupted_preserve_battery_and_survive_link_loss() {
+        let mut tracker = HorizonOperatingTracker::new();
+        let charging = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::ElectricUnicycle,
+            operating_state: Some(RideOperatingState::Charging),
+            charge_mode: Some(ChargeMode::Charging),
+            speed_mm_per_s: Some(0),
+            battery_percent: Some(68),
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(charging.label, HorizonOperatingLabel::Charging);
+        assert!(charging.uses_charge_hero);
+        assert!(charging.charge_spark_active);
+
+        let lost = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::SignalLost,
+            vehicle_kind: VehicleKind::ElectricUnicycle,
+            ..HorizonOperatingInput::default()
+        });
+        assert!(lost.is_missing);
+        assert!(lost.is_offline_desaturated);
+
+        let ended = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::ElectricUnicycle,
+            operating_state: Some(RideOperatingState::Parked),
+            charge_mode: Some(ChargeMode::NotCharging),
+            speed_mm_per_s: Some(0),
+            battery_percent: Some(68),
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(ended.label, HorizonOperatingLabel::ChargingStopped);
+        assert!(ended.is_restored_transition);
+        assert!(!ended.uses_charge_hero);
+        assert!(ended.uses_charge_panel);
+
+        let full = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::ElectricUnicycle,
+            operating_state: Some(RideOperatingState::Charging),
+            charge_mode: Some(ChargeMode::Charging),
+            speed_mm_per_s: Some(0),
+            battery_percent: Some(100),
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(full.label, HorizonOperatingLabel::BatteryFull);
+        assert!(full.uses_charge_hero);
+        assert!(!full.charge_spark_active);
+    }
+
+    #[test]
+    fn riding_power_flow_and_stopped_states_match_motion_and_power() {
+        let mut tracker = HorizonOperatingTracker::new();
+        assert_eq!(
+            tracker
+                .update(HorizonOperatingInput {
+                    condition: HorizonConnectionCondition::Live,
+                    vehicle_kind: VehicleKind::Eskate,
+                    operating_state: Some(RideOperatingState::Riding),
+                    speed_mm_per_s: Some(8_000),
+                    power_milliwatts: Some(0),
+                    ..HorizonOperatingInput::default()
+                })
+                .label,
+            HorizonOperatingLabel::Coasting
+        );
+        assert_eq!(
+            tracker
+                .update(HorizonOperatingInput {
+                    condition: HorizonConnectionCondition::Live,
+                    vehicle_kind: VehicleKind::Eskate,
+                    operating_state: Some(RideOperatingState::Riding),
+                    speed_mm_per_s: Some(6_000),
+                    power_milliwatts: Some(-640_000),
+                    ..HorizonOperatingInput::default()
+                })
+                .label,
+            HorizonOperatingLabel::Regen
+        );
+        assert_eq!(
+            tracker
+                .update(HorizonOperatingInput {
+                    condition: HorizonConnectionCondition::Live,
+                    vehicle_kind: VehicleKind::Eskate,
+                    operating_state: Some(RideOperatingState::Standing),
+                    speed_mm_per_s: Some(0),
+                    power_milliwatts: Some(18_000),
+                    ..HorizonOperatingInput::default()
+                })
+                .label,
+            HorizonOperatingLabel::IdleDraw
         );
     }
 }

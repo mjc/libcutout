@@ -3,16 +3,18 @@
 use std::sync::{Arc, Mutex};
 
 use cutout_core::{
-    FootpadContactState, FootpadTelemetry, HorizonFootpadContactSummary, HorizonFootpadRidgeMode,
+    ChargeMode, FootpadContactState, FootpadTelemetry, HorizonConnectionCondition,
+    HorizonFootpadContactSummary, HorizonFootpadRidgeMode, HorizonOperatingInput,
+    HorizonOperatingLabel, HorizonOperatingProjection, HorizonOperatingTracker,
     HorizonPowerFlowState, HorizonRideMode, HorizonScenePreferences, HorizonSeason, HorizonSkyTime,
-    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker, VehicleKind,
-    estimate_ride_efficiency, horizon_ride_mode, project_horizon_footpad_ridge,
-    project_horizon_power_flow,
+    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
+    RideOperatingState as CoreRideOperatingState, VehicleKind, estimate_ride_efficiency,
+    horizon_ride_mode, project_horizon_footpad_ridge, project_horizon_power_flow,
 };
 
 use crate::{
-    MobileFootpadTelemetryDto, MobileRideDatabaseError, MobileVehicleKindDto, RideDatabaseHandle,
-    map_ride_database_error,
+    MobileChargeModeDto, MobileFootpadTelemetryDto, MobileRideDatabaseError, MobileVehicleKindDto,
+    RideDatabaseHandle, RideOperatingState, map_ride_database_error,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -280,6 +282,184 @@ impl From<MobileHorizonScenePreferencesDto> for HorizonScenePreferences {
             sky_time: v.sky_time.into(),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonConnectionConditionDto {
+    Live,
+    Connecting,
+    WaitingForData,
+    Reconnecting,
+    DataStale,
+    SignalLost,
+}
+
+impl From<MobileHorizonConnectionConditionDto> for HorizonConnectionCondition {
+    fn from(v: MobileHorizonConnectionConditionDto) -> Self {
+        match v {
+            MobileHorizonConnectionConditionDto::Live => Self::Live,
+            MobileHorizonConnectionConditionDto::Connecting => Self::Connecting,
+            MobileHorizonConnectionConditionDto::WaitingForData => Self::WaitingForData,
+            MobileHorizonConnectionConditionDto::Reconnecting => Self::Reconnecting,
+            MobileHorizonConnectionConditionDto::DataStale => Self::DataStale,
+            MobileHorizonConnectionConditionDto::SignalLost => Self::SignalLost,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonOperatingLabelDto {
+    Ready,
+    Balancing,
+    Parked,
+    Charging,
+    BatteryFull,
+    ChargingStopped,
+    Riding,
+    Coasting,
+    Regen,
+    Stopped,
+    IdleDraw,
+    Connecting,
+    WaitingForData,
+    DataStale,
+    SignalLost,
+    Reconnecting,
+    SignalRestored,
+}
+
+impl From<HorizonOperatingLabel> for MobileHorizonOperatingLabelDto {
+    fn from(v: HorizonOperatingLabel) -> Self {
+        match v {
+            HorizonOperatingLabel::Ready => Self::Ready,
+            HorizonOperatingLabel::Balancing => Self::Balancing,
+            HorizonOperatingLabel::Parked => Self::Parked,
+            HorizonOperatingLabel::Charging => Self::Charging,
+            HorizonOperatingLabel::BatteryFull => Self::BatteryFull,
+            HorizonOperatingLabel::ChargingStopped => Self::ChargingStopped,
+            HorizonOperatingLabel::Riding => Self::Riding,
+            HorizonOperatingLabel::Coasting => Self::Coasting,
+            HorizonOperatingLabel::Regen => Self::Regen,
+            HorizonOperatingLabel::Stopped => Self::Stopped,
+            HorizonOperatingLabel::IdleDraw => Self::IdleDraw,
+            HorizonOperatingLabel::Connecting => Self::Connecting,
+            HorizonOperatingLabel::WaitingForData => Self::WaitingForData,
+            HorizonOperatingLabel::DataStale => Self::DataStale,
+            HorizonOperatingLabel::SignalLost => Self::SignalLost,
+            HorizonOperatingLabel::Reconnecting => Self::Reconnecting,
+            HorizonOperatingLabel::SignalRestored => Self::SignalRestored,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonOperatingProjectionDto {
+    pub label: MobileHorizonOperatingLabelDto,
+    pub display_text: String,
+    pub is_missing: bool,
+    pub is_offline_desaturated: bool,
+    pub is_restored_transition: bool,
+    pub uses_charge_hero: bool,
+    pub uses_charge_panel: bool,
+    pub charge_spark_active: bool,
+    pub is_moving: bool,
+    pub pad_glow_engaged: bool,
+}
+
+impl From<HorizonOperatingProjection> for MobileHorizonOperatingProjectionDto {
+    fn from(v: HorizonOperatingProjection) -> Self {
+        Self {
+            label: v.label.into(),
+            display_text: v.display_text.to_owned(),
+            is_missing: v.is_missing,
+            is_offline_desaturated: v.is_offline_desaturated,
+            is_restored_transition: v.is_restored_transition,
+            uses_charge_hero: v.uses_charge_hero,
+            uses_charge_panel: v.uses_charge_panel,
+            charge_spark_active: v.charge_spark_active,
+            is_moving: v.is_moving,
+            pad_glow_engaged: v.pad_glow_engaged,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonOperatingInputDto {
+    pub condition: MobileHorizonConnectionConditionDto,
+    pub vehicle_kind: MobileVehicleKindDto,
+    pub operating_state: Option<RideOperatingState>,
+    pub charge_mode: Option<MobileChargeModeDto>,
+    pub speed_mm_per_s: Option<u32>,
+    pub power_milliwatts: Option<i64>,
+    pub battery_percent: Option<u8>,
+    pub is_refloat_package: bool,
+    pub footpad_active: bool,
+}
+
+fn core_operating_input(v: MobileHorizonOperatingInputDto) -> HorizonOperatingInput {
+    HorizonOperatingInput {
+        condition: v.condition.into(),
+        vehicle_kind: VehicleKind::from(v.vehicle_kind),
+        operating_state: v.operating_state.map(|state| match state {
+            RideOperatingState::Unknown => CoreRideOperatingState::Unknown,
+            RideOperatingState::Parked => CoreRideOperatingState::Parked,
+            RideOperatingState::Standing => CoreRideOperatingState::Standing,
+            RideOperatingState::Riding => CoreRideOperatingState::Riding,
+            RideOperatingState::Charging => CoreRideOperatingState::Charging,
+        }),
+        charge_mode: v.charge_mode.map(|mode| match mode {
+            MobileChargeModeDto::Unknown => ChargeMode::Unknown,
+            MobileChargeModeDto::Charging => ChargeMode::Charging,
+            MobileChargeModeDto::NotCharging => ChargeMode::NotCharging,
+        }),
+        speed_mm_per_s: v.speed_mm_per_s,
+        power_milliwatts: v.power_milliwatts,
+        battery_percent: v.battery_percent,
+        is_refloat_package: v.is_refloat_package,
+        footpad_active: v.footpad_active,
+    }
+}
+
+#[derive(Debug, Default, uniffi::Object)]
+pub struct MobileHorizonOperatingTrackerHandle {
+    inner: Mutex<HorizonOperatingTracker>,
+}
+
+#[uniffi::export]
+impl MobileHorizonOperatingTrackerHandle {
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn reset(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+    }
+
+    pub fn update(
+        &self,
+        input: MobileHorizonOperatingInputDto,
+    ) -> MobileHorizonOperatingProjectionDto {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .update(core_operating_input(input))
+            .into()
+    }
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_project_horizon_operating_state(
+    input: MobileHorizonOperatingInputDto,
+) -> MobileHorizonOperatingProjectionDto {
+    HorizonOperatingTracker::new()
+        .update(core_operating_input(input))
+        .into()
 }
 
 #[uniffi::export]
