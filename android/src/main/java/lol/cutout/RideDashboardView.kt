@@ -447,7 +447,14 @@ class RideDashboardView(
             else context.getString(R.string.find_pev)
         val readiness = connection?.readiness
         val snapshot = value.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
-        val dashboardProjection = snapshot?.let(::mobileRiderDashboardProjection)
+        val projection = snapshot?.let(::mobileRiderDashboardProjection)
+        val metrics = projection?.dashboardMetrics.orEmpty()
+        val powerMetric = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()
+        val preferredBatteryReading = snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated
+        val preferredBatteryObservedAt = snapshot?.let {
+            if (it.batteryLevelReported != null) it.batteryLevelReportedObservedAtMs?.milliseconds
+            else it.batteryLevelEstimatedObservedAtMs?.milliseconds
+        }
         classificationRequirement = identity?.classificationRequirement
         applicationDiscoveryFailed = when (identity?.vescApplicationQuery) {
             is MobileVescApplicationQueryStateDto.KnownUnsent,
@@ -481,6 +488,10 @@ class RideDashboardView(
         val isStaleTelemetry: Boolean
         val headroomStale: Boolean
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val inputTimes = efficiencyInputTimestamps(snapshot, powerMetric?.source)
+        val charging = snapshot?.operatingState == RideOperatingState.CHARGING ||
+            snapshot?.chargeMode?.value == MobileChargeModeDto.CHARGING
+        val efficiencyInputsFresh = !charging && inputTimes?.all { telemetrySampleIsFresh(it, nowMs) } == true
         if (activeDemo != null) {
             telemetryFresh = !activeDemo.inDropout
             traceProjection = activeDemo.traceProjection
@@ -497,36 +508,24 @@ class RideDashboardView(
                 if (snapshot != lastObservedSnapshot || observedAt != lastObservedAtMs) {
                     tracker.observeSnapshot(snapshot, observedAt)
                     val efficiency = efficiencyTracker ?: MobileRideEfficiencyTrackerHandle().also { efficiencyTracker = it }
-                    val powerMetric = dashboardProjection?.dashboardMetrics
-                        .filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
-                        .firstOrNull()
                     val powerMw = powerMetric?.power?.value
                     val speedMmPerS = snapshot.speed?.value?.value?.toLong()?.let {
                         kotlin.math.abs(it).coerceAtMost(UInt.MAX_VALUE.toLong()).toUInt()
                     }
-                    val powerSource = powerMetric?.source
-                    val sampleAt = efficiencySampleTimestamp(snapshot, powerSource)
-                    if (efficiencyInputsAreFresh(snapshot, powerSource, nowMs) && powerMw != null && speedMmPerS != null && sampleAt != null) {
-                        val batteryReading = snapshot.batteryLevelReported ?: snapshot.batteryLevelEstimated
-                        val batteryObservedAt = if (snapshot.batteryLevelReported != null) {
-                            snapshot.batteryLevelReportedObservedAtMs
-                        } else {
-                            snapshot.batteryLevelEstimatedObservedAtMs
-                        }
+                    val sampleAt = inputTimes?.maxOrNull()
+                    if (efficiencyInputsFresh && powerMw != null && speedMmPerS != null && sampleAt != null) {
                         efficiency.recordSample(
-                            sampleAt, powerMw, speedMmPerS, batteryReading?.value?.value,
-                            snapshot.packCapacityWh, batteryObservedAt?.milliseconds,
+                            sampleAt, powerMw, speedMmPerS, preferredBatteryReading?.value?.value,
+                            snapshot.packCapacityWh, preferredBatteryObservedAt,
                         )
                     } else {
                         efficiency.pause()
                     }
                     lastObservedSnapshot = snapshot
                     lastObservedAtMs = observedAt
+                } else if (!efficiencyInputsFresh) {
+                    efficiencyTracker?.pause()
                 }
-                val powerSource = dashboardProjection?.dashboardMetrics
-                    .filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
-                    .firstOrNull()?.source
-                if (!efficiencyInputsAreFresh(snapshot, powerSource, nowMs)) efficiencyTracker?.pause()
             } else {
                 efficiencyTracker?.pause()
             }
@@ -553,12 +552,8 @@ class RideDashboardView(
                 if (speedFresh) {
                     speedObservedAt?.let(::add)
                 }
-                liveSnapshot.batteryCurrentObservedAtMs?.milliseconds
-                    ?.takeIf { telemetrySampleIsFresh(it, nowMs) }?.let(::add)
-                liveSnapshot.voltageObservedAtMs?.milliseconds
-                    ?.takeIf { telemetrySampleIsFresh(it, nowMs) }?.let(::add)
-                liveSnapshot.powerObservedAtMs?.milliseconds
-                    ?.takeIf { telemetrySampleIsFresh(it, nowMs) }?.let(::add)
+                inputTimes?.filterTo(this) { telemetrySampleIsFresh(it, nowMs) }
+                preferredBatteryObservedAt?.takeIf { telemetrySampleIsFresh(it, nowMs) }?.let(::add)
                 if (headroomFresh) {
                     liveSnapshot.pwmObservedAtMs?.milliseconds
                         ?.takeIf { telemetrySampleIsFresh(it, nowMs) }
@@ -628,8 +623,6 @@ class RideDashboardView(
             }
         }
 
-        val projection = dashboardProjection
-        val metrics = projection?.dashboardMetrics.orEmpty()
         val battery = if (liveTelemetryFresh) {
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
                 .firstOrNull()?.reading
@@ -637,14 +630,7 @@ class RideDashboardView(
         val voltage = if (liveTelemetryFresh) {
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.PackVoltage>().firstOrNull()?.voltage
         } else null
-        val power = if (liveTelemetryFresh) {
-            metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()?.power
-        } else null
-        val efficiencyPowerSource = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
-            .firstOrNull()?.source
-        val efficiencyInputsFresh = liveSnapshot?.let {
-            efficiencyInputsAreFresh(it, efficiencyPowerSource, nowMs)
-        } == true
+        val power = powerMetric?.power.takeIf { liveTelemetryFresh }
         val thermal = if (liveTelemetryFresh) {
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>().firstOrNull()?.readback
         } else null
@@ -660,11 +646,6 @@ class RideDashboardView(
         val speed = speedQuantity?.text ?: "—"
         val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
             ?: context.getString(R.string.unavailable)
-        val preferredBatteryReading = liveSnapshot?.batteryLevelReported ?: liveSnapshot?.batteryLevelEstimated
-        val preferredBatteryObservedAt = liveSnapshot?.let {
-            if (it.batteryLevelReported != null) it.batteryLevelReportedObservedAtMs?.milliseconds
-            else it.batteryLevelEstimatedObservedAtMs?.milliseconds
-        }
         val freshBatteryEvidence = preferredBatteryReading?.value?.value?.toInt()?.let { percent ->
             percent <= 100 && preferredBatteryObservedAt?.let { observedAt ->
                 telemetrySampleIsFresh(observedAt, nowMs)
@@ -688,7 +669,7 @@ class RideDashboardView(
         }
         val efficiencyProjection = efficiencyTracker?.projection(
             nowMs,
-            !liveTelemetryFresh || (efficiencyInputsHaveValues(liveSnapshot, efficiencyPowerSource) && !efficiencyInputsFresh),
+            !liveTelemetryFresh || !efficiencyInputsFresh,
         )
         val distanceIsMetric = RideMetricFormatting.speedUnit(context).startsWith("km", ignoreCase = true)
         val efficiencyText = when (efficiencyProjection?.status) {
@@ -703,15 +684,10 @@ class RideDashboardView(
                 } ?: context.getString(R.string.ride_efficiency_unavailable)
             }
         }
-        val rangeText = when (efficiencyProjection?.status) {
-            MobileRideEfficiencyStatusDto.LEARNING -> {
-                if ((liveSnapshot?.packCapacityWh ?: 0U) > 0U && freshBatteryEvidence) {
-                    context.getString(R.string.ride_efficiency_learning)
-                } else {
-                    context.getString(R.string.ride_efficiency_unavailable)
-                }
-            }
-            MobileRideEfficiencyStatusDto.READY -> efficiencyProjection.estimatedRangeMeters?.let {
+        val rangeEligible = (liveSnapshot?.packCapacityWh ?: 0U) > 0U && freshBatteryEvidence
+        val rangeText = when (efficiencyProjection?.status.takeIf { rangeEligible }) {
+            MobileRideEfficiencyStatusDto.LEARNING -> context.getString(R.string.ride_efficiency_learning)
+            MobileRideEfficiencyStatusDto.READY -> efficiencyProjection?.estimatedRangeMeters?.let {
                 val distance = RideMetricFormatting.distance(context, it.toDouble())
                 context.getString(R.string.ride_range_approximation, distance)
             } ?: context.getString(R.string.ride_efficiency_unavailable)
@@ -720,12 +696,8 @@ class RideDashboardView(
             null,
             -> context.getString(R.string.ride_efficiency_unavailable)
         }
-        val efficiencyIsStale = snapshot != null && (
-            !liveTelemetryFresh ||
-                (snapshot.operatingState != RideOperatingState.CHARGING &&
-                    snapshot.chargeMode?.value != MobileChargeModeDto.CHARGING &&
-                    efficiencyInputsHaveValues(snapshot, efficiencyPowerSource) && !efficiencyInputsFresh)
-            )
+        val efficiencyIsStale = snapshot != null &&
+            (!liveTelemetryFresh || (!charging && inputTimes != null && !efficiencyInputsFresh))
 
         val guidanceWarning = if (headroomFresh &&
             (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC) &&
@@ -2197,27 +2169,6 @@ class RideDashboardView(
         if (snapshot.speed == null) return null
         return listOf(speedAt) + powerAt
     }
-
-    private fun efficiencyInputsHaveValues(
-        snapshot: MobileTelemetrySnapshotDto?,
-        powerSource: MobileRiderPowerSourceDto?,
-    ): Boolean = efficiencyInputTimestamps(snapshot, powerSource) != null
-
-    private fun efficiencyInputsAreFresh(
-        snapshot: MobileTelemetrySnapshotDto,
-        powerSource: MobileRiderPowerSourceDto?,
-        nowMs: ULong,
-    ): Boolean {
-        val timestamps = efficiencyInputTimestamps(snapshot, powerSource) ?: return false
-        return snapshot.operatingState != RideOperatingState.CHARGING &&
-            snapshot.chargeMode?.value != MobileChargeModeDto.CHARGING &&
-            timestamps.all { telemetrySampleIsFresh(it, nowMs) }
-    }
-
-    private fun efficiencySampleTimestamp(
-        snapshot: MobileTelemetrySnapshotDto,
-        powerSource: MobileRiderPowerSourceDto?,
-    ): ULong? = efficiencyInputTimestamps(snapshot, powerSource)?.maxOrNull()
 
     internal fun currentDetailsSnapshot(): List<RideDetailReading> = details
 
