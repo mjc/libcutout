@@ -105,11 +105,12 @@ private class RideDial(context: Context) : View(context) {
     }
     private val canvasColor = Color.rgb(18, 16, 25)
     private val ink = Color.rgb(255, 246, 236)
-    private val muted = Color.rgb(156, 143, 168)
-    private val peach = Color.rgb(255, 173, 131)
-    private val amber = Color.rgb(255, 194, 72)
-    private val coral = Color.rgb(255, 104, 89)
-    private val mint = Color.rgb(125, 226, 184)
+    private val muted = Color.rgb(196, 188, 207)
+    private val peach = Color.rgb(255, 172, 118)
+    private val blue = Color.rgb(145, 217, 255)
+    private val amber = Color.rgb(255, 192, 99)
+    private val coral = Color.rgb(255, 119, 109)
+    private val mint = Color.rgb(105, 231, 208)
     private val track = Color.rgb(36, 29, 45)
     private var status = ""
     private var speed = ""
@@ -166,10 +167,10 @@ private class RideDial(context: Context) : View(context) {
         canvas.scale(side / 200f, side / 200f)
         val headroomPercent = liveRide?.headroomPermille?.div(10f)?.coerceIn(0f, 100f)
         val warningColor = when {
-            headroomPercent == null -> peach
+            headroomPercent == null -> muted
             headroomPercent < 10f -> coral
             headroomPercent < 25f -> amber
-            else -> peach
+            else -> blue
         }
         if (headroomPercent != null && headroomPercent < 15f) {
             paint.style = Paint.Style.STROKE
