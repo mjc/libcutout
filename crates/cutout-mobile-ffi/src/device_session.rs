@@ -3133,7 +3133,7 @@ mod tests {
             .token
             .unwrap();
         handle.connection_link_established(token.clone());
-        handle.observe_connection_notification(token.clone(), veteran_frame_with_model_id(99));
+        handle.observe_connection_notification(token.clone(), veteran_frame_with_model_id(41));
 
         let candidate = handle.connection_admission_candidate(
             "unknown-veteran".into(),
@@ -3142,11 +3142,11 @@ mod tests {
         );
         assert_eq!(
             candidate.support,
-            crate::DiscoveryCandidateSupport::Supported
+            crate::DiscoveryCandidateSupport::ProbeRecommended
         );
         assert_eq!(candidate.electric_unicycle_model, None);
 
-        let snapshot = handle.resolve_device_session(token, true, 1);
+        let snapshot = handle.resolve_device_session(token.clone(), true, 1);
         let identity = snapshot.identity.expect("validated Veteran protocol");
         assert_eq!(
             identity.protocol,
@@ -3157,6 +3157,9 @@ mod tests {
             MobileVehicleKindDto::ElectricUnicycle
         );
         assert_eq!(identity.model, None);
+        let setup = handle.connection_battery_setup(token).unwrap();
+        assert_eq!(setup.capacity_wh, None);
+        assert!(setup.candidates.is_empty());
     }
 
     #[test]
@@ -3170,8 +3173,9 @@ mod tests {
         let frame = veteran_frame_with_model_id(43);
         handle.observe_connection_notification(token.clone(), frame[..8].to_vec());
 
-        let partial = handle.resolve_device_session(token.clone(), true, 1);
+        let partial = handle.resolve_device_session(token.clone(), false, 1);
         assert!(partial.identity.is_none());
+        assert!(handle.connection_battery_setup(token.clone()).is_none());
         assert_eq!(
             handle
                 .connection_admission_candidate(
@@ -3184,10 +3188,14 @@ mod tests {
         );
 
         handle.observe_connection_notification(token.clone(), frame[8..].to_vec());
-        let complete = handle.resolve_device_session(token, true, 2);
+        let complete = handle.resolve_device_session(token.clone(), true, 2);
         assert_eq!(
             complete.identity.unwrap().model.as_deref(),
             Some("NOSFET Aero")
+        );
+        assert_eq!(
+            handle.connection_battery_setup(token).unwrap().capacity_wh,
+            Some(1_110)
         );
     }
 }
