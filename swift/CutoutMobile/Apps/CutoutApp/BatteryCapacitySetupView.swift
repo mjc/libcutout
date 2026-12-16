@@ -29,6 +29,67 @@ struct BatteryCapacitySetupView: View {
         }
     }
 
+    @ViewBuilder
+    private var entryForm: some View {
+        Section(localizedAppText("battery.setup.variants")) {
+            Picker(localizedAppText("battery.setup.entry_method"), selection: $mode) {
+                ForEach(availableModes) { item in
+                    Text(localizedAppText(item.titleKey)).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            switch mode {
+            case .variant:
+                variantPicker
+            case .wattHours:
+                TextField(localizedAppText("battery.setup.watt_hours"), text: $wattHours)
+                    #if os(iOS)
+                        .keyboardType(.decimalPad)
+                    #endif
+                    .accessibilityIdentifier("battery.setup.wh")
+            case .ampHours:
+                TextField(localizedAppText("battery.setup.amp_hours"), text: $ampHours)
+                    #if os(iOS)
+                        .keyboardType(.decimalPad)
+                    #endif
+                    .accessibilityIdentifier("battery.setup.ah")
+                TextField(localizedAppText("battery.setup.nominal_voltage"), text: $nominalVolts)
+                    #if os(iOS)
+                        .keyboardType(.decimalPad)
+                    #endif
+                    .accessibilityIdentifier("battery.setup.nominal-volts")
+                Text(localizedAppText("battery.setup.nominal_voltage.help"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Text(localizedAppText("battery.setup.custom_hint"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var variantPicker: some View {
+        if let candidates = setup?.candidates, !candidates.isEmpty {
+            Picker(localizedAppText("battery.setup.variant"), selection: $selectedVariantID) {
+                Text(localizedAppText("battery.setup.choose_variant"))
+                    .tag(String?.none)
+                ForEach(candidates, id: \.id) { (candidate: MobileBatteryVariantDto) in
+                    Text(verbatim: variantTitle(candidate))
+                        .tag(String?(candidate.id))
+                }
+            }
+        } else {
+            Text(localizedAppText("battery.setup.no_variants"))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func variantTitle(_ candidate: MobileBatteryVariantDto) -> String {
+        "\(candidate.label) · \(candidate.wattHours) Wh"
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -49,49 +110,7 @@ struct BatteryCapacitySetupView: View {
                 }
 
                 if setup?.canEdit == true && isEditing {
-                    Section(localizedAppText("battery.setup.variants")) {
-                        Picker(localizedAppText("battery.setup.entry_method"), selection: $mode) {
-                            ForEach(availableModes) { item in
-                                Text(localizedAppText(item.titleKey)).tag(item)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-
-                        switch mode {
-                        case .variant:
-                            if let candidates = setup?.candidates, !candidates.isEmpty {
-                                Picker(localizedAppText("battery.setup.variant"), selection: $selectedVariantID) {
-                                    Text(localizedAppText("battery.setup.choose_variant"))
-                                        .tag(String?.none)
-                                    ForEach(candidates, id: \.id) { candidate in
-                                        Text("\(candidate.label) · \(candidate.wattHours) Wh")
-                                            .tag(Optional(candidate.id))
-                                    }
-                                }
-                            } else {
-                                Text(localizedAppText("battery.setup.no_variants"))
-                                    .foregroundStyle(.secondary)
-                            }
-                        case .wattHours:
-                            TextField(localizedAppText("battery.setup.watt_hours"), text: $wattHours)
-                                .keyboardType(.decimalPad)
-                                .accessibilityIdentifier("battery.setup.wh")
-                        case .ampHours:
-                            TextField(localizedAppText("battery.setup.amp_hours"), text: $ampHours)
-                                .keyboardType(.decimalPad)
-                                .accessibilityIdentifier("battery.setup.ah")
-                            TextField(localizedAppText("battery.setup.nominal_voltage"), text: $nominalVolts)
-                                .keyboardType(.decimalPad)
-                                .accessibilityIdentifier("battery.setup.nominal-volts")
-                            Text(localizedAppText("battery.setup.nominal_voltage.help"))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(localizedAppText("battery.setup.custom_hint"))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-
+                    entryForm
                     Section {
                         Button(localizedAppText("common.cancel")) {
                             isEditing = false
@@ -293,7 +312,7 @@ struct BatteryCapacitySetupView: View {
             }
         } catch let error as MobileBatterySetupError {
             errorText = localizedAppText(Self.errorKey(error))
-            setup = model.loadBatterySetup(token: token) ?? setup
+            self.setup = model.loadBatterySetup(token: token) ?? setup
         } catch {
             errorText = localizedAppText("battery.setup.error.storage")
         }
@@ -305,8 +324,10 @@ struct BatteryCapacitySetupView: View {
         errorText = nil
         defer { isSaving = false }
         do {
-            self.setup = try await model.resetBatterySetup(token: token, expectedRevision: setup.revision)
-            mode = .variant
+            let resetSetup = try await model.resetBatterySetup(token: token, expectedRevision: setup.revision)
+            self.setup = resetSetup
+            isEditing = resetSetup.capacityWh == nil || resetSetup.needsReview
+            mode = resetSetup.candidates.isEmpty ? .wattHours : .variant
             selectedVariantID = nil
             wattHours = ""
             ampHours = ""
