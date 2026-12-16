@@ -1,8 +1,13 @@
+import CoreGraphics
 import CoreLocation
 import CutoutMobile
 import CutoutMobileFFI
+import Foundation
+import ImageIO
 import MapKit
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RideMapHistoryMusicDetail {
     let rideID: String
@@ -395,6 +400,10 @@ struct RideMapHistoryDetailView: View {
                                     }
                                 )
                                 .id(activeHistoryID)
+                                if let activeHistoryID {
+                                    RideMapHistoryPhotosSection(rideID: activeHistoryID)
+                                        .id(activeHistoryID)
+                                }
                             } else if !isWaitingForInitialProjection && activeHistoryID != nil && routeState != .loading
                             {
                                 RideMapHistoryDetailUnavailableState(
@@ -500,5 +509,259 @@ struct RideMapHistoryDetailView: View {
             )
         }
         return lines.joined(separator: "\n")
+    }
+}
+
+@MainActor
+struct RideMapHistoryPhotosSection: View {
+    let rideID: String
+
+    @State private var photos: [RideMapHistoryPhoto] = []
+    @State private var selection: [PhotosPickerItem] = []
+    @State private var selectedPhoto: RideMapHistoryPhoto?
+    @State private var photoToRemove: String?
+    @State private var alertMessage: String?
+    @State private var isLoading = true
+    @State private var isSaving = false
+    @State private var limitCount = Int(mobileRidePhotoLimits().count)
+    private let maximumBytes = Int(mobileRidePhotoLimits().bytesPerPhoto)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(localizedAppText("ride_photo.title"))
+                    .font(.headline)
+                Spacer()
+                Text("\(photos.count)/\(limitCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+            }
+            if isLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if photos.isEmpty {
+                Text(localizedAppText("ride_photo.empty"))
+                    .font(.caption)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(photos, id: \.id) { photo in
+                            VStack(spacing: 6) {
+                                Button {
+                                    selectedPhoto = photo
+                                } label: {
+                                    photoImage(photo.jpeg)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 112, height: 112)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(localizedAppText("ride_photo.open"))
+                                Button(role: .destructive) {
+                                    photoToRemove = photo.id
+                                } label: {
+                                    Label(localizedAppText("ride_photo.remove"), systemImage: "trash")
+                                        .labelStyle(.iconOnly)
+                                }
+                                .accessibilityLabel(localizedAppText("ride_photo.remove"))
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            PhotosPicker(
+                selection: $selection,
+                maxSelectionCount: max(1, limitCount - photos.count),
+                matching: .images,
+                photoLibrary: .shared()
+            ) {
+                Label(
+                    isSaving ? localizedAppText("ride_photo.saving") : localizedAppText("ride_photo.add"),
+                    systemImage: "plus"
+                )
+            }
+            .buttonStyle(.bordered)
+            .disabled(isLoading || isSaving || photos.count >= limitCount)
+            .accessibilityIdentifier("ride-map.detail-photos-add")
+            Text(localizedAppText("ride_photo.privacy"))
+                .font(.caption2)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RideHorizonTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
+        .task(id: rideID) { await reload(for: rideID) }
+        .onChange(of: selection) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await add(items, to: rideID) }
+        }
+        .confirmationDialog(
+            localizedAppText("ride_photo.remove_title"),
+            isPresented: Binding(
+                get: { photoToRemove != nil },
+                set: { if !$0 { photoToRemove = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(localizedAppText("ride_photo.remove"), role: .destructive) {
+                guard let photoToRemove else { return }
+                Task { await remove(photoToRemove, from: rideID) }
+            }
+            Button(localizedAppText("common.cancel"), role: .cancel) { photoToRemove = nil }
+        } message: {
+            Text(localizedAppText("ride_photo.remove_message"))
+        }
+        .sheet(item: $selectedPhoto) { photo in
+            NavigationStack {
+                photoImage(photo.jpeg)
+                    .resizable()
+                    .scaledToFit()
+                    .padding()
+                    .navigationTitle(localizedAppText("ride_photo.title"))
+                    #if os(iOS)
+                        .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(localizedAppText("ride_photo.done")) { selectedPhoto = nil }
+                        }
+                    }
+            }
+        }
+        .alert(
+            localizedAppText("ride_photo.error_title"),
+            isPresented: Binding(
+                get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } }
+            )
+        ) {
+            Button(localizedAppText("ride_photo.done"), role: .cancel) { alertMessage = nil }
+        } message: {
+            Text(alertMessage ?? localizedAppText("ride_photo.failed"))
+        }
+    }
+
+    @ViewBuilder
+    private func photoImage(_ data: Data) -> some View {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        {
+            Image(decorative: image, scale: 1)
+        } else {
+            Image(systemName: "photo")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(RideHorizonTheme.mutedInk)
+        }
+    }
+
+    private func reload(for requestedRideID: String) async {
+        isLoading = true
+        do {
+            let ride = try Self.ffiRideID(requestedRideID)
+            let database = try await RustPersistenceStore.open()
+            let result = try await Task.detached(priority: .utility) {
+                try database.ridePhotos(rideId: ride)
+            }.value
+            guard requestedRideID == rideID else { return }
+            photos = result.map { RideMapHistoryPhoto(id: $0.id, jpeg: $0.jpeg) }
+            limitCount = Int(mobileRidePhotoLimits().count)
+            isLoading = false
+        } catch {
+            guard requestedRideID == rideID else { return }
+            isLoading = false
+            alertMessage = localizedAppText("ride_photo.failed")
+        }
+    }
+
+    private func add(_ items: [PhotosPickerItem], to requestedRideID: String) async {
+        selection = []
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            let ride = try Self.ffiRideID(requestedRideID)
+            let database = try await RustPersistenceStore.open()
+            for item in items.prefix(max(0, limitCount - photos.count)) {
+                guard requestedRideID == rideID else { return }
+                guard let source = try await item.loadTransferable(type: Data.self) else { continue }
+                let byteLimit = maximumBytes
+                let jpeg = try await Task.detached(priority: .utility) {
+                    try RideMapHistoryPhotoNormalizer.reencode(source, maximumBytes: byteLimit)
+                }.value
+                guard requestedRideID == rideID else { return }
+                _ = try await Task.detached(priority: .utility) {
+                    try database.addRidePhoto(rideId: ride, jpeg: jpeg)
+                }.value
+            }
+            guard requestedRideID == rideID else { return }
+            await reload(for: requestedRideID)
+        } catch {
+            guard requestedRideID == rideID else { return }
+            alertMessage = localizedAppText("ride_photo.failed")
+            await reload(for: requestedRideID)
+        }
+    }
+
+    private func remove(_ photoID: String, from requestedRideID: String) async {
+        photoToRemove = nil
+        do {
+            let ride = try Self.ffiRideID(requestedRideID)
+            let database = try await RustPersistenceStore.open()
+            let removed = try await Task.detached(priority: .utility) {
+                try database.removeRidePhoto(rideId: ride, photoId: photoID)
+            }.value
+            guard requestedRideID == rideID else { return }
+            if removed { await reload(for: requestedRideID) }
+        } catch {
+            guard requestedRideID == rideID else { return }
+            alertMessage = localizedAppText("ride_photo.failed")
+        }
+    }
+
+    private static func ffiRideID(_ rideID: String) throws -> MobileRideIdDto {
+        guard let uuid = UUID(uuidString: rideID) else { throw MobileRideMapError.rideNotFound }
+        return MobileRideIdDto(bytes: withUnsafeBytes(of: uuid) { Data($0) })
+    }
+}
+
+private struct RideMapHistoryPhoto: Identifiable {
+    let id: String
+    let jpeg: Data
+}
+
+enum RideMapHistoryPhotoNormalizer {
+    enum NormalizationError: Error { case invalidImage, tooLarge }
+
+    static func reencode(_ sourceData: Data, maximumBytes: Int) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(sourceData as CFData, nil) else {
+            throw NormalizationError.invalidImage
+        }
+        var maximumDimension = 1600
+        while maximumDimension >= 200 {
+            let options =
+                [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maximumDimension,
+                    kCGImageSourceShouldCacheImmediately: true,
+                ] as CFDictionary
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else {
+                throw NormalizationError.invalidImage
+            }
+            let output = NSMutableData()
+            guard
+                let destination = CGImageDestinationCreateWithData(
+                    output, UTType.jpeg.identifier as CFString, 1, nil
+                )
+            else { throw NormalizationError.invalidImage }
+            CGImageDestinationAddImage(
+                destination, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else { throw NormalizationError.invalidImage }
+            if output.length <= maximumBytes { return output as Data }
+            maximumDimension = maximumDimension * 3 / 4
+        }
+        throw NormalizationError.tooLarge
     }
 }

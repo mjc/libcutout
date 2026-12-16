@@ -1,5 +1,9 @@
+import CoreGraphics
+import Foundation
+import ImageIO
 import MapKit
 import SwiftUI
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import CutoutApp
@@ -21,6 +25,45 @@ final class RideMapPresentationTests: XCTestCase {
         XCTAssertEqual(region.center.latitude, 40)
         XCTAssertEqual(region.center.longitude, -105)
         XCTAssertEqual(region.span.longitudeDelta, presentation.sharedCameraSpan.longitudeDelta)
+    }
+
+    func testRidePhotoNormalizationAppliesOrientationAndRemovesSourceMetadata() throws {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: 2200, height: 1200, bitsPerComponent: 8, bytesPerRow: 0,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 2200, height: 1200))
+        let sourceImage = try XCTUnwrap(context.makeImage())
+        let source = NSMutableData()
+        let destination = try XCTUnwrap(
+            CGImageDestinationCreateWithData(
+                source, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(
+            destination, sourceImage,
+            [
+                kCGImagePropertyOrientation: 6,
+                kCGImagePropertyGPSDictionary: [
+                    kCGImagePropertyGPSLatitude: 40.0,
+                    kCGImagePropertyGPSLongitude: -105.0,
+                ],
+                kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:01:02 03:04:05"],
+            ] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        let normalized = try RideMapHistoryPhotoNormalizer.reencode(source as Data, maximumBytes: 1_048_576)
+        let normalizedSource = try XCTUnwrap(CGImageSourceCreateWithData(normalized as CFData, nil))
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(normalizedSource, 0, nil) as? [CFString: Any])
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(normalizedSource, 0, nil))
+        XCTAssertGreaterThan(image.height, image.width)
+        XCTAssertLessThanOrEqual(max(image.width, image.height), 1600)
+        XCTAssertLessThanOrEqual(normalized.count, 1_048_576)
+        XCTAssertNil(properties[kCGImagePropertyGPSDictionary])
+        XCTAssertNil(properties[kCGImagePropertyExifDictionary])
+        XCTAssertNil(properties[kCGImagePropertyTIFFDictionary])
+        XCTAssertTrue(
+            properties[kCGImagePropertyOrientation] == nil || properties[kCGImagePropertyOrientation] as? Int == 1)
     }
 
     func testUserZoomBecomesTheSharedGeographicSpanForTheNextMapMode() throws {
