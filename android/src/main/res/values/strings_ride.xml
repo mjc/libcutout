@@ -18,4 +18,21 @@
     <string name="ride_display_metric_units">Use metric units (km/h, km)</string>
     <string name="ride_range_approximation">≈%1$s</string>
     <string name="done">Done</string>
+    <string name="ride_video_export">Export telemetry video</string>
+    <string name="ride_video_speed">Speed gauge</string>
+    <string name="ride_video_headroom">PWM headroom gauge</string>
+    <string name="ride_video_battery">Battery gauge</string>
+    <string name="ride_video_route">Include mini route map</string>
+    <string name="ride_video_duration_note">Portrait 720 × 1280 · 15 fps · up to 30 seconds. Short rides export at 1× duration.</string>
+    <string name="ride_video_route_privacy">The route map can reveal where you rode. It is off unless selected.</string>
+    <string name="ride_video_generate">Generate and share</string>
+    <string name="ride_video_choose_gauge">Select at least one telemetry gauge</string>
+    <string name="ride_video_generating">Generating silent video…</string>
+    <string name="ride_video_failed">Could not generate ride video. Try again.</string>
+    <string name="ride_video_share_failed">Video was generated, but no sharing app is available.</string>
+    <string name="ride_video_share">Share ride video</string>
+    <string name="ride_video_gap">Telemetry gap</string>
+    <string name="ride_video_frame_speed">Speed</string>
+    <string name="ride_video_frame_headroom">Headroom</string>
+    <string name="ride_video_frame_battery">Battery</string>
 </resources>

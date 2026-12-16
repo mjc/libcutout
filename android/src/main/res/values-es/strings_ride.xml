@@ -25,4 +25,21 @@
     <string name="ride_replay_play">Reproducir datos del recorrido</string>
     <string name="ride_replay_pause">Pausar datos del recorrido</string>
     <string name="ride_replay_rate">Velocidad de reproducción</string>
+    <string name="ride_video_export">Exportar video con telemetría</string>
+    <string name="ride_video_speed">Indicador de velocidad</string>
+    <string name="ride_video_headroom">Indicador de margen PWM</string>
+    <string name="ride_video_battery">Indicador de batería</string>
+    <string name="ride_video_route">Incluir mini mapa de ruta</string>
+    <string name="ride_video_duration_note">Vertical 720 × 1280 · 15 fps · hasta 30 segundos. Los recorridos más cortos se exportan a velocidad real.</string>
+    <string name="ride_video_route_privacy">El mapa puede revelar dónde condujiste. Está desactivado inicialmente.</string>
+    <string name="ride_video_generate">Generar y compartir</string>
+    <string name="ride_video_choose_gauge">Selecciona al menos un indicador de telemetría</string>
+    <string name="ride_video_generating">Generando video sin audio…</string>
+    <string name="ride_video_failed">No se pudo generar el video. Inténtalo de nuevo.</string>
+    <string name="ride_video_share_failed">Se generó el video, pero no hay una aplicación para compartirlo.</string>
+    <string name="ride_video_share">Compartir video del recorrido</string>
+    <string name="ride_video_gap">Sin telemetría</string>
+    <string name="ride_video_frame_speed">Velocidad</string>
+    <string name="ride_video_frame_headroom">Margen</string>
+    <string name="ride_video_frame_battery">Batería</string>
 </resources>

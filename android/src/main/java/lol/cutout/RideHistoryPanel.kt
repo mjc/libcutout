@@ -1,6 +1,7 @@
 package lol.cutout
 
 import android.app.AlertDialog
+import android.app.ProgressDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -16,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -29,6 +31,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
@@ -48,6 +51,7 @@ import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
 import uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Rust-backed ride history list and selected ride detail. */
 class RideHistoryPanel(
@@ -132,6 +136,8 @@ class RideHistoryPanel(
     private var savedListScrollY = 0
     private var pendingRestoreScrollY: Int? = null
     private var pendingFocusRideKey: String? = null
+    private var rideVideoExportGeneration = 0
+    private var rideVideoExportCancellation: AtomicBoolean? = null
     private var lastListKey: ListRenderKey? = null
     private val rideRowsByKey = mutableMapOf<String, View>()
     private var activeTimelineView: RideDetailTimelineView? = null
@@ -418,6 +424,7 @@ class RideHistoryPanel(
             prChipsView.visibility = View.GONE
             renderDetail(selected, state)
         } else {
+            cancelRideVideoExport()
             val returningFromDetail = activeDetailRideId != null
             if (returningFromDetail) {
                 pendingRestoreScrollY = savedListScrollY
@@ -435,6 +442,7 @@ class RideHistoryPanel(
     /** Consume system Back only while a ride detail is open. */
     fun handleBack(): Boolean {
         if (controller.state.selected == null) return false
+        cancelRideVideoExport()
         pendingRestoreScrollY = savedListScrollY
         pendingFocusRideKey = lastSelectedRideKey
         activeDetailRideId = null
@@ -445,6 +453,7 @@ class RideHistoryPanel(
     }
 
     fun dispose() {
+        cancelRideVideoExport()
         searchRunnable?.let(::removeCallbacks)
         searchRunnable = null
     }
@@ -716,6 +725,7 @@ class RideHistoryPanel(
 
     private fun renderDetail(ride: MobileRideRecordDto, state: RideHistoryState) {
         val isNewDetail = activeDetailRideId?.contentEquals(ride.id.bytes) != true
+        if (isNewDetail) cancelRideVideoExport()
         val preservedCursorElapsedMs = if (!isNewDetail) {
             activeTimelineView?.currentCursor()?.cursorElapsedMs
         } else {
@@ -745,10 +755,13 @@ class RideHistoryPanel(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        detailTopBar.addView(ui.text("···", 20f, true, HorizonChromeColors.MUTED_INK).apply {
-            gravity = Gravity.CENTER
-            contentDescription = context.getString(R.string.ride_map_detail)
-        }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(44)))
+        val videoExport = ui.action(context.getString(R.string.ride_video_export)) {
+            detailTimeline?.let(::showRideVideoExport)
+        }.apply {
+            tag = "ride_video_export"
+            isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty()
+        }
+        detailTopBar.addView(videoExport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)))
         detailContainer.addView(detailTopBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val summaryCard = ui.column().apply {
@@ -896,6 +909,91 @@ class RideHistoryPanel(
             scrollTo(0, 0)
             post { if (controller.state.selected != null) scrollTo(0, 0) }
         }
+    }
+
+    private fun showRideVideoExport(timeline: uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto) {
+        val speed = CheckBox(context).apply { text = context.getString(R.string.ride_video_speed); isChecked = true }
+        val headroom = CheckBox(context).apply { text = context.getString(R.string.ride_video_headroom); isChecked = true }
+        val battery = CheckBox(context).apply { text = context.getString(R.string.ride_video_battery); isChecked = true }
+        val route = CheckBox(context).apply { text = context.getString(R.string.ride_video_route); isChecked = false }
+        val options = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(4), ui.dp(20), 0)
+            addView(speed)
+            addView(headroom)
+            addView(battery)
+            addView(route)
+            addView(ui.text(context.getString(R.string.ride_video_duration_note), 13f, false, HorizonChromeColors.MUTED_INK))
+            addView(ui.text(context.getString(R.string.ride_video_route_privacy), 13f, false, HorizonChromeColors.MUTED_INK))
+        }
+        AlertDialog.Builder(context)
+            .setTitle(R.string.ride_video_export)
+            .setView(options)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ride_video_generate, null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val gauges = RideVideoGauges(speed.isChecked, headroom.isChecked, battery.isChecked, route.isChecked)
+                        if (!gauges.hasTelemetry) {
+                            speed.error = context.getString(R.string.ride_video_choose_gauge)
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        generateRideVideo(timeline, gauges)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun generateRideVideo(
+        timeline: uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto,
+        gauges: RideVideoGauges,
+    ) {
+        cancelRideVideoExport()
+        val generation = ++rideVideoExportGeneration
+        val handle = MobileRideDetailTimelineHandle(timeline, emptyList())
+        val canceled = AtomicBoolean(false)
+        rideVideoExportCancellation = canceled
+        val progress = ProgressDialog(context).apply {
+            setTitle(R.string.ride_video_generating)
+            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+            max = 100
+            setCancelable(false)
+            setButton(ProgressDialog.BUTTON_NEGATIVE, context.getString(R.string.cancel)) { _, _ ->
+                canceled.set(true)
+                rideVideoExportCancellation = null
+                rideVideoExportGeneration += 1
+            }
+            show()
+        }
+        RideVideoExport(context).generate(handle, timeline, gauges, canceled, { value ->
+            progress.progress = value
+        }) { file ->
+            handle.close()
+            if (generation != rideVideoExportGeneration) {
+                file?.delete()
+                return@generate
+            }
+            rideVideoExportCancellation = null
+            progress.dismiss()
+            if (file == null) {
+                if (!canceled.get()) android.widget.Toast.makeText(context, R.string.ride_video_failed, android.widget.Toast.LENGTH_LONG).show()
+                return@generate
+            }
+            try {
+                RideVideoExport(context).share(file)
+            } catch (_: Exception) {
+                file.delete()
+                android.widget.Toast.makeText(context, R.string.ride_video_share_failed, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun cancelRideVideoExport() {
+        rideVideoExportCancellation?.set(true)
+        rideVideoExportCancellation = null
+        rideVideoExportGeneration += 1
     }
 
     private fun showShareRideDialog(
