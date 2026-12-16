@@ -2416,7 +2416,8 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
 
     public static func euc(
         state: EucRideScreenState?,
-        now: MonotonicMilliseconds
+        now: MonotonicMilliseconds,
+        useMetricUnits: Bool = false
     ) -> Self {
         let baseFreshness =
             state?.updateAge(
@@ -2436,12 +2437,15 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
                 staleAfter: RideTelemetryFreshnessPolicy.staleAfter
             ).severity ?? .unavailable
         )
-        guard let state, state.telemetry?.speed != nil else {
+        guard let state, let speed = state.telemetry?.speed else {
             return .unavailable(freshness: speedFreshness, severity: severity)
         }
         return .available(
-            value: state.speedText,
-            unit: state.speedUnit,
+            value: RideUnits.speedText(
+                millimetresPerSecond: Int64(speed.value),
+                useMetricUnits: useMetricUnits
+            ),
+            unit: RideUnits.speedUnit(useMetricUnits: useMetricUnits),
             freshness: speedFreshness,
             severity: severity
         )
@@ -2449,7 +2453,8 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
 
     public static func vesc(
         snapshot: VescRideSnapshot?,
-        now: MonotonicMilliseconds
+        now: MonotonicMilliseconds,
+        useMetricUnits: Bool = false
     ) -> Self {
         let baseFreshness =
             snapshot?.updateAge(
@@ -2471,10 +2476,12 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
             snapshot?.application == .refloat
             ? Int32(clamping: boardSpeed.value.magnitude)
             : boardSpeed.value
-        let readout = SpeedReadout(millimetersPerSecond: displayedSpeed)
         return .available(
-            value: readout.displayValue,
-            unit: readout.displayUnit,
+            value: RideUnits.speedText(
+                millimetresPerSecond: Int64(displayedSpeed),
+                useMetricUnits: useMetricUnits
+            ),
+            unit: RideUnits.speedUnit(useMetricUnits: useMetricUnits),
             freshness: speedFreshness,
             severity: severity
         )

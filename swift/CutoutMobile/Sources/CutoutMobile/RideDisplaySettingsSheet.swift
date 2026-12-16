@@ -80,7 +80,9 @@ public struct RideDisplaySettingsView: View {
                 Section {
                     ZStack(alignment: .topLeading) {
                         RideHorizonBackdrop(scene: scenePreferences)
-                        Text("28.4 mph").font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
+                        Text(
+                            "\(RideUnits.speedText(millimetresPerSecond: 12_700, useMetricUnits: preferences.useMetricUnits)) \(RideUnits.speedUnit(useMetricUnits: preferences.useMetricUnits))"
+                        ).font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
                             RideHorizonSceneColors.resolve(scenePreferences).ink
                         ).padding(14)
                     }
@@ -157,6 +159,23 @@ public struct RideDisplaySettingsView: View {
 
                 Section {
                     HorizonFlatRow(
+                        title: pevLocalizedText("ride.display.metric_units"),
+                        leading: {
+                            Image(systemName: "speedometer").foregroundStyle(RideHorizonTheme.peach)
+                        },
+                        trailing: {
+                            Toggle(
+                                pevLocalizedText("ride.display.metric_units"),
+                                isOn: Binding(
+                                    get: { preferences.useMetricUnits },
+                                    set: { enabled in update { $0.useMetricUnits = enabled } }
+                                )
+                            )
+                            .labelsHidden()
+                            .accessibilityIdentifier("ride.display.metric-units")
+                        }
+                    )
+                    HorizonFlatRow(
                         title: pevLocalizedText("ride.display.show_estimated_range"),
                         leading: {
                             Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
@@ -193,6 +212,7 @@ public struct RideDisplaySettingsView: View {
                         }
                     )
                 }
+                .disabled(editsDisabled)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Headroom indicator · \(alarmPercent)%")

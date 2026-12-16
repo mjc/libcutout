@@ -24,6 +24,7 @@ extension RideCockpitHeroSpeed {
         readout: RideHeroReadout,
         captionText: String,
         gpsText: String? = nil,
+        speedUnit: String = RideUnits.speedUnit,
         clearsVisualValue: Bool = false
     ) -> RideCockpitHeroSpeed {
         let clearsSpeed = clearsVisualValue || readout.isStale
@@ -38,7 +39,7 @@ extension RideCockpitHeroSpeed {
             : readout.accessibilityValue
         return RideCockpitHeroSpeed(
             valueText: valueText,
-            unitText: readout.displayUnit ?? RideUnits.speedUnit,
+            unitText: readout.displayUnit ?? speedUnit,
             gpsText: clearsVisualValue ? nil : gpsText,
             captionText: captionText,
             accessibilityValue: accessibilityValue,
@@ -255,6 +256,9 @@ struct VescRideScreenView: View {
     private var horizonFace: some View {
         let preferences = effectivePreferences
         let projection = effectiveProjection
+        let speedReadout = RideHeroReadout.vesc(
+            snapshot: liveSnapshot, now: now, useMetricUnits: preferences.useMetricUnits
+        )
         let headroomIsStale = isTelemetryStale || projection.isStale
         let readings = RideCockpitTelemetryFormatter.tileReadings(
             for: preferences.tiles,
@@ -264,18 +268,20 @@ struct VescRideScreenView: View {
             phoneLocation: phoneLocationReadback,
             now: now,
             isStale: isTelemetryStale,
+            useMetricUnits: preferences.useMetricUnits,
             rideDistanceMillimetres: rideDistanceMillimetres
         )
-        let speedUnit = presentation.speedReadout.displayUnit ?? RideUnits.speedUnit
+        let speedUnit = speedReadout.displayUnit ?? RideUnits.speedUnit
         let gpsTile = readings.first { $0.kind == .gpsSpeed }
         let heroSpeed = RideCockpitHeroSpeed.from(
-            readout: presentation.speedReadout,
+            readout: speedReadout,
             captionText: localizedAppText("vesc.speed.caption"),
             gpsText: gpsTile?.isAvailable == true ? gpsTile?.value : nil,
+            speedUnit: speedUnit,
             clearsVisualValue: isTelemetryStale
         )
         let freshSnapshotSpeedMmPerS: UInt32? = {
-            guard case .available(_, _, .fresh, _) = presentation.speedReadout,
+            guard case .available(_, _, .fresh, _) = speedReadout,
                 let boardSpeed = liveSnapshot?.boardSpeed
             else { return nil }
             return boardSpeed.value.magnitude
@@ -286,6 +292,7 @@ struct VescRideScreenView: View {
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
             speedUnit: speedUnit,
+            useMetricUnits: preferences.useMetricUnits,
             now: now
         )
         let batteryPercent = (liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated).map {
@@ -308,7 +315,7 @@ struct VescRideScreenView: View {
             return .onewheel
         }()
         let drivetrainRecoveryNeeded =
-            phase == .live && !presentation.speedReadout.isAvailable
+            phase == .live && !speedReadout.isAvailable
             && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
         let controllerContext = liveSnapshot?.controllerTemperature.map {
             "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))"
@@ -370,6 +377,7 @@ struct VescRideScreenView: View {
                 ? nil : (rideDistanceMillimetres ?? liveSnapshot?.tripDistance?.value),
             sessionPeaks: sessionPeaks,
             speedUnit: speedUnit,
+            useMetricUnits: preferences.useMetricUnits,
             footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
             showsFootpads: showsFootpads,
             onOpenReadings: { showsRefloatReadings = true }

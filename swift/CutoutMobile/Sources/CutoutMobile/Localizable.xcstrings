@@ -4503,6 +4503,22 @@
         }
       }
     },
+    "ride.display.metric_units": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use metric units"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar unidades métricas"
+          }
+        }
+      }
+    },
     "ride.display.session_strip": {
       "localizations": {
         "en": {

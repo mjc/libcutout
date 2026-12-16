@@ -1641,6 +1641,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let rideDistanceMillimetres: UInt64?
     let sessionPeaks: MobileRideSessionPeaksDto
     let speedUnit: String
+    let useMetricUnits: Bool
     let footpad: FootpadTelemetry?
     let scenePreferences: MobileHorizonScenePreferencesDto
     let efficiencyProjection: MobileRideEfficiencyProjectionDto?
@@ -1688,6 +1689,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         rideDistanceMillimetres: UInt64?,
         sessionPeaks: MobileRideSessionPeaksDto,
         speedUnit: String,
+        useMetricUnits: Bool = false,
         footpad: FootpadTelemetry? = nil,
         showsFootpads: Bool = false,
         tilesAccessibilityIdentifier: String? = nil,
@@ -1728,6 +1730,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.rideDistanceMillimetres = rideDistanceMillimetres
         self.sessionPeaks = sessionPeaks
         self.speedUnit = speedUnit
+        self.useMetricUnits = useMetricUnits
         self.footpad = footpad
         self.showsFootpads = showsFootpads
         self.tilesAccessibilityIdentifier = tilesAccessibilityIdentifier
@@ -2163,7 +2166,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     private func secondaryMetricsRow(compact: Bool) -> some View {
         let balance = mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance
-        let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
+        let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let efficiency = efficiencyMetric(compact: compact, distanceUnit: distanceUnit)
         let range = rangeMetric(compact: compact, distanceUnit: distanceUnit)
         let lastMetric = RideHorizonSummaryMetric.rangeSlot(
@@ -2226,11 +2229,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         } else if projection?.status == .unavailable || projection == nil {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.unavailable")
-        } else if distanceUnit == RideUnits.distanceUnitMetric, let tenths = projection?.whPerKmTenths {
+        } else if useMetricUnits, let tenths = projection?.whPerKmTenths {
             value = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
             unit = "Wh/km"
             accessible = "\(value) \(pevLocalizedText("ride.horizon.efficiency.wh_per_kilometer"))"
-        } else if let tenths = projection?.whPerMileTenths {
+        } else if !useMetricUnits, let tenths = projection?.whPerMileTenths {
             value = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
             unit = "Wh/mi"
             accessible = "\(value) \(pevLocalizedText("ride.horizon.efficiency.wh_per_mile"))"
@@ -2266,15 +2269,16 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         } else if rangeLearningEligible,
             let meters = efficiencyProjection?.estimatedRangeMeters
         {
-            let unitLength: UnitLength = distanceUnit == RideUnits.distanceUnitMetric ? .kilometers : .miles
-            let convertedDistance = Measurement(value: Double(meters) / 1_000, unit: UnitLength.kilometers)
-                .converted(to: unitLength).value
-            let fractionDigits = convertedDistance < 10 ? 1 : 0
-            let distance = RideUnits.decimalString(convertedDistance, fractionDigits: fractionDigits)
+            let distanceMillimetres = Int64(clamping: meters).multipliedReportingOverflow(by: 1_000)
+            let safeMillimetres = distanceMillimetres.overflow ? Int64.max : distanceMillimetres.partialValue
+            let distanceDisplay = RideUnits.distanceDisplay(
+                millimetres: safeMillimetres, useMetricUnits: useMetricUnits
+            )
+            let distance = distanceDisplay.text
             value = pevLocalizedText("ride.horizon.range.approximate_value", distance)
             showsEstimatedRange = true
             let spokenUnit =
-                distanceUnit == RideUnits.distanceUnitMetric
+                useMetricUnits
                 ? pevLocalizedText("ride.horizon.range.kilometers")
                 : pevLocalizedText("ride.horizon.range.miles")
             accessible = pevLocalizedText("ride.horizon.range.approximately", distance, spokenUnit)
@@ -2383,7 +2387,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     sessionPeaks: sessionPeaks,
                     palette: RideHorizonTheme.cockpitPalette,
                     compact: true,
-                    speedUnit: speedUnit
+                    speedUnit: speedUnit,
+                    useMetricUnits: useMetricUnits
                 )
                 if let sessionStripAccessibilityIdentifier {
                     strip.accessibilityIdentifier(sessionStripAccessibilityIdentifier)
@@ -2621,6 +2626,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         rideDistanceMillimetres: UInt64?,
         sessionPeaks: MobileRideSessionPeaksDto,
         speedUnit: String,
+        useMetricUnits: Bool = false,
         footpad: FootpadTelemetry? = nil,
         showsFootpads: Bool = false,
         tilesAccessibilityIdentifier: String? = nil,
@@ -2661,6 +2667,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             rideDistanceMillimetres: rideDistanceMillimetres,
             sessionPeaks: sessionPeaks,
             speedUnit: speedUnit,
+            useMetricUnits: useMetricUnits,
             footpad: footpad,
             showsFootpads: showsFootpads,
             tilesAccessibilityIdentifier: tilesAccessibilityIdentifier,

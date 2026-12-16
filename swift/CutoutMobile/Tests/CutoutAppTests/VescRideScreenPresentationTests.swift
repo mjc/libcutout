@@ -29,6 +29,23 @@ final class VescRideScreenPresentationTests: XCTestCase {
         XCTAssertEqual(value, RideUnits.speedText(millimetersPerSecond: -10_500))
     }
 
+    func testMetricRideHeroUsesMetricValueAndUnitFromRawSpeed() {
+        let snapshot = VescRideSnapshot(
+            title: "VESC", vehicleKind: .eskate, application: .absent,
+            controllerState: .armed, boardSpeed: Speed(value: -10_500),
+            speedObservedAt: MonotonicMilliseconds(100), lastUpdate: MonotonicMilliseconds(100))
+        let readout = RideHeroReadout.vesc(
+            snapshot: snapshot, now: MonotonicMilliseconds(100), useMetricUnits: true
+        )
+        guard case .available(let value, let unit, _, _) = readout else {
+            return XCTFail("Fresh VESC speed should be available")
+        }
+        XCTAssertEqual(value, "-37.8")
+        XCTAssertEqual(unit, "km/h")
+        XCTAssertTrue(readout.accessibilityValue.contains("-37.8"))
+        XCTAssertTrue(readout.accessibilityValue.contains("km/h"))
+    }
+
     func testControllerReadingsKeepPackEnergyAndGeometryUnitsExplicit() {
         let configuration = MobileVescMotorConfigurationDto(
             batteryType: .liIon, seriesCells: 20, configuredCapacityMah: 10_500,

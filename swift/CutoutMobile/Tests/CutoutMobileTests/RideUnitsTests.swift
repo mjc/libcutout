@@ -10,6 +10,16 @@ final class RideUnitsTests: XCTestCase {
         XCTAssertEqual(readout.displayUnit, "mph")
     }
 
+    func testMetricRideDisplaysUseTypedRustQuantities() {
+        XCTAssertEqual(RideUnits.speedText(millimetresPerSecond: 10_000, useMetricUnits: true), "36.0")
+        XCTAssertEqual(RideUnits.speedUnit(useMetricUnits: true), "km/h")
+        XCTAssertEqual(RideUnits.distanceText(millimetres: 1_000_000, useMetricUnits: true), "1.0")
+        XCTAssertEqual(RideUnits.distanceUnit(useMetricUnits: true), "km")
+
+        XCTAssertEqual(RideUnits.speedText(millimetresPerSecond: 10_000, useMetricUnits: false), "22.4")
+        XCTAssertEqual(RideUnits.distanceText(millimetres: 1_000_000, useMetricUnits: false), "0.6")
+    }
+
     func testDistanceUnitIsMilesForEverySpeedSpelling() {
         XCTAssertEqual(RideUnits.distanceUnit(forSpeedUnit: "km/h"), "mi")
         XCTAssertEqual(RideUnits.distanceUnit(forSpeedUnit: "kmh"), "mi")

@@ -38,7 +38,7 @@ struct EucRideScreenView: View {
     var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
 
     private var speedReadout: RideHeroReadout {
-        .euc(state: rideState, now: now)
+        .euc(state: rideState, now: now, useMetricUnits: effectivePreferences.useMetricUnits)
     }
 
     var phaseText: String {
@@ -104,7 +104,7 @@ struct EucRideScreenView: View {
     }
 
     private var gpsSpeedTile: PevDashboardTile {
-        eucGpsSpeedTile(from: phoneLocationReadback, at: now)
+        eucGpsSpeedTile(from: phoneLocationReadback, at: now, useMetricUnits: effectivePreferences.useMetricUnits)
     }
 
     private var isTelemetryStale: Bool {
@@ -142,6 +142,7 @@ struct EucRideScreenView: View {
                 now: now,
                 isStale: isTelemetryStale,
                 speedUnit: speedReadout.displayUnit ?? RideUnits.speedUnit,
+                useMetricUnits: preferences.useMetricUnits,
                 rideDistanceMillimetres: rideDistanceMillimetres
             )
         }
@@ -170,6 +171,7 @@ struct EucRideScreenView: View {
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
             speedUnit: speedUnit,
+            useMetricUnits: preferences.useMetricUnits,
             now: now
         )
         let gpsText = gpsSpeedTile.metricValue == .unavailable ? nil : gpsSpeedTile.value
@@ -177,6 +179,7 @@ struct EucRideScreenView: View {
             readout: speedReadout,
             captionText: localizedAppText("euc.speed.caption"),
             gpsText: gpsText,
+            speedUnit: speedUnit,
             clearsVisualValue: isTelemetryStale
         )
 
@@ -246,6 +249,7 @@ struct EucRideScreenView: View {
             rideDistanceMillimetres: resolvedRideDistanceMm,
             sessionPeaks: sessionPeaks,
             speedUnit: speedUnit,
+            useMetricUnits: preferences.useMetricUnits,
             onOpenReadings: { showsReadings = true }
         ) {
             RideHorizonTopBar(
@@ -307,13 +311,18 @@ struct EucRideScreenView: View {
 
 func eucGpsSpeedTile(
     from readback: PhoneLocationReadback,
-    at now: MonotonicMilliseconds
+    at now: MonotonicMilliseconds,
+    useMetricUnits: Bool = false
 ) -> PevDashboardTile {
+    let speed = readback.speed.millimetersPerSecond
+    let display = speed.map {
+        RideUnits.speedText(millimetresPerSecond: Int64($0), useMetricUnits: useMetricUnits)
+    }
     return PevDashboardTile(
         kind: .gpsSpeed,
         label: localizedAppText("euc.metric.gps_speed"),
-        metricValue: readback.speedMetricValue,
-        unit: readback.speedUnit,
+        metricValue: display.map { .available(display: $0, accessibility: $0) } ?? .unavailable,
+        unit: display == nil ? "" : RideUnits.speedUnit(useMetricUnits: useMetricUnits),
         detail: readback.detail(at: now),
         accent: readback.freshness(at: now) == .fresh ? .cyan : .yellow
     )

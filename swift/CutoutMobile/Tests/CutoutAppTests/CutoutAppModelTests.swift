@@ -5098,6 +5098,7 @@ extension CutoutAppModelTests {
             tiles: [.power, .packVoltage, .batteryCurrent, .controllerTemperature],
             showSessionStrip: false,
             showEstimatedRange: false,
+            useMetricUnits: true,
             alarmHeadroomPermille: 200
         )
         model1.saveRideDisplayPreferences(customized)
@@ -5145,6 +5146,7 @@ extension CutoutAppModelTests {
             tiles: [.packVoltage, .batteryCurrent, .motorCurrent, .controllerTemperature],
             showSessionStrip: true,
             showEstimatedRange: true,
+            useMetricUnits: false,
             alarmHeadroomPermille: 250
         )
         model3.saveRideDisplayPreferences(updatedForDevice)

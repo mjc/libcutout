@@ -29,6 +29,18 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(staleSummary.power.value, "—")
         XCTAssertEqual(staleSummary.temperature.value, "—")
 
+        let metricSummary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            rideDistanceMillimetres: 27_198_000,
+            isStale: false,
+            useMetricUnits: true
+        )
+        XCTAssertEqual(metricSummary.trip.value, "27.2")
+        XCTAssertEqual(metricSummary.trip.unit, "km")
+        XCTAssertTrue(
+            metricSummary.trip.accessibilityValue.contains("27,2")
+                || metricSummary.trip.accessibilityValue.contains("27.2"))
+
         XCTAssertEqual(
             RideHorizonStatusState.resolve(
                 isStale: false,
@@ -401,6 +413,7 @@ final class RideCockpitTests: XCTestCase {
             tiles: [.power, .packVoltage, .power, .controllerTemperature],
             showSessionStrip: false,
             showEstimatedRange: false,
+            useMetricUnits: false,
             alarmHeadroomPermille: 900
         )
         let saved = try database.saveRideDisplayPreferences(
@@ -427,6 +440,7 @@ final class RideCockpitTests: XCTestCase {
             tiles: [],
             showSessionStrip: true,
             showEstimatedRange: true,
+            useMetricUnits: true,
             alarmHeadroomPermille: 200
         )
         let enabledSaved = try database.saveRideDisplayPreferences(
@@ -434,11 +448,13 @@ final class RideCockpitTests: XCTestCase {
             preferences: enabledPreferences
         )
         XCTAssertTrue(enabledSaved.showEstimatedRange)
+        XCTAssertTrue(enabledSaved.useMetricUnits)
         let enabledReloaded = try database.rideDisplayPreferences(
             deviceIdentity: enabledDeviceID,
             vehicleKind: .electricUnicycle
         )
         XCTAssertTrue(enabledReloaded.showEstimatedRange)
+        XCTAssertTrue(enabledReloaded.useMetricUnits)
         XCTAssertEqual(
             try database.rideDisplayPreferences(deviceIdentity: deviceID, vehicleKind: .electricUnicycle),
             saved
