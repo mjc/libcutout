@@ -22,6 +22,151 @@ const INTENSITY_RELATIVE_MIN_PEAK_MM_S: i32 = 9_000;
 const INTENSITY_FALLBACK_CRUISE_MAX_MM_S: u64 = 5_500;
 const INTENSITY_FALLBACK_FAST_MAX_MM_S: u64 = 10_000;
 
+/// Playback speed for a saved ride timeline.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum RideReplayRate {
+    /// Half speed.
+    Half,
+    /// Normal speed.
+    #[default]
+    Normal,
+    /// Double speed.
+    Double,
+    /// Quadruple speed.
+    Quadruple,
+}
+
+impl RideReplayRate {
+    const fn numerator(self) -> u128 {
+        match self {
+            Self::Half => 1,
+            Self::Normal => 1,
+            Self::Double => 2,
+            Self::Quadruple => 4,
+        }
+    }
+
+    const fn denominator(self) -> u128 {
+        match self {
+            Self::Half => 2,
+            Self::Normal | Self::Double | Self::Quadruple => 1,
+        }
+    }
+}
+
+/// Current ride-data replay position and playback controls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RideReplayState {
+    /// Elapsed ride time in milliseconds.
+    pub elapsed_ms: u64,
+    /// Whether the replay clock is advancing.
+    pub playing: bool,
+    /// Selected playback speed.
+    pub rate: RideReplayRate,
+}
+
+/// Monotonic playback clock for a saved ride timeline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RideReplayClock {
+    duration_ms: u64,
+    elapsed_ms: u64,
+    anchor_elapsed_ms: u64,
+    anchor_now_ms: u64,
+    latest_now_ms: u64,
+    playing: bool,
+    rate: RideReplayRate,
+}
+
+impl RideReplayClock {
+    /// Creates a paused replay clock at the beginning of a ride.
+    #[must_use]
+    pub const fn new(duration_ms: u64) -> Self {
+        Self {
+            duration_ms,
+            elapsed_ms: 0,
+            anchor_elapsed_ms: 0,
+            anchor_now_ms: 0,
+            latest_now_ms: 0,
+            playing: false,
+            rate: RideReplayRate::Normal,
+        }
+    }
+
+    /// Starts playback, restarting from zero when positioned at the end.
+    pub fn play(&mut self, now_ms: u64) -> RideReplayState {
+        self.synchronize(now_ms);
+        if self.duration_ms > 0 {
+            if self.elapsed_ms == self.duration_ms {
+                self.elapsed_ms = 0;
+            }
+            self.playing = true;
+        }
+        self.reanchor(now_ms);
+        self.state()
+    }
+
+    /// Pauses playback and returns the current position.
+    pub fn pause(&mut self, now_ms: u64) -> RideReplayState {
+        self.synchronize(now_ms);
+        self.playing = false;
+        self.reanchor(now_ms);
+        self.state()
+    }
+
+    /// Moves to an elapsed ride timestamp and resumes the clock only if already playing.
+    pub fn seek(&mut self, elapsed_ms: u64, now_ms: u64) -> RideReplayState {
+        self.synchronize(now_ms);
+        self.elapsed_ms = elapsed_ms.min(self.duration_ms);
+        if self.elapsed_ms == self.duration_ms {
+            self.playing = false;
+        }
+        self.reanchor(now_ms);
+        self.state()
+    }
+
+    /// Changes playback speed without introducing fractional drift.
+    pub fn set_rate(&mut self, rate: RideReplayRate, now_ms: u64) -> RideReplayState {
+        self.synchronize(now_ms);
+        self.rate = rate;
+        self.reanchor(now_ms);
+        self.state()
+    }
+
+    /// Advances playback to `now_ms`, treating timeline gaps as elapsed time.
+    pub fn tick(&mut self, now_ms: u64) -> RideReplayState {
+        self.synchronize(now_ms);
+        self.state()
+    }
+
+    fn synchronize(&mut self, now_ms: u64) {
+        if !self.playing || now_ms < self.latest_now_ms {
+            return;
+        }
+        let wall_delta = u128::from(now_ms - self.anchor_now_ms);
+        let scaled_delta = wall_delta * self.rate.numerator() / self.rate.denominator();
+        let elapsed = u128::from(self.anchor_elapsed_ms).saturating_add(scaled_delta);
+        self.elapsed_ms = elapsed.min(u128::from(self.duration_ms)) as u64;
+        if self.elapsed_ms == self.duration_ms {
+            self.playing = false;
+        }
+        self.latest_now_ms = now_ms;
+    }
+
+    fn reanchor(&mut self, now_ms: u64) {
+        self.anchor_now_ms = self.anchor_now_ms.max(self.latest_now_ms).max(now_ms);
+        self.anchor_elapsed_ms = self.elapsed_ms;
+        self.latest_now_ms = self.latest_now_ms.max(now_ms);
+    }
+
+    const fn state(self) -> RideReplayState {
+        RideReplayState {
+            elapsed_ms: self.elapsed_ms,
+            playing: self.playing,
+            rate: self.rate,
+        }
+    }
+}
+
 /// Time window used to aggregate ride history metrics.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum RideHistoryPeriod {
@@ -1224,6 +1369,88 @@ fn compute_intensity_shares(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ride_replay_clock_tracks_play_pause_seek_and_rate_changes() {
+        let mut clock = RideReplayClock::new(10_000);
+        assert_eq!(
+            clock.tick(100),
+            RideReplayState {
+                elapsed_ms: 0,
+                playing: false,
+                rate: RideReplayRate::Normal
+            }
+        );
+        assert_eq!(clock.play(100).playing, true);
+        assert_eq!(clock.set_rate(RideReplayRate::Double, 600).elapsed_ms, 500);
+        assert_eq!(clock.tick(1_100).elapsed_ms, 1_500);
+        assert_eq!(clock.pause(1_350).elapsed_ms, 2_000);
+        assert_eq!(
+            clock.seek(10_001, 1_400),
+            RideReplayState {
+                elapsed_ms: 10_000,
+                playing: false,
+                rate: RideReplayRate::Double
+            }
+        );
+        let restarted = clock.play(1_500);
+        assert_eq!(restarted.elapsed_ms, 0);
+        assert!(restarted.playing);
+    }
+
+    #[test]
+    fn ride_replay_clock_avoids_fractional_drift_and_ignores_regressed_time() {
+        let mut clock = RideReplayClock::new(100);
+        clock.set_rate(RideReplayRate::Half, 0);
+        clock.play(10);
+        clock.tick(11);
+        assert_eq!(clock.tick(12).elapsed_ms, 1);
+        assert_eq!(clock.tick(5).elapsed_ms, 1);
+        assert_eq!(clock.tick(14).elapsed_ms, 2);
+    }
+
+    #[test]
+    fn ride_replay_clock_ticks_from_one_anchor_and_reanchors_rate_changes() {
+        let mut clock = RideReplayClock::new(1_000);
+        clock.play(0);
+        assert_eq!(clock.tick(100).elapsed_ms, 100);
+        assert_eq!(clock.tick(200).elapsed_ms, 200);
+        assert_eq!(clock.tick(200).elapsed_ms, 200);
+        assert_eq!(clock.tick(150).elapsed_ms, 200);
+        assert_eq!(clock.tick(300).elapsed_ms, 300);
+        assert_eq!(clock.set_rate(RideReplayRate::Half, 300).elapsed_ms, 300);
+        assert_eq!(clock.tick(301).elapsed_ms, 300);
+        assert_eq!(clock.tick(302).elapsed_ms, 301);
+        assert_eq!(clock.set_rate(RideReplayRate::Double, 302).elapsed_ms, 301);
+        assert_eq!(clock.tick(303).elapsed_ms, 303);
+        assert_eq!(clock.pause(250).elapsed_ms, 303);
+        assert_eq!(clock.play(350).elapsed_ms, 303);
+        assert_eq!(clock.tick(351).elapsed_ms, 305);
+    }
+
+    #[test]
+    fn ride_replay_clock_clamps_at_end_and_zero_duration_stays_paused() {
+        let mut clock = RideReplayClock::new(2);
+        clock.play(u64::MAX - 2);
+        assert_eq!(
+            clock.tick(u64::MAX),
+            RideReplayState {
+                elapsed_ms: 2,
+                playing: false,
+                rate: RideReplayRate::Normal
+            }
+        );
+
+        let mut empty = RideReplayClock::new(0);
+        assert_eq!(
+            empty.play(42),
+            RideReplayState {
+                elapsed_ms: 0,
+                playing: false,
+                rate: RideReplayRate::Normal
+            }
+        );
+    }
 
     #[test]
     fn rollup_empty_returns_zero_counts_and_none_extremes() {
