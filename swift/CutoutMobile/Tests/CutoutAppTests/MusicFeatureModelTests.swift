@@ -1029,7 +1029,7 @@ final class MusicFeatureModelTests: XCTestCase {
         XCTAssertEqual(commands.first?.1, .play)
     }
 
-    func testOpeningHistoricalRideDetailDoesNotDispatchMusicTransport() async throws {
+    func testHistoricalRideReplayPreservesTheLivePlayerWithoutDispatchingCommands() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
         let rideID = "historical-ride"
@@ -1057,6 +1057,17 @@ final class MusicFeatureModelTests: XCTestCase {
                 && !history.detailRouteLoading
         }
 
+        let timeline = try XCTUnwrap(history.detailTimeline)
+        let cursor = MobileRideDetailTimelineHandle(timeline: timeline, listeningEvents: [])
+        let replay = MobileRideReplayClockHandle(durationMs: timeline.totalDurationMs)
+        XCTAssertTrue(replay.play(nowMs: 100).playing)
+        let advanced = replay.tick(nowMs: 600)
+        XCTAssertEqual(cursor.cursorAt(elapsedMs: advanced.elapsedMs).speedMmPerS, 4_000)
+        XCTAssertFalse(replay.pause(nowMs: 600).playing)
+        let seek = replay.seek(elapsedMs: 2_000, nowMs: 900)
+        XCTAssertEqual(cursor.cursorAt(elapsedMs: seek.elapsedMs).speedMmPerS, 8_000)
+        history.clearRouteProjection()
+        XCTAssertNil(history.detailTimeline)
         XCTAssertEqual(music.selectedProvider, .appleMusic)
         XCTAssertEqual(music.settingsNowPlaying, playingProjection)
         XCTAssertNil(history.routeError)
@@ -1064,7 +1075,7 @@ final class MusicFeatureModelTests: XCTestCase {
         XCTAssertFalse(history.detailMusicTimelineUnavailable)
         XCTAssertTrue(
             providerCommands.isEmpty,
-            "loading historical ride detail must not send music transport commands"
+            "opening, replaying, seeking and closing a saved ride must leave music alone"
         )
     }
 
@@ -1767,17 +1778,34 @@ private struct HistoricalRideQuery: RideHistoryQuerying {
             rideID: rideID,
             state: .saved,
             summary: MobileRideMapSummaryDto(
-                pointCount: 0,
+                pointCount: 2,
                 distanceMeters: 0,
-                durationMilliseconds: 0
+                durationMilliseconds: 2_000
             ),
-            segmentCount: 0,
+            segmentCount: 1,
             createdAtMilliseconds: 0,
             candidateVehicle: nil,
             associatedVehicle: nil,
             associatedVehicleName: nil,
             telemetryState: .associatedNoTelemetry
         )
+    }
+
+    func projectRideDetailTimeline(
+        rideID: String, maxPoints: UInt32
+    ) throws -> MobileProjectedRideDetailTimelineDto {
+        let samples = [
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 0, latitudeE7: 400_000_000, longitudeE7: -105_000_000,
+                speedMmPerS: 4_000, headroomPermille: nil, batteryPercent: nil, segmentId: 0),
+            MobileRideDetailSampleInputDto(
+                elapsedMs: 2_000, latitudeE7: 400_001_000, longitudeE7: -105_000_000,
+                speedMmPerS: 8_000, headroomPermille: nil, batteryPercent: nil, segmentId: 0),
+        ]
+        return MobileProjectedRideDetailTimelineDto(
+            timeline: mobileBuildRideDetailTimeline(samples: samples),
+            originWallClockMs: 0,
+            aggregates: mobileComputeRideDetailAggregates(samples: []))
     }
 
     func projectStoredPoints(
