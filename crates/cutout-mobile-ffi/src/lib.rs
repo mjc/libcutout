@@ -59,6 +59,8 @@ mod garage;
 pub use garage::*;
 mod ride_analytics;
 pub use ride_analytics::*;
+mod ride_photos;
+pub use ride_photos::*;
 mod ride_cockpit;
 pub use ride_cockpit::*;
 mod horizon;
@@ -8239,105 +8241,82 @@ pub enum MobileRideDatabaseError {
     reason = "matches and consumes the storage error enum"
 )]
 fn map_ride_database_error(error: persistence::StorageError) -> MobileRideDatabaseError {
+    use persistence::StorageError;
     match error {
-        persistence::StorageError::BatteryPackInvalidInput
-        | persistence::StorageError::BatteryPackRevisionConflict { .. }
-        | persistence::StorageError::ChargingInvalidInput
-        | persistence::StorageError::ChargingConflict
-        | persistence::StorageError::ChargingNotOwned
-        | persistence::StorageError::CommunityAccountUnavailable
-        | persistence::StorageError::ChargingOutboxFull => MobileRideDatabaseError::StorageFailure,
-        persistence::StorageError::CaptureIdentityConflict => {
-            MobileRideDatabaseError::CaptureIdentityConflict
-        }
-        persistence::StorageError::InvalidPath => MobileRideDatabaseError::InvalidPath,
-        persistence::StorageError::AlreadyOpenForDifferentPath => {
+        StorageError::CaptureIdentityConflict => MobileRideDatabaseError::CaptureIdentityConflict,
+        StorageError::InvalidPath => MobileRideDatabaseError::InvalidPath,
+        StorageError::AlreadyOpenForDifferentPath => {
             MobileRideDatabaseError::AlreadyOpenForDifferentPath
         }
-        persistence::StorageError::UnsupportedSchemaVersion(_) => {
+        StorageError::UnsupportedSchemaVersion(_) => {
             MobileRideDatabaseError::UnsupportedSchemaVersion
         }
-        persistence::StorageError::InvalidDatabaseIdentity => {
-            MobileRideDatabaseError::InvalidDatabaseIdentity
-        }
-        persistence::StorageError::IntegrityCheckFailed(_) => {
-            MobileRideDatabaseError::IntegrityCheckFailed
-        }
-        persistence::StorageError::InvalidQueryLimit(_) => {
-            MobileRideDatabaseError::InvalidQueryLimit
-        }
-        persistence::StorageError::InvalidPevcapCaptureCursor => {
+        StorageError::InvalidDatabaseIdentity => MobileRideDatabaseError::InvalidDatabaseIdentity,
+        StorageError::IntegrityCheckFailed(_) => MobileRideDatabaseError::IntegrityCheckFailed,
+        StorageError::InvalidQueryLimit(_) => MobileRideDatabaseError::InvalidQueryLimit,
+        StorageError::InvalidPevcapCaptureCursor => {
             MobileRideDatabaseError::InvalidPevcapCaptureCursor
         }
-        persistence::StorageError::PevcapCaptureNotFound => {
-            MobileRideDatabaseError::PevcapCaptureNotFound
-        }
-        persistence::StorageError::CapturePayloadUnavailable => {
+        StorageError::PevcapCaptureNotFound => MobileRideDatabaseError::PevcapCaptureNotFound,
+        StorageError::CapturePayloadUnavailable => {
             MobileRideDatabaseError::CapturePayloadUnavailable
         }
-        persistence::StorageError::PevcapCaptureIntegrity(_) => {
-            MobileRideDatabaseError::PevcapCaptureIntegrity
-        }
-        persistence::StorageError::InvalidPevcapCaptureDigest => {
+        StorageError::PevcapCaptureIntegrity(_) => MobileRideDatabaseError::PevcapCaptureIntegrity,
+        StorageError::InvalidPevcapCaptureDigest => {
             MobileRideDatabaseError::InvalidPevcapCaptureDigest
         }
-        persistence::StorageError::InvalidGeographicBounds => {
-            MobileRideDatabaseError::InvalidGeographicBounds
-        }
-        persistence::StorageError::InvalidHistoryContextBudget { .. } => {
+        StorageError::InvalidGeographicBounds => MobileRideDatabaseError::InvalidGeographicBounds,
+        StorageError::InvalidHistoryContextBudget { .. } => {
             MobileRideDatabaseError::InvalidHistoryContextBudget
         }
-        persistence::StorageError::Cancelled => MobileRideDatabaseError::Cancelled,
-        persistence::StorageError::PevcapLimitExceeded { .. } => {
-            MobileRideDatabaseError::PevcapLimitExceeded
-        }
-        persistence::StorageError::PevcapPreviewChanged => {
-            MobileRideDatabaseError::PevcapPreviewChanged
-        }
-        persistence::StorageError::PevcapImportInProgress => {
-            MobileRideDatabaseError::PevcapImportInProgress
-        }
-        persistence::StorageError::NotFound => MobileRideDatabaseError::NotFound,
-        persistence::StorageError::Transition(_) => MobileRideDatabaseError::InvalidTransition,
-        persistence::StorageError::InvalidRideState(_)
-        | persistence::StorageError::RideInactivityConflict
-        | persistence::StorageError::LiveCaptureNotActive => {
-            MobileRideDatabaseError::InvalidRideState
-        }
-        persistence::StorageError::QueueFull => MobileRideDatabaseError::QueueFull,
-        persistence::StorageError::TooManyConnectionAdmissionMutations { .. }
-        | persistence::StorageError::InvalidConnectionAdmissionPlan => {
+        StorageError::Cancelled => MobileRideDatabaseError::Cancelled,
+        StorageError::PevcapLimitExceeded { .. } => MobileRideDatabaseError::PevcapLimitExceeded,
+        StorageError::PevcapPreviewChanged => MobileRideDatabaseError::PevcapPreviewChanged,
+        StorageError::PevcapImportInProgress => MobileRideDatabaseError::PevcapImportInProgress,
+        StorageError::NotFound => MobileRideDatabaseError::NotFound,
+        StorageError::Transition(_) => MobileRideDatabaseError::InvalidTransition,
+        StorageError::InvalidRideState(_)
+        | StorageError::RideInactivityConflict
+        | StorageError::LiveCaptureNotActive => MobileRideDatabaseError::InvalidRideState,
+        StorageError::QueueFull => MobileRideDatabaseError::QueueFull,
+        StorageError::TooManyConnectionAdmissionMutations { .. }
+        | StorageError::InvalidConnectionAdmissionPlan => {
             MobileRideDatabaseError::InvalidConnectionAdmissionPlan
         }
-        persistence::StorageError::WorkerStopped
-        | persistence::StorageError::ResponseDropped
-        | persistence::StorageError::WorkerStart(_)
-        | persistence::StorageError::DeadlineExceeded => MobileRideDatabaseError::WorkerStopped,
-        persistence::StorageError::Sqlite(_)
-        | persistence::StorageError::Io(_)
-        | persistence::StorageError::InvalidStoredValue { .. }
-        | persistence::StorageError::InvalidSqliteVersion(_)
-        | persistence::StorageError::PevcapImport(_)
-        | persistence::StorageError::LiveCaptureInputInvalid(_)
-        | persistence::StorageError::LiveCaptureLimitExceeded
-        | persistence::StorageError::SystemClock(_)
-        | persistence::StorageError::SpatialCapabilityUnavailable
-        | persistence::StorageError::SpatialSchemaInitialization(_) => {
-            MobileRideDatabaseError::StorageFailure
-        }
-        persistence::StorageError::MusicTimelineFull => MobileRideDatabaseError::MusicTimelineFull,
-        persistence::StorageError::MusicSequenceConflict { sequence } => {
+        StorageError::WorkerStopped
+        | StorageError::ResponseDropped
+        | StorageError::WorkerStart(_)
+        | StorageError::DeadlineExceeded => MobileRideDatabaseError::WorkerStopped,
+        StorageError::BatteryPackInvalidInput
+        | StorageError::RidePhotoInvalid
+        | StorageError::RidePhotoLimitExceeded
+        | StorageError::BatteryPackRevisionConflict { .. }
+        | StorageError::ChargingInvalidInput
+        | StorageError::ChargingConflict
+        | StorageError::ChargingNotOwned
+        | StorageError::CommunityAccountUnavailable
+        | StorageError::ChargingOutboxFull
+        | StorageError::Sqlite(_)
+        | StorageError::Io(_)
+        | StorageError::InvalidStoredValue { .. }
+        | StorageError::InvalidSqliteVersion(_)
+        | StorageError::PevcapImport(_)
+        | StorageError::LiveCaptureInputInvalid(_)
+        | StorageError::LiveCaptureLimitExceeded
+        | StorageError::SystemClock(_)
+        | StorageError::SpatialCapabilityUnavailable
+        | StorageError::SpatialSchemaInitialization(_) => MobileRideDatabaseError::StorageFailure,
+        StorageError::MusicTimelineFull => MobileRideDatabaseError::MusicTimelineFull,
+        StorageError::MusicSequenceConflict { sequence } => {
             MobileRideDatabaseError::MusicSequenceConflict { sequence }
         }
-        persistence::StorageError::MusicEventOutOfOrder { sequence } => {
+        StorageError::MusicEventOutOfOrder { sequence } => {
             MobileRideDatabaseError::MusicEventOutOfOrder { sequence }
         }
-        persistence::StorageError::MusicSequenceGap { sequence, expected } => {
+        StorageError::MusicSequenceGap { sequence, expected } => {
             MobileRideDatabaseError::MusicSequenceGap { sequence, expected }
         }
-        persistence::StorageError::MusicPolicyConflict => {
-            MobileRideDatabaseError::MusicPolicyConflict
-        }
+        StorageError::MusicPolicyConflict => MobileRideDatabaseError::MusicPolicyConflict,
     }
 }
 

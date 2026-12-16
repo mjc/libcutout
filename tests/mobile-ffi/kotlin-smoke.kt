@@ -13,12 +13,39 @@ import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
+import uniffi.cutout_mobile_ffi.MobileRideSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
 import uniffi.cutout_mobile_ffi.mobileProjectRideDetailCursor
+import uniffi.cutout_mobile_ffi.mobileRidePhotoLimits
 import uniffi.cutout_mobile_ffi.openRideDatabase
 import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
 import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
+
+private fun checkRidePhotos(path: String) {
+    val limits = mobileRidePhotoLimits()
+    check(limits.count == 6u && limits.bytesPerPhoto == 1_048_576u)
+    // Exercise the byte boundary. Native image tests cover actual encoding.
+    val jpeg = byteArrayOf(-1, -40, -1, -39)
+    val (ride, photo) = openRideDatabase(path).use { database ->
+        try {
+            val id = database.createRide(MobileRideSourceDto.LIVE, 1_000uL)
+            id to database.addRidePhoto(id, jpeg)
+        } finally {
+            database.shutdown()
+        }
+    }
+    openRideDatabase(path).use { database ->
+        try {
+            val copy = database.ridePhotos(ride).single()
+            check(copy.id == photo && copy.jpeg.contentEquals(jpeg))
+            check(database.removeRidePhoto(ride, photo))
+            check(database.ridePhotos(ride).isEmpty())
+        } finally {
+            database.shutdown()
+        }
+    }
+}
 
 private fun checkRangePreference(path: String) {
     val kind = MobileVehicleKindDto.ELECTRIC_UNICYCLE
@@ -121,6 +148,8 @@ private fun checkRideReplay() {
 fun main() {
     val storage = Files.createTempDirectory("cutout-kotlin-smoke-").toFile()
     try {
+        checkRidePhotos(storage.resolve("photos.sqlite").path)
+        println("PASS local ride photo attachment, reopen and removal")
         checkRangePreference(storage.resolve("range.sqlite").path)
         println("PASS independent vehicle range settings after reopen")
         checkRollingEfficiency()
