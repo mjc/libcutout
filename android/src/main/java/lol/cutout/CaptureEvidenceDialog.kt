@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.text.format.Formatter
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -79,33 +81,54 @@ internal class CaptureEvidenceDialog(
 
     private val ui = CutoutUi(context)
     private val content = ui.column()
+    private val sizeHeroValue = ui.text("PEVCAP 1.5", 20f, true, HorizonChromeColors.PEACH)
+    private val integrityHeroValue = ui.text(context.getString(R.string.capture_evidence_saved), 20f, true, HorizonChromeColors.INK)
+    private val heroStats = ui.row().apply {
+        setPadding(0, ui.dp(4), 0, ui.dp(14))
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        addView(
+            ui.column().apply {
+                addView(ui.text("Size", 12f, color = HorizonChromeColors.MUTED_INK))
+                addView(sizeHeroValue)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        addView(
+            ui.column().apply {
+                gravity = Gravity.END
+                addView(ui.text("Status", 12f, color = HorizonChromeColors.MUTED_INK))
+                addView(integrityHeroValue)
+            },
+        )
+    }
     private val localStatusCard = ui.column().apply {
         tag = "captures.evidence.local_status"
-        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
     }
-    private val localFormatRow = ui.text("", 13f, color = ui.muted)
-    private val localPayloadRow = ui.text("", 13f, color = ui.muted).apply {
+    private val localFormatRow = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
+    private val localPayloadRow = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK).apply {
         tag = "captures.evidence.local_payload"
     }
-    private val includedDataRow = ui.text("", 13f, color = ui.muted).apply {
+    private val includedDataRow = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK).apply {
         tag = "captures.evidence.included_data"
     }
     private val note = EditText(context).apply {
         hint = context.getString(R.string.capture_evidence_note_hint)
         minLines = 3
         maxLines = 6
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         tag = "captures.evidence.note"
     }
     private var noteLimit = captureNoteLimitBytes().toInt()
     private var screenshotLimit = captureScreenshotLimit().toInt()
-    private val count = ui.text("", 13f, color = ui.muted).apply {
+    private val count = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK).apply {
         tag = "captures.evidence.count"
     }
     private val images = ui.column()
-    private val message = ui.text("", 14f, color = ui.muted).apply { tag = "captures.send.error" }
-    private val receiptSummary = ui.text("", 13f, color = HorizonChromeColors.PEACH).apply {
+    private val message = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK).apply { tag = "captures.send.error" }
+    private val receiptSummary = ui.text("", 13f, true, HorizonChromeColors.MINT).apply {
         tag = "captures.send.receipt"
         visibility = View.GONE
     }
@@ -131,13 +154,17 @@ internal class CaptureEvidenceDialog(
     }
     private val retryLoad = ui.action(context.getString(R.string.capture_retry_notes)) { refresh() }
         .apply { tag = "captures.evidence.retry" }
-    private val send = ui.action(context.getString(R.string.capture_review_private_send), primary = true) { review() }
-        .apply { tag = "captures.send.review" }
-    private val retrySend = ui.action(context.getString(R.string.capture_submission_retry_send), primary = true) { review() }
-        .apply {
-            tag = "captures.send.retry"
-            visibility = View.GONE
-        }
+    private val send = ui.action(context.getString(R.string.capture_review_private_send), primary = true) { review() }.apply {
+        tag = "captures.send.review"
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
+    }
+    private val retrySend = ui.action(context.getString(R.string.capture_submission_retry_send), primary = true) { review() }.apply {
+        tag = "captures.send.retry"
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
+        visibility = View.GONE
+    }
     private val remove = ui.action(context.getString(R.string.capture_evidence_cancel_send)) { removeSent(false) }
         .apply { tag = "captures.send.remove" }
 
@@ -165,27 +192,82 @@ internal class CaptureEvidenceDialog(
         note.setTextColor(HorizonChromeColors.INK)
         note.setHintTextColor(HorizonChromeColors.MUTED_INK)
         note.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
-        localStatusCard.removeAllViews()
-        localStatusCard.addView(ui.text(context.getString(R.string.capture_evidence_local_section), 14f, true))
-        localStatusCard.addView(ui.space(4))
-        localStatusCard.addView(localFormatRow)
-        localStatusCard.addView(localPayloadRow)
-        localStatusCard.addView(includedDataRow)
-        content.addView(localStatusCard)
+        content.addView(heroStats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(ui.space(12))
-        content.addView(note)
-        content.addView(count)
+        localStatusCard.removeAllViews()
+        localStatusCard.addView(
+            ui.text(context.getString(R.string.capture_evidence_local_section).uppercase(), 12f, true, HorizonChromeColors.PEACH),
+        )
+        localStatusCard.addView(ui.space(6))
+        localStatusCard.addView(localFormatRow)
+        localStatusCard.addView(ui.space(3))
+        localStatusCard.addView(localPayloadRow)
+        localStatusCard.addView(ui.space(3))
+        localStatusCard.addView(includedDataRow)
+        content.addView(localStatusCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(ui.space(14))
+        content.addView(note, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(
+            count,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(6)
+            },
+        )
         content.addView(images)
-        content.addView(add)
-        content.addView(save)
-        content.addView(retryLoad)
-        content.addView(ui.space(8))
-        content.addView(send)
-        content.addView(retrySend)
-        content.addView(sendProgress)
-        content.addView(receiptSummary)
-        content.addView(remove)
-        content.addView(message)
+        content.addView(
+            add,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(12)
+            },
+        )
+        content.addView(
+            save,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(8)
+            },
+        )
+        content.addView(
+            retryLoad,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(8)
+            },
+        )
+        content.addView(
+            send,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+            },
+        )
+        content.addView(
+            retrySend,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+            },
+        )
+        content.addView(
+            sendProgress,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(12)
+            },
+        )
+        content.addView(
+            receiptSummary,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
+        content.addView(
+            remove,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
+        content.addView(
+            message,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
 
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.capture_evidence_dialog_title)
@@ -227,7 +309,7 @@ internal class CaptureEvidenceDialog(
     private fun update() {
         val bytes = note.text.toString().toByteArray(Charsets.UTF_8).size
         count.text = context.getString(R.string.capture_evidence_byte_count, bytes, noteLimit)
-        count.setTextColor(if (bytes > noteLimit) 0xFFFF8A8A.toInt() else HorizonChromeColors.MUTED_INK)
+        count.setTextColor(if (bytes > noteLimit) HorizonTokens.CORAL else HorizonChromeColors.MUTED_INK)
         note.isEnabled = loaded && !working && editable()
         add.text = context.getString(R.string.capture_evidence_add_screenshots, screenshots.size, screenshotLimit)
         add.isEnabled = loaded && !working && editable() && screenshots.size < screenshotLimit && pickImages != null
@@ -236,6 +318,16 @@ internal class CaptureEvidenceDialog(
         retryLoad.isEnabled = !working
 
         val currentStatus = status
+        sizeHeroValue.text = if (currentStatus != null) {
+            Formatter.formatShortFileSize(context, currentStatus.byteCount.toLong())
+        } else {
+            "PEVCAP 1.5"
+        }
+        integrityHeroValue.text = if (currentStatus != null) {
+            captureSubmissionIntegrityLabel(context, currentStatus.integrity)
+        } else {
+            context.getString(R.string.capture_evidence_saved)
+        }
         localFormatRow.text = if (currentStatus != null) {
             context.getString(
                 R.string.capture_evidence_format_origin,

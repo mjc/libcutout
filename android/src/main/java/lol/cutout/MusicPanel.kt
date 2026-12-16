@@ -4,12 +4,16 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Outline
+import android.graphics.Typeface
 import android.net.Uri
 import android.text.format.DateFormat
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -65,73 +69,90 @@ class MusicPanel(
         onChooseSoundCloud = onChooseSoundCloud,
         onOpenPlayer = { showInlineSettings(false) },
     )
+    private val artworkFrame = FrameLayout(context).apply {
+        background = HorizonScreenChrome.roundedDrawable(
+            context,
+            HorizonChromeColors.ELEVATED_SURFACE,
+            HorizonChromeColors.DIVIDER,
+            radiusDp = 16f,
+            strokeDp = 1f,
+        )
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, ui.dp(16).toFloat())
+            }
+        }
+        clipToOutline = true
+    }
+    private val artworkPlaceholder = ui.icon(CutoutSymbol.MUSIC, HorizonChromeColors.PEACH, 44)
     private val artwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 18f)
         contentDescription = context.getString(R.string.music_artwork)
     }
-    private val headerSubtitle = ui.text("", 14f, color = ui.muted).apply {
+    private val headerSubtitle = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK).apply {
         tag = "music.player.subtitle"
+        visibility = View.GONE
     }
-    private val title = ui.text(context.getString(R.string.music_nothing_playing), 22f, true)
-    private val artist = ui.text("", 16f, color = ui.muted)
-    private val status = ui.text("", 13f, color = ui.muted)
+    private val title = ui.text(context.getString(R.string.music_nothing_playing), 22f, true, HorizonChromeColors.INK)
+    private val artist = ui.text("", 15f, color = HorizonChromeColors.MUTED_INK)
+    private val status = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
     private val accessPrompt = ui.action(context.getString(R.string.music_enable_media_access), primary = true) {
         onRequestListenerAccess()
     }.apply {
         tag = "music.player.enable-access"
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
         visibility = View.GONE
     }
     private val controls = ui.row().apply { gravity = Gravity.CENTER }
     private val controlViews = linkedMapOf<MobileMusicCommandDto, View>()
     private val timeline = ui.column()
     private var renderedTimelineKey: List<String>? = null
-    private val spotifyLink = ui.action(context.getString(R.string.music_spotify_content_link)) {
+    private val spotifyLink = HorizonScreenChrome.buildSecondaryButton(
+        context,
+        context.getString(R.string.music_spotify_content_link),
+        tag = "music.spotify-content-link",
+    ) {
         spotifyLinkUrl?.let(::openValidatedLink)
     }.apply {
-        tag = "music.spotify-content-link"
         visibility = View.GONE
     }
     private var spotifyLinkUrl: String? = null
-    private val providerAction = ui.action(context.getString(R.string.music_open_provider)) {
+    private val providerAction = HorizonScreenChrome.buildSecondaryButton(
+        context,
+        context.getString(R.string.music_open_provider),
+        tag = "music.open-provider",
+    ) {
         client.openSelectedProvider()
-    }.apply { tag = "music.open-provider" }
+    }
     private var showingInlineSettings = false
     private var observation: AutoCloseable? = client.observe(::render)
 
     init {
         orientation = VERTICAL
         tag = "music.player.screen"
-        setPadding(0, 0, 0, ui.dp(20))
         setBackgroundColor(HorizonChromeColors.CANVAS)
 
-        val toolbar = ui.row()
-        toolbar.addView(
-            ui.column().apply {
-                addView(ui.text(context.getString(R.string.music_now_playing_title), 22f, true))
-                addView(headerSubtitle)
-            },
-            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        toolbar.addView(
-            ui.action(context.getString(R.string.music_done)) { onDone() }.apply { tag = "music.done" },
-            LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
         playerPage.addView(horizonHeader, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        toolbar.getChildAt(0).visibility = View.GONE
-        playerPage.addView(toolbar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        playerPage.addView(headerSubtitle)
 
-        val form = ui.column()
-        form.gravity = Gravity.CENTER_HORIZONTAL
-        title.gravity = Gravity.START
-        artist.gravity = Gravity.START
-        status.gravity = Gravity.START
-        val hero = ui.row().apply {
-            orientation = VERTICAL
+        val form = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, ui.dp(12), 0, ui.dp(8))
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(28))
         }
-        hero.addView(artwork, LayoutParams(ui.dp(216), ui.dp(216)))
+        val hero = ui.column().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, ui.dp(4), 0, ui.dp(8))
+        }
+        artworkFrame.addView(
+            artworkPlaceholder,
+            FrameLayout.LayoutParams(ui.dp(44), ui.dp(44), Gravity.CENTER),
+        )
+        artworkFrame.addView(
+            artwork,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        hero.addView(artworkFrame, LayoutParams(ui.dp(216), ui.dp(204)))
         val metadata = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, ui.dp(18), 0, 0)
@@ -139,29 +160,81 @@ class MusicPanel(
             artist.gravity = Gravity.CENTER
             status.gravity = Gravity.CENTER
             addView(title, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(artist, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(status, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(
+                artist,
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(4)
+                },
+            )
+            addView(
+                status,
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(4)
+                },
+            )
         }
         hero.addView(
             metadata,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         form.addView(hero, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        form.addView(accessPrompt, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        form.addView(ui.space(12))
-        form.addView(controls, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(52)))
-        form.addView(timeline, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        form.addView(providerAction, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        form.addView(spotifyLink, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         form.addView(
-            ui.action(context.getString(R.string.music_settings)) {
-                if (useInlineSettings) showInlineSettings(true) else onOpenSettings()
-            }.apply { tag = "music.open-settings" },
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            accessPrompt,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(12)
+            },
         )
         form.addView(
-            ui.action(context.getString(R.string.music_hide)) { onHidePlayer() },
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            controls,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+                bottomMargin = ui.dp(18)
+            },
+        )
+        val settingsRow = HorizonScreenChrome.buildFlatRow(
+            context = context,
+            title = context.getString(R.string.music_settings),
+            leadingIcon = CutoutIcon(CutoutSymbol.GEAR, HorizonChromeColors.PEACH),
+            showChevron = true,
+            showBottomDivider = true,
+            tag = "music.open-settings",
+        ) {
+            if (useInlineSettings) showInlineSettings(true) else onOpenSettings()
+        }.apply {
+            setPadding(0, ui.dp(12), 0, ui.dp(12))
+        }
+        form.addView(settingsRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        form.addView(timeline, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        form.addView(
+            providerAction,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+            },
+        )
+        form.addView(
+            spotifyLink,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
+        form.addView(
+            HorizonScreenChrome.buildSecondaryButton(
+                context,
+                context.getString(R.string.music_hide),
+            ) { onHidePlayer() },
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
+        form.addView(
+            HorizonScreenChrome.buildSecondaryButton(
+                context,
+                context.getString(R.string.music_done),
+                tag = "music.done",
+            ) { onDone() },
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
         )
         val scroll = ScrollView(context).apply {
             isFillViewport = true
@@ -174,6 +247,7 @@ class MusicPanel(
         addView(
             ScrollView(context).apply {
                 isFillViewport = true
+                setBackgroundColor(HorizonChromeColors.CANVAS)
                 tag = "music.inline.settings"
                 addView(inlineSettingsPage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             },
@@ -209,6 +283,7 @@ class MusicPanel(
             View.GONE
         }
         artwork.setImageBitmap(value.artwork)
+        artworkPlaceholder.visibility = if (value.artwork == null) View.VISIBLE else View.GONE
         val visibleCommands = value.availableCommands(includePrevious = true, includeOpenProvider = false).toSet()
         val controlsByCommand = listOf(
             MusicTransportControl(MobileMusicCommandDto.PREVIOUS, "‹", R.string.music_previous),
@@ -242,9 +317,8 @@ class MusicPanel(
             timeline.removeAllViews()
             renderedTimelineKey = timelineKey
             if (events.isNotEmpty()) {
-                timeline.addView(ui.space(12))
                 timeline.addView(
-                    ui.text(context.getString(R.string.music_timeline_title), 15f, true),
+                    HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.music_timeline_title)),
                     LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
                 events.forEach { event ->
@@ -254,19 +328,20 @@ class MusicPanel(
                         (event.artist?.takeIf(String::isNotBlank)?.let { " · $it" } ?: "")
                     val eventRow = ui.row().apply {
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(0, ui.dp(7), 0, ui.dp(7))
+                        setPadding(0, ui.dp(10), 0, ui.dp(10))
+                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                         val eventMetadata = ui.column()
                         eventMetadata.addView(
-                            ui.text(titleText, 15f, true),
+                            ui.text(titleText, 15f, true, HorizonChromeColors.INK),
                             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                         )
                         eventMetadata.addView(
-                            ui.text(subtitle, 13f, color = ui.muted),
+                            ui.text(subtitle, 13f, color = HorizonChromeColors.MUTED_INK),
                             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                         )
                         addView(eventMetadata, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                         addView(
-                            ui.text(DateFormat.getTimeFormat(context).format(Date(event.wallClockAtMs.toLong())), 12f, color = ui.muted),
+                            ui.text(DateFormat.getTimeFormat(context).format(Date(event.wallClockAtMs.toLong())), 12f, color = HorizonChromeColors.MUTED_INK),
                             LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                         )
                     }
@@ -274,14 +349,19 @@ class MusicPanel(
                     if (event.provider == MobileMusicProviderDto.SPOTIFY) {
                         event.itemIdentifier?.takeIf(String::isNotBlank)?.let(::spotifyContentLink)?.let { url ->
                             timeline.addView(
-                                ui.action(context.getString(R.string.music_spotify_content_link)) {
-                                    openValidatedLink(url)
-                                }.apply { tag = "music.timeline.spotify-link" },
-                                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                                HorizonScreenChrome.buildSecondaryButton(
+                                    context,
+                                    context.getString(R.string.music_spotify_content_link),
+                                    tag = "music.timeline.spotify-link",
+                                    minHeightDp = 44,
+                                ) { openValidatedLink(url) },
+                                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                    topMargin = ui.dp(6)
+                                    bottomMargin = ui.dp(6)
+                                },
                             )
                         }
                     }
-                    timeline.addView(ui.divider())
                 }
             }
         }
@@ -323,16 +403,39 @@ class MusicPanel(
 
     private fun addControl(glyph: String, label: String, command: MobileMusicCommandDto): View {
         controlViews[command]?.let { return it }
-        val view = ui.action(glyph, primary = command == MobileMusicCommandDto.PLAY || command == MobileMusicCommandDto.PAUSE) {
-            client.command(command)
-        }.apply {
+        val primary = command == MobileMusicCommandDto.PLAY || command == MobileMusicCommandDto.PAUSE
+        val size = ui.dp(if (primary) 56 else 48)
+        val view = Button(context).apply {
+            text = glyph
+            textSize = if (primary) 20f else 22f
+            isAllCaps = false
+            includeFontPadding = false
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(if (primary) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+            minWidth = size
+            minimumWidth = size
+            minHeight = size
+            minimumHeight = size
+            setPadding(0, 0, 0, 0)
+            elevation = 0f
+            stateListAnimator = null
+            background = HorizonScreenChrome.clickableBackground(
+                context,
+                if (primary) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                radiusDp = if (primary) 28f else 24f,
+            )
             contentDescription = label
             tag = "music.command.${command.name.lowercase()}"
+            setOnClickListener { client.command(command) }
         }
         controls.addView(
             view,
             musicCommandInsertionIndex(controls, controlViews, command),
-            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            LayoutParams(size, size).apply {
+                marginStart = ui.dp(10)
+                marginEnd = ui.dp(10)
+            },
         )
         controlViews[command] = view
         return view
@@ -375,6 +478,7 @@ class MusicSettingsPanel(
 
     init {
         isFillViewport = true
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         tag = "music.settings.screen"
         addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         client.refreshHistory()
@@ -406,46 +510,85 @@ private class MusicSettingsContent(
     private val onChooseSoundCloud: () -> Unit,
     private val onOpenPlayer: (() -> Unit)?,
 ) : LinearLayout(context) {
-    private val status = ui.text("", 14f, color = ui.muted)
-    private val accessExplanation = ui.text(context.getString(R.string.music_access_explanation), 13f, color = ui.muted)
+    private val status = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK)
+    private val accessExplanation = HorizonScreenChrome.buildInfoBox(
+        context,
+        context.getString(R.string.music_access_explanation),
+    )
     private val accessAction = ui.action(context.getString(R.string.music_enable_media_access), primary = true) {
         onRequestListenerAccess()
-    }.apply { tag = "music.enable-media-access" }
-    private val connectAction = ui.action(context.getString(R.string.music_connect_provider), primary = true) {
+    }.apply {
+        tag = "music.enable-media-access"
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
+    }
+    private val connectAction = HorizonScreenChrome.buildSecondaryButton(
+        context,
+        context.getString(R.string.music_connect_provider),
+        tag = "music.connect-provider",
+    ) {
         client.connectOrRetrySelectedProvider()
-    }.apply { tag = "music.connect-provider" }
-    private val openProviderAction = ui.action(context.getString(R.string.music_open_provider)) {
+    }
+    private val openProviderAction = HorizonScreenChrome.buildSecondaryButton(
+        context,
+        context.getString(R.string.music_open_provider),
+        tag = "music.open-provider",
+    ) {
         client.openProviderFromSettings()
-    }.apply { tag = "music.open-provider" }
-    private val spotifyDisconnect = ui.action(context.getString(R.string.music_spotify_disconnect)) {
+    }
+    private val spotifyDisconnect = HorizonScreenChrome.buildSecondaryButton(
+        context,
+        context.getString(R.string.music_spotify_disconnect),
+        tag = "music.disconnect-spotify",
+    ) {
         AlertDialog.Builder(context)
             .setMessage(R.string.music_spotify_disconnect_confirm)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.music_spotify_disconnect) { _, _ -> client.disconnectSpotify() }
             .show()
-    }.apply { tag = "music.disconnect-spotify" }
+    }
     private val soundCloudChoose = ui.action(context.getString(R.string.music_soundcloud_choose_music), primary = true) {
         onChooseSoundCloud()
-    }.apply { tag = "music.soundcloud.choose-music" }
-    private val providerError = ui.text("", 13f, color = ui.red)
+    }.apply {
+        tag = "music.soundcloud.choose-music"
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
+    }
+    private val providerError = ui.text("", 13f, color = HorizonTokens.CORAL)
     private val providers = ui.column()
     private var bindingHistorySwitch = false
     private var lastActivePolicy = MobileMusicHistoryPolicyDto.HUMAN_READABLE
     private val historySwitch = Switch(context).apply {
         tag = "music.history.switch"
         contentDescription = context.getString(R.string.music_ride_listening_history)
+        thumbTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.INK),
+        )
+        trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(HorizonTokens.TRACK, HorizonChromeColors.DIVIDER),
+        )
         setOnCheckedChangeListener { _, checked ->
             if (bindingHistorySwitch) return@setOnCheckedChangeListener
             client.setHistoryPolicy(if (checked) lastActivePolicy else MobileMusicHistoryPolicyDto.DISABLED)
         }
     }
     private val historyPolicies = ui.column()
-    private val historyStatus = ui.text("", 13f, color = ui.muted)
-    private val historyExplanation = ui.text("", 13f, color = ui.muted)
-    private val forgetHistory = ui.action(context.getString(R.string.music_history_forget)) {
+    private val historyStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
+    private val historyExplanation = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
+    private val forgetHistory = HorizonScreenChrome.buildSecondaryButton(
+        context,
+        context.getString(R.string.music_history_forget),
+        tag = "music.history.forget",
+    ) {
         client.deleteCurrentHistory()
-    }.apply { tag = "music.history.forget" }
-    private val openPlayerAction = HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.music_open_player), "music.open-player") {
+    }
+    private val openPlayerAction = HorizonScreenChrome.buildSecondaryButton(
+        context,
+        context.getString(R.string.music_open_player),
+        "music.open-player",
+    ) {
         onOpenPlayer?.invoke()
     }.apply {
         visibility = if (onOpenPlayer != null) View.VISIBLE else View.GONE
@@ -453,60 +596,127 @@ private class MusicSettingsContent(
 
     init {
         orientation = VERTICAL
-        setPadding(0, 0, 0, ui.dp(24))
+        setPadding(0, 0, 0, ui.dp(28))
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.music_title), context.getString(R.string.music_live_player_subtitle), HorizonHeaderStyle.DETAIL), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(ui.text(context.getString(R.string.music_live_player_subtitle), 14f, color = ui.muted))
-        addView(ui.space(12))
-
         addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                context.getString(R.string.music_title),
+                context.getString(R.string.music_live_player_subtitle),
+                HorizonHeaderStyle.DETAIL,
+            ),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(4), ui.dp(20), 0)
+        }
+        body.addView(
             section(R.string.music_provider_title) {
                 addView(providers, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(ui.space(8))
-                addView(status, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(accessExplanation, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(accessAction, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(connectAction, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(openProviderAction, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(spotifyDisconnect, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(soundCloudChoose, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(providerError, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(
+                    status,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
+                )
+                addView(
+                    accessExplanation,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
+                )
+                addView(
+                    accessAction,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(12)
+                    },
+                )
+                addView(
+                    connectAction,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
+                )
+                addView(
+                    openProviderAction,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
+                )
+                addView(
+                    spotifyDisconnect,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
+                )
+                addView(
+                    soundCloudChoose,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
+                )
+                addView(
+                    providerError,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(8)
+                    },
+                )
             },
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        addView(ui.space(14))
 
-        addView(
+        body.addView(
             section(R.string.music_privacy_heading) {
                 addView(
                     ui.row().apply {
+                        minimumHeight = ui.dp(52)
+                        setPadding(0, ui.dp(10), 0, ui.dp(10))
+                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                         addView(
-                            ui.text(context.getString(R.string.music_ride_listening_history), 16f, true),
+                            ui.text(context.getString(R.string.music_ride_listening_history), 16f, false, HorizonChromeColors.INK),
                             LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                         )
                         addView(historySwitch)
                     },
                     LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
-                addView(ui.space(6))
                 addView(
-                    ui.column().apply {
-                        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
-                        setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-                        addView(ui.text(context.getString(R.string.music_history_privacy_card), 13f, color = ui.muted))
+                    HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.music_history_privacy_card)),
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(12)
+                        bottomMargin = ui.dp(8)
                     },
-                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
-                addView(ui.space(8))
                 addView(historyPolicies, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(historyStatus, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(historyExplanation, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(forgetHistory, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(
+                    historyStatus,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
+                )
+                addView(
+                    historyExplanation,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(6)
+                    },
+                )
+                addView(
+                    forgetHistory,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(12)
+                    },
+                )
             },
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        addView(ui.space(14))
-        addView(openPlayerAction, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(
+            openPlayerAction,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(16)
+            },
+        )
+        addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     fun render(value: AndroidMusicPresentation) {
@@ -545,7 +755,12 @@ private class MusicSettingsContent(
         ).forEachIndexed { index, (provider, label) ->
             val selected = value.selectedProvider == provider
             val row = providers.getChildAt(index) as? LinearLayout ?: LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = ui.dp(54)
+                setPadding(0, ui.dp(11), 0, ui.dp(11))
+                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { client.selectProvider(provider) }
@@ -555,18 +770,25 @@ private class MusicSettingsContent(
                     MobileMusicProviderDto.SOUND_CLOUD -> "music.provider.soundcloud"
                 }
             }
-            if (row.parent == null) providers.addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            val stateLabel = providerRowState(value, provider)
+            if (row.parent == null) {
+                providers.addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            val (stateLabel, stateColor) = providerRowStatus(value, provider)
             row.isSelected = selected
             row.removeAllViews()
-            row.addView(ui.row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = ui.dp(52)
-                setPadding(0, ui.dp(8), 0, ui.dp(8))
-                addView(ui.text(label, 15f, selected, HorizonChromeColors.INK), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(ui.text(stateLabel, 14f, true, HorizonChromeColors.PEACH))
-            })
-            if (index < 2) row.addView(HorizonScreenChrome.buildDivider(context))
+            row.addView(
+                ui.icon(
+                    CutoutSymbol.MUSIC,
+                    if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK,
+                    20,
+                ),
+                LayoutParams(ui.dp(22), ui.dp(22)).apply { marginEnd = ui.dp(12) },
+            )
+            row.addView(
+                ui.text(label, 16f, selected, HorizonChromeColors.INK),
+                LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            row.addView(ui.text(stateLabel, 14f, true, stateColor))
         }
 
         val providerSupportsHistory = value.selectedProvider != MobileMusicProviderDto.SOUND_CLOUD
@@ -584,13 +806,30 @@ private class MusicSettingsContent(
             MobileMusicHistoryPolicyDto.HUMAN_READABLE to context.getString(R.string.music_history_human_readable),
         ).forEachIndexed { index, (policy, label) ->
             val selected = value.historyPolicy == policy
-            val row = historyPolicies.getChildAt(index) as? Button ?: ui.action(label) {
-                client.setHistoryPolicy(policy)
-            }.apply { tag = "music.history.policy.${policy.name.lowercase()}" }
+            val row = historyPolicies.getChildAt(index) as? Button ?: Button(context).apply {
+                isAllCaps = false
+                includeFontPadding = false
+                textSize = 15f
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                minimumHeight = ui.dp(50)
+                minHeight = ui.dp(50)
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(0, ui.dp(10), 0, ui.dp(10))
+                elevation = 0f
+                stateListAnimator = null
+                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                tag = "music.history.policy.${policy.name.lowercase()}"
+                setOnClickListener { client.setHistoryPolicy(policy) }
+            }
             if (row.parent == null) {
                 historyPolicies.addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
             row.text = if (selected) "✓  $label" else label
+            row.typeface = Typeface.create("sans-serif", if (selected) Typeface.BOLD else Typeface.NORMAL)
+            row.setTextColor(if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INK)
             row.isSelected = selected
             row.isEnabled = providerSupportsHistory
             row.alpha = if (providerSupportsHistory) 1f else 0.55f
@@ -620,23 +859,41 @@ private class MusicSettingsContent(
         forgetHistory.visibility = if (value.history?.events?.isNotEmpty() == true) View.VISIBLE else View.GONE
     }
 
-    private fun providerRowState(value: AndroidMusicPresentation, provider: MobileMusicProviderDto): String = when {
-        value.selectedProvider != provider -> context.getString(R.string.music_provider_disconnected)
-        provider == MobileMusicProviderDto.SOUND_CLOUD -> context.getString(R.string.connected)
-        !value.listenerAccessGranted -> context.getString(R.string.music_provider_disconnected)
+    private data class ProviderStatusPresentation(val label: String, val color: Int)
+
+    private fun providerRowStatus(
+        value: AndroidMusicPresentation,
+        provider: MobileMusicProviderDto,
+    ): ProviderStatusPresentation = when {
+        value.selectedProvider != provider -> ProviderStatusPresentation(
+            context.getString(R.string.music_provider_disconnected),
+            HorizonChromeColors.MUTED_INK,
+        )
+        provider == MobileMusicProviderDto.SOUND_CLOUD -> ProviderStatusPresentation(
+            context.getString(R.string.connected),
+            HorizonChromeColors.MINT,
+        )
+        !value.listenerAccessGranted -> ProviderStatusPresentation(
+            context.getString(R.string.music_state_authorization_needed_short),
+            HorizonChromeColors.PEACH,
+        )
         value.snapshot?.state == MobileMusicPlaybackStateDto.PLAYING ||
-            value.snapshot?.state == MobileMusicPlaybackStateDto.PAUSED -> context.getString(R.string.connected)
-        else -> context.getString(R.string.music_provider_disconnected)
+            value.snapshot?.state == MobileMusicPlaybackStateDto.PAUSED -> ProviderStatusPresentation(
+            context.getString(R.string.connected),
+            HorizonChromeColors.MINT,
+        )
+        else -> ProviderStatusPresentation(
+            context.getString(R.string.music_provider_selected),
+            HorizonChromeColors.PEACH,
+        )
     }
 
     private fun section(title: Int, content: LinearLayout.() -> Unit): LinearLayout = ui.column().apply {
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        setPadding(0, ui.dp(10), 0, ui.dp(10))
         addView(
-            ui.text(context.getString(title), 14f, true, HorizonChromeColors.PEACH),
+            HorizonScreenChrome.buildSectionLabel(context, context.getString(title)),
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        addView(ui.space(6))
         content()
     }
 }

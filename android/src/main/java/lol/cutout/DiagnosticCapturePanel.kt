@@ -2,8 +2,10 @@ package lol.cutout
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.drawable.ColorDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -269,54 +271,56 @@ class DiagnosticCapturePanel(
 
     private fun renderReportForm() {
         content.tag = "reports.form"
-        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
         content.addView(HorizonScreenChrome.buildHeader(context, if (reportSupport) "Add device support" else "Report a bug", "Private report to Cutout", HorizonHeaderStyle.DETAIL))
-        content.addView(ui.space(8))
+        val body = paddedBody()
         val segments = ui.row().apply {
             tag = "reports.type"
-            background = HorizonScreenChrome.roundedDrawable(context, 0xFF211C2C.toInt(), radiusDp = 12f)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SEGMENTED_TRACK, radiusDp = 12f)
             setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4))
         }
         listOf(false to "App bug", true to "Device support").forEach { (support, label) ->
             val selected = reportSupport == support
-            segments.addView(ui.text(label, 14f, true, if (selected) HorizonChromeColors.INK else ui.muted).apply {
+            segments.addView(ui.text(label, 14f, true, if (selected) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK).apply {
                 gravity = Gravity.CENTER
                 setPadding(ui.dp(8), ui.dp(11), ui.dp(8), ui.dp(11))
-                background = if (selected) HorizonScreenChrome.roundedDrawable(context, 0xFF463849.toInt(), radiusDp = 10f) else null
+                background = if (selected) HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SEGMENTED_ACTIVE, radiusDp = 10f) else null
                 tag = if (support) "reports.type.device_support" else "reports.type.app_bug"
                 isClickable = true
                 setOnClickListener { reportSupport = support; render() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        content.addView(segments)
-        content.addView(ui.space(12))
-        content.addView(reportInput(if (reportSupport) "What device is it? (optional)" else "What happened?", "reports.description", reportDescription, multiLine = true) { reportDescription = it })
+        body.addView(segments)
+        body.addView(ui.space(12))
+        body.addView(reportInput(if (reportSupport) "What device is it? (optional)" else "What happened?", "reports.description", reportDescription, multiLine = true) { reportDescription = it })
         if (!reportSupport) {
-            content.addView(ui.space(10))
-            content.addView(reportInput("What did you expect? (optional)", "reports.expected", reportExpected, multiLine = false) { reportExpected = it })
+            body.addView(ui.space(10))
+            body.addView(reportInput("What did you expect? (optional)", "reports.expected", reportExpected, multiLine = false) { reportExpected = it })
         }
-        content.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Bluetooth capture required" else "Bluetooth capture · Optional"))
+        body.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Bluetooth capture required" else "Bluetooth capture · Optional"))
         reportAttachedCapture?.let { entry ->
-            content.addView(HorizonScreenChrome.buildFlatRow(context, entry.recording?.advertisedName ?: entry.platformIdentifier,
+            body.addView(HorizonScreenChrome.buildFlatRow(context, entry.recording?.advertisedName ?: entry.platformIdentifier,
                 "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
+                leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 trailingText = "Remove", showBottomDivider = true, tag = "reports.capture.remove") {
                 reportAttachedCapture = null; render()
-            })
+            }.apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) })
         } ?: run {
-            content.addView(HorizonScreenChrome.buildFlatRow(context, "Record a Bluetooth capture", "Works with unknown devices",
+            body.addView(HorizonScreenChrome.buildFlatRow(context, "Record a Bluetooth capture", "Works with unknown devices",
                 leadingIcon = CutoutIcon(CutoutSymbol.BLUETOOTH, HorizonChromeColors.PEACH),
-                showChevron = true, tag = "reports.capture.record") { beginReportCapture() })
-            content.addView(HorizonScreenChrome.buildFlatRow(context, "Choose a saved capture",
+                showChevron = true, tag = "reports.capture.record") { beginReportCapture() }.apply {
+                setPadding(0, ui.dp(11), 0, ui.dp(11))
+            })
+            body.addView(HorizonScreenChrome.buildFlatRow(context, "Choose a saved capture",
                 leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 showChevron = true, showBottomDivider = false, tag = "reports.capture.saved") {
                 bluetooth.diagnostics.refreshHistory()
                 screenMode = ScreenMode.REPORT_SAVED_CAPTURES
                 render()
-            })
+            }.apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) })
         }
-        reportCaptureRequiredMessage?.let { content.addView(ui.text(it, 13f, color = HorizonChromeColors.PEACH).apply { tag = "reports.error" }) }
-        content.addView(ui.space(16))
-        content.addView(HorizonScreenChrome.buildPrimaryButton(context, "Review report", tag = "reports.review") {
+        reportCaptureRequiredMessage?.let { body.addView(ui.text(it, 13f, color = HorizonChromeColors.PEACH).apply { tag = "reports.error" }) }
+        body.addView(ui.space(16))
+        body.addView(HorizonScreenChrome.buildPrimaryButton(context, "Review report", tag = "reports.review") {
             if (reportSupport && reportAttachedCapture == null) {
                 reportCaptureRequiredMessage = "Record or choose a capture to help identify this device."
                 render()
@@ -326,6 +330,7 @@ class DiagnosticCapturePanel(
             screenMode = ScreenMode.REPORT_REVIEW
             render()
         })
+        content.addView(body)
     }
 
     private fun reportInput(label: String, tagValue: String, value: String, multiLine: Boolean, onChanged: (String) -> Unit): LinearLayout {
@@ -374,44 +379,50 @@ class DiagnosticCapturePanel(
 
     private fun renderReportCapture() {
         content.tag = "reports.recording"
-        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
         val device = captureState.deviceName?.takeIf(String::isNotBlank) ?: "Unknown device"
         content.addView(HorizonScreenChrome.buildHeader(context, "Recording Bluetooth", "$device · Read only", HorizonHeaderStyle.DETAIL))
-        content.addView(ui.space(12))
+        val body = paddedBody()
         val card = ui.column().apply {
             tag = "reports.recording.card"
-            background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
-            setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(12))
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
+            setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(14))
         }
         card.addView(ui.text("●  Recording on this phone", 14f, true, HorizonChromeColors.MINT))
         card.addView(ui.space(14))
-        val metrics = ui.row()
-        val elapsed = ui.text(formatElapsed(activeElapsedSeconds()), 22f, true, HorizonChromeColors.PEACH).apply { tag = "reports.recording.elapsed" }
+        val metrics = ui.row().apply {
+            setPadding(0, 0, 0, ui.dp(14))
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        }
+        val elapsed = ui.text(formatElapsed(activeElapsedSeconds()), 24f, true, HorizonChromeColors.PEACH).apply { tag = "reports.recording.elapsed" }
         activeTimeLabel = elapsed
-        metrics.addView(ui.column().apply { addView(ui.text("Elapsed", 12f, color = ui.muted)); addView(elapsed) }, LinearLayout.LayoutParams(0, -2, 1f))
-        metrics.addView(ui.column().apply { gravity = Gravity.END; addView(ui.text("Notifications", 12f, color = ui.muted)); addView(ui.text(captureState.notificationCount.toString(), 22f, true).apply { tag = "reports.recording.notifications" }) })
+        metrics.addView(ui.column().apply { addView(ui.text("Elapsed", 12f, color = HorizonChromeColors.MUTED_INK)); addView(elapsed) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        metrics.addView(ui.column().apply { gravity = Gravity.END; addView(ui.text("Notifications", 12f, color = HorizonChromeColors.MUTED_INK)); addView(ui.text(captureState.notificationCount.toString(), 24f, true, HorizonChromeColors.INK).apply { tag = "reports.recording.notifications" }) })
         card.addView(metrics)
         card.addView(ui.space(14))
         card.addView(BluetoothSpectrumView(context, spectrumBuckets.copyOf()).apply {
             tag = "reports.recording.spectrum"
             activeSpectrumView = this
         })
-        card.addView(ui.text("Bluetooth activity · Last 30 seconds", 12f, color = ui.muted))
-        content.addView(card)
-        content.addView(ui.space(8))
-        content.addView(HorizonScreenChrome.buildFlatRow(context, "Record settings", "Add an observation", showChevron = true, tag = "reports.recording.settings") {
+        card.addView(ui.space(4))
+        card.addView(ui.text("Bluetooth activity · Last 30 seconds", 12f, color = HorizonChromeColors.MUTED_INK))
+        body.addView(card)
+        body.addView(ui.space(8))
+        body.addView(HorizonScreenChrome.buildFlatRow(
+            context,
+            "Record settings",
+            "Add an observation",
+            leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
+            showChevron = true,
+            tag = "reports.recording.settings",
+        ) {
             settingsReturnMode = ScreenMode.REPORT_CAPTURE
             screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
             render()
-        })
-        content.addView(ui.space(10))
-        content.addView(ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
-            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-            addView(ui.text("Stop when you’ve captured the behavior. You can review the file before attaching it.", 13f, color = ui.muted))
-        })
-        content.addView(ui.space(14))
-        content.addView(HorizonScreenChrome.buildPrimaryButton(context, "Stop and save", tag = "reports.recording.stop") {
+        }.apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) })
+        body.addView(ui.space(12))
+        body.addView(HorizonScreenChrome.buildInfoBox(context, "Stop when you’ve captured the behavior. You can review the file before attaching it."))
+        body.addView(ui.space(16))
+        body.addView(HorizonScreenChrome.buildPrimaryButton(context, "Stop and save", tag = "reports.recording.stop") {
             bluetooth.finishManualCapture { saved ->
                 if (!saved) {
                     Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
@@ -422,60 +433,72 @@ class DiagnosticCapturePanel(
                 render()
             }
         })
+        content.addView(body)
         renderHandler.postDelayed(elapsedTicker, 1000L)
     }
 
     private fun renderReportSavedCaptures() {
         content.tag = "reports.saved_captures"
-        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
         content.addView(HorizonScreenChrome.buildHeader(context, "Saved captures", "Select one PEVCAP to review", HorizonHeaderStyle.DETAIL, onBack = { screenMode = ScreenMode.REPORT_FORM; render() }))
+        val body = paddedBody()
         captureState.captures.forEach { entry ->
-            content.addView(HorizonScreenChrome.buildFlatRow(context, entry.recording?.advertisedName ?: entry.platformIdentifier,
-                "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", showChevron = true,
-                tag = "reports.saved_capture.${entry.liveCaptureId}") { reportAttachedCapture = entry; screenMode = ScreenMode.REPORT_FORM; render() })
+            body.addView(HorizonScreenChrome.buildFlatRow(
+                context,
+                entry.recording?.advertisedName ?: entry.platformIdentifier,
+                "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
+                leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
+                showChevron = true,
+                tag = "reports.saved_capture.${entry.liveCaptureId}",
+            ) { reportAttachedCapture = entry; screenMode = ScreenMode.REPORT_FORM; render() }.apply {
+                setPadding(0, ui.dp(11), 0, ui.dp(11))
+            })
         }
+        content.addView(body)
     }
 
     private fun renderReportReview() {
         content.tag = "reports.review"
-        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
         content.addView(HorizonScreenChrome.buildHeader(context, "Review report", if (reportSupport) "Device support · Private" else "App bug · Private", HorizonHeaderStyle.DETAIL))
-        content.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Device notes" else "What happened"))
-        content.addView(ui.text(reportDescription, 15f, color = HorizonChromeColors.INK).apply { tag = "reports.review.description" })
+        val body = paddedBody()
+        body.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Device notes" else "What happened"))
+        body.addView(ui.text(reportDescription, 15f, color = HorizonChromeColors.INK).apply { tag = "reports.review.description" })
         if (reportExpected.isNotBlank() && !reportSupport) {
-            content.addView(HorizonScreenChrome.buildSectionLabel(context, "Expected"))
-            content.addView(ui.text(reportExpected, 15f, color = HorizonChromeColors.INK))
+            body.addView(HorizonScreenChrome.buildSectionLabel(context, "Expected"))
+            body.addView(ui.text(reportExpected, 15f, color = HorizonChromeColors.INK))
         }
         listOf("App and system" to "Included", "Bluetooth traffic" to if (reportAttachedCapture == null) "None" else "Included",
             "Location" to if (reportAttachedCapture == null) "Not included" else "See capture details",
             "Settings observations" to if (reportObservationCount == 0) "None" else "$reportObservationCount saved").forEach { (label, value) ->
-            content.addView(HorizonScreenChrome.buildFlatRow(context, label, trailingText = value, trailingColor = HorizonChromeColors.PEACH, tag = "reports.review.${label.lowercase().replace(' ', '_')}"))
-        }
-        reportAttachedCapture?.let { entry ->
-            content.addView(ui.space(8))
-            content.addView(ui.column().apply {
-                background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 12f)
-                setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-                addView(ui.text("Bluetooth capture · PEVCAP", 13f, true, HorizonChromeColors.PEACH))
-                addView(ui.text("${entry.recording?.advertisedName ?: entry.platformIdentifier} · ${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", 13f, color = ui.muted))
+            body.addView(HorizonScreenChrome.buildFlatRow(context, label, trailingText = value, trailingColor = HorizonChromeColors.PEACH, tag = "reports.review.${label.lowercase().replace(' ', '_')}").apply {
+                setPadding(0, ui.dp(11), 0, ui.dp(11))
             })
         }
-        content.addView(ui.space(8))
-        content.addView(ui.text("Cutout maintainers will see your report in a private ticket. The private capture may identify your device.", 13f, color = ui.muted))
-        content.addView(ui.space(12))
+        reportAttachedCapture?.let { entry ->
+            body.addView(ui.space(12))
+            body.addView(ui.column().apply {
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
+                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+                addView(ui.text("Bluetooth capture · PEVCAP", 13f, true, HorizonChromeColors.PEACH))
+                addView(ui.text("${entry.recording?.advertisedName ?: entry.platformIdentifier} · ${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", 13f, color = HorizonChromeColors.MUTED_INK))
+            })
+        }
+        body.addView(ui.space(12))
+        body.addView(HorizonScreenChrome.buildInfoBox(context, "Cutout maintainers will see your report in a private ticket. The private capture may identify your device."))
+        body.addView(ui.space(16))
         val sendLabel = if (reportAttachedCapture == null) "Send report" else "Send report and capture"
-        content.addView(HorizonScreenChrome.buildPrimaryButton(context, sendLabel, tag = "reports.submit") {
+        body.addView(HorizonScreenChrome.buildPrimaryButton(context, sendLabel, tag = "reports.submit") {
             reportStatus?.text = "Report submission is unavailable on this build. Your draft remains on this screen."
         })
-        content.addView(ui.text("Edit report", 14f, true, HorizonChromeColors.PEACH).apply {
+        body.addView(ui.text("Edit report", 14f, true, HorizonChromeColors.PEACH).apply {
             tag = "reports.edit"
             gravity = Gravity.CENTER
             setPadding(0, ui.dp(14), 0, ui.dp(8))
             isClickable = true
             setOnClickListener { screenMode = ScreenMode.REPORT_FORM; render() }
         })
-        reportStatus = ui.text("", 13f, color = ui.muted)
-        content.addView(reportStatus)
+        reportStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
+        body.addView(reportStatus)
+        content.addView(body)
     }
 
     private class BluetoothSpectrumView(context: Context, private var buckets: LongArray) : View(context) {
@@ -504,139 +527,188 @@ class DiagnosticCapturePanel(
 
     private fun renderHome() {
         content.tag = "captures.home"
-        content.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.captures), context.getString(R.string.capture_subtitle), HorizonHeaderStyle.DETAIL))
-        content.addView(ui.space(10))
+        content.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                context.getString(R.string.captures),
+                context.getString(R.string.capture_subtitle),
+                HorizonHeaderStyle.DETAIL,
+            ),
+        )
+        val body = paddedBody()
 
         val lifecycle = captureState.lifecycle
         val attempt = lifecycle.attempt
         val hasActiveAttempt = attempt != null && attempt.stage !in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)
         if (hasActiveAttempt && attempt != null) {
-            section(context.getString(R.string.capture_active)) {
+            val activeSheet = ui.column().apply {
                 tag = "captures.active.card"
-                val stage = stageLabel(attempt.stage)
-                val timeLabel = ui.text(formatElapsed(activeElapsedSeconds()), 22f, true).apply {
-                    tag = "captures.active.time"
-                }
-                activeTimeLabel = timeLabel
-                addView(
-                    ui.row().apply {
-                        addView(
-                            ui.column().apply {
-                                addView(ui.text(context.getString(R.string.capture_status_label), 12f, color = ui.muted))
-                        addView(ui.text(stage, 18f, true, color = HorizonChromeColors.PEACH).apply { tag = "captures.active.stage" })
-                            },
-                            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                        )
-                        addView(
-                            ui.column().apply {
-                                gravity = Gravity.END
-                                addView(ui.text(context.getString(R.string.capture_time_label), 12f, color = ui.muted))
-                                addView(timeLabel)
-                            },
-                        )
-                    },
-                )
-                captureState.deviceName?.takeIf(String::isNotBlank)?.let {
-                    addView(ui.space(6))
-                    addView(ui.text(it, 15f, color = ui.muted))
-                }
-                captureState.fileName?.let { addView(ui.text(it, 13f, color = ui.muted)) }
-                captureState.note?.takeIf(String::isNotBlank)?.let { addView(ui.text(it, 14f, color = ui.muted)) }
-                captureState.writerStatus?.let { status ->
-                    addView(
-                        ui.text(
-                            context.getString(
-                                R.string.capture_writer_status,
-                                status.queuedMessages.toString(),
-                                Formatter.formatShortFileSize(context, status.bytesWritten.toLong()),
-                            ),
-                            14f,
-                            color = ui.muted,
-                        ),
-                    )
-                    addView(
-                        ui.text(
-                            context.getString(R.string.capture_notification_count, captureState.notificationCount.toString()),
-                            14f,
-                            color = ui.muted,
-                        ),
-                    )
-                    status.lastError?.let { addView(ui.text(it, 14f, color = ui.red)) }
-                }
-                addView(ui.space(10))
-                addView(
-                    ui.navigationRow(context.getString(R.string.capture_settings_worksheet_title), CutoutSymbol.SETTINGS) {
-                        settingsReturnMode = ScreenMode.HOME
-                        screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
-                        render()
-                    }.apply {
-                        tag = "captures.active.record-settings"
-                        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                    },
-                )
-                if (activeObservations.isNotEmpty()) {
-                    addView(ui.space(8))
-                    activeObservations.forEach { entry ->
-                        addView(
-                            ui.text("${entry.settingTitle}: ${entry.observedValue}", 13f, color = ui.muted),
-                        )
-                    }
-                }
-                if (attempt.origin == MobileCaptureOriginDto.MANUAL &&
-                    attempt.stage in setOf(MobileCaptureStageDto.RECORDING, MobileCaptureStageDto.SAVE_FAILED)
-                ) {
-                    addView(ui.space(12))
-                    val actionLabel = if (attempt.stage == MobileCaptureStageDto.SAVE_FAILED) {
-                        R.string.capture_retry_save
-                    } else {
-                        R.string.capture_stop
-                    }
-                    addView(
-                        ui.action(context.getString(actionLabel), primary = true) {
-                            bluetooth.finishManualCapture { admitted ->
-                                if (!admitted) Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
-                                refresh()
-                            }
-                        }.apply { tag = "captures.active.stop" },
-                    )
-                } else if (attempt.origin == MobileCaptureOriginDto.AUTOMATIC) {
-                    addView(ui.space(6))
-                    addView(ui.text(context.getString(R.string.capture_automatic_description), 13f, color = ui.muted))
-                }
-                addView(ui.space(8))
-                addView(ui.text(context.getString(R.string.capture_leave_note), 12f, color = ui.muted))
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
+                setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
             }
+            val stage = stageLabel(attempt.stage)
+            val isRecording = attempt.stage == MobileCaptureStageDto.RECORDING
+            activeSheet.addView(
+                ui.text(
+                    "●  $stage",
+                    14f,
+                    true,
+                    if (isRecording) HorizonChromeColors.MINT else HorizonChromeColors.PEACH,
+                ).apply { tag = "captures.active.stage" },
+            )
+            activeSheet.addView(ui.space(12))
+            val timeLabel = ui.text(formatElapsed(activeElapsedSeconds()), 24f, true, HorizonChromeColors.PEACH).apply {
+                tag = "captures.active.time"
+            }
+            activeTimeLabel = timeLabel
+            activeSheet.addView(
+                ui.row().apply {
+                    setPadding(0, 0, 0, ui.dp(14))
+                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                    addView(
+                        ui.column().apply {
+                            addView(ui.text(context.getString(R.string.capture_time_label), 12f, color = HorizonChromeColors.MUTED_INK))
+                            addView(timeLabel)
+                        },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                    addView(
+                        ui.column().apply {
+                            gravity = Gravity.END
+                            addView(ui.text("Notifications", 12f, color = HorizonChromeColors.MUTED_INK))
+                            addView(ui.text(captureState.notificationCount.toString(), 24f, true, HorizonChromeColors.INK))
+                        },
+                    )
+                },
+            )
+            if (isRecording) {
+                activeSheet.addView(ui.space(12))
+                activeSheet.addView(
+                    BluetoothSpectrumView(context, spectrumBuckets.copyOf()).apply {
+                        activeSpectrumView = this
+                    },
+                )
+                activeSheet.addView(ui.space(4))
+                activeSheet.addView(ui.text("Bluetooth activity · Last 30 seconds", 12f, color = HorizonChromeColors.MUTED_INK))
+            }
+            captureState.deviceName?.takeIf(String::isNotBlank)?.let {
+                activeSheet.addView(ui.space(10))
+                activeSheet.addView(ui.text(it, 15f, true, HorizonChromeColors.INK))
+            }
+            captureState.fileName?.let { activeSheet.addView(ui.text(it, 13f, color = HorizonChromeColors.MUTED_INK)) }
+            captureState.note?.takeIf(String::isNotBlank)?.let { activeSheet.addView(ui.text(it, 14f, color = HorizonChromeColors.MUTED_INK)) }
+            captureState.writerStatus?.let { status ->
+                activeSheet.addView(
+                    ui.text(
+                        context.getString(
+                            R.string.capture_writer_status,
+                            status.queuedMessages.toString(),
+                            Formatter.formatShortFileSize(context, status.bytesWritten.toLong()),
+                        ),
+                        13f,
+                        color = HorizonChromeColors.MUTED_INK,
+                    ),
+                )
+                activeSheet.addView(
+                    ui.text(
+                        context.getString(R.string.capture_notification_count, captureState.notificationCount.toString()),
+                        13f,
+                        color = HorizonChromeColors.MUTED_INK,
+                    ),
+                )
+                status.lastError?.let { activeSheet.addView(ui.text(it, 14f, color = HorizonTokens.CORAL)) }
+            }
+            body.addView(activeSheet, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(ui.space(8))
+            body.addView(
+                HorizonScreenChrome.buildFlatRow(
+                    context = context,
+                    title = context.getString(R.string.capture_settings_worksheet_title),
+                    subtitle = if (activeObservations.isEmpty()) {
+                        context.getString(R.string.capture_add_observation_hint)
+                    } else {
+                        context.getString(R.string.capture_observations_count, activeObservations.size)
+                    },
+                    leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
+                    showChevron = true,
+                    showBottomDivider = true,
+                    tag = "captures.active.record-settings",
+                ) {
+                    settingsReturnMode = ScreenMode.HOME
+                    screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
+                    render()
+                }.apply {
+                    setPadding(0, ui.dp(12), 0, ui.dp(12))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            if (activeObservations.isNotEmpty()) {
+                body.addView(ui.space(6))
+                activeObservations.forEach { entry ->
+                    body.addView(
+                        ui.text("${entry.settingTitle}: ${entry.observedValue}", 13f, color = HorizonChromeColors.MUTED_INK),
+                    )
+                }
+            }
+            if (attempt.origin == MobileCaptureOriginDto.MANUAL &&
+                attempt.stage in setOf(MobileCaptureStageDto.RECORDING, MobileCaptureStageDto.SAVE_FAILED)
+            ) {
+                body.addView(ui.space(12))
+                val actionLabel = if (attempt.stage == MobileCaptureStageDto.SAVE_FAILED) {
+                    R.string.capture_retry_save
+                } else {
+                    R.string.capture_stop
+                }
+                body.addView(
+                    ui.action(context.getString(actionLabel), primary = true) {
+                        bluetooth.finishManualCapture { admitted ->
+                            if (!admitted) Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
+                            refresh()
+                        }
+                    }.apply {
+                        tag = "captures.active.stop"
+                        minHeight = ui.dp(52)
+                        minimumHeight = ui.dp(52)
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+            } else if (attempt.origin == MobileCaptureOriginDto.AUTOMATIC) {
+                body.addView(ui.space(8))
+                body.addView(ui.text(context.getString(R.string.capture_automatic_description), 13f, color = HorizonChromeColors.MUTED_INK))
+            }
+            body.addView(ui.space(10))
+            body.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.capture_leave_note)))
             if (attempt.stage == MobileCaptureStageDto.RECORDING) {
                 renderHandler.postDelayed(elapsedTicker, 1000L)
             }
-            content.addView(ui.space(18))
         } else {
-            content.addView(
+            body.addView(
                 ui.action(context.getString(R.string.capture_manual_new), primary = true) {
                     if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth()
                     else chooseDevice(lifecycle)
                 }.apply {
                     tag = "captures.manual.start"
+                    minHeight = ui.dp(52)
+                    minimumHeight = ui.dp(52)
                     isEnabled = canStartManual(lifecycle)
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             if (!lifecycle.canStart) {
-                content.addView(ui.space(6))
-                content.addView(ui.text(stageLabel(attempt?.stage), 14f, color = ui.muted))
+                body.addView(ui.space(6))
+                body.addView(ui.text(stageLabel(attempt?.stage), 14f, color = HorizonChromeColors.MUTED_INK))
             }
         }
 
         (captureState.error ?: captureState.historyError ?: captureState.managedCaptureCleanupError)?.let { message ->
-            content.addView(ui.space(12))
-            content.addView(ui.text(message, 14f, color = ui.red))
+            body.addView(ui.space(12))
+            body.addView(ui.text(message, 14f, color = HorizonTokens.CORAL))
         }
 
-        content.addView(ui.space(22))
-        section(context.getString(R.string.capture_saved_on_phone)) {
+        sectionIn(body, context.getString(R.string.capture_saved_on_phone)) {
             charging?.let { community ->
                 addView(
-                    ui.action(context.getString(R.string.capture_batch_review), primary = true) {
+                    ui.action(context.getString(R.string.capture_batch_review), primary = false) {
                         val existing = batchReview?.takeIf { it.retainsReview }
                         if (existing != null) {
                             existing.show()
@@ -657,19 +729,16 @@ class DiagnosticCapturePanel(
                             dialog.show()
                         }
                     }.apply { tag = "captures.batch.review" },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = ui.dp(8)
+                    },
                 )
-                addView(ui.space(8))
             }
             if (captureState.loading) addView(ProgressBar(context).apply { isIndeterminate = true })
             if (captureState.captures.isEmpty() && !captureState.loading) {
-                addView(ui.text(context.getString(R.string.capture_empty), 15f, color = ui.muted))
+                addView(ui.text(context.getString(R.string.capture_empty), 15f, color = HorizonChromeColors.MUTED_INK))
             }
-            captureState.captures.forEachIndexed { index, entry ->
-                if (index > 0) {
-                    addView(ui.space(8))
-                    addView(ui.divider())
-                    addView(ui.space(8))
-                }
+            captureState.captures.forEach { entry ->
                 addView(historyRow(entry))
             }
             captureState.nextCursor?.let {
@@ -677,55 +746,53 @@ class DiagnosticCapturePanel(
                     ui.action(context.getString(R.string.capture_load_more)) {
                         bluetooth.diagnostics.refreshHistory(it)
                     }.apply { isEnabled = !captureState.loading },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(10)
+                    },
                 )
             }
-            addView(ui.space(10))
-            addView(
-                ui.column().apply {
-                    background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                    setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-                    addView(ui.text(context.getString(R.string.capture_privacy_summary), 13f, color = ui.muted))
-                },
-            )
+            addView(ui.space(14))
+            addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.capture_privacy_summary)))
         }
         if (captureState.sessionArtifacts.isNotEmpty()) {
-            content.addView(ui.space(18))
-            section(context.getString(R.string.capture_this_session)) {
-                captureState.sessionArtifacts.asReversed().forEachIndexed { index, artifact ->
-                    if (index > 0) {
-                        addView(ui.space(8))
-                        addView(ui.divider())
-                        addView(ui.space(8))
+            sectionIn(body, context.getString(R.string.capture_this_session)) {
+                captureState.sessionArtifacts.asReversed().forEach { artifact ->
+                    val artifactRow = ui.column().apply {
+                        setPadding(0, ui.dp(12), 0, ui.dp(12))
+                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                     }
-                    addView(
+                    artifactRow.addView(
                         ui.text(
                             artifact.deviceName?.takeIf(String::isNotBlank)
                                 ?: context.getString(R.string.capture_untitled),
-                            17f,
+                            16f,
                             true,
+                            HorizonChromeColors.INK,
                         ),
                     )
-                    artifact.description?.takeIf(String::isNotBlank)?.let { addView(ui.text(it, 14f, color = ui.muted)) }
-                    addView(
+                    artifact.description?.takeIf(String::isNotBlank)?.let {
+                        artifactRow.addView(ui.text(it, 13f, color = HorizonChromeColors.MUTED_INK))
+                    }
+                    artifactRow.addView(
                         ui.text(
                             context.getString(
                                 R.string.capture_writer_status,
                                 artifact.status.queuedMessages.toString(),
                                 Formatter.formatShortFileSize(context, artifact.status.bytesWritten.toLong()),
                             ),
-                            14f,
-                            color = ui.muted,
+                            13f,
+                            color = HorizonChromeColors.MUTED_INK,
                         ),
                     )
-                    addView(
+                    artifactRow.addView(
                         ui.text(
                             context.getString(R.string.capture_notification_count, artifact.notificationCount.toString()),
-                            14f,
-                            color = ui.muted,
+                            13f,
+                            color = HorizonChromeColors.MUTED_INK,
                         ),
                     )
-                    artifact.error?.let { addView(ui.text(it, 14f, color = HorizonChromeColors.PEACH)) }
-                    addView(
+                    artifact.error?.let { artifactRow.addView(ui.text(it, 13f, color = HorizonChromeColors.PEACH)) }
+                    artifactRow.addView(
                         ui.action(context.getString(R.string.capture_share)) {
                             bluetooth.diagnostics.exportSessionArtifact(artifact) { result ->
                                 result.onSuccess(onShare).onFailure {
@@ -737,11 +804,15 @@ class DiagnosticCapturePanel(
                                 }
                             }
                         }.apply { tag = "captures.session.${artifact.id}.share" },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = ui.dp(8)
+                        },
                     )
+                    addView(artifactRow)
                 }
             }
         }
-        content.addView(ui.space(20))
+        content.addView(body)
     }
 
     private fun renderNewCaptureWorksheet() {
@@ -752,71 +823,85 @@ class DiagnosticCapturePanel(
         }
         val deviceTitle = device.advertisedName?.takeIf(String::isNotBlank) ?: device.name
         content.tag = "captures.worksheet"
-        content.addView(
-            ui.row().apply {
-                addView(
-                    ui.action(context.getString(R.string.back)) {
-                        worksheetError = null
-                        screenMode = if (reportCaptureRequested) ScreenMode.REPORT_FORM else ScreenMode.HOME
-                        render()
-                    }.apply { tag = "captures.worksheet.cancel" },
-                )
+        val worksheetHeader = HorizonScreenChrome.buildHeader(
+            context,
+            context.getString(R.string.capture_new_title),
+            deviceTitle,
+            HorizonHeaderStyle.DETAIL,
+            onBack = {
+                worksheetError = null
+                screenMode = if (reportCaptureRequested) ScreenMode.REPORT_FORM else ScreenMode.HOME
+                render()
             },
         )
-        content.addView(ui.space(8))
-        val worksheetHeader = HorizonScreenChrome.buildHeader(context, context.getString(R.string.capture_new_title), deviceTitle, HorizonHeaderStyle.DETAIL)
         worksheetHeader.subtitleView.tag = "captures.worksheet.device"
         content.addView(worksheetHeader)
-        content.addView(ui.space(16))
 
-        val card = ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-        }
-        card.addView(
-            ui.row().apply {
-                addView(
-                    ui.column().apply {
-                        addView(ui.text(context.getString(R.string.capture_status_label), 12f, color = ui.muted))
-                        addView(ui.text(context.getString(R.string.capture_ready_status), 18f, true, color = HorizonChromeColors.PEACH))
-                    },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                )
-                addView(
-                    ui.column().apply {
-                        gravity = Gravity.END
-                        addView(ui.text(context.getString(R.string.capture_time_label), 12f, color = ui.muted))
-                        addView(ui.text("00:00", 18f, true))
-                    },
-                )
-            },
-        )
-        card.addView(ui.space(12))
-        card.addView(ui.divider())
-        card.addView(
-            ui.navigationRow(context.getString(R.string.capture_settings_worksheet_title), CutoutSymbol.SETTINGS) {
-                settingsReturnMode = ScreenMode.NEW_CAPTURE_WORKSHEET
-                screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
-                render()
-            }.apply { tag = "captures.worksheet.record_settings" },
-        )
+        val body = paddedBody()
+        body.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.capture_stay_on_phone_note)))
+        body.addView(ui.space(8))
+        body.addView(pairRow("Format", "PEVCAP"))
+        body.addView(pairRow("Destination", "This phone"))
+        body.addView(pairRow(context.getString(R.string.capture_status_label), context.getString(R.string.capture_ready_status)))
+
         val subtitlePrompt = if (stagedObservations.isEmpty()) {
             context.getString(R.string.capture_add_observation_hint)
         } else {
             context.getString(R.string.capture_observations_count, stagedObservations.size)
         }
-        card.addView(ui.text(subtitlePrompt, 13f, color = ui.muted).apply { tag = "captures.worksheet.observations_count" })
+        val recordSettingsRow = ui.row().apply {
+            tag = "captures.worksheet.record_settings"
+            minimumHeight = ui.dp(54)
+            setPadding(0, ui.dp(12), 0, ui.dp(12))
+            background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                settingsReturnMode = ScreenMode.NEW_CAPTURE_WORKSHEET
+                screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
+                render()
+            }
+            addView(
+                ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22),
+                LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)).apply { marginEnd = ui.dp(14) },
+            )
+            addView(
+                ui.column().apply {
+                    addView(ui.text(context.getString(R.string.capture_settings_worksheet_title), 16f, false, HorizonChromeColors.INK))
+                    addView(
+                        ui.text(subtitlePrompt, 13f, color = HorizonChromeColors.MUTED_INK).apply {
+                            tag = "captures.worksheet.observations_count"
+                            setPadding(0, ui.dp(3), 0, 0)
+                        },
+                    )
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            addView(ui.text("›", 24f, color = HorizonChromeColors.MUTED_INK).apply { setPadding(ui.dp(10), 0, 0, 0) })
+        }
+        body.addView(recordSettingsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (stagedObservations.isNotEmpty()) {
-            card.addView(ui.space(6))
+            body.addView(ui.space(6))
             stagedObservations.forEach { entry ->
-                card.addView(ui.text("${entry.settingTitle}: ${entry.observedValue}", 13f, color = ui.muted))
+                body.addView(ui.text("${entry.settingTitle}: ${entry.observedValue}", 13f, color = HorizonChromeColors.MUTED_INK))
             }
         }
-        card.addView(ui.space(12))
+        body.addView(ui.space(14))
 
         val noteInput = EditText(context).apply {
             tag = "captures.worksheet.note"
             hint = context.getString(R.string.capture_description)
+            setTextColor(HorizonChromeColors.INK)
+            setHintTextColor(HorizonChromeColors.MUTED_INK)
+            background = HorizonScreenChrome.roundedDrawable(
+                context,
+                HorizonChromeColors.INPUT_FILL,
+                HorizonChromeColors.INPUT_BORDER,
+                radiusDp = 12f,
+                strokeDp = 1f,
+            )
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 2
             maxLines = 4
@@ -831,26 +916,26 @@ class DiagnosticCapturePanel(
                 override fun afterTextChanged(s: Editable?) = Unit
             })
         }
-        card.addView(noteInput)
-        card.addView(ui.space(12))
-        card.addView(
-            ui.column().apply {
-                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-                addView(ui.text(context.getString(R.string.capture_stay_on_phone_note), 13f, color = ui.muted))
-            },
-        )
+        body.addView(noteInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         worksheetError?.let { err ->
-            card.addView(ui.space(10))
-            card.addView(ui.text(err, 14f, color = ui.red).apply { tag = "captures.worksheet.error" })
+            body.addView(ui.space(10))
+            body.addView(ui.text(err, 14f, color = HorizonTokens.CORAL).apply { tag = "captures.worksheet.error" })
         }
-        card.addView(ui.space(14))
-        card.addView(
+        body.addView(ui.space(16))
+        body.addView(
             HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.capture_start), tag = "captures.worksheet.start") {
                 startWorksheetCapture()
             }.apply { isEnabled = !startingCapture },
         )
-        content.addView(card)
+        body.addView(ui.space(10))
+        body.addView(
+            HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), tag = "captures.worksheet.cancel") {
+                worksheetError = null
+                screenMode = if (reportCaptureRequested) ScreenMode.REPORT_FORM else ScreenMode.HOME
+                render()
+            },
+        )
+        content.addView(body)
     }
 
     private fun renderRecordSettingsWorksheet() {
@@ -860,31 +945,35 @@ class DiagnosticCapturePanel(
 
         content.tag = "captures.settings.worksheet"
         content.addView(
-            ui.row().apply {
-                addView(
-                    ui.action(context.getString(R.string.back)) {
-                        settingsError = null
-                        screenMode = settingsReturnMode
-                        render()
-                    }.apply { tag = "captures.settings.cancel" },
-                )
-            },
+            HorizonScreenChrome.buildHeader(
+                context,
+                context.getString(R.string.capture_settings_worksheet_title),
+                deviceName,
+                HorizonHeaderStyle.DETAIL,
+                onBack = {
+                    settingsError = null
+                    screenMode = settingsReturnMode
+                    render()
+                },
+            ),
         )
-        content.addView(ui.space(8))
-        content.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.capture_settings_worksheet_title), deviceName, HorizonHeaderStyle.DETAIL))
-        content.addView(ui.text(deviceName, 14f, color = ui.muted))
-        content.addView(ui.space(16))
 
-        val card = ui.column().apply {
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f)
-            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-        }
+        val body = paddedBody()
 
         if (catalogs.isNotEmpty()) {
             settingsProfileIndex = settingsProfileIndex.coerceIn(0, catalogs.lastIndex)
-            card.addView(ui.text(context.getString(R.string.capture_settings_profile_label), 13f, color = ui.muted))
+            body.addView(ui.text(context.getString(R.string.capture_settings_profile_label), 13f, color = HorizonChromeColors.MUTED_INK))
+            body.addView(ui.space(6))
             val profileSpinner = Spinner(context).apply {
                 tag = "captures.settings.profile"
+                background = HorizonScreenChrome.roundedDrawable(
+                    context,
+                    HorizonChromeColors.INPUT_FILL,
+                    HorizonChromeColors.INPUT_BORDER,
+                    radiusDp = 12f,
+                    strokeDp = 1f,
+                )
+                setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
                 adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, catalogs.map { it.model })
                 setSelection(settingsProfileIndex)
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -898,16 +987,25 @@ class DiagnosticCapturePanel(
                     }
                 }
             }
-            card.addView(profileSpinner)
-            card.addView(ui.space(8))
+            body.addView(profileSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(ui.space(12))
 
             val catalog = catalogs[settingsProfileIndex]
             val fieldLabels = catalog.fields.map { ui.label(it.labelKey) }
             if (fieldLabels.isNotEmpty()) {
                 settingsFieldIndex = settingsFieldIndex.coerceIn(0, fieldLabels.lastIndex)
-                card.addView(ui.text(context.getString(R.string.capture_settings_setting_label), 13f, color = ui.muted))
+                body.addView(ui.text(context.getString(R.string.capture_settings_setting_label), 13f, color = HorizonChromeColors.MUTED_INK))
+                body.addView(ui.space(6))
                 val fieldSpinner = Spinner(context).apply {
                     tag = "captures.settings.field"
+                    background = HorizonScreenChrome.roundedDrawable(
+                        context,
+                        HorizonChromeColors.INPUT_FILL,
+                        HorizonChromeColors.INPUT_BORDER,
+                        radiusDp = 12f,
+                        strokeDp = 1f,
+                    )
+                    setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
                     adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, fieldLabels)
                     setSelection(settingsFieldIndex)
                     onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -917,15 +1015,24 @@ class DiagnosticCapturePanel(
                         }
                     }
                 }
-                card.addView(fieldSpinner)
-                card.addView(ui.space(8))
+                body.addView(fieldSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                body.addView(ui.space(12))
             }
         }
 
         val sources = MobileCaptureObservationSourceDto.values().toList()
-        card.addView(ui.text(context.getString(R.string.capture_settings_source_label), 13f, color = ui.muted))
+        body.addView(ui.text(context.getString(R.string.capture_settings_source_label), 13f, color = HorizonChromeColors.MUTED_INK))
+        body.addView(ui.space(6))
         val sourceSpinner = Spinner(context).apply {
             tag = "captures.settings.source"
+            background = HorizonScreenChrome.roundedDrawable(
+                context,
+                HorizonChromeColors.INPUT_FILL,
+                HorizonChromeColors.INPUT_BORDER,
+                radiusDp = 12f,
+                strokeDp = 1f,
+            )
+            setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
             adapter = ArrayAdapter(
                 context,
                 android.R.layout.simple_spinner_dropdown_item,
@@ -939,14 +1046,25 @@ class DiagnosticCapturePanel(
                 }
             }
         }
-        card.addView(sourceSpinner)
-        card.addView(ui.space(10))
+        body.addView(sourceSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(ui.space(12))
 
-        card.addView(ui.text(context.getString(R.string.capture_settings_observed_value_label), 13f, color = ui.muted))
-        card.addView(
+        body.addView(ui.text(context.getString(R.string.capture_settings_observed_value_label), 13f, color = HorizonChromeColors.MUTED_INK))
+        body.addView(ui.space(6))
+        body.addView(
             EditText(context).apply {
                 tag = "captures.settings.value"
                 hint = context.getString(R.string.capture_settings_observed_value_label)
+                setTextColor(HorizonChromeColors.INK)
+                setHintTextColor(HorizonChromeColors.MUTED_INK)
+                background = HorizonScreenChrome.roundedDrawable(
+                    context,
+                    HorizonChromeColors.INPUT_FILL,
+                    HorizonChromeColors.INPUT_BORDER,
+                    radiusDp = 12f,
+                    strokeDp = 1f,
+                )
+                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                 setSingleLine(true)
                 setText(settingsObservedValue)
                 setSelection(text.length)
@@ -959,14 +1077,26 @@ class DiagnosticCapturePanel(
                     override fun afterTextChanged(s: Editable?) = Unit
                 })
             },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        card.addView(ui.space(10))
+        body.addView(ui.space(12))
 
-        card.addView(ui.text(context.getString(R.string.capture_settings_notes_label), 13f, color = ui.muted))
-        card.addView(
+        body.addView(ui.text(context.getString(R.string.capture_settings_notes_label), 13f, color = HorizonChromeColors.MUTED_INK))
+        body.addView(ui.space(6))
+        body.addView(
             EditText(context).apply {
                 tag = "captures.settings.notes"
                 hint = context.getString(R.string.capture_settings_notes_label)
+                setTextColor(HorizonChromeColors.INK)
+                setHintTextColor(HorizonChromeColors.MUTED_INK)
+                background = HorizonScreenChrome.roundedDrawable(
+                    context,
+                    HorizonChromeColors.INPUT_FILL,
+                    HorizonChromeColors.INPUT_BORDER,
+                    radiusDp = 12f,
+                    strokeDp = 1f,
+                )
+                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 minLines = 2
                 maxLines = 4
@@ -981,21 +1111,33 @@ class DiagnosticCapturePanel(
                     override fun afterTextChanged(s: Editable?) = Unit
                 })
             },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         settingsError?.let { err ->
-            card.addView(ui.space(10))
-            card.addView(ui.text(err, 14f, color = ui.red).apply { tag = "captures.settings.error" })
+            body.addView(ui.space(10))
+            body.addView(ui.text(err, 14f, color = HorizonTokens.CORAL).apply { tag = "captures.settings.error" })
         }
-        card.addView(ui.space(14))
-        card.addView(
+        body.addView(ui.space(16))
+        body.addView(
             ui.action(context.getString(R.string.capture_settings_return), primary = true) {
                 saveSettingsObservation()
             }.apply {
                 tag = "captures.settings.save"
+                minHeight = ui.dp(52)
+                minimumHeight = ui.dp(52)
                 isEnabled = !savingSettingsObservation
             },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        content.addView(card)
+        body.addView(ui.space(10))
+        body.addView(
+            HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), tag = "captures.settings.cancel") {
+                settingsError = null
+                screenMode = settingsReturnMode
+                render()
+            },
+        )
+        content.addView(body)
     }
 
     internal fun startWorksheetCapture() {
@@ -1120,15 +1262,29 @@ class DiagnosticCapturePanel(
     private fun formatElapsed(seconds: Long): String =
         String.format(Locale.getDefault(), "%02d:%02d", seconds / 60L, seconds % 60L)
 
-    private fun section(title: String, build: LinearLayout.() -> Unit) {
+    private fun paddedBody(): LinearLayout = ui.column().apply {
+        setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(24))
+    }
+
+    private fun pairRow(label: String, value: String): View = ui.row().apply {
+        minimumHeight = ui.dp(48)
+        setPadding(0, ui.dp(10), 0, ui.dp(10))
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        addView(ui.text(label, 15f, color = HorizonChromeColors.INK), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(ui.text(value, 14f, true, HorizonChromeColors.PEACH))
+    }
+
+    private fun sectionIn(container: LinearLayout, title: String, build: LinearLayout.() -> Unit) {
         val block = ui.column().apply {
             addView(HorizonScreenChrome.buildSectionLabel(context, title).apply { isAccessibilityHeading = true })
-            addView(ui.column().apply {
-                setBackgroundColor(HorizonChromeColors.CANVAS)
-                build()
-            })
+            addView(
+                ui.column().apply {
+                    setBackgroundColor(HorizonChromeColors.CANVAS)
+                    build()
+                },
+            )
         }
-        content.addView(block)
+        container.addView(block)
     }
 
     private fun stageLabel(stage: MobileCaptureStageDto?): String = when (stage) {
@@ -1141,49 +1297,57 @@ class DiagnosticCapturePanel(
 
     internal fun historyRow(entry: MobileLiveCaptureHistoryEntryDto): View {
         val row = ui.column().apply {
-            setPadding(0, ui.dp(8), 0, ui.dp(8))
+            setPadding(0, ui.dp(12), 0, ui.dp(12))
             background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
             foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         }
-        row.addView(ui.text(entry.recording?.advertisedName ?: entry.platformIdentifier, 16f, true))
         val started = Date(entry.startedAtMilliseconds.toLong())
-        row.addView(ui.text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(started), 14f, color = ui.muted))
-        row.addView(
-            ui.text(
-                "${entry.eventCount} events · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
-                14f,
-                color = ui.muted,
-            ),
-        )
-        if (entry.interrupted) {
-            row.addView(ui.text(context.getString(R.string.capture_interrupted), 14f, color = HorizonTokens.AMBER))
-        } else {
-            row.addView(
-                ui.text(
-                    when (entry.integrity) {
-                        MobileCaptureIntegrityDto.Complete -> context.getString(R.string.capture_complete)
-                        is MobileCaptureIntegrityDto.Incomplete -> context.getString(R.string.capture_incomplete)
-                        MobileCaptureIntegrityDto.Unknown -> context.getString(R.string.capture_integrity_unknown)
-                    },
-                    14f,
-                    color = ui.muted,
-                ),
+        val formattedDate = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(started)
+        val sizeText = Formatter.formatShortFileSize(context, entry.storedBytes.toLong())
+        val header = ui.row().apply {
+            gravity = Gravity.TOP
+            addView(
+                ui.icon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH, 20),
+                LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)).apply {
+                    topMargin = ui.dp(2)
+                    marginEnd = ui.dp(12)
+                },
+            )
+            addView(
+                ui.column().apply {
+                    addView(ui.text(entry.recording?.advertisedName ?: entry.platformIdentifier, 16f, true, HorizonChromeColors.INK))
+                    addView(
+                        ui.text(
+                            "$formattedDate · ${entry.eventCount} events · $sizeText",
+                            13f,
+                            color = HorizonChromeColors.MUTED_INK,
+                        ).apply { setPadding(0, ui.dp(3), 0, 0) },
+                    )
+                    if (entry.interrupted) {
+                        addView(
+                            ui.text(context.getString(R.string.capture_interrupted), 13f, true, HorizonTokens.AMBER).apply {
+                                setPadding(0, ui.dp(3), 0, 0)
+                            },
+                        )
+                    } else {
+                        addView(
+                            ui.text(
+                                when (entry.integrity) {
+                                    MobileCaptureIntegrityDto.Complete -> context.getString(R.string.capture_complete)
+                                    is MobileCaptureIntegrityDto.Incomplete -> context.getString(R.string.capture_incomplete)
+                                    MobileCaptureIntegrityDto.Unknown -> context.getString(R.string.capture_integrity_unknown)
+                                },
+                                13f,
+                                color = HorizonChromeColors.MUTED_INK,
+                            ).apply { setPadding(0, ui.dp(3), 0, 0) },
+                        )
+                    }
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
         }
-        val buttons = ui.row()
-        buttons.addView(
-            ui.action(context.getString(R.string.capture_share)) {
-                bluetooth.diagnostics.export(entry.liveCaptureId) { result ->
-                    result.onSuccess(onShare).onFailure {
-                        Toast.makeText(
-                            context,
-                            it.message ?: context.getString(R.string.capture_error),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    }
-                }
-            }.apply { tag = "captures.history.${entry.liveCaptureId}.share" },
-        )
+        row.addView(header)
+
         val badge = captureHistorySendBadge(entry.submission.status)
         if (badge != null) {
             val sentLabel = when (badge) {
@@ -1191,19 +1355,29 @@ class DiagnosticCapturePanel(
                 MobileCaptureHistoryBadge.SENT -> R.string.capture_sent_privately
             }
             row.addView(
-                ui.icon(CutoutSymbol.CHECK, HorizonTokens.MINT, 18).apply {
-                    tag = "captures.history.${entry.liveCaptureId}.sent.icon"
-                    contentDescription = context.getString(sentLabel)
+                ui.row().apply {
+                    setPadding(ui.dp(34), ui.dp(8), 0, 0)
+                    addView(
+                        ui.icon(CutoutSymbol.CHECK, HorizonTokens.MINT, 16).apply {
+                            tag = "captures.history.${entry.liveCaptureId}.sent.icon"
+                            contentDescription = context.getString(sentLabel)
+                        },
+                        LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)).apply { marginEnd = ui.dp(6) },
+                    )
+                    addView(
+                        ui.text(context.getString(sentLabel), 13f, true, HorizonTokens.MINT)
+                            .apply { tag = "captures.history.${entry.liveCaptureId}.sent" },
+                    )
                 },
             )
-            row.addView(
-                ui.text(context.getString(sentLabel), 14f, color = HorizonTokens.MINT)
-                    .apply { tag = "captures.history.${entry.liveCaptureId}.sent" },
-            )
+        }
+
+        val actions = ui.row().apply {
+            setPadding(ui.dp(34), ui.dp(10), 0, 0)
         }
         charging?.let { community ->
-            row.addView(
-                ui.action(context.getString(R.string.capture_review_private_send)) {
+            actions.addView(
+                ui.action(context.getString(R.string.capture_review_private_send), primary = true) {
                     CaptureEvidenceDialog(
                         context,
                         community,
@@ -1216,10 +1390,37 @@ class DiagnosticCapturePanel(
                             bluetooth.diagnostics.refreshHistory()
                         },
                     ).show()
-                }.apply { tag = "captures.history.${entry.liveCaptureId}.notes" },
+                }.apply {
+                    tag = "captures.history.${entry.liveCaptureId}.notes"
+                    textSize = 14f
+                    minHeight = ui.dp(44)
+                    minimumHeight = ui.dp(44)
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = ui.dp(8)
+                },
             )
         }
-        row.addView(buttons)
+        actions.addView(
+            ui.action(context.getString(R.string.capture_share), primary = false) {
+                bluetooth.diagnostics.export(entry.liveCaptureId) { result ->
+                    result.onSuccess(onShare).onFailure {
+                        Toast.makeText(
+                            context,
+                            it.message ?: context.getString(R.string.capture_error),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }.apply {
+                tag = "captures.history.${entry.liveCaptureId}.share"
+                textSize = 14f
+                minHeight = ui.dp(44)
+                minimumHeight = ui.dp(44)
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        row.addView(actions)
         return row
     }
 
@@ -1400,7 +1601,8 @@ internal class CaptureSubmissionBatchDialog(
         }
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(12))
+            setBackgroundColor(HorizonChromeColors.CANVAS)
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12))
         }
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1410,6 +1612,7 @@ internal class CaptureSubmissionBatchDialog(
         candidateAdapter = CaptureBatchCandidateAdapter()
         val list = ListView(context).apply {
             adapter = candidateAdapter
+            divider = ColorDrawable(HorizonChromeColors.DIVIDER)
             dividerHeight = ui.dp(1).coerceAtLeast(1)
             isFastScrollEnabled = true
             layoutParams = LinearLayout.LayoutParams(
@@ -1427,6 +1630,7 @@ internal class CaptureSubmissionBatchDialog(
             .setPositiveButton(R.string.capture_batch_send, null)
             .create()
         reviewDialog?.setOnShowListener {
+            reviewDialog?.window?.setBackgroundDrawable(ColorDrawable(HorizonChromeColors.CANVAS))
             reviewDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
                 if (canSend()) confirm()
             }
@@ -1717,6 +1921,8 @@ internal class CaptureSubmissionBatchDialog(
                 row.addView(
                     CheckBox(context).apply {
                         text = title
+                        setTextColor(HorizonChromeColors.INK)
+                        buttonTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
                         tag = "captures.batch.candidate.${candidate.sourceArtifactId}"
                         setOnCheckedChangeListener(null)
                         isChecked = session.isSelected(candidate.sourceArtifactId)

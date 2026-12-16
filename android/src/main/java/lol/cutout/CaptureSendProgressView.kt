@@ -16,7 +16,7 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
     private val ui = CutoutUi(context)
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0L
-    private val label = ui.text("", 14f, color = ui.muted).apply {
+    private val label = ui.text("", 15f, true, HorizonChromeColors.PEACH).apply {
         tag = "captures.send.progress.label"
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -24,13 +24,14 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
         tag = "captures.send.progress.bar"
         max = 10_000
         progressTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
+        progressBackgroundTintList = ColorStateList.valueOf(HorizonTokens.TRACK)
         indeterminateTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
     }
-    private val bytes = ui.text("", 13f, color = ui.muted).apply { tag = "captures.send.progress.bytes" }
+    private val bytes = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK).apply { tag = "captures.send.progress.bytes" }
     private val receiptSpinner = ProgressBar(context).apply {
         tag = "captures.send.progress.receipt"
         isIndeterminate = true
-        indeterminateTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
+        indeterminateTintList = ColorStateList.valueOf(HorizonChromeColors.MINT)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         visibility = View.GONE
     }
@@ -38,15 +39,27 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
     init {
         orientation = VERTICAL
         tag = "captures.send.progress"
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        background = HorizonScreenChrome.roundedDrawable(context, 0xFF1F1A2B.toInt(), radiusDp = 14f)
-        label.setTextColor(HorizonChromeColors.INK)
-        bytes.setTextColor(HorizonChromeColors.MUTED_INK)
-        addView(ui.row().apply {
-            addView(label, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(receiptSpinner, LayoutParams(ui.dp(18), ui.dp(18)))
-        })
-        addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(16)))
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        background = HorizonScreenChrome.roundedDrawable(
+            context,
+            HorizonChromeColors.INFO_CARD_FILL,
+            HorizonChromeColors.DIVIDER,
+            radiusDp = 14f,
+            strokeDp = 1f,
+        )
+        addView(
+            ui.row().apply {
+                addView(label, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(receiptSpinner, LayoutParams(ui.dp(18), ui.dp(18)))
+            },
+        )
+        addView(
+            bar,
+            LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(16)).apply {
+                topMargin = ui.dp(10)
+                bottomMargin = ui.dp(6)
+            },
+        )
         addView(bytes)
         visibility = View.GONE
     }
@@ -92,6 +105,7 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
         bar.isIndeterminate = false
         bar.progress = (fraction * bar.max).toInt()
         label.text = if (verifying) "Verifying receipt…" else "Sending · $percent%"
+        label.setTextColor(if (verifying) HorizonChromeColors.MINT else HorizonChromeColors.PEACH)
         bytes.text = "${value.bytesSent} / ${value.totalBytes} bytes"
         receiptSpinner.visibility = if (verifying) View.VISIBLE else View.GONE
         bar.contentDescription = "${label.text} · ${bytes.text}"

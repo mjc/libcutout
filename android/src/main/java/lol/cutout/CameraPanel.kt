@@ -4,15 +4,18 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.graphics.Color
+import android.graphics.Outline
 import android.net.Uri
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
+import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -38,39 +41,70 @@ class CameraPanel(
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
     private val content = ui.column()
-    private val horizonHeader = HorizonScreenChrome.buildHeader(context, context.getString(R.string.camera), "Action camera", HorizonHeaderStyle.DETAIL)
+    private val horizonHeader = HorizonScreenChrome.buildHeader(
+        context,
+        context.getString(R.string.camera),
+        "Action camera",
+        HorizonHeaderStyle.DETAIL,
+    )
     private val statusCard = ui.column()
     private val captureCard = ui.column()
     private val statusTitle = ui.text("", 20f, true).apply { tag = "camera.connection.title" }
-    private val statusDetail = ui.text("", 14f, color = ui.muted)
+    private val statusDetail = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK)
     private val offlineNotice = ui.column().apply {
         tag = "camera.offline.notice"
         background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = ui.muted))
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = HorizonChromeColors.MUTED_INK))
         visibility = View.GONE
     }
-    private val error = ui.text("", 14f, color = 0xFFFF8A8A.toInt())
-    private val connect = ui.action("", true) { handleReconnectAction() }
-    private val captureTitle = ui.text(ui.label("camera.truth.title"), 17f, true)
+    private val error = ui.text("", 14f, color = HorizonTokens.CORAL)
+    private val connect = ui.action("", true) { handleReconnectAction() }.apply {
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
+    }
+    private val captureTitle = ui.text(ui.label("camera.truth.title"), 13f, true, HorizonChromeColors.PEACH)
     private val truthRows = ui.column()
     private val mockupMetrics = ui.row()
     private val recordOnCamera = ui.action("Record on camera", primary = true) {
         val recording = currentState.preview?.onboardRecording == MobileCameraOnboardRecordingStateDto.RECORDING
         client.requestRecording(!recording)
-    }.apply { tag = "camera.recording.mockup-action" }
+    }.apply {
+        tag = "camera.recording.mockup-action"
+        minHeight = ui.dp(52)
+        minimumHeight = ui.dp(52)
+    }
     private val recordingControls = ui.row()
-    private val recordingStatus = ui.text("", 13f, color = ui.muted)
+    private val recordingStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
     private val stillButton = ui.action(ui.label("camera.still.request")) { client.requestStillCapture() }
-    private val stillStatus = ui.text("", 13f, color = ui.muted)
+    private val stillStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
+    private val previewFrame = AspectRatioFrameLayout(context, PREVIEW_ASPECT_RATIO).apply {
+        tag = "camera.preview.frame"
+        background = HorizonScreenChrome.roundedDrawable(
+            context,
+            HorizonChromeColors.ELEVATED_SURFACE,
+            HorizonChromeColors.DIVIDER,
+            radiusDp = 16f,
+            strokeDp = 1f,
+        )
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, ui.dp(16).toFloat())
+            }
+        }
+        clipToOutline = true
+    }
     private val previewSurface = SurfaceView(context)
-    private val previewStatus = ui.text("", 13f, color = ui.muted)
+    private val previewOverlayLabel = ui.text("Preview", 14f, color = HorizonChromeColors.INK).apply {
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+    }
+    private val previewStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
     private val previewLostBanner = ui.column().apply {
         tag = "camera.preview.lost_banner"
         background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = ui.muted))
-        addView(ui.space(10))
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = HorizonChromeColors.MUTED_INK))
+        addView(ui.space(12))
         addView(
             ui.action(context.getString(R.string.camera_reconnect), primary = true) {
                 previewRequested = true
@@ -78,13 +112,18 @@ class CameraPanel(
                 previewSurface.visibility = View.VISIBLE
                 client.loadEvidence()
                 launchPreviewIfReady()
-            }.apply { tag = "camera.preview.reconnect" },
+            }.apply {
+                tag = "camera.preview.reconnect"
+                minHeight = ui.dp(50)
+                minimumHeight = ui.dp(50)
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         visibility = View.GONE
     }
     private val previewControls = ui.row()
-    private val mediaTitle = ui.text(context.getString(R.string.camera_media_title), 17f, true)
-    private val mediaSubtitle = ui.text("", 13f, color = ui.muted).apply { tag = "camera.media.subtitle" }
+    private val mediaTitle = ui.text(context.getString(R.string.camera_media_title), 16f, false, HorizonChromeColors.INK)
+    private val mediaSubtitle = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK).apply { tag = "camera.media.subtitle" }
     private val mediaRows = ui.column()
     private val loadMedia = ui.action(ui.label("camera.evidence.media_title")) { client.loadMedia() }
     private val loadMoreMedia = ui.action(ui.label("camera.evidence.media_load_more")) {
@@ -94,8 +133,11 @@ class CameraPanel(
     private val filesCard = ui.column()
     private val cameraMediaRow = ui.row().apply {
         tag = "camera.media.open"
-        gravity = android.view.Gravity.CENTER_VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
         minimumHeight = ui.dp(56)
+        setPadding(0, ui.dp(12), 0, ui.dp(12))
+        background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         isClickable = true
         isFocusable = true
         setOnClickListener { client.loadMedia() }
@@ -134,68 +176,126 @@ class CameraPanel(
         clipToPadding = false
         content.setPadding(0, 0, 0, ui.dp(32))
         content.addView(horizonHeader)
-        content.addView(ui.space(8))
 
         statusCard.setBackgroundColor(HorizonChromeColors.CANVAS)
         statusCard.tag = "camera.setup.card"
-        statusCard.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
+        statusCard.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8))
         statusCard.addView(statusTitle)
-        statusCard.addView(ui.space(8))
+        statusCard.addView(ui.space(6))
         statusCard.addView(statusDetail)
-        statusCard.addView(offlineNotice)
-        statusCard.addView(ui.space(10))
-        statusCard.addView(connect)
-        statusCard.addView(error)
-        content.addView(statusCard)
-        content.addView(ui.space(16))
-
-        captureCard.setBackgroundColor(HorizonChromeColors.CANVAS)
-        captureCard.tag = "camera.truth.card"
-        captureCard.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
-        captureCard.addView(captureTitle)
-        captureCard.addView(ui.space(12))
-        captureCard.addView(truthRows)
-        captureCard.addView(ui.space(10))
-        captureCard.addView(recordingControls)
-        captureCard.addView(recordingStatus)
-        captureCard.addView(stillButton)
-        captureCard.addView(stillStatus)
-        previewSurface.setBackground(HorizonHeaderBannerDrawable(context, HorizonHeaderStyle.ROOT))
-        previewSurface.visibility = View.GONE
-        previewSurface.setOnClickListener { /* Keep the preview surface passive, like SwiftUI. */ }
-        previewSurface.holder.addCallback(holderCallback)
-        captureCard.addView(
-            previewSurface,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(190)).apply {
+        statusCard.addView(offlineNotice, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        statusCard.addView(
+            connect,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(14)
             },
         )
-        mockupMetrics.addView(cameraMetric("Mode", "Video", true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        mockupMetrics.addView(cameraMetric("Resolution", "4K"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        mockupMetrics.addView(cameraMetric("Frame rate", "30 fps"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        captureCard.addView(mockupMetrics, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        captureCard.addView(recordOnCamera, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        statusCard.addView(
+            error,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
+        content.addView(statusCard)
+
+        captureCard.setBackgroundColor(HorizonChromeColors.CANVAS)
+        captureCard.tag = "camera.truth.card"
+        captureCard.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8))
+        previewSurface.setBackgroundColor(HorizonChromeColors.ELEVATED_SURFACE)
+        previewSurface.visibility = View.GONE
+        previewSurface.setOnClickListener { /* Keep the preview surface passive, like SwiftUI. */ }
+        previewSurface.holder.addCallback(holderCallback)
+        previewFrame.addView(
+            previewSurface,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        previewFrame.addView(
+            previewOverlayLabel,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START),
+        )
+        captureCard.addView(
+            previewFrame,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        captureCard.addView(
+            previewLostBanner,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(12)
+            },
+        )
+        mockupMetrics.apply {
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            addView(cameraMetric("Mode", "Video", peach = true, endAligned = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(cameraMetric("Resolution", "4K", peach = false, endAligned = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(cameraMetric("Frame rate", "30 fps", peach = false, endAligned = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        captureCard.addView(
+            mockupMetrics,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(6)
+            },
+        )
+        captureCard.addView(
+            recordOnCamera,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(16)
+                bottomMargin = ui.dp(8)
+            },
+        )
+        captureCard.addView(recordingControls)
+        captureCard.addView(recordingStatus)
+        captureCard.addView(
+            stillButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(6)
+            },
+        )
+        captureCard.addView(stillStatus)
+        captureCard.addView(
+            previewControls,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(8)
+            },
+        )
         captureCard.addView(previewStatus)
-        captureCard.addView(ui.space(8))
-        captureCard.addView(previewLostBanner)
-        captureCard.addView(previewControls)
+        captureCard.addView(
+            captureTitle.apply {
+                text = ui.label("camera.truth.title").uppercase()
+                setPadding(0, ui.dp(18), 0, ui.dp(6))
+            },
+        )
+        captureCard.addView(truthRows)
         content.addView(captureCard)
-        content.addView(ui.space(16))
 
         filesCard.apply {
             tag = "camera.files.card"
             setBackgroundColor(HorizonChromeColors.CANVAS)
-            setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(18))
+            setPadding(ui.dp(20), ui.dp(4), ui.dp(20), ui.dp(16))
         }
         loadMedia.tag = "camera.files.load"
-        cameraMediaRow.addView(ui.icon(CutoutSymbol.CAMERA, HorizonChromeColors.PEACH, 18), LinearLayout.LayoutParams(ui.dp(28), ui.dp(24)))
-        cameraMediaRow.addView(ui.column().apply {
-            addView(mediaTitle)
-            addView(mediaSubtitle)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        cameraMediaRow.addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16), LinearLayout.LayoutParams(ui.dp(20), ui.dp(24)))
-        filesCard.addView(cameraMediaRow)
-        filesCard.addView(loadMedia)
+        cameraMediaRow.addView(
+            ui.icon(CutoutSymbol.CAMERA, HorizonChromeColors.PEACH, 22),
+            LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)).apply { marginEnd = ui.dp(14) },
+        )
+        cameraMediaRow.addView(
+            ui.column().apply {
+                addView(mediaTitle)
+                addView(mediaSubtitle)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        cameraMediaRow.addView(
+            ui.text("›", 24f, color = HorizonChromeColors.MUTED_INK).apply {
+                setPadding(ui.dp(10), 0, 0, 0)
+            },
+        )
+        filesCard.addView(cameraMediaRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        filesCard.addView(
+            loadMedia,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
         filesCard.addView(mediaRows)
         content.addView(filesCard)
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -310,7 +410,13 @@ class CameraPanel(
         connect.tag = "camera.connect"
         connect.isEnabled = !state.isReading && (isLostOrFailed || (active && state.wifiReady))
         connect.visibility = if (isConnected) View.GONE else View.VISIBLE
+        statusTitle.visibility = if (isConnected || offlineNotice.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         statusDetail.visibility = if (isConnected || offlineNotice.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        statusCard.visibility = if (isConnected && state.error == null && state.operationError == null) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
 
         captureCard.visibility = if (isConnected) View.VISIBLE else View.GONE
         val displayEvidence = state.evidence ?: retainedLastEvidence
@@ -348,7 +454,7 @@ class CameraPanel(
         val supportsRecording = evidence.configuration.any { it.commandId.toInt() == 2001 && it.status.toInt() == 0 }
         recordOnCamera.visibility = if (supportsRecording) View.VISIBLE else View.GONE
         recordOnCamera.text = if (state.preview?.onboardRecording == MobileCameraOnboardRecordingStateDto.RECORDING) {
-            "Stop recording"
+            "Stop camera recording"
         } else {
             "Record on camera"
         }
@@ -460,6 +566,7 @@ class CameraPanel(
         state.operationError?.let {
             error.text = it
             error.visibility = View.VISIBLE
+            statusCard.visibility = View.VISIBLE
         }
     }
 
@@ -600,17 +707,24 @@ class CameraPanel(
         client.startPreview(saveRequested)
     }
 
-    private fun cameraMetric(label: String, value: String, peach: Boolean = false): View = ui.column().apply {
-        setPadding(0, ui.dp(12), 0, ui.dp(12))
-        addView(ui.text(label, 12f, color = ui.muted))
-        addView(ui.text(value, 18f, true, if (peach) HorizonChromeColors.PEACH else HorizonChromeColors.INK))
+    private fun cameraMetric(label: String, value: String, peach: Boolean = false, endAligned: Boolean = false): View = ui.column().apply {
+        gravity = if (endAligned) Gravity.END else Gravity.START
+        setPadding(0, ui.dp(14), 0, ui.dp(14))
+        addView(ui.text(label, 12f, color = HorizonChromeColors.MUTED_INK))
+        addView(
+            ui.text(value, 20f, true, if (peach) HorizonChromeColors.PEACH else HorizonChromeColors.INK).apply {
+                setPadding(0, ui.dp(4), 0, 0)
+            },
+        )
     }
 
     private fun truthRow(title: String, value: String): View = ui.row().apply {
-        setPadding(0, ui.dp(7), 0, ui.dp(7))
-        addView(ui.text(title, 14f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        minimumHeight = ui.dp(46)
+        setPadding(0, ui.dp(10), 0, ui.dp(10))
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        addView(ui.text(title, 15f, color = HorizonChromeColors.INK), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(
-            ui.text(value, 14f, color = ui.muted),
+            ui.text(value, 14f, true, color = HorizonChromeColors.PEACH),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         contentDescription = "$title, $value"
@@ -670,7 +784,23 @@ class CameraPanel(
         }
     }
 
+    private class AspectRatioFrameLayout(context: Context, private val aspectRatio: Float) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            if (width > 0) {
+                val height = (width / aspectRatio).toInt().coerceAtLeast(1)
+                super.onMeasure(
+                    MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+                )
+            } else {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }
+    }
+
     private companion object {
         const val TAG = "CutoutCameraPanel"
+        const val PREVIEW_ASPECT_RATIO = 16f / 9f
     }
 }
