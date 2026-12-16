@@ -19,6 +19,7 @@ import androidx.core.content.FileProvider
 import uniffi.cutout_mobile_ffi.MobileRideDetailCursorDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
+import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -229,9 +230,20 @@ internal class RideVideoExport(private val context: Context) {
         canvas.drawText(RideMetricFormatting.duration(cursor.cursorElapsedMs), 54f, 88f, paint)
         var y = 236f
         val values = buildList {
-            if (gauges.speed) add(context.getString(R.string.ride_video_frame_speed).uppercase() to (cursor.speedMmPerS?.let { "${RideMetricFormatting.speed(kotlin.math.abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}" } ?: "—"))
-            if (gauges.headroom) add(context.getString(R.string.ride_video_frame_headroom).uppercase() to (cursor.headroomPermille?.let { "${it / 10}%" } ?: "—"))
-            if (gauges.battery) add(context.getString(R.string.ride_video_frame_battery).uppercase() to (cursor.batteryPercent?.let { "${it.toInt()}%" } ?: "—"))
+            if (gauges.speed) {
+                val speed = cursor.speedMmPerS?.let {
+                    "${RideMetricFormatting.speed(kotlin.math.abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
+                }
+                add(context.getString(R.string.ride_video_frame_speed).uppercase() to (speed ?: "—"))
+            }
+            if (gauges.headroom) {
+                val headroom = cursor.headroomPermille?.let { "${ridePermillePercentLabel(it.toLong()).text}%" }
+                add(context.getString(R.string.ride_video_frame_headroom).uppercase() to (headroom ?: "—"))
+            }
+            if (gauges.battery) {
+                val battery = cursor.batteryPercent?.let { "${it.toInt()}%" }
+                add(context.getString(R.string.ride_video_frame_battery).uppercase() to (battery ?: "—"))
+            }
         }
         values.forEach { (label, value) ->
             paint.color = 0xFF172734.toInt()
