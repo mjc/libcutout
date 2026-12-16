@@ -57,7 +57,7 @@ internal fun shareRouteProjectionCoversRide(
     canonicalEndSequence: ULong?,
 ): Boolean = hasPoints &&
     canonicalStartVisible && canonicalEndVisible &&
-    candidatePointCount == sourcePointCount &&
+    sourcePointCount > 0uL && candidatePointCount == sourcePointCount &&
     firstSequence != null && firstSequence == canonicalStartSequence &&
     lastSequence != null && lastSequence == canonicalEndSequence
 

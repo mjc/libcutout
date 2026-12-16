@@ -997,6 +997,7 @@ class RideHistoryPanel(
             val radius = routePreferences.radiiMeters.getOrNull(radiusPicker.selectedItemPosition)
                 ?: routePreferences.defaultRadiusMeters
             trimmedRoute = try { trimShareRoute(routePoints, radius) } catch (_: Exception) { null }
+            routePreview.visibility = if (trimmedRoute?.geoJson != null) View.VISIBLE else View.GONE
             routePreview.setRoute(trimmedRoute?.points.orEmpty())
             routePreviewStatus.text = if (trimmedRoute?.geoJson == null) {
                 context.getString(R.string.ride_share_route_unavailable)
@@ -1017,15 +1018,15 @@ class RideHistoryPanel(
             addView(headroom)
             addView(battery)
             addView(includeRoute)
-            addView(radiusPicker, LinearLayout.LayoutParams(-1, ui.dp(52)))
-            addView(routePreview, LinearLayout.LayoutParams(-1, ui.dp(144)))
-            addView(routePreviewStatus, LinearLayout.LayoutParams(-1, -2))
+            addView(radiusPicker, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(52)))
+            addView(routePreview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(144)))
+            addView(routePreviewStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(ui.text(context.getString(R.string.ride_video_duration_note), 13f, false, HorizonChromeColors.MUTED_INK))
             addView(ui.text(context.getString(R.string.ride_video_route_privacy), 13f, false, HorizonChromeColors.MUTED_INK))
         }
         AlertDialog.Builder(context)
             .setTitle(R.string.ride_video_export)
-            .setView(options)
+            .setView(ScrollView(context).apply { addView(options) })
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ride_video_generate, null)
             .create().also { dialog ->
@@ -1038,8 +1039,13 @@ class RideHistoryPanel(
                             speed.error = context.getString(R.string.ride_video_choose_gauge)
                             return@setOnClickListener
                         }
-                        dialog.dismiss()
                         val sharedRoute = trimmedRoute?.takeIf { it.geoJson != null }?.points.orEmpty()
+                        if (gauges.route && sharedRoute.isEmpty()) {
+                            routePreviewStatus.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                            routePreviewStatus.text = context.getString(R.string.ride_share_route_unavailable)
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
                         generateRideVideo(timeline, gauges, sharedRoute = sharedRoute)
                     }
                 }
@@ -1306,6 +1312,7 @@ class RideHistoryPanel(
                 null
             }
             val points = trimmedRoute?.points.orEmpty()
+            routePreview.visibility = if (trimmedRoute?.geoJson != null) View.VISIBLE else View.GONE
             routePreview.setRoute(points)
             routePreviewStatus.text = if (trimmedRoute?.geoJson == null) {
                 context.getString(R.string.ride_share_route_unavailable)
@@ -1329,7 +1336,7 @@ class RideHistoryPanel(
         body.addView(warningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
 
         val dialog = AlertDialog.Builder(context)
-            .setView(body)
+            .setView(ScrollView(context).apply { addView(body) })
             .setPositiveButton(R.string.ride_map_share) { _, _ -> shareSummary(ride, aggregates) }
             .setNegativeButton(R.string.ride_detail_share_return, null)
             .create()

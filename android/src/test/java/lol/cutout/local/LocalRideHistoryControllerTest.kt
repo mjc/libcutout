@@ -157,6 +157,15 @@ class LocalRideHistoryControllerTest : RideHistoryControllerTest() {
             val includeRoute = checkNotNull(decor.findViewWithTag<Switch>("ride_detail_share_include_route"))
             assertFalse("Include route should default to off for privacy", includeRoute.isChecked)
             assertTrue(collectText(decor).joinToString(" ").contains(activity.getString(R.string.ride_detail_share_route_warning)))
+            assertTrue("The full short ride should be available for review", includeRoute.isEnabled)
+            includeRoute.isChecked = true
+            val status = checkNotNull(decor.findViewWithTag<TextView>("ride_detail_share_route_preview_status"))
+            val preview = checkNotNull(decor.findViewWithTag<View>("ride_detail_share_route_preview"))
+            assertEquals(activity.getString(R.string.ride_share_route_unavailable), status.text.toString())
+            assertEquals(View.VISIBLE, status.visibility)
+            assertEquals(View.GONE, preview.visibility)
+            includeRoute.isChecked = false
+            assertEquals(View.GONE, status.visibility)
             shareDialog.dismiss()
 
             assertTrue(panel.handleBack())
