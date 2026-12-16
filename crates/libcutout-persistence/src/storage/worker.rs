@@ -596,6 +596,23 @@ impl DatabaseWorker<'_> {
                     monotonic_created_at_ms,
                 ));
             }
+            Command::AddRidePhoto {
+                ride_id,
+                jpeg,
+                reply,
+            } => {
+                let _ = reply.send(super::ride_photos::add(connection, ride_id, &jpeg));
+            }
+            Command::RidePhotos { ride_id, reply } => {
+                let _ = reply.send(super::ride_photos::list(connection, ride_id));
+            }
+            Command::RemoveRidePhoto {
+                ride_id,
+                photo_id,
+                reply,
+            } => {
+                let _ = reply.send(super::ride_photos::remove(connection, ride_id, photo_id));
+            }
             Command::CreateStartedLiveRide {
                 created_at_ms,
                 monotonic_created_at_ms,

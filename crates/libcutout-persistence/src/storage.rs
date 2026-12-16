@@ -84,12 +84,14 @@ pub use ride_analytics::{
 };
 mod ride_display;
 mod ride_inactivity;
+mod ride_photos;
 mod ride_write;
 mod service;
 mod worker;
 #[cfg(test)]
 pub(crate) use migrations::{CURRENT_SCHEMA_VERSION, create_current_schema};
 use migrations::{migrate, table_exists, verify_current_schema};
+pub use ride_photos::{MAX_RIDE_PHOTO_BYTES, MAX_RIDE_PHOTOS, RidePhoto};
 use ride_write::{
     LocationWriteDecision, LocationWriteMode, RideWriteState, RideWriteStateParts,
     wall_clock_now_milliseconds,
@@ -1779,6 +1781,12 @@ pub enum StorageError {
     /// The requested ride does not exist.
     #[error("ride was not found")]
     NotFound,
+    /// A ride photo does not have bounded JPEG framing.
+    #[error("invalid ride photo")]
+    RidePhotoInvalid,
+    /// A ride already has the maximum number of attached photos.
+    #[error("ride photo limit exceeded")]
+    RidePhotoLimitExceeded,
     /// A live ride changed while an inactivity-based settlement was pending.
     #[error("ride inactivity evidence or lifecycle changed before settlement")]
     RideInactivityConflict,
@@ -3112,6 +3120,46 @@ impl RideDatabase {
             source,
             created_at_ms,
             monotonic_created_at_ms,
+            reply,
+        })
+    }
+
+    /// Stores a normalized local JPEG copy for a ride and returns its stable identifier.
+    /// The native client must downscale and re-encode the local copy before calling this method.
+    /// At most six photos of one MiB each are accepted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] for an unknown ride,
+    /// [`StorageError::RidePhotoInvalid`] for invalid framing or an oversized payload, or
+    /// [`StorageError::RidePhotoLimitExceeded`] when the ride already has six photos.
+    pub fn add_ride_photo(&self, ride_id: RideId, jpeg: &[u8]) -> Result<Uuid, StorageError> {
+        self.request(|reply| Command::AddRidePhoto {
+            ride_id,
+            jpeg: jpeg.to_vec(),
+            reply,
+        })
+    }
+
+    /// Returns a ride's photos in saved order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] for an unknown ride or another [`StorageError`] if the
+    /// serialized storage request fails.
+    pub fn ride_photos(&self, ride_id: RideId) -> Result<Vec<RidePhoto>, StorageError> {
+        self.request(|reply| Command::RidePhotos { ride_id, reply })
+    }
+
+    /// Removes a photo only when it belongs to the supplied ride.
+    ///
+    /// # Errors
+    ///
+    /// Returns another [`StorageError`] if the serialized storage request fails.
+    pub fn remove_ride_photo(&self, ride_id: RideId, photo_id: Uuid) -> Result<bool, StorageError> {
+        self.request(|reply| Command::RemoveRidePhoto {
+            ride_id,
+            photo_id,
             reply,
         })
     }
@@ -6103,6 +6151,20 @@ enum Command {
         created_at_ms: u64,
         monotonic_created_at_ms: Option<u64>,
         reply: Reply<RideId>,
+    },
+    AddRidePhoto {
+        ride_id: RideId,
+        jpeg: Vec<u8>,
+        reply: Reply<Uuid>,
+    },
+    RidePhotos {
+        ride_id: RideId,
+        reply: Reply<Vec<RidePhoto>>,
+    },
+    RemoveRidePhoto {
+        ride_id: RideId,
+        photo_id: Uuid,
+        reply: Reply<bool>,
     },
     CreateStartedLiveRide {
         created_at_ms: u64,

@@ -1,7 +1,7 @@
 use super::{MapPointId, SpatialRowId, StorageError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 67;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 68;
 const ARCHIVE_REPAIR_SCHEMA_VERSION: i64 = 61;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
@@ -90,6 +90,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         }
         65 => migrate_v65_to_current(connection)?,
         66 => migrate_v66_to_current(connection)?,
+        67 => migrate_v67_to_current(connection)?,
         CURRENT_SCHEMA_VERSION => {}
         _ => return Err(StorageError::InvalidDatabaseIdentity),
     }
@@ -101,6 +102,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     super::phone_control::ensure_evidence_schema(connection)?;
     super::ride_display::ensure_schema(connection)?;
     super::garage::ensure_schema(connection)?;
+    super::ride_photos::ensure_schema(connection)?;
     Ok(())
 }
 
@@ -520,6 +522,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     ensure_charging_sync_schema(connection)?;
     ensure_community_account_columns(connection)?;
     connection.execute_batch(super::ride_inactivity::SCHEMA)?;
+    super::ride_photos::ensure_schema(connection)?;
     Ok(())
 }
 
@@ -2522,6 +2525,14 @@ fn migrate_v66_to_current(connection: &mut Connection) -> Result<(), StorageErro
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(super::garage::BATTERY_PACK_SCHEMA)?;
     super::garage::verify_schema(&transaction)?;
+    transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_v67_to_current(connection: &mut Connection) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::ride_photos::ensure_schema(&transaction)?;
     transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
     transaction.commit()?;
     Ok(())
