@@ -175,6 +175,8 @@ pub struct MobileRideDisplayPreferencesDto {
     pub show_session_strip: bool,
     /// Prefer estimated range over temperature in the final Ride summary slot.
     pub show_estimated_range: bool,
+    /// Use kilometres and kilometres per hour for this vehicle's Ride readings.
+    pub use_metric_units: bool,
     /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
     pub alarm_headroom_permille: u16,
 }
@@ -187,6 +189,7 @@ impl From<RideDisplayPreferences> for MobileRideDisplayPreferencesDto {
             tiles: value.tiles.into_iter().map(Into::into).collect(),
             show_session_strip: value.show_session_strip,
             show_estimated_range: value.show_estimated_range,
+            use_metric_units: value.use_metric_units,
             alarm_headroom_permille: value.alarm_headroom_permille,
         }
     }
@@ -200,6 +203,7 @@ impl From<MobileRideDisplayPreferencesDto> for RideDisplayPreferences {
             tiles: value.tiles.into_iter().map(Into::into).collect(),
             show_session_strip: value.show_session_strip,
             show_estimated_range: value.show_estimated_range,
+            use_metric_units: value.use_metric_units,
             alarm_headroom_permille: value.alarm_headroom_permille,
         }
     }
@@ -816,6 +820,7 @@ mod tests {
         assert_eq!(euc_defaults.face_style, MobileRideFaceStyleDto::Horizon);
         assert_eq!(euc_defaults.palette, MobileRidePaletteDto::TrailPine);
         assert!(euc_defaults.show_estimated_range);
+        assert!(!euc_defaults.use_metric_units);
         assert!(
             euc_defaults
                 .tiles
@@ -837,6 +842,7 @@ mod tests {
                 ],
                 show_session_strip: false,
                 show_estimated_range: true,
+                use_metric_units: true,
                 alarm_headroom_permille: 999,
             });
         assert_eq!(normalized.face_style, MobileRideFaceStyleDto::Horizon);
@@ -846,6 +852,7 @@ mod tests {
         );
         assert_eq!(normalized.alarm_headroom_permille, 500);
         assert!(normalized.show_estimated_range);
+        assert!(normalized.use_metric_units);
         let hidden = mobile_normalize_ride_display_preferences(MobileRideDisplayPreferencesDto {
             show_estimated_range: false,
             ..euc_defaults

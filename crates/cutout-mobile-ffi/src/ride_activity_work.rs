@@ -370,6 +370,10 @@ pub enum MobileRideDisplayUnitDto {
     Kilowatts,
     /// Percent produced by truncating permille by ten.
     Percent,
+    /// Kilometres per hour.
+    KilometresPerHour,
+    /// Kilometres.
+    Kilometres,
 }
 
 /// Rounded ride quantity. Platforms show `text` and may localize `unit`.
@@ -400,6 +404,10 @@ fn quantity_dto(value: cutout_core::RideQuantityDisplay) -> MobileRideQuantityDi
         cutout_core::RideDisplayUnit::Miles => MobileRideDisplayUnitDto::Miles,
         cutout_core::RideDisplayUnit::Kilowatts => MobileRideDisplayUnitDto::Kilowatts,
         cutout_core::RideDisplayUnit::Percent => MobileRideDisplayUnitDto::Percent,
+        cutout_core::RideDisplayUnit::KilometresPerHour => {
+            MobileRideDisplayUnitDto::KilometresPerHour
+        }
+        cutout_core::RideDisplayUnit::Kilometres => MobileRideDisplayUnitDto::Kilometres,
     };
     MobileRideQuantityDisplayDto {
         text: value.text,
@@ -421,6 +429,32 @@ pub fn ride_speed_display(millimetres_per_second: i64) -> MobileRideQuantityDisp
 #[uniffi::export]
 pub fn ride_distance_display(millimetres: i64) -> MobileRideQuantityDisplayDto {
     quantity_dto(cutout_core::ride_distance_display(millimetres))
+}
+
+/// Speed in the vehicle's selected Ride units, from millimetres per second.
+#[must_use]
+#[uniffi::export]
+pub fn ride_speed_display_for_units(
+    millimetres_per_second: i64,
+    use_metric_units: bool,
+) -> MobileRideQuantityDisplayDto {
+    quantity_dto(cutout_core::ride_speed_display_for_units(
+        millimetres_per_second,
+        use_metric_units,
+    ))
+}
+
+/// Distance in the vehicle's selected Ride units, from millimetres.
+#[must_use]
+#[uniffi::export]
+pub fn ride_distance_display_for_units(
+    millimetres: i64,
+    use_metric_units: bool,
+) -> MobileRideQuantityDisplayDto {
+    quantity_dto(cutout_core::ride_distance_display_for_units(
+        millimetres,
+        use_metric_units,
+    ))
 }
 
 /// Power in kilowatts. Two fractional digits below one kilowatt, otherwise one.
@@ -1137,6 +1171,20 @@ mod tests {
         assert_eq!(speed.text, "2.8");
         assert_eq!(speed.unit, MobileRideDisplayUnitDto::MilesPerHour);
         assert_eq!(ride_distance_display(1_609_344).text, "1.0");
+        assert_eq!(ride_speed_display_for_units(1_234, false), speed);
+        assert_eq!(
+            ride_distance_display_for_units(1_609_344, false),
+            ride_distance_display(1_609_344)
+        );
+        let metric_speed = ride_speed_display_for_units(10_000, true);
+        assert_eq!(metric_speed.text, "36.0");
+        assert_eq!(
+            metric_speed.unit,
+            MobileRideDisplayUnitDto::KilometresPerHour
+        );
+        let metric_distance = ride_distance_display_for_units(1_609_344, true);
+        assert_eq!(metric_distance.text, "1.6");
+        assert_eq!(metric_distance.unit, MobileRideDisplayUnitDto::Kilometres);
         assert_eq!(ride_duration_text(3_661_000), "1:01:01");
         assert!(!telemetry_sample_is_fresh(None, 2_000));
         assert!(telemetry_sample_is_fresh(Some(1_000), 3_000));

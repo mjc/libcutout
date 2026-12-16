@@ -197,6 +197,8 @@ pub struct RideDisplayPreferences {
     pub show_session_strip: bool,
     /// Prefer estimated range over temperature in the final Ride summary slot.
     pub show_estimated_range: bool,
+    /// Use kilometres and kilometres per hour for this vehicle's Ride readings.
+    pub use_metric_units: bool,
     /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
     pub alarm_headroom_permille: u16,
 }
@@ -265,6 +267,7 @@ impl RideDisplayPreferences {
             tiles,
             show_session_strip: true,
             show_estimated_range: true,
+            use_metric_units: false,
             alarm_headroom_permille: DEFAULT_ALARM_HEADROOM_PERMILLE,
         }
     }
@@ -287,6 +290,7 @@ impl RideDisplayPreferences {
             tiles,
             show_session_strip: self.show_session_strip,
             show_estimated_range: self.show_estimated_range,
+            use_metric_units: self.use_metric_units,
             alarm_headroom_permille: self
                 .alarm_headroom_permille
                 .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE),
@@ -910,6 +914,7 @@ mod tests {
         for kind in VehicleKind::USER_SELECTABLE {
             let defaults = RideDisplayPreferences::default_for_vehicle(kind);
             assert!(defaults.show_estimated_range);
+            assert!(!defaults.use_metric_units);
             let hidden = RideDisplayPreferences {
                 show_estimated_range: false,
                 ..defaults.clone()
@@ -933,6 +938,7 @@ mod tests {
             ],
             show_session_strip: false,
             show_estimated_range: true,
+            use_metric_units: true,
             alarm_headroom_permille: 950,
         }
         .normalized();
@@ -945,6 +951,7 @@ mod tests {
             ]
         );
         assert_eq!(prefs.alarm_headroom_permille, MAX_ALARM_HEADROOM_PERMILLE);
+        assert!(prefs.use_metric_units);
 
         let csv = prefs.encode_tiles_csv();
         assert_eq!(

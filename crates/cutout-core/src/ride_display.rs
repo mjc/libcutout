@@ -27,6 +27,10 @@ pub enum RideDisplayUnit {
     Kilowatts,
     /// Percent from permille, after truncating division by ten.
     Percent,
+    /// Kilometres per hour.
+    KilometresPerHour,
+    /// Kilometres.
+    Kilometres,
 }
 
 /// A rounded display quantity. `scaled` is the integer of the last shown digit.
@@ -45,21 +49,54 @@ pub struct RideQuantityDisplay {
 /// Speed in miles per hour, one fractional digit, from millimetres per second.
 #[must_use]
 pub fn ride_speed_display(millimetres_per_second: i64) -> RideQuantityDisplay {
+    ride_speed_display_for_units(millimetres_per_second, false)
+}
+
+/// Convert once from signed millimetres per second to tenths in the selected units.
+#[must_use]
+pub fn ride_speed_display_for_units(
+    millimetres_per_second: i64,
+    use_metric_units: bool,
+) -> RideQuantityDisplay {
+    let (numerator, denominator, unit) = if use_metric_units {
+        // 1 mm/s = 0.036 tenths of a kilometre per hour.
+        (9, 250, RideDisplayUnit::KilometresPerHour)
+    } else {
+        (
+            SPEED_TENTHS_NUMERATOR,
+            SPEED_TENTHS_DENOMINATOR,
+            RideDisplayUnit::MilesPerHour,
+        )
+    };
     let scaled = fit_i64(round_half_away_from_zero(
-        i128::from(millimetres_per_second).saturating_mul(SPEED_TENTHS_NUMERATOR),
-        SPEED_TENTHS_DENOMINATOR,
+        i128::from(millimetres_per_second) * numerator,
+        denominator,
     ));
-    quantity(scaled, 1, RideDisplayUnit::MilesPerHour)
+    quantity(scaled, 1, unit)
 }
 
 /// Distance in miles, one fractional digit, from millimetres.
 #[must_use]
 pub fn ride_distance_display(millimetres: i64) -> RideQuantityDisplay {
+    ride_distance_display_for_units(millimetres, false)
+}
+
+/// Convert once from millimetres to tenths of a kilometre or mile.
+#[must_use]
+pub fn ride_distance_display_for_units(
+    millimetres: i64,
+    use_metric_units: bool,
+) -> RideQuantityDisplay {
+    let (divisor, unit) = if use_metric_units {
+        (1_000_000, RideDisplayUnit::Kilometres)
+    } else {
+        (MILES_IN_MILLIMETRES, RideDisplayUnit::Miles)
+    };
     let scaled = fit_i64(round_half_away_from_zero(
-        i128::from(millimetres).saturating_mul(10),
-        MILES_IN_MILLIMETRES,
+        i128::from(millimetres) * 10,
+        divisor,
     ));
-    quantity(scaled, 1, RideDisplayUnit::Miles)
+    quantity(scaled, 1, unit)
 }
 
 /// Power in kilowatts. Two fractional digits below one kilowatt, one digit at or above it.
@@ -164,6 +201,30 @@ fn fit_i64(value: i128) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ride_units_select_both_value_and_label_from_the_same_sample() {
+        let speed = ride_speed_display_for_units(10_000, true);
+        assert_eq!(speed.text, "36.0");
+        assert_eq!(speed.scaled, 360);
+        assert_eq!(speed.unit, RideDisplayUnit::KilometresPerHour);
+        let distance = ride_distance_display_for_units(1_609_344, true);
+        assert_eq!(distance.text, "1.6");
+        assert_eq!(distance.unit, RideDisplayUnit::Kilometres);
+        assert_eq!(ride_speed_display_for_units(-1_234, true).text, "-4.4");
+        assert_eq!(ride_distance_display_for_units(-50_000, true).text, "-0.1");
+        assert_eq!(ride_distance_display_for_units(49_999, true).text, "0.0");
+        for raw in [i64::MIN, -2_794, 0, 2_794, 1_609_344, i64::MAX] {
+            assert_eq!(
+                ride_speed_display_for_units(raw, false),
+                ride_speed_display(raw)
+            );
+            assert_eq!(
+                ride_distance_display_for_units(raw, false),
+                ride_distance_display(raw)
+            );
+        }
+    }
 
     #[test]
     fn display_policy_formats_speed_with_one_mile_per_hour_digit() {
