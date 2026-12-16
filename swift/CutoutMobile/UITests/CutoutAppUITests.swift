@@ -9516,7 +9516,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
         phoneApp.buttons["dashboard.nav.ride"].tap()
-        XCTAssertFalse(throttle.isEnabled, "Opening Tune settings must retire the activation")
+        XCTAssertFalse(throttle.isEnabled, "Opening Ride settings must retire the activation")
         keepPhoneScreenshot("inactive-standard-vesc-buttons")
 
         phoneApp.terminate()
@@ -9526,7 +9526,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         try openPhoneDriveSettings()
         let mode = phoneElement("ride.phone-control.mode")
         XCTAssertTrue(mode.waitForExistence(timeout: 5), phoneApp.debugDescription)
-        XCTAssertTrue(mode.label.hasSuffix("Buttons"), phoneApp.debugDescription)
+        XCTAssertTrue(mode.buttons["Buttons"].isSelected, phoneApp.debugDescription)
         XCTAssertTrue(phoneApp.textFields["ride.phone-control.throttle-current"].exists)
         XCTAssertTrue(phoneApp.textFields["ride.phone-control.brake-current"].exists)
         phoneApp.buttons["ride.phone-control.done"].tap()
@@ -9799,7 +9799,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(phoneApp.buttons["phone-control.throttle"].waitForExistence(timeout: 5))
         try selectPhoneMode("Disabled")
         try openPhoneDriveSettings()
-        XCTAssertTrue(phoneElement("ride.phone-control.mode").label.hasSuffix("Disabled"))
+        XCTAssertTrue(phoneElement("ride.phone-control.mode").buttons["Disabled"].isSelected)
         phoneApp.buttons["ride.phone-control.done"].tap()
         XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
         phoneApp.buttons["dashboard.nav.ride"].tap()
@@ -9951,7 +9951,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
             XCTAssertFalse(phoneApp.buttons["phone-control.throttle"].exists)
         } else {
             try openPhoneDriveSettings()
-            XCTAssertTrue(phoneElement("ride.phone-control.mode").label.hasSuffix("Disabled"))
+            XCTAssertTrue(phoneElement("ride.phone-control.mode").buttons["Disabled"].isSelected)
             XCTAssertFalse(phoneApp.buttons["ride.phone-control.activate"].exists)
             phoneApp.buttons["ride.phone-control.done"].tap()
             XCTAssertTrue(phoneElement("ride.phone-control.settings-sheet").waitForNonExistence(timeout: 5))
@@ -10020,23 +10020,11 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         try openPhoneDriveSettings()
         let mode = phoneElement("ride.phone-control.mode")
         XCTAssertTrue(mode.waitForExistence(timeout: 10), phoneApp.debugDescription)
-        mode.tap()
-        let option = phoneApp.buttons[title].firstMatch
+        let option = mode.buttons[title].firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 5), phoneApp.debugDescription)
         option.tap()
-        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label ENDSWITH %@", title), object: mode)
-        if XCTWaiter.wait(for: [saved], timeout: 5) != .completed {
-            if !mode.label.hasSuffix(title) {
-                // The last menu row is taller than the space under the menu at the
-                // largest text size, and its default activation point misses the row.
-                let retry = phoneApp.buttons[title].firstMatch
-                XCTAssertTrue(retry.waitForExistence(timeout: 2), phoneApp.debugDescription)
-                retry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
-            }
-            let confirmed = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label ENDSWITH %@", title), object: mode)
-            XCTAssertEqual(XCTWaiter.wait(for: [confirmed], timeout: 5), .completed, phoneApp.debugDescription)
-        }
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: option)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, phoneApp.debugDescription)
         XCTAssertTrue(phoneApp.textFields["ride.phone-control.throttle-current"].exists)
         XCTAssertTrue(phoneApp.textFields["ride.phone-control.brake-current"].exists)
         let save = revealPhoneSettingsButton("ride.phone-control.save")
