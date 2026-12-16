@@ -1,0 +1,267 @@
+//! Shared analysis for ride samples that carry electrical evidence.
+//! GPS-only points cannot establish wheel speed, PWM or pack energy.
+
+use crate::{
+    BatteryCurrentReading, RideOperatingState, VoltageReading, core_measured_battery_current,
+    core_measured_voltage, core_ride_operating_state,
+};
+use cutout_core::ride_energy::{
+    PluggedState, RideEnergySample, RideEnergyTracker, UnknownIntervalReason,
+};
+use cutout_core::ride_peaks::{
+    RidePeakConfig, RidePeakObservation, RidePeakSample, SpeedPeakEvidence, compute_ride_peaks,
+};
+use cutout_core::{PhaseCurrent, RIDE_DETAIL_GAP_THRESHOLD_MS};
+
+/// Synchronized readings. Pack ID is a ride-local key, never a BLE address.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct MobileRideMeasurementDto {
+    pub elapsed_ms: u64,
+    pub segment_id: u32,
+    pub pack_id: Option<u32>,
+    pub voltage: Option<VoltageReading>,
+    pub battery_current: Option<BatteryCurrentReading>,
+    pub operating_state: RideOperatingState,
+    /// Explicit connection evidence only. Unknown is distinct from unplugged.
+    pub charger_connected: Option<bool>,
+    pub phase_current_ma: Option<i32>,
+    pub pwm_permille: Option<u16>,
+    pub wheel_speed_mm_per_s: Option<i32>,
+    pub gps_speed_mm_per_s: Option<i32>,
+}
+
+/// A nonnegative magnitude in the field's named unit and its time in the ride.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRidePeakDto {
+    pub at_ms: u64,
+    pub value: u32,
+}
+
+impl<T: Into<u32>> From<RidePeakObservation<T>> for MobileRidePeakDto {
+    fn from(peak: RidePeakObservation<T>) -> Self {
+        Self {
+            at_ms: peak.at_ms,
+            value: peak.value.into(),
+        }
+    }
+}
+
+/// A one-second average backed by uninterrupted duty observations.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideDutyWindowDto {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub average_pwm_permille: u16,
+}
+
+/// GPS evidence for the peak wheel speed. This grants no leaderboard eligibility.
+#[derive(Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MobileRideSpeedEvidenceDto {
+    NoSpeed,
+    GpsMissing,
+    WheelSpin,
+    GpsDisagreement,
+    GpsCorroborated,
+}
+
+impl From<SpeedPeakEvidence> for MobileRideSpeedEvidenceDto {
+    fn from(value: SpeedPeakEvidence) -> Self {
+        match value {
+            SpeedPeakEvidence::NoSpeed => Self::NoSpeed,
+            SpeedPeakEvidence::GpsMissing => Self::GpsMissing,
+            SpeedPeakEvidence::WheelSpin => Self::WheelSpin,
+            SpeedPeakEvidence::GpsDisagreement => Self::GpsDisagreement,
+            SpeedPeakEvidence::GpsCorroborated => Self::GpsCorroborated,
+        }
+    }
+}
+
+/// A plugged-in interval. One observation may establish a stop without establishing energy.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideRechargeDto {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub recharged_uwh: Option<u64>,
+}
+
+/// Partial energy totals only cover the qualified intervals. Positive net means energy gained.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideEnergyTotalsDto {
+    pub used_uwh: u64,
+    pub regenerated_uwh: u64,
+    pub recharged_uwh: u64,
+    pub net_change_uwh: i64,
+}
+
+/// Interval exclusions retained independently of the observed energy.
+#[derive(Default, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideEnergyGapsDto {
+    pub invalid_time: u64,
+    pub gap_too_large: u64,
+    pub missing_or_untrusted: u64,
+    pub ambiguous_flow: u64,
+    pub pack_changed_or_unknown: u64,
+    pub anomalous_value: u64,
+}
+
+/// Independent peaks and energy totals for the same input.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideMeasurementsDto {
+    pub phase_current_peak_ma: Option<MobileRidePeakDto>,
+    pub instantaneous_pwm_permille: Option<MobileRidePeakDto>,
+    pub sustained_duty: Option<MobileRideDutyWindowDto>,
+    pub raw_speed_mm_per_s: Option<MobileRidePeakDto>,
+    pub raw_speed_evidence: MobileRideSpeedEvidenceDto,
+    pub corroborated_speed_mm_per_s: Option<MobileRidePeakDto>,
+    pub energy: Option<MobileRideEnergyTotalsDto>,
+    pub qualified_intervals: u64,
+    pub unknown_samples: u64,
+    pub excluded_intervals: MobileRideEnergyGapsDto,
+    pub recharge_stops: Vec<MobileRideRechargeDto>,
+}
+
+/// Analyze the original ordered observations, before route or display downsampling.
+#[must_use]
+#[uniffi::export]
+pub fn mobile_analyze_ride_measurements(
+    samples: Vec<MobileRideMeasurementDto>,
+) -> MobileRideMeasurementsDto {
+    let mut tracker = RideEnergyTracker::new(RIDE_DETAIL_GAP_THRESHOLD_MS);
+    let mut observations = Vec::with_capacity(samples.len());
+    for sample in samples {
+        tracker.observe(RideEnergySample {
+            elapsed_ms: sample.elapsed_ms,
+            pack_id: sample.pack_id,
+            voltage: sample.voltage.map(core_measured_voltage),
+            current: sample.battery_current.map(core_measured_battery_current),
+            operating_state: core_ride_operating_state(sample.operating_state),
+            plugged: match sample.charger_connected {
+                Some(true) => PluggedState::Connected,
+                Some(false) => PluggedState::Disconnected,
+                None => PluggedState::Unknown,
+            },
+        });
+        observations.push(RidePeakSample {
+            elapsed_ms: sample.elapsed_ms,
+            segment_id: sample.segment_id,
+            phase_current: sample.phase_current_ma.map(PhaseCurrent::from_milliamps),
+            pwm_permille: sample.pwm_permille,
+            wheel_speed_mm_per_s: sample.wheel_speed_mm_per_s,
+            gps_speed_mm_per_s: sample.gps_speed_mm_per_s,
+        });
+    }
+    let peaks = compute_ride_peaks(&observations, RidePeakConfig::default());
+    let summary = tracker.summary();
+    let mut gaps = MobileRideEnergyGapsDto::default();
+    for (reason, count) in summary.unknown_interval_counts {
+        match reason {
+            UnknownIntervalReason::InvalidTime => gaps.invalid_time = count,
+            UnknownIntervalReason::GapTooLarge => gaps.gap_too_large = count,
+            UnknownIntervalReason::MissingOrUntrustedSample => gaps.missing_or_untrusted = count,
+            UnknownIntervalReason::AmbiguousFlow => gaps.ambiguous_flow = count,
+            UnknownIntervalReason::PackChangedOrUnknown => gaps.pack_changed_or_unknown = count,
+            UnknownIntervalReason::AnomalousValue => gaps.anomalous_value = count,
+        }
+    }
+    MobileRideMeasurementsDto {
+        phase_current_peak_ma: peaks.phase_current_peak.map(Into::into),
+        instantaneous_pwm_permille: peaks.instantaneous_pwm_peak.map(Into::into),
+        sustained_duty: peaks
+            .sustained_duty_peak
+            .map(|peak| MobileRideDutyWindowDto {
+                start_ms: peak.start_ms,
+                end_ms: peak.end_ms,
+                average_pwm_permille: peak.average_pwm_permille,
+            }),
+        raw_speed_mm_per_s: peaks.raw_speed_peak.map(Into::into),
+        raw_speed_evidence: peaks.raw_speed_peak_evidence.into(),
+        corroborated_speed_mm_per_s: peaks.corroborated_speed_peak.map(Into::into),
+        energy: (summary.qualified_interval_count > 0).then_some(MobileRideEnergyTotalsDto {
+            used_uwh: summary.used_uwh,
+            regenerated_uwh: summary.regenerated_uwh,
+            recharged_uwh: summary.recharged_uwh,
+            net_change_uwh: summary.net_change_uwh,
+        }),
+        qualified_intervals: summary.qualified_interval_count,
+        unknown_samples: summary.unknown_sample_count,
+        excluded_intervals: gaps,
+        recharge_stops: summary
+            .charge_sessions
+            .into_iter()
+            .map(|stop| MobileRideRechargeDto {
+                start_ms: stop.start_elapsed_ms,
+                end_ms: stop.end_elapsed_ms,
+                recharged_uwh: stop.recharged_uwh,
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BatteryCurrent, MobileValueQualityDto, MobileValueSourceDto, MobileVerificationStatusDto,
+        Voltage,
+    };
+
+    fn observation(elapsed_ms: u64) -> MobileRideMeasurementDto {
+        let source = MobileValueSourceDto::Reported;
+        let quality = MobileValueQualityDto::Known;
+        let verification = MobileVerificationStatusDto::HardwareVerified;
+        MobileRideMeasurementDto {
+            elapsed_ms,
+            segment_id: 1,
+            pack_id: Some(1),
+            voltage: Some(VoltageReading {
+                value: Voltage { value: 50_000 },
+                source,
+                quality,
+                verification,
+            }),
+            battery_current: Some(BatteryCurrentReading {
+                value: BatteryCurrent::CurrentOut { milliamps: 2_000 },
+                source,
+                quality,
+                verification,
+            }),
+            operating_state: RideOperatingState::Riding,
+            charger_connected: Some(false),
+            phase_current_ma: Some(-3_000),
+            pwm_permille: Some(550),
+            wheel_speed_mm_per_s: Some(4_000),
+            gps_speed_mm_per_s: Some(4_100),
+        }
+    }
+
+    #[test]
+    fn one_second_at_one_hundred_watts_has_independent_speed_and_energy_evidence() {
+        let mut samples: Vec<_> = (0..=4).map(|i| observation(i * 250)).collect();
+        samples[3].wheel_speed_mm_per_s = Some(18_000);
+        samples[3].gps_speed_mm_per_s = Some(0);
+        let result = mobile_analyze_ride_measurements(samples);
+        let totals = result.energy.unwrap();
+        assert_eq!(totals.used_uwh, 27_777);
+        assert_eq!(totals.net_change_uwh, -27_777);
+        assert_eq!(result.qualified_intervals, 4);
+        assert_eq!(
+            result.raw_speed_evidence,
+            MobileRideSpeedEvidenceDto::WheelSpin
+        );
+        assert_eq!(result.raw_speed_mm_per_s.unwrap().at_ms, 750);
+        assert_eq!(result.corroborated_speed_mm_per_s.unwrap().value, 4_000);
+        assert_eq!(result.phase_current_peak_ma.unwrap().value, 3_000);
+        assert_eq!(result.sustained_duty.unwrap().average_pwm_permille, 550);
+    }
+
+    #[test]
+    fn unknown_current_withholds_energy_without_losing_pwm_or_substituting_zero() {
+        let mut unknown = observation(100);
+        unknown.battery_current = None;
+        let result = mobile_analyze_ride_measurements(vec![observation(0), unknown]);
+        assert!(result.energy.is_none());
+        assert_eq!(result.excluded_intervals.missing_or_untrusted, 1);
+        assert_eq!(result.instantaneous_pwm_permille.unwrap().value, 550);
+        assert!(result.sustained_duty.is_none());
+    }
+}

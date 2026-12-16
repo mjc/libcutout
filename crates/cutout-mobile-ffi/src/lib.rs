@@ -59,6 +59,8 @@ mod garage;
 pub use garage::*;
 mod ride_analytics;
 pub use ride_analytics::*;
+mod ride_measurements;
+pub use ride_measurements::*;
 mod ride_photos;
 pub use ride_photos::*;
 mod share_route;

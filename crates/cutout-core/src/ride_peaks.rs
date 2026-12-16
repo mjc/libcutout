@@ -235,8 +235,9 @@ fn highest_supported_duty_interval(
 
 fn duty_area(sample: RidePeakSample, until_ms: u64) -> u128 {
     // Only supported runs of valid samples reach this integration step.
-    u128::from(sample.pwm_permille.expect("validated duty interval"))
-        * u128::from(until_ms - sample.elapsed_ms)
+    sample.pwm_permille.map_or(0, |pwm| {
+        u128::from(pwm) * u128::from(until_ms - sample.elapsed_ms)
+    })
 }
 
 #[cfg(test)]

@@ -21,6 +21,10 @@ import uniffi.cutout_mobile_ffi.mobileRidePhotoLimits
 import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
 import uniffi.cutout_mobile_ffi.mobileShareRouteRadiiM
 import uniffi.cutout_mobile_ffi.mobileSharedRideRoute
+import uniffi.cutout_mobile_ffi.MobileRideMeasurementDto
+import uniffi.cutout_mobile_ffi.RideOperatingState
+import uniffi.cutout_mobile_ffi.MobileRideSpeedEvidenceDto
+import uniffi.cutout_mobile_ffi.mobileAnalyzeRideMeasurements
 import uniffi.cutout_mobile_ffi.openRideDatabase
 import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
 import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
@@ -157,7 +161,25 @@ private fun checkRoutePrivacy() {
     check(mobileSharedRideRoute(route.take(2), 200u, emptyList()).geoJson == null)
 }
 
+private fun checkRideMeasurements() {
+    val samples = (0..4).map { index ->
+        MobileRideMeasurementDto(
+            elapsedMs = index.toULong() * 250uL, segmentId = 1u, packId = null,
+            voltage = null, batteryCurrent = null, operatingState = RideOperatingState.RIDING,
+            chargerConnected = null, phaseCurrentMa = -3000, pwmPermille = 550u,
+            wheelSpeedMmPerS = if (index == 2) 18_000 else 4_000,
+            gpsSpeedMmPerS = if (index == 2) 0 else 4_000,
+        )
+    }
+    val report = mobileAnalyzeRideMeasurements(samples)
+    check(report.energy == null && report.qualifiedIntervals == 0uL)
+    check(report.rawSpeedEvidence == MobileRideSpeedEvidenceDto.WHEEL_SPIN)
+    check(report.rawSpeedMmPerS?.atMs == 500uL && report.corroboratedSpeedMmPerS?.value == 4000u)
+    check(report.sustainedDuty?.averagePwmPermille == 550.toUShort())
+}
+
 fun main() {
+    checkRideMeasurements()
     checkRoutePrivacy()
     val storage = Files.createTempDirectory("cutout-kotlin-smoke-").toFile()
     try {
