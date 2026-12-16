@@ -9570,7 +9570,8 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         keepPhoneScreenshot("active-preview-buttons")
         let gear = phoneApp.buttons["ride.phone-control.settings"]
         XCTAssertTrue(gear.isHittable)
-        XCTAssertFalse(area.frame.intersects(gear.frame))
+        XCTAssertFalse(throttle.frame.intersects(gear.frame))
+        XCTAssertFalse(brake.frame.intersects(gear.frame))
         let tuneTab = phoneApp.buttons["dashboard.nav.tune"]
         XCTAssertTrue(tuneTab.isHittable, "Tune tab must remain reachable while armed")
         let beforeSettings = try phoneReceiptBaseline()
