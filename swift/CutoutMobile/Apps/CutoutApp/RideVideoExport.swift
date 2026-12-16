@@ -32,23 +32,23 @@ struct RideVideoExportFrame: View {
                 Spacer()
                 if options.route { routeMap.frame(height: 250) }
                 VStack(alignment: .leading, spacing: 16) {
+                    let readout = cursor.map { RideDetailSyncedTimelineView.readout(for: $0) }
                     if options.speed {
                         gauge(
-                            "SPEED",
-                            value: cursor?.speedMmPerS.map {
-                                "\(RideUnits.speedText(millimetersPerSecond: $0)) \(RideUnits.speedUnit)"
-                            } ?? "—")
+                            localizedAppText("ride_video.speed").uppercased(),
+                            value: readout?.speedText ?? "—")
                     }
                     if options.headroom {
                         gauge(
-                            "HEADROOM",
-                            value: cursor?.headroomPermille.map { "\(RideUnits.permillePercentText($0))%" } ?? "—")
+                            localizedAppText("ride_video.headroom").uppercased(),
+                            value: readout?.headroomText ?? "—")
                     }
                     if options.battery {
-                        gauge("BATTERY", value: cursor?.batteryPercent.map { "\(RideUnits.percentText($0))%" } ?? "—")
+                        gauge(localizedAppText("ride_video.battery").uppercased(), value: readout?.batteryText ?? "—")
                     }
                     if cursor?.inGap == true {
-                        Text("ROUTE GAP").font(.system(size: 18, weight: .bold)).foregroundStyle(.orange)
+                        Text(localizedAppText("ride_video.gap").uppercased())
+                            .font(.system(size: 18, weight: .bold)).foregroundStyle(.orange)
                     }
                 }
                 .padding(24)
@@ -77,12 +77,15 @@ struct RideVideoExportFrame: View {
             guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return }
             let dx = max(maxX - minX, 0.000_001)
             let dy = max(maxY - minY, 0.000_001)
+            let scale = min((size.width - 36) / dx, (size.height - 36) / dy)
+            let originX = (size.width - dx * scale) / 2
+            let originY = (size.height - dy * scale) / 2
             var path = Path()
             var started = false
             for (index, point) in points.enumerated() {
                 let p = CGPoint(
-                    x: (coordinates[index].x - minX) / dx * (size.width - 36) + 18,
-                    y: size.height - ((coordinates[index].y - minY) / dy * (size.height - 36) + 18))
+                    x: originX + 18 + (coordinates[index].x - minX) * scale,
+                    y: size.height - originY - 18 - (coordinates[index].y - minY) * scale)
                 if index == 0 || !point.connectedToPrevious {
                     path.move(to: p)
                     started = true
@@ -92,6 +95,14 @@ struct RideVideoExportFrame: View {
             }
             context.stroke(
                 path, with: .color(.cyan), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+            if let cursor, !cursor.inGap, let latitudeE7 = cursor.latitudeE7, let longitudeE7 = cursor.longitudeE7 {
+                let marker = CGPoint(
+                    x: originX + 18 + (Double(longitudeE7) / 10_000_000 - minX) * scale,
+                    y: size.height - originY - 18 - (Double(latitudeE7) / 10_000_000 - minY) * scale)
+                let rect = CGRect(x: marker.x - 9, y: marker.y - 9, width: 18, height: 18)
+                context.fill(Path(ellipseIn: rect), with: .color(.white))
+                context.stroke(Path(ellipseIn: rect), with: .color(.cyan), lineWidth: 4)
+            }
         }
         .padding(16)
         .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 24))
@@ -125,13 +136,17 @@ enum RideVideoExporter {
             ])
         guard writer.canAdd(input) else { throw ExportError.writerUnavailable }
         writer.add(input)
-        guard writer.startWriting() else { throw writer.error ?? ExportError.writerUnavailable }
+        guard writer.startWriting() else {
+            try? FileManager.default.removeItem(at: url)
+            throw writer.error ?? ExportError.writerUnavailable
+        }
         writer.startSession(atSourceTime: .zero)
         do {
             for index in 0..<count {
                 try Task.checkCancellation()
                 guard !isCancelled() else { throw CancellationError() }
                 while !input.isReadyForMoreMediaData {
+                    guard writer.status == .writing else { throw writer.error ?? ExportError.writerUnavailable }
                     try await Task.sleep(for: .milliseconds(12))
                     try Task.checkCancellation()
                 }
@@ -147,17 +162,13 @@ enum RideVideoExporter {
                 guard adaptor.append(buffer, withPresentationTime: pts) else {
                     throw writer.error ?? ExportError.appendFrame
                 }
+                await Task.yield()
             }
             input.markAsFinished()
-            try await withCheckedThrowingContinuation { continuation in
-                writer.finishWriting {
-                    if writer.status == .completed {
-                        continuation.resume()
-                    } else {
-                        continuation.resume(throwing: writer.error ?? ExportError.finish)
-                    }
-                }
-            }
+            try await writer.finishWriting()
+            try Task.checkCancellation()
+            guard !isCancelled() else { throw CancellationError() }
+            guard writer.status == .completed else { throw writer.error ?? ExportError.finish }
             return url
         } catch {
             writer.cancelWriting()
@@ -198,6 +209,7 @@ struct RideVideoExportSheet: View {
     @State private var exportTask: Task<Void, Never>?
     @State private var outputURL: URL?
     @State private var failure: String?
+    @State private var exportGeneration = UUID()
 
     private var frameCount: Int { min(Int(handle.videoFrameCount()), 450) }
     private var durationText: String { RideUnits.durationText(milliseconds: UInt64(frameCount * 1000 / 15)) }
@@ -247,7 +259,9 @@ struct RideVideoExportSheet: View {
                 }
             }
             .navigationTitle(localizedAppText("ride_video.title"))
-            .navigationBarTitleDisplayMode(.inline)
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(localizedAppText("common.cancel")) { cancelAndClose() }
@@ -255,6 +269,10 @@ struct RideVideoExportSheet: View {
             }
         }
         .onDisappear { cancelExport() }
+        .onChange(of: options) { _, _ in
+            if let outputURL { try? FileManager.default.removeItem(at: outputURL) }
+            outputURL = nil
+        }
     }
 
     private func startExport() {
@@ -264,24 +282,32 @@ struct RideVideoExportSheet: View {
             return
         }
         failure = nil
+        let generation = UUID()
+        exportGeneration = generation
         exportTask = Task {
             do {
-                outputURL = try await RideVideoExporter.render(
+                let rendered = try await RideVideoExporter.render(
                     handle: handle,
                     options: options,
                     points: routePoints,
                     isCancelled: { Task.isCancelled }
                 )
+                guard generation == exportGeneration, !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: rendered)
+                    return
+                }
+                outputURL = rendered
             } catch is CancellationError {
-                failure = localizedAppText("ride_video.cancelled")
+                if generation == exportGeneration { failure = localizedAppText("ride_video.cancelled") }
             } catch {
-                failure = localizedAppText("ride_video.failed")
+                if generation == exportGeneration { failure = localizedAppText("ride_video.failed") }
             }
-            exportTask = nil
+            if generation == exportGeneration { exportTask = nil }
         }
     }
 
     private func cancelExport() {
+        exportGeneration = UUID()
         exportTask?.cancel()
         exportTask = nil
         if let outputURL { try? FileManager.default.removeItem(at: outputURL) }
