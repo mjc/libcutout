@@ -127,82 +127,62 @@ enum RideVideoExporter {
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 720, AVVideoHeightKey: 1280,
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        input.expectsMediaDataInRealTime = false
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: input,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: 720, kCVPixelBufferHeightKey as String: 1280,
-                kCVPixelBufferCGImageCompatibilityKey as String: true,
-                kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
-            ])
-        guard writer.canAdd(input) else {
-            try? FileManager.default.removeItem(at: url)
-            throw ExportError.writerUnavailable
-        }
-        writer.add(input)
-        guard writer.startWriting() else {
-            try? FileManager.default.removeItem(at: url)
-            throw writer.error ?? ExportError.writerUnavailable
-        }
-        writer.startSession(atSourceTime: .zero)
         do {
+            guard writer.canAdd(input) else { throw ExportError.writerUnavailable }
+            let attributes = CVPixelBufferCreationAttributes(
+                pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+                size: CVImageSize(width: 720, height: 1280),
+                compatibility: [.cgImage, .cgBitmapContext]
+            )
+            let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
+            try writer.start()
+            writer.startSession(atSourceTime: .zero)
+            guard let pool = receiver.pixelBufferPool else { throw ExportError.writerUnavailable }
             for index in 0..<count {
                 try Task.checkCancellation()
                 guard !isCancelled() else { throw CancellationError() }
-                while !input.isReadyForMoreMediaData {
-                    guard writer.status == .writing else { throw writer.error ?? ExportError.writerUnavailable }
-                    try await Task.sleep(for: .milliseconds(12))
-                    try Task.checkCancellation()
-                }
-                let time = handle.videoFrameTimeUs(frameIndex: UInt32(index))
-                let cursor = time.flatMap { handle.videoFrame(presentationUs: $0, rideOffsetMs: 0) }
+                guard let time = handle.videoFrameTimeUs(frameIndex: UInt32(index)),
+                    let cursor = handle.videoFrame(presentationUs: time, rideOffsetMs: 0)
+                else { throw ExportError.frameRender }
                 let view = RideVideoExportFrame(cursor: cursor, options: options, points: options.route ? points : [])
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 1
-                guard let image = renderer.cgImage, let buffer = makePixelBuffer(image, adaptor: adaptor) else {
-                    throw ExportError.frameRender
-                }
-                let pts = CMTime(value: Int64(index), timescale: 15)
-                guard adaptor.append(buffer, withPresentationTime: pts) else {
-                    throw writer.error ?? ExportError.appendFrame
-                }
+                guard let image = renderer.cgImage else { throw ExportError.frameRender }
+                let frame = try makePixelBuffer(image, pool: pool)
+                try await receiver.append(frame, with: CMTime(value: Int64(index), timescale: 15))
                 await Task.yield()
             }
-            input.markAsFinished()
+            receiver.finish()
             await writer.finishWriting()
             try Task.checkCancellation()
             guard !isCancelled() else { throw CancellationError() }
             guard writer.status == .completed else { throw writer.error ?? ExportError.finish }
             return url
         } catch {
-            writer.cancelWriting()
+            if writer.status == .writing { writer.cancelWriting() }
             try? FileManager.default.removeItem(at: url)
             throw error
         }
     }
 
-    private static func makePixelBuffer(_ image: CGImage, adaptor: AVAssetWriterInputPixelBufferAdaptor)
-        -> CVPixelBuffer?
+    private static func makePixelBuffer(_ image: CGImage, pool: CVMutablePixelBuffer.Pool) throws
+        -> CVReadOnlyPixelBuffer
     {
-        guard let pool = adaptor.pixelBufferPool else { return nil }
-        var buffer: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess, let buffer
-        else { return nil }
-        CVPixelBufferLockBaseAddress(buffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard
-            let context = CGContext(
-                data: CVPixelBufferGetBaseAddress(buffer), width: 720, height: 1280,
-                bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 720, height: 1280))
-        return buffer
+        var buffer = try pool.makeMutablePixelBuffer()
+        try buffer.accessUnsafeMutableRawPlaneBytes { planes in
+            guard let plane = planes.first, let base = plane.bytes.baseAddress,
+                let context = CGContext(
+                    data: base, width: 720, height: 1280,
+                    bitsPerComponent: 8, bytesPerRow: plane.properties.bytesPerRow,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            else { throw ExportError.frameRender }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 720, height: 1280))
+        }
+        return CVReadOnlyPixelBuffer(buffer)
     }
 
-    enum ExportError: Error { case noFrames, writerUnavailable, frameRender, appendFrame, finish }
+    enum ExportError: Error { case noFrames, writerUnavailable, frameRender, finish }
 }
 
 @MainActor
