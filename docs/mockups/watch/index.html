@@ -25,9 +25,62 @@ footer{font-size:13px}
 .focus .watch{max-width:316px}
 @media(max-width:630px){section{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 9px}nav{display:grid;grid-template-columns:repeat(3,1fr)}nav button{font-size:13px;padding:8px 10px}figcaption{font-size:13px}}
 @media print{nav,footer{display:none}section{break-after:page;grid-template-columns:repeat(3,minmax(0,1fr))}section:last-child{break-after:auto}body{color:black;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+[hidden]{display:none!important}
+main{padding:10px 8px 12px;max-width:900px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #ffac76;outline-offset:3px}
+#viewer,#sensors{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin:10px 0 0;font-size:13px}
+#viewer button,select{border:1px solid #ffffff24;background:#ffffff0c;border-radius:10px;padding:7px 10px;min-height:34px;color:inherit;font:inherit;cursor:pointer}
+option{background:#211e29}
+#viewer button:disabled{opacity:.66;cursor:default}
+#sensors{gap:8px 16px}
+#sensors label{display:flex;gap:4px;align-items:center}
+input[type=range]{width:84px;accent-color:#ffac76}
+#charge{accent-color:#69e7d0}
+output{min-width:5ch;font-variant-numeric:tabular-nums}
+.watch{isolation:isolate}
+.watch svg{position:relative;overflow:visible;font-variant-numeric:tabular-nums}
+.watch text{letter-spacing:-.3px}
+.night{opacity:.48}
+.disconnected{filter:saturate(.1);opacity:.65}
+.rider{animation:travel 4s linear infinite}
+.stars{animation:twinkle 5s ease-in-out alternate infinite}
+.clouds{animation:drift 13s ease-in-out alternate infinite}
+.restored{animation:return-color .45s ease-out}
+@keyframes travel{from{stroke-dashoffset:6;opacity:0}12%,85%{opacity:1}to{stroke-dashoffset:var(--end);opacity:0}}
+@keyframes twinkle{to{opacity:.42}}
+@keyframes drift{from{transform:translateX(-14px)}to{transform:translateX(14px)}}
+@keyframes return-color{from{filter:saturate(.1);opacity:.65}}
+.night *,.disconnected *,.paused svg *{animation:none!important}
+.paused .rider,.disconnected .rider{display:none}
+@media(prefers-reduced-motion:reduce){svg *{animation:none!important}.rider{display:none}}
+@media(max-width:630px){nav{display:flex}#viewer,#sensors{font-size:12px}#sensors{gap:5px 9px}input[type=range]{width:68px}}
+@media print{#viewer,#sensors{display:none}}
 </style>
 <main>
 <nav aria-label="Screen groups"></nav>
+<div id="viewer" role="group" aria-label="Preview controls">
+  <select id="sky" aria-label="Sky">
+    <option value="Auto">Sky by scene</option><option>Sunset</option><option>Dawn</option>
+    <option>Dusk</option><option>Night</option><option>Alpine</option><option>Amber</option>
+  </select>
+  <select id="signal" aria-label="Telemetry">
+    <option value="live">Live data</option><option value="warning">Ride warning</option>
+    <option value="critical">Critical alert</option><option value="stale">Stale data</option>
+    <option value="lost">iPhone offline</option><option value="recovered">Reconnected</option>
+  </select>
+  <button id="units">mi / mph</button>
+  <button id="dim" aria-pressed="false">Dim display</button>
+  <button id="motion">Pause motion</button>
+</div>
+<div id="sensors" role="group" aria-label="Simulated charge and Refloat signals">
+  <label>Left<input type="range" id="left" min="0" max="3300" value="2880" step="10"><output for="left"></output></label>
+  <label>Right<input type="range" id="right" min="0" max="3300" value="1670" step="10"><output for="right"></output></label>
+  <select id="contact" aria-label="Reported contact">
+    <option value="both">Both active</option><option value="left">Left only</option>
+    <option value="right">Right only</option><option value="none">No contact</option>
+  </select>
+  <label>Charge<input id="charge" type="range" min="0" max="100" value="68"><output for="charge"></output></label>
+</div>
 <div id="gallery"></div>
 <footer></footer>
 </main>
@@ -66,7 +119,7 @@ function ride(head='38%',label='PWM',speed='24',unit='mph',tone=blue){
     text(55,205,head,27,tone)+text(55,224,label+' margin',13,gray)+
     text(155,205,'76%',27,green)+text(155,224,'Battery',14,gray)
 }
-function metric(title,value,c,extra,graph){
+function metricDetail(title,value,c,extra,graph){
   return header(title,c)+mid(92,value,48,c)+graph+rows(extra,181,34)
 }
 const icons={
@@ -90,19 +143,154 @@ function alertScreen(name,value,limit,c){
 const groups=[]
 function group(name){groups.push({name,screens:[]})}
 function add(title,caption,face){groups.at(-1).screens.push({title,caption,face})}
+// The screen is 210 × 248. Keep a dark sky behind the numerals and a dark valley behind the readouts.
+const skies = {
+  Sunset: ['#110f27','#49305a','#fd885b','#ffe2a4','#ba5369','#743b58','#402442','#ff9d66'],
+  Dawn:   ['#101333','#444687','#ea8fa9','#ffddba','#a05887','#613d76','#312c5e','#ffb17e'],
+  Dusk:   ['#0a102a','#334077','#956dbb','#ffbd9c','#76569a','#453d7a','#22244e','#ffbda2'],
+  Night:  ['#050817','#0c1737','#254572','#5c82ab','#304b79','#202f58','#161c3d','#84bbff'],
+  Alpine: ['#09213e','#285675','#72c8db','#fff1cf','#417899','#28506d','#183452','#ffb372'],
+  Amber:  ['#20142c','#643049','#ee754b','#ffda7a','#b85147','#6a3044','#391e34','#ffbd60'],
+}
+const ridgePath = (points, fill) => `<path d="${points}V249H-2Z" fill="${fill}"/>`
+function gradient(id, colors, horizontal = false) {
+  const stops = colors.map((c,i) => `<stop offset="${i/(colors.length-1)}" stop-color="${c}"/>`).join('')
+  return `<linearGradient id="${id}" x2="${horizontal?1:0}" y2="${horizontal?0:1}">${stops}</linearGradient>`
+}
+function mountainScene(s, mode, preset) {
+  const night = mode === 'night'
+  const sky = night ? 'Night' : s.sky === 'Auto' ? preset : s.sky
+  const [top, haze, light, glow, far, middle, near, trail] = skies[sky]
+  const moon = sky === 'Night', charging = mode === 'charge'
+  const sunX = {Sunset:147, Dawn:61, Dusk:160, Night:159, Alpine:55, Amber:93}[sky]
+  const sunY = moon ? 124 : 144
+  const seed = i => Math.abs(Math.sin(i*19.37)*71582.413)%1
+  const repeat = (n,f) => Array.from({length:n},(_,i)=>f(i)).join('')
+  const stars = repeat(sky==='Alpine'?0:moon?76:39,i =>
+    dot(4+seed(i+2)*202, seed(314+i)*125, .28+seed(i+101)*.69, i%4?'#fff5ed99':'#ffdfab'))
+  const moonPath = `M${sunX+4} ${sunY-12}a13 13 0 1 0 9 20a15 15 0 0 1 -9 -20`
+  const celestial = moon ? `<path d="${moonPath}" fill="#cee5ff"/>` :
+    dot(sunX,sunY,mode==='parked'?26:17,'#fff3bf')
+  const skyline = ridgePath('M-2 139L13 134 18 135 37 124 53 136 59 135 81 147 105 139 110 141 133 131 148 142 157 144 176 128 182 132 206 120 212 125',far)
+  const cliffs = skyline +
+    `<path d="M13 134L37 124 30 132 24 131 21 135ZM112 141L133 131 129 136 124 136 121 140ZM158 144L176 128 172 138 169 136Z" fill="${glow}" opacity=".46"/>` +
+    ridgePath('M-2 129L18 141 26 138 57 148 71 145 97 154 125 148 138 151 161 147 194 137 212 143',middle) +
+    ridgePath('M-2 144L25 151 51 150 73 157 98 160 139 155 157 155 193 145 213 138',near) +
+    ridgePath('M-2 148 Q42 153 65 160 T138 161 Q174 161 212 146','url(#valley)')
+  const pines = repeat(38,i=>{
+    const x = i%2 ? seed(i+332)*54 : 210-seed(i+332)*51
+    const height = (6+seed(i+891)*19)*(1-Math.min(x,210-x)/67)
+    return `<path transform="translate(${x} ${153+Math.min(x,210-x)*.3}) scale(${height/26})" d="M0 -26L-4 -15H-2L-6 -10H-3L-8 -3H-5L-9 2H9L5 -3H8L3 -10H6L2 -15H4Z" fill="#111124"/>`
+  })
+  const road = 'M58 196 C191 176 141 178 98 174 S82 168 115 166 S113 162 126 158'
+  const amount = charging ? s.charge : 100
+  const path = (stroke,width,attr='') => `<path d="${road}" stroke="${stroke}" stroke-width="${width}" fill="none" stroke-linecap="round" pathLength="100" ${attr}/>`
+  const lit = `stroke-dasharray="${amount} 101"`
+  const color = charging ? green : trail
+  const flow = ['ride','drive'].includes(mode) || (charging && amount>0 && amount<100)
+  return `<defs>
+    ${gradient('sky',[top,haze,light,glow])}
+    ${gradient('valley',[near,'#121019','#100e18'])}
+    ${gradient('shade',['#100e1800','#100e18','#100e18'])}
+    <radialGradient id="halo"><stop stop-color="${glow}" stop-opacity=".85"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient>
+    <filter id="soft" x="-60%" y="-150%" width="220%" height="400%"><feGaussianBlur stdDeviation="2.6"/></filter>
+    </defs>` +
+    rect(0,0,210,177,0,'url(#sky)') +
+    `<g class="stars">${stars}</g>` +
+    dot(sunX,sunY,moon?25:67,'url(#halo)') + celestial +
+    `<g class="clouds" fill="#ffebcf" opacity=".26"><path d="M16 119h49l-17 1.7zM108 131h70l-28 2zM140 112h62l-43 1.5zM-10 130h55l-18 1.5z"/></g>` +
+    cliffs + pines +
+    repeat(19,i=>dot(18+seed(i+129)*171,153+seed(i+44)*11,.36+seed(i+75)*.47,'#ffdb98bd')) +
+    path('#433955',2.9) +
+    (amount ? path(color,7,lit+' opacity=".76" filter="url(#soft)"') + path(color,2.4,lit) +
+      path('#fff9d9',.86,lit) : '') +
+    (flow ? path('#fffdf7',2.7,`class="rider" style="--end:-${amount}" stroke-dasharray="6 105"`) : '') +
+    rect(0,182,210,66,0,'url(#shade)')
+}
+function wristPads(s) {
+  function pad(side, x, mv, on) {
+    const strength = mv / 3300, extent = 100*strength
+    const curve = 'M-1 153 Q18 158 35 171 T92 191'
+    const shine = (w, opacity, extra='') =>
+      `<path d="${curve}" stroke="url(#${side})" stroke-width="${w}" pathLength="100" fill="none" stroke-dasharray="${extent} 101" stroke-linecap="round" opacity="${opacity}" ${extra}/>`
+    return `<g transform="${x>105?'translate(210 0) scale(-1 1)':'translate(0)'}">` +
+      gradient(side,['#ec5d46',gold,'#fff6cb'],true) +
+      ridgePath(curve+'L94 198H-2','#110f19') + line(curve,'#71677b',1.5) +
+      (strength ? shine(8+10*strength,.2+.6*strength,'filter="url(#soft)"') + shine(1+6*strength,.54+.46*strength) : '') +
+      '</g>' + dot(x,178,10,on?white:'#6a6079') + dot(x,178,8.5,on?white:'#121019') +
+      text(x,182,side,11,on?'#121019':white)
+  }
+  return pad('L',20,s.left,s.contact==='both'||s.contact==='left') +
+    pad('R',190,s.right,s.contact==='both'||s.contact==='right')
+}
+function wristPair(left, label, tone, battery) {
+  return line('M105 196v34','#ffffff38',1) +
+    text(58,213,left,23,tone) + text(58,230,label,12,gray) +
+    text(152,213,battery,23,green) + text(152,230,'Battery',12,gray)
+}
+function wristScene(s, mode, preset) {
+  const quiet = mode==='night' || s.dim
+  const offline = ['stale','lost'].includes(s.signal)
+  const charging = mode==='charge', parked = mode==='parked'
+  const recording = !charging && !parked
+  const alert = ['warning','critical'].includes(s.signal) && recording && !quiet
+  const tone = s.signal==='critical' ? red : amber
+  const time = text(182,26,'10:09',15,quiet?gray:white,'end')
+  const scene = mountainScene(s,quiet?'night':mode,preset)
+  if (offline) {
+    return `<g class="disconnected">${scene}</g>`+time+
+      mid(94,'—',56,gray) + mid(118,s.signal==='lost'?'iPhone offline':'Data delayed',17,white) +
+      mid(219,'Waiting for data',15,gray)
+  }
+  const title = recording ? dot(28,21,3.6,quiet?gray:red) + text(37,26,quiet?'Ride':'32:18',15,quiet?gray:white,'start') :
+    text(24,26,charging?'Charge':'Board',15,charging?green:gold,'start')
+  if (quiet) return `<g class="night">${scene}</g>` + time + title +
+    mid(91,recording?'32:18':charging?'Charge':'Board',recording?51:36,'#c9d4e4') +
+    mid(114,recording?'Ride time':'CutOut',15,'#98a8c2') + mid(217,'Raise your wrist',14,'#98a8c2')
+  let hero, pair
+  if (charging) {
+    const arc = 'M32 100 A77 77 0 0 1 178 100'
+    hero = line(arc,'#ffffff30',3.5) +
+      (s.charge ? `<path d="${arc}" pathLength="100" stroke-dasharray="${s.charge} 101" stroke="${green}" stroke-width="3.5" fill="none" stroke-linecap="round"/>` : '') +
+      mid(98,s.charge+'%',s.charge===100?42:50) + mid(119,s.charge===100?'Battery full':'Charging',15)
+    pair = mid(211,'Pack voltage',13,gray) + mid(231,s.charge===100?'100.6 V':'94.8 V',19,green)
+  } else if (parked) {
+    hero = mid(87,'Parked',41)+mid(111,'No contact',15)
+    pair = wristPair('0 W','Power',white,'65%')
+  } else {
+    const mph = {ride:24,balance:0,drive:22}[mode]
+    hero = mid(95,Math.round(mph*(s.metric?1.609344:1)),76,white,'middle',690) +
+      mid(116,(s.metric?'km/h':'mph') + (mode==='balance'?' · Balancing':''),16)
+    pair = mode==='drive' ? wristPair('872 W','Power',gold,'73%') :
+      wristPair(mode==='ride'?'38%':'43%',mode==='ride'?'PWM margin':'Duty margin',blue,mode==='ride'?'76%':'65%')
+  }
+  const pads = mode==='balance'?wristPads(s):parked?wristPads({left:0,right:0,contact:'none'}):''
+  const badge = alert ? (s.signal==='critical'?'Controller hot':'Controller warm') : s.signal==='recovered'?'Back online':''
+  const tint = alert ? `<rect x="2" y="2" width="206" height="244" rx="46" fill="${tone}" fill-opacity=".11" stroke="${tone}" stroke-width="4"/>` : ''
+  return `<g class="${s.signal==='recovered'?'restored':''}">${scene}${pads}</g>` + time + title + hero + pair + tint +
+    (badge ? rect(30,127,150,26,13,alert?tone:'#10101eed') + mid(145,badge,14,alert?'#211522':white) : '')
+}
+group('Horizon')
+add('Ride','EUC · speed and headroom',s=>wristScene(s,'ride','Sunset'))
+add('Balance','Simulated Refloat pads and engagement',s=>wristScene(s,'balance','Dawn'))
+add('Charge','EUC · reported charge level',s=>wristScene(s,'charge','Dusk'))
+add('Night','Dimmed · ride time only',s=>wristScene(s,'night','Night'))
+add('Drive','Skateboard · power and battery',s=>wristScene(s,'drive','Alpine'))
+add('Parked','Simulated Refloat dismount',s=>wristScene(s,'parked','Amber'))
+
 group('Ride')
-add('Live ride','PWM headroom · EUC',ride())
-add('Headroom','Margin before full duty',metric('PWM','38%',blue,[['Duty','62%'],['Lowest','21%',blue]],bars(114,38,blue)+mid(146,'PWM headroom',15,gray)))
-add('Battery','Vehicle pack',metric('Battery','76%',green,[['Voltage','94.8 V'],['Current','9.2 A']],bars(113,76,green)+mid(146,'Remaining',15,gray)))
-add('Ride time','Recording on iPhone',metric('Recording','32:18',gold,[['Distance','8.4 mi'],['Avg speed','15.6 mph']],chart(pulse,gold)))
-add('Power','Live draw and temperatures',metric('Power','872 W',blue,[['Motor','54°C'],['Controller','43°C']],chart(pulse.slice().reverse(),blue)))
+add('Live ride','PWM headroom · EUC',s=>wristScene(s,'ride','Sunset'))
+add('Headroom','Margin before full duty',metricDetail('PWM','38%',blue,[['Duty','62%'],['Lowest','21%',blue]],bars(114,38,blue)+mid(146,'PWM headroom',15,gray)))
+add('Battery','Vehicle pack',metricDetail('Battery','76%',green,[['Voltage','94.8 V'],['Current','9.2 A']],bars(113,76,green)+mid(146,'Remaining',15,gray)))
+add('Ride time','Recording on iPhone',metricDetail('Recording','32:18',gold,[['Distance','8.4 mi'],['Avg speed','15.6 mph']],chart(pulse,gold)))
+add('Power','Live draw and temperatures',metricDetail('Power','872 W',blue,[['Motor','54°C'],['Controller','43°C']],chart(pulse.slice().reverse(),blue)))
 add('Duty headroom','VESC · metric units',ride('42%','Duty','32','km/h'))
 group('Connect')
 add('First launch','Pair through CutOut on iPhone',status('phone','Set up CutOut','Open CutOut on','your iPhone.','Check again'))
 add('No vehicle','Phone connected',status('link','No vehicle','Connect a vehicle','on your iPhone.','Check again',blue))
 add('Connecting','Waiting for a live reading',status('signal','Connecting','Waiting for data','from your VESC.','Retry',blue))
 add('Ready','Connected before a ride',status('check','VESC connected','Battery 76%','No active recording','View gauges',green))
-add('Charging','Parked vehicle',header('Charging',green)+badge('bolt',green,69)+mid(143,'76%',46,green)+bars(161,76,green)+row(207,'Input','3.2 A'))
+add('Charging','EUC · reported charge level',s=>wristScene(s,'charge','Dusk'))
 add('Ride saved','Confirmed by iPhone',header('Ride saved',green)+mid(83,'8.4 mi',42)+rows([['Duration','32:18'],['Average','15.6 mph'],['Top speed','26 mph']],121,30)+mid(218,'View on iPhone',15,green))
 group('Alerts')
 add('Low margin','Critical · repeated haptic',alertScreen('PWM headroom','8%','Below 10%',red))
@@ -127,24 +315,162 @@ add('Sound enabled','Haptics and audio',header('Alerts')+toggle(67,'Haptics',tru
 add('Alert limits','Example settings from iPhone',header('Limits')+rows([['PWM','&lt;10%',red],['Battery','&lt;20%',amber],['Speed','&gt;25 mph'],['Controller','&gt;80°C']],65,36)+mid(215,'Edit on iPhone',15,gray))
 add('Permission','Notifications disabled',status('warning','Alerts are off','Allow notifications','for CutOut in Settings.','Check again',amber))
 add('Test alert','Preview with sound enabled',header('Test alert',blue)+badge('signal',blue)+mid(123,'Sound + haptics',18)+mid(150,'This is a test.',16,gray)+pill('Done',blue))
-add('Quiet display','Dimmed ride view',header('Recording',gray)+mid(99,'32:18',47,'#bcbcc3')+mid(131,'Ride time',16,gray)+mid(188,'Raise your wrist',16,gray)+mid(208,'for live gauges',16,gray))
+add('Quiet display','Dimmed ride view',s=>wristScene(s,'night','Night'))
 group('Faces')
-function face(content){
-  return text(20,42,'FRI',16,red,'start')+text(20,69,'11',27,white,'start')+text(192,68,'10:09',44,white,'end',550)+content
-}
-function mini(x,y,num,label,c,pct){
-  return arc(x,y,25,pct,c,5)+text(x,y+5,num,16,c)+text(x,y+26,label,11,gray)
-}
-const trio=mini(41,184,'76','BATT',green,76)+mini(105,184,'38','PWM',blue,38)+mini(169,184,'24','MPH',gold,60)
-add('Circular','Battery, headroom and speed',face(mid(111,'CutOut',18,gold)+mid(134,'32:18 elapsed',15,gray)+trio))
-add('Rectangular','Ride snapshot · update time',face(rect(12,94,186,104,19,'#19191b')+text(23,120,'CutOut',16,gold,'start')+text(186,120,'10:09',14,gray,'end')+text(23,157,'24 mph',27,white,'start')+text(185,156,'76%',22,green,'end')+text(23,182,'PWM margin 38%',15,blue,'start')))
-add('Inline','Ride timer above the clock',mid(45,'FRI 11',16,gray)+dot(37,77,4,red)+mid(82,'CutOut  32:18',17,gold)+mid(150,'10:09',65)+mid(198,'8.4 mi',20,gray))
-const ticks=Array.from({length:60},(_,i)=>`<g transform="rotate(${i*6} 105 124)">${line('M105 37v'+(i%5?3:9),i%5?'#59595e':white,i%5?1:3)}</g>`).join('')
-add('Corner','Battery on an analog face',ticks+line('M105 124L59 97',white,7)+line('M105 124L157 85',white,5)+dot(105,124,5,gold)+line('M105 124L121 195',gold,1.5)+text(42,30,'76%',16,green)+line('M13 57Q28 35 60 36',green,4)+text(163,220,'FRI 11',14,gray))
-add('Smart Stack','Ride widget',mid(40,'FRI 11',15,red)+mid(84,'10:09',43)+rect(10,102,190,110,24,'#202023')+text(25,130,'CutOut',17,gold,'start')+text(185,130,'32:18',16,white,'end')+mini(54,169,'76','BATT',green,76)+mini(151,169,'38','PWM',blue,38))
-add('Expired snapshot','Complication without fresh data',face(rect(12,94,186,104,19,'#19191b')+text(25,124,'CutOut',16,gold,'start')+text(25,154,'No recent data',18,white,'start')+text(25,180,'Updated 10:04',15,gray,'start')))
+;(() => {
+  // Only the accessory belongs to CutOut. Clocks and dates show placement on a system face.
+  const clock=()=>text(18,42,'FRI',15,red,'start')+text(18,69,'11',27,white,'start')+
+    text(192,69,'10:09',49,white,'end',520)
+  const expired=s=>s.signal==='stale'
+  const missing=s=>s.signal==='lost'
+  const speed=s=>s.metric?'39':'24'
+  const unit=s=>s.metric?'km/h':'mph'
+  function margin(s){
+    if(s.signal==='critical') return ['8%',red]
+    if(s.signal==='warning') return ['14%',amber]
+    return ['38%',blue]
+  }
+  // A static scene for WidgetKit. Use the outlines and suppress the sunset when dimmed.
+  function valley(quiet,night=false){
+    const colors=quiet?['#111019','#242330','#393843']:night?
+      ['#111631','#39376b','#b580a6']:['#242039','#8a415e','#ffab70']
+    const trail='M145 58C129 61 166 62 129 66S95 73 117 75S142 83 81 98'
+    return `<defs>
+      <linearGradient id="accessorySky" x2="0" y2="1">
+        <stop stop-color="${colors[0]}"/><stop offset=".56" stop-color="${colors[1]}"/>
+        <stop offset="1" stop-color="${colors[2]}"/>
+      </linearGradient>
+      <linearGradient id="accessoryShade" x2="1" y2="0">
+        <stop stop-color="#0e0b19" stop-opacity=".9"/><stop offset=".72" stop-color="#0e0b19" stop-opacity="0"/>
+      </linearGradient>
+      <clipPath id="accessoryBounds"><rect width="188" height="98" rx="20"/></clipPath>
+    </defs><g clip-path="url(#accessoryBounds)">`+
+      rect(0,0,188,60,0,'url(#accessorySky)')+
+      (quiet?'':dot(146,49,23,'#ffda9e25')+dot(146,49,13,night?'#ece4ff':'#fff1bf')+
+        dot(104,21,.8,white)+dot(125,32,.75,white)+dot(174,29,1,white))+
+      `<path fill="${quiet?'#2a2936':night?'#715c90':'#b55f68'}" d="M0 46L69 40 89 49 112 37 140 53 155 50 174 39 188 46V98H0Z"/>
+      <path fill="${quiet?'#22202c':night?'#453568':'#723957'}" d="M0 52L58 40 87 55 118 48 143 57 167 54 188 43V98H0Z"/>
+      <path fill="#312443" d="M0 47L40 54 81 50 109 56 144 58 164 56 188 50V98H0Z"/>
+      <path fill="#191624" d="M0 52Q64 45 129 65Q174 59 188 55V98H0Z"/>`+
+      line(trail,quiet?'#908b9d':night?'#ddc8ff':gold,1.75)+
+      (quiet?'':line(trail,'#ffb37633',6))+
+      rect(0,0,188,98,0,'url(#accessoryShade)')+'</g>'
+  }
+  function summary(s,night=false){
+    const last=expired(s),empty=missing(s),quiet=s.dim||last||empty
+    const [head,tone]=margin(s)
+    return '<g transform="translate(11 98)">'+valley(quiet,night)+
+      text(11,21,last?'Last observed':'CutOut',14,quiet?gray:gold,'start',650)+
+      text(176,21,empty?'10:04':last?'5 min ago':'10:09',13,white,'end',500)+
+      (empty?text(11,54,'No recent data',18,white,'start'):
+        text(11,58,speed(s),34,white,'start',700)+text(59,57,unit(s),15,white,'start')+
+        text(11,85,'PWM '+head,14,quiet?gray:tone,'start',650)+
+        text(176,86,'76%',16,quiet?gray:green,'end',650))+'</g>'
+  }
+  function circle(s,x,value,label,tone,pct){
+    const last=expired(s),empty=missing(s),quiet=s.dim||last||empty
+    const color=quiet?gray:tone
+    const showUnit=last&&pct===null
+    return '<g transform="translate('+x+' 174)">'+dot(0,0,29,'#191622')+
+      (pct===null||empty?'':arc(0,0,27,pct,color,3.3))+
+      (quiet?'':line('M-18 8L-11 5L-3 9L7 5L18 8','#6b4962',1.5)+
+        line('M-13 10Q-5 8 3 11T13 10',gold,1.3))+
+      text(0,3,empty?'—':showUnit?value+' '+label:value,showUnit?12:18,color,'middle',700)+
+      text(0,21,last?'Last':empty&&pct===null?'Speed':label,11,gray)+'</g>'
+  }
+  add('Circular','Battery, headroom and speed',s=>{
+    const [head,tone]=margin(s)
+    return clock()+mid(114,missing(s)?'CutOut —':expired(s)?'Last 32:18':'CutOut  32:18',16,s.dim||expired(s)||missing(s)?gray:gold)+
+      circle(s,41,'76%','BATT',green,76)+circle(s,105,head,'PWM',tone,parseInt(head))+
+      circle(s,169,speed(s),unit(s),gold,null)
+  })
+  add('Rectangular','Ride snapshot and update time',s=>clock()+summary(s))
+  add('Inline','Ride time above the clock',s=>
+    mid(59,'FRI 11',15,gray)+mid(93,missing(s)?'CutOut —':expired(s)?'Last 32:18':'CutOut  32:18',18,
+      missing(s)||expired(s)||s.dim?gray:gold)+mid(163,'10:09',65,white,'middle',520))
+  add('Corner','Battery on an analog face',s=>{
+    const ticks=Array.from({length:60},(_,i)=>`<g transform="rotate(${i*6} 105 124)">`+
+      line('M105 39v'+(i%5?3:10),i%5?'#575260':white,i%5?1.2:3)+'</g>').join('')
+    const quiet=expired(s)||missing(s)||s.dim
+    return ticks+line('M105 124L65 95',white,8)+line('M105 124L160 83',white,5)+
+      dot(105,124,6,white)+line('M105 124L120 197',gold,1.6)+dot(105,124,3,gold)+
+      '<g transform="rotate(-29 39 39)">'+
+      text(39,35,missing(s)?'—':expired(s)?'Last 76%':'76%',expired(s)?12:16,quiet?gray:green)+'</g>'+
+      line('M14 64Q27 40 61 36',quiet?gray:green,3)+
+      text(166,220,'FRI 11',13,gray)
+  })
+  add('Smart Stack','Battery widget with ride details',s=>
+    mid(36,'FRI 11',15,gray)+mid(81,'10:09',44)+summary(s,true)+
+    rect(93,213,24,4,2,gray))
+  add('Expired snapshot','No readings available',s=>clock()+summary({...s,signal:'lost'}))
+})()
 const nav=document.querySelector('nav'), gallery=document.querySelector('#gallery'), footer=document.querySelector('footer')
 let page=0, focusIndex=null
+const $ = id=>document.getElementById(id)
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+let metric = false, paused = false, dim = false
+function preview() {
+  const s = {metric, dim, sky:$('sky').value, signal:$('signal').value, contact:$('contact').value}
+  for (const id of ['left','right','charge']) {
+    const v = s[id] = $(id).valueAsNumber
+    const amount = id==='charge' ? v+'%' : (v/1000).toFixed(2)+' V'
+    $(id).nextElementSibling.value = amount
+    $(id).setAttribute('aria-valuetext',amount)
+  }
+  const horizon = groups[page].name==='Horizon', faces = groups[page].name==='Faces'
+  $('viewer').hidden = !horizon && !faces
+  $('sky').hidden = $('motion').hidden = faces
+  const live = !dim && !['stale','lost'].includes(s.signal)
+  const pads = horizon && live && (focusIndex===null || focusIndex===1)
+  const battery = horizon && live && (focusIndex===null || focusIndex===2)
+  $('sensors').hidden = !pads && !battery
+  for (const id of ['left','right']) $(id).parentElement.hidden = !pads
+  $('contact').hidden = !pads
+  $('charge').parentElement.hidden = !battery
+  $('units').textContent = metric ? 'km / km/h' : 'mi / mph'
+  $('dim').setAttribute('aria-pressed',dim)
+  $('dim').textContent = dim ? 'Wake display' : 'Dim display'
+  $('motion').disabled = reduced.matches
+  $('motion').textContent = reduced.matches?'Reduced motion':paused?'Resume motion':'Pause motion'
+  document.body.classList.toggle('paused',paused || reduced.matches || document.hidden)
+  return s
+}
+function watchSVG(face,i,s) {
+  const content = typeof face==='function' ? face(s) : face
+  const prefix = `w${page}-${i}-`
+  const svg = `<svg viewBox="0 0 240 278" aria-hidden="true" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif">
+    ${rect(4,4,232,270,58,'#111113')}${rect(7,7,226,264,56,'black')}
+    <g transform="translate(15 15)">
+    <defs><clipPath id="screen">${rect(0,0,210,248,48,'white')}</clipPath></defs>
+    <g clip-path="url(#screen)">${content}</g></g></svg>`
+  return svg.replaceAll('id="','id="'+prefix).replaceAll('url(#','url(#'+prefix)
+}
+function route() {
+  const [name,index] = location.hash.slice(1).split('/')
+  const match = groups.findIndex(g=>g.name.toLowerCase()===name)
+  page = match<0 ? 0 : match
+  focusIndex = groups[page].screens.findIndex(f=>f.title.toLowerCase()===index)
+  if(focusIndex===-1)focusIndex=null
+  draw()
+}
+$('units').onclick=()=>{ metric=!metric; draw() }
+$('dim').onclick=()=>{ dim=!dim; draw() }
+$('motion').onclick=()=>{ paused=!paused; preview() }
+for(const id of ['contact','sky','signal']) $(id).onchange=draw
+for(const id of ['charge','left','right']) $(id).oninput=()=>{
+  const i=id==='charge'?2:1
+  const s=preview(), watch=gallery.querySelector(`[data-index="${i}"]`)
+  if(watch) paint(watch,i,s)
+}
+function paint(watch,i,s){
+  const {title,face} = groups[page].screens[i]
+  watch.innerHTML = watchSVG(face,i,s)
+  const values = Array.from(watch.querySelectorAll('text'),t=>t.textContent)
+  watch.setAttribute('aria-label',[focusIndex===null?'Enlarge '+title:'Return to gallery',...values].join(', '))
+}
+reduced.onchange=preview
+document.addEventListener('visibilitychange',preview)
+window.addEventListener('hashchange',route)
 function button(label,action,selected){
   const b=document.createElement('button')
   b.textContent=label
@@ -155,6 +481,9 @@ function button(label,action,selected){
 function select(i,index=null,focusTarget=null){
   page=i
   focusIndex=index
+  const group=groups[page]
+  const fragment=group.name.toLowerCase()+(index===null?'':'/'+group.screens[index].title.toLowerCase())
+  try { history.replaceState(null,'','#'+fragment) } catch {}
   draw()
   if(focusTarget){
     const selector=focusTarget.kind==='nav'?'nav button':focusTarget.kind==='footer'?'footer button':'#gallery .watch'
@@ -169,6 +498,7 @@ function step(dir,footerIndex=null){
   select(nextPage,nextIndex,footerIndex===null?{kind:'watch',index:0}:{kind:'footer',index:footerIndex})
 }
 function draw(){
+  const s=preview()
   nav.replaceChildren(...groups.map((g,i)=>button(g.name,()=>select(i,null,{kind:'nav',index:i}),page===i)))
   gallery.replaceChildren()
   const section=document.createElement('section')
@@ -180,8 +510,8 @@ function draw(){
     const figure=document.createElement('figure')
     const watch=button('',()=>select(page,single?null:i,{kind:'watch',index:single?i:0}))
     watch.className='watch'
-    watch.setAttribute('aria-label',single?'Return to gallery':'Enlarge '+title)
-    watch.innerHTML=`<svg viewBox="0 0 240 278" aria-hidden="true" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif">${rect(4,4,232,270,58,'#111113')}${rect(7,7,226,264,56,'black')}<g transform="translate(15 15)">${face}</g></svg>`
+    watch.dataset.index=i
+    paint(watch,i,s)
     const label=document.createElement('figcaption')
     label.innerHTML=title+'<small>'+caption+'</small>'
     figure.append(watch,label)
@@ -192,6 +522,7 @@ function draw(){
   else footer.replaceChildren(button('←',()=>select((page+groups.length-1)%groups.length,null,{kind:'footer',index:0})),document.createTextNode('Tap a watch to enlarge · '+(page+1)+' / '+groups.length),button('→',()=>select((page+1)%groups.length,null,{kind:'footer',index:1})))
 }
 document.addEventListener('keydown',e=>{
+  if(e.target.matches('input, select'))return
   const focusedNav=[...nav.querySelectorAll('button')].indexOf(document.activeElement)
   const focusedFooter=[...footer.querySelectorAll('button')].indexOf(document.activeElement)
   const focusedWatch=[...gallery.querySelectorAll('.watch')].indexOf(document.activeElement)
@@ -209,13 +540,15 @@ document.addEventListener('keydown',e=>{
 window.addEventListener('beforeprint',()=>{
   const previous=[page,focusIndex]
   const all=groups.map((_,i)=>{
-    select(i)
+    page=i
+    focusIndex=null
+    draw()
     return gallery.firstChild
   })
   ;[page,focusIndex]=previous
   gallery.replaceChildren(...all)
 })
 window.addEventListener('afterprint',draw)
-draw()
+route()
 </script>
 </html>

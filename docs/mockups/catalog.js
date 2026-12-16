@@ -57,7 +57,9 @@ const demoCatalog = {
       ["Privacy","ride-cockpit/horizon-app.html#app/privacy"]
     ]],
     ["Watch", "Try the watch controls. To pair a watch on the phone, open App → Media.", [
-      ["Apple Watch","watch/index.html"]
+      ["Horizon","watch/index.html#horizon"],
+      ["Faces","watch/index.html#faces"],
+      ["Apple Watch","watch/index.html#ride"]
     ]],
     ["Specialist flows", "Try adding a charging spot or sending a ride to a leaderboard.", [
       ["Charging · outlets and voting","charging-spots/index.html?theme=dark"],
