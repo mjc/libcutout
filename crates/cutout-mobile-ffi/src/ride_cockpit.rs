@@ -173,6 +173,8 @@ pub struct MobileRideDisplayPreferencesDto {
     pub tiles: Vec<MobileRideTelemetryTileKindDto>,
     /// Whether the live session peaks strip is shown.
     pub show_session_strip: bool,
+    /// Prefer estimated range over temperature in the final Ride summary slot.
+    pub show_estimated_range: bool,
     /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
     pub alarm_headroom_permille: u16,
 }
@@ -184,6 +186,7 @@ impl From<RideDisplayPreferences> for MobileRideDisplayPreferencesDto {
             palette: value.palette.into(),
             tiles: value.tiles.into_iter().map(Into::into).collect(),
             show_session_strip: value.show_session_strip,
+            show_estimated_range: value.show_estimated_range,
             alarm_headroom_permille: value.alarm_headroom_permille,
         }
     }
@@ -196,6 +199,7 @@ impl From<MobileRideDisplayPreferencesDto> for RideDisplayPreferences {
             palette: value.palette.into(),
             tiles: value.tiles.into_iter().map(Into::into).collect(),
             show_session_strip: value.show_session_strip,
+            show_estimated_range: value.show_estimated_range,
             alarm_headroom_permille: value.alarm_headroom_permille,
         }
     }
@@ -811,6 +815,7 @@ mod tests {
             mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle);
         assert_eq!(euc_defaults.face_style, MobileRideFaceStyleDto::Horizon);
         assert_eq!(euc_defaults.palette, MobileRidePaletteDto::TrailPine);
+        assert!(euc_defaults.show_estimated_range);
         assert!(
             euc_defaults
                 .tiles
@@ -831,6 +836,7 @@ mod tests {
                     MobileRideTelemetryTileKindDto::Power,
                 ],
                 show_session_strip: false,
+                show_estimated_range: true,
                 alarm_headroom_permille: 999,
             });
         assert_eq!(normalized.face_style, MobileRideFaceStyleDto::Horizon);
@@ -839,5 +845,12 @@ mod tests {
             vec![MobileRideTelemetryTileKindDto::Power]
         );
         assert_eq!(normalized.alarm_headroom_permille, 500);
+        assert!(normalized.show_estimated_range);
+        let hidden = mobile_normalize_ride_display_preferences(MobileRideDisplayPreferencesDto {
+            show_estimated_range: false,
+            ..euc_defaults
+        });
+        assert!(!hidden.show_estimated_range);
+        assert!(hidden.show_session_strip);
     }
 }

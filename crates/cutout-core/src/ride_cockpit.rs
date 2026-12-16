@@ -195,6 +195,8 @@ pub struct RideDisplayPreferences {
     pub tiles: Vec<RideTelemetryTileKind>,
     /// Whether the live session peaks strip (ride distance, max speed, peak PWM, used %) is shown.
     pub show_session_strip: bool,
+    /// Prefer estimated range over temperature in the final Ride summary slot.
+    pub show_estimated_range: bool,
     /// Remaining headroom permille threshold for the visual alarm gate (`50..=500`).
     pub alarm_headroom_permille: u16,
 }
@@ -262,6 +264,7 @@ impl RideDisplayPreferences {
             palette: RidePalette::TrailPine,
             tiles,
             show_session_strip: true,
+            show_estimated_range: true,
             alarm_headroom_permille: DEFAULT_ALARM_HEADROOM_PERMILLE,
         }
     }
@@ -283,6 +286,7 @@ impl RideDisplayPreferences {
             palette: self.palette,
             tiles,
             show_session_strip: self.show_session_strip,
+            show_estimated_range: self.show_estimated_range,
             alarm_headroom_permille: self
                 .alarm_headroom_permille
                 .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE),
@@ -902,6 +906,22 @@ mod tests {
     }
 
     #[test]
+    fn range_visibility_is_independent_of_the_tile_order_and_session_strip() {
+        for kind in VehicleKind::USER_SELECTABLE {
+            let defaults = RideDisplayPreferences::default_for_vehicle(kind);
+            assert!(defaults.show_estimated_range);
+            let hidden = RideDisplayPreferences {
+                show_estimated_range: false,
+                ..defaults.clone()
+            }
+            .normalized();
+            assert!(!hidden.show_estimated_range);
+            assert_eq!(hidden.show_session_strip, defaults.show_session_strip);
+            assert_eq!(hidden.tiles, defaults.tiles);
+        }
+    }
+
+    #[test]
     fn preferences_normalize_deduplicates_tiles_and_clamps_alarm_gate() {
         let prefs = RideDisplayPreferences {
             face_style: RideFaceStyle::Horizon,
@@ -912,6 +932,7 @@ mod tests {
                 RideTelemetryTileKind::PackVoltage,
             ],
             show_session_strip: false,
+            show_estimated_range: true,
             alarm_headroom_permille: 950,
         }
         .normalized();
