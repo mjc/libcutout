@@ -11698,31 +11698,11 @@ fn list_rides(
 ) -> Result<RidePage, StorageError> {
     let fetch_limit = i64::from(limit.get()) + 1;
     let (filters_sql, mut parameters) = history_filter_predicates(query, 1);
-    let base_sql = "SELECT rides.id, rides.source, rides.state, rides.created_at_ms,
+    let base_sql = format!("SELECT rides.id, rides.source, rides.state, rides.created_at_ms,
                            rides.monotonic_created_at_ms, rides.monotonic_last_event_ms,
                            rides.paused_at_ms, rides.paused_duration_ms,
                            rides.completed_duration_ms, rides.updated_at_ms,
-                           CASE
-                               WHEN rides.state IN ('stopped', 'interrupted', 'saved', 'discarded')
-                                   THEN rides.completed_duration_ms
-                               WHEN rides.monotonic_created_at_ms IS NOT NULL
-                                   AND rides.monotonic_last_event_ms IS NOT NULL
-                                   THEN MAX(0, rides.monotonic_last_event_ms - rides.monotonic_created_at_ms
-                                       - rides.paused_duration_ms
-                                       - CASE WHEN rides.state = 'paused' AND rides.paused_at_ms IS NOT NULL
-                                           THEN rides.monotonic_last_event_ms - rides.paused_at_ms ELSE 0 END)
-                               WHEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                        IS NULL
-                                   OR (rides.monotonic_created_at_ms IS NOT NULL
-                                       AND (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                           < rides.monotonic_created_at_ms)
-                                   THEN 0
-                               WHEN rides.monotonic_created_at_ms IS NOT NULL
-                                   THEN (SELECT MAX(monotonic_ms) FROM ride_points WHERE ride_id = rides.id)
-                                        - rides.monotonic_created_at_ms
-                               ELSE (SELECT MAX(monotonic_ms) - MIN(monotonic_ms)
-                                     FROM ride_points WHERE ride_id = rides.id)
-                           END,
+                           {RIDE_DURATION_MS_SQL},
                            rides.point_count, rides.distance_mm,
                            (SELECT COUNT(*) FROM ride_segments WHERE ride_id = rides.id AND point_count > 0),
                            rides.candidate_vehicle, rides.associated_vehicle, rides.associated_at_ms,
@@ -11753,8 +11733,7 @@ fn list_rides(
                         ON associated_device.platform_identifier = rides.associated_vehicle
                     LEFT JOIN devices AS candidate_device
                         ON candidate_device.platform_identifier = rides.candidate_vehicle
-                    WHERE rides.state NOT IN ('draft', 'discarded')";
-    let base_sql = format!("{base_sql}{filters_sql}");
+                    WHERE rides.state NOT IN ('draft', 'discarded'){filters_sql}");
     let mut rides = Vec::new();
     if let Some(cursor) = cursor {
         let cursor_created_at_parameter = parameters.len() + 1;

@@ -113,6 +113,78 @@ fn ride_history_rollup_aggregates_filtered_windows_atomically() {
 }
 
 #[test]
+fn listed_ride_duration_matches_filtered_rollup_for_imported_and_empty_rides() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("ride-duration.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let now = 1_800_000_000_000_u64;
+
+    let imported = db
+        .create_started_ride_with_monotonic_start(RideSource::Live, now - 1_000, Some(1_000), None)
+        .unwrap();
+    db.append_location(
+        imported,
+        sample_at(400_000_000, -105_000_000, 2_000, now + 100_000),
+    )
+    .unwrap();
+    db.append_location(
+        imported,
+        sample_at(400_001_000, -105_000_000, 3_000, now + 200_000),
+    )
+    .unwrap();
+
+    let empty_import = db
+        .create_started_ride_with_monotonic_start(RideSource::Live, now - 500, None, None)
+        .unwrap();
+    db.shutdown().unwrap();
+
+    {
+        let connection = Connection::open(&db_path).unwrap();
+        connection
+            .execute(
+                "UPDATE rides SET state = 'imported', completed_duration_ms = 45_000 WHERE id = ?1",
+                [imported.uuid().to_string()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE rides SET state = 'imported', completed_duration_ms = 0 WHERE id = ?1",
+                [empty_import.uuid().to_string()],
+            )
+            .unwrap();
+    }
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let page = reopened
+        .list_rides(None, crate::QueryLimit::new(10).unwrap())
+        .unwrap();
+    let listed_import = page
+        .rides()
+        .iter()
+        .find(|ride| ride.id() == imported)
+        .unwrap();
+    let listed_empty = page
+        .rides()
+        .iter()
+        .find(|ride| ride.id() == empty_import)
+        .unwrap();
+    assert_eq!(listed_import.duration_milliseconds(), 45_000);
+    assert_eq!(listed_empty.duration_milliseconds(), 0);
+
+    let rollup = reopened
+        .ride_history_rollup(
+            RideHistoryPeriod::Last30Days,
+            now,
+            RideHistoryQuery::default(),
+        )
+        .unwrap();
+    assert_eq!(rollup.ride_count, 2);
+    assert_eq!(rollup.total_duration_ms, 45_000);
+    reopened.shutdown().unwrap();
+}
+
+#[test]
 fn project_ride_detail_timeline_handles_missing_cross_boot_and_backward_ntp() {
     let _guard = super::test_guard();
     let dir = tempdir().unwrap();
