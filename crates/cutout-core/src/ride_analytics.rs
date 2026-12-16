@@ -39,8 +39,7 @@ pub enum RideReplayRate {
 impl RideReplayRate {
     const fn numerator(self) -> u128 {
         match self {
-            Self::Half => 1,
-            Self::Normal => 1,
+            Self::Half | Self::Normal => 1,
             Self::Double => 2,
             Self::Quadruple => 4,
         }
@@ -145,7 +144,8 @@ impl RideReplayClock {
         let wall_delta = u128::from(now_ms - self.anchor_now_ms);
         let scaled_delta = wall_delta * self.rate.numerator() / self.rate.denominator();
         let elapsed = u128::from(self.anchor_elapsed_ms).saturating_add(scaled_delta);
-        self.elapsed_ms = elapsed.min(u128::from(self.duration_ms)) as u64;
+        self.elapsed_ms =
+            u64::try_from(elapsed.min(u128::from(self.duration_ms))).unwrap_or(self.duration_ms);
         if self.elapsed_ms == self.duration_ms {
             self.playing = false;
         }
@@ -1381,7 +1381,7 @@ mod tests {
                 rate: RideReplayRate::Normal
             }
         );
-        assert_eq!(clock.play(100).playing, true);
+        assert!(clock.play(100).playing);
         assert_eq!(clock.set_rate(RideReplayRate::Double, 600).elapsed_ms, 500);
         assert_eq!(clock.tick(1_100).elapsed_ms, 1_500);
         assert_eq!(clock.pause(1_350).elapsed_ms, 2_000);
