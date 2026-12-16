@@ -294,6 +294,14 @@ impl RideEfficiencyTracker {
                 ..unavailable_efficiency()
             };
         }
+        if energy < 0 {
+            return RideEfficiencyProjection {
+                status: RideEfficiencyStatus::Learning,
+                wh_per_km_tenths: None,
+                wh_per_mile_tenths: None,
+                estimated_range_meters: None,
+            };
+        }
         let battery_percent = sample.battery.and_then(|(percent, at)| {
             (now_ms.checked_sub(at)? <= RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS).then_some(percent)
         });
@@ -328,9 +336,14 @@ pub fn estimate_ride_efficiency(
     if is_stale {
         return unavailable_efficiency();
     }
-    if distance_millimetres < RIDE_EFFICIENCY_MIN_DISTANCE_MM {
+    let status = if distance_millimetres < RIDE_EFFICIENCY_MIN_DISTANCE_MM {
+        RideEfficiencyStatus::Learning
+    } else {
+        RideEfficiencyStatus::Ready
+    };
+    if distance_millimetres == 0 {
         return RideEfficiencyProjection {
-            status: RideEfficiencyStatus::Learning,
+            status,
             wh_per_km_tenths: None,
             wh_per_mile_tenths: None,
             estimated_range_meters: None,
@@ -356,7 +369,7 @@ pub fn estimate_ride_efficiency(
         .and_then(|wh| (u128::from(wh) * distance).checked_div(energy))
         .and_then(|metres| u32::try_from(metres).ok());
     RideEfficiencyProjection {
-        status: RideEfficiencyStatus::Ready,
+        status,
         wh_per_km_tenths: Some(km_tenths),
         wh_per_mile_tenths: Some(mile_tenths),
         estimated_range_meters: range,
@@ -630,10 +643,10 @@ mod tests {
 
     #[test]
     fn efficiency_learning_ready_range_and_safety() {
-        assert_eq!(
-            estimate_ride_efficiency(5_000, 100_000, None, None, false).status,
-            RideEfficiencyStatus::Learning
-        );
+        let early = estimate_ride_efficiency(5_000, 100_000, Some(50), Some(1_000), false);
+        assert_eq!(early.status, RideEfficiencyStatus::Learning);
+        assert_eq!(early.wh_per_km_tenths, Some(500));
+        assert_eq!(early.estimated_range_meters, Some(10_000));
         let ready = estimate_ride_efficiency(50_000, 1_000_000, Some(50), Some(1_000), false);
         assert_eq!(ready.wh_per_km_tenths, Some(500));
         assert_eq!(ready.estimated_range_meters, Some(10_000));
@@ -641,10 +654,10 @@ mod tests {
             estimate_ride_efficiency(50_000, 1_000_000, None, None, true).status,
             RideEfficiencyStatus::Unavailable
         );
-        assert_eq!(
-            estimate_ride_efficiency(50_000, 0, None, None, false).status,
-            RideEfficiencyStatus::Learning
-        );
+        let zero_distance = estimate_ride_efficiency(50_000, 0, Some(50), Some(1_000), false);
+        assert_eq!(zero_distance.status, RideEfficiencyStatus::Learning);
+        assert_eq!(zero_distance.wh_per_km_tenths, None);
+        assert_eq!(zero_distance.estimated_range_meters, None);
     }
 
     #[test]
