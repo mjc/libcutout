@@ -881,17 +881,133 @@ fn verify_ios_app(product: &Path) -> Result<()> {
         metadata["CFBundleIdentifier"] == bundle_id,
         "app bundle ID mismatch"
     );
-    let extension = product.join("PlugIns/CutoutLiveActivityExtension.appex");
-    let extension_metadata = plist_json(&extension.join("Info.plist"))?;
-    ensure!(
-        extension_metadata["CFBundleIdentifier"] == format!("{bundle_id}.liveactivity"),
-        "Live Activity bundle ID mismatch"
-    );
     let privacy = plist_json(&product.join("PrivacyInfo.xcprivacy"))?;
     verify_ios_privacy_manifest(&privacy)?;
+    let marketing_version = metadata["CFBundleShortVersionString"]
+        .as_str()
+        .context("app bundle has no marketing version")?;
+    let build_version = metadata["CFBundleVersion"]
+        .as_str()
+        .context("app bundle has no build version")?;
     ensure!(
-        plist_json(&extension.join("PrivacyInfo.xcprivacy"))? == privacy,
-        "Live Activity privacy manifest differs from app"
+        !marketing_version.is_empty() && !build_version.is_empty(),
+        "app bundle version is empty"
+    );
+    verify_release_bundle(product, &bundle_id, marketing_version, build_version, false)?;
+    let watch = product.join("Watch/CutoutWatch.app");
+    verify_release_bundle(
+        &watch,
+        &format!("{bundle_id}.watchkitapp"),
+        marketing_version,
+        build_version,
+        true,
+    )?;
+    let complications = watch.join("PlugIns/CutoutComplications.appex");
+    verify_release_bundle(
+        &complications,
+        &format!("{bundle_id}.watchkitapp.complications"),
+        marketing_version,
+        build_version,
+        true,
+    )?;
+    for (name, id) in [(
+        "CutoutLiveActivityExtension.appex",
+        format!("{bundle_id}.liveactivity"),
+    )] {
+        let extension = product.join("PlugIns").join(name);
+        verify_release_bundle(&extension, &id, marketing_version, build_version, false)?;
+        ensure!(
+            plist_json(&extension.join("PrivacyInfo.xcprivacy"))? == privacy,
+            "Live Activity privacy manifest differs from app"
+        );
+    }
+    Ok(())
+}
+
+fn verify_release_bundle(
+    bundle: &Path,
+    expected_id: &str,
+    marketing: &str,
+    build: &str,
+    watch: bool,
+) -> Result<()> {
+    let metadata = plist_json(&bundle.join("Info.plist"))?;
+    verify_release_metadata(&metadata, expected_id, marketing, build, bundle)?;
+    if bundle.join("_CodeSignature").is_dir() {
+        let mut signature = command("/usr/bin/codesign");
+        signature
+            .args(["--verify", "--deep", "--strict"])
+            .arg(bundle);
+        let output = signature.output().context("verify Apple code signature")?;
+        ensure_success(
+            output.status,
+            &format!("verify signature for {}", bundle.display()),
+        )?;
+    }
+    let privacy_path = bundle.join("PrivacyInfo.xcprivacy");
+    if watch {
+        ensure!(
+            privacy_path.is_file(),
+            "missing Watch privacy manifest: {}",
+            privacy_path.display()
+        );
+        verify_watch_privacy_manifest(&plist_json(&privacy_path)?)?;
+    } else {
+        verify_ios_privacy_manifest(&plist_json(&privacy_path)?)?;
+    }
+    Ok(())
+}
+
+fn verify_release_metadata(
+    metadata: &Value,
+    expected_id: &str,
+    marketing: &str,
+    build: &str,
+    bundle: &Path,
+) -> Result<()> {
+    ensure!(
+        metadata["CFBundleIdentifier"] == expected_id,
+        "bundle ID mismatch for {}",
+        bundle.display()
+    );
+    ensure!(
+        metadata["CFBundleShortVersionString"] == marketing,
+        "marketing version mismatch for {}",
+        bundle.display()
+    );
+    ensure!(
+        metadata["CFBundleVersion"] == build,
+        "build version mismatch for {}",
+        bundle.display()
+    );
+    ensure!(
+        metadata["ITSAppUsesNonExemptEncryption"] == false,
+        "missing or invalid ITSAppUsesNonExemptEncryption in {}",
+        bundle.display()
+    );
+    Ok(())
+}
+
+fn verify_watch_privacy_manifest(privacy: &Value) -> Result<()> {
+    ensure!(
+        privacy["NSPrivacyTracking"] == false,
+        "unexpected Watch tracking declaration"
+    );
+    ensure!(
+        privacy["NSPrivacyAccessedAPITypes"]
+            .as_array()
+            .is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    entry["NSPrivacyAccessedAPIType"] == "NSPrivacyAccessedAPICategoryUserDefaults"
+                        && entry["NSPrivacyAccessedAPITypeReasons"]
+                            .as_array()
+                            .is_some_and(|reasons| {
+                                reasons.iter().any(|reason| reason == "CA92.1")
+                                    && reasons.iter().any(|reason| reason == "1C8F.1")
+                            })
+                })
+            }),
+        "unexpected Watch privacy API reasons"
     );
     Ok(())
 }
@@ -2450,6 +2566,56 @@ mod tests {
         let mut tracking = valid;
         tracking["NSPrivacyTracking"] = serde_json::json!(true);
         assert!(verify_ios_privacy_manifest(&tracking).is_err());
+    }
+
+    #[test]
+    fn release_metadata_requires_matching_versions_and_encryption_declaration() {
+        let bundle = Path::new("Cutout.app");
+        let valid = serde_json::json!({
+            "CFBundleIdentifier": "lol.cutout.app",
+            "CFBundleShortVersionString": "1.2.3",
+            "CFBundleVersion": "42",
+            "ITSAppUsesNonExemptEncryption": false
+        });
+        verify_release_metadata(&valid, "lol.cutout.app", "1.2.3", "42", bundle).unwrap();
+        for (key, value) in [
+            ("CFBundleIdentifier", serde_json::json!("wrong.bundle")),
+            ("CFBundleShortVersionString", serde_json::json!("1.2.4")),
+            ("CFBundleVersion", serde_json::json!("41")),
+            ("ITSAppUsesNonExemptEncryption", serde_json::json!(true)),
+        ] {
+            let mut changed = valid.clone();
+            changed[key] = value;
+            assert!(
+                verify_release_metadata(&changed, "lol.cutout.app", "1.2.3", "42", bundle).is_err(),
+                "accepted incorrect {key}"
+            );
+        }
+        let mut missing_encryption = valid;
+        missing_encryption
+            .as_object_mut()
+            .unwrap()
+            .remove("ITSAppUsesNonExemptEncryption");
+        assert!(
+            verify_release_metadata(&missing_encryption, "lol.cutout.app", "1.2.3", "42", bundle)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn watch_privacy_manifest_requires_declared_user_defaults_reasons() {
+        let valid = serde_json::json!({
+            "NSPrivacyTracking": false,
+            "NSPrivacyAccessedAPITypes": [{
+                "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+                "NSPrivacyAccessedAPITypeReasons": ["CA92.1", "1C8F.1"]
+            }]
+        });
+        verify_watch_privacy_manifest(&valid).unwrap();
+        let mut missing = valid;
+        missing["NSPrivacyAccessedAPITypes"][0]["NSPrivacyAccessedAPITypeReasons"] =
+            serde_json::json!(["CA92.1"]);
+        assert!(verify_watch_privacy_manifest(&missing).is_err());
     }
 
     #[test]

@@ -1369,6 +1369,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = CutOut;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = lol.cutout.app;
 				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 			}; name = Debug; };
 		ACCE000000000000000000CC /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
 				ARCHS = "$(ARCHS_STANDARD)";
@@ -1391,6 +1392,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = CutOut;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = lol.cutout.app;
 				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 			}; name = Release; };
 /* End XCBuildConfiguration section */
 

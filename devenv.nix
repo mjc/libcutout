@@ -481,6 +481,15 @@ in
     '';
     after = [ "check:xcode-ios" ];
   };
+  tasks."export:ios-app-store-connect-ipa" = {
+    exec = ''
+      secretspec run --profile development --scope ios-ad-hoc-export --reason "Export a signed CutoutApp App Store Connect IPA without uploading it" -- bash -c '
+        source "$DEVENV_ROOT/scripts/swift-package-common.sh"
+        cutout_export_ios_app_store_connect_ipa
+      '
+    '';
+    after = [ "check:xcode-ios" ];
+  };
 
   tasks."devenv:enterTest".exec = lib.mkIf pkgs.stdenv.isDarwin swiftToolchainCheck;
 

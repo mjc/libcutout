@@ -174,6 +174,7 @@ cutout_build_ios_app_bundle() {
 cutout_archive_ios_release_testing_app() {
   local root project scheme archive_path
   local development_team bundle_id spotify_client_id
+  local marketing_version build_version
   local -a auth_args=()
 
   root="$(cutout_repo_root)"
@@ -183,6 +184,8 @@ cutout_archive_ios_release_testing_app() {
   development_team="$(cutout_ios_development_team)"
   bundle_id="${CUTOUT_IOS_APP_BUNDLE_ID:-}"
   spotify_client_id="$(cutout_require_spotify_client_id)" || return
+  marketing_version="${CUTOUT_IOS_MARKETING_VERSION:-}"
+  build_version="${CUTOUT_IOS_BUILD_VERSION:-}"
 
   cutout_use_xcode_developer_dir
 
@@ -208,6 +211,8 @@ cutout_archive_ios_release_testing_app() {
       CODE_SIGN_STYLE=Automatic \
       DEVELOPMENT_TEAM="$development_team" \
       ${bundle_id:+PRODUCT_BUNDLE_IDENTIFIER="$bundle_id"} \
+      ${marketing_version:+MARKETING_VERSION="$marketing_version"} \
+      ${build_version:+CURRENT_PROJECT_VERSION="$build_version"} \
       SPOTIFY_CLIENT_ID="$spotify_client_id" \
       archive) >&2; then
     return 1
@@ -223,6 +228,42 @@ cutout_archive_ios_release_testing_app() {
     "$spotify_client_id" || return
 
   printf '%s\n' "$archive_path"
+}
+
+cutout_export_ios_app_store_connect_ipa() {
+  local root archive_path export_path options_plist team_id ipa_path
+  local -a auth_args=()
+  root="$(cutout_repo_root)"
+  archive_path="${CUTOUT_IOS_APP_STORE_ARCHIVE:-}"
+  export_path="${CUTOUT_IOS_APP_STORE_EXPORT_PATH:-$root/target/xcode-app-store/export}"
+  team_id="$(cutout_ios_development_team)"
+  if [[ -n "$archive_path" && ! -d "$archive_path" ]]; then
+    printf 'CUTOUT_IOS_APP_STORE_ARCHIVE does not exist: %s\n' "$archive_path" >&2
+    return 1
+  fi
+  if [[ -z "$archive_path" ]]; then
+    archive_path="$(CUTOUT_IOS_AD_HOC_ARCHIVE_PATH="${CUTOUT_IOS_APP_STORE_ARCHIVE_PATH:-$root/target/xcode-app-store/CutoutApp.xcarchive}" \
+      cutout_archive_ios_release_testing_app)" || return
+  fi
+  (cd "$root" && cargo cutout ios verify-app "$archive_path/Products/Applications/CutoutApp.app") || return
+  if [[ -n "${CUTOUT_APPSTORE_AUTH_KEY_PATH:-}" ]]; then
+    while IFS= read -r -d '' arg; do auth_args+=("$arg"); done < <(cutout_xcode_auth_args)
+  fi
+  rm -rf "$export_path"
+  mkdir -p "$export_path"
+  options_plist="$(mktemp "${TMPDIR:-/tmp}/cutout-app-store-export.XXXXXX.plist")"
+  trap 'rm -f "$options_plist"' RETURN
+  python3 - "$options_plist" "$team_id" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump({"destination":"export", "method":"app-store-connect", "signingStyle":"automatic", "stripSwiftSymbols":True, "teamID":sys.argv[2], "thinning":"<none>"}, f)
+PY
+  /usr/bin/xcrun xcodebuild -exportArchive -archivePath "$archive_path" -exportPath "$export_path" \
+    -exportOptionsPlist "$options_plist" -allowProvisioningUpdates \
+    ${auth_args[@]+"${auth_args[@]}"} >&2 || return
+  ipa_path="$(find "$export_path" -maxdepth 1 -name '*.ipa' -print -quit)"
+  [[ -n "$ipa_path" ]] || { echo "expected ipa not found in export path: $export_path" >&2; return 1; }
+  printf '%s\n' "$ipa_path"
 }
 
 cutout_export_ios_ad_hoc_ipa() {

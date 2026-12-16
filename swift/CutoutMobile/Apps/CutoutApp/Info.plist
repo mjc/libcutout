@@ -37,6 +37,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>CutOut controls Apple Music playback. Optional ride listening history saves song IDs, times, and optionally titles and artists on this device. CutOut does not record audio.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
