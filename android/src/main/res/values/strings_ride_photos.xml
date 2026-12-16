@@ -1,0 +1,30 @@
+<resources>
+    <string name="ride_photo_title">Ride photos</string>
+    <string name="ride_photo_privacy">Small copies are stored on this phone. The original photos are left untouched.</string>
+    <string name="ride_photo_count">%1$d of %2$d photos</string>
+    <string name="ride_photo_add">Add photo</string>
+    <string name="ride_photo_retry_load">Retry loading photos</string>
+    <string name="ride_photo_empty">No photos attached to this ride yet.</string>
+    <string name="ride_photo_loading">Loading ride photos…</string>
+    <string name="ride_photo_saving">Preparing a small photo copy…</string>
+    <string name="ride_photo_saved">Photo added.</string>
+    <string name="ride_photo_removing">Removing photo…</string>
+    <string name="ride_photo_removed">Photo removed.</string>
+    <string name="ride_photo_remove_missing">This photo was already removed.</string>
+    <string name="ride_photo_load_failed">Could not load ride photos. Try again.</string>
+    <string name="ride_photo_save_failed">Could not save this photo. Try another image.</string>
+    <string name="ride_photo_remove_failed">Could not remove this photo. Try again.</string>
+    <string name="ride_photo_picker_failed">Could not open the photo picker.</string>
+    <string name="ride_photo_decode_failed">Could not read this image. Choose another photo.</string>
+    <string name="ride_photo_too_large">Could not make a copy small enough to attach.</string>
+    <string name="ride_photo_limit_reached">A ride can have at most %1$d photos.</string>
+    <string name="ride_photo_preview">Preview</string>
+    <string name="ride_photo_preview_title">Ride photo %1$d</string>
+    <string name="ride_photo_preview_image">Photo preview</string>
+    <string name="ride_photo_damaged">Preview unavailable. You can still remove this copy.</string>
+    <string name="ride_photo_remove">Remove</string>
+    <string name="ride_photo_remove_title">Remove this ride photo?</string>
+    <string name="ride_photo_remove_message">Only the small copy stored with this ride will be removed. The original photo stays in your library.</string>
+    <string name="ride_photo_cancel">Cancel</string>
+    <string name="ride_photo_close">Close</string>
+</resources>

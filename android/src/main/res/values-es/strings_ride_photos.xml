@@ -1,0 +1,30 @@
+<resources>
+    <string name="ride_photo_title">Fotos del recorrido</string>
+    <string name="ride_photo_privacy">Las copias pequeñas se guardan en este teléfono. Las fotos originales no se modifican.</string>
+    <string name="ride_photo_count">%1$d de %2$d fotos</string>
+    <string name="ride_photo_add">Añadir foto</string>
+    <string name="ride_photo_retry_load">Volver a cargar fotos</string>
+    <string name="ride_photo_empty">Todavía no hay fotos adjuntas a este recorrido.</string>
+    <string name="ride_photo_loading">Cargando fotos del recorrido…</string>
+    <string name="ride_photo_saving">Preparando una copia pequeña…</string>
+    <string name="ride_photo_saved">Foto añadida.</string>
+    <string name="ride_photo_removing">Quitando foto…</string>
+    <string name="ride_photo_removed">Foto quitada.</string>
+    <string name="ride_photo_remove_missing">Esta foto ya se había quitado.</string>
+    <string name="ride_photo_load_failed">No se pudieron cargar las fotos. Inténtalo de nuevo.</string>
+    <string name="ride_photo_save_failed">No se pudo guardar esta foto. Prueba con otra.</string>
+    <string name="ride_photo_remove_failed">No se pudo quitar esta foto. Inténtalo de nuevo.</string>
+    <string name="ride_photo_picker_failed">No se pudo abrir el selector de fotos.</string>
+    <string name="ride_photo_decode_failed">No se pudo leer esta imagen. Elige otra foto.</string>
+    <string name="ride_photo_too_large">No se pudo crear una copia lo bastante pequeña.</string>
+    <string name="ride_photo_limit_reached">Un recorrido puede tener como máximo %1$d fotos.</string>
+    <string name="ride_photo_preview">Vista previa</string>
+    <string name="ride_photo_preview_title">Foto del recorrido %1$d</string>
+    <string name="ride_photo_preview_image">Vista previa de la foto</string>
+    <string name="ride_photo_damaged">Vista previa no disponible. Aún puedes quitar esta copia.</string>
+    <string name="ride_photo_remove">Quitar</string>
+    <string name="ride_photo_remove_title">¿Quitar esta foto del recorrido?</string>
+    <string name="ride_photo_remove_message">Solo se quitará la copia pequeña guardada con el recorrido. La foto original seguirá en tu biblioteca.</string>
+    <string name="ride_photo_cancel">Cancelar</string>
+    <string name="ride_photo_close">Cerrar</string>
+</resources>
