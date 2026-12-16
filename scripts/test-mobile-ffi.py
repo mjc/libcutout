@@ -290,6 +290,7 @@ class Run:
         sources = [BINDINGS / "uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt",
                    ANDROID / "src/main/java/lol/cutout/GattOperationQueue.kt",
                    ANDROID / "src/main/java/lol/cutout/PevSession.kt",
+                   ANDROID / "src/main/java/lol/cutout/PhoneDriveSession.kt",
                    ROOT / "tests/mobile-ffi/shared/MobileFfiSmoke.kt",
                    ROOT / "tests/mobile-ffi/shared/AndroidTransportSmoke.kt",
                    ROOT / "tests/mobile-ffi/shared/EucReplaySmoke.kt", REPLAY_SOURCE,

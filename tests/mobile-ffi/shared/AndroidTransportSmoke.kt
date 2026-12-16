@@ -14,6 +14,7 @@ private class ManualTimer : NativeTimer {
 }
 
 fun checkNativeGattQueue() {
+    checkSkateboardDriveTransport()
     var current = true
     var failures = 0
     val started = mutableListOf<String>()
@@ -302,5 +303,60 @@ private fun checkSettingDeadlinesUnderBackpressure() {
         }
         check(outputs.size == outputCount && nativeWrites == expectedWrites)
         queue.close()
+    }
+}
+
+private fun checkSkateboardDriveTransport() {
+    MobileFakeDemoDevice.withBaseMs(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD, 10000uL).use { device ->
+        device.sessionState().use { state ->
+            var now = 11000uL
+            val token = device.token()
+            val outputs = mutableListOf<MobileSessionOutputDto>()
+            val session = PevSession(state, token, { now }, { outputs += it }) { _, _, _ -> }
+            val drive = session.phoneDrive
+            check(drive.handle(DriveEvent.Open).mode == MobilePhoneControlModeDto.DISABLED)
+            val saved = drive.handle(DriveEvent.Save(MobilePhoneControlModeDto.BUTTONS, "3", "2.125"))
+            check(saved.limits.brakeMilliamps == 2125u)
+            drive.handle(DriveEvent.Dismiss)
+            check(outputs.isEmpty())
+            val active = drive.handle(DriveEvent.Activate(checkNotNull(saved.generation)))
+            val generation = checkNotNull(active.generation)
+            check(active.availability is MobilePhoneDriveAvailabilityDto.Active)
+            val queue = GattOperationQueue({ session.isCurrent }, ManualTimer(), { error(it) })
+            val submitted = mutableListOf<MobilePhoneDriveWriteKindDto>()
+            fun enqueue() {
+                val output = outputs.removeFirst()
+                val write = checkNotNull(output.phoneDrive)
+                session.enqueueWrite(queue, "drive", attChunks(output.bytes, 20), output.operationId,
+                    output.applicationQuery, drive = write, start = {
+                        submitted += write.kind
+                        NativeStart.COMPLETE
+                    })
+            }
+            fun contact(id: ULong, action: MobilePhoneDriveActionDto) {
+                drive.handle(DriveEvent.Contact(generation, MobilePhoneDriveContactsDto.Single(id, action), now))
+                enqueue()
+            }
+            queue.enqueue(GattOperationQueue.Operation("busy", { NativeStart.PENDING }))
+            contact(1uL, MobilePhoneDriveActionDto.THROTTLE)
+            now += 10uL
+            drive.handle(DriveEvent.Contact(generation, MobilePhoneDriveContactsDto.Released, now))
+            enqueue()
+            check(queue.complete("busy", true))
+            check(submitted == listOf(MobilePhoneDriveWriteKindDto.RELEASE))
+            contact(2uL, MobilePhoneDriveActionDto.BRAKE)
+            check(submitted.last() == MobilePhoneDriveWriteKindDto.SETPOINT)
+            now += 50uL
+            drive.tick(true)
+            enqueue()
+            check(submitted.count { it == MobilePhoneDriveWriteKindDto.SETPOINT } == 2)
+            drive.handle(DriveEvent.Cancel(MobilePhoneDriveCancelReasonDto.NAVIGATION))
+            enqueue()
+            check(submitted.last() == MobilePhoneDriveWriteKindDto.RELEASE)
+            val stale = MobilePhoneDriveContactsDto.Single(2uL, MobilePhoneDriveActionDto.THROTTLE)
+            drive.handle(DriveEvent.Contact(generation, stale, now))
+            check(outputs.isEmpty())
+            check(state.phoneDriveSnapshot().availability is MobilePhoneDriveAvailabilityDto.Ready)
+        }
     }
 }

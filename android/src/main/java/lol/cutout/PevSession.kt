@@ -20,6 +20,7 @@ class PevSession(
     ) -> Unit = { _, _, _, _, _, _ -> },
     private val updated: (MobileDeviceSessionSnapshotDto, MobileTelemetrySnapshotDto?, MobileSettingsDto) -> Unit,
 ) {
+    internal val phoneDrive = PhoneDriveSession(state, token, now, send)
     private var protocolLinked = false
     private var telemetry: MobileTelemetrySnapshotDto? = null
     val isCurrent: Boolean get() = state.connectionAttemptIsCurrent(token)
@@ -116,6 +117,16 @@ class PevSession(
         publish()
     }
 
+    internal fun driveReceipt(write: MobilePhoneDriveWriteDto, receipt: NativeReceipt) {
+        val status = when (receipt) {
+            NativeReceipt.QUEUED -> MobilePhoneDriveTransportStatusDto.QUEUED
+            NativeReceipt.SUBMITTED -> MobilePhoneDriveTransportStatusDto.SUBMITTED
+            NativeReceipt.REJECTED -> MobilePhoneDriveTransportStatusDto.REJECTED
+            NativeReceipt.CANCELLED -> MobilePhoneDriveTransportStatusDto.CANCELLED
+        }
+        state.markPhoneDriveTransport(token, write, status, now())
+    }
+
     /** Execute native ATT fragments; Rust owns query admission and delivery evidence. */
     fun enqueueWrite(
         queue: GattOperationQueue,
@@ -125,15 +136,17 @@ class PevSession(
         applicationQuery: MobileApplicationQueryWriteDto?,
         start: (ByteArray) -> NativeStart,
         receipt: (NativeReceipt) -> Unit = {},
+        drive: MobilePhoneDriveWriteDto? = null,
     ) {
         require(chunks.size in 1..UShort.MAX_VALUE.toInt())
         val aggregate = NativeWriteReceipt(chunks.size) { result ->
-            writeReceipt(operationId, result)
+            if (drive != null) driveReceipt(drive, result) else writeReceipt(operationId, result)
             receipt(result)
         }
         chunks.forEachIndexed { index, chunk ->
             queue.enqueue(GattOperationQueue.Operation(key, {
-                if (!writeIsCurrent(operationId)) NativeStart.REJECTED
+                if (drive != null && !state.phoneDriveTransportIsCurrent(token, drive, now())) NativeStart.CANCELLED
+                else if (!writeIsCurrent(operationId)) NativeStart.REJECTED
                 else if (applicationQuery != null && !state.applicationQueryTransportIsCurrent(
                         token, applicationQuery.queryId, now())) NativeStart.CANCELLED
                 else start(chunk)

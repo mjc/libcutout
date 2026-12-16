@@ -34,6 +34,7 @@ data class BlePresentation(
     val selectedVehicleIdentifier: String? = null,
     val notificationCount: ULong = 0UL,
     val chargeEstimate: MobileChargeEstimateStateDto? = null,
+    val phoneDrive: MobilePhoneDriveSnapshotDto? = null,
 )
 
 /** Application-owned Android effects. Every Rust call and GATT operation uses one owner. */
@@ -542,6 +543,28 @@ class AndroidBleClient(
     }
 
     /** All portable decisions and persistence are committed by the shared Rust owner. */
+    internal fun phoneDrive(
+        token: MobileConnectionAttemptTokenDto,
+        event: DriveEvent,
+        reply: (Result<MobilePhoneDriveSnapshotDto>) -> Unit,
+    ) {
+        val accepted = postOnOwner {
+            val link = connection
+            val result = try {
+                if (link == null || link.token != token || !link.acceptsDrive()) {
+                    throw MobilePhoneControlException.DeviceChanged()
+                }
+                Result.success(link.session.phoneDrive.handle(event))
+            } catch (error: MobilePhoneControlException) {
+                Result.failure(error)
+            }
+            if (link?.token == token) link.reschedule()
+            main.post { reply(result) }
+            if (event !is DriveEvent.Contact) publish()
+        }
+        if (!accepted) main.post { reply(Result.failure(MobilePhoneControlException.DeviceChanged())) }
+    }
+
     fun selectVehicleKind(token: MobileConnectionAttemptTokenDto, kind: MobileVehicleKindDto,
         completed: (Result<MobileDeviceSessionSnapshotDto>) -> Unit) = withSessionStorage(token, {
         it.selectConnectionVehicleKind(token, kind, System.currentTimeMillis().toULong())
@@ -636,6 +659,9 @@ class AndroidBleClient(
         publishTimer = timers.after(100) {
             publishTimer = null
             val owned = view.copy(
+                phoneDrive = connection?.takeIf {
+                    it.token == view.session?.connection?.token && it.acceptsDrive()
+                }?.let { state.phoneDriveSnapshot() },
                 selectedVehicleIdentifier = if (stateOwner.isInitialized())
                     state.discoverySnapshot().selectedPlatformIdentifier else null,
                 chargeEstimate = chargeEstimates.observe(view.session, view.settings, view.telemetry),
@@ -708,6 +734,7 @@ class AndroidBleClient(
             }
         }
         private val queue = GattOperationQueue(::current, timers, { fail(it) }, capacity = 128)
+        fun acceptsDrive(): Boolean = !recordOnly && current()
         private fun current(): Boolean = !retired && !ending && connection === this && session.isCurrent
 
         private fun callback(gatt: BluetoothGatt, action: () -> Unit) {
@@ -885,6 +912,7 @@ class AndroidBleClient(
                         output.operationId,
                         mode = mode,
                         applicationQuery = output.applicationQuery,
+                        drive = output.phoneDrive,
                     )
                 }
                 MobileSessionOutputKindDto.DISCONNECT -> fail("Device requested disconnect")
@@ -893,11 +921,13 @@ class AndroidBleClient(
         }
 
         private fun write(channel: ByteArray, bytes: ByteArray, operationId: ULong?, mode: Int? = null,
-            applicationQuery: MobileApplicationQueryWriteDto? = null) {
+            applicationQuery: MobileApplicationQueryWriteDto? = null,
+            drive: MobilePhoneDriveWriteDto? = null) {
             val characteristic = characteristic(channel)
             if (characteristic == null || bytes.isEmpty()) {
                 applicationQuery?.let { session.applicationQueryReceipt(it, 0U, 0U, NativeReceipt.REJECTED) }
-                session.writeReceipt(operationId, NativeReceipt.REJECTED)
+                if (drive != null) session.driveReceipt(drive, NativeReceipt.REJECTED)
+                else session.writeReceipt(operationId, NativeReceipt.REJECTED)
                 fail("Missing or ambiguous Bluetooth write channel"); return
             }
             val chunks = attChunks(bytes, session.writeLimit.toInt())
@@ -905,7 +935,7 @@ class AndroidBleClient(
                 BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             val isWithoutResponse = writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             val captureId = if (isWithoutResponse && diagnostics.hasWriter(token)) ++captureWriteId else null
-            session.enqueueWrite(queue, key("write", characteristic), chunks, operationId, applicationQuery,
+            session.enqueueWrite(queue, key("write", characteristic), chunks, operationId, applicationQuery, drive = drive,
                 start = { chunk ->
                     val required = if (isWithoutResponse) BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE
                         else BluetoothGattCharacteristic.PROPERTY_WRITE
@@ -1083,7 +1113,11 @@ class AndroidBleClient(
             if (!current()) return
             session.nextWakeup(queue.isIdle)?.let { deadline ->
                 cancelWakeup = timers.after((deadline - minOf(deadline, now())).toLong()) {
-                    if (current()) { session.tick(queue.isIdle); reschedule() }
+                    if (current()) {
+                        session.phoneDrive.tick(queue.isIdle)
+                        if (current()) session.tick(queue.isIdle)
+                        reschedule()
+                    }
                 }
             }
         }
