@@ -100,6 +100,37 @@ final class BatteryCapacitySessionTests: XCTestCase {
         )
     }
 
+    func testRangeLearningRequiresLivePackAndFreshBatteryEvidence() {
+        let now = MonotonicMilliseconds(60_000)
+        func eligible(_ telemetry: TelemetrySnapshot, live: Bool = true, stale: Bool = false) -> Bool {
+            RideCockpitTelemetryFormatter.rangeLearningEligible(
+                telemetry: telemetry, isLive: live, isStale: stale, now: now
+            )
+        }
+
+        let zero = BatteryLevel(value: 0)
+        let fresh = TelemetrySnapshot(
+            packCapacityWh: 900, batteryLevelReported: zero, batteryLevelReportedObservedAt: now
+        )
+        XCTAssertTrue(eligible(fresh))
+        XCTAssertFalse(eligible(fresh, live: false))
+        XCTAssertFalse(eligible(fresh, stale: true))
+        XCTAssertFalse(eligible(.init(batteryLevelReported: zero, batteryLevelReportedObservedAt: now)))
+        XCTAssertFalse(eligible(.init(packCapacityWh: 900)))
+        XCTAssertTrue(
+            eligible(.init(packCapacityWh: 900, batteryLevelEstimated: zero, batteryLevelEstimatedObservedAt: now))
+        )
+        let old = TelemetrySnapshot(
+            packCapacityWh: 900, batteryLevelReported: zero, batteryLevelReportedObservedAt: .init(1)
+        )
+        XCTAssertFalse(eligible(old))
+        let charging = TelemetrySnapshot(
+            packCapacityWh: 900, batteryLevelReported: zero, batteryLevelReportedObservedAt: now,
+            chargeMode: .charging
+        )
+        XCTAssertFalse(eligible(charging))
+    }
+
     func testPauseAndNetRecoveryDoNotInventRangeAcrossSessions() {
         let tracker = MobileRideEfficiencyTrackerHandle()
         recordSteadyRide(on: tracker, capacityWh: 900)
