@@ -370,16 +370,8 @@ struct RideMapHistoryDetailView: View {
                                     },
                                     state: routeState,
                                     loadRoutePreview: loadRoutePreview,
-                                    shareText: Self.shareText(for: ride),
-                                    sharePayloadProvider: { includeRoute, radiusM in
-                                        Self.shareText(
-                                            for: ride,
-                                            includeRoute: includeRoute,
-                                            routePoints: displayPoints,
-                                            radiusM: radiusM,
-                                            climb: climbText
-                                        )
-                                    },
+                                    shareText: Self.shareText(for: ride, climb: climbText),
+                                    endpointMetadata: endpointMetadata,
                                     shareRadiusM: ShareRoutePrivacySettings.validRadius(
                                         UInt32(clamping: shareRadiusM)
                                     ),
@@ -487,31 +479,17 @@ struct RideMapHistoryDetailView: View {
         )
     }
 
-    static func shareText(for ride: MobileRideMapHistorySummaryDto) -> String {
+    static func shareText(for ride: MobileRideMapHistorySummaryDto, climb: String? = nil) -> String {
         let distance = RideMapMetricFormatting.distanceText(for: ride.summary)
         let elapsedTime = RideMapMetricFormatting.elapsedTimeSpokenValue(for: ride.summary)
         let movingTime = RideMapMetricFormatting.movingTimeSpokenValue(for: ride.summary)
         let title = localizedAppText("ride_map.detail_title")
-        return "\(title)\n\(distance) · \(localizedAppText("ride_map.elapsed_time", elapsedTime)) · "
+        let summary =
+            "\(title)\n\(distance) · \(localizedAppText("ride_map.elapsed_time", elapsedTime)) · "
             + localizedAppText("ride_map.moving_time", movingTime)
-    }
-
-    static func shareText(
-        for ride: MobileRideMapHistorySummaryDto,
-        includeRoute: Bool,
-        routePoints: [MobileRideMapRouteDisplayPoint],
-        radiusM: UInt32 = ShareRoutePrivacySettings.defaultRadius,
-        climb: String? = nil
-    ) -> String {
-        var lines = [shareText(for: ride)]
+        var lines = [summary]
         if let climb {
             lines.append("\(localizedAppText("ride_map.metric_climb")): \(climb)")
-        }
-        if includeRoute {
-            let route = ShareRoutePrivacySettings.project(routePoints, radiusM: radiusM)
-            if let geoJson = route.geoJson {
-                lines.append(geoJson)
-            }
         }
         return lines.joined(separator: "\n")
     }

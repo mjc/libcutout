@@ -295,7 +295,7 @@ struct RideMapHistoryDetailSummary: View {
     let state: RideMapHistoryRouteState
     let loadRoutePreview: () -> Void
     let shareText: String
-    let sharePayloadProvider: ((Bool, UInt32) -> String)?
+    let endpointMetadata: MobileRideMapRouteEndpointMetadata
     let shareRadiusM: UInt32
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
@@ -339,7 +339,7 @@ struct RideMapHistoryDetailSummary: View {
         state: RideMapHistoryRouteState,
         loadRoutePreview: @escaping () -> Void,
         shareText: String,
-        sharePayloadProvider: ((Bool, UInt32) -> String)? = nil,
+        endpointMetadata: MobileRideMapRouteEndpointMetadata = .init(),
         shareRadiusM: UInt32 = ShareRoutePrivacySettings.defaultRadius,
         mapPosition: Binding<MapCameraPosition>,
         isApplyingCamera: Binding<Bool>,
@@ -378,7 +378,7 @@ struct RideMapHistoryDetailSummary: View {
         self.state = state
         self.loadRoutePreview = loadRoutePreview
         self.shareText = shareText
-        self.sharePayloadProvider = sharePayloadProvider
+        self.endpointMetadata = endpointMetadata
         self.shareRadiusM = shareRadiusM
         self._mapPosition = mapPosition
         self._isApplyingCamera = isApplyingCamera
@@ -567,9 +567,8 @@ struct RideMapHistoryDetailSummary: View {
                     displayedPointCount: displayPointCount
                 ) && routeIsCompleteForSharing,
                 routePoints: routeIsCompleteForSharing ? videoRoutePoints : [],
-                shareItem: { includeRoute, radiusM in
-                    sharePayloadProvider?(includeRoute, radiusM) ?? shareText
-                },
+                pointsTruncated: pointsTruncated,
+                shareText: shareText,
                 initialRadiusM: shareRadiusM,
                 onDismiss: { isShareReviewPresented = false }
             )
@@ -680,16 +679,13 @@ private struct RideMapShareReviewSheet: View {
     let climb: String?
     let hasRoute: Bool
     let routePoints: [MobileRideMapRouteDisplayPoint]
-    let shareItem: (Bool, UInt32) -> String
+    let pointsTruncated: Bool
+    let shareText: String
     let initialRadiusM: UInt32
     let onDismiss: () -> Void
 
     @State private var includeRoute = false
     @State private var radiusM = ShareRoutePrivacySettings.defaultRadius
-
-    private var sharedRoute: MobileSharedRideRouteDto {
-        ShareRoutePrivacySettings.project(routePoints, radiusM: radiusM)
-    }
 
     private var palette: RideCockpitPaletteTokens {
         paletteTokens
@@ -701,119 +697,123 @@ private struct RideMapShareReviewSheet: View {
     }
 
     var body: some View {
+        let sharedRoute = ShareRoutePrivacySettings.project(routePoints, radiusM: radiusM)
+        let geometry = hasRoute && includeRoute ? sharedRoute.geoJson : nil
+        let payload = [shareText, geometry].compactMap { $0 }.joined(separator: "\n")
         let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         let buttonShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
-        VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Button(action: onDismiss) {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(palette.ink)
-                        .frame(width: 44, height: 44)
-                        .background(palette.card, in: Circle())
-                        .overlay {
-                            Circle().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localizedAppText("ride_map.detail_back"))
-                .accessibilityIdentifier("ride-map.share.back")
-                Spacer()
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(localizedAppText("ride_map.share_title"))
-                    .font(.largeTitle.weight(.bold))
-                Text(localizedAppText("ride_map.share_subtitle"))
-                    .font(.subheadline)
-                    .foregroundStyle(palette.mutedInk)
-            }
-
-            Group {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 12) { summaryMetrics }
-                } else {
-                    HStack(alignment: .top, spacing: 14) { summaryMetrics }
-                }
-            }
-
-            if hasRoute {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle(localizedAppText("ride_map.share_include_route"), isOn: $includeRoute)
-                        .font(.headline)
-                        .tint(RideMapHorizonColors.warmApricotFill)
-                        .padding(.vertical, 6)
-                        .disabled(sharedRoute.geoJson == nil)
-                        .accessibilityIdentifier("ride-map.share.include-route")
-                    Picker(localizedAppText("ride_map.share_radius"), selection: $radiusM) {
-                        ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
-                            Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(radius)
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    Button(action: onDismiss) {
+                        Image(systemName: "chevron.left")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(palette.ink)
+                            .frame(width: 44, height: 44)
+                            .background(palette.card, in: Circle())
+                            .overlay {
+                                Circle().strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                            }
                     }
-                    .accessibilityIdentifier("ride-map.share.radius")
-                    if includeRoute, sharedRoute.geoJson != nil {
-                        if pointsTruncated {
-                            Text(localizedAppText("ride_map.share_simplified"))
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localizedAppText("ride_map.detail_back"))
+                    .accessibilityIdentifier("ride-map.share.back")
+                    Spacer()
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(localizedAppText("ride_map.share_title"))
+                        .font(.largeTitle.weight(.bold))
+                    Text(localizedAppText("ride_map.share_subtitle"))
+                        .font(.subheadline)
+                        .foregroundStyle(palette.mutedInk)
+                }
+
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 12) { summaryMetrics }
+                    } else {
+                        HStack(alignment: .top, spacing: 14) { summaryMetrics }
+                    }
+                }
+
+                if hasRoute {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle(localizedAppText("ride_map.share_include_route"), isOn: $includeRoute)
+                            .font(.headline)
+                            .tint(RideMapHorizonColors.warmApricotFill)
+                            .padding(.vertical, 6)
+                            .disabled(sharedRoute.geoJson == nil)
+                            .accessibilityIdentifier("ride-map.share.include-route")
+                        Picker(localizedAppText("ride_map.share_radius"), selection: $radiusM) {
+                            ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
+                                Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(radius)
+                            }
+                        }
+                        .accessibilityIdentifier("ride-map.share.radius")
+                        if includeRoute, sharedRoute.geoJson != nil {
+                            if pointsTruncated {
+                                Text(localizedAppText("ride_map.share_simplified"))
+                                    .font(.footnote)
+                                    .foregroundStyle(palette.mutedInk)
+                            }
+                            ShareRoutePreview(points: sharedRoute.points)
+                                .frame(height: 136)
+                                .accessibilityLabel(localizedAppText("ride_map.share_preview"))
+                                .accessibilityIdentifier("ride-map.share.route-preview")
+                        } else if sharedRoute.geoJson == nil {
+                            Text(localizedAppText("ride_map.share_route_unavailable"))
                                 .font(.footnote)
                                 .foregroundStyle(palette.mutedInk)
                         }
-                        ShareRoutePreview(points: sharedRoute.points)
-                            .frame(height: 136)
-                            .accessibilityLabel(localizedAppText("ride_map.share_preview"))
-                            .accessibilityIdentifier("ride-map.share.route-preview")
-                    } else if includeRoute {
-                        Text(localizedAppText("ride_map.share_route_unavailable"))
-                            .font(.footnote)
-                            .foregroundStyle(palette.mutedInk)
                     }
                 }
+
+                Text(localizedAppText("ride_map.share_privacy_notice"))
+                    .font(.subheadline)
+                    .foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.card, in: cardShape)
+                    .overlay {
+                        cardShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                    }
+                    .accessibilityIdentifier("ride-map.share.privacy-notice")
+
+                VStack(spacing: 12) {
+                    ShareLink(item: payload) {
+                        Label(localizedAppText("ride_map.share"), systemImage: "square.and.arrow.up")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(RideMapHorizonColors.warmApricotInk)
+                            .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                            .padding(.horizontal, 16)
+                            .background(RideMapHorizonColors.warmApricotFill, in: buttonShape)
+                            .contentShape(buttonShape)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ride-map.share.confirm")
+
+                    Button(action: onDismiss) {
+                        Text(localizedAppText("ride_map.share_return_to_ride"))
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(palette.ink)
+                            .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
+                            .padding(.horizontal, 16)
+                            .background(palette.elevatedCard, in: buttonShape)
+                            .overlay {
+                                buttonShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
+                            }
+                            .contentShape(buttonShape)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ride-map.share.return")
+                }
+
             }
-
-            Text(localizedAppText("ride_map.share_privacy_notice"))
-                .font(.subheadline)
-                .foregroundStyle(palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.card, in: cardShape)
-                .overlay {
-                    cardShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
-                }
-                .accessibilityIdentifier("ride-map.share.privacy-notice")
-
-            VStack(spacing: 12) {
-                ShareLink(item: shareItem(hasRoute && includeRoute && sharedRoute.geoJson != nil, radiusM)) {
-                    Label(localizedAppText("ride_map.share"), systemImage: "square.and.arrow.up")
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(RideMapHorizonColors.warmApricotInk)
-                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
-                        .padding(.horizontal, 16)
-                        .background(RideMapHorizonColors.warmApricotFill, in: buttonShape)
-                        .contentShape(buttonShape)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ride-map.share.confirm")
-
-                Button(action: onDismiss) {
-                    Text(localizedAppText("ride_map.share_return_to_ride"))
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(palette.ink)
-                        .frame(maxWidth: .infinity, minHeight: RideMapControlsView.minimumActionHeight)
-                        .padding(.horizontal, 16)
-                        .background(palette.elevatedCard, in: buttonShape)
-                        .overlay {
-                            buttonShape.strokeBorder(palette.border, lineWidth: max(1.5, palette.borderWidth))
-                        }
-                        .contentShape(buttonShape)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("ride-map.share.return")
-            }
-
-            Spacer(minLength: 0)
+            .padding(24)
         }
-        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.canvas.ignoresSafeArea())
         .foregroundStyle(palette.ink)
