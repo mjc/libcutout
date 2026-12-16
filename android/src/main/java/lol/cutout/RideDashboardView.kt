@@ -124,6 +124,7 @@ class RideDashboardView(
     private var trackedAttemptToken: MobileConnectionAttemptTokenDto? = null
     private var lastObservedSnapshot: MobileTelemetrySnapshotDto? = null
     private var lastObservedAtMs: ULong? = null
+    private var lastBatteryPackRevision: ULong? = null
 
     private var displayPreferences: MobileRideDisplayPreferencesDto =
         mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE)
@@ -395,6 +396,7 @@ class RideDashboardView(
                 trackedAttemptToken = null
                 lastObservedSnapshot = null
                 lastObservedAtMs = null
+                lastBatteryPackRevision = null
             }
             if (activeDemo != null) {
                 closeTracker()
@@ -413,6 +415,7 @@ class RideDashboardView(
                 trackedAttemptToken = token
                 lastObservedSnapshot = null
                 lastObservedAtMs = null
+                lastBatteryPackRevision = null
                 if (previousPlatform != null && previousPlatform != token.platformIdentifier) {
                     customPreferencesLoaded = false
                     lastDefaultVehicleKind = null
@@ -421,6 +424,12 @@ class RideDashboardView(
             }
             activeTracker
         }
+
+        val batteryPackRevision = value.batterySetup?.packRevision
+        if (batteryPackRevision != null && batteryPackRevision != lastBatteryPackRevision) {
+            efficiencyTracker?.reset()
+        }
+        if (batteryPackRevision != null) lastBatteryPackRevision = batteryPackRevision
 
         val vehicleKind = identity?.vehicleKind
         horizonDriveMode = vehicleKind?.let { mobileHorizonRideMode(it) == MobileHorizonRideModeDto.DRIVE } == true

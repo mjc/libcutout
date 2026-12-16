@@ -35,11 +35,71 @@ import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
+import uniffi.cutout_mobile_ffi.MobileBatteryCapacitySourceDto
+import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
+import uniffi.cutout_mobile_ffi.MobileBatteryVariantDto
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalSettingsPanelTest : SettingsPanelTest() {
+    @Test
+    fun batteryCapacityEditorUsesLiveBmsSeriesAndWaitsForSaveOfVariant() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val replay = productionReplayPresentation()
+            requireNotNull(replay.session?.connection?.token)
+            val initial = MobileBatterySetupDto(
+                revision = 3UL,
+                source = MobileBatteryCapacitySourceDto.UNKNOWN,
+                capacityWh = null,
+                savedWh = null,
+                automaticWh = 1110u,
+                seriesCells = 24u.toUShort(),
+                candidates = listOf(MobileBatteryVariantDto("falcon-900", "Falcon 900 Wh", 900u, 24u.toUShort())),
+                needsReview = false,
+                canEdit = true,
+                packRevision = 3UL,
+                selectedVariantId = null,
+                confirmedSeriesCells = null,
+            )
+            var saved: uniffi.cutout_mobile_ffi.MobileBatteryDraftDto? = null
+            val panel = SettingsPanel(
+                activity,
+                "battery-setup-test",
+                saveBatterySetup = { _, draft, complete ->
+                    saved = draft
+                    complete(Result.success(initial.copy(
+                        revision = 4UL,
+                        source = MobileBatteryCapacitySourceDto.VARIANT,
+                        capacityWh = 900u,
+                        savedWh = 900u,
+                        packRevision = 4UL,
+                        selectedVariantId = draft.variantId,
+                        confirmedSeriesCells = 24u.toUShort(),
+                    )))
+                },
+                submit = { _, _, _, _ -> },
+            )
+            activity.setContentView(panel)
+            panel.renderTuneContext(replay.copy(batterySetup = initial))
+            assertEquals("Set capacity", panel.findViewWithTag<TextView>("settings.open-battery-setup.subtitle").text.toString())
+            assertTrue(panel.findViewWithTag<View>("tune.open-battery-setup").performClick())
+            assertEquals("24S", panel.findViewWithTag<TextView>("battery.setup.series-value").text.toString())
+            assertTrue(panel.findViewWithTag<View>("battery.setup.variant.falcon-900").performClick())
+            assertEquals(null, saved)
+            assertTrue(panel.findViewWithTag<View>("battery.setup.save").performClick())
+            assertEquals("falcon-900", saved?.variantId)
+            assertEquals("", saved?.wattHours)
+            val valueRows = panel.findViewWithTag<ViewGroup>("battery.setup.values")
+            assertTrue((0 until valueRows.childCount).mapNotNull { valueRows.getChildAt(it) as? TextView }
+                .any { it.text.toString() == "900 Wh" })
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
     @Test
     fun tuneRendersVehicleKindShortcutsOnThisPhoneSectionAndEligibilityGates() {
         val host = Robolectric.buildActivity(Activity::class.java).setup().visible()

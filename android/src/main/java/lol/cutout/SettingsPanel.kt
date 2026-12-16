@@ -58,6 +58,8 @@ import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
+import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
+import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -79,6 +81,8 @@ class SettingsPanel(
     private val onOpenVehicleType: (() -> Unit)? = null,
     private val onOpenPhoneControl: () -> Unit = {},
     private val onOpenGarage: (() -> Unit)? = null,
+    private val saveBatterySetup: (MobileConnectionAttemptTokenDto, MobileBatteryDraftDto, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
+    private val resetBatterySetup: (MobileConnectionAttemptTokenDto, ULong, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
     private val submit: (MobileConnectionAttemptTokenDto, MobileSettingIdDto, MobileSettingValueDto, () -> Unit) -> Unit,
 ) : ScrollView(context) {
     private sealed interface TuneRoute {
@@ -91,6 +95,7 @@ class SettingsPanel(
             val attempt: MobileConnectionAttemptTokenDto?,
             val returnRoute: TuneRoute,
         ) : TuneRoute
+        data object BatterySetup : TuneRoute
     }
 
     private val ui = CutoutUi(context)
@@ -175,6 +180,13 @@ class SettingsPanel(
     }
     private val rideDisplaySubtitle = ui.text("", 13f, color = ui.muted).apply {
         tag = "settings.open-ride-display.subtitle"
+    }
+    private val batterySetupSubtitle = ui.text("", 13f, color = ui.muted).apply {
+        tag = "settings.open-battery-setup.subtitle"
+    }
+    private val batterySetupPanel = BatterySetupPanel(context, saveBatterySetup, resetBatterySetup) {
+        route = TuneRoute.Root
+        showCurrentRouteAndRestoreScroll()
     }
 
     private var route: TuneRoute = TuneRoute.Root
@@ -337,6 +349,20 @@ class SettingsPanel(
                 onClick = onOpenRideDisplay,
             ),
         )
+        card.addView(ui.divider())
+        card.addView(horizonNavRow(
+            title = ui.label("battery.setup.title"),
+            subtitleView = batterySetupSubtitle,
+            symbol = CutoutSymbol.PACK,
+            tagValue = "tune.open-battery-setup",
+            onClick = {
+                if (renderedToken != null) {
+                    route = TuneRoute.BatterySetup
+                    showCurrentRoute()
+                    post { scrollTo(0, 0) }
+                }
+            },
+        ))
         onThisPhoneSection.addView(card, LinearLayout.LayoutParams(-1, -2))
     }
 
@@ -358,6 +384,11 @@ class SettingsPanel(
                 showCurrentRouteAndRestoreScroll()
                 return true
             }
+            TuneRoute.BatterySetup -> {
+                route = TuneRoute.Root
+                showCurrentRouteAndRestoreScroll()
+                return true
+            }
             TuneRoute.Root -> return drivetrain.handleBack()
         }
     }
@@ -374,6 +405,12 @@ class SettingsPanel(
         this.phoneAlarmPreferences = phoneAlarmPreferences
         this.rideDisplaySummary = rideDisplaySummary?.takeIf(String::isNotBlank)
         this.phoneControlAvailability = phoneControlAvailability
+        lastBatterySetup = presentation.batterySetup
+        batterySetupPanel.bind(
+            presentation.session?.connection?.token,
+            presentation.batterySetup,
+        )
+        batterySetupSubtitle.text = batterySetupSummary(presentation.batterySetup)
         renderVehicleSetup(presentation)
     }
 
@@ -595,6 +632,16 @@ class SettingsPanel(
 
         rideDisplaySubtitle.text = rideDisplaySummary
             ?: resolveString(context, "tune_ride_display_default_summary", "Horizon · 20% marker")
+        batterySetupSubtitle.text = batterySetupSummary(lastBatterySetup)
+    }
+
+    private var lastBatterySetup: MobileBatterySetupDto? = null
+
+    private fun batterySetupSummary(setup: MobileBatterySetupDto?): String = when {
+        setup == null -> ui.label("battery.setup.unavailable")
+        setup.needsReview -> ui.label("battery.setup.review")
+        setup.capacityWh != null -> "${setup.capacityWh} Wh"
+        else -> ui.label("battery.setup.edit")
     }
 
     private fun spotlightDescriptor(descriptors: List<MobileSettingDescriptorDto>): MobileSettingDescriptorDto? =
@@ -873,6 +920,10 @@ class SettingsPanel(
             is TuneRoute.Group -> renderGroupSubpage(current)
             is TuneRoute.SettingEdit -> renderSettingEditSubpage(current)
             is TuneRoute.SettingReview -> renderSettingReviewSubpage(current)
+            TuneRoute.BatterySetup -> {
+                batterySetupPanel.bind(renderedToken, lastBatterySetup)
+                subpageView.addView(batterySetupPanel, LayoutParams(-1, -2))
+            }
         }
     }
 

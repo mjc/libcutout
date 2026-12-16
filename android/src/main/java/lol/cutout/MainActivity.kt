@@ -213,6 +213,12 @@ class MainActivity : Activity() {
                     client.saveVescDrivetrain(token, draft, completed)
                 }
             },
+            saveBatterySetup = { token, draft, completed ->
+                client.saveBatterySetup(token, draft, completed)
+            },
+            resetBatterySetup = { token, revision, completed ->
+                client.resetBatterySetup(token, revision, completed)
+            },
             submit = { token, id, value, refused ->
                 if (demoController.isActive) {
                     demoController.submitSetting(token, id, value, refused)
