@@ -2353,10 +2353,12 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let footer: Footer
     let hasFooter: Bool
 
-    private static let horizonIvory = Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0)
-    private static let horizonMuted = Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0)
-    private static let horizonHairline = Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0)
-    private static let contextPillFill = Color(red: 0x19 / 255.0, green: 0x15 / 255.0, blue: 0x24 / 255.0).opacity(0.88)
+    private static var horizonIvory: Color { Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0) }
+    private static var horizonMuted: Color { Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0) }
+    private static var horizonHairline: Color { Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0) }
+    private static var contextPillFill: Color {
+        Color(red: 0x19 / 255.0, green: 0x15 / 255.0, blue: 0x24 / 255.0).opacity(0.88)
+    }
 
     public init(
         heroSpeed: RideCockpitHeroSpeed,
