@@ -15,11 +15,11 @@ impl RideVideoRecap {
     /// Reject empty rides and durations outside the microsecond time base.
     #[must_use]
     pub fn new(duration_ms: u64) -> Option<Self> {
-        let duration_us = duration_ms.checked_mul(1_000)?;
+        let microseconds = duration_ms.checked_mul(1_000)?;
         let count = (u128::from(duration_ms) * u128::from(Self::FPS)).div_ceil(1_000);
         let frame_count = u32::try_from(count.min(u128::from(Self::MAX_FRAMES))).ok()?;
         (frame_count > 0).then_some(Self {
-            duration_us,
+            duration_us: microseconds,
             frame_count,
         })
     }

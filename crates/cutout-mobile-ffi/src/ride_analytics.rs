@@ -14,7 +14,9 @@ use cutout_core::{
     classify_route_intensity_tiers, compute_ride_detail_aggregates, compute_ride_history_rollup,
     compute_ride_personal_records, compute_weekly_ride_series, project_ride_detail_cursor,
 };
-use cutout_core::{RideReplayClock, RideReplayRate, RideReplayState};
+use cutout_core::{
+    RideReplayClock, RideReplayRate, RideReplayState, RideVideoRecap, project_ride_video_frame,
+};
 use cutout_ride_maps::{RouteDisplayBudget, RoutePrivacyPolicy};
 use libcutout_persistence::{RideId, RouteProjectionCancellation, StorageError};
 use uuid::Uuid;
@@ -860,7 +862,48 @@ impl MobileRideDetailTimelineHandle {
     /// Project one timestamp without transferring route and song lists again.
     #[must_use]
     pub fn cursor_at(&self, elapsed_ms: u64) -> MobileRideDetailCursorDto {
-        let mut cursor = project_ride_detail_cursor(&self.timeline, &self.events, elapsed_ms);
+        self.map_cursor(project_ride_detail_cursor(
+            &self.timeline,
+            &self.events,
+            elapsed_ms,
+        ))
+    }
+
+    /// Number of 15 fps frames for a recap of this ride, or zero if unavailable.
+    #[must_use]
+    pub fn video_frame_count(&self) -> u32 {
+        self.recap().map_or(0, RideVideoRecap::frame_count)
+    }
+
+    /// Ride-relative sampling timestamp for a frame in the generated recap.
+    #[must_use]
+    pub fn video_frame_time_us(&self, frame_index: u32) -> Option<u64> {
+        self.recap()?.frame_time_us(frame_index)
+    }
+
+    /// Project a frame without listening history. Positive offsets move the
+    /// start of a clip later in the ride. Times outside the ride return no data.
+    #[must_use]
+    pub fn video_frame(
+        &self,
+        presentation_us: u64,
+        ride_offset_ms: i64,
+    ) -> Option<MobileRideDetailCursorDto> {
+        let cursor = project_ride_video_frame(&self.timeline, presentation_us, ride_offset_ms)?;
+        Some(self.map_cursor(cursor))
+    }
+}
+
+impl MobileRideDetailTimelineHandle {
+    fn recap(&self) -> Option<RideVideoRecap> {
+        let duration = self.timeline.total_duration_ms;
+        if self.timeline.points.last()?.elapsed_ms > duration {
+            return None;
+        }
+        RideVideoRecap::new(duration)
+    }
+
+    fn map_cursor(&self, mut cursor: RideDetailCursorState) -> MobileRideDetailCursorDto {
         if let Some(indices) = &self.original_indices {
             cursor.sample_index = cursor
                 .sample_index
@@ -1352,6 +1395,15 @@ mod tests {
         assert_eq!(in_gap.latitude_e7, Some(400_009_000));
         assert_eq!(in_gap.active_listening_event_index, Some(1));
 
+        assert_eq!(retained.video_frame_count(), 180);
+        assert_eq!(retained.video_frame_time_us(135), Some(9_000_000));
+        assert_eq!(retained.video_frame_time_us(180), None);
+        let silent_gap = retained.video_frame(10_000_000, -1_000).unwrap();
+        assert!(silent_gap.in_gap);
+        assert_eq!(silent_gap.speed_mm_per_s, None);
+        assert_eq!(silent_gap.active_listening_event_index, None);
+        assert!(retained.video_frame(12_000_001, 0).is_none());
+
         // A timed cursor and a manual seek must resolve the same gap and song.
         let replay = MobileRideReplayClockHandle::new(timeline.total_duration_ms);
         assert!(!replay.tick(0).playing);
@@ -1456,6 +1508,7 @@ mod tests {
         let at_start = mobile_project_ride_detail_cursor(unsorted.clone(), Vec::new(), 0);
         assert_eq!(retained.cursor_at(0), at_start);
         assert_eq!(retained.cursor_at(10_000).sample_index, Some(0));
+        assert_eq!(retained.video_frame(0, 0), Some(at_start));
         assert!(retained.cursor_at(5_000).in_gap);
         assert!(!at_start.in_gap);
         assert_eq!(at_start.sample_index, Some(1));
