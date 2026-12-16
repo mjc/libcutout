@@ -38,6 +38,8 @@ import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileBatteryCapacitySourceDto
 import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.MobileBatteryVariantDto
+import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
+import uniffi.cutout_mobile_ffi.MobileBatterySetupException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -135,6 +137,114 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             val valueRows = panel.findViewWithTag<ViewGroup>("battery.setup.values")
             assertTrue((0 until valueRows.childCount).mapNotNull { valueRows.getChildAt(it) as? TextView }
                 .any { it.text.toString() == "900 Wh" })
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun batteryCapacityConflictConfirmationCarriesCurrentRevisionAndBmsEvidence() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val replay = productionReplayPresentation()
+            val token = requireNotNull(replay.session?.connection?.token)
+            val conflict = MobileBatterySetupDto(
+                revision = 8UL,
+                source = MobileBatteryCapacitySourceDto.RIDER,
+                capacityWh = 900u,
+                savedWh = 900u,
+                automaticWh = null,
+                seriesCells = 24u.toUShort(),
+                candidates = emptyList(),
+                needsReview = true,
+                canEdit = true,
+                packRevision = 9UL,
+                selectedVariantId = null,
+                confirmedSeriesCells = 20u.toUShort(),
+            )
+            var submitted: MobileBatteryDraftDto? = null
+            val panel = SettingsPanel(
+                activity,
+                "battery-capacity-conflict-test",
+                saveBatterySetup = { _, draft, complete ->
+                    submitted = draft
+                    complete(Result.success(conflict.copy(
+                        revision = 9UL,
+                        needsReview = false,
+                        confirmedSeriesCells = 24u.toUShort(),
+                    )))
+                },
+                submit = { _, _, _, _ -> },
+            )
+            activity.setContentView(panel)
+            panel.renderTuneContext(replay.copy(batterySetup = conflict))
+            panel.findViewWithTag<View>("tune.open-battery-setup").performClick()
+
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("battery.setup.conflict-explanation").visibility)
+            assertEquals("Confirm battery", panel.findViewWithTag<Button>("battery.setup.save").text.toString())
+            panel.findViewWithTag<View>("battery.setup.mode.wh").performClick()
+            panel.findViewWithTag<EditText>("battery.setup.input.watt-hours").setText("960")
+            panel.findViewWithTag<View>("battery.setup.save").performClick()
+
+            assertEquals(8UL, submitted?.expectedRevision)
+            assertEquals("960", submitted?.wattHours)
+            assertTrue(submitted?.confirmConflict == true)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("battery.setup.form").visibility)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun replacingBatteryUsesAhTimesNominalVoltageAndSurfacesStaleSave() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val replay = productionReplayPresentation()
+            val existing = MobileBatterySetupDto(
+                revision = 12UL,
+                source = MobileBatteryCapacitySourceDto.RIDER,
+                capacityWh = 900u,
+                savedWh = 900u,
+                automaticWh = null,
+                seriesCells = 20u.toUShort(),
+                candidates = emptyList(),
+                needsReview = false,
+                canEdit = true,
+                packRevision = 12UL,
+                selectedVariantId = null,
+                confirmedSeriesCells = 20u.toUShort(),
+            )
+            var submitted: MobileBatteryDraftDto? = null
+            val panel = SettingsPanel(
+                activity,
+                "battery-capacity-replace-test",
+                saveBatterySetup = { _, draft, complete ->
+                    submitted = draft
+                    complete(Result.failure(MobileBatterySetupException.Stale()))
+                },
+                submit = { _, _, _, _ -> },
+            )
+            activity.setContentView(panel)
+            panel.renderTuneContext(replay.copy(batterySetup = existing))
+            panel.findViewWithTag<View>("tune.open-battery-setup").performClick()
+            panel.findViewWithTag<View>("battery.setup.replace").performClick()
+            panel.findViewWithTag<View>("battery.setup.mode.ah_voltage").performClick()
+            panel.findViewWithTag<EditText>("battery.setup.input.amp-hours").setText("20")
+            panel.findViewWithTag<EditText>("battery.setup.input.nominal-volts").setText("48")
+            panel.findViewWithTag<View>("battery.setup.save").performClick()
+
+            assertEquals(12UL, submitted?.expectedRevision)
+            assertEquals("", submitted?.wattHours)
+            assertEquals("20", submitted?.ampHours)
+            assertEquals("48", submitted?.nominalVolts)
+            assertFalse(submitted?.confirmConflict == true)
+            assertEquals(
+                "The vehicle or battery changed. Review the current values and try again.",
+                panel.findViewWithTag<TextView>("battery.setup.status").text.toString(),
+            )
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("battery.setup.form").visibility)
         } finally {
             host.pause().stop().destroy()
         }
