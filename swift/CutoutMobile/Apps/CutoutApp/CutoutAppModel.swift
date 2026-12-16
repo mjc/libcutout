@@ -79,6 +79,7 @@ final class CutoutAppModel {
     private(set) var batterySetup: MobileBatterySetupDto?
     @ObservationIgnored private var batterySetupRestoreToken: ConnectionAttemptToken?
     @ObservationIgnored private var batterySetupRestoreTask: Task<Void, Never>?
+    @ObservationIgnored private var batterySetupRestoreGeneration: UInt64 = 0
     @ObservationIgnored private var batterySetupPackRevision: UInt64?
     @ObservationIgnored private var batterySetupPollKey: BatterySetupPollKey?
 
@@ -520,20 +521,24 @@ final class CutoutAppModel {
     }
 
     private func restoreBatterySetupIfNeeded(_ snapshot: MobileDeviceSessionSnapshotDto) {
-        if let currentToken = snapshot.connection.token,
-            batterySetupRestoreToken != currentToken
-        {
+        let currentToken = snapshot.connection.token
+        if batterySetupRestoreToken != currentToken {
+            batterySetupRestoreGeneration &+= 1
             batterySetupRestoreTask?.cancel()
+            batterySetupRestoreTask = nil
             batterySetup = nil
             batterySetupPackRevision = nil
             batterySetupPollKey = nil
+            batterySetupRestoreToken = nil
         }
-        guard let token = snapshot.connection.token,
+        guard let token = currentToken,
             snapshot.connection.readiness == .verified,
             snapshot.identity != nil,
             batterySetupRestoreToken != token
         else { return }
         batterySetupRestoreTask?.cancel()
+        batterySetupRestoreGeneration &+= 1
+        let generation = batterySetupRestoreGeneration
         batterySetupRestoreToken = token
         let state = activeCore.rideSessionStateHandle
         batterySetupRestoreTask = Task { [weak self] in
@@ -541,14 +546,30 @@ final class CutoutAppModel {
                 let result = try await Task.detached(priority: .utility) {
                     try state.restoreConnectionBatterySetup(token: token)
                 }.value
-                guard !Task.isCancelled, let self,
-                    self.device.deviceSessionSnapshot?.connection.token == token
-                else { return }
+                guard let self, self.batterySetupRestoreGeneration == generation else { return }
+                guard !Task.isCancelled,
+                    self.device.deviceSessionSnapshot?.connection.token == token,
+                    self.device.deviceSessionSnapshot?.connection.readiness == .verified,
+                    self.device.deviceSessionSnapshot?.identity != nil
+                else {
+                    self.batterySetupRestoreToken = nil
+                    self.batterySetupRestoreTask = nil
+                    return
+                }
                 self.applyBatterySetup(result)
                 self.batterySetupRestoreTask = nil
             } catch {
-                guard let self, self.device.deviceSessionSnapshot?.connection.token == token else { return }
-                self.batterySetup = state.connectionBatterySetup(token: token)
+                guard let self, self.batterySetupRestoreGeneration == generation else { return }
+                guard !Task.isCancelled,
+                    self.device.deviceSessionSnapshot?.connection.token == token,
+                    self.device.deviceSessionSnapshot?.connection.readiness == .verified,
+                    self.device.deviceSessionSnapshot?.identity != nil
+                else {
+                    self.batterySetupRestoreToken = nil
+                    self.batterySetupRestoreTask = nil
+                    return
+                }
+                self.applyBatterySetup(state.connectionBatterySetup(token: token))
                 self.batterySetupRestoreToken = nil
                 self.batterySetupRestoreTask = nil
             }
@@ -556,6 +577,12 @@ final class CutoutAppModel {
     }
 
     private func applyBatterySetup(_ value: MobileBatterySetupDto?) {
+        if let revision = value?.packRevision,
+            let appliedRevision = batterySetupPackRevision,
+            revision < appliedRevision
+        {
+            return
+        }
         if let revision = value?.packRevision, batterySetupPackRevision != revision {
             rideEfficiencyTracker.reset()
             batterySetupPackRevision = revision
