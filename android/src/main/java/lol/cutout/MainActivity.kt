@@ -1120,11 +1120,11 @@ class MainActivity : Activity() {
         return ui.column().apply {
             tag = spec.tag
             gravity = Gravity.CENTER
-            minimumHeight = ui.dp(88)
-            setPadding(ui.dp(10), ui.dp(14), ui.dp(10), ui.dp(14))
+            minimumHeight = ui.dp(72)
+            setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12))
             background = RippleDrawable(
-                ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
-                HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 14f),
+                ColorStateList.valueOf(0x22FFFFFF),
+                HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f),
                 null,
             )
             isClickable = true
@@ -1155,13 +1155,14 @@ class MainActivity : Activity() {
         return ui.row().apply {
             tag = spec.tag
             minimumHeight = ui.dp(56)
-            setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+            setPadding(0, ui.dp(13), 0, ui.dp(13))
             gravity = Gravity.CENTER_VERTICAL
             background = RippleDrawable(
-                ColorStateList.valueOf(if (ui.dark) 0x22FFFFFF else 0x11000000),
+                ColorStateList.valueOf(0x22FFFFFF),
                 null,
                 null,
             )
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, resources.displayMetrics.density)
             isClickable = true
             isFocusable = true
             contentDescription = title
@@ -1320,39 +1321,40 @@ class MainActivity : Activity() {
         }
 
         if (matchingPrimary.isNotEmpty()) {
-            val primaryCard = ui.column().apply { background = ui.rounded(18, outlined = false) }
-            matchingPrimary.forEachIndexed { index, spec ->
-                if (index > 0) primaryCard.addView(ui.divider())
-                primaryCard.addView(buildMoreListRow(spec))
+            val primaryList = ui.column()
+            matchingPrimary.forEach { spec ->
+                primaryList.addView(buildMoreListRow(spec))
                 if (spec.isMusic) {
-                    restoreMusicDivider = ui.divider().also { primaryCard.addView(it) }
+                    restoreMusicDivider = View(this).apply { visibility = View.GONE }.also { primaryList.addView(it, 0, 0) }
                     restoreMusicRow = ui.navigationRow(ui.label("music.restore"), CutoutSymbol.MUSIC) {
                         setMusicHidden(false)
-                    }.apply { tag = "music.restore" }.also { primaryCard.addView(it) }
+                    }.apply {
+                        tag = "music.restore"
+                        setPadding(0, ui.dp(13), 0, ui.dp(13))
+                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, resources.displayMetrics.density)
+                    }.also { primaryList.addView(it) }
                     updateMusicRestoreAction()
                 }
             }
-            results.addView(primaryCard, LinearLayout.LayoutParams(-1, -2))
-            if (matchingSecondary.isNotEmpty()) results.addView(ui.space(18))
+            results.addView(primaryList, LinearLayout.LayoutParams(-1, -2))
         }
 
         if (matchingSecondary.isNotEmpty()) {
-            val secondaryCard = ui.column().apply { background = ui.rounded(18, outlined = false) }
-            matchingSecondary.forEachIndexed { index, spec ->
-                if (index > 0) secondaryCard.addView(ui.divider())
-                secondaryCard.addView(buildMoreListRow(spec))
+            val secondaryList = ui.column()
+            matchingSecondary.forEach { spec ->
+                secondaryList.addView(buildMoreListRow(spec))
             }
-            results.addView(secondaryCard, LinearLayout.LayoutParams(-1, -2))
+            results.addView(secondaryList, LinearLayout.LayoutParams(-1, -2))
         }
 
         if (matchingTiles.isEmpty() && matchingPrimary.isEmpty() && matchingSecondary.isEmpty()) {
             val emptyCard = ui.column().apply {
                 tag = "more.search.empty"
-                background = ui.rounded(18)
-                setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-                addView(ui.text(getString(R.string.more_no_matching_tools, query), 15f, color = ui.muted))
-                addView(ui.space(10))
-                addView(ui.action(getString(R.string.more_clear_search), primary = true) {
+                background = HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
+                setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
+                addView(ui.text(getString(R.string.more_no_matching_tools, query), 15f, color = HorizonChromeColors.MUTED_INK))
+                addView(ui.space(12))
+                addView(HorizonScreenChrome.buildButton(this@MainActivity, getString(R.string.more_clear_search), primary = true) {
                     moreSearchInput?.setText("")
                 }.apply { tag = "more.search.empty.clear" })
             }

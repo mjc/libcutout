@@ -1,11 +1,25 @@
 <resources>
-    <style name="Theme.Cutout" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.Cutout" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#8A5700</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:windowBackground">#FFFFFF</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:colorPrimary">#121019</item>
+        <item name="android:colorPrimaryDark">#121019</item>
+        <item name="android:colorAccent">#F2A26E</item>
+        <item name="android:textColorPrimary">#FFF5E8</item>
+        <item name="android:textColorSecondary">#ACA4B6</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#121019</item>
+        <item name="android:navigationBarColor">#121019</item>
+        <item name="android:statusBarColor">#121019</item>
+        <item name="android:alertDialogTheme">@style/Theme.Cutout.Dialog</item>
+    </style>
+
+    <style name="Theme.Cutout.Dialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">#191522</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:background">#191522</item>
+        <item name="android:colorAccent">#F2A26E</item>
+        <item name="android:textColorPrimary">#FFF5E8</item>
+        <item name="android:textColorSecondary">#ACA4B6</item>
     </style>
 </resources>
