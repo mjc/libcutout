@@ -280,6 +280,7 @@
       .stationary .traveler, .offline .traveler { display: none; }
       .offline { filter: saturate(.16); }
       body:not(.paused) .engaged .pads path[filter] { animation: settle 800ms ease-out; }
+      body.paused .charge-spark { display: none; }
       body:not(.paused) .restored { animation: restore-color 450ms ease-out; }
       @keyframes settle {
         from { stroke-dasharray: 0 100; }
@@ -1490,13 +1491,12 @@
         vehicle.hidden = key === "highlights" || allowed.length === 1;
         condition.value = "live";
         condition.hidden = ["connect", "recovery"].includes(key);
-        $("progress").hidden = !["highlights", "charge", "interrupt"].includes(key);
       }
 
       // A lit stretch of the existing road measures charge from the valley to the pass.
       function chargeTrail(percent, flowing) {
         const road = "M81 446 C310 408 243 396 164 390 S89 377 206 367 S192 357 248 347";
-        const stroke = 'pathLength="100" stroke-linecap="round" stroke-dasharray="' + percent + ' 101"';
+        const stroke = 'class="progress" pathLength="100" stroke-linecap="round" stroke-dasharray="' + percent + ' 101"';
         return (
           path(road, "none", "#181527", 6, 'opacity=".65"') +
           (percent ? path(road, "none", aqua, 11, stroke + ' filter="url(#glow)"') +
@@ -1511,20 +1511,24 @@
         const tint = p.day ? "#075958" : "#86ffe1";
         return (
           path(arc, "none", p.ink, 4, 'opacity=".19" stroke-linecap="round"') +
-          (percent ? path(arc, "none", tint, 5, 'pathLength="100" stroke-linecap="round" stroke-dasharray="' +
+          (percent ? path(arc, "none", tint, 5, 'class="progress" pathLength="100" stroke-linecap="round" stroke-dasharray="' +
             percent + ' 101"') : "") +
           value(195, 181, percent, "%", p.ink, percent === 100 ? 90 : 102, "middle") +
           label(195, 222, title, 23, p.ink, "middle", 650)
         );
       }
-      function chargePanel(key, full) {
+      function chargePanel(key, percent, ended) {
         // Separate, simulated pack readings. Percentage never determines voltage, rate or ETA.
+        const full = percent === 100;
         const volts = key === "euc" ? (full ? "100.6" : "94.2") : (full ? "83.9" : "78.5");
         const distance = metric ? "km" : "mi", mult = metric ? 1.609344 : 1;
         return (
           label(24, 493, "Pack voltage") + value(23, 550, volts, "V", ivory, 47) +
-          label(366, 493, "Charge power", 16, muted, "end") + value(366, 550, "—", "", ivory, 47, "end") +
-          label(366, 583, "Unavailable", 14, muted, "end") +
+          (ended
+            ? label(366, 493, "Battery", 16, muted, "end") +
+              value(366, 550, percent + "%", "", ivory, 51, "end") + bar(216, percent, ivory)
+            : label(366, 493, "Charge power", 16, muted, "end") + value(366, 550, "—", "", ivory, 47, "end") +
+              label(366, 583, "Unavailable", 14, muted, "end")) +
           line(24, 609, 366, 609, base) +
           tile(24, "Trip", (14.8 * mult).toFixed(1), distance) +
           tile(141, "Efficiency", (vehicles[key].wh / mult).toFixed(1), "Wh/" + distance) +
@@ -1571,8 +1575,8 @@
               21, p.ink, "middle", 650)) +
           (missing ? "" : message ? badge(message, edge) : "") +
           '<g class="instruments">' +
-          (missing ? missingPanel(v) : charge ? chargePanel(key, mode === "full") :
-            instruments(mode === "ended" ? { ...v, battery: percent } : v, mode, watts, speed, 20)) +
+          (missing ? missingPanel(v) : charge || mode === "ended" ? chargePanel(key, percent, mode === "ended") :
+            instruments(v, mode, watts, speed, 20)) +
           "</g>" + tabs(p.accent, muted);
         return '<svg aria-hidden="true" viewBox="0 0 390 814" ' + (missing ? 'data-stop=""' : "") + ">" +
           body + warningLight("alert", severity) + warningEdge(severity, edge) + "</svg>";
@@ -1621,6 +1625,8 @@
         if (!frame) $("play").textContent = states ? "Play sequence" : "Play ride";
         $("amount").textContent = $("level").value + "%";
         const entries = states ? stories[story.value][1] : examples[view][1];
+        $("progress").hidden = !states || ["lost", "stale", "reconnecting"].includes(condition.value) ||
+          !(zoom === -1 ? entries.includes("charge") : entries[zoom] === "charge" || story.value === "interrupt");
         // Keep the sky and seasonal particles on one clock across scene changes.
         const scenery = ".sky-drift, .starlight, .veil, .firefly, .particle";
         const clock = states && main.querySelector(scenery)?.getAnimations()[0]?.currentTime;
@@ -1692,6 +1698,14 @@
           lastTick = now;
           zoom++;
           render();
+          if (story.value === "charge" && zoom === 1) {
+            for (const path of main.querySelectorAll(".progress")) {
+              path.animate(
+                [{ strokeDasharray: $("level").value + " 101" }, { strokeDasharray: "100 101" }],
+                { duration: 450, easing: "ease-out" },
+              );
+            }
+          }
           if (zoom === 2) return stop();
         }
         frame = requestAnimationFrame(advance);
