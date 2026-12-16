@@ -669,9 +669,17 @@ public struct RideDetailSyncedTimelineView: View {
                     pevLocalizedText(replayPlaying ? "ride_analytics.replay.pause" : "ride_analytics.replay.play"),
                     systemImage: replayPlaying ? "pause.fill" : "play.fill"
                 )
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(RideHorizonTheme.bannerInk)
+                .padding(.horizontal, 16)
                 .frame(minWidth: 44, minHeight: 44)
+                .background(
+                    RideHorizonTheme.peach.opacity(effectiveDurationMs == 0 ? 0.45 : 1),
+                    in: Capsule()
+                )
+                .contentShape(Capsule())
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
             .accessibilityIdentifier("ride-detail.replay.toggle")
 
             Menu {
@@ -687,7 +695,14 @@ public struct RideDetailSyncedTimelineView: View {
                     }
                 }
             } label: {
-                Text(rateTitle(replayRate)).frame(minWidth: 52, minHeight: 44)
+                Text(rateTitle(replayRate))
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(RideHorizonTheme.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 52, minHeight: 44)
+                    .background(RideHorizonTheme.secondaryButtonFill, in: Capsule())
+                    .contentShape(Capsule())
             }
             .accessibilityLabel(pevLocalizedText("ride_analytics.replay.rate"))
             .accessibilityValue(rateTitle(replayRate))

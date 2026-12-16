@@ -321,125 +321,233 @@ struct RideVideoExportSheet: View {
 
     var body: some View {
         let previewPoints = sharedPoints
+        let createDisabled =
+            exportTask == nil
+            && ((selectedClipURL == nil && frameCount == 0) || !options.hasTelemetry
+                || (options.route && previewPoints.isEmpty))
         NavigationStack {
-            Form {
-                if selectedClipURL == nil {
-                    Section(localizedAppText("ride_video.length")) {
-                        LabeledContent(localizedAppText("ride_video.recap"), value: durationText)
-                        Text(localizedAppText("ride_video.format"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                Section(localizedAppText("ride_video.clip")) {
-                    Button {
-                        showingClipPicker = true
-                    } label: {
-                        Label(
-                            selectedClipURL?.lastPathComponent ?? localizedAppText("ride_video.choose_clip"),
-                            systemImage: "film")
-                    }
-                    .accessibilityIdentifier("ride-video.choose-clip")
-                    if selectedClipURL != nil {
-                        LabeledContent(localizedAppText("ride_video.offset")) {
-                            TextField("ms", value: $clipOffsetMs, format: .number.grouping(.never))
-                                .multilineTextAlignment(.trailing)
-                                .accessibilityLabel(localizedAppText("ride_video.offset"))
-                            Text("ms")
-                        }
-                        Slider(value: $previewFraction, in: 0...1) { editing in
-                            if !editing { refreshClipPreview() }
-                        }
-                        .accessibilityLabel(localizedAppText("ride_video.sample_preview"))
-                        if let clipPreview {
-                            Image(decorative: clipPreview, scale: 1).resizable().scaledToFit().frame(maxHeight: 260)
-                                .accessibilityLabel(localizedAppText("ride_video.sample_preview"))
-                        }
-                        Button(localizedAppText("ride_video.preview")) { refreshClipPreview() }
-                            .disabled(exportTask != nil)
-                        Button(localizedAppText("ride_video.remove_clip")) {
-                            cancelExport()
-                            previewTask?.cancel()
-                            selectedClipURL = nil
-                            clipPreview = nil
-                            failure = nil
-                        }
-                    }
-                }
-                Section(localizedAppText("ride_video.gauges")) {
-                    Toggle(localizedAppText("ride_video.speed"), isOn: $options.speed)
-                    Toggle(localizedAppText("ride_video.headroom"), isOn: $options.headroom)
-                    Toggle(localizedAppText("ride_video.battery"), isOn: $options.battery)
-                    Toggle(localizedAppText("ride_video.route"), isOn: $options.route)
-                        .disabled(!routeIsComplete)
-                    if options.route {
-                        Picker(localizedAppText("ride_map.share_radius"), selection: $routeRadiusM) {
-                            ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
-                                Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(radius)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if selectedClipURL == nil {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HorizonSectionLabel(localizedAppText("ride_video.length"))
+                            HorizonFlatRow(title: localizedAppText("ride_video.recap")) {
+                                EmptyView()
+                            } trailing: {
+                                Text(durationText)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(RideHorizonTheme.peach)
+                                    .monospacedDigit()
                             }
-                        }
-                        .accessibilityIdentifier("ride-video.route-radius")
-                        Text(localizedAppText("ride_video.location_notice"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                        if previewPoints.isEmpty {
-                            Text(localizedAppText("ride_map.share_route_unavailable"))
-                                .font(.footnote).foregroundStyle(.secondary)
-                        } else {
-                            ShareRoutePreview(points: previewPoints)
-                                .frame(height: 136)
-                                .accessibilityLabel(localizedAppText("ride_map.share_preview"))
-                        }
-                        if routeIsSimplified && !previewPoints.isEmpty {
-                            Text(localizedAppText("ride_map.share_simplified"))
-                                .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityElement(children: .combine)
+                            Text(localizedAppText("ride_video.format"))
+                                .font(.footnote)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    if !routeIsComplete {
-                        Text(localizedAppText("ride_map.share_route_incomplete"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                Section {
-                    Text(localizedAppText("ride_video.privacy"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if let failure { Text(failure).foregroundStyle(.red) }
-                    if let outputURL {
-                        ShareLink(item: outputURL) {
-                            Label(localizedAppText("ride_video.share"), systemImage: "square.and.arrow.up")
-                        }
-                    } else {
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        HorizonSectionLabel(localizedAppText("ride_video.clip"))
                         Button {
-                            if exportTask != nil {
-                                cancelExport()
-                            } else if selectedClipURL != nil {
-                                startClipExport()
-                            } else {
-                                startExport()
-                            }
+                            showingClipPicker = true
                         } label: {
-                            if exportTask == nil {
-                                Label(
-                                    localizedAppText(
-                                        selectedClipURL == nil ? "ride_video.create" : "ride_video.create_derivative"),
-                                    systemImage: "video")
-                            } else {
-                                HStack {
-                                    ProgressView()
-                                    Text(localizedAppText("common.cancel"))
+                            HorizonFlatRow(
+                                title: selectedClipURL?.lastPathComponent ?? localizedAppText("ride_video.choose_clip")
+                            ) {
+                                Image(systemName: "film")
+                                    .foregroundStyle(RideHorizonTheme.peach)
+                                    .accessibilityHidden(true)
+                            } trailing: {
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("ride-video.choose-clip")
+
+                        if selectedClipURL != nil {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(localizedAppText("ride_video.offset"))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                                HorizonInputBox {
+                                    HStack(spacing: 8) {
+                                        TextField("ms", value: $clipOffsetMs, format: .number.grouping(.never))
+                                            .multilineTextAlignment(.trailing)
+                                            .foregroundStyle(RideHorizonTheme.ink)
+                                            .accessibilityLabel(localizedAppText("ride_video.offset"))
+                                        Text("ms")
+                                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    }
+                                    .frame(minHeight: 48)
                                 }
                             }
+                            Slider(value: $previewFraction, in: 0...1) { editing in
+                                if !editing { refreshClipPreview() }
+                            }
+                            .tint(RideHorizonTheme.peach)
+                            .accessibilityLabel(localizedAppText("ride_video.sample_preview"))
+                            if let clipPreview {
+                                Image(decorative: clipPreview, scale: 1)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxHeight: 260)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .accessibilityLabel(localizedAppText("ride_video.sample_preview"))
+                            }
+                            HorizonSecondaryButton(
+                                localizedAppText("ride_video.preview"),
+                                isEnabled: exportTask == nil
+                            ) {
+                                refreshClipPreview()
+                            }
+                            Button(role: .destructive) {
+                                cancelExport()
+                                previewTask?.cancel()
+                                selectedClipURL = nil
+                                clipPreview = nil
+                                failure = nil
+                            } label: {
+                                HorizonFlatRow(title: localizedAppText("ride_video.remove_clip")) {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(RideHorizonTheme.coral)
+                                        .accessibilityHidden(true)
+                                } trailing: {
+                                    EmptyView()
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .disabled(
-                            exportTask == nil
-                                && ((selectedClipURL == nil && frameCount == 0) || !options.hasTelemetry
-                                    || (options.route && previewPoints.isEmpty))
-                        )
-                        .accessibilityIdentifier("ride-video.create")
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HorizonSectionLabel(localizedAppText("ride_video.gauges"))
+                        VStack(spacing: 0) {
+                            gaugeToggleRow("ride_video.speed", isOn: $options.speed)
+                            gaugeToggleRow("ride_video.headroom", isOn: $options.headroom)
+                            gaugeToggleRow("ride_video.battery", isOn: $options.battery)
+                            gaugeToggleRow("ride_video.route", isOn: $options.route, isDisabled: !routeIsComplete)
+                        }
+
+                        if options.route {
+                            HorizonFlatRow(title: localizedAppText("ride_map.share_radius")) {
+                                EmptyView()
+                            } trailing: {
+                                Picker(localizedAppText("ride_map.share_radius"), selection: $routeRadiusM) {
+                                    ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
+                                        Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(radius)
+                                    }
+                                }
+                                .labelsHidden()
+                                .tint(RideHorizonTheme.peach)
+                                .accessibilityLabel(localizedAppText("ride_map.share_radius"))
+                                .accessibilityIdentifier("ride-video.route-radius")
+                            }
+
+                            Text(localizedAppText("ride_video.location_notice"))
+                                .font(.footnote)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if previewPoints.isEmpty {
+                                Text(localizedAppText("ride_map.share_route_unavailable"))
+                                    .font(.footnote)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                ShareRoutePreview(points: previewPoints)
+                                    .frame(height: 136)
+                                    .accessibilityLabel(localizedAppText("ride_map.share_preview"))
+                            }
+                            if routeIsSimplified && !previewPoints.isEmpty {
+                                Text(localizedAppText("ride_map.share_simplified"))
+                                    .font(.footnote)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if !routeIsComplete {
+                            Text(localizedAppText("ride_map.share_route_incomplete"))
+                                .font(.footnote)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        HorizonInfoBox(localizedAppText("ride_video.privacy"))
+                        if let failure {
+                            Text(failure)
+                                .font(.footnote)
+                                .foregroundStyle(RideHorizonTheme.coral)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let outputURL {
+                            ShareLink(item: outputURL) {
+                                Label(localizedAppText("ride_video.share"), systemImage: "square.and.arrow.up")
+                                    .font(.headline.weight(.bold))
+                                    .foregroundStyle(RideHorizonTheme.bannerInk)
+                                    .frame(maxWidth: .infinity, minHeight: 56)
+                                    .background(RideHorizonTheme.peach, in: RoundedRectangle(cornerRadius: 14))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                if exportTask != nil {
+                                    cancelExport()
+                                } else if selectedClipURL != nil {
+                                    startClipExport()
+                                } else {
+                                    startExport()
+                                }
+                            } label: {
+                                Group {
+                                    if exportTask == nil {
+                                        Label(
+                                            localizedAppText(
+                                                selectedClipURL == nil
+                                                    ? "ride_video.create" : "ride_video.create_derivative"),
+                                            systemImage: "video")
+                                    } else {
+                                        HStack(spacing: 8) {
+                                            ProgressView()
+                                                .tint(RideHorizonTheme.bannerInk)
+                                            Text(localizedAppText("common.cancel"))
+                                        }
+                                    }
+                                }
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(RideHorizonTheme.bannerInk)
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                                .background(
+                                    RideHorizonTheme.peach.opacity(createDisabled ? 0.45 : 1),
+                                    in: RoundedRectangle(cornerRadius: 14)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(createDisabled)
+                            .accessibilityIdentifier("ride-video.create")
+                        }
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
             }
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas.ignoresSafeArea())
+            .foregroundStyle(RideHorizonTheme.ink)
+            .tint(RideHorizonTheme.peach)
+            .horizonScreenCanvas()
             .navigationTitle(localizedAppText("ride_video.title"))
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
+                .scrollDismissesKeyboard(.interactively)
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -482,6 +590,22 @@ struct RideVideoExportSheet: View {
             cancelExport()
             refreshClipPreview()
         }
+    }
+
+    private func gaugeToggleRow(
+        _ labelKey: String,
+        isOn: Binding<Bool>,
+        isDisabled: Bool = false
+    ) -> some View {
+        HorizonFlatRow(title: localizedAppText(labelKey)) {
+            EmptyView()
+        } trailing: {
+            Toggle(localizedAppText(labelKey), isOn: isOn)
+                .labelsHidden()
+                .tint(RideHorizonTheme.peach)
+                .disabled(isDisabled)
+        }
+        .opacity(isDisabled ? 0.55 : 1)
     }
 
     private func startExport() {

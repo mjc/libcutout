@@ -203,15 +203,19 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(localizedAppText("charging.stop.title"))
                 .font(.headline)
+                .foregroundStyle(RideHorizonTheme.ink)
                 .accessibilityAddTraits(.isHeader)
             HStack {
                 Button {
                     model.chargingStops.dismiss()
                 } label: {
                     Text(localizedAppText("charging.stop.dismiss"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("charging.stop.dismiss")
                 Spacer()
                 Button {
@@ -222,15 +226,15 @@ struct ContentView: View {
                     navigate(to: .rideMap)
                 } label: {
                     Text(localizedAppText("charging.add"))
-                        .frame(minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(HorizonPeachActionStyle())
                 .accessibilityIdentifier("charging.stop.add")
             }
             .frame(minHeight: 44)
         }
         .padding(16)
         .background(RideHorizonTheme.cardSurface)
+        .overlay(alignment: .top) { RideHorizonTheme.divider.frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("charging.stop.prompt")
         .onAppear {

@@ -6,18 +6,34 @@ struct ShareRoutePrivacySettingsView: View {
     @AppStorage(ShareRoutePrivacySettings.radiusKey) private var endpointRadiusM = 200
 
     var body: some View {
-        Form {
-            Section {
-                Picker(localizedAppText("setup.share_privacy.radius"), selection: $endpointRadiusM) {
-                    ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
-                        Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(Int(radius))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HorizonSectionLabel(localizedAppText("setup.share_privacy"))
+
+                HorizonFlatRow(title: localizedAppText("setup.share_privacy.radius")) {
+                    EmptyView()
+                } trailing: {
+                    Picker(localizedAppText("setup.share_privacy.radius"), selection: $endpointRadiusM) {
+                        ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
+                            Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(Int(radius))
+                        }
                     }
+                    .labelsHidden()
+                    .tint(RideHorizonTheme.peach)
+                    .accessibilityLabel(localizedAppText("setup.share_privacy.radius"))
+                    .accessibilityIdentifier("setup.share-privacy.radius")
                 }
-                .accessibilityIdentifier("setup.share-privacy.radius")
-            } footer: {
-                Text(localizedAppText("setup.share_privacy.explanation"))
+
+                HorizonInfoBox(localizedAppText("setup.share_privacy.explanation"))
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
         }
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas.ignoresSafeArea())
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
+        .horizonScreenCanvas()
         .navigationTitle(localizedAppText("setup.share_privacy"))
         .onAppear {
             guard let storedRadius = UInt32(exactly: endpointRadiusM),

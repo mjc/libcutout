@@ -503,47 +503,59 @@ private struct VescInlineVehicleTypePicker: View {
     @State private var errorKey: String?
 
     var body: some View {
-        Form {
-            Section {
-                ForEach(userSelectableVehicleKinds(), id: \.self) { kind in
-                    Button {
-                        select(kind)
-                    } label: {
-                        HStack {
-                            Text(vescVehicleKindText(kind))
-                            Spacer()
-                            if currentKind == kind {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(RideHorizonTheme.peach)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSaving)
-                    .accessibilityAddTraits(currentKind == kind ? .isSelected : [])
-                    .accessibilityIdentifier("vesc.drivetrain.vehicle-type.\(kind)")
-                }
-            } header: {
-                Text(localizedAppText("device.type.choose"))
-            } footer: {
-                Text(localizedAppText("device.type.choose.explanation"))
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HorizonSectionLabel(localizedAppText("device.type.choose"))
 
-            if isSaving {
-                ProgressView()
+                VStack(spacing: 0) {
+                    ForEach(userSelectableVehicleKinds(), id: \.self) { kind in
+                        Button {
+                            select(kind)
+                        } label: {
+                            HorizonFlatRow(title: vescVehicleKindText(kind)) {
+                                EmptyView()
+                            } trailing: {
+                                if currentKind == kind {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(RideHorizonTheme.peach)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSaving)
+                        .accessibilityAddTraits(currentKind == kind ? .isSelected : [])
+                        .accessibilityIdentifier("vesc.drivetrain.vehicle-type.\(kind)")
+                    }
+                }
+
+                HorizonInfoBox(localizedAppText("device.type.choose.explanation"))
+
+                if isSaving {
+                    HStack {
+                        Spacer()
+                        ProgressView()
+                            .tint(RideHorizonTheme.peach)
+                        Spacer()
+                    }
+                }
+                if let errorKey {
+                    Text(localizedAppText(errorKey))
+                        .font(.footnote)
+                        .foregroundStyle(RideHorizonTheme.coral)
+                        .accessibilityIdentifier("vesc.drivetrain.vehicle-type.error")
+                }
             }
-            if let errorKey {
-                Text(localizedAppText(errorKey))
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("vesc.drivetrain.vehicle-type.error")
-            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
         }
         .navigationTitle(localizedAppText("device.type.edit"))
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas.ignoresSafeArea())
+        .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
         .horizonScreenCanvas()
         #if os(iOS)

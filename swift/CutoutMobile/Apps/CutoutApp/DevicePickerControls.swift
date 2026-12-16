@@ -95,20 +95,39 @@ private struct PickerDeviceDetails: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    if let name = row.advertisedName {
-                        LabeledContent(localizedAppText("picker.advertised_name"), value: name)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(spacing: 0) {
+                        if let name = row.advertisedName {
+                            detailPair(label: localizedAppText("picker.advertised_name"), value: name)
+                        }
+                        detailPair(label: localizedAppText("picker.device_identifier"), value: row.id)
                     }
-                    LabeledContent(localizedAppText("picker.device_identifier"), value: row.id)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HorizonSectionLabel(localizedAppText("picker.detection_details"))
+                        Text(row.subtitle)
+                            .font(.body)
+                            .foregroundStyle(RideHorizonTheme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(row.detail)
+                            .font(.subheadline)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                Section(localizedAppText("picker.detection_details")) {
-                    Text(row.subtitle)
-                    Text(row.detail)
-                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
             }
             .textSelection(.enabled)
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas.ignoresSafeArea())
+            .foregroundStyle(RideHorizonTheme.ink)
+            .horizonScreenCanvas()
             .navigationTitle(row.title)
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(localizedAppText("picker.capture_kind.done")) { dismiss() }
@@ -118,6 +137,22 @@ private struct PickerDeviceDetails: View {
         }
         .tint(RideHorizonTheme.peach)
         .accessibilityIdentifier("device-picker.device-details")
+    }
+
+    private func detailPair(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(RideHorizonTheme.mutedInk)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(value)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(RideHorizonTheme.peach)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
     }
 }
 
