@@ -1354,9 +1354,15 @@ class MainActivity : Activity() {
                 setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
                 addView(ui.text(getString(R.string.more_no_matching_tools, query), 15f, color = HorizonChromeColors.MUTED_INK))
                 addView(ui.space(12))
-                addView(HorizonScreenChrome.buildButton(this@MainActivity, getString(R.string.more_clear_search), primary = true) {
-                    moreSearchInput?.setText("")
-                }.apply { tag = "more.search.empty.clear" })
+                addView(
+                    HorizonScreenChrome.buildPrimaryButton(
+                        this@MainActivity,
+                        getString(R.string.more_clear_search),
+                        tag = "more.search.empty.clear",
+                    ) {
+                        moreSearchInput?.setText("")
+                    },
+                )
             }
             results.addView(emptyCard, LinearLayout.LayoutParams(-1, -2))
         }
