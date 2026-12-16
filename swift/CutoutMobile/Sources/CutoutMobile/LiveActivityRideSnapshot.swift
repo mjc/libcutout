@@ -403,7 +403,8 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         now: MonotonicMilliseconds? = nil,
         staleAfter staleThreshold: MonotonicMilliseconds = RideTelemetryFreshnessPolicy.staleAfter,
         rideDuration: MonotonicMilliseconds? = nil,
-        rideDistance: Distance? = nil
+        rideDistance: Distance? = nil,
+        useMetricUnits: Bool = false
     ) {
         let connectionState = Self.deriveConnectionState(
             identity: identity,
@@ -415,13 +416,14 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         self.glyph = glyph
         self.connectionState = connectionState
         self.sessionStatus = Self.statusValue(rideState: rideState, connectionState: connectionState)
-        self.speed = Self.speedValue(rideState: rideState, connectionState: connectionState)
+        self.speed = Self.speedValue(
+            rideState: rideState, connectionState: connectionState, useMetricUnits: useMetricUnits)
         self.battery = Self.batteryValue(telemetry: rideState.telemetry, connectionState: connectionState)
         self.packVoltage = Self.voltageValue(telemetry: rideState.telemetry, connectionState: connectionState)
         self.pwm = Self.pwmValue(rideState: rideState, connectionState: connectionState)
         self.mode = .deferred(label: localizedLiveActivityText("live_activity.label.mode"))
         self.duration = Self.durationValue(rideDuration)
-        self.distance = Self.distanceValue(rideDistance: rideDistance, speedUnit: rideState.speedUnit)
+        self.distance = Self.distanceValue(rideDistance: rideDistance, useMetricUnits: useMetricUnits)
         let instrumentKind: LiveActivityBalanceInstrumentKind
         if let deviceIdentity {
             switch deviceIdentity.protocol {
@@ -647,19 +649,21 @@ extension LiveActivityRideSnapshot {
 
     static func speedValue(
         rideState: EucRideScreenState,
-        connectionState: LiveActivityRideConnectionState
+        connectionState: LiveActivityRideConnectionState,
+        useMetricUnits: Bool
     ) -> LiveActivityRideValue {
-        rideState.displayState.speed.millimetersPerSecond
+        let unit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
+        return rideState.displayState.speed.millimetersPerSecond
             .map { speed in
                 value(
                     label: localizedLiveActivityText("live_activity.label.speed"),
-                    value: rideState.speedText,
-                    unit: rideState.speedUnit,
+                    value: RideUnits.speedText(millimetresPerSecond: Int64(speed), useMetricUnits: useMetricUnits),
+                    unit: unit,
                     normalizedProgress: RideUnits.speedValue(millimetersPerSecond: speed) / 50,
                     source: .liveTelemetry,
                     connectionState: connectionState
                 )
-            } ?? .unavailable(label: localizedLiveActivityText("live_activity.label.speed"), unit: rideState.speedUnit)
+            } ?? .unavailable(label: localizedLiveActivityText("live_activity.label.speed"), unit: unit)
     }
 
     static func batteryValue(
@@ -751,15 +755,15 @@ extension LiveActivityRideSnapshot {
 
     static func distanceValue(
         rideDistance: Distance?,
-        speedUnit: String
+        useMetricUnits: Bool
     ) -> LiveActivityRideValue {
-        let unit = distanceUnit(for: speedUnit)
+        let unit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         return
             rideDistance
             .map {
                 LiveActivityRideValue.available(
                     label: localizedLiveActivityText("live_activity.label.distance"),
-                    value: decimalString(fromMillimetres: $0.value, unit: unit, fractionDigits: 1),
+                    value: RideUnits.distanceText(millimetres: $0.value, useMetricUnits: useMetricUnits),
                     unit: unit,
                     source: .appLifecycle
                 )
@@ -924,16 +928,8 @@ extension LiveActivityRideSnapshot {
         RideUnits.temperatureText(millicelsius: value, fractionDigits: fractionDigits)
     }
 
-    static func decimalString<T: BinaryInteger>(fromMillimetres value: T, unit: String, fractionDigits: Int) -> String {
-        RideUnits.distanceText(millimetres: value, unit: unit, fractionDigits: fractionDigits)
-    }
-
     static func decimalString(_ value: Double, fractionDigits: Int) -> String {
         RideUnits.decimalString(value, fractionDigits: fractionDigits)
-    }
-
-    static func distanceUnit(for speedUnit: String) -> String {
-        RideUnits.distanceUnit(forSpeedUnit: speedUnit)
     }
 
     static func temperatureUnit() -> String {

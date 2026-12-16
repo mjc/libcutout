@@ -464,13 +464,29 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
         XCTAssertEqual(PevLiveActivityMetricRole.battery.accessibilitySortPriority(for: .reduceAcceleration), 0)
     }
 
-    func testDistanceValueUsesMilesRegardlessOfSpeedSpelling() {
+    func testMetricRideUsesMatchingSpeedAndTripUnitsWithoutRescalingTheGauge() {
+        let ride = liveRideState(
+            speed: 10_000,
+            telemetry: TelemetrySnapshot(at: MonotonicMilliseconds(1_000), speed: Speed(value: 10_000)))
+        let metric = LiveActivityRideSnapshot(
+            identity: .model(.aero), rideState: ride,
+            rideDistance: Distance(value: 1_000_000), useMetricUnits: true)
+        let imperial = LiveActivityRideSnapshot(
+            identity: .model(.aero), rideState: ride, rideDistance: Distance(value: 1_000_000))
+        XCTAssertEqual(metric.speed.value, "36.0")
+        XCTAssertEqual(metric.speed.unit, "km/h")
+        XCTAssertEqual(metric.speed.normalizedProgress, imperial.speed.normalizedProgress)
         XCTAssertEqual(
-            LiveActivityRideSnapshot.distanceValue(rideDistance: Distance(value: 1_000_000), speedUnit: "km/h"),
-            .available(label: "Distance", value: "0.6", unit: "mi", source: .appLifecycle))
+            metric.distance, .available(label: "Distance", value: "1.0", unit: "km", source: .appLifecycle))
         XCTAssertEqual(
-            LiveActivityRideSnapshot.distanceValue(rideDistance: Distance(value: 1_000_000), speedUnit: "kmh"),
-            .available(label: "Distance", value: "0.6", unit: "mi", source: .appLifecycle))
+            imperial.distance, .available(label: "Distance", value: "0.6", unit: "mi", source: .appLifecycle))
+    }
+
+    func testMetricRideKeepsUnavailableValuesDistinctFromZero() {
+        let ride = liveRideState(speed: nil, telemetry: TelemetrySnapshot(at: MonotonicMilliseconds(1_000)))
+        let metric = LiveActivityRideSnapshot(identity: .model(.aero), rideState: ride, useMetricUnits: true)
+        XCTAssertEqual(metric.speed, .unavailable(label: "Speed", unit: "km/h"))
+        XCTAssertEqual(metric.distance, .unavailable(label: "Distance", unit: "km"))
     }
 
     func testWheelOdometerDoesNotPopulateRecordingDistanceOrDuration() {

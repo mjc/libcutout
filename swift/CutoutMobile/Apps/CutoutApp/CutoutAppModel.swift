@@ -2964,7 +2964,8 @@ final class CutoutAppModel {
                 rideState: EucRideScreenState(phase: phase, displayState: displayed),
                 now: core.now(),
                 rideDuration: statistics.map { MonotonicMilliseconds($0.durationMilliseconds) },
-                rideDistance: statistics.map { Distance(value: $0.distanceMillimetres) }
+                rideDistance: statistics.map { Distance(value: $0.distanceMillimetres) },
+                useMetricUnits: rideDisplayPreferences.useMetricUnits
             )
         }
     }
