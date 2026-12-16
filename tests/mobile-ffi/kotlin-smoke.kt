@@ -5,10 +5,17 @@ import lol.cutout.smoke.checkSessionAndCameraBoundary
 import lol.cutout.smoke.checkEucCaptureReplay
 import lol.cutout.smoke.checkNativeGattQueue
 import lol.cutout.smoke.checkProductionSessionReplay
+import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailSampleInputDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
 import uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
+import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
+import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
+import uniffi.cutout_mobile_ffi.mobileProjectRideDetailCursor
 import uniffi.cutout_mobile_ffi.openRideDatabase
 import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
 import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
@@ -78,6 +85,33 @@ private fun checkRollingEfficiency() {
     }
 }
 
+private fun checkRideReplay() {
+    fun point(t: ULong, segment: UInt) =
+        MobileRideDetailSampleInputDto(t, 400_000_000, -105_000_000, 4_000, null, null, segment)
+    val timeline = mobileBuildRideDetailTimeline(
+        listOf(point(0uL, 0u), point(1_000uL, 0u), point(8_000uL, 1u)),
+    )
+    val events = listOf(MobileRideDetailListeningEventInputDto(1_500uL, "Saved title", "Artist"))
+    MobileRideDetailTimelineHandle(timeline, events).use { projection ->
+        MobileRideReplayClockHandle(timeline.totalDurationMs).use { clock ->
+            check(!clock.tick(0uL).playing)
+            clock.play(100uL)
+            check(clock.setRate(MobileRideReplayRateDto.DOUBLE, 600uL).elapsedMs == 500uL)
+            val paused = clock.pause(1_600uL)
+            check(!paused.playing && paused.elapsedMs == 2_500uL)
+            check(clock.tick(10_000uL) == paused)
+            val gap = projection.cursorAt(paused.elapsedMs)
+            check(gap.inGap && gap.speedMmPerS == null && gap.activeListeningEventIndex == 0u)
+            check(gap == mobileProjectRideDetailCursor(timeline, events, 2_500uL))
+            val earlier = projection.cursorAt(clock.seek(1_000uL, 10_000uL).elapsedMs)
+            check(!earlier.inGap && earlier.activeListeningEventIndex == null && earlier.speedMmPerS == 4_000)
+            clock.play(10_000uL)
+            val end = clock.tick(14_000uL)
+            check(!end.playing && end.elapsedMs == timeline.totalDurationMs)
+        }
+    }
+}
+
 fun main() {
     val storage = Files.createTempDirectory("cutout-kotlin-smoke-").toFile()
     try {
@@ -85,6 +119,8 @@ fun main() {
         println("PASS independent vehicle range settings after reopen")
         checkRollingEfficiency()
         println("PASS rolling efficiency, capacity, pause and recovery")
+        checkRideReplay()
+        println("PASS saved ride timing, gap cursor, and local listening marker")
         checkSessionAndCameraBoundary(storage)
         println("PASS session and camera boundary")
         checkCaptureHistoryBoundary(storage)

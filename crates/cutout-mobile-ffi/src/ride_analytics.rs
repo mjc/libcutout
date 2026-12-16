@@ -810,15 +810,76 @@ pub fn mobile_project_ride_detail_cursor(
     listening_events: Vec<MobileRideDetailListeningEventInputDto>,
     cursor_elapsed_ms: u64,
 ) -> MobileRideDetailCursorDto {
-    let mut core_timeline = RideDetailTimelineTrack::from(timeline);
-    let core_events: Vec<RideDetailListeningEventInput> =
-        listening_events.into_iter().map(Into::into).collect();
+    MobileRideDetailTimelineHandle::new(timeline, listening_events).cursor_at(cursor_elapsed_ms)
+}
+
+/// A saved ride's cursor inputs, prepared once per timeline and listening history revision.
+#[derive(uniffi::Object)]
+pub struct MobileRideDetailTimelineHandle {
+    timeline: RideDetailTimelineTrack,
+    events: Vec<RideDetailListeningEventInput>,
+    original_indices: Option<Vec<usize>>,
+}
+
+impl std::fmt::Debug for MobileRideDetailTimelineHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MobileRideDetailTimelineHandle")
+            .field("points", &self.timeline.points.len())
+            .field("events", &self.events.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[uniffi::export]
+impl MobileRideDetailTimelineHandle {
+    /// Prepare the timeline once. Only event times are needed to select a local song row.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new(
+        timeline: MobileRideDetailTimelineDto,
+        listening_events: Vec<MobileRideDetailListeningEventInputDto>,
+    ) -> Arc<Self> {
+        let mut timeline = RideDetailTimelineTrack::from(timeline);
+        let original_indices = normalize_cursor_order(&mut timeline);
+        // Do not retain a second copy of titles or artists in the replay handle.
+        let events = listening_events
+            .into_iter()
+            .map(|event| RideDetailListeningEventInput {
+                elapsed_ms: event.elapsed_ms,
+                track_title: String::new(),
+                artist: String::new(),
+            })
+            .collect();
+        Arc::new(Self {
+            timeline,
+            events,
+            original_indices,
+        })
+    }
+
+    /// Project one timestamp without transferring route and song lists again.
+    #[must_use]
+    pub fn cursor_at(&self, elapsed_ms: u64) -> MobileRideDetailCursorDto {
+        let mut cursor = project_ride_detail_cursor(&self.timeline, &self.events, elapsed_ms);
+        if let Some(indices) = &self.original_indices {
+            cursor.sample_index = cursor
+                .sample_index
+                .and_then(|index| indices.get(index as usize))
+                .and_then(|&index| u32::try_from(index).ok());
+        }
+        cursor.into()
+    }
+}
+
+// Production timelines are ordered and already carry gap boundaries from before thinning.
+// Preserve them. Only repair ordering and rebuild adjacency for unsorted caller input.
+fn normalize_cursor_order(core_timeline: &mut RideDetailTimelineTrack) -> Option<Vec<usize>> {
     let is_sorted = core_timeline
         .points
         .windows(2)
         .all(|pair| pair[1].elapsed_ms >= pair[0].elapsed_ms);
     if is_sorted {
-        return project_ride_detail_cursor(&core_timeline, &core_events, cursor_elapsed_ms).into();
+        return None;
     }
 
     let gap_limit = if core_timeline.gap_threshold_ms > 0 {
@@ -827,7 +888,10 @@ pub fn mobile_project_ride_detail_cursor(
         cutout_core::RIDE_DETAIL_GAP_THRESHOLD_MS
     };
     let mut indexed: Vec<(usize, RideDetailTimelinePoint)> =
-        core_timeline.points.into_iter().enumerate().collect();
+        std::mem::take(&mut core_timeline.points)
+            .into_iter()
+            .enumerate()
+            .collect();
     indexed.sort_by_key(|(_, point)| point.elapsed_ms);
     let mut prev: Option<(u64, u32)> = None;
     let mut sorted_points = Vec::with_capacity(indexed.len());
@@ -842,12 +906,7 @@ pub fn mobile_project_ride_detail_cursor(
         sorted_points.push(point);
     }
     core_timeline.points = sorted_points;
-    let mut cursor = project_ride_detail_cursor(&core_timeline, &core_events, cursor_elapsed_ms);
-    cursor.sample_index = cursor
-        .sample_index
-        .and_then(|sorted_idx| original_indices.get(sorted_idx as usize).copied())
-        .and_then(|orig_idx| u32::try_from(orig_idx).ok());
-    cursor.into()
+    Some(original_indices)
 }
 
 /// Aggregated ride metrics for one 7-day bucket in an 8-week series.
@@ -1285,7 +1344,9 @@ mod tests {
             },
         ];
 
+        let retained = MobileRideDetailTimelineHandle::new(timeline.clone(), events.clone());
         let in_gap = mobile_project_ride_detail_cursor(timeline.clone(), events.clone(), 9_000);
+        assert_eq!(retained.cursor_at(9_000), in_gap);
         assert!(in_gap.in_gap);
         assert_eq!(in_gap.speed_mm_per_s, None);
         assert_eq!(in_gap.latitude_e7, Some(400_009_000));
@@ -1314,6 +1375,8 @@ mod tests {
             scrubbed.elapsed_ms,
         );
         let on_sample = mobile_project_ride_detail_cursor(timeline, events, 1_500);
+        assert_eq!(retained.cursor_at(1_500), on_sample);
+        assert_eq!(retained.cursor_at(9_000), in_gap);
         assert_eq!(from_replay, on_sample);
         assert!(!on_sample.in_gap);
         assert_eq!(on_sample.sample_index, Some(1));
@@ -1389,7 +1452,11 @@ mod tests {
             gap_threshold_ms: 5_000,
         };
         // Exact match at elapsed_ms == 0 must point back to original index 1.
+        let retained = MobileRideDetailTimelineHandle::new(unsorted.clone(), Vec::new());
         let at_start = mobile_project_ride_detail_cursor(unsorted.clone(), Vec::new(), 0);
+        assert_eq!(retained.cursor_at(0), at_start);
+        assert_eq!(retained.cursor_at(10_000).sample_index, Some(0));
+        assert!(retained.cursor_at(5_000).in_gap);
         assert!(!at_start.in_gap);
         assert_eq!(at_start.sample_index, Some(1));
         // Midpoint inside the 10s segment break must report in_gap even though input flags were true.
