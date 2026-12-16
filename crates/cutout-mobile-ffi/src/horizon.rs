@@ -143,21 +143,15 @@ impl MobileRideEfficiencyTrackerHandle {
         pack_capacity_wh: Option<u32>,
         battery_observed_at_ms: Option<u64>,
     ) {
-        // A late speed packet must not refresh an old battery reading.
-        let battery_percent = battery_percent.filter(|_| {
-            battery_observed_at_ms
-                .and_then(|at| timestamp_ms.checked_sub(at))
-                .is_some_and(|age| age <= cutout_core::RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS)
-        });
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.record_sample(
+        inner.record_sample_with_battery(
             timestamp_ms,
             power_mw,
             speed_mm_per_s,
-            battery_percent,
+            battery_percent.zip(battery_observed_at_ms),
             pack_capacity_wh,
         );
     }
@@ -558,6 +552,28 @@ mod tests {
             .mode,
             MobileHorizonFootpadRidgeModeDto::Unavailable
         );
+    }
+
+    #[test]
+    fn range_expires_between_speed_packets_without_losing_efficiency() {
+        let tracker = MobileRideEfficiencyTrackerHandle::new();
+        tracker.record_sample(0, 720_000, 50_000, Some(50), Some(900), Some(0));
+        tracker.record_sample(5_000, 720_000, 50_000, Some(50), Some(900), Some(0));
+        let ready = tracker.projection(5_000, false);
+        assert!(ready.estimated_range_meters.is_some());
+        let expired = tracker.projection(5_001, false);
+        assert_eq!(expired.estimated_range_meters, None);
+        assert_eq!(expired.wh_per_mile_tenths, ready.wh_per_mile_tenths);
+        assert_eq!(expired.wh_per_km_tenths, ready.wh_per_km_tenths);
+        tracker.record_sample(6_000, 720_000, 50_000, Some(0), Some(900), Some(6_000));
+        assert_eq!(
+            tracker.projection(6_000, false).estimated_range_meters,
+            Some(0)
+        );
+        for observed_at in [None, Some(7_001)] {
+            tracker.record_sample(7_000, 720_000, 50_000, Some(50), Some(900), observed_at);
+            assert_eq!(tracker.projection(7_001, false), expired);
+        }
     }
 
     #[test]

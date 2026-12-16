@@ -114,6 +114,7 @@ pub struct RideEfficiencyTracker {
     energy_milliwatt_milliseconds: i128,
     distance_millimetres: u64,
     previous: Option<EfficiencySample>,
+    last_known_capacity_wh: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -121,7 +122,7 @@ struct EfficiencySample {
     timestamp_ms: u64,
     power_mw: i64,
     speed_mm_s: u32,
-    battery_percent: Option<u8>,
+    battery: Option<(u8, u64)>,
     pack_capacity_wh: Option<u32>,
 }
 
@@ -138,6 +139,7 @@ impl RideEfficiencyTracker {
             energy_milliwatt_milliseconds: 0,
             distance_millimetres: 0,
             previous: None,
+            last_known_capacity_wh: None,
         }
     }
 
@@ -146,7 +148,7 @@ impl RideEfficiencyTracker {
         *self = Self::new();
     }
 
-    /// Integrates one ordered sample. Invalid ordering and long gaps start a new segment.
+    /// Integrates a sample whose battery reading was taken at the same time.
     pub fn record_sample(
         &mut self,
         timestamp_ms: u64,
@@ -155,32 +157,58 @@ impl RideEfficiencyTracker {
         battery_percent: Option<u8>,
         pack_capacity_wh: Option<u32>,
     ) {
+        self.record_sample_with_battery(
+            timestamp_ms,
+            power_mw,
+            speed_mm_s,
+            battery_percent.map(|percent| (percent, timestamp_ms)),
+            pack_capacity_wh,
+        );
+    }
+
+    /// Integrates motion with an optional (battery percent, observation time in ms) reading.
+    pub fn record_sample_with_battery(
+        &mut self,
+        timestamp_ms: u64,
+        power_mw: i64,
+        speed_mm_s: u32,
+        battery: Option<(u8, u64)>,
+        pack_capacity_wh: Option<u32>,
+    ) {
+        if self
+            .previous
+            .is_some_and(|sample| timestamp_ms < sample.timestamp_ms)
+        {
+            return;
+        }
+        let pack_capacity_wh = pack_capacity_wh.filter(|wh| *wh > 0);
+        // A temporary loss of pack evidence affects range alone. Keep the last
+        // known rating solely to detect a different pack after the gap.
+        if let Some(wh) = pack_capacity_wh {
+            if self
+                .last_known_capacity_wh
+                .is_some_and(|previous| previous != wh)
+            {
+                self.reset();
+            }
+            self.last_known_capacity_wh = Some(wh);
+        }
         let current = EfficiencySample {
             timestamp_ms,
             power_mw,
             speed_mm_s,
-            battery_percent: battery_percent.filter(|v| *v <= 100),
-            pack_capacity_wh: pack_capacity_wh.filter(|v| *v > 0),
+            battery: battery.filter(|&(percent, at)| percent <= 100 && at <= timestamp_ms),
+            pack_capacity_wh,
         };
-        let Some(previous) = self.previous else {
-            self.previous = Some(current);
+        let Some(previous) = self.previous.replace(current) else {
             return;
         };
-        if previous.pack_capacity_wh != current.pack_capacity_wh {
-            self.reset();
-            self.previous = Some(current);
-            return;
-        }
-        let Some(elapsed) = timestamp_ms.checked_sub(previous.timestamp_ms) else {
-            self.previous = Some(current);
-            return;
-        };
+        let elapsed = timestamp_ms.saturating_sub(previous.timestamp_ms);
         if elapsed == 0
             || elapsed > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
             || speed_mm_s > 100_000
             || previous.speed_mm_s > 100_000
         {
-            self.previous = Some(current);
             return;
         }
         // Trapezoidal integration. Signed power includes regenerative contribution.
@@ -192,16 +220,16 @@ impl RideEfficiencyTracker {
         self.distance_millimetres = self
             .distance_millimetres
             .saturating_add(mean_speed.saturating_mul(elapsed) / 1000);
-        self.previous = Some(current);
     }
 
     /// Returns the current efficiency projection, rejecting stale samples.
     #[must_use]
     pub fn projection(&self, now_ms: u64, is_stale: bool) -> RideEfficiencyProjection {
+        let Some(sample) = self.previous else {
+            return unavailable_efficiency();
+        };
         if is_stale
-            || self.previous.is_none_or(|sample| {
-                now_ms.saturating_sub(sample.timestamp_ms) > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
-            })
+            || now_ms.saturating_sub(sample.timestamp_ms) > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
         {
             return unavailable_efficiency();
         }
@@ -214,13 +242,13 @@ impl RideEfficiencyTracker {
                 estimated_range_meters: None,
             };
         }
-        let Some(sample) = self.previous else {
-            return unavailable_efficiency();
-        };
+        let battery_percent = sample.battery.and_then(|(percent, at)| {
+            (now_ms.checked_sub(at)? <= RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS).then_some(percent)
+        });
         estimate_ride_efficiency(
             u64::try_from(energy_mwh).unwrap_or(u64::MAX),
             self.distance_millimetres,
-            sample.battery_percent,
+            battery_percent,
             sample.pack_capacity_wh,
             false,
         )
@@ -566,6 +594,34 @@ mod tests {
         );
         assert_eq!(
             estimate_ride_efficiency(50_000, 0, None, None, false).status,
+            RideEfficiencyStatus::Learning
+        );
+    }
+
+    #[test]
+    fn efficiency_survives_uncertain_capacity_but_resets_for_a_different_pack() {
+        let mut tracker = RideEfficiencyTracker::new();
+        for i in 0..=30 {
+            tracker.record_sample(i * 1_000, 720_000, 10_000, Some(50), None);
+        }
+        let measured = tracker.projection(30_000, false);
+        assert_eq!(measured.wh_per_km_tenths, Some(200));
+        assert_eq!(measured.wh_per_mile_tenths, Some(322));
+        assert_eq!(measured.estimated_range_meters, None);
+        for time in [31_000, 33_000] {
+            tracker.record_sample(time, 720_000, 10_000, Some(50), Some(900));
+            assert_eq!(
+                tracker.projection(time, false).estimated_range_meters,
+                Some(22_500)
+            );
+            tracker.record_sample(time + 1_000, 720_000, 10_000, Some(50), None);
+            // A delayed packet from before the conflict cannot restore range.
+            tracker.record_sample(time, 720_000, 10_000, Some(50), Some(900));
+            assert_eq!(tracker.projection(time + 1_000, false), measured);
+        }
+        tracker.record_sample(35_000, 720_000, 10_000, Some(50), Some(1_110));
+        assert_eq!(
+            tracker.projection(35_000, false).status,
             RideEfficiencyStatus::Learning
         );
     }
