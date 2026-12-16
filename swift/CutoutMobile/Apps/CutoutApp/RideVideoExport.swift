@@ -1,8 +1,10 @@
 import AVFoundation
+import CoreImage
 import CoreVideo
 import CutoutMobile
 import CutoutMobileFFI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RideVideoExportOptions: Equatable {
     var speed = true
@@ -18,10 +20,15 @@ struct RideVideoExportFrame: View {
     let cursor: MobileRideDetailCursorDto?
     let options: RideVideoExportOptions
     let points: [MobileRideMapRouteDisplayPoint]
+    var sourceFrame: CGImage? = nil
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             RideHorizonTheme.canvas
+            if let sourceFrame {
+                Image(decorative: sourceFrame, scale: 1)
+                    .resizable().scaledToFill().frame(width: 720, height: 1280).clipped()
+            }
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
                     Text("CUTOUT")
@@ -165,6 +172,91 @@ enum RideVideoExporter {
         }
     }
 
+    static func renderSelectedClip(
+        sourceURL: URL,
+        handle: MobileRideDetailTimelineHandle,
+        rideOffsetMs: Int64,
+        options: RideVideoExportOptions,
+        points: [MobileRideMapRouteDisplayPoint],
+        isCancelled: @escaping @MainActor () -> Bool
+    ) async throws -> URL {
+        let asset = AVURLAsset(url: sourceURL)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noFrames }
+        let transform = try await track.load(.preferredTransform)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(
+            track: track,
+            outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw ExportError.writerUnavailable }
+        reader.add(output)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ride-clip-\(UUID().uuidString).mp4")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(
+            mediaType: .video,
+            outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 720, AVVideoHeightKey: 1280,
+            ])
+        input.expectsMediaDataInRealTime = false
+        do {
+            guard writer.canAdd(input) else { throw ExportError.writerUnavailable }
+            let attributes = CVPixelBufferCreationAttributes(
+                pixelFormatType: CVPixelBufferPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+                size: CVImageSize(width: 720, height: 1280), compatibility: [.cgImage, .cgBitmapContext])
+            let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
+            try writer.start()
+            guard reader.startReading(), let pool = receiver.pixelBufferPool else {
+                throw reader.error ?? ExportError.writerUnavailable
+            }
+            var firstPresentation: CMTime?
+            var renderedCount = 0
+            let ciContext = CIContext()
+            while let sample = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
+                guard !isCancelled(), let pixel = CMSampleBufferGetImageBuffer(sample) else {
+                    throw CancellationError()
+                }
+                let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                if firstPresentation == nil {
+                    firstPresentation = pts
+                    writer.startSession(atSourceTime: .zero)
+                }
+                guard let firstPresentation else { throw ExportError.frameRender }
+                let sourceImage = CIImage(cvPixelBuffer: pixel).transformed(by: transform)
+                guard let cgImage = ciContext.createCGImage(sourceImage, from: sourceImage.extent) else {
+                    throw ExportError.frameRender
+                }
+                let relativeUs = CMTimeConvertScale(
+                    CMTimeSubtract(pts, firstPresentation), timescale: 1_000_000, method: .roundHalfAwayFromZero
+                ).value
+                guard relativeUs >= 0 else { throw ExportError.frameRender }
+                let cursor = handle.videoFrame(presentationUs: UInt64(relativeUs), rideOffsetMs: rideOffsetMs)
+                let view = RideVideoExportFrame(
+                    cursor: cursor, options: options, points: options.route ? points : [], sourceFrame: cgImage)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 1
+                guard let image = renderer.cgImage else { throw ExportError.frameRender }
+                let buffer = try makePixelBuffer(image, pool: pool)
+                let presentation = CMTimeSubtract(pts, firstPresentation)
+                try await receiver.append(buffer, with: presentation)
+                renderedCount += 1
+                await Task.yield()
+            }
+            guard renderedCount > 0, reader.status == .completed else { throw reader.error ?? ExportError.noFrames }
+            receiver.finish()
+            await writer.finishWriting()
+            guard !isCancelled(), writer.status == .completed else { throw writer.error ?? ExportError.finish }
+            return url
+        } catch {
+            if writer.status == .writing { writer.cancelWriting() }
+            reader.cancelReading()
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
     private static func makePixelBuffer(_ image: CGImage, pool: CVMutablePixelBuffer.Pool) throws
         -> CVReadOnlyPixelBuffer
     {
@@ -195,6 +287,11 @@ struct RideVideoExportSheet: View {
     @State private var outputURL: URL?
     @State private var failure: String?
     @State private var exportGeneration = UUID()
+    @State private var showingClipPicker = false
+    @State private var selectedClipURL: URL?
+    @State private var clipPreview: CGImage?
+    @State private var clipOffsetMs: Int64 = 0
+    @State private var previewGeneration = UUID()
 
     private var frameCount: Int { Int(handle.videoFrameCount()) }
     private var durationText: String { RideUnits.durationText(milliseconds: UInt64(frameCount * 1000 / 15)) }
@@ -206,6 +303,31 @@ struct RideVideoExportSheet: View {
                     LabeledContent(localizedAppText("ride_video.recap"), value: durationText)
                     Text(localizedAppText("ride_video.format"))
                         .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section(localizedAppText("ride_video.clip")) {
+                    Button {
+                        showingClipPicker = true
+                    } label: {
+                        Label(
+                            selectedClipURL?.lastPathComponent ?? localizedAppText("ride_video.choose_clip"),
+                            systemImage: "film")
+                    }
+                    .accessibilityIdentifier("ride-video.choose-clip")
+                    if selectedClipURL != nil {
+                        Stepper(value: $clipOffsetMs, in: -86_400_000...86_400_000, step: 100) {
+                            LabeledContent(
+                                localizedAppText("ride_video.offset"), value: String(format: "%+lld ms", clipOffsetMs))
+                        }
+                        if let clipPreview {
+                            Image(decorative: clipPreview, scale: 1).resizable().scaledToFit().frame(maxHeight: 260)
+                                .accessibilityLabel(localizedAppText("ride_video.sample_preview"))
+                        }
+                        Button(localizedAppText("ride_video.preview")) { refreshClipPreview() }
+                            .disabled(exportTask != nil)
+                        Button(localizedAppText("ride_video.create_derivative")) { startClipExport() }
+                            .disabled(exportTask != nil || !options.hasTelemetry)
+                            .accessibilityIdentifier("ride-video.create-derivative")
+                    }
                 }
                 Section(localizedAppText("ride_video.gauges")) {
                     Toggle(localizedAppText("ride_video.speed"), isOn: $options.speed)
@@ -253,11 +375,30 @@ struct RideVideoExportSheet: View {
                 }
             }
         }
-        .onDisappear { cancelExport() }
+        .onDisappear {
+            cancelExport()
+            if let selectedClipURL { try? FileManager.default.removeItem(at: selectedClipURL) }
+        }
+        .fileImporter(isPresented: $showingClipPicker, allowedContentTypes: [.movie], allowsMultipleSelection: false) {
+            result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            do {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let copy = FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "ride-source-\(UUID().uuidString).mov")
+                try FileManager.default.copyItem(at: url, to: copy)
+                if let selectedClipURL { try? FileManager.default.removeItem(at: selectedClipURL) }
+                selectedClipURL = copy
+                refreshClipPreview()
+            } catch { failure = localizedAppText("ride_video.failed") }
+        }
         .onChange(of: options) { _, _ in
             cancelExport()
             failure = nil
+            refreshClipPreview()
         }
+        .onChange(of: clipOffsetMs) { _, _ in refreshClipPreview() }
     }
 
     private func startExport() {
@@ -276,6 +417,58 @@ struct RideVideoExportSheet: View {
                     points: routePoints,
                     isCancelled: { Task.isCancelled }
                 )
+                guard generation == exportGeneration, !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: rendered)
+                    return
+                }
+                outputURL = rendered
+            } catch is CancellationError {
+                if generation == exportGeneration { failure = localizedAppText("ride_video.cancelled") }
+            } catch {
+                if generation == exportGeneration { failure = localizedAppText("ride_video.failed") }
+            }
+            if generation == exportGeneration { exportTask = nil }
+        }
+    }
+
+    private func refreshClipPreview() {
+        guard let selectedClipURL else { return }
+        let generation = UUID()
+        previewGeneration = generation
+        let sourceURL = selectedClipURL
+        let offset = clipOffsetMs
+        let previewOptions = options
+        Task {
+            do {
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: sourceURL))
+                generator.appliesPreferredTrackTransform = true
+                let cgImage = try await generator.image(at: .zero).image
+                guard generation == previewGeneration, sourceURL == selectedClipURL else { return }
+                guard let time = handle.videoFrameTimeUs(frameIndex: 0) else {
+                    clipPreview = cgImage
+                    return
+                }
+                let cursor = handle.videoFrame(presentationUs: time, rideOffsetMs: offset)
+                let frame = RideVideoExportFrame(
+                    cursor: cursor, options: previewOptions, points: previewOptions.route ? routePoints : [],
+                    sourceFrame: cgImage)
+                let renderer = ImageRenderer(content: frame)
+                renderer.scale = 0.25
+                if generation == previewGeneration { clipPreview = renderer.cgImage }
+            } catch { failure = localizedAppText("ride_video.failed") }
+        }
+    }
+
+    private func startClipExport() {
+        guard let selectedClipURL else { return }
+        failure = nil
+        let generation = UUID()
+        exportGeneration = generation
+        exportTask = Task {
+            do {
+                let rendered = try await RideVideoExporter.renderSelectedClip(
+                    sourceURL: selectedClipURL, handle: handle, rideOffsetMs: clipOffsetMs,
+                    options: options, points: routePoints, isCancelled: { Task.isCancelled })
                 guard generation == exportGeneration, !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: rendered)
                     return
