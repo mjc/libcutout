@@ -499,7 +499,7 @@ final class CutoutAppModel {
             try state.saveConnectionBatterySetup(token: token, draft: draft)
         }.value
         guard device.deviceSessionSnapshot?.connection.token == token else {
-            throw MobileBatterySetupError.stale
+            throw MobileBatterySetupError.Stale
         }
         applyBatterySetup(result)
         return result
@@ -513,7 +513,7 @@ final class CutoutAppModel {
             try state.resetConnectionBatterySetup(token: token, expectedRevision: expectedRevision)
         }.value
         guard device.deviceSessionSnapshot?.connection.token == token else {
-            throw MobileBatterySetupError.stale
+            throw MobileBatterySetupError.Stale
         }
         applyBatterySetup(result)
         return result

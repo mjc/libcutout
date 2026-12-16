@@ -321,11 +321,11 @@ struct BatteryCapacitySetupView: View {
 
     private static func errorKey(_ error: MobileBatterySetupError) -> String {
         switch error {
-        case .invalidInput: "battery.setup.error.invalid"
-        case .conflict: "battery.setup.error.conflict"
-        case .stale: "battery.setup.error.stale"
-        case .moving: "battery.setup.error.moving"
-        case .storage: "battery.setup.error.storage"
+        case .InvalidInput: "battery.setup.error.invalid"
+        case .Conflict: "battery.setup.error.conflict"
+        case .Stale: "battery.setup.error.stale"
+        case .Moving: "battery.setup.error.moving"
+        case .Storage: "battery.setup.error.storage"
         }
     }
 }
