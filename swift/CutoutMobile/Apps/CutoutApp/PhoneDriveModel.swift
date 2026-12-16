@@ -54,6 +54,7 @@ final class PhoneDriveModel {
             let snapshot: MobilePhoneDriveSnapshotDto
         }
         private var previewReceipts: [PreviewReceipt]?
+        private(set) var previewActivationFailure = ""
     #endif
 
     init(
@@ -292,6 +293,11 @@ final class PhoneDriveModel {
             activationError = false
             return true
         } catch {
+            #if DEBUG && targetEnvironment(simulator)
+                if isInputPreview {
+                    previewActivationFailure = "\(error) | \(snapshot.phase) | \(snapshot.availability)"
+                }
+            #endif
             activationError = true
             noteSettingsFailure()
             refresh()

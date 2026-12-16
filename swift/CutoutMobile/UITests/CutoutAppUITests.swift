@@ -10065,8 +10065,13 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertTrue(activate.isEnabled, phoneApp.debugDescription)
         activate.tap()
         let sheet = phoneElement("ride.phone-control.settings-sheet")
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), phoneApp.debugDescription)
-        XCTAssertFalse(phoneElement("ride.phone-control.activation-error").exists)
+        let failure = phoneElement("ride.phone-control.activation-error")
+        if !sheet.waitForNonExistence(timeout: 5) {
+            XCTFail(
+                failure.exists ? "Activation refused: \(failure.value ?? failure.label)" : phoneApp.debugDescription)
+            return
+        }
+        XCTAssertFalse(failure.exists)
         phoneApp.buttons["dashboard.nav.ride"].tap()
     }
 

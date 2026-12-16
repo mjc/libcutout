@@ -353,6 +353,10 @@ import Foundation
                         0, 0, 8, 52, 0, 0, 4, 216,
                         0, 0, 39, 16, 1, 242,
                     ]),
+                    // Complete the initial motor and app reads. Unknown signatures leave
+                    // the drivetrain and settings unavailable without holding the write slot.
+                    Self.vescFixtureFrame([14, 0x12, 0x34, 0x56, 0x78]),
+                    Self.vescFixtureFrame([17, 0x12, 0x34, 0x56, 0x78]),
                 ]
             }
             let firmware = Data([

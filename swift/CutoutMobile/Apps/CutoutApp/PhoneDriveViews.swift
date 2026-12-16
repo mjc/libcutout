@@ -368,6 +368,9 @@ struct PhoneDriveSettingsSheet: View {
             Text(localizedAppText("phone_control.activation_failed"))
                 .foregroundStyle(RideHorizonTheme.coral)
                 .accessibilityIdentifier("ride.phone-control.activation-error")
+                #if DEBUG && targetEnvironment(simulator)
+                    .accessibilityValue(model.previewActivationFailure)
+                #endif
         }
         if model.limitsError {
             Text(localizedAppText("phone_control.limits_failed"))
