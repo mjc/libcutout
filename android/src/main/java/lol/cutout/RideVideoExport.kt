@@ -2,8 +2,8 @@ package lol.cutout
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Canvas
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -102,6 +102,8 @@ internal class RideVideoExport(private val context: Context) {
         try {
             val format = MediaFormat.createVideoFormat(MIME, WIDTH, HEIGHT).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+                setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC)
+                setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                 setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
                 setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
@@ -160,27 +162,35 @@ internal class RideVideoExport(private val context: Context) {
             }
 
             bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(WIDTH * HEIGHT)
             val canvas = Canvas(bitmap)
             val canvasPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val routeSegments = rideVideoRouteSegments(timeline.points.mapIndexed { index, point ->
-                RideVideoRouteSample(
-                    point.latitudeE7?.toDouble(), point.longitudeE7?.toDouble(),
-                    index == 0 || point.connectedToPrevious,
-                )
-            })
+            val routeSegments = if (gauges.route) {
+                rideVideoRouteSegments(timeline.points.map { point ->
+                    RideVideoRouteSample(
+                        point.latitudeE7.toDouble(), point.longitudeE7.toDouble(), point.connectedToPrevious,
+                    )
+                })
+            } else {
+                emptyList()
+            }
             for (frame in 0 until frameCount) {
                 check(!canceled.get()) { "Export canceled" }
-                val presentationUs = handle.videoFrameTimeUs(frame.toUInt()) ?: continue
-                val cursor = handle.videoFrame(presentationUs, 0) ?: continue
+                val presentationUs = checkNotNull(handle.videoFrameTimeUs(frame.toUInt()))
+                val cursor = checkNotNull(handle.videoFrame(presentationUs, 0))
                 drawFrame(canvas, canvasPaint, cursor, routeSegments, gauges)
                 val inputIndex = nextInputBuffer()
                 val image = checkNotNull(codec.getInputImage(inputIndex)) { "Video encoder image buffer unavailable" }
                 try {
-                    bitmapToYuv420(bitmap, image)
+                    bitmap.getPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT)
+                    val planes = image.planes
+                    writeRideVideoPixels(
+                        pixels, WIDTH, HEIGHT, planes[0].layout(), planes[1].layout(), planes[2].layout(),
+                    )
                 } finally {
                     image.close()
                 }
-                codec.queueInputBuffer(inputIndex, 0, 0, frame.toLong() * 1_000_000L / FPS, 0)
+                codec.queueInputBuffer(inputIndex, 0, WIDTH * HEIGHT * 3 / 2, frame.toLong() * 1_000_000L / FPS, 0)
                 drain(false)
                 progress(((frame + 1) * 100 / frameCount).coerceIn(0, 100))
             }
@@ -268,6 +278,7 @@ internal class RideVideoExport(private val context: Context) {
         paint.strokeWidth = 8f
         canvas.drawPath(path, paint)
         paint.style = Paint.Style.FILL
+        if (cursor.inGap) return
         val current = cursor.latitudeE7?.let { lat -> cursor.longitudeE7?.let { lon -> lat.toDouble() to lon.toDouble() } }
         current?.let { point ->
             val x = 460f + ((point.second - minLon) / span * 150f).toFloat()
@@ -277,33 +288,7 @@ internal class RideVideoExport(private val context: Context) {
         }
     }
 
-    private fun bitmapToYuv420(bitmap: Bitmap, image: Image) {
-        val argb = IntArray(WIDTH * HEIGHT)
-        bitmap.getPixels(argb, 0, WIDTH, 0, 0, WIDTH, HEIGHT)
-        val planes = image.planes
-        val yPlane = planes[0]
-        val uPlane = planes[1]
-        val vPlane = planes[2]
-        for (row in 0 until HEIGHT) {
-            for (column in 0 until WIDTH) {
-                val color = argb[row * WIDTH + column]
-                val red = color shr 16 and 0xFF
-                val green = color shr 8 and 0xFF
-                val blue = color and 0xFF
-                putPlane(yPlane, row, column, ((66 * red + 129 * green + 25 * blue + 128) shr 8) + 16)
-                if (row % 2 == 0 && column % 2 == 0) {
-                    putPlane(uPlane, row / 2, column / 2, ((-38 * red - 74 * green + 112 * blue + 128) shr 8) + 128)
-                    putPlane(vPlane, row / 2, column / 2, ((112 * red - 94 * green - 18 * blue + 128) shr 8) + 128)
-                }
-            }
-        }
-    }
-
-    private fun putPlane(plane: Image.Plane, row: Int, column: Int, value: Int) {
-        val buffer = plane.buffer
-        val index = row * plane.rowStride + column * plane.pixelStride
-        if (index < buffer.limit()) buffer.put(index, value.coerceIn(0, 255).toByte())
-    }
+    private fun Image.Plane.layout() = RideVideoPlane(buffer, rowStride, pixelStride)
 
     fun share(file: File) {
         val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.exports", file)

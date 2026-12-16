@@ -1,7 +1,6 @@
 package lol.cutout
 
 import android.app.AlertDialog
-import android.app.ProgressDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -21,6 +20,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -136,7 +136,7 @@ class RideHistoryPanel(
     private var savedListScrollY = 0
     private var pendingRestoreScrollY: Int? = null
     private var pendingFocusRideKey: String? = null
-    private var rideVideoExportGeneration = 0
+    private var rideVideoDialog: AlertDialog? = null
     private var rideVideoExportCancellation: AtomicBoolean? = null
     private var lastListKey: ListRenderKey? = null
     private val rideRowsByKey = mutableMapOf<String, View>()
@@ -759,7 +759,7 @@ class RideHistoryPanel(
             detailTimeline?.let(::showRideVideoExport)
         }.apply {
             tag = "ride_video_export"
-            isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty()
+            isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty() && detailTimeline.totalDurationMs > 0uL
         }
         detailTopBar.addView(videoExport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)))
         detailContainer.addView(detailTopBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -931,6 +931,8 @@ class RideHistoryPanel(
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ride_video_generate, null)
             .create().also { dialog ->
+                rideVideoDialog = dialog
+                dialog.setOnDismissListener { if (rideVideoDialog === dialog) rideVideoDialog = null }
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val gauges = RideVideoGauges(speed.isChecked, headroom.isChecked, battery.isChecked, route.isChecked)
@@ -951,32 +953,32 @@ class RideHistoryPanel(
         gauges: RideVideoGauges,
     ) {
         cancelRideVideoExport()
-        val generation = ++rideVideoExportGeneration
         val handle = MobileRideDetailTimelineHandle(timeline, emptyList())
         val canceled = AtomicBoolean(false)
         rideVideoExportCancellation = canceled
-        val progress = ProgressDialog(context).apply {
-            setTitle(R.string.ride_video_generating)
-            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+        val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            setCancelable(false)
-            setButton(ProgressDialog.BUTTON_NEGATIVE, context.getString(R.string.cancel)) { _, _ ->
-                canceled.set(true)
-                rideVideoExportCancellation = null
-                rideVideoExportGeneration += 1
-            }
-            show()
+            setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12))
         }
+        rideVideoDialog = AlertDialog.Builder(context)
+            .setTitle(R.string.ride_video_generating)
+            .setView(progress)
+            .setCancelable(false)
+            .setNegativeButton(R.string.cancel) { _, _ ->
+                if (rideVideoExportCancellation === canceled) cancelRideVideoExport()
+            }
+            .show()
         RideVideoExport(context).generate(handle, timeline, gauges, canceled, { value ->
-            progress.progress = value
+            if (rideVideoExportCancellation === canceled) progress.progress = value
         }) { file ->
             handle.close()
-            if (generation != rideVideoExportGeneration) {
+            if (rideVideoExportCancellation !== canceled) {
                 file?.delete()
                 return@generate
             }
             rideVideoExportCancellation = null
-            progress.dismiss()
+            rideVideoDialog?.dismiss()
+            rideVideoDialog = null
             if (file == null) {
                 if (!canceled.get()) android.widget.Toast.makeText(context, R.string.ride_video_failed, android.widget.Toast.LENGTH_LONG).show()
                 return@generate
@@ -993,7 +995,8 @@ class RideHistoryPanel(
     private fun cancelRideVideoExport() {
         rideVideoExportCancellation?.set(true)
         rideVideoExportCancellation = null
-        rideVideoExportGeneration += 1
+        rideVideoDialog?.dismiss()
+        rideVideoDialog = null
     }
 
     private fun showShareRideDialog(
