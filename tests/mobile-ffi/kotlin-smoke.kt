@@ -5,10 +5,13 @@ import lol.cutout.smoke.checkSessionAndCameraBoundary
 import lol.cutout.smoke.checkEucCaptureReplay
 import lol.cutout.smoke.checkNativeGattQueue
 import lol.cutout.smoke.checkProductionSessionReplay
+import uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.openRideDatabase
+import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
+import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
 
 private fun checkRangePreference(path: String) {
     val kind = MobileVehicleKindDto.ELECTRIC_UNICYCLE
@@ -16,9 +19,10 @@ private fun checkRangePreference(path: String) {
         try {
             val defaults = database.rideDisplayPreferences("wheel-a", kind)
             check(defaults.showEstimatedRange)
+            check(!defaults.useMetricUnits)
             val hidden = defaults.copy(showEstimatedRange = false)
             check(database.saveRideDisplayPreferences("wheel-a", hidden) == hidden)
-            val visible = defaults.copy(showSessionStrip = false)
+            val visible = defaults.copy(showSessionStrip = false, useMetricUnits = true)
             check(database.saveRideDisplayPreferences("wheel-b", visible) == visible)
         } finally {
             database.shutdown()
@@ -30,6 +34,13 @@ private fun checkRangePreference(path: String) {
             val second = database.rideDisplayPreferences("wheel-b", kind)
             check(!first.showEstimatedRange && first.showSessionStrip)
             check(second.showEstimatedRange && !second.showSessionStrip)
+            check(!first.useMetricUnits && second.useMetricUnits)
+            val imperial = rideSpeedDisplayForUnits(10_000L, first.useMetricUnits)
+            check(imperial.text == "22.4" && imperial.unit == MobileRideDisplayUnitDto.MILES_PER_HOUR)
+            val metric = rideSpeedDisplayForUnits(10_000L, second.useMetricUnits)
+            check(metric.text == "36.0" && metric.unit == MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR)
+            val trip = rideDistanceDisplayForUnits(1_609_344L, second.useMetricUnits)
+            check(trip.text == "1.6" && trip.unit == MobileRideDisplayUnitDto.KILOMETRES)
             check(database.rideDisplayPreferences("wheel-a", kind) == first)
         } finally {
             database.shutdown()
