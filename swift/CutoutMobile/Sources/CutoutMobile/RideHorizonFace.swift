@@ -2188,47 +2188,71 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let projection = efficiencyProjection
         let value: String
         let accessible: String
+        var unit = ""
         if effectivelyStale {
             value = "—"
-            accessible = value
+            accessible = pevLocalizedText("ride.horizon.unavailable")
         } else if projection?.status == .learning {
-            value = "Learning…"
-            accessible = value
+            value = pevLocalizedText("ride.horizon.learning")
+            accessible = pevLocalizedText("ride.horizon.learning")
+        } else if projection?.status == .recovering {
+            value = pevLocalizedText("ride.horizon.recovering")
+            accessible = pevLocalizedText("ride.horizon.recovering")
         } else if projection?.status == .unavailable || projection == nil {
             value = "—"
-            accessible = value
+            accessible = pevLocalizedText("ride.horizon.unavailable")
         } else if distanceUnit == RideUnits.distanceUnitMetric, let tenths = projection?.whPerKmTenths {
-            value = String(format: "%.1f", Double(tenths) / 10)
-            accessible = "\(value) Wh/km"
+            value = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
+            unit = "Wh/km"
+            accessible = "\(value) \(pevLocalizedText("ride.horizon.efficiency.wh_per_kilometer"))"
         } else if let tenths = projection?.whPerMileTenths {
-            value = String(format: "%.1f", Double(tenths) / 10)
-            accessible = "\(value) Wh/mi"
+            value = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
+            unit = "Wh/mi"
+            accessible = "\(value) \(pevLocalizedText("ride.horizon.efficiency.wh_per_mile"))"
         } else {
             value = "—"
-            accessible = value
+            accessible = pevLocalizedText("ride.horizon.unavailable")
         }
         return RideHorizonSummaryMetric(
-            label: "Efficiency", value: value,
-            unit: accessible.contains("Wh/") ? (distanceUnit == RideUnits.distanceUnitMetric ? "Wh/km" : "Wh/mi") : "",
+            label: pevLocalizedText("ride.horizon.efficiency"), value: value,
+            unit: unit,
             accessibilityValue: accessible
         )
     }
 
     private func rangeMetric(compact: Bool, distanceUnit: String) -> RideHorizonSummaryMetric {
         let value: String
-        if !effectivelyStale, let meters = efficiencyProjection?.estimatedRangeMeters {
+        let accessible: String
+        if effectivelyStale || efficiencyProjection?.status == .unavailable || efficiencyProjection == nil {
+            value = "—"
+            accessible = pevLocalizedText("ride.horizon.unavailable")
+        } else if efficiencyProjection?.status == .recovering {
+            value = pevLocalizedText("ride.horizon.recovering")
+            accessible = pevLocalizedText("ride.horizon.recovering")
+        } else if efficiencyProjection?.status == .learning {
+            value = pevLocalizedText("ride.horizon.learning")
+            accessible = pevLocalizedText("ride.horizon.learning")
+        } else if let meters = efficiencyProjection?.estimatedRangeMeters {
             let distance = RideUnits.distanceText(
                 millimetres: UInt64(meters) * 1000,
                 unit: distanceUnit,
                 fractionDigits: 0
             )
-            value = distance
+            value = pevLocalizedText("ride.horizon.range.approximate_value", distance)
+            let spokenUnit =
+                distanceUnit == RideUnits.distanceUnitMetric
+                ? pevLocalizedText("ride.horizon.range.kilometers")
+                : pevLocalizedText("ride.horizon.range.miles")
+            accessible = pevLocalizedText("ride.horizon.range.approximately", distance, spokenUnit)
         } else {
             value = "—"
+            accessible = pevLocalizedText("ride.horizon.unavailable")
         }
         return RideHorizonSummaryMetric(
-            label: "Est. range", value: value, unit: value == "—" ? "" : distanceUnit,
-            accessibilityValue: value == "—" ? value : "\(value) \(distanceUnit)")
+            label: pevLocalizedText("ride.horizon.range"), value: value,
+            unit: value == "—" || efficiencyProjection?.status == .learning
+                || efficiencyProjection?.status == .recovering ? "" : distanceUnit,
+            accessibilityValue: accessible)
     }
 
     private func secondaryMetricColumn(

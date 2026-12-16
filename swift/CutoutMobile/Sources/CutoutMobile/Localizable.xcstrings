@@ -4567,6 +4567,72 @@
         }
       }
     },
+    "ride.horizon.efficiency": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Efficiency" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Eficiencia" } }
+      }
+    },
+    "ride.horizon.efficiency.wh_per_kilometer": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "watt-hours per kilometer" } },
+        "es": { "stringUnit": { "state": "translated", "value": "vatios-hora por kilómetro" } }
+      }
+    },
+    "ride.horizon.efficiency.wh_per_mile": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "watt-hours per mile" } },
+        "es": { "stringUnit": { "state": "translated", "value": "vatios-hora por milla" } }
+      }
+    },
+    "ride.horizon.learning": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Learning…" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Aprendiendo…" } }
+      }
+    },
+    "ride.horizon.recovering": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Recovering…" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Recuperando…" } }
+      }
+    },
+    "ride.horizon.unavailable": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unavailable" } },
+        "es": { "stringUnit": { "state": "translated", "value": "No disponible" } }
+      }
+    },
+    "ride.horizon.range": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Est. range" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Autonomía est." } }
+      }
+    },
+    "ride.horizon.range.approximate_value": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "≈%@" } },
+        "es": { "stringUnit": { "state": "translated", "value": "≈%@" } }
+      }
+    },
+    "ride.horizon.range.approximately": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Approximately %@ %@" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Aproximadamente %@ %@" } }
+      }
+    },
+    "ride.horizon.range.kilometers": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "kilometers" } },
+        "es": { "stringUnit": { "state": "translated", "value": "kilómetros" } }
+      }
+    },
+    "ride.horizon.range.miles": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "miles" } },
+        "es": { "stringUnit": { "state": "translated", "value": "millas" } }
+      }
+    },
     "ride.horizon.more_readings": {
       "localizations": {
         "en": {

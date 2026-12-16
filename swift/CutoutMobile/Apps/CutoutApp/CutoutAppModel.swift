@@ -1008,29 +1008,69 @@ final class CutoutAppModel {
         refreshBatterySetupWhenEvidenceChanges(from: displayState)
         guard phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
         else {
+            rideEfficiencyTracker.pause()
             return
         }
-        let observedAt = (telemetry.at ?? displayState.lastUpdate ?? core.now()).rawValue
+        let now = core.now()
+        let snapshotAt = telemetry.at ?? displayState.lastUpdate ?? now
+        let observedAt = snapshotAt.rawValue
         rideCockpitTracker.observeValues(
             values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry),
             observedAtMs: observedAt
         )
-        if let power = telemetry.powerPresentation.power?.value ?? telemetry.power?.value,
-            let speed = telemetry.speed?.value
-        {
-            rideEfficiencyTracker.recordSample(
-                timestampMs: observedAt,
-                powerMw: power,
-                speedMmPerS: RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: speed),
-                batteryPercent: (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated).map {
-                    UInt8(clamping: $0.value)
-                },
-                packCapacityWh: telemetry.packCapacityWh,
-                batteryObservedAtMs: (telemetry.batteryLevelReported == nil
-                    ? telemetry.batteryLevelEstimatedObservedAt
-                    : telemetry.batteryLevelReportedObservedAt)?.rawValue
-            )
+
+        let power = telemetry.powerPresentation.power ?? telemetry.power
+        let powerObservedAt: MonotonicMilliseconds?
+        let powerIsFresh: Bool
+        switch telemetry.powerPresentation {
+        case .calculatedPackCurrent, .calculated:
+            if let currentAt = telemetry.batteryCurrentObservedAt,
+                let voltageAt = telemetry.voltageObservedAt
+            {
+                powerObservedAt = MonotonicMilliseconds(max(currentAt.rawValue, voltageAt.rawValue))
+                powerIsFresh =
+                    RideDisplayPolicy.telemetryIsFresh(observedAt: currentAt, now: snapshotAt)
+                    && RideDisplayPolicy.telemetryIsFresh(observedAt: voltageAt, now: snapshotAt)
+            } else {
+                powerObservedAt = nil
+                powerIsFresh = false
+            }
+        case .estimated, .reported:
+            powerObservedAt = telemetry.powerObservedAt
+            powerIsFresh = RideDisplayPolicy.telemetryIsFresh(observedAt: powerObservedAt, now: snapshotAt)
+        case .unavailable:
+            powerObservedAt = telemetry.power == nil ? nil : telemetry.powerObservedAt
+            powerIsFresh =
+                telemetry.power != nil
+                && RideDisplayPolicy.telemetryIsFresh(observedAt: powerObservedAt, now: snapshotAt)
         }
+        let speedObservedAt = telemetry.speedObservedAt
+        guard telemetry.operatingState != .charging,
+            telemetry.chargeMode != .charging,
+            let power,
+            let powerObservedAt,
+            let speed = telemetry.speed,
+            let speedObservedAt,
+            powerIsFresh,
+            RideDisplayPolicy.telemetryIsFresh(observedAt: speedObservedAt, now: snapshotAt)
+        else {
+            rideEfficiencyTracker.pause()
+            if !isDemoActive { maybePersistGarageSnapshot(from: displayState, force: false) }
+            return
+        }
+        let sampleTimestamp = max(powerObservedAt.rawValue, speedObservedAt.rawValue)
+        rideEfficiencyTracker.recordSample(
+            timestampMs: sampleTimestamp,
+            powerMw: power.value,
+            speedMmPerS: RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: speed.value),
+            batteryPercent: (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated).map {
+                UInt8(clamping: $0.value)
+            },
+            packCapacityWh: telemetry.packCapacityWh,
+            batteryObservedAtMs: (telemetry.batteryLevelReported == nil
+                ? telemetry.batteryLevelEstimatedObservedAt
+                : telemetry.batteryLevelReportedObservedAt)?.rawValue
+        )
         if !isDemoActive { maybePersistGarageSnapshot(from: displayState, force: false) }
     }
 
