@@ -278,11 +278,7 @@ fn ride_display_preferences_failed_legacy_rebuild_rolls_back_schema_and_rows() {
                 "SELECT * FROM ride_display_preferences WHERE device_identity = 'wheel-preserved'",
             )
             .unwrap();
-        let columns: Vec<String> = statement
-            .column_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
         let values = statement
             .query_row([], |row| {
                 (0..columns.len())
