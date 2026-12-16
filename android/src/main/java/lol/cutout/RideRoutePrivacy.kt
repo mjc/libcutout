@@ -1,6 +1,7 @@
 package lol.cutout
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -178,6 +179,7 @@ internal class RideRoutePrivacyPanel(
                 text = context.getString(R.string.ride_share_privacy_radius, radius)
                 textSize = 16f
                 setTextColor(HorizonChromeColors.INK)
+                buttonTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 minimumHeight = ui.dp(52)
                 isChecked = radius == preferences.defaultRadiusMeters
             }, RadioGroup.LayoutParams(-1, -2))
