@@ -14,6 +14,7 @@ use cutout_core::{
     classify_route_intensity_tiers, compute_ride_detail_aggregates, compute_ride_history_rollup,
     compute_ride_personal_records, compute_weekly_ride_series, project_ride_detail_cursor,
 };
+use cutout_core::{RideReplayClock, RideReplayRate, RideReplayState};
 use cutout_ride_maps::{RouteDisplayBudget, RoutePrivacyPolicy};
 use libcutout_persistence::{RideId, RouteProjectionCancellation, StorageError};
 use uuid::Uuid;
@@ -255,6 +256,107 @@ impl From<MobileRideDetailTimelineDto> for RideDetailTimelineTrack {
             gap_count: value.gap_count,
             gap_threshold_ms: value.gap_threshold_ms,
         }
+    }
+}
+
+/// Speed of a saved ride's timeline, independent of any media player.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileRideReplayRateDto {
+    /// Half speed.
+    Half,
+    /// Recorded speed.
+    Normal,
+    /// Double speed.
+    Double,
+    /// Quadruple speed.
+    Quadruple,
+}
+
+impl From<MobileRideReplayRateDto> for RideReplayRate {
+    fn from(rate: MobileRideReplayRateDto) -> Self {
+        match rate {
+            MobileRideReplayRateDto::Half => Self::Half,
+            MobileRideReplayRateDto::Normal => Self::Normal,
+            MobileRideReplayRateDto::Double => Self::Double,
+            MobileRideReplayRateDto::Quadruple => Self::Quadruple,
+        }
+    }
+}
+
+/// Position to project through the same cursor used for manual scrubbing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideReplayStateDto {
+    /// Elapsed ride time in milliseconds, including gaps.
+    pub elapsed_ms: u64,
+    /// Whether the caller should schedule another display update.
+    pub playing: bool,
+    /// Selected timeline speed.
+    pub rate: MobileRideReplayRateDto,
+}
+
+impl From<RideReplayState> for MobileRideReplayStateDto {
+    fn from(state: RideReplayState) -> Self {
+        Self {
+            elapsed_ms: state.elapsed_ms,
+            playing: state.playing,
+            rate: match state.rate {
+                RideReplayRate::Half => MobileRideReplayRateDto::Half,
+                RideReplayRate::Normal => MobileRideReplayRateDto::Normal,
+                RideReplayRate::Double => MobileRideReplayRateDto::Double,
+                RideReplayRate::Quadruple => MobileRideReplayRateDto::Quadruple,
+            },
+        }
+    }
+}
+
+/// Clock scoped to one open saved ride. Supply monotonic milliseconds for all actions.
+#[derive(Debug, uniffi::Object)]
+pub struct MobileRideReplayClockHandle {
+    inner: Mutex<RideReplayClock>,
+}
+
+impl MobileRideReplayClockHandle {
+    fn clock(&self) -> std::sync::MutexGuard<'_, RideReplayClock> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[uniffi::export]
+impl MobileRideReplayClockHandle {
+    /// Create a paused clock for the saved timeline's full duration.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new(duration_ms: u64) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(RideReplayClock::new(duration_ms)),
+        })
+    }
+
+    /// Start or resume the ride, restarting at zero after completion.
+    pub fn play(&self, now_ms: u64) -> MobileRideReplayStateDto {
+        self.clock().play(now_ms).into()
+    }
+
+    /// Freeze position, including when leaving the detail screen.
+    pub fn pause(&self, now_ms: u64) -> MobileRideReplayStateDto {
+        self.clock().pause(now_ms).into()
+    }
+
+    /// Move the timeline to the requested ride timestamp.
+    pub fn seek(&self, elapsed_ms: u64, now_ms: u64) -> MobileRideReplayStateDto {
+        self.clock().seek(elapsed_ms, now_ms).into()
+    }
+
+    /// Change the playback rate at the current position.
+    pub fn set_rate(&self, rate: MobileRideReplayRateDto, now_ms: u64) -> MobileRideReplayStateDto {
+        self.clock().set_rate(rate.into(), now_ms).into()
+    }
+
+    /// Read the position at a monotonic display update.
+    pub fn tick(&self, now_ms: u64) -> MobileRideReplayStateDto {
+        self.clock().tick(now_ms).into()
     }
 }
 
@@ -1189,7 +1291,30 @@ mod tests {
         assert_eq!(in_gap.latitude_e7, Some(400_009_000));
         assert_eq!(in_gap.active_listening_event_index, Some(1));
 
+        // A timed cursor and a manual seek must resolve the same gap and song.
+        let replay = MobileRideReplayClockHandle::new(timeline.total_duration_ms);
+        assert!(!replay.tick(0).playing);
+        assert!(replay.play(100).playing);
+        assert_eq!(replay.tick(1_100).elapsed_ms, 1_000);
+        let rate = replay.set_rate(MobileRideReplayRateDto::Double, 1_100);
+        assert_eq!(rate.rate, MobileRideReplayRateDto::Double);
+        let timed = replay.tick(5_100);
+        assert_eq!(timed.elapsed_ms, 9_000);
+        assert_eq!(
+            mobile_project_ride_detail_cursor(timeline.clone(), events.clone(), timed.elapsed_ms),
+            in_gap
+        );
+        let paused = replay.pause(5_100);
+        assert_eq!(paused, replay.tick(60_000));
+        let scrubbed = replay.seek(1_500, 60_000);
+        assert!(!scrubbed.playing);
+        let from_replay = mobile_project_ride_detail_cursor(
+            timeline.clone(),
+            events.clone(),
+            scrubbed.elapsed_ms,
+        );
         let on_sample = mobile_project_ride_detail_cursor(timeline, events, 1_500);
+        assert_eq!(from_replay, on_sample);
         assert!(!on_sample.in_gap);
         assert_eq!(on_sample.sample_index, Some(1));
         assert_eq!(on_sample.speed_mm_per_s, Some(7_000));
