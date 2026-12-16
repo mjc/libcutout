@@ -55,7 +55,9 @@ internal class PhoneDriveRide(
     val gear = ui.icon(CutoutSymbol.GEAR, HorizonChromeColors.PEACH, 24).apply {
         tag = "ride.phone-control.settings"
         contentDescription = context.getString(R.string.tune_phone_control)
-        scaleType = android.widget.ImageView.ScaleType.CENTER
+        setPadding(ui.dp(14), ui.dp(16), ui.dp(14), ui.dp(16))
+        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         isFocusable = true
         setOnClickListener { open() }
     }
@@ -83,9 +85,10 @@ internal class PhoneDriveRide(
         }
     }
 
-    fun leave() {
+    fun leave(reason: MobilePhoneDriveCancelReasonDto = MobilePhoneDriveCancelReasonDto.NAVIGATION) {
         val previous = target ?: return
-        cancel(MobilePhoneDriveCancelReasonDto.NAVIGATION)
+        epoch++ // Also invalidate an in-flight settings dismissal.
+        cancel(reason)
         target = null
         if (dialog != null) {
             dialog?.dismiss()
@@ -106,6 +109,7 @@ internal class PhoneDriveRide(
         pending = null
         activating = false
         generation = null
+        tracking = false
         stopHeartbeat()
         controls?.let { removeView(it) }
         controls = null
@@ -232,6 +236,10 @@ internal class PhoneDriveRide(
             }
         }
         if (pads == null || !hasWindowFocus()) return super.dispatchTouchEvent(event)
+        if (event.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0) {
+            cancel(MobilePhoneDriveCancelReasonDto.TOUCH_CANCELLED)
+            return true
+        }
         pads.getLocationOnScreen(origin)
         val region = pads.region(event.rawX - origin[0], event.rawY - origin[1])
         val age = (SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0L)
@@ -262,9 +270,17 @@ internal class PhoneDriveRide(
                 if (event.pointerCount != 1) {
                     stopHeartbeat()
                     observe(MobilePhoneDriveContactsDto.Multiple, at)
-                } else if (region != single.region) {
-                    stopHeartbeat()
-                    observe(single.copy(region = region), at)
+                } else {
+                    // A batched move can cross the divide and return before dispatch.
+                    for (i in 0..event.historySize) {
+                        val sampled = if (i == event.historySize) region else pads.region(
+                            event.getHistoricalX(i) - pads.left, event.getHistoricalY(i) - pads.top)
+                        if (sampled != single.region) {
+                            stopHeartbeat()
+                            observe(single.copy(region = sampled), at)
+                            break
+                        }
+                    }
                 }
             }
         }
@@ -287,6 +303,7 @@ private class DrivePads(
 
     init {
         tag = if (buttons) "ride.phone-control.buttons" else "ride.phone-control.area"
+        layoutDirection = LAYOUT_DIRECTION_LTR
         orientation = HORIZONTAL
         if (buttons) {
             setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12))

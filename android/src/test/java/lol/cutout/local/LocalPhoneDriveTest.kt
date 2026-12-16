@@ -34,7 +34,7 @@ class LocalPhoneDriveTest {
         val app = activity.application as CutoutApplication
         app.bluetooth.observe(null)
         val demo = activity.demoControllerForTest()
-        fun idle() = shadowOf(activity.mainLooper).idle()
+        fun idle() = shadowOf(activity.mainLooper).idleFor(32, java.util.concurrent.TimeUnit.MILLISECONDS)
         fun click(parent: View, tag: String) {
             val view = requireNotNull(parent.findViewWithTag<View>(tag)) { tag }
             assertTrue(tag, view.performClick())
@@ -61,6 +61,7 @@ class LocalPhoneDriveTest {
         try {
             controller.windowFocusChanged(true)
             click(root, "demo_profile_eskate")
+            demo.pauseTicker()
             demo.setParked(true)
             NativeSurfaceCapture.save(root, "skate-ride")
             assertNull(root.findViewWithTag<View>("drive.BRAKE"))

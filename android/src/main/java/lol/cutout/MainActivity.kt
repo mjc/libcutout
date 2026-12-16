@@ -169,6 +169,9 @@ class MainActivity : Activity() {
         nestedToolbar.addView(nestedTitle, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
         rootContainer.addView(nestedToolbar, LinearLayout.LayoutParams(-1, -2))
         content = FrameLayout(this)
+        // Keep every pointer in a gesture with its first target, including across the dock.
+        rootContainer.isMotionEventSplittingEnabled = false
+        content.isMotionEventSplittingEnabled = false
         rootContainer.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         ride = RideDashboardView(this, onDisconnect = {
             if (demoController.isActive) exitDemoMode() else client.disconnect()
@@ -279,6 +282,7 @@ class MainActivity : Activity() {
             setMargins(0, ui.dp(6), 0, 0)
         })
         val rootWrapper = FrameLayout(this).apply {
+            isMotionEventSplittingEnabled = false
             addView(
                 rootContainer,
                 FrameLayout.LayoutParams(
@@ -329,6 +333,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume(); resumed = true
+        updateNavigation()
         client.observe(::render)
         loadGarageVehicles()
         loadRecordOnConnect()
@@ -346,7 +351,7 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         resumed = false
-        phoneDrive.cancel(MobilePhoneDriveCancelReasonDto.SCENE_INACTIVE)
+        phoneDrive.leave(MobilePhoneDriveCancelReasonDto.SCENE_INACTIVE)
         map?.onHostPause()
         super.onPause()
     }
@@ -1469,19 +1474,19 @@ class MainActivity : Activity() {
         } else {
             listOf(R.string.devices, R.string.map, R.string.more)
         }
-        bottomNavigation.removeAllViews()
-        visibleIds.forEach { id ->
-            val item = navigation[id] ?: return@forEach
-            bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        if (page == R.string.ride) {
+        val items = visibleIds.mapNotNull { navigation[it] }
+        if (page == R.string.ride && resumed) {
             val active = activePresentation()
             val token = active.session?.connection?.token
             val target = token?.let { DriveTarget(it, demoController.drive) }
             phoneDrive.bind(target, active.phoneDrive)
-            if (phoneDrive.hasSettings) {
-                bottomNavigation.addView(phoneDrive.gear, LinearLayout.LayoutParams(ui.dp(54), ui.dp(58)))
-            }
+        }
+        val gear = page == R.string.ride && phoneDrive.hasSettings
+        val count = items.size + if (gear) 1 else 0
+        if (bottomNavigation.childCount != count || items.indices.any { bottomNavigation.getChildAt(it) !== items[it] }) {
+            bottomNavigation.removeAllViews()
+            items.forEach { bottomNavigation.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+            if (gear) bottomNavigation.addView(phoneDrive.gear, LinearLayout.LayoutParams(ui.dp(54), ui.dp(58)))
         }
         val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
             else if (page == R.string.pack || page == R.string.vesc_debug) R.string.configuration

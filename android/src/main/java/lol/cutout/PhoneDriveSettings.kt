@@ -6,7 +6,7 @@ import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
-import android.view.WindowManager
+import android.view.WindowInsets
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import uniffi.cutout_mobile_ffi.MobilePhoneControlException
@@ -42,11 +42,15 @@ internal class PhoneDriveSettings(
         scroll.addView(column)
         scroll.setBackgroundColor(HorizonChromeColors.CANVAS)
         scroll.isFillViewport = true
+        scroll.setOnApplyWindowInsetsListener { view, insets ->
+            val padding = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+            insets
+        }
         setContentView(scroll)
         setOnDismissListener { closed(activation) }
         setOnShowListener {
             window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             load()
         }
     }
@@ -88,7 +92,7 @@ internal class PhoneDriveSettings(
             if (busy) return
             busy = true
             setEnabled(body, false)
-            val event = DriveEvent.Save(mode, throttle.field.text.toString(), brakes.field.text.toString())
+            val event = DriveEvent.Save(mode, throttle.amps(), brakes.amps())
             send(event) { result ->
                 if (!isShowing) return@send
                 busy = false
@@ -101,7 +105,7 @@ internal class PhoneDriveSettings(
                     status.setText(if (result.exceptionOrNull() is MobilePhoneControlException.InvalidLimits)
                         R.string.drive_bad_limits else R.string.drive_save_error)
                     status.visibility = View.VISIBLE
-                    status.post { scroll.requestChildFocus(body, status) }
+                    status.post { scroll.smoothScrollTo(0, (body.top + status.top - ui.dp(12)).coerceAtLeast(0)) }
                 }
             }
         }
@@ -137,8 +141,10 @@ internal class PhoneDriveSettings(
     }
 
     private class CurrentField(context: Context, label: Int, value: UInt, key: String) : LinearLayout(context) {
+        private val separator = java.text.DecimalFormatSymbols.getInstance().decimalSeparator
+        fun amps() = field.text.toString().replace(separator, '.')
         val field = HorizonScreenChrome.buildInputField(context, context.getString(label),
-            BigDecimal.valueOf(value.toLong(), 3).stripTrailingZeros().toPlainString(), "drive.$key.amps").apply {
+            BigDecimal.valueOf(value.toLong(), 3).stripTrailingZeros().toPlainString().replace('.', separator), "drive.$key.amps").apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             id = View.generateViewId()
         }
