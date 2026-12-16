@@ -372,7 +372,9 @@ class LocalGarageAndRideAnalyticsTest {
 
             val timelineView = RideDetailTimelineView(activity)
             val cursorUpdates = mutableListOf<Pair<Int?, Int?>>()
+            var cursorUpdatedAtMs = 0L
             timelineView.onCursorChanged = { cursor ->
+                cursorUpdatedAtMs = SystemClock.elapsedRealtime()
                 cursorUpdates += cursor.latitudeE7 to cursor.longitudeE7
             }
             timelineView.setTimeline(timeline, events)
@@ -422,9 +424,13 @@ class LocalGarageAndRideAnalyticsTest {
             assertEquals("Paused replay must hold its cursor", pausedAt, timelineView.currentCursor()?.cursorElapsedMs)
             rate.setSelection(2)
             assertTrue(playPause.performClick())
+            val resumedAtMs = cursorUpdatedAtMs
             ShadowSystemClock.advanceBy(Duration.ofMillis(500))
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals(pausedAt + 1_000uL, timelineView.currentCursor()?.cursorElapsedMs)
+            // Layout and draw callbacks can advance Robolectric's clock while the looper drains.
+            val frameDeltaMs = cursorUpdatedAtMs - resumedAtMs
+            assertTrue(frameDeltaMs >= 500L)
+            assertEquals(pausedAt + 2uL * frameDeltaMs.toULong(), timelineView.currentCursor()?.cursorElapsedMs)
             seekBar.progress = 2_000
             assertEquals("Seeking during replay pauses and updates the same cursor", 2_000uL, timelineView.currentCursor()?.cursorElapsedMs)
             assertTrue(playPause.performClick())
