@@ -193,7 +193,7 @@ class RideDashboardView(
     private var horizonDisclosureChevron: TextView? = null
     private var horizonMoreReadingsContainer: LinearLayout? = null
     private var horizonMoreReadingsExpanded = false
-    private var lastKnownHorizonTripText: String? = null
+    private var lastKnownHorizonTripMm: ULong? = null
     private var speedView: TextView? = null
     private var horizonUnitView: TextView? = null
     private var phoneSpeedReadback: MobilePhoneLocationReadbackDto? = null
@@ -353,7 +353,7 @@ class RideDashboardView(
         if (demoState == null) {
             loadingPreferencesTarget = null
             loadingPreferencesGeneration += 1
-            lastKnownHorizonTripText = null
+            lastKnownHorizonTripMm = null
         }
         demoState = state
         renderPresentation(state.presentation, null, null, state)
@@ -365,7 +365,7 @@ class RideDashboardView(
         vehicleNickname: String? = latestVehicleNickname,
     ) {
         if (demoState != null) {
-            lastKnownHorizonTripText = null
+            lastKnownHorizonTripMm = null
         }
         demoState = null
         renderPresentation(value, chargeEstimate, vehicleNickname, null)
@@ -390,7 +390,7 @@ class RideDashboardView(
         val tracker: MobileRideCockpitTracker? = if (activeDemo != null || !active || token == null) {
             cancelStalenessRefresh()
             if (activeDemo == null) {
-                lastKnownHorizonTripText = null
+                lastKnownHorizonTripMm = null
             }
             if (trackedAttemptToken != null) {
                 cockpitTracker?.reset()
@@ -421,7 +421,7 @@ class RideDashboardView(
                 if (previousPlatform != null && previousPlatform != token.platformIdentifier) {
                     customPreferencesLoaded = false
                     lastDefaultVehicleKind = null
-                    lastKnownHorizonTripText = null
+                    lastKnownHorizonTripMm = null
                 }
             }
             activeTracker
@@ -2084,27 +2084,15 @@ class RideDashboardView(
         activeDemo: DemoDashboardState?,
         telemetryFresh: Boolean,
     ): String {
-        val unavailable = context.getString(R.string.unavailable)
-        val recording = recordingForThisVehicle()
-        val stats = recording?.liveActivityStatistics
-        if (recording != null && recording.summary.pointCount > 0UL && stats != null) {
-            val recorded = RideMetricFormatting.rideDistance(context, stats.distanceMillimetres, displayPreferences.useMetricUnits)
-            lastKnownHorizonTripText = recorded
-            return recorded
-        }
-        if (activeDemo != null) {
-            val demoTrip = RideMetricFormatting.rideDistance(context, activeDemo.frame.tripDistanceMm, displayPreferences.useMetricUnits)
-            lastKnownHorizonTripText = demoTrip
-            return demoTrip
-        }
-        if (telemetryFresh && snapshot?.tripDistance != null) {
-            val boardTrip = boardDistanceText(snapshot.tripDistance)
-            if (boardTrip != unavailable) {
-                lastKnownHorizonTripText = boardTrip
-            }
-            return boardTrip
-        }
-        return lastKnownHorizonTripText ?: unavailable
+        val recorded = recordingForThisVehicle()
+            ?.takeIf { it.summary.pointCount > 0UL }
+            ?.liveActivityStatistics?.distanceMillimetres
+        val distance = recorded ?: activeDemo?.frame?.tripDistanceMm
+            ?: snapshot?.tripDistance?.value?.value?.takeIf { telemetryFresh }
+            ?: lastKnownHorizonTripMm
+            ?: return context.getString(R.string.unavailable)
+        lastKnownHorizonTripMm = distance
+        return RideMetricFormatting.rideDistance(context, distance, displayPreferences.useMetricUnits)
     }
 
     private fun setHorizonQuantity(view: TextView?, value: String) {

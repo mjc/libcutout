@@ -471,6 +471,12 @@ class LocalRideCockpitTest {
                             MobileValueQualityDto.KNOWN,
                             MobileVerificationStatusDto.HARDWARE_VERIFIED,
                         ),
+                        tripDistance = DistanceReading(
+                            Distance(3_218_688UL),
+                            MobileValueSourceDto.REPORTED,
+                            MobileValueQualityDto.KNOWN,
+                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
                         pwm = DutyCycle(350),
                         operatingState = RideOperatingState.RIDING,
                     ),
@@ -497,6 +503,13 @@ class LocalRideCockpitTest {
             val warning = tagged<View>(ride, "ride.cockpit.warning")
             assertEquals(View.VISIBLE, warning.visibility)
             assertTrue(hasText(warning, lostText))
+            assertEquals("2.0", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
+            ride.applyDisplayPreferences(
+                mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(useMetricUnits = true),
+            )
+            assertEquals("3.2", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
+            assertEquals("km", tagged<TextView>(ride, "ride.horizon.metric.trip.unit").text.toString())
+            assertEquals(context.getString(R.string.unavailable), speed.text.toString())
         } finally {
             controller.pause().stop().destroy()
         }
