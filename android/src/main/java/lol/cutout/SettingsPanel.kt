@@ -184,6 +184,7 @@ class SettingsPanel(
     private val batterySetupSubtitle = ui.text("", 13f, color = ui.muted).apply {
         tag = "settings.open-battery-setup.subtitle"
     }
+    private val batterySetupRow = ui.column().apply { tag = "settings.open-battery-setup.container" }
     private val batterySetupPanel = BatterySetupPanel(context, saveBatterySetup, resetBatterySetup) {
         route = TuneRoute.Root
         showCurrentRouteAndRestoreScroll()
@@ -350,8 +351,8 @@ class SettingsPanel(
                 onClick = onOpenRideDisplay,
             ),
         )
-        card.addView(ui.divider())
-        card.addView(horizonNavRow(
+        batterySetupRow.addView(ui.divider())
+        batterySetupRow.addView(horizonNavRow(
             title = ui.label("battery.setup.title"),
             subtitleView = batterySetupSubtitle,
             symbol = CutoutSymbol.PACK,
@@ -364,6 +365,7 @@ class SettingsPanel(
                 }
             },
         ))
+        card.addView(batterySetupRow)
         onThisPhoneSection.addView(card, LinearLayout.LayoutParams(-1, -2))
     }
 
@@ -405,12 +407,20 @@ class SettingsPanel(
         this.phoneAlarmPreferences = phoneAlarmPreferences
         this.rideDisplaySummary = rideDisplaySummary?.takeIf(String::isNotBlank)
         this.phoneControlAvailability = phoneControlAvailability
-        lastBatterySetup = presentation.batterySetup
-        currentBatteryToken = presentation.session?.connection?.token
-        batterySetupPanel.bind(
-            presentation.session?.connection?.token,
-            presentation.batterySetup,
-        )
+        val connection = presentation.session?.connection
+        val verifiedToken = if (connection?.token != null &&
+            connection.readiness == MobileConnectionReadinessDto.VERIFIED &&
+            connection.transport == MobileConnectionTransportStateDto.CONNECTED &&
+            presentation.batterySetup != null) connection.token else null
+        val tokenChanged = currentBatteryToken != verifiedToken
+        if (tokenChanged && route == TuneRoute.BatterySetup) {
+            route = TuneRoute.Root
+            showCurrentRouteAndRestoreScroll()
+        }
+        currentBatteryToken = verifiedToken
+        lastBatterySetup = presentation.batterySetup.takeIf { verifiedToken != null }
+        batterySetupPanel.bind(verifiedToken, lastBatterySetup)
+        batterySetupRow.visibility = if (verifiedToken != null) View.VISIBLE else View.GONE
         batterySetupSubtitle.text = batterySetupSummary(presentation.batterySetup)
         renderVehicleSetup(presentation)
     }

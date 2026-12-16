@@ -76,6 +76,8 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             panel.findViewWithTag<View>("battery.setup.back").performClick()
             panel.findViewWithTag<View>("tune.open-battery-setup").performClick()
             assertEquals(View.VISIBLE, editor.visibility)
+            panel.renderTuneContext(replay)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("settings.open-battery-setup.container").visibility)
         } finally {
             host.pause().stop().destroy()
         }
