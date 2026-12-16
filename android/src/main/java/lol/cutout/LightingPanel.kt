@@ -1,5 +1,6 @@
 package lol.cutout
 
+import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.app.TimePickerDialog
 import android.content.Context
@@ -15,6 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
@@ -317,6 +319,14 @@ class LightingPanel(
         val mode = selectedMode ?: modeFor(state.playback)
         val solidPlayback = mode == LightingMode.COLOR &&
             (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid)
+        val effectTempoMs = when (mode) {
+            LightingMode.MUSIC -> 680L
+            LightingMode.EFFECTS -> {
+                val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed?.toInt() ?: 127
+                (1800L - (1560L * (255 - speed) / 255L)).coerceAtLeast(240L)
+            }
+            LightingMode.COLOR -> 1000L
+        }
 
         mainCard.addView(
             ColorStripSampleView(
@@ -325,6 +335,9 @@ class LightingPanel(
                 green = if (solidPlayback) state.green.toInt() else NEUTRAL_PREVIEW_CHANNEL,
                 blue = if (solidPlayback) state.blue.toInt() else NEUTRAL_PREVIEW_CHANNEL,
                 powerOn = state.powerOn,
+                solidMode = mode == LightingMode.COLOR,
+                brightness = state.brightness.toInt(),
+                tempoMs = effectTempoMs,
             ).apply {
                 tag = "lighting.sample_strip"
                 contentDescription = if (solidPlayback) {
@@ -332,9 +345,26 @@ class LightingPanel(
                 } else {
                     context.getString(R.string.lighting_preview_unavailable)
                 }
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(76))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(84))
             },
         )
+        if (mode != LightingMode.COLOR) {
+            mainCard.addView(
+                ui.text(
+                    if (mode == LightingMode.MUSIC) {
+                        "Controller microphone · Sample rhythm"
+                    } else {
+                        "Tempo preview · The strip sets the colors"
+                    },
+                    12f,
+                    color = HorizonChromeColors.MUTED_INK,
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(0, ui.dp(6), 0, 0)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
         mainCard.addView(ui.space(18))
 
         val effectPending = isFieldPending(commandStatus, confirmed) { it.playback == state.playback }
@@ -936,14 +966,20 @@ class LightingPanel(
         card.addView(ui.space(8))
         value.presets.forEach { preset ->
             val summary = presetSummary(preset.requested)
-            val row = ui.column().apply {
+            val row = ui.row().apply {
                 tag = "lighting.preset.${preset.name}"
-                setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-                background = ui.rounded(14)
+                setPadding(0, ui.dp(12), 0, ui.dp(12))
+                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
                 isClickable = true
                 isFocusable = true
-                addView(ui.text(preset.name, 16f, true))
-                addView(ui.text(summary, 13f, color = ui.muted))
+                addView(
+                    ui.column().apply {
+                        addView(ui.text(preset.name, 16f, true))
+                        addView(ui.text(summary, 13f, color = ui.muted))
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
                 contentDescription = context.getString(R.string.lighting_preset_accessibility, preset.name, summary)
                 setOnClickListener { client.applyPreset(preset) }
                 setOnLongClickListener {
@@ -958,21 +994,37 @@ class LightingPanel(
             }
             card.addView(
                 row,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = ui.dp(8)
-                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
+            card.addView(HorizonScreenChrome.buildDivider(context))
         }
         val name = EditText(context).apply {
             hint = ui.label("lighting.preset.name")
+            setTextColor(HorizonChromeColors.INK)
+            setHintTextColor(HorizonChromeColors.MUTED_INK)
+            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+            minimumHeight = ui.dp(48)
+            background = HorizonScreenChrome.roundedDrawable(
+                context,
+                HorizonChromeColors.INPUT_FILL,
+                HorizonChromeColors.INPUT_BORDER,
+                radiusDp = 12f,
+                strokeDp = 1f,
+            )
             setSingleLine(true)
             contentDescription = ui.label("lighting.preset.name")
         }
         card.addView(
             ui.row().apply {
-                addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                setPadding(0, ui.dp(12), 0, 0)
                 addView(
-                    ui.action(ui.label("lighting.save")) {
+                    name,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = ui.dp(10)
+                    },
+                )
+                addView(
+                    ui.action(ui.label("lighting.save"), primary = true) {
                         client.savePreset(name.text.toString())
                         name.text.clear()
                     }.apply { tag = "lighting.preset.save" },
@@ -1160,51 +1212,112 @@ class LightingPanel(
     }
 }
 
-/** Static illustrative LED strip. Effects and music use neutral gray because their colors are unknown. */
+/** Illustrative LED strip: dual glowing sine strands for solid color or equalizer meters for effects/music. */
 private class ColorStripSampleView(
     context: Context,
     private val red: Int,
     private val green: Int,
     private val blue: Int,
     private val powerOn: Boolean,
+    private val solidMode: Boolean = true,
+    private val brightness: Int = 100,
+    private val tempoMs: Long = 1000L,
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backgroundRect = RectF()
+    private val barRect = RectF()
+    private var phase = 0f
+    private var animator: ValueAnimator? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!solidMode && powerOn && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            animator = ValueAnimator.ofFloat(0f, (2.0 * PI).toFloat()).apply {
+                duration = tempoMs.coerceAtLeast(240L)
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener {
+                    phase = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        animator?.cancel()
+        animator = null
+        super.onDetachedFromWindow()
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+        val density = resources.displayMetrics.density
+        val outputFactor = if (powerOn) (brightness.coerceIn(0, 100) / 100f) else 0f
+
+        if (!solidMode) {
+            val count = 30
+            val padX = 8f * density
+            val usableW = (w - padX * 2f).coerceAtLeast(1f)
+            val step = usableW / (count - 1).coerceAtLeast(1)
+            val barWidth = 4f * density
+            val radius = 2f * density
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(0xAA, 0xA6, 0xB2)
+            paint.alpha = (outputFactor * 255f).toInt()
+            for (index in 0 until count) {
+                val base = (11f + 38f * sin(index * 0.33).let { it * it }.toFloat()) * density * 0.9f
+                val pulse = if (powerOn && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    0.55f + 0.45f * sin(phase + index * 0.55f)
+                } else {
+                    1f
+                }
+                val barHeight = (base * pulse).coerceAtMost(h * 0.85f)
+                val cx = padX + index * step
+                barRect.set(cx - barWidth * 0.5f, (h - barHeight) * 0.5f, cx + barWidth * 0.5f, (h + barHeight) * 0.5f)
+                canvas.drawRoundRect(barRect, radius, radius, paint)
+            }
+            paint.alpha = 255
+            return
+        }
+
         backgroundRect.set(0f, 0f, w, h)
         paint.color = Color.rgb(22, 18, 28)
         paint.style = Paint.Style.FILL
-        canvas.drawRoundRect(backgroundRect, 16f * resources.displayMetrics.density, 16f * resources.displayMetrics.density, paint)
+        canvas.drawRoundRect(backgroundRect, 16f * density, 16f * density, paint)
 
-        val count = 24
-        val padX = w * 0.08f
+        val count = 30
+        val padX = w * 0.06f
         val usableW = w - padX * 2f
         val dotColor = Color.rgb(red.coerceIn(0, 255), green.coerceIn(0, 255), blue.coerceIn(0, 255))
-        val density = resources.displayMetrics.density
-        val radius = 3.2f * density
+        val radius = 3.0f * density
         paint.shader = android.graphics.RadialGradient(w * .5f, h * .55f, w * .48f,
-            intArrayOf(Color.argb(if (powerOn) 65 else 18, red, green, blue), Color.TRANSPARENT), null, android.graphics.Shader.TileMode.CLAMP)
+            intArrayOf(Color.argb((outputFactor * 72f).toInt().coerceAtLeast(if (powerOn) 16 else 0), red, green, blue), Color.TRANSPARENT), null, android.graphics.Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
         paint.color = dotColor
-        paint.alpha = if (powerOn) 255 else 72
+        val rowOffset = 15f * density
         for (index in 0 until count) {
             val t = index.toFloat() / (count - 1)
             val x = padX + usableW * t
-            val y = h * 0.5f + sin(t * 2.0 * PI).toFloat() * (h * 0.22f)
-            if (powerOn) {
-                paint.alpha = 55
-                canvas.drawCircle(x, y, radius * 3.4f, paint)
-                paint.alpha = 120
-                canvas.drawCircle(x, y, radius * 2f, paint)
-                paint.alpha = 255
+            val y = h * 0.38f + sin((index - 3) / 4.0).toFloat() * (h * 0.16f)
+            for (yPos in floatArrayOf(y, y + rowOffset)) {
+                if (powerOn && outputFactor > 0f) {
+                    paint.alpha = (55 * outputFactor).toInt()
+                    canvas.drawCircle(x, yPos, radius * 3.2f, paint)
+                    paint.alpha = (120 * outputFactor).toInt()
+                    canvas.drawCircle(x, yPos, radius * 1.9f, paint)
+                    paint.alpha = (255 * outputFactor).toInt()
+                } else {
+                    paint.alpha = 72
+                }
+                canvas.drawCircle(x, yPos, radius, paint)
             }
-            canvas.drawCircle(x, y, radius, paint)
         }
         paint.alpha = 255
     }

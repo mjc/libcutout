@@ -179,10 +179,11 @@ struct LightingPlaybackControls: View {
 
                 HStack {
                     Label(localizedAppText("lighting.speed"), systemImage: "speedometer")
+                        .foregroundStyle(RideHorizonTheme.ink)
                     Spacer()
                     Text(localizedAppText("lighting.percent", Int64(((255 - speed) * 100 / 255).rounded())))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 Slider(
                     value: Binding(
@@ -237,10 +238,11 @@ struct LightingPlaybackControls: View {
                 .accessibilityIdentifier("lighting.music-effect")
                 HStack {
                     Label(localizedAppText("lighting.sensitivity"), systemImage: "mic")
+                        .foregroundStyle(RideHorizonTheme.ink)
                     Spacer()
                     Text(localizedAppText("lighting.percent", Int64(sensitivity)))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 Slider(value: $sensitivity, in: 0...100, step: 1) {
                     Text(localizedAppText("lighting.microphone_sensitivity"))
@@ -249,9 +251,7 @@ struct LightingPlaybackControls: View {
                 }
                 .tint(RideHorizonTheme.peach)
                 .accessibilityIdentifier("lighting.music-sensitivity")
-                Button(localizedAppText("lighting.stop_music")) { model.stopMusic() }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity)
+                HorizonSecondaryButton(localizedAppText("lighting.stop_music")) { model.stopMusic() }
                     .accessibilityIdentifier("lighting.stop-music")
             }
         }

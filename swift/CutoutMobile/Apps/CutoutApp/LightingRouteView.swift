@@ -111,6 +111,7 @@ struct LightingRouteView: View {
     private var readyControls: some View {
         VStack(alignment: .leading, spacing: 0) {
             LightingPowerToggle(model: model)
+            LightingPreviewSurface(model: model, page: page)
             LightingModeRow(selection: $page)
             LightingControlSurface(model: model, page: page, hue: $hue, saturation: $saturation)
             LightingBrightnessControl(brightness: $brightness, isEnabled: model.isReady, onCommit: commitBrightness)
@@ -438,6 +439,47 @@ private struct LightingQuickSwatch: Identifiable, Equatable {
 }
 
 /// Illustrative sample of the selected color along a strip; does not claim live controller geometry.
+private struct LightingPreviewSurface: View {
+    let model: LightingRouteModel
+    let page: LightingControlPage
+
+    private var effectTempoSeconds: Double {
+        if page == .music {
+            return 0.68
+        }
+        let speed: Double
+        if case .effect(_, let currentSpeed) = model.requestedPlayback {
+            speed = Double(255 - currentSpeed)
+        } else {
+            speed = 127
+        }
+        return max(0.24, 1.8 - (1.56 * speed) / 255.0)
+    }
+
+    var body: some View {
+        Group {
+            switch page {
+            case .color:
+                LightingIllustrativeColorStrip(
+                    red: model.requestedRed,
+                    green: model.requestedGreen,
+                    blue: model.requestedBlue,
+                    brightness: model.requestedBrightness,
+                    isPoweredOn: model.requestedPowerOn
+                )
+            case .effects, .music:
+                LightingMeterPreview(
+                    isMusic: page == .music,
+                    brightness: model.requestedBrightness,
+                    isPoweredOn: model.requestedPowerOn,
+                    tempoSeconds: effectTempoSeconds
+                )
+            }
+        }
+        .padding(.vertical, 12)
+    }
+}
+
 private struct LightingIllustrativeColorStrip: View {
     let red: UInt8
     let green: UInt8
@@ -457,7 +499,7 @@ private struct LightingIllustrativeColorStrip: View {
         GeometryReader { proxy in
             let width = max(proxy.size.width, 1)
             let height = max(proxy.size.height, 1)
-            let dotCount = 24
+            let dotCount = 30
             let horizontalInset: CGFloat = 10
             let usableWidth = max(width - horizontalInset * 2, 1)
             let outputOpacity = isPoweredOn ? Double(brightness) / 100 : 0
@@ -476,19 +518,74 @@ private struct LightingIllustrativeColorStrip: View {
                 ForEach(0..<dotCount, id: \.self) { index in
                     let progress = Double(index) / Double(max(dotCount - 1, 1))
                     let x = horizontalInset + usableWidth * progress
-                    let y = height * (0.5 + sin((Double(index) - 3.0) / 4.0) * 0.24)
+                    let baseY = height * (0.39 + sin((Double(index) - 3.0) / 4.0) * 0.17)
                     Circle()
                         .fill(sampleColor)
-                        .frame(width: 8, height: 8)
+                        .frame(width: 7, height: 7)
                         .shadow(color: sampleColor.opacity(0.78), radius: 5)
                         .opacity(outputOpacity)
-                        .position(x: x, y: y)
+                        .position(x: x, y: baseY)
+                    Circle()
+                        .fill(sampleColor)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: sampleColor.opacity(0.78), radius: 5)
+                        .opacity(outputOpacity)
+                        .position(x: x, y: baseY + 18)
                 }
             }
         }
-        .frame(height: 82)
+        .frame(height: 84)
         .accessibilityHidden(true)
         .accessibilityIdentifier("lighting.illustrative-strip")
+    }
+}
+
+private struct LightingMeterPreview: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isMusic: Bool
+    let brightness: UInt8
+    let isPoweredOn: Bool
+    let tempoSeconds: Double
+
+    private static let meterFill = Color(red: 0xAA / 255.0, green: 0xA6 / 255.0, blue: 0xB2 / 255.0)
+
+    var body: some View {
+        VStack(spacing: 6) {
+            TimelineView(.animation(paused: !isPoweredOn || reduceMotion)) { context in
+                let elapsed = (!isPoweredOn || reduceMotion) ? 0 : context.date.timeIntervalSinceReferenceDate
+                Canvas { graphics, size in
+                    let count = 30
+                    let horizontalInset: CGFloat = 8
+                    let usableWidth = max(size.width - horizontalInset * 2, 1)
+                    let step = usableWidth / CGFloat(max(count - 1, 1))
+                    let opacity = isPoweredOn ? Double(brightness) / 100.0 : 0.0
+                    let phaseSpeed = (2.0 * .pi) / max(tempoSeconds, 0.24)
+                    for index in 0..<count {
+                        let baseHeight = 11.0 + 38.0 * pow(sin(Double(index) * 0.33), 2)
+                        let pulse = 0.55 + 0.45 * sin(elapsed * phaseSpeed + Double(index) * 0.55)
+                        let barHeight = CGFloat(baseHeight * (reduceMotion ? 1.0 : pulse))
+                        let x = horizontalInset + CGFloat(index) * step - 2
+                        let y = (size.height - barHeight) * 0.5
+                        let rect = CGRect(x: x, y: y, width: 4, height: barHeight)
+                        graphics.fill(
+                            Path(roundedRect: rect, cornerRadius: 2),
+                            with: .color(Self.meterFill.opacity(opacity))
+                        )
+                    }
+                }
+                .frame(height: 84)
+            }
+            Text(
+                isMusic
+                    ? "Controller microphone · Sample rhythm"
+                    : "Tempo preview · The strip sets the colors"
+            )
+            .font(.caption)
+            .foregroundStyle(RideHorizonTheme.mutedInk)
+            .multilineTextAlignment(.center)
+        }
+        .accessibilityHidden(true)
+        .accessibilityIdentifier("lighting.meter-preview")
     }
 }
 
@@ -500,13 +597,6 @@ private struct LightingColorControls: View {
 
     var body: some View {
         LightingCard {
-            LightingIllustrativeColorStrip(
-                red: model.requestedRed,
-                green: model.requestedGreen,
-                blue: model.requestedBlue,
-                brightness: model.requestedBrightness,
-                isPoweredOn: model.requestedPowerOn
-            )
             HStack(spacing: 12) {
                 ForEach(LightingQuickSwatch.defaults) { swatch in
                     let isSelected =
