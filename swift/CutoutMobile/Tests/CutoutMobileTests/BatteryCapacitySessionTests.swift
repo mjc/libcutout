@@ -72,6 +72,47 @@ final class BatteryCapacitySessionTests: XCTestCase {
         XCTAssertGreaterThan(projection.estimatedRangeMeters ?? 0, 0)
     }
 
+    func testRangeNeedsCapacityWhileEfficiencyRemainsAvailable() {
+        let tracker = MobileRideEfficiencyTrackerHandle()
+        recordSteadyRide(on: tracker, capacityWh: nil)
+
+        let projection = tracker.projection(nowMs: 30_000, isStale: false)
+        XCTAssertEqual(projection.status, .ready)
+        XCTAssertNotNil(projection.whPerKmTenths)
+        XCTAssertNil(projection.estimatedRangeMeters)
+    }
+
+    func testPackCapacityChangeChangesRangeWithoutChangingMeasuredEfficiency() {
+        let baselineTracker = MobileRideEfficiencyTrackerHandle()
+        recordSteadyRide(on: baselineTracker, capacityWh: 900)
+        let baseline = baselineTracker.projection(nowMs: 30_000, isStale: false)
+
+        let replacementTracker = MobileRideEfficiencyTrackerHandle()
+        recordSteadyRide(on: replacementTracker, capacityWh: 1_800)
+        let replacement = replacementTracker.projection(nowMs: 30_000, isStale: false)
+
+        XCTAssertEqual(baseline.status, .ready)
+        XCTAssertEqual(replacement.status, .ready)
+        XCTAssertEqual(replacement.whPerKmTenths, baseline.whPerKmTenths)
+        XCTAssertEqual(
+            replacement.estimatedRangeMeters,
+            (baseline.estimatedRangeMeters ?? 0) * 2
+        )
+    }
+
+    private func recordSteadyRide(
+        on tracker: MobileRideEfficiencyTrackerHandle,
+        capacityWh: UInt32?
+    ) {
+        for second in 0...30 {
+            tracker.recordSample(
+                timestampMs: UInt64(second * 1_000), powerMw: 720_000,
+                speedMmPerS: 10_000, batteryPercent: 50, packCapacityWh: capacityWh,
+                batteryObservedAtMs: UInt64(second * 1_000)
+            )
+        }
+    }
+
     func testStandaloneJbdReportsSeriesTopologyWithoutVehiclePackCapacity() throws {
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(
