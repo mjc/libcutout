@@ -13,7 +13,8 @@ pub(super) const SCHEMA: &str = "
         tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
         show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
         alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500),
-        show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1))
+        show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1)),
+        use_metric_units INTEGER NOT NULL DEFAULT 0 CHECK (use_metric_units IN (0, 1))
     );
     CREATE TABLE IF NOT EXISTS horizon_scene_preferences (
         device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
@@ -32,6 +33,17 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
         connection.execute_batch(
             "ALTER TABLE ride_display_preferences
              ADD COLUMN show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1));",
+        )?;
+    }
+    let has_metric_units: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('ride_display_preferences') WHERE name = 'use_metric_units')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_metric_units {
+        connection.execute_batch(
+            "ALTER TABLE ride_display_preferences
+             ADD COLUMN use_metric_units INTEGER NOT NULL DEFAULT 0 CHECK (use_metric_units IN (0, 1));",
         )?;
     }
     let table_sql: Option<String> = connection
@@ -55,11 +67,12 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
                  tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
                  show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
                  alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500),
-                 show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1))
+                 show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1)),
+                 use_metric_units INTEGER NOT NULL DEFAULT 0 CHECK (use_metric_units IN (0, 1))
              );
              INSERT INTO ride_display_preferences_migrated
-                 (device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range)
-             SELECT device_identity, 'horizon', palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range
+                 (device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range, use_metric_units)
+             SELECT device_identity, 'horizon', palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range, use_metric_units
                FROM ride_display_preferences;
              DROP TABLE ride_display_preferences;
              ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;",
@@ -105,6 +118,7 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
             1,
             0,
         ),
+        ("use_metric_units".to_owned(), "INTEGER".to_owned(), 1, 0),
     ];
     if columns != expected {
         return Err(StorageError::InvalidDatabaseIdentity);
@@ -120,6 +134,7 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
         sql.contains("'horizon'")
             && !sql.contains("'fused'")
             && !sql.contains("show_envelope_ribbon")
+            && sql.contains("CHECK (use_metric_units IN (0, 1))")
     }) {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
@@ -255,6 +270,7 @@ struct StoredRideDisplayRow {
     tiles_csv: String,
     show_session_strip: i64,
     show_estimated_range: i64,
+    use_metric_units: i64,
     alarm_headroom_permille: i64,
 }
 
@@ -264,7 +280,7 @@ fn query_device_row(
 ) -> Result<Option<StoredRideDisplayRow>, StorageError> {
     connection
         .query_row(
-            "SELECT face_style, palette, tiles_csv, show_session_strip, show_estimated_range, alarm_headroom_permille
+            "SELECT face_style, palette, tiles_csv, show_session_strip, show_estimated_range, use_metric_units, alarm_headroom_permille
                FROM ride_display_preferences
               WHERE device_identity = ?1",
             [device_identity],
@@ -275,7 +291,8 @@ fn query_device_row(
                     tiles_csv: row.get(2)?,
                     show_session_strip: row.get(3)?,
                     show_estimated_range: row.get(4)?,
-                    alarm_headroom_permille: row.get(5)?,
+                    use_metric_units: row.get(5)?,
+                    alarm_headroom_permille: row.get(6)?,
                 })
             },
         )
@@ -321,6 +338,7 @@ fn load_for_device(
         "ride display show_estimated_range",
         row.show_estimated_range,
     )?;
+    let use_metric_units = decode_flag("ride display use_metric_units", row.use_metric_units)?;
     let alarm_headroom_permille = u16::try_from(row.alarm_headroom_permille).map_err(|_| {
         StorageError::InvalidStoredValue {
             field: "ride display alarm headroom",
@@ -342,6 +360,7 @@ fn load_for_device(
         tiles,
         show_session_strip,
         show_estimated_range,
+        use_metric_units,
         alarm_headroom_permille,
     })
 }
@@ -356,14 +375,15 @@ fn save_for_device(
     let affected_rows = connection.execute(
         "INSERT INTO ride_display_preferences
              (device_identity, face_style, palette, tiles_csv,
-              show_session_strip, show_estimated_range, alarm_headroom_permille)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+              show_session_strip, show_estimated_range, use_metric_units, alarm_headroom_permille)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(device_identity) DO UPDATE SET
              face_style = excluded.face_style,
              palette = excluded.palette,
              tiles_csv = excluded.tiles_csv,
              show_session_strip = excluded.show_session_strip,
              show_estimated_range = excluded.show_estimated_range,
+             use_metric_units = excluded.use_metric_units,
              alarm_headroom_permille = excluded.alarm_headroom_permille",
         rusqlite::params![
             device_identity,
@@ -372,6 +392,7 @@ fn save_for_device(
             tiles_csv,
             i64::from(normalized.show_session_strip),
             i64::from(normalized.show_estimated_range),
+            i64::from(normalized.use_metric_units),
             i64::from(normalized.alarm_headroom_permille),
         ],
     )?;

@@ -22,6 +22,7 @@ fn ride_display_preferences_round_trip_per_device_and_reopen() {
         ],
         show_session_strip: false,
         show_estimated_range: false,
+        use_metric_units: true,
         alarm_headroom_permille: 250,
     };
 
@@ -69,6 +70,12 @@ fn ride_display_preferences_round_trip_per_device_and_reopen() {
             .unwrap()
             .show_estimated_range
     );
+    assert!(
+        reopened
+            .ride_display_preferences("wheel-a", VehicleKind::ElectricUnicycle)
+            .unwrap()
+            .use_metric_units
+    );
     reopened.shutdown().unwrap();
 }
 
@@ -86,6 +93,7 @@ fn ride_display_preferences_adds_range_visibility_to_existing_current_schema() {
         ],
         show_session_strip: false,
         show_estimated_range: false,
+        use_metric_units: false,
         alarm_headroom_permille: 240,
     };
     {
@@ -132,7 +140,77 @@ fn ride_display_preferences_adds_range_visibility_to_existing_current_schema() {
         migrated.show_estimated_range,
         "legacy rows default to showing existing range"
     );
+    assert!(
+        !migrated.use_metric_units,
+        "legacy rows default to imperial units"
+    );
     reopened.shutdown().unwrap();
+}
+
+#[test]
+fn ride_display_preferences_adds_metric_choice_without_changing_range_choice() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("ride-metric-units-migration.sqlite");
+    let saved = RideDisplayPreferences {
+        face_style: RideFaceStyle::Horizon,
+        palette: RidePalette::TrailPine,
+        tiles: vec![
+            RideTelemetryTileKind::Power,
+            RideTelemetryTileKind::TripDistance,
+        ],
+        show_session_strip: false,
+        show_estimated_range: false,
+        use_metric_units: false,
+        alarm_headroom_permille: 225,
+    };
+    {
+        let db = RideDatabase::open(&db_path).unwrap();
+        db.save_ride_display_preferences("wheel-kept", saved.clone())
+            .unwrap();
+        db.shutdown().unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE ride_display_preferences RENAME TO ride_display_preferences_new;
+             CREATE TABLE ride_display_preferences (
+                 device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+                 face_style TEXT NOT NULL CHECK (face_style IN ('horizon')),
+                 palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
+                 tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
+                 show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
+                 alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500),
+                 show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1))
+             );
+             INSERT INTO ride_display_preferences
+                 (device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range)
+             SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range
+               FROM ride_display_preferences_new;
+             DROP TABLE ride_display_preferences_new;
+             COMMIT;",
+        ).unwrap();
+    }
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    assert_eq!(
+        reopened
+            .ride_display_preferences("wheel-kept", VehicleKind::ElectricUnicycle)
+            .unwrap(),
+        saved
+    );
+    reopened.shutdown().unwrap();
+
+    // Reopening again leaves exactly one metric preference column.
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    reopened.shutdown().unwrap();
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let metric_columns: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('ride_display_preferences') WHERE name = 'use_metric_units'",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    assert_eq!(metric_columns, 1);
 }
 
 #[test]
@@ -195,6 +273,7 @@ fn ride_display_preferences_normalizes_duplicates_and_clamps_threshold_on_save()
             ],
             show_session_strip: true,
             show_estimated_range: true,
+            use_metric_units: false,
             alarm_headroom_permille: 10,
         },
     )
@@ -235,6 +314,7 @@ fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults(
         ],
         show_session_strip: false,
         show_estimated_range: true,
+        use_metric_units: true,
         alarm_headroom_permille: 220,
     };
 
@@ -255,6 +335,7 @@ fn ride_display_preferences_falls_back_to_saved_default_before_vehicle_defaults(
         tiles: vec![RideTelemetryTileKind::ControllerTemperature],
         show_session_strip: true,
         show_estimated_range: true,
+        use_metric_units: false,
         alarm_headroom_permille: 180,
     };
     db.save_ride_display_preferences("new-wheel", device_specific.clone())
@@ -294,6 +375,7 @@ fn ride_display_preferences_upgrades_five_and_six_face_tables_to_horizon() {
             ],
             show_session_strip: false,
             show_estimated_range: true,
+            use_metric_units: false,
             alarm_headroom_permille: 270,
         };
         {
