@@ -48,6 +48,9 @@ class BatterySetupPanel(
     private val replaceButton = HorizonScreenChrome.buildSecondaryButton(
         context, label("battery.setup.replace", "Replace battery"), "battery.setup.replace",
     ) { beginEdit(replace = true) }
+    private val setCapacityButton = HorizonScreenChrome.buildSecondaryButton(
+        context, label("battery.setup.set_capacity", "Set capacity"), "battery.setup.set-capacity",
+    ) { beginEdit(replace = true) }
     private val cancelButton = HorizonScreenChrome.buildSecondaryButton(
         context, context.getString(R.string.cancel), "battery.setup.cancel",
     ) { cancelEdit() }
@@ -75,8 +78,8 @@ class BatterySetupPanel(
         addView(values)
         actions.addView(editButton, LayoutParams(0, -2, 1f))
         actions.addView(replaceButton, LayoutParams(0, -2, 1f))
+        actions.addView(setCapacityButton, LayoutParams(0, -2, 1f))
         addView(actions, LayoutParams(-1, -2))
-        addView(resetButton, LayoutParams(-1, -2))
         addView(resetButton, LayoutParams(-1, -2))
         addView(ui.space(14))
         addView(ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true))
@@ -103,13 +106,22 @@ class BatterySetupPanel(
         if (changed) {
             if (selectedVariant == null) selectedVariant = nextSetup?.selectedVariantId
             if (nextSetup?.candidates.isNullOrEmpty() && inputMode == "variant") inputMode = "wh"
-            if (nextSetup != null && !nextSetup.canEdit) editing = false
-            else if (nextSetup != null && (nextSetup.needsReview || (nextSetup.capacityWh == null && nextSetup.automaticWh == null))) {
+            if (nextSetup != null && nextSetup.canEdit &&
+                (nextSetup.needsReview || (nextSetup.capacityWh == null && nextSetup.automaticWh == null))) {
                 editing = true
                 inputMode = if (nextSetup.candidates.isNotEmpty()) "variant" else "wh"
             }
             render()
         }
+    }
+
+    fun openForCurrentVehicle() {
+        val current = setup ?: return
+        if (current.canEdit && current.capacityWh == null && current.savedWh == null && current.automaticWh == null) {
+            editing = true
+            if (current.candidates.isEmpty()) inputMode = "wh"
+        }
+        render()
     }
 
     private fun beginEdit(replace: Boolean) {
@@ -155,12 +167,17 @@ class BatterySetupPanel(
         val current = setup
         val available = token != null && current != null && current.canEdit && !busy
         val known = current?.capacityWh != null || current?.automaticWh != null || current?.savedWh != null
-        actions.visibility = if (known && !editing) View.VISIBLE else View.GONE
+        actions.visibility = if (!editing && (known || current != null)) View.VISIBLE else View.GONE
+        setCapacityButton.visibility = if (!known && current != null) View.VISIBLE else View.GONE
+        setCapacityButton.layoutParams = if (known) LayoutParams(0, -2, 1f) else LayoutParams(-1, -2)
+        editButton.visibility = if (known) View.VISIBLE else View.GONE
+        replaceButton.visibility = if (known) View.VISIBLE else View.GONE
         editButton.isEnabled = available
         replaceButton.isEnabled = available
+        setCapacityButton.isEnabled = available
         seriesValue.text = current?.seriesCells?.let { "${it}S" }
             ?: label("battery.setup.unavailable", "Not available")
-        form.visibility = if (editing) View.VISIBLE else View.GONE
+        form.visibility = if (editing && current?.canEdit == true) View.VISIBLE else View.GONE
         whEntry.visibility = if (inputMode == "wh") View.VISIBLE else View.GONE
         ahEntry.visibility = if (inputMode == "ah_voltage") View.VISIBLE else View.GONE
         variants.visibility = if (inputMode == "variant" && current?.candidates?.isNotEmpty() == true) View.VISIBLE else View.GONE
@@ -178,7 +195,7 @@ class BatterySetupPanel(
         saveButton.text = if (confirm) label("battery.setup.conflict.confirm_action", "Confirm battery")
             else label("battery.setup.save", "Save battery capacity")
         saveButton.isEnabled = available && (inputMode != "variant" || selectedVariant != null)
-        resetButton.visibility = if (!editing && current?.savedWh != null) View.VISIBLE else View.GONE
+        resetButton.visibility = if (current?.savedWh != null) View.VISIBLE else View.GONE
         resetButton.isEnabled = available
         cancelButton.visibility = if (editing) View.VISIBLE else View.GONE
         status.text = when {

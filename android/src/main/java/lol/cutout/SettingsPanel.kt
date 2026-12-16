@@ -927,6 +927,7 @@ class SettingsPanel(
             is TuneRoute.SettingReview -> renderSettingReviewSubpage(current)
             TuneRoute.BatterySetup -> {
                 batterySetupPanel.bind(currentBatteryToken, lastBatterySetup)
+                batterySetupPanel.openForCurrentVehicle()
                 subpageView.addView(batterySetupPanel, LayoutParams(-1, -2))
             }
         }

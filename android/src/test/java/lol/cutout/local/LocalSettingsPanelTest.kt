@@ -44,6 +44,44 @@ import uniffi.cutout_mobile_ffi.MobileBatteryVariantDto
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalSettingsPanelTest : SettingsPanelTest() {
     @Test
+    fun unknownBatteryCanCancelThenReopenCapacityEntry() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val replay = productionReplayPresentation()
+            val unknown = MobileBatterySetupDto(
+                revision = 0UL,
+                source = MobileBatteryCapacitySourceDto.UNKNOWN,
+                capacityWh = null,
+                savedWh = null,
+                automaticWh = null,
+                seriesCells = null,
+                candidates = emptyList(),
+                needsReview = false,
+                canEdit = true,
+                packRevision = 0UL,
+                selectedVariantId = null,
+                confirmedSeriesCells = null,
+            )
+            val panel = SettingsPanel(activity, "battery-unknown-reopen", submit = { _, _, _, _ -> })
+            activity.setContentView(panel)
+            panel.renderTuneContext(replay.copy(batterySetup = unknown))
+            panel.findViewWithTag<View>("tune.open-battery-setup").performClick()
+            val editor = panel.findViewWithTag<View>("battery.setup.form")
+            assertEquals(View.VISIBLE, editor.visibility)
+            panel.findViewWithTag<View>("battery.setup.input.watt-hours").let { it as EditText }.setText("900")
+            panel.findViewWithTag<View>("battery.setup.cancel").performClick()
+            assertEquals(View.GONE, editor.visibility)
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("battery.setup.set-capacity").visibility)
+            panel.findViewWithTag<View>("battery.setup.back").performClick()
+            panel.findViewWithTag<View>("tune.open-battery-setup").performClick()
+            assertEquals(View.VISIBLE, editor.visibility)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun batteryCapacityEditorUsesLiveBmsSeriesAndWaitsForSaveOfVariant() {
         val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = host.get()
