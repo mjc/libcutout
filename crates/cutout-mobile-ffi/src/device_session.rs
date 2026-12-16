@@ -3124,4 +3124,70 @@ mod tests {
         );
         assert!(handle.verified_connection_attempt_is_current(token));
     }
+
+    #[test]
+    fn veteran_unknown_wire_model_does_not_inherit_aero_identity() {
+        let handle = CutoutSessionStateHandle::new();
+        let token = handle
+            .begin_connection_attempt("unknown-veteran".into(), 0)
+            .token
+            .unwrap();
+        handle.connection_link_established(token.clone());
+        handle.observe_connection_notification(token.clone(), veteran_frame_with_model_id(99));
+
+        let candidate = handle.connection_admission_candidate(
+            "unknown-veteran".into(),
+            "unknown-veteran".into(),
+            false,
+        );
+        assert_eq!(
+            candidate.support,
+            crate::DiscoveryCandidateSupport::Supported
+        );
+        assert_eq!(candidate.electric_unicycle_model, None);
+
+        let snapshot = handle.resolve_device_session(token, true, 1);
+        let identity = snapshot.identity.expect("validated Veteran protocol");
+        assert_eq!(
+            identity.protocol,
+            MobileProtocolFamilyDto::VeteranLeaperkimNosfet
+        );
+        assert_eq!(
+            identity.vehicle_kind,
+            MobileVehicleKindDto::ElectricUnicycle
+        );
+        assert_eq!(identity.model, None);
+    }
+
+    #[test]
+    fn veteran_model_identity_waits_for_a_complete_reassembled_frame() {
+        let handle = CutoutSessionStateHandle::new();
+        let token = handle
+            .begin_connection_attempt("fragmented-veteran".into(), 0)
+            .token
+            .unwrap();
+        handle.connection_link_established(token.clone());
+        let frame = veteran_frame_with_model_id(43);
+        handle.observe_connection_notification(token.clone(), frame[..8].to_vec());
+
+        let partial = handle.resolve_device_session(token.clone(), true, 1);
+        assert!(partial.identity.is_none());
+        assert_eq!(
+            handle
+                .connection_admission_candidate(
+                    "fragmented-veteran".into(),
+                    "fragmented-veteran".into(),
+                    false,
+                )
+                .electric_unicycle_model,
+            None
+        );
+
+        handle.observe_connection_notification(token.clone(), frame[8..].to_vec());
+        let complete = handle.resolve_device_session(token, true, 2);
+        assert_eq!(
+            complete.identity.unwrap().model.as_deref(),
+            Some("NOSFET Aero")
+        );
+    }
 }
