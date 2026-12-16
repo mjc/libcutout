@@ -481,6 +481,13 @@ class LocalRideCockpitTest {
                         MobileValueQualityDto.KNOWN,
                         MobileVerificationStatusDto.HARDWARE_VERIFIED,
                     ),
+                    controllerTemperature = TemperatureReading(
+                        Temperature(41_000),
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    ),
+                    controllerTemperatureObservedAtMs = MobileMonotonicMillisDto(t0),
                     pwm = DutyCycle(900),
                     operatingState = RideOperatingState.RIDING,
                     motorCurrent = PhaseCurrentReading(
@@ -554,6 +561,7 @@ class LocalRideCockpitTest {
                     MobileRideTelemetryTileKindDto.CELL_SPREAD,
                 ),
                 showSessionStrip = true,
+                showEstimatedRange = true,
                 alarmHeadroomPermille = 250u,
             )
             ride.applyDisplayPreferences(customPrefs)
@@ -584,6 +592,18 @@ class LocalRideCockpitTest {
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, warningBanner.accessibilityLiveRegion)
             assertTrue(hasText(warningBanner, CutoutUi(context).label("euc.warning.reduce_acceleration")))
 
+            val efficiencyBeforeRangeToggle = tagged<TextView>(ride, "ride.horizon.metric.efficiency").text.toString()
+            ride.applyDisplayPreferences(customPrefs.copy(showEstimatedRange = false))
+            ride.render(presentation)
+            layoutView(ride, 1080, 2200)
+            assertEquals(
+                context.getString(R.string.ride_display_range_fallback_temperature),
+                tagged<TextView>(ride, "ride.horizon.metric.range.label").text.toString(),
+            )
+            assertEquals("41", tagged<TextView>(ride, "ride.horizon.metric.range").text.toString())
+            assertEquals("°C", tagged<TextView>(ride, "ride.horizon.metric.range.unit").text.toString())
+            assertEquals(efficiencyBeforeRangeToggle, tagged<TextView>(ride, "ride.horizon.metric.efficiency").text.toString())
+
             // Toggle session strip off and clear tiles
             ride.applyDisplayPreferences(customPrefs.copy(showSessionStrip = false, tiles = emptyList()))
             layoutView(ride, 1080, 2200)
@@ -608,6 +628,7 @@ class LocalRideCockpitTest {
                 MobileRideTelemetryTileKindDto.POWER,
             ),
             showSessionStrip = false,
+            showEstimatedRange = false,
             alarmHeadroomPermille = 300u,
         )
 
@@ -656,6 +677,7 @@ class LocalRideCockpitTest {
             tagged<View>(decor, "ride.display.face.horizon").performClick()
             tagged<SeekBar>(decor, "ride.display.alarm_seekbar").progress = 10 // 15% = 150 permille
             tagged<Switch>(decor, "ride.display.session_strip").isChecked = true
+            tagged<Switch>(decor, "ride.display.estimated_range").isChecked = true
             val motorTempCheck = tagged<CheckBox>(decor, "ride.display.tile.motor_temperature")
             motorTempCheck.isChecked = true
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
@@ -669,6 +691,7 @@ class LocalRideCockpitTest {
                 palette = custom.palette,
                 alarmHeadroomPermille = 150u,
                 showSessionStrip = true,
+                showEstimatedRange = true,
                 tiles = custom.tiles + MobileRideTelemetryTileKindDto.MOTOR_TEMPERATURE,
             )
             check(savedFromDialog == expectedAfterSave) {
@@ -1050,6 +1073,7 @@ class LocalRideCockpitTest {
             palette = MobileRidePaletteDto.GRAPHITE_SIGNAL,
             tiles = listOf(MobileRideTelemetryTileKindDto.PACK_VOLTAGE),
             showSessionStrip = false,
+            showEstimatedRange = false,
             alarmHeadroomPermille = 320u,
         )
         val prefsB = MobileRideDisplayPreferencesDto(
@@ -1057,6 +1081,7 @@ class LocalRideCockpitTest {
             palette = MobileRidePaletteDto.TRAIL_PINE,
             tiles = listOf(MobileRideTelemetryTileKindDto.MOTOR_CURRENT, MobileRideTelemetryTileKindDto.PITCH),
             showSessionStrip = true,
+            showEstimatedRange = true,
             alarmHeadroomPermille = 180u,
         )
         val defaultSaved = MobileRideDisplayPreferencesDto(
@@ -1064,6 +1089,7 @@ class LocalRideCockpitTest {
             palette = MobileRidePaletteDto.SYSTEM_ADAPTIVE,
             tiles = listOf(MobileRideTelemetryTileKindDto.POWER),
             showSessionStrip = true,
+            showEstimatedRange = true,
             alarmHeadroomPermille = 220u,
         )
 

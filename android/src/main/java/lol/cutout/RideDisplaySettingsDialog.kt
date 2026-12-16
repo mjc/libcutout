@@ -135,6 +135,7 @@ object RideDisplaySettingsDialog {
         private val alarmValueLabel: TextView
         private val alarmSeekBar: SeekBar
         private val sessionStripSwitch: Switch
+        private val estimatedRangeSwitch: Switch
         private val tilesContainer = ui.column()
         private val retryButton: Button
         private val resetButton: Button
@@ -276,6 +277,27 @@ object RideDisplaySettingsDialog {
             }
             root.addView(
                 sessionStripSwitch,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            estimatedRangeSwitch = Switch(context).apply {
+                text = context.getString(R.string.ride_display_estimated_range)
+                textSize = 15f
+                setTextColor(ui.foreground)
+                minHeight = ui.dp(44)
+                tag = "ride.display.estimated_range"
+                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
+                trackTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.DIVIDER),
+                )
+                setOnCheckedChangeListener { _, checked ->
+                    if (!binding && readyToEdit && !saving) {
+                        draft = draft.copy(showEstimatedRange = checked)
+                    }
+                }
+            }
+            root.addView(
+                estimatedRangeSwitch,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             root.addView(HorizonScreenChrome.buildDivider(context))
@@ -475,6 +497,8 @@ object RideDisplaySettingsDialog {
             alarmSeekBar.isEnabled = interactive
             sessionStripSwitch.isChecked = draft.showSessionStrip
             sessionStripSwitch.isEnabled = interactive
+            estimatedRangeSwitch.isChecked = draft.showEstimatedRange
+            estimatedRangeSwitch.isEnabled = interactive
             seasonPicker.isEnabled = interactive
             skyPicker.isEnabled = interactive
             saveButton?.isEnabled = interactive

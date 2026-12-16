@@ -64,6 +64,8 @@
     <string name="ride_display_alarm_headroom">Alarm headroom threshold</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
     <string name="ride_display_session_strip">Show live session strip</string>
+    <string name="ride_display_estimated_range">Show estimated range</string>
+    <string name="ride_display_range_fallback_temperature">Temp</string>
     <string name="ride_display_tiles">Telemetry tiles</string>
     <string name="ride_display_tile_move_up">Move %1$s up</string>
     <string name="ride_display_tile_move_down">Move %1$s down</string>

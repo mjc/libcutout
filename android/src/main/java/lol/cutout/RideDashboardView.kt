@@ -183,6 +183,7 @@ class RideDashboardView(
     private var horizonTempValueView: TextView? = null
     private var horizonEfficiencyValueView: TextView? = null
     private var horizonRangeValueView: TextView? = null
+    private var horizonRangeLabelView: TextView? = null
     private var horizonStatusPill: TextView? = null
     private var horizonPowerFlowView: HorizonPowerFlowView? = null
     private var horizonDriveMode = false
@@ -552,6 +553,15 @@ class RideDashboardView(
                 if (speedFresh) {
                     speedObservedAt?.let(::add)
                 }
+                liveSnapshot.controllerTemperatureObservedAtMs?.milliseconds
+                    ?.takeIf { telemetrySampleIsFresh(it, nowMs) }
+                    ?.let(::add)
+                liveSnapshot.motorTemperatureObservedAtMs?.milliseconds
+                    ?.takeIf { telemetrySampleIsFresh(it, nowMs) }
+                    ?.let(::add)
+                liveSnapshot.batteryTemperatureObservedAtMs?.milliseconds
+                    ?.takeIf { telemetrySampleIsFresh(it, nowMs) }
+                    ?.let(::add)
                 inputTimes?.filterTo(this) { telemetrySampleIsFresh(it, nowMs) }
                 preferredBatteryObservedAt?.takeIf { telemetrySampleIsFresh(it, nowMs) }?.let(::add)
                 if (headroomFresh) {
@@ -655,6 +665,21 @@ class RideDashboardView(
         val voltageText = voltage?.let { format(it.value.toDouble() / 1000, 1) + " V" } ?: unavailable
         val powerText = power?.let { RideMetricFormatting.power(context, it.value) } ?: unavailable
         val thermalText = thermal?.maximum?.let { format(it.value.toDouble() / 1000, 0) + " °C" } ?: unavailable
+        val fallbackTemperatureText = if (liveTelemetryFresh) {
+            liveSnapshot?.let { currentSnapshot ->
+                listOfNotNull(
+                    currentSnapshot.controllerTemperature?.takeIf {
+                        telemetrySampleIsFresh(currentSnapshot.controllerTemperatureObservedAtMs?.milliseconds, nowMs)
+                    }?.value?.value,
+                    currentSnapshot.motorTemperature?.takeIf {
+                        telemetrySampleIsFresh(currentSnapshot.motorTemperatureObservedAtMs?.milliseconds, nowMs)
+                    }?.value?.value,
+                    currentSnapshot.batteryTemperature?.takeIf {
+                        telemetrySampleIsFresh(currentSnapshot.batteryTemperatureObservedAtMs?.milliseconds, nowMs)
+                    }?.value?.value,
+                ).maxOrNull()
+            }?.let { format(it.toDouble() / 1000.0, 0) + " °C" } ?: unavailable
+        } else unavailable
         val headroomText = (headroom as? MobileRiderHeadroomValueDto.Available)?.let {
             "${ridePermillePercentLabel(it.permille.toLong()).text}%"
         } ?: unavailable
@@ -720,12 +745,17 @@ class RideDashboardView(
                     if (efficiencyIsStale) context.getString(R.string.ride_efficiency_stale) else efficiencyText,
                 ),
             )
-            add(
-                RideDetailReading(
-                    context.getString(R.string.ride_horizon_estimated_range),
-                    if (efficiencyIsStale) context.getString(R.string.ride_efficiency_stale) else rangeText,
-                ),
-            )
+            if (displayPreferences.showEstimatedRange) {
+                add(
+                    RideDetailReading(
+                        context.getString(R.string.ride_horizon_estimated_range),
+                        if (efficiencyIsStale) context.getString(R.string.ride_efficiency_stale) else rangeText,
+                    ),
+                )
+            }
+            if (!displayPreferences.showEstimatedRange) {
+                add(RideDetailReading(context.getString(R.string.temperature), fallbackTemperatureText))
+            }
             if (liveTelemetryFresh && (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC)) {
                 add(RideDetailReading(context.getString(R.string.pwm_headroom), headroomText))
             }
@@ -803,7 +833,9 @@ class RideDashboardView(
                     is MobileRiderDashboardMetricDescriptorDto.Power ->
                         if (displayKind != DisplayKind.STANDARD_VESC) add(RideDetailReading(context.getString(R.string.power), powerText))
                     is MobileRiderDashboardMetricDescriptorDto.Thermal ->
-                        if (displayKind != DisplayKind.STANDARD_VESC) add(RideDetailReading(context.getString(R.string.temperature), thermalText))
+                        if (displayKind != DisplayKind.STANDARD_VESC && displayPreferences.showEstimatedRange) {
+                            add(RideDetailReading(context.getString(R.string.temperature), thermalText))
+                        }
                     is MobileRiderDashboardMetricDescriptorDto.LimpHomeRange -> Unit
                 }
             }
@@ -843,6 +875,7 @@ class RideDashboardView(
             thermalReadback = thermal,
             efficiencyText = efficiencyText,
             rangeText = rangeText,
+            fallbackTemperatureText = fallbackTemperatureText,
         )
 
         refreshOpenDetailsDialog()
@@ -1148,6 +1181,7 @@ class RideDashboardView(
         horizonTripValueView = null
         horizonPowerValueView = null
         horizonTempValueView = null
+        horizonRangeLabelView = null
         horizonDisclosureRow = null
         horizonDisclosureChevron = null
         horizonMoreReadingsContainer = null
@@ -1676,7 +1710,7 @@ class RideDashboardView(
             metricsRow,
             context.getString(R.string.ride_horizon_estimated_range),
             "ride.horizon.metric.range",
-        )
+        ) { label -> horizonRangeLabelView = label }
 
         val chevron = ui.text("▾", 10f, false, cockpitColorWithAlpha(HorizonTokens.MUTED, 0.55f)).apply {
             gravity = Gravity.CENTER
@@ -1741,6 +1775,7 @@ class RideDashboardView(
         valueTag: String,
         weight: Float = 1f,
         addStartGap: Boolean,
+        onLabelCreated: (TextView) -> Unit = {},
     ): TextView {
         val cell = ui.column().apply { gravity = Gravity.CENTER }
         val label = ui.text(context.getString(labelRes), 12f, false, HorizonTokens.MUTED).apply {
@@ -1750,6 +1785,7 @@ class RideDashboardView(
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
         }
+        onLabelCreated(label)
         val value = ui.text(context.getString(R.string.unavailable), 22f, false, HorizonTokens.INK).apply {
             gravity = Gravity.CENTER
             typeface = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -1789,11 +1825,21 @@ class RideDashboardView(
         return value
     }
 
-    private fun addHorizonMetricCellWithLabel(parent: LinearLayout, title: String, valueTag: String): TextView {
-        val value = addHorizonMetricCell(parent, R.string.power, valueTag, weight = 1f, addStartGap = false)
-        val label = (value.parent as? LinearLayout)?.getChildAt(0) as? TextView
-        label?.text = title
-        return value
+    private fun addHorizonMetricCellWithLabel(
+        parent: LinearLayout,
+        title: String,
+        valueTag: String,
+        onLabelCreated: (TextView) -> Unit = {},
+    ): TextView = addHorizonMetricCell(
+        parent,
+        R.string.power,
+        valueTag,
+        weight = 1f,
+        addStartGap = false,
+    ) { label ->
+        label.text = title
+        label.tag = "$valueTag.label"
+        onLabelCreated(label)
     }
 
     private fun toggleHorizonMoreReadings() {
@@ -1858,6 +1904,7 @@ class RideDashboardView(
         thermalReadback: MobileRiderThermalReadbackDto?,
         efficiencyText: String,
         rangeText: String,
+        fallbackTemperatureText: String,
     ) {
         horizonAnimationStale = !telemetryFresh
         syncHorizonAnimator()
@@ -1970,7 +2017,11 @@ class RideDashboardView(
         setHorizonQuantity(horizonTripValueView, resolveHorizonTripText(snapshot, demoState, telemetryFresh))
         setHorizonQuantity(horizonPowerValueView, if (telemetryFresh) powerText else unavailable)
         setHorizonQuantity(horizonEfficiencyValueView, efficiencyText)
-        setHorizonQuantity(horizonRangeValueView, rangeText)
+        val showRange = displayPreferences.showEstimatedRange
+        horizonRangeLabelView?.setText(
+            if (showRange) R.string.ride_horizon_estimated_range else R.string.ride_display_range_fallback_temperature,
+        )
+        setHorizonQuantity(horizonRangeValueView, if (showRange) rangeText else fallbackTemperatureText)
         horizonTempValueView?.visibility = if (horizonDriveMode) GONE else VISIBLE
 
         if (horizonDriveMode) {
