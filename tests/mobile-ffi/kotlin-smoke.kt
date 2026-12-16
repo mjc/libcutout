@@ -18,6 +18,9 @@ import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
 import uniffi.cutout_mobile_ffi.mobileProjectRideDetailCursor
 import uniffi.cutout_mobile_ffi.mobileRidePhotoLimits
+import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
+import uniffi.cutout_mobile_ffi.mobileShareRouteRadiiM
+import uniffi.cutout_mobile_ffi.mobileSharedRideRoute
 import uniffi.cutout_mobile_ffi.openRideDatabase
 import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
 import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
@@ -145,7 +148,17 @@ private fun checkRideReplay() {
     }
 }
 
+private fun checkRoutePrivacy() {
+    val route = listOf(0.0, 0.01, 0.02, 0.03).map { MobileShareRoutePointDto(0.0, it, true) }
+    val result = mobileSharedRideRoute(route, mobileShareRouteRadiiM().first(), emptyList())
+    check(result.points.map { it.longitudeDegrees } == listOf(0.01, 0.02))
+    check(result.points.map { it.connectedToPrevious } == listOf(false, true))
+    check(checkNotNull(result.geoJson).contains("MultiLineString"))
+    check(mobileSharedRideRoute(route.take(2), 200u, emptyList()).geoJson == null)
+}
+
 fun main() {
+    checkRoutePrivacy()
     val storage = Files.createTempDirectory("cutout-kotlin-smoke-").toFile()
     try {
         checkRidePhotos(storage.resolve("photos.sqlite").path)
