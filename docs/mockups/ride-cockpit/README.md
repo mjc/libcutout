@@ -47,8 +47,9 @@ Riders, messages, positions, source checks, reputation and network changes are s
 
 ## Horizon Ride by vehicle type
 
-Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and eight screen sheets](horizon-drive.zip). The walkthrough embeds the same instruments. After editing the renderer or power animation here, run `python3 docs/mockups/ride-cockpit/sync-ride.py` and verify the six [Tune → Ride](horizon-app.html#app/tune) examples. Select a phone to enlarge it. Select it again to return to the comparison.
+Open [Balance and Drive](horizon-drive.html) locally or [download the HTML, state matrix and screen sheets](horizon-drive.zip). The walkthrough embeds the same instruments. After editing the renderer or power animation here, run `python3 docs/mockups/ride-cockpit/sync-ride.py` and verify the six [Tune → Ride](horizon-app.html#app/tune) examples. Select a phone to enlarge it. Select it again to return to the comparison.
 
+- [Operating states](horizon-drive.html#states) lets you try mounting, dismounting, charging, interruption, regen and signal recovery. Use **Play sequence** or **Next state**. Check the [vehicle and transition matrix](operating-states.md) for the readings that each state needs.
 - [All six vehicles](horizon-drive.html#vehicles) shows Balance for EUC and Onewheel, and Drive for skateboard, scooter, e-bike and e-moto. The connected vehicle determines the layout automatically.
 - [Pressure](horizon-drive.html#pressure) compares light, medium and firm pressure with both pads active. As the signal rises, the light grows longer, wider and brighter along each ridge toward the center. The examples illustrate relative sensor strength. Measuring force would require calibration.
 - [Footpads](horizon-drive.html#pads) lets you vary each foreground ridge on the first phone. The sliders use a sample 0–3.3 V range. Use the contact selector to compare both, left, right, neither and unknown. A device reporting contact alone gets the markers without an analog glow. Devices without footpad support keep the uninterrupted landscape.
