@@ -1390,7 +1390,8 @@ class MainActivity : Activity() {
             }
             R.string.pack, R.string.vesc_debug -> showPage(R.string.configuration)
             R.string.camera, R.string.lighting, R.string.captures,
-            R.string.more_permissions, R.string.setup_account_section, R.string.more_privacy_support -> showPage(R.string.more)
+            R.string.more_permissions, R.string.setup_account_section, R.string.more_privacy_support,
+            R.string.ride_share_privacy -> showPage(R.string.more)
             R.string.devices -> if (hasActiveSession) showPage(R.string.ride) else finish()
             R.string.more, R.string.configuration, R.string.map -> showPage(if (hasActiveSession) R.string.ride else R.string.devices)
             else -> finish()
