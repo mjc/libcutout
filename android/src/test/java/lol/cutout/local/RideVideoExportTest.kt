@@ -3,6 +3,8 @@ package lol.cutout.local
 import lol.cutout.RideVideoGauges
 import lol.cutout.RideVideoRouteSample
 import lol.cutout.rideVideoRouteSegments
+import lol.cutout.rideVideoBoundedPresentationTimes
+import lol.cutout.rideVideoRelativePresentationUs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,5 +36,21 @@ class RideVideoExportTest {
         assertTrue(RideVideoGauges(true, false, false, true).hasTelemetry)
         assertTrue(RideVideoGauges(false, true, false, false).hasTelemetry)
         assertTrue(RideVideoGauges(false, false, true, false).hasTelemetry)
+    }
+
+    @Test
+    fun importedFramesKeepVariablePresentationTimesAndUseTheFirstDisplayedFrameAsZero() {
+        val sourceTimesUs = listOf(75_000L, 109_000L, 241_000L, 276_000L, 411_000L)
+
+        assertEquals(sourceTimesUs, rideVideoBoundedPresentationTimes(sourceTimesUs, 10))
+        assertEquals(166_000L, rideVideoRelativePresentationUs(sourceTimesUs.first(), sourceTimesUs[2]))
+        assertEquals(0L, rideVideoRelativePresentationUs(sourceTimesUs.first(), 30_000L))
+    }
+
+    @Test
+    fun importedFrameSamplingIsBoundedAndRetainsFirstAndLastTimestamps() {
+        val timestamps = (0L..10L).map { it * 37L }
+
+        assertEquals(listOf(0L, 111L, 222L, 370L), rideVideoBoundedPresentationTimes(timestamps, 4))
     }
 }

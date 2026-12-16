@@ -42,4 +42,11 @@
     <string name="ride_video_frame_speed">Velocidad</string>
     <string name="ride_video_frame_headroom">Margen</string>
     <string name="ride_video_frame_battery">Batería</string>
+    <string name="ride_video_align_import">Alinear video importado</string>
+    <string name="ride_video_offset_label">Desfase del recorrido (milisegundos; con signo)</string>
+    <string name="ride_video_offset_hint">Ejemplo: 1250 o -800</string>
+    <string name="ride_video_offset_invalid">Introduce un número entero de milisegundos</string>
+    <string name="ride_video_alignment_note">Elige un video de este dispositivo. Recorre fotogramas de muestra y ajusta el desfase hasta que coincida la telemetría. El original permanece intacto; la copia derivada solo contiene video y no se sube.</string>
+    <string name="ride_video_preview">Vista previa de muestra</string>
+    <string name="ride_video_sample_position">Posición del fotograma de muestra</string>
 </resources>

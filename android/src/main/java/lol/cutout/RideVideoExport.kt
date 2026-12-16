@@ -12,6 +12,8 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.MediaExtractor
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -56,8 +58,21 @@ internal fun rideVideoRouteSegments(samples: List<RideVideoRouteSample>): List<L
     return segments.filter { it.size > 1 }
 }
 
+internal fun rideVideoBoundedPresentationTimes(timesUs: List<Long>, maximum: Int): List<Long> {
+    require(maximum > 0)
+    if (timesUs.isEmpty()) return emptyList()
+    if (maximum == 1) return listOf(timesUs.first())
+    if (timesUs.size <= maximum) return timesUs
+    val lastIndex = timesUs.lastIndex
+    return (0 until maximum).map { index -> timesUs[index * lastIndex / (maximum - 1)] }
+}
+
+internal fun rideVideoRelativePresentationUs(firstFrameUs: Long, frameUs: Long): Long =
+    (frameUs - firstFrameUs).coerceAtLeast(0L)
+
 /** Renders video-only telemetry from Rust-projected ride samples using Android's AVC encoder. */
 internal class RideVideoExport(private val context: Context) {
+    private data class SourceFrameSize(val width: Int, val height: Int)
     private val main = Handler(Looper.getMainLooper())
 
     fun generate(
@@ -86,7 +101,91 @@ internal class RideVideoExport(private val context: Context) {
         }, "ride-video-export").start()
     }
 
-    private fun encode(
+    fun preview(uri: Uri, presentationUs: Long): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            decodedFrame(retriever, presentationUs)
+        } finally {
+            retriever.release()
+        }
+    }
+
+    fun durationMs(uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: error("Selected clip duration is unavailable")
+        } finally {
+            retriever.release()
+        }
+    }
+
+    fun previewAligned(
+        uri: Uri,
+        positionPermille: Int,
+        offsetMs: Long,
+        handle: MobileRideDetailTimelineHandle,
+        gauges: RideVideoGauges,
+    ): Bitmap? {
+        val times = videoPresentationTimes(uri)
+        if (times.isEmpty()) return null
+        val timestampUs = times[(times.lastIndex * positionPermille.coerceIn(0, 1000)) / 1000]
+        val source = preview(uri, timestampUs) ?: return null
+        val result = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(result)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            drawSourceFrame(canvas, paint, source)
+            val cursor = handle.videoFrame(rideVideoRelativePresentationUs(times.first(), timestampUs), offsetMs)
+            if (cursor != null) {
+                drawFrame(canvas, paint, cursor, emptyList(), gauges.copy(route = false), sourceBackground = true)
+            } else {
+                drawTelemetryGap(canvas, paint)
+            }
+            return result
+        } catch (failure: Exception) {
+            result.recycle()
+            throw failure
+        } finally {
+            source.recycle()
+        }
+    }
+
+    fun generateImported(
+        uri: Uri,
+        offsetMs: Long,
+        handle: MobileRideDetailTimelineHandle,
+        timeline: MobileRideDetailTimelineDto,
+        gauges: RideVideoGauges,
+        canceled: AtomicBoolean,
+        onProgress: (Int) -> Unit,
+        onComplete: (File?) -> Unit,
+    ) {
+        Thread({
+            val output = File(context.cacheDir, "ride-exports/${UUID.randomUUID()}.mp4")
+            try {
+                output.parentFile?.mkdirs()
+                encodeImported(uri, offsetMs, handle, timeline, gauges, canceled, output) { percent ->
+                    main.post { onProgress(percent) }
+                }
+                if (canceled.get()) {
+                    output.delete()
+                    main.post { onComplete(null) }
+                } else {
+                    main.post { onComplete(output) }
+                }
+            } catch (_: Exception) {
+                output.delete()
+                main.post { onComplete(null) }
+            }
+        }, "ride-video-derivative").apply { isDaemon = true }.start()
+    }
+
+    private fun encodeImported(
+        uri: Uri,
+        offsetMs: Long,
         handle: MobileRideDetailTimelineHandle,
         timeline: MobileRideDetailTimelineDto,
         gauges: RideVideoGauges,
@@ -94,7 +193,108 @@ internal class RideVideoExport(private val context: Context) {
         output: File,
         progress: (Int) -> Unit,
     ) {
-        val frameCount = handle.videoFrameCount().toInt()
+        val frameTimes = videoPresentationTimes(uri)
+        check(frameTimes.isNotEmpty()) { "Selected clip contains no video frames" }
+        val firstFrameUs = frameTimes.first()
+        val retriever = MediaMetadataRetriever()
+        retriever.setDataSource(context, uri)
+        try {
+            val sourceSize = sourceFrameSize(retriever)
+            encodeFrames(handle, timeline, gauges, canceled, output, frameTimes.size, progress) { index, canvas, paint ->
+                val frameUs = frameTimes[index]
+                val source = checkNotNull(decodedFrame(retriever, frameUs, sourceSize)) {
+                    "Could not decode selected video frame"
+                }
+                try {
+                    drawSourceFrame(canvas, paint, source)
+                } finally {
+                    source.recycle()
+                }
+                val relativeUs = rideVideoRelativePresentationUs(firstFrameUs, frameUs)
+                val cursor = handle.videoFrame(relativeUs, offsetMs)
+                if (cursor != null) {
+                    drawFrame(canvas, paint, cursor, emptyList(), gauges.copy(route = false), sourceBackground = true)
+                } else {
+                    drawTelemetryGap(canvas, paint)
+                }
+            }
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private fun videoPresentationTimes(uri: Uri): List<Long> {
+        val extractor = MediaExtractor()
+        val times = mutableListOf<Long>()
+        try {
+            val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: error("Selected video is unavailable")
+            descriptor.use { extractor.setDataSource(it.fileDescriptor) }
+            val track = (0 until extractor.trackCount).firstOrNull { index ->
+                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: error("Selected clip has no video track")
+            extractor.selectTrack(track)
+            while (times.size < MAX_EXTRACTED_TIMESTAMPS) {
+                val time = extractor.sampleTime
+                if (time < 0) break
+                times += time
+                if (!extractor.advance()) break
+            }
+            check(times.size < MAX_EXTRACTED_TIMESTAMPS || extractor.sampleTime < 0) {
+                "Selected video exceeds the frame timestamp scan limit"
+            }
+            return rideVideoBoundedPresentationTimes(times.distinct(), MAX_FRAME_COUNT)
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun decodedFrame(
+        retriever: MediaMetadataRetriever,
+        presentationUs: Long,
+        sourceSize: SourceFrameSize = sourceFrameSize(retriever),
+    ): Bitmap? {
+        val scale = minOf(1f, MAX_SOURCE_DIMENSION.toFloat() / maxOf(sourceSize.width, sourceSize.height))
+        val width = (sourceSize.width * scale).toInt().coerceAtLeast(1)
+        val height = (sourceSize.height * scale).toInt().coerceAtLeast(1)
+        return retriever.getScaledFrameAtTime(
+            presentationUs, MediaMetadataRetriever.OPTION_CLOSEST, width, height,
+        )
+    }
+
+    private fun sourceFrameSize(retriever: MediaMetadataRetriever): SourceFrameSize {
+        val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            ?: error("Selected video width is unavailable")
+        val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            ?: error("Selected video height is unavailable")
+        require(width > 0 && height > 0) { "Selected video dimensions are invalid" }
+        return SourceFrameSize(width, height)
+    }
+
+    private fun encodeFrames(
+        handle: MobileRideDetailTimelineHandle,
+        timeline: MobileRideDetailTimelineDto,
+        gauges: RideVideoGauges,
+        canceled: AtomicBoolean,
+        output: File,
+        frameCount: Int,
+        progress: (Int) -> Unit,
+        draw: (Int, Canvas, Paint) -> Unit,
+    ) {
+        encode(handle, timeline, gauges, canceled, output, progress, frameCount, draw)
+    }
+
+    private fun encode(
+        handle: MobileRideDetailTimelineHandle,
+        timeline: MobileRideDetailTimelineDto,
+        gauges: RideVideoGauges,
+        canceled: AtomicBoolean,
+        output: File,
+        progress: (Int) -> Unit,
+        requestedFrameCount: Int? = null,
+        customDraw: ((Int, Canvas, Paint) -> Unit)? = null,
+    ) {
+        val frameCount = requestedFrameCount ?: handle.videoFrameCount().toInt()
         check(frameCount in 1..MAX_FRAME_COUNT) { "Ride has no exportable video frames" }
         val codec = MediaCodec.createEncoderByType(MIME)
         var muxer: MediaMuxer? = null
@@ -177,9 +377,13 @@ internal class RideVideoExport(private val context: Context) {
             }
             for (frame in 0 until frameCount) {
                 check(!canceled.get()) { "Export canceled" }
-                val presentationUs = checkNotNull(handle.videoFrameTimeUs(frame.toUInt()))
-                val cursor = checkNotNull(handle.videoFrame(presentationUs, 0))
-                drawFrame(canvas, canvasPaint, cursor, routeSegments, gauges)
+                if (customDraw == null) {
+                    val presentationUs = checkNotNull(handle.videoFrameTimeUs(frame.toUInt()))
+                    val cursor = checkNotNull(handle.videoFrame(presentationUs, 0))
+                    drawFrame(canvas, canvasPaint, cursor, routeSegments, gauges)
+                } else {
+                    customDraw(frame, canvas, canvasPaint)
+                }
                 val inputIndex = nextInputBuffer()
                 val image = checkNotNull(codec.getInputImage(inputIndex)) { "Video encoder image buffer unavailable" }
                 try {
@@ -223,8 +427,9 @@ internal class RideVideoExport(private val context: Context) {
         cursor: MobileRideDetailCursorDto,
         route: List<List<Pair<Double, Double>>>,
         gauges: RideVideoGauges,
+        sourceBackground: Boolean = false,
     ) {
-        canvas.drawColor(0xFF101820.toInt())
+        if (!sourceBackground) canvas.drawColor(0xFF101820.toInt())
         paint.color = 0xFFFFD166.toInt()
         paint.textSize = 38f
         canvas.drawText(RideMetricFormatting.duration(cursor.cursorElapsedMs), 54f, 88f, paint)
@@ -262,6 +467,27 @@ internal class RideVideoExport(private val context: Context) {
             paint.textSize = 28f
             canvas.drawText(context.getString(R.string.ride_video_gap).uppercase(), 54f, 1180f, paint)
         }
+    }
+
+    private fun drawSourceFrame(canvas: Canvas, paint: Paint, source: Bitmap) {
+        canvas.drawColor(0xFF101820.toInt())
+        val scale = maxOf(WIDTH.toFloat() / source.width, HEIGHT.toFloat() / source.height)
+        val width = source.width * scale
+        val height = source.height * scale
+        val left = (WIDTH - width) / 2f
+        val top = (HEIGHT - height) / 2f
+        canvas.drawBitmap(source, null, RectF(left, top, left + width, top + height), paint)
+        paint.color = 0x44101820
+        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
+        paint.color = 0xFFFFFFFF.toInt()
+    }
+
+    private fun drawTelemetryGap(canvas: Canvas, paint: Paint) {
+        paint.color = 0xDD101820.toInt()
+        canvas.drawRoundRect(RectF(42f, HEIGHT - 160f, WIDTH - 42f, HEIGHT - 76f), 20f, 20f, paint)
+        paint.color = 0xFFFFD166.toInt()
+        paint.textSize = 28f
+        canvas.drawText(context.getString(R.string.ride_video_gap).uppercase(), 64f, HEIGHT - 106f, paint)
     }
 
     private fun drawRoute(
@@ -322,5 +548,7 @@ internal class RideVideoExport(private val context: Context) {
         private const val INPUT_RETRY_COUNT = 100
         private const val MAX_EOS_POLLS = 300
         private const val MAX_FRAME_COUNT = 450
+        private const val MAX_EXTRACTED_TIMESTAMPS = 36_000
+        private const val MAX_SOURCE_DIMENSION = 1_920
     }
 }

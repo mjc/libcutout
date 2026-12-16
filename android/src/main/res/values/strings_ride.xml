@@ -35,4 +35,11 @@
     <string name="ride_video_frame_speed">Speed</string>
     <string name="ride_video_frame_headroom">Headroom</string>
     <string name="ride_video_frame_battery">Battery</string>
+    <string name="ride_video_align_import">Align imported video</string>
+    <string name="ride_video_offset_label">Ride offset (milliseconds; signed)</string>
+    <string name="ride_video_offset_hint">Example: 1250 or -800</string>
+    <string name="ride_video_offset_invalid">Enter a whole number of milliseconds</string>
+    <string name="ride_video_alignment_note">Choose a video from this device. Move through sample frames and adjust the signed offset until the telemetry matches. The original stays untouched; the derivative contains video only and is not uploaded.</string>
+    <string name="ride_video_preview">Preview sample</string>
+    <string name="ride_video_sample_position">Sample frame position</string>
 </resources>

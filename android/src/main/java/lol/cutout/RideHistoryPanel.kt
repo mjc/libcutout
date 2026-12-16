@@ -18,6 +18,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
@@ -52,6 +54,7 @@ import uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Rust-backed ride history list and selected ride detail. */
 class RideHistoryPanel(
@@ -762,6 +765,17 @@ class RideHistoryPanel(
             isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty() && detailTimeline.totalDurationMs > 0uL
         }
         detailTopBar.addView(videoExport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)))
+        val importVideo = ui.action(context.getString(R.string.ride_video_align_import)) {
+            detailTimeline?.let { timeline ->
+                (context as? MainActivity)?.pickRideMedia("video/*") { uri ->
+                    if (uri != null) showImportedRideVideo(timeline, uri)
+                }
+            }
+        }.apply {
+            tag = "ride_video_import_button"
+            isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty() && detailTimeline.totalDurationMs > 0uL
+        }
+        detailTopBar.addView(importVideo, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)))
         detailContainer.addView(detailTopBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val summaryCard = ui.column().apply {
@@ -948,9 +962,104 @@ class RideHistoryPanel(
             }
     }
 
+    private fun showImportedRideVideo(
+        timeline: uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto,
+        uri: Uri,
+    ) {
+        val offset = EditText(context).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText("0")
+            hint = context.getString(R.string.ride_video_offset_hint)
+            contentDescription = context.getString(R.string.ride_video_offset_label)
+        }
+        val preview = ImageView(context).apply {
+            contentDescription = context.getString(R.string.ride_video_preview)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = android.graphics.drawable.ColorDrawable(0xFF101820.toInt())
+        }
+        val samplePosition = SeekBar(context).apply { max = 1000; contentDescription = context.getString(R.string.ride_video_sample_position) }
+        val previewHandle = MobileRideDetailTimelineHandle(timeline, emptyList())
+        val previewGauges = RideVideoGauges(speed = true, headroom = true, battery = true, route = false)
+        val previewDismissed = AtomicBoolean(false)
+        val previewWorkers = AtomicInteger(0)
+        val previewRunning = AtomicBoolean(false)
+        val content = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8))
+            addView(ui.text(context.getString(R.string.ride_video_alignment_note), 14f, false, HorizonChromeColors.MUTED_INK))
+            addView(ui.text(context.getString(R.string.ride_video_offset_label), 14f, true))
+            addView(offset)
+            addView(samplePosition)
+            addView(preview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(250)))
+        }
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(R.string.ride_video_align_import)
+            .setView(content)
+            .setNegativeButton(R.string.cancel, null)
+            .setNeutralButton(R.string.ride_video_preview, null)
+            .setPositiveButton(R.string.ride_video_generate, null)
+            .create()
+        rideVideoDialog = dialog
+        dialog.setOnDismissListener {
+            previewDismissed.set(true)
+            if (previewWorkers.get() == 0) previewHandle.close()
+            if (rideVideoDialog === dialog) rideVideoDialog = null
+        }
+        dialog.setOnShowListener {
+            fun selectedOffset(): Long? {
+                val text = offset.text.toString().trim()
+                val value = text.toLongOrNull()
+                if (value == null) offset.error = context.getString(R.string.ride_video_offset_invalid)
+                return value
+            }
+            fun previewFrame() {
+                val offsetMs = offset.text.toString().trim().toLongOrNull()
+                if (offsetMs == null) {
+                    offset.error = context.getString(R.string.ride_video_offset_invalid)
+                    return
+                }
+                if (!previewRunning.compareAndSet(false, true)) return
+                previewWorkers.incrementAndGet()
+                val position = samplePosition.progress
+                val worker = Thread({
+                    try {
+                        val renderer = RideVideoExport(context)
+                        val bitmap = try {
+                            renderer.previewAligned(uri, position, offsetMs, previewHandle, previewGauges)
+                        } catch (_: Exception) { null }
+                        preview.post {
+                            if (dialog.isShowing && bitmap != null) {
+                                (preview.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.recycle()
+                                preview.setImageBitmap(bitmap)
+                            } else bitmap?.recycle()
+                        }
+                    } finally {
+                        previewRunning.set(false)
+                        if (previewWorkers.decrementAndGet() == 0 && previewDismissed.get()) previewHandle.close()
+                    }
+                }, "ride-video-preview").apply { isDaemon = true }
+                worker.start()
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { previewFrame() }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val offsetMs = selectedOffset() ?: return@setOnClickListener
+                dialog.dismiss()
+                generateRideVideo(timeline, previewGauges, uri, offsetMs)
+            }
+            samplePosition.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) { previewFrame() }
+            })
+            previewFrame()
+        }
+        dialog.show()
+    }
+
     private fun generateRideVideo(
         timeline: uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto,
         gauges: RideVideoGauges,
+        sourceUri: Uri? = null,
+        offsetMs: Long = 0,
     ) {
         cancelRideVideoExport()
         val handle = MobileRideDetailTimelineHandle(timeline, emptyList())
@@ -968,20 +1077,22 @@ class RideHistoryPanel(
                 if (rideVideoExportCancellation === canceled) cancelRideVideoExport()
             }
             .show()
-        RideVideoExport(context).generate(handle, timeline, gauges, canceled, { value ->
+        val exporter = RideVideoExport(context)
+        val onProgress: (Int) -> Unit = { value ->
             if (rideVideoExportCancellation === canceled) progress.progress = value
-        }) { file ->
+        }
+        val onComplete: (File?) -> Unit = completion@{ file ->
             handle.close()
             if (rideVideoExportCancellation !== canceled) {
                 file?.delete()
-                return@generate
+                return@completion
             }
             rideVideoExportCancellation = null
             rideVideoDialog?.dismiss()
             rideVideoDialog = null
             if (file == null) {
                 if (!canceled.get()) android.widget.Toast.makeText(context, R.string.ride_video_failed, android.widget.Toast.LENGTH_LONG).show()
-                return@generate
+                return@completion
             }
             try {
                 RideVideoExport(context).share(file)
@@ -989,6 +1100,11 @@ class RideHistoryPanel(
                 file.delete()
                 android.widget.Toast.makeText(context, R.string.ride_video_share_failed, android.widget.Toast.LENGTH_LONG).show()
             }
+        }
+        if (sourceUri == null) {
+            exporter.generate(handle, timeline, gauges, canceled, onProgress, onComplete)
+        } else {
+            exporter.generateImported(sourceUri, offsetMs, handle, timeline, gauges, canceled, onProgress, onComplete)
         }
     }
 

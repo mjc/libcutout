@@ -2,6 +2,8 @@ package lol.cutout.ffitest
 
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -45,6 +47,7 @@ class RideVideoExportTest {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
+            val originalLength = file.length()
             assertEquals(1, extractor.trackCount)
             val format = extractor.getTrackFormat(0)
             assertEquals("video/avc", format.getString(MediaFormat.KEY_MIME))
@@ -60,6 +63,43 @@ class RideVideoExportTest {
             timestamps.sorted().forEachIndexed { index, us ->
                 // Allow the MP4 timescale to round to the nearest millisecond.
                 assertTrue("Unexpected frame time $us at $index", abs(us - index * 1_000_000L / 15) <= 1_000L)
+            }
+            val importedTimeline = mobileBuildRideDetailTimeline(
+                listOf(
+                    MobileRideDetailSampleInputDto(0uL, 400_000_000, -1_050_000_000, 4_000, 700u, 80u, 0u),
+                    MobileRideDetailSampleInputDto(2_000uL, 400_010_000, -1_050_010_000, 6_000, 500u, 70u, 0u),
+                ),
+            )
+            val importedHandle = MobileRideDetailTimelineHandle(importedTimeline, emptyList())
+            val importedResult = CompletableFuture<File?>()
+            RideVideoExport(context).generateImported(
+                Uri.fromFile(file), -250L, importedHandle, importedTimeline,
+                RideVideoGauges(true, true, true, false), AtomicBoolean(false), {},
+            ) { derivative ->
+                importedHandle.close()
+                if (!importedResult.complete(derivative)) derivative?.delete()
+            }
+            val derivative = checkNotNull(importedResult.get(60, TimeUnit.SECONDS)) { "Imported video derivative failed" }
+            try {
+                val derivativeExtractor = MediaExtractor()
+                try {
+                    derivativeExtractor.setDataSource(derivative.absolutePath)
+                    assertEquals(1, derivativeExtractor.trackCount)
+                    assertTrue(derivativeExtractor.getTrackFormat(0).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true)
+                } finally {
+                    derivativeExtractor.release()
+                }
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(derivative.absolutePath)
+                    assertEquals(null, retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
+                } finally {
+                    retriever.release()
+                }
+                assertTrue(file.exists())
+                assertEquals(originalLength, file.length())
+            } finally {
+                derivative.delete()
             }
         } finally {
             extractor.release()
