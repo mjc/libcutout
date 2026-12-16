@@ -60,11 +60,13 @@ internal fun rideVideoRouteSegments(samples: List<RideVideoRouteSample>): List<L
 
 internal fun rideVideoBoundedPresentationTimes(timesUs: List<Long>, maximum: Int): List<Long> {
     require(maximum > 0)
-    if (timesUs.isEmpty()) return emptyList()
-    if (maximum == 1) return listOf(timesUs.first())
-    if (timesUs.size <= maximum) return timesUs
-    val lastIndex = timesUs.lastIndex
-    return (0 until maximum).map { index -> timesUs[index * lastIndex / (maximum - 1)] }
+    // MediaExtractor can return B-frames in decode order. Align and write in display order.
+    val ordered = timesUs.distinct().sorted()
+    if (ordered.isEmpty()) return emptyList()
+    if (maximum == 1) return listOf(ordered.first())
+    if (ordered.size <= maximum) return ordered
+    val lastIndex = ordered.lastIndex
+    return (0 until maximum).map { index -> ordered[index * lastIndex / (maximum - 1)] }
 }
 
 internal fun rideVideoRelativePresentationUs(firstFrameUs: Long, frameUs: Long): Long =
@@ -138,7 +140,7 @@ internal class RideVideoExport(private val context: Context) {
             val canvas = Canvas(result)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             drawSourceFrame(canvas, paint, source)
-            val cursor = handle.videoFrame(rideVideoRelativePresentationUs(times.first(), timestampUs), offsetMs)
+            val cursor = handle.videoFrame(rideVideoRelativePresentationUs(times.first(), timestampUs).toULong(), offsetMs)
             if (cursor != null) {
                 drawFrame(canvas, paint, cursor, emptyList(), gauges.copy(route = false), sourceBackground = true)
             } else {
@@ -197,10 +199,11 @@ internal class RideVideoExport(private val context: Context) {
         check(frameTimes.isNotEmpty()) { "Selected clip contains no video frames" }
         val firstFrameUs = frameTimes.first()
         val retriever = MediaMetadataRetriever()
-        retriever.setDataSource(context, uri)
         try {
+            retriever.setDataSource(context, uri)
             val sourceSize = sourceFrameSize(retriever)
-            encodeFrames(handle, timeline, gauges, canceled, output, frameTimes.size, progress) { index, canvas, paint ->
+            val presentationTimes = frameTimes.map { rideVideoRelativePresentationUs(firstFrameUs, it) }
+            encode(handle, timeline, gauges, canceled, output, progress, presentationTimes) { index, canvas, paint ->
                 val frameUs = frameTimes[index]
                 val source = checkNotNull(decodedFrame(retriever, frameUs, sourceSize)) {
                     "Could not decode selected video frame"
@@ -210,8 +213,8 @@ internal class RideVideoExport(private val context: Context) {
                 } finally {
                     source.recycle()
                 }
-                val relativeUs = rideVideoRelativePresentationUs(firstFrameUs, frameUs)
-                val cursor = handle.videoFrame(relativeUs, offsetMs)
+                val relativeUs = presentationTimes[index]
+                val cursor = handle.videoFrame(relativeUs.toULong(), offsetMs)
                 if (cursor != null) {
                     drawFrame(canvas, paint, cursor, emptyList(), gauges.copy(route = false), sourceBackground = true)
                 } else {
@@ -243,7 +246,7 @@ internal class RideVideoExport(private val context: Context) {
             check(times.size < MAX_EXTRACTED_TIMESTAMPS || extractor.sampleTime < 0) {
                 "Selected video exceeds the frame timestamp scan limit"
             }
-            return rideVideoBoundedPresentationTimes(times.distinct(), MAX_FRAME_COUNT)
+            return rideVideoBoundedPresentationTimes(times, MAX_FRAME_COUNT)
         } finally {
             extractor.release()
         }
@@ -271,19 +274,6 @@ internal class RideVideoExport(private val context: Context) {
         return SourceFrameSize(width, height)
     }
 
-    private fun encodeFrames(
-        handle: MobileRideDetailTimelineHandle,
-        timeline: MobileRideDetailTimelineDto,
-        gauges: RideVideoGauges,
-        canceled: AtomicBoolean,
-        output: File,
-        frameCount: Int,
-        progress: (Int) -> Unit,
-        draw: (Int, Canvas, Paint) -> Unit,
-    ) {
-        encode(handle, timeline, gauges, canceled, output, progress, frameCount, draw)
-    }
-
     private fun encode(
         handle: MobileRideDetailTimelineHandle,
         timeline: MobileRideDetailTimelineDto,
@@ -291,10 +281,10 @@ internal class RideVideoExport(private val context: Context) {
         canceled: AtomicBoolean,
         output: File,
         progress: (Int) -> Unit,
-        requestedFrameCount: Int? = null,
+        presentationTimes: List<Long>? = null,
         customDraw: ((Int, Canvas, Paint) -> Unit)? = null,
     ) {
-        val frameCount = requestedFrameCount ?: handle.videoFrameCount().toInt()
+        val frameCount = presentationTimes?.size ?: handle.videoFrameCount().toInt()
         check(frameCount in 1..MAX_FRAME_COUNT) { "Ride has no exportable video frames" }
         val codec = MediaCodec.createEncoderByType(MIME)
         var muxer: MediaMuxer? = null
@@ -395,12 +385,18 @@ internal class RideVideoExport(private val context: Context) {
                 } finally {
                     image.close()
                 }
-                codec.queueInputBuffer(inputIndex, 0, WIDTH * HEIGHT * 3 / 2, frame.toLong() * 1_000_000L / FPS, 0)
+                val timeUs = presentationTimes?.get(frame) ?: (frame.toLong() * 1_000_000L / FPS)
+                codec.queueInputBuffer(inputIndex, 0, WIDTH * HEIGHT * 3 / 2, timeUs, 0)
                 drain(false)
                 progress(((frame + 1) * 100 / frameCount).coerceIn(0, 100))
             }
             val endIndex = nextInputBuffer()
-            codec.queueInputBuffer(endIndex, 0, 0, frameCount.toLong() * 1_000_000L / FPS, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            val endUs = if (presentationTimes != null && frameCount > 1) {
+                presentationTimes.last() + (presentationTimes.last() - presentationTimes[frameCount - 2])
+            } else {
+                frameCount.toLong() * 1_000_000L / FPS
+            }
+            codec.queueInputBuffer(endIndex, 0, 0, endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             check(drain(true)) { "Video encoder did not finish" }
             check(encodedFrames > 0) { "Encoder produced no video frames" }
         } finally {

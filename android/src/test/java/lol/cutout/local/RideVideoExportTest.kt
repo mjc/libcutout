@@ -43,6 +43,13 @@ class RideVideoExportTest {
         val sourceTimesUs = listOf(75_000L, 109_000L, 241_000L, 276_000L, 411_000L)
 
         assertEquals(sourceTimesUs, rideVideoBoundedPresentationTimes(sourceTimesUs, 10))
+        val decodeOrder = listOf(75_000L, 241_000L, 109_000L, 109_000L, 411_000L, 276_000L)
+        val displayOrder = rideVideoBoundedPresentationTimes(decodeOrder, 10)
+        assertEquals(sourceTimesUs, displayOrder)
+        assertEquals(
+            listOf(0L, 34_000L, 166_000L, 201_000L, 336_000L),
+            displayOrder.map { rideVideoRelativePresentationUs(displayOrder.first(), it) },
+        )
         assertEquals(166_000L, rideVideoRelativePresentationUs(sourceTimesUs.first(), sourceTimesUs[2]))
         assertEquals(0L, rideVideoRelativePresentationUs(sourceTimesUs.first(), 30_000L))
     }
