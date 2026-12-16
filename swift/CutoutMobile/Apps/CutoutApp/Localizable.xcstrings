@@ -11335,6 +11335,22 @@
         }
       }
     },
+    "ride_video.title": {"comment":"Title for local saved ride video export.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Export ride video"}},"es":{"stringUnit":{"state":"translated","value":"Exportar video del recorrido"}}}},
+    "ride_video.export": {"comment":"Ride detail action that creates a telemetry video.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Video"}},"es":{"stringUnit":{"state":"translated","value":"Video"}}}},
+    "ride_video.length": {"comment":"Section showing generated ride recap duration.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Recap length"}},"es":{"stringUnit":{"state":"translated","value":"Duración del resumen"}}}},
+    "ride_video.recap": {"comment":"Generated telemetry video duration.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Video"}},"es":{"stringUnit":{"state":"translated","value":"Video"}}}},
+    "ride_video.format": {"comment":"Generated ride video format details.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Portrait · 720 × 1280 · 15 fps"}},"es":{"stringUnit":{"state":"translated","value":"Vertical · 720 × 1280 · 15 fps"}}}},
+    "ride_video.gauges": {"comment":"Optional telemetry overlay controls.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Telemetry"}},"es":{"stringUnit":{"state":"translated","value":"Telemetría"}}}},
+    "ride_video.speed": {"comment":"Speed gauge toggle.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Speed"}},"es":{"stringUnit":{"state":"translated","value":"Velocidad"}}}},
+    "ride_video.headroom": {"comment":"Power headroom gauge toggle.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Power headroom"}},"es":{"stringUnit":{"state":"translated","value":"Margen de potencia"}}}},
+    "ride_video.battery": {"comment":"Battery percentage gauge toggle.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Battery"}},"es":{"stringUnit":{"state":"translated","value":"Batería"}}}},
+    "ride_video.route": {"comment":"Opt-in mini route map toggle.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Mini route map"}},"es":{"stringUnit":{"state":"translated","value":"Minimapa de ruta"}}}},
+    "ride_video.location_notice": {"comment":"Disclosure before including precise ride location in a shared video.","localizations":{"en":{"stringUnit":{"state":"translated","value":"The video will show your recorded route. Share it only with people you trust."}},"es":{"stringUnit":{"state":"translated","value":"El video mostrará la ruta registrada. Compártelo solo con personas de confianza."}}}},
+    "ride_video.privacy": {"comment":"Local-only and silent export privacy statement.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Created on this phone. The video contains telemetry only, with no audio or music. Nothing is uploaded unless you choose Share."}},"es":{"stringUnit":{"state":"translated","value":"Se crea en este teléfono. El video solo contiene telemetría, sin audio ni música. No se sube nada a menos que elijas Compartir."}}}},
+    "ride_video.create": {"comment":"Start local video export.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Create video"}},"es":{"stringUnit":{"state":"translated","value":"Crear video"}}}},
+    "ride_video.share": {"comment":"Share generated local ride video.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Share video"}},"es":{"stringUnit":{"state":"translated","value":"Compartir video"}}}},
+    "ride_video.failed": {"comment":"Video generation failed.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not create the video. Try again."}},"es":{"stringUnit":{"state":"translated","value":"No se pudo crear el video. Inténtalo de nuevo."}}}},
+    "ride_video.cancelled": {"comment":"Video generation was cancelled.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Video export cancelled."}},"es":{"stringUnit":{"state":"translated","value":"Exportación de video cancelada."}}}},
     "ride_map.share": {
       "comment": "Historical ride detail share action.",
       "localizations": {

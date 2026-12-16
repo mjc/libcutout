@@ -379,6 +379,7 @@ struct RideMapHistoryDetailView: View {
                                     detailAggregates: detailAggregates,
                                     timelineListeningEvents: timelineListeningEvents,
                                     timelineProjectionHandle: timelineProjectionHandle,
+                                    videoRoutePoints: displayPoints,
                                     cursorElapsedMs: $cursorElapsedMs,
                                     activeListeningEventIndex: detailCursor?.activeListeningEventIndex.map(Int.init),
                                     onSelectListeningEvent: { _, event in

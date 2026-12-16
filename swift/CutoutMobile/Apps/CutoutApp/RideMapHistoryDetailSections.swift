@@ -302,12 +302,14 @@ struct RideMapHistoryDetailSummary: View {
     let detailAggregates: MobileRideDetailTelemetryAggregatesDto?
     let timelineListeningEvents: [MobileRideDetailListeningEventInputDto]
     let timelineProjectionHandle: MobileRideDetailTimelineHandle?
+    let videoRoutePoints: [MobileRideMapRouteDisplayPoint]
     @Binding var cursorElapsedMs: UInt64
     let activeListeningEventIndex: Int?
     let onSelectListeningEvent: ((Int, MobileMusicRideEventDto) -> Void)?
     @State private var isMusicHistoryForgetConfirmationPresented = false
     @State private var isMusicHistoryForgetErrorPresented = false
     @State private var isShareReviewPresented = false
+    @State private var isVideoExportPresented = false
 
     init(
         distance: String,
@@ -343,6 +345,7 @@ struct RideMapHistoryDetailSummary: View {
         detailAggregates: MobileRideDetailTelemetryAggregatesDto? = nil,
         timelineListeningEvents: [MobileRideDetailListeningEventInputDto] = [],
         timelineProjectionHandle: MobileRideDetailTimelineHandle? = nil,
+        videoRoutePoints: [MobileRideMapRouteDisplayPoint] = [],
         cursorElapsedMs: Binding<UInt64> = .constant(0),
         activeListeningEventIndex: Int? = nil,
         onSelectListeningEvent: ((Int, MobileMusicRideEventDto) -> Void)? = nil
@@ -380,6 +383,7 @@ struct RideMapHistoryDetailSummary: View {
         self.detailAggregates = detailAggregates
         self.timelineListeningEvents = timelineListeningEvents
         self.timelineProjectionHandle = timelineProjectionHandle
+        self.videoRoutePoints = videoRoutePoints
         self._cursorElapsedMs = cursorElapsedMs
         self.activeListeningEventIndex = activeListeningEventIndex
         self.onSelectListeningEvent = onSelectListeningEvent
@@ -514,6 +518,20 @@ struct RideMapHistoryDetailSummary: View {
                     .buttonStyle(.bordered)
                     .tint(RideHorizonTheme.ink)
                     .accessibilityIdentifier("ride-map.detail-share")
+
+                    if let timelineProjectionHandle {
+                        Button {
+                            isVideoExportPresented = true
+                        } label: {
+                            Label(localizedAppText("ride_video.export"), systemImage: "video.badge.waveform")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(RideHorizonTheme.ink)
+                        .accessibilityIdentifier("ride-map.detail-video-export")
+                        .sheet(isPresented: $isVideoExportPresented) {
+                            RideVideoExportSheet(handle: timelineProjectionHandle, routePoints: videoRoutePoints)
+                        }
+                    }
                 }
             }
         }
