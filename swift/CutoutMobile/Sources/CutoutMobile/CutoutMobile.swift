@@ -1868,6 +1868,15 @@ public enum VescRideWarning: Equatable, Hashable, Sendable {
     case bmsConnection
     case unknown
 
+    public var isThermal: Bool {
+        switch self {
+        case .mosfetTemperature, .motorTemperature, .temperaturePushback:
+            true
+        default:
+            false
+        }
+    }
+
     fileprivate init(_ dto: MobileVescRideWarningDto) {
         switch dto {
         case .none:

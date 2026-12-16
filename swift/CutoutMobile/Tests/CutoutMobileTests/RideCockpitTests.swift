@@ -211,6 +211,15 @@ final class RideCockpitTests: XCTestCase {
         )
     }
 
+    func testOnlyTypedVescTemperatureWarningsOverrideTheRangeSlot() {
+        XCTAssertTrue(VescRideWarning.mosfetTemperature.isThermal)
+        XCTAssertTrue(VescRideWarning.motorTemperature.isThermal)
+        XCTAssertTrue(VescRideWarning.temperaturePushback.isThermal)
+        XCTAssertFalse(VescRideWarning.lowVoltage.isThermal)
+        XCTAssertFalse(VescRideWarning.dutyPushback.isThermal)
+        XCTAssertFalse(VescRideWarning.unknown.isThermal)
+    }
+
     func testHorizonBackdropGeometryIsDeterministic() throws {
         let geometry = HorizonArtworkGeometry.shared
         XCTAssertEqual(geometry.stars.count, 61)

@@ -362,6 +362,7 @@ struct VescRideScreenView: View {
             tripMetric: summary.trip,
             powerMetric: summary.power,
             temperatureMetric: summary.temperature,
+            hasThermalWarning: liveSnapshot?.warning.isThermal == true,
             additionalTiles: additionalTiles,
             showSessionStrip: preferences.showSessionStrip,
             showEstimatedRange: preferences.showEstimatedRange,

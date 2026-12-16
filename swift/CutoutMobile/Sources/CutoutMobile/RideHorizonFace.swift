@@ -1634,6 +1634,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let tripMetric: RideHorizonSummaryMetric
     let powerMetric: RideHorizonSummaryMetric
     let temperatureMetric: RideHorizonSummaryMetric
+    let hasThermalWarning: Bool
     let additionalTiles: [RideCockpitTileReading]
     let showSessionStrip: Bool
     let showEstimatedRange: Bool
@@ -1680,6 +1681,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         tripMetric: RideHorizonSummaryMetric,
         powerMetric: RideHorizonSummaryMetric,
         temperatureMetric: RideHorizonSummaryMetric,
+        hasThermalWarning: Bool = false,
         additionalTiles: [RideCockpitTileReading],
         showSessionStrip: Bool,
         showEstimatedRange: Bool = true,
@@ -1719,6 +1721,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.tripMetric = tripMetric
         self.powerMetric = powerMetric
         self.temperatureMetric = temperatureMetric
+        self.hasThermalWarning = hasThermalWarning
         self.additionalTiles = additionalTiles
         self.showSessionStrip = showSessionStrip
         self.showEstimatedRange = showEstimatedRange
@@ -2167,7 +2170,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             range: range,
             temperature: temperatureMetric,
             showEstimatedRange: showEstimatedRange,
-            hasThermalWarning: warningTitle != nil
+            hasThermalWarning: hasThermalWarning
         )
         let metrics =
             balance ? [tripMetric, powerMetric, efficiency, lastMetric] : [tripMetric, efficiency, lastMetric]
@@ -2611,6 +2614,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         tripMetric: RideHorizonSummaryMetric,
         powerMetric: RideHorizonSummaryMetric,
         temperatureMetric: RideHorizonSummaryMetric,
+        hasThermalWarning: Bool = false,
         additionalTiles: [RideCockpitTileReading],
         showSessionStrip: Bool,
         showEstimatedRange: Bool = true,
@@ -2650,6 +2654,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             tripMetric: tripMetric,
             powerMetric: powerMetric,
             temperatureMetric: temperatureMetric,
+            hasThermalWarning: hasThermalWarning,
             additionalTiles: additionalTiles,
             showSessionStrip: showSessionStrip,
             showEstimatedRange: showEstimatedRange,
