@@ -277,6 +277,37 @@
       body.paused svg * {
         animation-play-state: paused !important;
       }
+      .stationary .traveler, .offline .traveler { display: none; }
+      .offline { filter: saturate(.16); }
+      body:not(.paused) .engaged .pads path[filter] { animation: settle 800ms ease-out; }
+      body:not(.paused) .restored { animation: restore-color 450ms ease-out; }
+      @keyframes settle {
+        from { stroke-dasharray: 0 100; }
+      }
+      @keyframes restore-color {
+        from { filter: saturate(.16); }
+        to { filter: saturate(1); }
+      }
+      .charge-spark {
+        stroke-dasharray: 4 105;
+        stroke-linecap: round;
+        animation: replenish 3.6s linear infinite;
+      }
+      @keyframes replenish {
+        from { stroke-dashoffset: 4; opacity: 0; }
+        12%, 82% { opacity: 1; }
+        to { stroke-dashoffset: var(--end); opacity: 0; }
+      }
+      #progress {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      #level { width: 105px; accent-color: #69e7d0; }
+      #amount { min-width: 4ch; }
+      button:disabled { opacity: .6; cursor: default; }
       @media (prefers-reduced-motion: reduce) {
         svg * {
           animation: none !important;
@@ -291,6 +322,24 @@
       ><select id="time" aria-label="Time of day"></select>
       <button id="units" aria-label="Switch distance units">mi / mph</button>
       <button id="play">Play ride</button><button id="motion">Pause motion</button>
+    </section>
+    <section id="states" aria-label="Operating state preview" hidden>
+      <select id="story" aria-label="Sequence"></select>
+      <select id="vehicle" aria-label="Vehicle"></select>
+      <select id="condition" aria-label="Telemetry condition">
+        <option value="live">Live data</option>
+        <option value="warning">Warning</option>
+        <option value="critical">Critical alert</option>
+        <option value="stale">Stale data</option>
+        <option value="lost">Signal lost</option>
+        <option value="reconnecting">Reconnecting</option>
+        <option value="recovered">Signal restored</option>
+      </select>
+      <label id="progress">Charge <input id="level" type="range" min="0" max="100" value="68" />
+        <output id="amount" for="level">68%</output>
+      </label>
+      <button id="next">Next state</button>
+      <button id="all">Compare all</button>
     </section>
     <section id="sensors" aria-label="Footpad simulation" hidden>
       <label
@@ -1038,7 +1087,8 @@
         power: ["Power flow", ["skate", "skate/coast", "skate/regen"]],
         alerts: ["Warnings", ["wheel/low", "moto/hot", "scooter/limited"]],
         gaps: ["Missing data", ["bike/learning", "skate/unknown", "scooter/lost"]],
-        idle: ["Stopped", ["skate/park", "bike/charge", "scooter/idle"]],
+        idle: ["Stopped", ["skate/park", "euc/charge", "scooter/idle"]],
+        states: ["Operating states", []],
       };
       const scenario = {
         light: "Light pressure",
@@ -1383,18 +1433,12 @@
         );
       }
       function phone(entry, i) {
-        const [key, mode = "ride"] = entry.split("/"),
-          v = vehicles[key];
-        const svg = rideSvg(v, mode);
+        const { svg, caption, state } = view === "states" ? storyFrame(i) : exampleFrame(entry);
         const pfx = "ride" + i + "-";
-        const caption = v.balance ? "Balance" : "Drive";
-        const state = mode === "ride" && v.balance ? "Cruising" : scenario[mode];
         return (
           '<figure><button class="phone" data-index="' +
           i +
           '" aria-label="' +
-          v.name +
-          ", " +
           caption +
           ", " +
           state +
@@ -1408,6 +1452,144 @@
           state +
           "</span></figcaption></figure>"
         );
+      }
+      function exampleFrame(entry) {
+        const [key, mode = "ride"] = entry.split("/"),
+          v = vehicles[key];
+        const svg = mode === "charge" ? stateSvg(key, mode, "live", v.battery) : rideSvg(v, mode);
+        const caption = v.balance ? "Balance" : "Drive";
+        const state = mode === "ride" && v.balance ? "Cruising" : scenario[mode];
+        return { svg, caption, state };
+      }
+      // Viewer fixtures. A story advances through reported samples, never controller commands.
+      const stories = {
+        highlights: ["Highlights", ["balance", "charge", "parked"]],
+        balance: ["Mount & dismount", ["ready", "balance", "parked"], ["wheel"]],
+        charge: ["Charging", ["charge", "full", "ended"], ["euc", "wheel"]],
+        interrupt: ["Charge interrupted", ["charge", "ended", "charge"], ["euc", "wheel"]],
+        ride: ["Power & regen", ["draw", "coast", "regen"]],
+        stop: ["Coming to a stop", ["coast", "stopped", "idle"]],
+        connect: ["Connecting", ["connecting", "waiting", "stopped"]],
+        recovery: ["Signal recovery", ["stale", "lost", "recovered"]],
+      };
+      const stateNames = {
+        ready: "Ready", balance: "Balancing", parked: "Parked",
+        charge: "Charging", full: "Battery full", ended: "Charging stopped",
+        draw: "Riding", coast: "Coasting", regen: "Regen", stopped: "Stopped", idle: "Idle draw",
+        connecting: "Connecting", waiting: "Waiting for data", stale: "Data stale",
+        lost: "Signal lost", reconnecting: "Reconnecting", recovered: "Signal restored",
+      };
+      const story = $("story"), vehicle = $("vehicle"), condition = $("condition");
+      for (const [key, [title]] of Object.entries(stories)) story.add(new Option(title, key));
+      for (const [key, v] of Object.entries(vehicles)) vehicle.add(new Option(v.name, key));
+      function prepareStory(key) {
+        story.value = key;
+        const allowed = stories[key][2] || Object.keys(vehicles);
+        for (const option of vehicle.options) option.disabled = !allowed.includes(option.value);
+        if (!allowed.includes(vehicle.value)) vehicle.value = allowed[0];
+        vehicle.hidden = key === "highlights" || allowed.length === 1;
+        condition.value = "live";
+        condition.hidden = ["connect", "recovery"].includes(key);
+        $("progress").hidden = !["highlights", "charge", "interrupt"].includes(key);
+      }
+
+      // A lit stretch of the existing road measures charge from the valley to the pass.
+      function chargeTrail(percent, flowing) {
+        const road = "M81 446 C310 408 243 396 164 390 S89 377 206 367 S192 357 248 347";
+        const stroke = 'pathLength="100" stroke-linecap="round" stroke-dasharray="' + percent + ' 101"';
+        return (
+          path(road, "none", "#181527", 6, 'opacity=".65"') +
+          (percent ? path(road, "none", aqua, 11, stroke + ' filter="url(#glow)"') +
+            path(road, "none", aqua, 4, stroke) : "") +
+          (flowing && percent ? path(road, "none", ivory, 2.4, 'class="charge-spark" pathLength="100" style="--end:-' +
+              percent + '"') : "") +
+          dot(81, 446, 5, ivory)
+        );
+      }
+      function chargeHero(percent, p, title) {
+        const arc = "M50 188 A150 150 0 0 1 340 188";
+        const tint = p.day ? "#075958" : "#86ffe1";
+        return (
+          path(arc, "none", p.ink, 4, 'opacity=".19" stroke-linecap="round"') +
+          (percent ? path(arc, "none", tint, 5, 'pathLength="100" stroke-linecap="round" stroke-dasharray="' +
+            percent + ' 101"') : "") +
+          value(195, 181, percent, "%", p.ink, percent === 100 ? 90 : 102, "middle") +
+          label(195, 222, title, 23, p.ink, "middle", 650)
+        );
+      }
+      function chargePanel(key, full) {
+        // Separate, simulated pack readings. Percentage never determines voltage, rate or ETA.
+        const volts = key === "euc" ? (full ? "100.6" : "94.2") : (full ? "83.9" : "78.5");
+        const distance = metric ? "km" : "mi", mult = metric ? 1.609344 : 1;
+        return (
+          label(24, 493, "Pack voltage") + value(23, 550, volts, "V", ivory, 47) +
+          label(366, 493, "Charge power", 16, muted, "end") + value(366, 550, "—", "", ivory, 47, "end") +
+          label(366, 583, "Unavailable", 14, muted, "end") +
+          line(24, 609, 366, 609, base) +
+          tile(24, "Trip", (14.8 * mult).toFixed(1), distance) +
+          tile(141, "Efficiency", (vehicles[key].wh / mult).toFixed(1), "Wh/" + distance) +
+          tile(366, "Est. range", "—", "", "end")
+        );
+      }
+      function missingPanel(v) {
+        return (
+          label(24, 493, v.balance ? "PWM headroom" : "Power") + value(23, 550, "—") +
+          label(366, 493, "Battery", 16, muted, "end") + value(366, 550, "—", "", ivory, 45, "end") +
+          bar(24, null) + bar(216, null) + line(24, 609, 366, 609, base) +
+          tile(24, "Trip", "—", "") + tile(141, "Efficiency", "—", "") +
+          tile(366, "Est. range", "—", "", "end")
+        );
+      }
+      function stateSvg(key, mode, signal, percent) {
+        const v = vehicles[key], p = sceneColors(season, time);
+        const missing = ["connecting", "waiting", "stale", "lost", "reconnecting"].includes(signal);
+        const charge = !missing && ["charge", "full"].includes(mode);
+        const riding = ["draw", "coast", "regen"].includes(mode);
+        const speed = riding ? v.mph * ({ draw: 1, coast: 0.89, regen: 0.76 })[mode] : 0;
+        const watts = { draw: v.watts, regen: -640, balance: 42, idle: 18 }[mode] ?? 0;
+        const severity = signal === "critical" ? 2 : signal === "warning" ? 1 : 0;
+        const edge = severity === 2 ? "#ff776d" : severity ? "#ffc063" : "";
+        const message = { warning: "Controller warm · 72°C", critical: "Controller hot · 89°C" }[signal]
+          || stateNames[signal];
+        const title = stateNames[missing ? signal : mode];
+        const pads = missing ? "stale" : riding || mode === "balance" ? "ride" : mode === "ready" ? "left" : "clear";
+        const body =
+          '<g class="' + (missing ? "offline" : riding ? "moving" : "stationary") +
+          (mode === "balance" && !missing ? " engaged" : "") +
+          (signal === "recovered" ? " restored" : "") + '">' +
+          landscape(season, time, p) +
+          (charge ? chargeTrail(percent, mode === "charge") : "") +
+          (v.pads ? contactRidges(padExamples[pads], p.accent) : "") +
+          "</g>" +
+          logo(23, 24, p.day ? p.ink : p.accent) +
+          label(62, 44, v.name, 19, p.ink, "start", 670) +
+          icon(4, 292, 24, p.ink, 1.08) + icon(5, 344, 24, p.ink, 1.08) +
+          (charge ? chargeHero(percent, p, title) :
+            txt(190, 191, missing ? "—" : (speed * (metric ? 1.609344 : 1)).toFixed(1),
+              139, p.ink, 620, "middle", -9, 'class="speed"') +
+            label(195, 223, missing ? title : (metric ? "km/h" : "mph") + "  ·  " + title,
+              21, p.ink, "middle", 650)) +
+          (missing ? "" : message ? badge(message, edge) : "") +
+          '<g class="instruments">' +
+          (missing ? missingPanel(v) : charge ? chargePanel(key, mode === "full") :
+            instruments(mode === "ended" ? { ...v, battery: percent } : v, mode, watts, speed, 20)) +
+          "</g>" + tabs(p.accent, muted);
+        return '<svg aria-hidden="true" viewBox="0 0 390 814" ' + (missing ? 'data-stop=""' : "") + ">" +
+          body + warningLight("alert", severity) + warningEdge(severity, edge) + "</svg>";
+      }
+      function storyFrame(i) {
+        const key = story.value === "highlights" ? ["wheel", "euc", "wheel"][i] : vehicle.value;
+        const step = stories[story.value][1][i];
+        const link = ["connect", "recovery"].includes(story.value) && step !== "stopped";
+        const signal = link ? step : condition.value;
+        const mode = link ? "draw" : step === "charge" && $("level").valueAsNumber === 100 ? "full" : step;
+        const percent = step === "full" || (step === "ended" && story.value === "charge")
+          ? 100 : $("level").valueAsNumber;
+        return {
+          svg: stateSvg(key, mode, signal, percent),
+          caption: vehicles[key].name,
+          state: stateNames[link ? signal : mode],
+        };
       }
       function describe(button) {
         const values = Array.from(button.querySelectorAll("svg text"))
@@ -1432,9 +1614,24 @@
           .forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view));
         $("sensors").hidden = view !== "pads" || zoom > 0;
         main.classList.toggle("zoom", zoom !== -1);
-        main.innerHTML = examples[view][1]
+        const states = view === "states";
+        $("states").hidden = !states;
+        $("all").hidden = zoom === -1;
+        $("play").disabled = states && paused;
+        if (!frame) $("play").textContent = states ? "Play sequence" : "Play ride";
+        $("amount").textContent = $("level").value + "%";
+        const entries = states ? stories[story.value][1] : examples[view][1];
+        // Keep the sky and seasonal particles on one clock across scene changes.
+        const scenery = ".sky-drift, .starlight, .veil, .firefly, .particle";
+        const clock = states && main.querySelector(scenery)?.getAnimations()[0]?.currentTime;
+        main.innerHTML = entries
           .map((entry, i) => (i === zoom || zoom === -1 ? phone(entry, i) : ""))
           .join("");
+        if (states && !paused && clock != null) {
+          for (const element of main.querySelectorAll(scenery)) {
+            for (const animation of element.getAnimations()) animation.currentTime = clock;
+          }
+        }
         main.querySelectorAll(".phone").forEach(describe);
       }
       function stop() {
@@ -1442,11 +1639,12 @@
         cancelAnimationFrame(frame);
         frame = 0;
         lastTick = 0;
-        $("play").textContent = "Play ride";
+        $("play").textContent = view === "states" ? "Play sequence" : "Play ride";
       }
       function change(next) {
         stop();
         view = next;
+        if (view === "states") prepareStory("highlights");
         zoom = -1;
         elapsed = 0;
         render();
@@ -1488,7 +1686,37 @@
         }
         frame = requestAnimationFrame(tick);
       }
+      function advance(now) {
+        if (!lastTick) lastTick = now;
+        if (now - lastTick >= 2600) {
+          lastTick = now;
+          zoom++;
+          render();
+          if (zoom === 2) return stop();
+        }
+        frame = requestAnimationFrame(advance);
+      }
+      function selectFrame(index) {
+        stop();
+        zoom = index;
+        render();
+      }
+      $("next").onclick = () => selectFrame((zoom + 1) % 3);
+      $("all").onclick = () => selectFrame(-1);
+      story.onchange = () => {
+        prepareStory(story.value);
+        selectFrame(-1);
+        try { history.replaceState(null, "", "#states/" + story.value); } catch {}
+      };
+      vehicle.onchange = condition.onchange = $("level").oninput = () => selectFrame(zoom);
       $("play").onclick = () => {
+        if (view === "states") {
+          if (frame) return stop();
+          selectFrame(zoom < 0 || zoom === 2 ? 0 : zoom);
+          $("play").textContent = "Pause sequence";
+          frame = requestAnimationFrame(advance);
+          return;
+        }
         if (frame) {
           stop();
           $("play").textContent = "Resume ride";
@@ -1555,11 +1783,12 @@
         document.body.classList.toggle("paused", paused || document.hidden);
         if (document.hidden && frame) {
           stop();
-          $("play").textContent = "Resume ride";
+          if (view !== "states") $("play").textContent = "Resume ride";
         }
       });
       function fromHash() {
-        const key = location.hash.slice(1);
+        const [key, sequence] = location.hash.slice(1).split("/");
+        if (key === "states") prepareStory(Object.hasOwn(stories, sequence) ? sequence : "highlights");
         view = Object.hasOwn(examples, key) ? key : "compare";
         zoom = -1;
         stop();
