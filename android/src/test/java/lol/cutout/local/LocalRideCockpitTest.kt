@@ -195,6 +195,69 @@ class LocalRideCockpitTest {
     }
 
     @Test
+    fun thermalWarningsTemporarilyReplaceRangeWithTheHottestFreshReading() {
+        val context = configuredContext(RuntimeEnvironment.getApplication(), dark = true)
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val ride = RideDashboardView(context, {}, {})
+            controller.get().setContentView(ride)
+            controller.visible()
+            val replay = freshReplay()
+            val session = checkNotNull(replay.session)
+            val wheel = replay.copy(
+                session = session.copy(
+                    connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
+                    identity = checkNotNull(session.identity).copy(
+                        protocol = MobileProtocolFamilyDto.VESC,
+                        vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                        vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                    ),
+                ),
+            )
+            fun temperature(celsius: Int) = TemperatureReading(
+                Temperature(celsius * 1_000),
+                MobileValueSourceDto.REPORTED,
+                MobileValueQualityDto.KNOWN,
+                MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            )
+            fun render(warning: MobileVescRideWarningDto) {
+                val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().toULong())
+                ride.render(wheel.copy(telemetry = checkNotNull(wheel.telemetry).copy(
+                    atMs = now,
+                    vescWarning = warning,
+                    controllerTemperature = temperature(39),
+                    controllerTemperatureObservedAtMs = now,
+                    motorTemperature = temperature(80),
+                    motorTemperatureObservedAtMs = null,
+                    batteryTemperature = temperature(43),
+                    batteryTemperatureObservedAtMs = now,
+                )))
+                layoutView(ride, 1080, 2200)
+            }
+            val rangeLabel = context.getString(R.string.ride_horizon_estimated_range)
+            val tag = "ride.horizon.metric.range"
+            render(MobileVescRideWarningDto.LOW_VOLTAGE)
+            assertEquals(rangeLabel, tagged<TextView>(ride, "$tag.label").text.toString())
+            for (warning in listOf(
+                MobileVescRideWarningDto.MOSFET_TEMPERATURE,
+                MobileVescRideWarningDto.MOTOR_TEMPERATURE,
+                MobileVescRideWarningDto.TEMPERATURE_PUSHBACK,
+            )) {
+                render(warning)
+                assertEquals(context.getString(R.string.ride_display_range_fallback_temperature),
+                    tagged<TextView>(ride, "$tag.label").text.toString())
+                assertEquals("43", tagged<TextView>(ride, tag).text.toString())
+                assertFalse(ride.currentDetailsSnapshot().any { it.label == rangeLabel })
+            }
+            render(MobileVescRideWarningDto.NONE)
+            assertEquals(rangeLabel, tagged<TextView>(ride, "$tag.label").text.toString())
+            assertTrue(ride.currentDetailsSnapshot().any { it.label == rangeLabel })
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun horizonFaceRendersCleanlyInDarkAndDaylightAcrossSavedPaletteChoices() {
         val app = RuntimeEnvironment.getApplication()
         val base = freshReplay()
