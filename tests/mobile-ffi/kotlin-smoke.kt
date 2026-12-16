@@ -30,7 +30,7 @@ private fun checkRidePhotos(path: String) {
     val (ride, photo) = openRideDatabase(path).use { database ->
         try {
             val id = database.createRide(MobileRideSourceDto.LIVE, 1_000uL)
-            id to database.addRidePhoto(id, jpeg)
+            id to database.addRidePhoto(id, java.nio.ByteBuffer.allocateDirect(jpeg.size).apply { put(jpeg); flip() })
         } finally {
             database.shutdown()
         }
