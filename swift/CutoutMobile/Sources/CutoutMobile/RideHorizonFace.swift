@@ -1633,6 +1633,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let footpad: FootpadTelemetry?
     let scenePreferences: MobileHorizonScenePreferencesDto
     let efficiencyProjection: MobileRideEfficiencyProjectionDto?
+    let rangeLearningEligible: Bool
     let showsFootpads: Bool
     let tilesAccessibilityIdentifier: String?
     let sessionStripAccessibilityIdentifier: String?
@@ -1654,6 +1655,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         isCharging: Bool = false,
         scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
         efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil,
+        rangeLearningEligible: Bool = false,
         projection: MobileHeadroomTraceProjectionDto,
         isStale: Bool,
         warningTitle: String?,
@@ -1691,6 +1693,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.isCharging = isCharging
         self.scenePreferences = scenePreferences
         self.efficiencyProjection = efficiencyProjection
+        self.rangeLearningEligible = rangeLearningEligible
         self.projection = projection
         self.isStale = isStale
         self.warningTitle = warningTitle
@@ -2223,22 +2226,31 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     private func rangeMetric(compact: Bool, distanceUnit: String) -> RideHorizonSummaryMetric {
         let value: String
         let accessible: String
+        var showsEstimatedRange = false
         if effectivelyStale || efficiencyProjection?.status == .unavailable || efficiencyProjection == nil {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.unavailable")
         } else if efficiencyProjection?.status == .recovering {
-            value = pevLocalizedText("ride.horizon.recovering")
-            accessible = pevLocalizedText("ride.horizon.recovering")
+            value = "—"
+            accessible = pevLocalizedText("ride.horizon.unavailable")
         } else if efficiencyProjection?.status == .learning {
-            value = pevLocalizedText("ride.horizon.learning")
-            accessible = pevLocalizedText("ride.horizon.learning")
-        } else if let meters = efficiencyProjection?.estimatedRangeMeters {
-            let distance = RideUnits.distanceText(
-                millimetres: UInt64(meters) * 1000,
-                unit: distanceUnit,
-                fractionDigits: 0
-            )
+            if rangeLearningEligible {
+                value = pevLocalizedText("ride.horizon.learning")
+                accessible = pevLocalizedText("ride.horizon.learning")
+            } else {
+                value = "—"
+                accessible = pevLocalizedText("ride.horizon.unavailable")
+            }
+        } else if rangeLearningEligible,
+            let meters = efficiencyProjection?.estimatedRangeMeters
+        {
+            let unitLength: UnitLength = distanceUnit == RideUnits.distanceUnitMetric ? .kilometers : .miles
+            let convertedDistance = Measurement(value: Double(meters) / 1_000, unit: UnitLength.kilometers)
+                .converted(to: unitLength).value
+            let fractionDigits = convertedDistance < 10 ? 1 : 0
+            let distance = RideUnits.decimalString(convertedDistance, fractionDigits: fractionDigits)
             value = pevLocalizedText("ride.horizon.range.approximate_value", distance)
+            showsEstimatedRange = true
             let spokenUnit =
                 distanceUnit == RideUnits.distanceUnitMetric
                 ? pevLocalizedText("ride.horizon.range.kilometers")
@@ -2250,8 +2262,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         return RideHorizonSummaryMetric(
             label: pevLocalizedText("ride.horizon.range"), value: value,
-            unit: value == "—" || efficiencyProjection?.status == .learning
-                || efficiencyProjection?.status == .recovering ? "" : distanceUnit,
+            unit: showsEstimatedRange ? distanceUnit : "",
             accessibilityValue: accessible)
     }
 
@@ -2566,6 +2577,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         isCharging: Bool = false,
         scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
         efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil,
+        rangeLearningEligible: Bool = false,
         projection: MobileHeadroomTraceProjectionDto,
         isStale: Bool,
         warningTitle: String?,
@@ -2603,6 +2615,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             isCharging: isCharging,
             scenePreferences: scenePreferences,
             efficiencyProjection: efficiencyProjection,
+            rangeLearningEligible: rangeLearningEligible,
             projection: projection,
             isStale: isStale,
             warningTitle: warningTitle,

@@ -343,6 +343,12 @@ struct VescRideScreenView: View {
             isCharging: liveSnapshot?.operatingState == .charging,
             scenePreferences: scenePreferences,
             efficiencyProjection: efficiencyProjection,
+            rangeLearningEligible: RideCockpitTelemetryFormatter.rangeLearningEligible(
+                telemetry: telemetry,
+                isLive: phase == .live,
+                isStale: isTelemetryStale,
+                now: now
+            ),
             projection: projection,
             isStale: isTelemetryStale,
             warningTitle: presentation.warningCard?.title,

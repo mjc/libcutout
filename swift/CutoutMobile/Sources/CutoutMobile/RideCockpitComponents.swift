@@ -33,6 +33,33 @@ public struct RideCockpitTileReading: Identifiable, Equatable, Sendable {
 public enum RideCockpitTelemetryFormatter {
     public static let unavailablePlaceholder = "—"
 
+    public static func rangeLearningEligible(
+        telemetry: TelemetrySnapshot?,
+        isLive: Bool,
+        isStale: Bool,
+        now: MonotonicMilliseconds
+    ) -> Bool {
+        guard isLive, !isStale,
+            let telemetry,
+            telemetry.operatingState != .charging,
+            telemetry.chargeMode != .charging,
+            let capacity = telemetry.packCapacityWh,
+            capacity > 0
+        else { return false }
+
+        let batteryLevel: BatteryLevel?
+        let observedAt: MonotonicMilliseconds?
+        if let reported = telemetry.batteryLevelReported {
+            batteryLevel = reported
+            observedAt = telemetry.batteryLevelReportedObservedAt
+        } else {
+            batteryLevel = telemetry.batteryLevelEstimated
+            observedAt = telemetry.batteryLevelEstimatedObservedAt
+        }
+        guard let batteryLevel, batteryLevel.value <= 100 else { return false }
+        return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
+    }
+
     /// Converts directional controller speed to nonnegative ride distance speed without signed overflow.
     public static func unsignedSpeedMagnitude(from speedMmPerS: Int32) -> UInt32 {
         speedMmPerS.magnitude

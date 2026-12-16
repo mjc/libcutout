@@ -220,6 +220,12 @@ struct EucRideScreenView: View {
             isCharging: isCharging,
             scenePreferences: scenePreferences,
             efficiencyProjection: efficiencyProjection,
+            rangeLearningEligible: RideCockpitTelemetryFormatter.rangeLearningEligible(
+                telemetry: telemetry,
+                isLive: rideState?.phase == .live,
+                isStale: isTelemetryStale,
+                now: now
+            ),
             projection: projection,
             isStale: isTelemetryStale,
             warningTitle: warningTitle,

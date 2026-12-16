@@ -1023,7 +1023,7 @@ final class CutoutAppModel {
         let powerObservedAt: MonotonicMilliseconds?
         let powerIsFresh: Bool
         switch telemetry.powerPresentation {
-        case .calculatedPackCurrent, .calculated:
+        case .calculatedPackCurrent:
             if let currentAt = telemetry.batteryCurrentObservedAt,
                 let voltageAt = telemetry.voltageObservedAt
             {
@@ -1035,7 +1035,7 @@ final class CutoutAppModel {
                 powerObservedAt = nil
                 powerIsFresh = false
             }
-        case .estimated, .reported:
+        case .calculated, .estimated, .reported:
             powerObservedAt = telemetry.powerObservedAt
             powerIsFresh = RideDisplayPolicy.telemetryIsFresh(observedAt: powerObservedAt, now: snapshotAt)
         case .unavailable:
