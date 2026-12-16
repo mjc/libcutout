@@ -180,6 +180,9 @@ enum RideVideoExporter {
         points: [MobileRideMapRouteDisplayPoint],
         isCancelled: @escaping @MainActor () -> Bool
     ) async throws -> URL {
+        guard options.hasTelemetry else { throw ExportError.noFrames }
+        let scoped = sourceURL.startAccessingSecurityScopedResource()
+        defer { if scoped { sourceURL.stopAccessingSecurityScopedResource() } }
         let asset = AVURLAsset(url: sourceURL)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noFrames }
         let transform = try await track.load(.preferredTransform)
@@ -199,15 +202,15 @@ enum RideVideoExporter {
             outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 720, AVVideoHeightKey: 1280,
             ])
-        input.expectsMediaDataInRealTime = false
         do {
             guard writer.canAdd(input) else { throw ExportError.writerUnavailable }
             let attributes = CVPixelBufferCreationAttributes(
-                pixelFormatType: CVPixelBufferPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+                pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
                 size: CVImageSize(width: 720, height: 1280), compatibility: [.cgImage, .cgBitmapContext])
             let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
             try writer.start()
-            guard reader.startReading(), let pool = receiver.pixelBufferPool else {
+            try reader.start()
+            guard let pool = receiver.pixelBufferPool else {
                 throw reader.error ?? ExportError.writerUnavailable
             }
             var firstPresentation: CMTime?
@@ -219,6 +222,7 @@ enum RideVideoExporter {
                     throw CancellationError()
                 }
                 let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                guard pts.isNumeric else { throw ExportError.frameRender }
                 if firstPresentation == nil {
                     firstPresentation = pts
                     writer.startSession(atSourceTime: .zero)
@@ -291,7 +295,8 @@ struct RideVideoExportSheet: View {
     @State private var selectedClipURL: URL?
     @State private var clipPreview: CGImage?
     @State private var clipOffsetMs: Int64 = 0
-    @State private var previewGeneration = UUID()
+    @State private var previewTask: Task<Void, Never>?
+    @State private var previewFraction = 0.0
 
     private var frameCount: Int { Int(handle.videoFrameCount()) }
     private var durationText: String { RideUnits.durationText(milliseconds: UInt64(frameCount * 1000 / 15)) }
@@ -299,10 +304,12 @@ struct RideVideoExportSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(localizedAppText("ride_video.length")) {
-                    LabeledContent(localizedAppText("ride_video.recap"), value: durationText)
-                    Text(localizedAppText("ride_video.format"))
-                        .font(.footnote).foregroundStyle(.secondary)
+                if selectedClipURL == nil {
+                    Section(localizedAppText("ride_video.length")) {
+                        LabeledContent(localizedAppText("ride_video.recap"), value: durationText)
+                        Text(localizedAppText("ride_video.format"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 Section(localizedAppText("ride_video.clip")) {
                     Button {
@@ -314,19 +321,29 @@ struct RideVideoExportSheet: View {
                     }
                     .accessibilityIdentifier("ride-video.choose-clip")
                     if selectedClipURL != nil {
-                        Stepper(value: $clipOffsetMs, in: -86_400_000...86_400_000, step: 100) {
-                            LabeledContent(
-                                localizedAppText("ride_video.offset"), value: String(format: "%+lld ms", clipOffsetMs))
+                        LabeledContent(localizedAppText("ride_video.offset")) {
+                            TextField("ms", value: $clipOffsetMs, format: .number.grouping(.never))
+                                .multilineTextAlignment(.trailing)
+                                .accessibilityLabel(localizedAppText("ride_video.offset"))
+                            Text("ms")
                         }
+                        Slider(value: $previewFraction, in: 0...1) { editing in
+                            if !editing { refreshClipPreview() }
+                        }
+                        .accessibilityLabel(localizedAppText("ride_video.sample_preview"))
                         if let clipPreview {
                             Image(decorative: clipPreview, scale: 1).resizable().scaledToFit().frame(maxHeight: 260)
                                 .accessibilityLabel(localizedAppText("ride_video.sample_preview"))
                         }
                         Button(localizedAppText("ride_video.preview")) { refreshClipPreview() }
                             .disabled(exportTask != nil)
-                        Button(localizedAppText("ride_video.create_derivative")) { startClipExport() }
-                            .disabled(exportTask != nil || !options.hasTelemetry)
-                            .accessibilityIdentifier("ride-video.create-derivative")
+                        Button(localizedAppText("ride_video.remove_clip")) {
+                            cancelExport()
+                            previewTask?.cancel()
+                            selectedClipURL = nil
+                            clipPreview = nil
+                            failure = nil
+                        }
                     }
                 }
                 Section(localizedAppText("ride_video.gauges")) {
@@ -349,10 +366,19 @@ struct RideVideoExportSheet: View {
                         }
                     } else {
                         Button {
-                            startExport()
+                            if exportTask != nil {
+                                cancelExport()
+                            } else if selectedClipURL != nil {
+                                startClipExport()
+                            } else {
+                                startExport()
+                            }
                         } label: {
                             if exportTask == nil {
-                                Label(localizedAppText("ride_video.create"), systemImage: "video")
+                                Label(
+                                    localizedAppText(
+                                        selectedClipURL == nil ? "ride_video.create" : "ride_video.create_derivative"),
+                                    systemImage: "video")
                             } else {
                                 HStack {
                                     ProgressView()
@@ -360,7 +386,9 @@ struct RideVideoExportSheet: View {
                                 }
                             }
                         }
-                        .disabled(frameCount == 0 || !options.hasTelemetry)
+                        .disabled(
+                            exportTask == nil && ((selectedClipURL == nil && frameCount == 0) || !options.hasTelemetry)
+                        )
                         .accessibilityIdentifier("ride-video.create")
                     }
                 }
@@ -377,28 +405,27 @@ struct RideVideoExportSheet: View {
         }
         .onDisappear {
             cancelExport()
-            if let selectedClipURL { try? FileManager.default.removeItem(at: selectedClipURL) }
+            previewTask?.cancel()
         }
         .fileImporter(isPresented: $showingClipPicker, allowedContentTypes: [.movie], allowsMultipleSelection: false) {
             result in
             guard case .success(let urls) = result, let url = urls.first else { return }
-            do {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let copy = FileManager.default.temporaryDirectory.appendingPathComponent(
-                    "ride-source-\(UUID().uuidString).mov")
-                try FileManager.default.copyItem(at: url, to: copy)
-                if let selectedClipURL { try? FileManager.default.removeItem(at: selectedClipURL) }
-                selectedClipURL = copy
-                refreshClipPreview()
-            } catch { failure = localizedAppText("ride_video.failed") }
+            cancelExport()
+            selectedClipURL = url
+            previewFraction = 0
+            clipOffsetMs = 0
+            failure = nil
+            refreshClipPreview()
         }
         .onChange(of: options) { _, _ in
             cancelExport()
             failure = nil
             refreshClipPreview()
         }
-        .onChange(of: clipOffsetMs) { _, _ in refreshClipPreview() }
+        .onChange(of: clipOffsetMs) { _, _ in
+            cancelExport()
+            refreshClipPreview()
+        }
     }
 
     private func startExport() {
@@ -433,29 +460,42 @@ struct RideVideoExportSheet: View {
 
     private func refreshClipPreview() {
         guard let selectedClipURL else { return }
-        let generation = UUID()
-        previewGeneration = generation
-        let sourceURL = selectedClipURL
+        previewTask?.cancel()
+        clipPreview = nil
+        let fraction = previewFraction
         let offset = clipOffsetMs
         let previewOptions = options
-        Task {
+        previewTask = Task {
             do {
-                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: sourceURL))
-                generator.appliesPreferredTrackTransform = true
-                let cgImage = try await generator.image(at: .zero).image
-                guard generation == previewGeneration, sourceURL == selectedClipURL else { return }
-                guard let time = handle.videoFrameTimeUs(frameIndex: 0) else {
-                    clipPreview = cgImage
-                    return
+                let scoped = selectedClipURL.startAccessingSecurityScopedResource()
+                defer { if scoped { selectedClipURL.stopAccessingSecurityScopedResource() } }
+                let asset = AVURLAsset(url: selectedClipURL)
+                guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+                    throw RideVideoExporter.ExportError.noFrames
                 }
-                let cursor = handle.videoFrame(presentationUs: time, rideOffsetMs: offset)
+                let range = try await track.load(.timeRange)
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 1280, height: 1280)
+                generator.requestedTimeToleranceAfter = .zero
+                generator.requestedTimeToleranceBefore = .positiveInfinity
+                let position = CMTimeMultiplyByFloat64(range.duration, multiplier: fraction)
+                let (cgImage, actualTime) = try await generator.image(at: CMTimeAdd(range.start, position))
+                try Task.checkCancellation()
+                let elapsed = CMTimeSubtract(actualTime, range.start)
+                let relativeUs = CMTimeConvertScale(elapsed, timescale: 1_000_000, method: .roundHalfAwayFromZero)
+                guard relativeUs.isNumeric else { throw RideVideoExporter.ExportError.frameRender }
+                let cursor = handle.videoFrame(presentationUs: UInt64(max(0, relativeUs.value)), rideOffsetMs: offset)
                 let frame = RideVideoExportFrame(
                     cursor: cursor, options: previewOptions, points: previewOptions.route ? routePoints : [],
                     sourceFrame: cgImage)
                 let renderer = ImageRenderer(content: frame)
                 renderer.scale = 0.25
-                if generation == previewGeneration { clipPreview = renderer.cgImage }
-            } catch { failure = localizedAppText("ride_video.failed") }
+                clipPreview = renderer.cgImage
+                failure = nil
+            } catch {
+                if !Task.isCancelled { failure = localizedAppText("ride_video.failed") }
+            }
         }
     }
 

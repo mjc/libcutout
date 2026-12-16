@@ -71,31 +71,27 @@ final class RideVideoExportTests: XCTestCase {
             outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 16, AVVideoHeightKey: 16,
             ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: input,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: 16,
-                kCVPixelBufferHeightKey as String: 16,
-                kCVPixelBufferCGImageCompatibilityKey as String: true,
-                kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
-            ])
-        writer.add(input)
-        XCTAssertTrue(writer.startWriting())
+        let location = AVMutableMetadataItem()
+        location.identifier = .quickTimeMetadataLocationISO6709
+        location.value = "+40.000-105.000/" as NSString
+        location.dataType = kCMMetadataBaseDataType_UTF8 as String
+        writer.metadata = [location]
+        let attributes = CVPixelBufferCreationAttributes(
+            pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+            size: CVImageSize(width: 16, height: 16), compatibility: [.cgImage, .cgBitmapContext])
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
+        try writer.start()
         writer.startSession(atSourceTime: .zero)
+        let pool = try XCTUnwrap(receiver.pixelBufferPool)
         for tick: Int64 in [0, 2, 9] {
-            while !input.isReadyForMoreMediaData { await Task.yield() }
-            var buffer: CVPixelBuffer?
-            XCTAssertEqual(
-                CVPixelBufferPoolCreatePixelBuffer(
-                    kCFAllocatorDefault, try XCTUnwrap(adaptor.pixelBufferPool), &buffer), kCVReturnSuccess)
-            XCTAssertTrue(
-                adaptor.append(try XCTUnwrap(buffer), withPresentationTime: CMTime(value: tick, timescale: 10)))
+            var buffer = try pool.makeMutablePixelBuffer()
+            try buffer.accessUnsafeMutableRawPlaneBytes { planes in
+                for plane in planes { plane.bytes.initializeMemory(as: UInt8.self, repeating: 0) }
+            }
+            try await receiver.append(CVReadOnlyPixelBuffer(buffer), with: CMTime(value: tick, timescale: 10))
         }
-        input.markAsFinished()
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            writer.finishWriting { continuation.resume() }
-        }
+        receiver.finish()
+        await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed, "\(String(describing: writer.error))")
 
         let timeline = mobileBuildRideDetailTimeline(samples: [
@@ -107,6 +103,9 @@ final class RideVideoExportTests: XCTestCase {
                 batteryPercent: 70, segmentId: 0),
         ])
         let handle = MobileRideDetailTimelineHandle(timeline: timeline, listeningEvents: [])
+        let original = try Data(contentsOf: sourceURL)
+        let sourceMetadata = try await AVURLAsset(url: sourceURL).load(.metadata)
+        XCTAssertTrue(sourceMetadata.contains { $0.identifier == .quickTimeMetadataLocationISO6709 })
         let resultURL = try await RideVideoExporter.renderSelectedClip(
             sourceURL: sourceURL, handle: handle, rideOffsetMs: 0,
             options: RideVideoExportOptions(), points: [], isCancelled: { false })
@@ -115,18 +114,24 @@ final class RideVideoExportTests: XCTestCase {
         let asset = AVURLAsset(url: resultURL)
         let tracks = try await asset.load(.tracks)
         XCTAssertEqual(tracks.map(\.mediaType), [.video])
-        let metadata = try await asset.load(.commonMetadata)
-        XCTAssertTrue(metadata.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: sourceURL), original)
+        let metadata = try await asset.load(.metadata)
+        XCTAssertFalse(
+            metadata.contains {
+                $0.identifier == .quickTimeMetadataLocationISO6709 || $0.commonKey == .commonKeyLocation
+            })
         let videoTrack = try XCTUnwrap(tracks.first)
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)
         reader.add(output)
-        XCTAssertTrue(reader.startReading())
+        try reader.start()
         var times: [Double] = []
         while let sample = output.copyNextSampleBuffer() {
             times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
         }
-        XCTAssertEqual(times.count, 3)
+        guard times.count == 3 else { return XCTFail("Expected three presentation times, got \(times)") }
+        times.sort()
+        XCTAssertEqual(times[0], 0, accuracy: 0.03)
         XCTAssertEqual(times[1], 0.2, accuracy: 0.03)
         XCTAssertEqual(times[2], 0.9, accuracy: 0.03)
     }
