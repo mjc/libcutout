@@ -2948,6 +2948,62 @@ final class CutoutAppModelTests: XCTestCase {
     }
 
     @MainActor
+    func testVerifiedSessionBatterySetupSaveAndResetUseRustState() async throws {
+        try await withActivePhoneDrive { state, token, _, _, _ in
+            let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+            try database.upsertGarageVehicle(
+                record: MobileGarageVehicleUpsertDto(
+                    platformIdentifier: token.platformIdentifier,
+                    displayName: "Battery setup test",
+                    nickname: nil,
+                    vehicleKind: .unknown,
+                    lastConnectedAtMs: 3_000,
+                    lastBatteryPercent: nil,
+                    lastVoltageMv: nil,
+                    lastOdometerMm: nil,
+                    batteryObservedAtMs: nil
+                )
+            )
+            defer { try? database.removeGarageVehicle(platformIdentifier: token.platformIdentifier) }
+            _ = state.ingestDeviceSession(
+                token: token,
+                input: MobileSessionInputDto(
+                    kind: .notification,
+                    monotonicMs: .init(milliseconds: 3_001),
+                    maxWriteLen: nil,
+                    channel: BluetoothUuid.vescNordicUartNotify.bytes,
+                    bytes: Data([2, 9, 50, 0, 0, 0, 128, 0, 0, 0, 0, 16, 181, 3])
+                )
+            )
+            let restored = try state.restoreConnectionBatterySetup(token: token)
+            XCTAssertTrue(restored.canEdit)
+
+            let saved = try state.saveConnectionBatterySetup(
+                token: token,
+                draft: MobileBatteryDraftDto(
+                    expectedRevision: restored.revision,
+                    wattHours: "777",
+                    ampHours: "",
+                    nominalVolts: "",
+                    variantId: nil,
+                    confirmConflict: false
+                )
+            )
+            XCTAssertEqual(saved.capacityWh, 777)
+            XCTAssertEqual(saved.savedWh, 777)
+            XCTAssertEqual(saved.source, .rider)
+            XCTAssertGreaterThan(saved.packRevision, restored.packRevision)
+
+            let reset = try state.resetConnectionBatterySetup(
+                token: token,
+                expectedRevision: saved.revision
+            )
+            XCTAssertNil(reset.savedWh)
+            XCTAssertNotEqual(reset.packRevision, saved.packRevision)
+        }
+    }
+
+    @MainActor
     func testDisconnectKeepsGpsRecordingActive() async throws {
         let driver = SessionDriverSpy(rows: [])
         let started = try await driver.startRideMapGpsOnly(atMs: 1_000, musicHistoryPolicy: .disabled)

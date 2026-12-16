@@ -476,6 +476,7 @@ struct DeviceTuneRouteView: View {
     @State private var vehicleKindChoice: VehicleKindChoice?
     @State private var showsDisplaySettings = false
     @State private var showsPhoneDriveSettings = false
+    @State private var batterySetupToken: ConnectionAttemptToken?
 
     struct VehicleKindChoice: Identifiable {
         let id = UUID()
@@ -628,6 +629,12 @@ struct DeviceTuneRouteView: View {
                 choice.dismiss(from: &vehicleKindChoice)
             }
         }
+        .sheet(item: Binding(
+            get: { batterySetupToken.map(BatterySetupSheetToken.init(token:)) },
+            set: { batterySetupToken = $0?.token }
+        )) { presentation in
+            BatteryCapacitySetupView(model: model, token: presentation.token)
+        }
         .sheet(isPresented: $showsDisplaySettings) {
             let targetIdentity = model.effectiveRideDisplayDeviceIdentity
             RideDisplaySettingsSheet(
@@ -743,6 +750,20 @@ struct DeviceTuneRouteView: View {
         VStack(alignment: .leading, spacing: 12) {
             HorizonSectionLabel(localizedAppText("tune.section.on_this_phone"))
 
+            if let token = model.device.deviceSessionSnapshot?.connection.token,
+                model.device.deviceSessionSnapshot?.identity != nil
+            {
+                Button { batterySetupToken = token } label: {
+                    tuneNavigationRow(
+                        title: localizedAppText("battery.setup.title"),
+                        subtitle: model.batteryCapacitySummary,
+                        systemImage: "battery.100percent"
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tune.open-battery-setup")
+            }
+
             NavigationLink {
                 PhoneRideAlarmSettingsView(model: model)
             } label: {
@@ -784,6 +805,12 @@ struct DeviceTuneRouteView: View {
         }
         .contentShape(Rectangle())
     }
+}
+
+private struct BatterySetupSheetToken: Identifiable {
+    let token: ConnectionAttemptToken
+    var id: String { token.platformIdentifier }
+    init(token: ConnectionAttemptToken) { self.token = token }
 }
 
 struct VescRideRouteView: View {

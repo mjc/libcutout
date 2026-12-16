@@ -360,16 +360,12 @@ pub(super) fn dispatch(connection: &Connection, command: Command) {
                     "DELETE FROM garage_battery_packs WHERE platform_identifier = ?1",
                     [&platform_identifier],
                 )?;
-                let removed = transaction.execute(
+                transaction.execute(
                     "DELETE FROM garage_vehicles WHERE platform_identifier = ?1",
                     [platform_identifier],
                 )?;
                 transaction.commit()?;
-                if removed == 0 {
-                    Err(StorageError::NotFound)
-                } else {
-                    Ok(())
-                }
+                Ok(())
             })();
             let _ = reply.send(result);
         }
@@ -575,6 +571,80 @@ fn stored_series(value: Option<i64>) -> Result<Option<SeriesCount>, StorageError
         .transpose()
 }
 
+struct BatteryPackSqlFields<'a> {
+    kind: Option<&'static str>,
+    variant_key: Option<&'a str>,
+    advertised_wh: Option<i64>,
+    milli_watt_hours: Option<i64>,
+    milli_amp_hours: Option<i64>,
+    nominal_voltage_mv: Option<i64>,
+    confirmed_series_cells: Option<i64>,
+    configuration_key: Option<&'a str>,
+}
+
+fn battery_pack_sql_fields(
+    draft: Option<&BatteryPackDraft>,
+) -> Result<BatteryPackSqlFields<'_>, StorageError> {
+    let Some(draft) = draft else {
+        return Ok(BatteryPackSqlFields {
+            kind: None,
+            variant_key: None,
+            advertised_wh: None,
+            milli_watt_hours: None,
+            milli_amp_hours: None,
+            nominal_voltage_mv: None,
+            confirmed_series_cells: None,
+            configuration_key: None,
+        });
+    };
+    let shared_series = draft
+        .confirmed_series_cells()
+        .map(|value| i64::from(value.get()));
+    let configuration_key = draft.configuration_key();
+    let fields = match draft.selection() {
+        BatteryPackSelection::StockVariant {
+            variant_key,
+            advertised_wh,
+        } => BatteryPackSqlFields {
+            kind: Some("stock_variant"),
+            variant_key: Some(variant_key),
+            advertised_wh: Some(i64::from(*advertised_wh)),
+            milli_watt_hours: None,
+            milli_amp_hours: None,
+            nominal_voltage_mv: None,
+            confirmed_series_cells: shared_series,
+            configuration_key,
+        },
+        BatteryPackSelection::DirectWattHours { milli_watt_hours } => BatteryPackSqlFields {
+            kind: Some("direct_wh"),
+            variant_key: None,
+            advertised_wh: None,
+            milli_watt_hours: Some(
+                i64::try_from(*milli_watt_hours)
+                    .map_err(|_| StorageError::BatteryPackInvalidInput)?,
+            ),
+            milli_amp_hours: None,
+            nominal_voltage_mv: None,
+            confirmed_series_cells: shared_series,
+            configuration_key,
+        },
+        BatteryPackSelection::AmpHoursAtNominalVoltage {
+            milli_amp_hours,
+            nominal_voltage_millivolts,
+        } => BatteryPackSqlFields {
+            kind: Some("ah_nominal_voltage"),
+            variant_key: None,
+            advertised_wh: None,
+            milli_watt_hours: None,
+            milli_amp_hours: Some(i64::from(*milli_amp_hours)),
+            nominal_voltage_mv: Some(i64::from(*nominal_voltage_millivolts)),
+            confirmed_series_cells: shared_series,
+            configuration_key,
+        },
+    };
+    Ok(fields)
+}
+
 fn set_battery_pack(
     connection: &Connection,
     platform_identifier: &str,
@@ -612,63 +682,7 @@ fn set_battery_pack(
         .ok_or(StorageError::BatteryPackInvalidInput)?;
     let next_revision_sql =
         i64::try_from(next_revision).map_err(|_| StorageError::BatteryPackInvalidInput)?;
-    let (
-        kind,
-        variant_key,
-        advertised_wh,
-        milli_watt_hours,
-        milli_amp_hours,
-        nominal_voltage_mv,
-        confirmed_series_cells,
-        configuration_key,
-    ) = match draft.map(BatteryPackDraft::selection) {
-        None => (None, None, None, None, None, None, None, None),
-        Some(BatteryPackSelection::StockVariant {
-            variant_key,
-            advertised_wh,
-        }) => (
-            Some("stock_variant"),
-            Some(variant_key.as_str()),
-            Some(i64::from(*advertised_wh)),
-            None,
-            None,
-            None,
-            draft
-                .and_then(BatteryPackDraft::confirmed_series_cells)
-                .map(|value| i64::from(value.get())),
-            draft.and_then(BatteryPackDraft::configuration_key),
-        ),
-        Some(BatteryPackSelection::DirectWattHours { milli_watt_hours }) => (
-            Some("direct_wh"),
-            None,
-            None,
-            Some(
-                i64::try_from(*milli_watt_hours)
-                    .map_err(|_| StorageError::BatteryPackInvalidInput)?,
-            ),
-            None,
-            None,
-            draft
-                .and_then(BatteryPackDraft::confirmed_series_cells)
-                .map(|value| i64::from(value.get())),
-            draft.and_then(BatteryPackDraft::configuration_key),
-        ),
-        Some(BatteryPackSelection::AmpHoursAtNominalVoltage {
-            milli_amp_hours,
-            nominal_voltage_millivolts,
-        }) => (
-            Some("ah_nominal_voltage"),
-            None,
-            None,
-            None,
-            Some(i64::from(*milli_amp_hours)),
-            Some(i64::from(*nominal_voltage_millivolts)),
-            draft
-                .and_then(BatteryPackDraft::confirmed_series_cells)
-                .map(|value| i64::from(value.get())),
-            draft.and_then(BatteryPackDraft::configuration_key),
-        ),
-    };
+    let fields = battery_pack_sql_fields(draft)?;
     transaction.execute(
         "INSERT INTO garage_battery_packs (
              platform_identifier, revision, selection_kind, variant_key, advertised_wh,
@@ -688,14 +702,14 @@ fn set_battery_pack(
         params![
             platform_identifier,
             next_revision_sql,
-            kind,
-            variant_key,
-            advertised_wh,
-            milli_watt_hours,
-            milli_amp_hours,
-            nominal_voltage_mv,
-            confirmed_series_cells,
-            configuration_key,
+            fields.kind,
+            fields.variant_key,
+            fields.advertised_wh,
+            fields.milli_watt_hours,
+            fields.milli_amp_hours,
+            fields.nominal_voltage_mv,
+            fields.confirmed_series_cells,
+            fields.configuration_key,
         ],
     )?;
     transaction.commit()?;

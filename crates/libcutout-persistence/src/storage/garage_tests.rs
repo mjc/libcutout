@@ -156,6 +156,7 @@ fn rider_battery_pack_is_isolated_persisted_and_revision_guarded() {
         })
     ));
     reopened.remove_garage_vehicle("vehicle-a").unwrap();
+    reopened.remove_garage_vehicle("vehicle-a").unwrap();
     assert!(matches!(
         reopened.get_garage_battery_pack("vehicle-a"),
         Err(StorageError::NotFound)
