@@ -70,6 +70,7 @@ mod rider_dashboard;
 pub use rider_dashboard::*;
 mod ride_analytics;
 pub use ride_analytics::*;
+pub mod ride_energy;
 pub mod ride_peaks;
 mod ride_video;
 pub use ride_video::*;
