@@ -22,4 +22,7 @@
     <string name="ride_display_metric_units">Usar unidades métricas (km/h, km)</string>
     <string name="ride_range_approximation">≈%1$s</string>
     <string name="done">Listo</string>
+    <string name="ride_replay_play">Reproducir datos del recorrido</string>
+    <string name="ride_replay_pause">Pausar datos del recorrido</string>
+    <string name="ride_replay_rate">Velocidad de reproducción</string>
 </resources>

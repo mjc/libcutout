@@ -13,6 +13,9 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
@@ -20,6 +23,8 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.SeekBar
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileRideDetailAggregateSampleDto
@@ -28,8 +33,10 @@ import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
+import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
+import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
-import uniffi.cutout_mobile_ffi.mobileProjectRideDetailCursor
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
 import java.util.Locale
 import kotlin.math.abs
@@ -123,6 +130,31 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     private var listeningEvents: List<MobileRideDetailListeningEventInputDto> = emptyList()
     private var currentCursor: MobileRideDetailCursorDto? = null
     private var updatingSeekBar = false
+    private var replayClock: MobileRideReplayClockHandle? = null
+    private var timelineProjection: MobileRideDetailTimelineHandle? = null
+    private val replayHandler = Handler(Looper.getMainLooper())
+    private val replayToggle = ui.action(context.getString(R.string.ride_replay_play), false) { toggleReplay() }.apply {
+        tag = "ride_replay_toggle"
+        minHeight = ui.dp(48)
+        contentDescription = context.getString(R.string.ride_replay_play)
+    }
+    private val replayRate = Spinner(context).apply {
+        tag = "ride_replay_rate"
+        contentDescription = context.getString(R.string.ride_replay_rate)
+        adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
+            listOf("0.5×", "1×", "2×", "4×"))
+    }
+    private var changingRate = false
+    private var replayRateValue = MobileRideReplayRateDto.NORMAL
+    private val replayTick = object : Runnable {
+        override fun run() {
+            val clock = replayClock ?: return
+            val state = clock.tick(SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong())
+            projectCursorAt(state.elapsedMs, syncSeekBar = true)
+            if (state.playing && isAttachedToWindow) replayHandler.postDelayed(this, replayFrameIntervalMs())
+            else if (!state.playing) updateReplayButton(false)
+        }
+    }
 
     private val titleView = ui.text(context.getString(R.string.ride_detail_timeline_title), 18f, true)
     private val gapBadgeView = ui.text(context.getString(R.string.ride_detail_cursor_gap), 12f, true, HorizonChromeColors.PEACH).apply {
@@ -210,6 +242,19 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             seekBar,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
         )
+        val replayControls = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        replayControls.addView(replayToggle, LayoutParams(0, ui.dp(48), 1f))
+        replayControls.addView(replayRate, LayoutParams(ui.dp(96), ui.dp(48)))
+        addView(replayControls, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) })
+        replayRate.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (!changingRate) {
+                    replayRateValue = replayRateAt(position)
+                    replayClock?.setRate(replayRateValue, SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong())
+                }
+            }
+        }
         addView(
             dragHintView,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) },
@@ -262,7 +307,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
                 } else {
                     clamped.coerceAtMost(totalDuration)
                 }
-                projectCursorAt(mapped, syncSeekBar = false)
+                seekToElapsedMs(mapped)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
@@ -315,6 +360,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     ) {
         timeline = nextTimeline
         listeningEvents = events
+        stopReplay()
+        closeReplayHandles()
+        createReplayHandles()
         chartView.updateTimeline(nextTimeline, effectiveDurationMs())
         updateLegend(nextTimeline)
 
@@ -324,18 +372,105 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         updatingSeekBar = false
 
         val startMs = initialElapsedMs ?: nextTimeline.points.firstOrNull()?.elapsedMs ?: 0uL
+        changingRate = true
+        replayRate.setSelection(1)
+        changingRate = false
+        replayRateValue = MobileRideReplayRateDto.NORMAL
+        replayToggle.isEnabled = effectiveDurationMs() > 0uL
+        replayRate.isEnabled = effectiveDurationMs() > 0uL
         seekToElapsedMs(startMs)
     }
 
     fun seekToElapsedMs(elapsedMs: ULong) {
         val maxDuration = effectiveDurationMs()
         val clamped = if (maxDuration == 0uL) 0uL else elapsedMs.coerceAtMost(maxDuration)
+        val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        replayClock?.pause(now)
+        replayClock?.seek(clamped, now)
+        replayHandler.removeCallbacks(replayTick)
+        updateReplayButton(false)
         projectCursorAt(clamped, syncSeekBar = true)
     }
 
     fun currentCursor(): MobileRideDetailCursorDto? = currentCursor
 
     fun currentTimeline(): MobileRideDetailTimelineDto = timeline
+
+    private fun replayRateAt(position: Int): MobileRideReplayRateDto = when (position) {
+        0 -> MobileRideReplayRateDto.HALF
+        2 -> MobileRideReplayRateDto.DOUBLE
+        3 -> MobileRideReplayRateDto.QUADRUPLE
+        else -> MobileRideReplayRateDto.NORMAL
+    }
+
+    private fun toggleReplay() {
+        val clock = replayClock ?: return
+        if (effectiveDurationMs() == 0uL) return
+        val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val state = clock.tick(now)
+        if (state.playing) {
+            val paused = clock.pause(now)
+            replayHandler.removeCallbacks(replayTick)
+            updateReplayButton(paused.playing)
+        } else {
+            clock.setRate(replayRateValue, now)
+            val playing = clock.play(now)
+            updateReplayButton(playing.playing)
+            if (!playing.playing) return
+            replayHandler.removeCallbacks(replayTick)
+            replayHandler.post(replayTick)
+        }
+    }
+
+    private fun updateReplayButton(playing: Boolean) {
+        val label = context.getString(if (playing) R.string.ride_replay_pause else R.string.ride_replay_play)
+        replayToggle.text = label
+        replayToggle.contentDescription = label
+    }
+
+    private fun stopReplay() {
+        replayHandler.removeCallbacks(replayTick)
+        val state = replayClock?.pause(SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong())
+        updateReplayButton(state?.playing == true)
+    }
+
+    private fun closeReplayHandles() {
+        timelineProjection?.close()
+        timelineProjection = null
+        replayClock?.close()
+        replayClock = null
+    }
+
+    private fun createReplayHandles() {
+        if (timelineProjection == null) timelineProjection = MobileRideDetailTimelineHandle(timeline, listeningEvents)
+        if (replayClock == null) {
+            replayClock = MobileRideReplayClockHandle(effectiveDurationMs()).also { clock ->
+                currentCursor?.cursorElapsedMs?.let { clock.seek(it, SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()) }
+            }
+        }
+    }
+
+    private fun replayFrameIntervalMs(): Long {
+        val motionEnabled = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+            android.animation.ValueAnimator.areAnimatorsEnabled()
+        return if (motionEnabled) 100L else 500L
+    }
+
+    override fun onDetachedFromWindow() {
+        stopReplay()
+        closeReplayHandles()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (timeline.points.isNotEmpty() || listeningEvents.isNotEmpty()) createReplayHandles()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) stopReplay()
+    }
 
     internal fun renderedGapRects(widthPx: Int = chartView.width, heightPx: Int = chartView.height): List<RectF> =
         chartView.computeGeometry(widthPx, heightPx).gapRects
@@ -355,7 +490,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     }
 
     private fun projectCursorAt(elapsedMs: ULong, syncSeekBar: Boolean) {
-        val projected = mobileProjectRideDetailCursor(timeline, listeningEvents, elapsedMs)
+        val projected = timelineProjection?.cursorAt(elapsedMs) ?: return
         currentCursor = projected
         chartView.cursor = projected
         chartView.invalidate()

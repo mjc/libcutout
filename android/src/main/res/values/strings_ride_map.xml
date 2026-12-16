@@ -88,6 +88,9 @@
     <string name="ride_history_clear_search">Clear search</string>
     <string name="ride_history_error_title">Could not load rides</string>
     <string name="ride_detail_drag_hint">Drag to follow the ride.</string>
+    <string name="ride_replay_play">Play ride data</string>
+    <string name="ride_replay_pause">Pause ride data</string>
+    <string name="ride_replay_rate">Replay speed</string>
     <string name="ride_detail_share_subtitle">Check what others will see.</string>
     <string name="ride_detail_share_include_route">Include route</string>
     <string name="ride_detail_share_route_warning">Routes can reveal where you live or work. Listening history stays private.</string>

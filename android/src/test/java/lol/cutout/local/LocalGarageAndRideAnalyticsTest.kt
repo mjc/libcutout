@@ -375,6 +375,7 @@ class LocalGarageAndRideAnalyticsTest {
                 cursorUpdates += cursor.latitudeE7 to cursor.longitudeE7
             }
             timelineView.setTimeline(timeline, events)
+            activity.setContentView(timelineView)
             layoutAtPhoneSize(activity, timelineView)
             val bitmap = Bitmap.createBitmap(timelineView.width.coerceAtLeast(1), timelineView.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
             try {
@@ -404,6 +405,27 @@ class LocalGarageAndRideAnalyticsTest {
             assertEquals(activity.getString(R.string.ride_detail_cursor_gap), speedText.text.toString())
             assertEquals(unavailable, headroomText.text.toString())
             assertEquals(unavailable, batteryText.text.toString())
+
+            // Playback uses the same projected cursor and can be paused and scrubbed without
+            // touching the live music player (this view has no provider transport dependency).
+            val playPause = tagged<android.widget.Button>(timelineView, "ride_replay_toggle")
+            val rate = tagged<android.widget.Spinner>(timelineView, "ride_replay_rate")
+            assertTrue(playPause.performClick())
+            ShadowSystemClock.advanceBy(Duration.ofMillis(700))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue("Playback should advance the shared timeline cursor", checkNotNull(timelineView.currentCursor()).cursorElapsedMs > 9_000uL)
+            assertTrue(playPause.performClick())
+            val pausedAt = checkNotNull(timelineView.currentCursor()).cursorElapsedMs
+            ShadowSystemClock.advanceBy(Duration.ofMillis(700))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals("Paused replay must hold its cursor", pausedAt, timelineView.currentCursor()?.cursorElapsedMs)
+            rate.setSelection(2)
+            assertTrue(playPause.performClick())
+            ShadowSystemClock.advanceBy(Duration.ofMillis(500))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue("Selected 2x replay should continue the shared cursor", checkNotNull(timelineView.currentCursor()).cursorElapsedMs > pausedAt)
+            seekBar.progress = 2_000
+            assertEquals("Seeking during replay pauses and updates the same cursor", 2_000uL, timelineView.currentCursor()?.cursorElapsedMs)
         } finally {
             activityController.pause().stop().destroy()
         }
