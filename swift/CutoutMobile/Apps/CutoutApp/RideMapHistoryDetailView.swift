@@ -573,16 +573,14 @@ struct RideMapHistoryPhotosSection: View {
                     .padding(.vertical, 2)
                 }
             }
+            let pickerLabel = isSaving ? localizedAppText("ride_photo.saving") : localizedAppText("ride_photo.add")
             PhotosPicker(
                 selection: $selection,
                 maxSelectionCount: max(1, limitCount - photos.count),
                 matching: .images,
                 photoLibrary: .shared()
             ) {
-                Label(
-                    isSaving ? localizedAppText("ride_photo.saving") : localizedAppText("ride_photo.add"),
-                    systemImage: "plus"
-                )
+                Label(pickerLabel, systemImage: "plus")
             }
             .buttonStyle(.bordered)
             .disabled(isLoading || isSaving || photos.count >= limitCount)

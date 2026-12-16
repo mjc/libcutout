@@ -79,9 +79,27 @@ final class RideVideoExportTests: XCTestCase {
         let attributes = CVPixelBufferCreationAttributes(
             pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
             size: CVImageSize(width: 16, height: 16), compatibility: [.cgImage, .cgBitmapContext])
+        // A short local PCM alert provides a real audio track without using a music provider.
+        let soundURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Apps/CutoutWatch/Alert.wav")
+        let sound = AVURLAsset(url: soundURL)
+        let audioTracks = try await sound.loadTracks(withMediaType: .audio)
+        let audioTrack = try XCTUnwrap(audioTracks.first)
+        let formats = try await audioTrack.load(.formatDescriptions)
+        let soundReader = try AVAssetReader(asset: sound)
+        let audioOutput = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: nil)
+        let samples = soundReader.outputProvider(for: audioOutput)
+        let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: formats.first)
+        let audioReceiver = writer.inputReceiver(for: audioInput)
         let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: attributes)
         try writer.start()
         writer.startSession(atSourceTime: .zero)
+        try soundReader.start()
+        while let sample = try await samples.next() {
+            try await audioReceiver.append(sample)
+        }
+        audioReceiver.finish()
         let pool = try XCTUnwrap(receiver.pixelBufferPool)
         for tick: Int64 in [0, 2, 9] {
             var buffer = try pool.makeMutablePixelBuffer()
@@ -96,15 +114,20 @@ final class RideVideoExportTests: XCTestCase {
 
         let timeline = mobileBuildRideDetailTimeline(samples: [
             MobileRideDetailSampleInputDto(
-                elapsedMs: 0, latitudeE7: nil, longitudeE7: nil, speedMmPerS: 4_000, headroomPermille: 700,
+                elapsedMs: 0, latitudeE7: 400_000_000, longitudeE7: -1_050_000_000, speedMmPerS: 4_000,
+                headroomPermille: 700,
                 batteryPercent: 80, segmentId: 0),
             MobileRideDetailSampleInputDto(
-                elapsedMs: 2_000, latitudeE7: nil, longitudeE7: nil, speedMmPerS: 6_000, headroomPermille: 500,
+                elapsedMs: 2_000, latitudeE7: 400_000_000, longitudeE7: -1_050_000_000, speedMmPerS: 6_000,
+                headroomPermille: 500,
                 batteryPercent: 70, segmentId: 0),
         ])
         let handle = MobileRideDetailTimelineHandle(timeline: timeline, listeningEvents: [])
         let original = try Data(contentsOf: sourceURL)
-        let sourceMetadata = try await AVURLAsset(url: sourceURL).load(.metadata)
+        let sourceAsset = AVURLAsset(url: sourceURL)
+        let originalAudio = try await sourceAsset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(originalAudio.count, 1)
+        let sourceMetadata = try await sourceAsset.load(.metadata)
         XCTAssertTrue(sourceMetadata.contains { $0.identifier == .quickTimeMetadataLocationISO6709 })
         let resultURL = try await RideVideoExporter.renderSelectedClip(
             sourceURL: sourceURL, handle: handle, rideOffsetMs: 0,
@@ -113,21 +136,20 @@ final class RideVideoExportTests: XCTestCase {
 
         let asset = AVURLAsset(url: resultURL)
         let tracks = try await asset.load(.tracks)
-        XCTAssertEqual(tracks.map(\.mediaType), [.video])
+        XCTAssertEqual(tracks.count, 1)
+        XCTAssertEqual(tracks.first?.mediaType, AVMediaType.video)
         XCTAssertEqual(try Data(contentsOf: sourceURL), original)
         let metadata = try await asset.load(.metadata)
-        XCTAssertFalse(
-            metadata.contains {
-                $0.identifier == .quickTimeMetadataLocationISO6709 || $0.commonKey == .commonKeyLocation
-            })
+        XCTAssertFalse(metadata.contains { $0.identifier == .quickTimeMetadataLocationISO6709 })
+        XCTAssertFalse(metadata.contains { $0.commonKey == .commonKeyLocation })
         let videoTrack = try XCTUnwrap(tracks.first)
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)
-        reader.add(output)
+        let provider = reader.outputProvider(for: output)
         try reader.start()
         var times: [Double] = []
-        while let sample = output.copyNextSampleBuffer() {
-            times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+        while let sample = try await provider.next() {
+            times.append(sample.presentationTimeStamp.seconds)
         }
         guard times.count == 3 else { return XCTFail("Expected three presentation times, got \(times)") }
         times.sort()

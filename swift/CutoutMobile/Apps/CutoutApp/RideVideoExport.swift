@@ -192,9 +192,8 @@ enum RideVideoExporter {
             outputSettings: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
             ])
-        output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw ExportError.writerUnavailable }
-        reader.add(output)
+        let provider = reader.outputProvider(for: output)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ride-clip-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(
@@ -216,21 +215,23 @@ enum RideVideoExporter {
             var firstPresentation: CMTime?
             var renderedCount = 0
             let ciContext = CIContext()
-            while let sample = output.copyNextSampleBuffer() {
+            while let sample = try await provider.next() {
                 try Task.checkCancellation()
-                guard !isCancelled(), let pixel = CMSampleBufferGetImageBuffer(sample) else {
-                    throw CancellationError()
-                }
-                let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+                guard !isCancelled() else { throw CancellationError() }
+                let pts = sample.presentationTimeStamp
                 guard pts.isNumeric else { throw ExportError.frameRender }
                 if firstPresentation == nil {
                     firstPresentation = pts
                     writer.startSession(atSourceTime: .zero)
                 }
                 guard let firstPresentation else { throw ExportError.frameRender }
-                let sourceImage = CIImage(cvPixelBuffer: pixel).transformed(by: transform)
-                guard let cgImage = ciContext.createCGImage(sourceImage, from: sourceImage.extent) else {
-                    throw ExportError.frameRender
+                let cgImage: CGImage = try sample.withUnsafeSampleBuffer { buffer in
+                    guard let pixel = CMSampleBufferGetImageBuffer(buffer) else { throw ExportError.frameRender }
+                    let sourceImage = CIImage(cvPixelBuffer: pixel).transformed(by: transform)
+                    guard let image = ciContext.createCGImage(sourceImage, from: sourceImage.extent) else {
+                        throw ExportError.frameRender
+                    }
+                    return image
                 }
                 let relativeUs = CMTimeConvertScale(
                     CMTimeSubtract(pts, firstPresentation), timescale: 1_000_000, method: .roundHalfAwayFromZero
