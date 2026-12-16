@@ -77,87 +77,114 @@ public struct RideDisplaySettingsView: View {
                     title: pevLocalizedText("ride.display.title"),
                     subtitle: "Horizon"
                 )
-                Section {
-                    ZStack(alignment: .topLeading) {
-                        RideHorizonBackdrop(scene: scenePreferences)
-                        Text(
-                            "\(RideUnits.speedText(millimetersPerSecond: 12_700, useMetricUnits: preferences.useMetricUnits)) \(RideUnits.speedUnit(useMetricUnits: preferences.useMetricUnits))"
-                        ).font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
-                            RideHorizonSceneColors.resolve(scenePreferences).ink
-                        ).padding(14)
-                    }
-                    .aspectRatio(16 / 9, contentMode: .fill)
-                    .frame(maxHeight: 155)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .accessibilityIdentifier("ride.display.preview")
+                .padding(.horizontal, -20)
+                ZStack(alignment: .topLeading) {
+                    RideHorizonBackdrop(scene: scenePreferences)
+                    Text(
+                        "\(RideUnits.speedText(millimetersPerSecond: 12_700, useMetricUnits: preferences.useMetricUnits)) \(RideUnits.speedUnit(useMetricUnits: preferences.useMetricUnits))"
+                    ).font(.system(size: 34, weight: .bold)).tracking(-1).foregroundStyle(
+                        RideHorizonSceneColors.resolve(scenePreferences).ink
+                    ).padding(14)
                 }
-                Section("Horizon scene") {
-                    Picker(
-                        "Season",
-                        selection: Binding(
-                            get: { scenePreferences.season },
-                            set: {
-                                onUpdateScene?(
-                                    MobileHorizonScenePreferencesDto(season: $0, skyTime: scenePreferences.skyTime))
+                .aspectRatio(16 / 9, contentMode: .fill)
+                .frame(maxHeight: 155)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .accessibilityIdentifier("ride.display.preview")
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HorizonSectionLabel("Season")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(
+                                [
+                                    (MobileHorizonSeasonDto.spring, "Spring"),
+                                    (.summer, "Summer"),
+                                    (.autumn, "Autumn"),
+                                    (.winter, "Winter"),
+                                ],
+                                id: \.0
+                            ) { season, label in
+                                sceneChip(label, selected: scenePreferences.season == season) {
+                                    onUpdateScene?(
+                                        MobileHorizonScenePreferencesDto(
+                                            season: season,
+                                            skyTime: scenePreferences.skyTime
+                                        )
+                                    )
+                                }
+                                .accessibilityIdentifier("ride.display.horizon.season.\(season)")
                             }
-                        )
-                    ) {
-                        Text("Spring").tag(MobileHorizonSeasonDto.spring)
-                        Text("Summer").tag(MobileHorizonSeasonDto.summer)
-                        Text("Autumn").tag(MobileHorizonSeasonDto.autumn)
-                        Text("Winter").tag(MobileHorizonSeasonDto.winter)
+                        }
                     }
-                    Picker(
-                        "Sky",
-                        selection: Binding(
-                            get: { scenePreferences.skyTime },
-                            set: {
-                                onUpdateScene?(
-                                    MobileHorizonScenePreferencesDto(season: scenePreferences.season, skyTime: $0))
+
+                    HorizonSectionLabel("Sky")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(
+                                [
+                                    (MobileHorizonSkyTimeDto.dawn, "Dawn"),
+                                    (.sunrise, "Sunrise"),
+                                    (.morning, "Morning"),
+                                    (.noon, "Noon"),
+                                    (.afternoon, "Afternoon"),
+                                    (.sunset, "Sunset"),
+                                    (.dusk, "Dusk"),
+                                    (.night, "Night"),
+                                ],
+                                id: \.0
+                            ) { skyTime, label in
+                                sceneChip(label, selected: scenePreferences.skyTime == skyTime) {
+                                    onUpdateScene?(
+                                        MobileHorizonScenePreferencesDto(
+                                            season: scenePreferences.season,
+                                            skyTime: skyTime
+                                        )
+                                    )
+                                }
+                                .accessibilityIdentifier("ride.display.horizon.sky.\(skyTime)")
                             }
-                        )
-                    ) {
-                        Text("Dawn").tag(MobileHorizonSkyTimeDto.dawn)
-                        Text("Sunrise").tag(MobileHorizonSkyTimeDto.sunrise)
-                        Text("Morning").tag(MobileHorizonSkyTimeDto.morning)
-                        Text("Noon").tag(MobileHorizonSkyTimeDto.noon)
-                        Text("Afternoon").tag(MobileHorizonSkyTimeDto.afternoon)
-                        Text("Sunset").tag(MobileHorizonSkyTimeDto.sunset)
-                        Text("Dusk").tag(MobileHorizonSkyTimeDto.dusk)
-                        Text("Night").tag(MobileHorizonSkyTimeDto.night)
+                        }
                     }
                 }
                 .disabled(editsDisabled)
                 if isLoading {
-                    Section {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text(pevLocalizedText("ride.display.title"))
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                        }
-                        .accessibilityIdentifier("ride.display.loading")
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(RideHorizonTheme.peach)
+                        Text(pevLocalizedText("ride.display.title"))
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityIdentifier("ride.display.loading")
                 }
                 if let loadError {
-                    Section {
+                    VStack(alignment: .leading, spacing: 10) {
                         Text(loadError)
-                            .foregroundStyle(.red)
+                            .font(.subheadline)
+                            .foregroundStyle(RideHorizonTheme.coral)
                             .accessibilityIdentifier("ride.display.load-error")
                         if let onRetryLoad {
-                            Button(pevLocalizedText("garage.action.retry"), action: onRetryLoad)
+                            HorizonSecondaryButton(pevLocalizedText("garage.action.retry"), action: onRetryLoad)
                                 .accessibilityIdentifier("ride.display.retry-load")
                         }
                     }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14))
                 }
                 if let saveError {
-                    Section {
-                        Text(saveError)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("ride.display.save-error")
-                    }
+                    Text(saveError)
+                        .font(.subheadline)
+                        .foregroundStyle(RideHorizonTheme.coral)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14))
+                        .accessibilityIdentifier("ride.display.save-error")
                 }
 
-                Section {
+                VStack(spacing: 0) {
                     HorizonFlatRow(
                         title: pevLocalizedText("ride.display.metric_units"),
                         leading: {
@@ -215,8 +242,7 @@ public struct RideDisplaySettingsView: View {
                 .disabled(editsDisabled)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Headroom indicator · \(alarmPercent)%")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.peach)
+                    HorizonSectionLabel("Headroom indicator · \(alarmPercent)%")
                         .accessibilityIdentifier("ride.display.alarm-label")
                     Slider(
                         value: Binding(
@@ -227,14 +253,16 @@ public struct RideDisplaySettingsView: View {
                             }
                         ), in: 5...50, step: 1
                     )
+                    .tint(RideHorizonTheme.peach)
                     .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
                     .accessibilityValue("\(alarmPercent)%")
                     .accessibilityIdentifier("ride.display.alarm-slider")
                 }
                 .disabled(editsDisabled)
 
-                Group {
-                    Section(pevLocalizedText("ride.display.section.face")) {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HorizonSectionLabel(pevLocalizedText("ride.display.section.face"))
                         ForEach(RideDisplayPreferencesCatalog.allFaceStyles, id: \.self) { style in
                             Button {
                                 update { $0.faceStyle = style }
@@ -253,9 +281,12 @@ public struct RideDisplaySettingsView: View {
                                     if preferences.faceStyle == style {
                                         Image(systemName: "checkmark")
                                             .font(.body.weight(.semibold))
-                                            .foregroundStyle(.tint)
+                                            .foregroundStyle(RideHorizonTheme.peach)
                                     }
                                 }
+                                .padding(.vertical, 10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -265,88 +296,108 @@ public struct RideDisplaySettingsView: View {
                     }
 
                     if !preferences.tiles.isEmpty {
-                        Section {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HorizonSectionLabel(pevLocalizedText("ride.display.section.tile_order"))
+                                .padding(.bottom, 6)
                             ForEach(Array(preferences.tiles.enumerated()), id: \.element) { index, tile in
-                                HStack(spacing: 10) {
-                                    Text(RideCockpitTelemetryFormatter.title(for: tile))
-                                        .foregroundStyle(RideHorizonTheme.ink)
-                                    Spacer(minLength: 8)
-                                    Button {
-                                        moveTile(from: index, offset: -1)
-                                    } label: {
-                                        Image(systemName: "arrow.up")
-                                            .frame(width: 32, height: 32)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .disabled(index == 0)
-                                    .accessibilityLabel(
-                                        pevLocalizedText(
-                                            "ride.display.tile.move_up",
-                                            RideCockpitTelemetryFormatter.title(for: tile)
-                                        )
-                                    )
-
-                                    Button {
-                                        moveTile(from: index, offset: 1)
-                                    } label: {
-                                        Image(systemName: "arrow.down")
-                                            .frame(width: 32, height: 32)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .disabled(index == preferences.tiles.count - 1)
-                                    .accessibilityLabel(
-                                        pevLocalizedText(
-                                            "ride.display.tile.move_down",
-                                            RideCockpitTelemetryFormatter.title(for: tile)
-                                        )
-                                    )
-                                }
-                            }
-                            .onMove { source, destination in
-                                update { prefs in
-                                    prefs.tiles.move(fromOffsets: source, toOffset: destination)
-                                }
-                            }
-                        } header: {
-                            Text(pevLocalizedText("ride.display.section.tile_order"))
-                        }
-                    }
-
-                    Section(pevLocalizedText("ride.display.section.tiles")) {
-                        ForEach(availableTiles, id: \.self) { tile in
-                            Toggle(
-                                RideCockpitTelemetryFormatter.title(for: tile),
-                                isOn: Binding(
-                                    get: { preferences.tiles.contains(tile) },
-                                    set: { enabled in
-                                        update { prefs in
-                                            if enabled {
-                                                if !prefs.tiles.contains(tile) {
-                                                    prefs.tiles.append(tile)
-                                                }
-                                            } else {
-                                                prefs.tiles.removeAll { $0 == tile }
+                                HorizonFlatRow(
+                                    title: RideCockpitTelemetryFormatter.title(for: tile),
+                                    leading: { EmptyView() },
+                                    trailing: {
+                                        HStack(spacing: 4) {
+                                            Button {
+                                                moveTile(from: index, offset: -1)
+                                            } label: {
+                                                Image(systemName: "arrow.up")
+                                                    .foregroundStyle(
+                                                        index == 0 ? RideHorizonTheme.mutedInk : RideHorizonTheme.peach
+                                                    )
+                                                    .frame(width: 32, height: 32)
                                             }
+                                            .buttonStyle(.plain)
+                                            .disabled(index == 0)
+                                            .accessibilityLabel(
+                                                pevLocalizedText(
+                                                    "ride.display.tile.move_up",
+                                                    RideCockpitTelemetryFormatter.title(for: tile)
+                                                )
+                                            )
+
+                                            Button {
+                                                moveTile(from: index, offset: 1)
+                                            } label: {
+                                                Image(systemName: "arrow.down")
+                                                    .foregroundStyle(
+                                                        index == preferences.tiles.count - 1
+                                                            ? RideHorizonTheme.mutedInk : RideHorizonTheme.peach
+                                                    )
+                                                    .frame(width: 32, height: 32)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(index == preferences.tiles.count - 1)
+                                            .accessibilityLabel(
+                                                pevLocalizedText(
+                                                    "ride.display.tile.move_down",
+                                                    RideCockpitTelemetryFormatter.title(for: tile)
+                                                )
+                                            )
                                         }
                                     }
                                 )
-                            )
-                            .accessibilityIdentifier("ride.display.tile.\(tile)")
+                            }
                         }
                     }
 
+                    VStack(alignment: .leading, spacing: 0) {
+                        HorizonSectionLabel(pevLocalizedText("ride.display.section.tiles"))
+                            .padding(.bottom, 6)
+                        ForEach(availableTiles, id: \.self) { tile in
+                            HorizonFlatRow(
+                                title: RideCockpitTelemetryFormatter.title(for: tile),
+                                leading: { EmptyView() },
+                                trailing: {
+                                    Toggle(
+                                        RideCockpitTelemetryFormatter.title(for: tile),
+                                        isOn: Binding(
+                                            get: { preferences.tiles.contains(tile) },
+                                            set: { enabled in
+                                                update { prefs in
+                                                    if enabled {
+                                                        if !prefs.tiles.contains(tile) {
+                                                            prefs.tiles.append(tile)
+                                                        }
+                                                    } else {
+                                                        prefs.tiles.removeAll { $0 == tile }
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    )
+                                    .labelsHidden()
+                                    .accessibilityIdentifier("ride.display.tile.\(tile)")
+                                }
+                            )
+                        }
+                    }
                 }
                 .disabled(editsDisabled)
 
-                Section {
-                    HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled) {}
+                VStack(spacing: 12) {
+                    HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled) { dismiss() }
                         .accessibilityIdentifier("ride.display.preview-ride")
                     HorizonSecondaryButton(pevLocalizedText("music.done")) { dismiss() }
                         .accessibilityIdentifier("ride.display.done")
-                    Button(pevLocalizedText("ride.display.reset_default"), role: .destructive) {
+                    Button {
                         let defaults = mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKind)
                         onUpdate(mobileNormalizeRideDisplayPreferences(preferences: defaults))
+                    } label: {
+                        Text(pevLocalizedText("ride.display.reset_default"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(RideHorizonTheme.coral.opacity(isLoading ? 0.5 : 1))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .disabled(isLoading)
                     .accessibilityIdentifier("ride.display.reset")
                 }
@@ -360,6 +411,22 @@ public struct RideDisplaySettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
         #endif
         .accessibilityIdentifier("ride.display.settings")
+    }
+
+    private func sceneChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? RideHorizonTheme.bannerInk : RideHorizonTheme.ink)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    selected ? RideHorizonTheme.peach : RideHorizonTheme.secondaryButtonFill,
+                    in: RoundedRectangle(cornerRadius: 10)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func moveTile(from index: Int, offset: Int) {
