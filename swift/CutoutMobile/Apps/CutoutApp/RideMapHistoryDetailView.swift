@@ -44,6 +44,7 @@ struct RideMapHistoryMusicDetail {
 
 struct RideMapHistoryDetailView: View {
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
+    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var shareRadiusM = 200
 
     let initialHistoryID: String?
     let rides: [MobileRideMapHistorySummaryDto]
@@ -370,14 +371,18 @@ struct RideMapHistoryDetailView: View {
                                     state: routeState,
                                     loadRoutePreview: loadRoutePreview,
                                     shareText: Self.shareText(for: ride),
-                                    sharePayloadProvider: { includeRoute in
+                                    sharePayloadProvider: { includeRoute, radiusM in
                                         Self.shareText(
                                             for: ride,
                                             includeRoute: includeRoute,
                                             routePoints: displayPoints,
+                                            radiusM: radiusM,
                                             climb: climbText
                                         )
                                     },
+                                    shareRadiusM: ShareRoutePrivacySettings.validRadius(
+                                        UInt32(clamping: shareRadiusM)
+                                    ),
                                     mapPosition: $mapPosition,
                                     isApplyingCamera: $isApplyingCamera,
                                     detailTimeline: detailTimeline,
@@ -495,18 +500,18 @@ struct RideMapHistoryDetailView: View {
         for ride: MobileRideMapHistorySummaryDto,
         includeRoute: Bool,
         routePoints: [MobileRideMapRouteDisplayPoint],
+        radiusM: UInt32 = ShareRoutePrivacySettings.defaultRadius,
         climb: String? = nil
     ) -> String {
         var lines = [shareText(for: ride)]
         if let climb {
             lines.append("\(localizedAppText("ride_map.metric_climb")): \(climb)")
         }
-        if includeRoute, let start = routePoints.first, let end = routePoints.last {
-            let startText = String(format: "%.4f, %.4f", start.latitudeDegrees, start.longitudeDegrees)
-            let endText = String(format: "%.4f, %.4f", end.latitudeDegrees, end.longitudeDegrees)
-            lines.append(
-                "\(localizedAppText("ride_map.share_route_endpoints")): \(startText) -> \(endText)"
-            )
+        if includeRoute {
+            let route = ShareRoutePrivacySettings.project(routePoints, radiusM: radiusM)
+            if let geoJson = route.geoJson {
+                lines.append(geoJson)
+            }
         }
         return lines.joined(separator: "\n")
     }

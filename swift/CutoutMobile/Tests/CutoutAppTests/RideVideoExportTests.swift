@@ -8,6 +8,57 @@ import XCTest
 
 @MainActor
 final class RideVideoExportTests: XCTestCase {
+    func testSharePrivacyOmitsRouteCrossingSavedZone() {
+        let points = [-0.02, -0.01, 0.01, 0.02].map {
+            MobileShareRoutePointDto(
+                latitudeDegrees: 0,
+                longitudeDegrees: $0,
+                connectedToPrevious: true
+            )
+        }
+        let result = mobileSharedRideRoute(
+            points: points,
+            radiusM: 200,
+            zones: [
+                MobileShareRouteZoneDto(
+                    latitudeDegrees: 0,
+                    longitudeDegrees: 0,
+                    radiusM: 500
+                )
+            ]
+        )
+        XCTAssertTrue(result.points.isEmpty)
+        XCTAssertNil(result.geoJson)
+    }
+
+    func testVideoCursorAppearsOnlyAtAnExactRetainedRoutePoint() {
+        let cursor = MobileRideDetailCursorDto(
+            cursorElapsedMs: 0,
+            inGap: false,
+            sampleIndex: 0,
+            matchedElapsedMs: 0,
+            latitudeE7: 400_000_000,
+            longitudeE7: -1_050_000_000,
+            speedMmPerS: nil,
+            headroomPermille: nil,
+            batteryPercent: nil,
+            segmentId: 0,
+            activeListeningEventIndex: nil
+        )
+        let retained = MobileShareRoutePointDto(
+            latitudeDegrees: 40,
+            longitudeDegrees: -105,
+            connectedToPrevious: false
+        )
+        XCTAssertTrue(ShareRoutePrivacySettings.cursorIsRetained(cursor, by: [retained]))
+        let privatePoint = MobileShareRoutePointDto(
+            latitudeDegrees: 40.001,
+            longitudeDegrees: -105,
+            connectedToPrevious: false
+        )
+        XCTAssertFalse(ShareRoutePrivacySettings.cursorIsRetained(cursor, by: [privatePoint]))
+    }
+
     func testLocationRequiresOptInAndCannotReplaceAllTelemetry() {
         var options = RideVideoExportOptions()
         XCTAssertFalse(options.route)

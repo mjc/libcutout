@@ -295,7 +295,8 @@ struct RideMapHistoryDetailSummary: View {
     let state: RideMapHistoryRouteState
     let loadRoutePreview: () -> Void
     let shareText: String
-    let sharePayloadProvider: ((Bool) -> String)?
+    let sharePayloadProvider: ((Bool, UInt32) -> String)?
+    let shareRadiusM: UInt32
     @Binding var mapPosition: MapCameraPosition
     @Binding var isApplyingCamera: Bool
     let detailTimeline: MobileRideDetailTimelineDto?
@@ -338,7 +339,8 @@ struct RideMapHistoryDetailSummary: View {
         state: RideMapHistoryRouteState,
         loadRoutePreview: @escaping () -> Void,
         shareText: String,
-        sharePayloadProvider: ((Bool) -> String)? = nil,
+        sharePayloadProvider: ((Bool, UInt32) -> String)? = nil,
+        shareRadiusM: UInt32 = ShareRoutePrivacySettings.defaultRadius,
         mapPosition: Binding<MapCameraPosition>,
         isApplyingCamera: Binding<Bool>,
         detailTimeline: MobileRideDetailTimelineDto? = nil,
@@ -377,6 +379,7 @@ struct RideMapHistoryDetailSummary: View {
         self.loadRoutePreview = loadRoutePreview
         self.shareText = shareText
         self.sharePayloadProvider = sharePayloadProvider
+        self.shareRadiusM = shareRadiusM
         self._mapPosition = mapPosition
         self._isApplyingCamera = isApplyingCamera
         self.detailTimeline = detailTimeline
@@ -393,6 +396,19 @@ struct RideMapHistoryDetailSummary: View {
         if musicTimelineUnavailable || musicHistoryError != nil || musicHistoryCanForget { return true }
         if let musicHistoryState, musicHistoryState != .humanReadable { return false }
         return !musicTimeline.listeningHistoryEvents.isEmpty
+    }
+
+    private var routeIsCompleteForSharing: Bool {
+        guard endpointMetadata.sourcePointCount > 0,
+            endpointMetadata.candidatePointCount == endpointMetadata.sourcePointCount,
+            endpointMetadata.canonicalStartVisible,
+            endpointMetadata.canonicalEndVisible,
+            let startSequence = endpointMetadata.canonicalStartSequence,
+            let endSequence = endpointMetadata.canonicalEndSequence,
+            videoRoutePoints.first?.sequence == startSequence,
+            videoRoutePoints.last?.sequence == endSequence
+        else { return false }
+        return true
     }
 
     var body: some View {
@@ -529,7 +545,12 @@ struct RideMapHistoryDetailSummary: View {
                         .tint(RideHorizonTheme.ink)
                         .accessibilityIdentifier("ride-map.detail-video-export")
                         .sheet(isPresented: $isVideoExportPresented) {
-                            RideVideoExportSheet(handle: timelineProjectionHandle, routePoints: videoRoutePoints)
+                            RideVideoExportSheet(
+                                handle: timelineProjectionHandle,
+                                routePoints: videoRoutePoints,
+                                routeIsComplete: routeIsCompleteForSharing,
+                                routeIsSimplified: pointsTruncated
+                            )
                         }
                     }
                 }
@@ -544,10 +565,12 @@ struct RideMapHistoryDetailSummary: View {
                 hasRoute: RideMapRouteTruthView.routeExists(
                     recordedPointCount: recordedPointCount,
                     displayedPointCount: displayPointCount
-                ),
-                shareItem: { includeRoute in
-                    sharePayloadProvider?(includeRoute) ?? shareText
+                ) && routeIsCompleteForSharing,
+                routePoints: routeIsCompleteForSharing ? videoRoutePoints : [],
+                shareItem: { includeRoute, radiusM in
+                    sharePayloadProvider?(includeRoute, radiusM) ?? shareText
                 },
+                initialRadiusM: shareRadiusM,
                 onDismiss: { isShareReviewPresented = false }
             )
         }
@@ -656,10 +679,17 @@ private struct RideMapShareReviewSheet: View {
     let elapsedTimeSpokenValue: String?
     let climb: String?
     let hasRoute: Bool
-    let shareItem: (Bool) -> String
+    let routePoints: [MobileRideMapRouteDisplayPoint]
+    let shareItem: (Bool, UInt32) -> String
+    let initialRadiusM: UInt32
     let onDismiss: () -> Void
 
     @State private var includeRoute = false
+    @State private var radiusM = ShareRoutePrivacySettings.defaultRadius
+
+    private var sharedRoute: MobileSharedRideRouteDto {
+        ShareRoutePrivacySettings.project(routePoints, radiusM: radiusM)
+    }
 
     private var palette: RideCockpitPaletteTokens {
         paletteTokens
@@ -709,11 +739,35 @@ private struct RideMapShareReviewSheet: View {
             }
 
             if hasRoute {
-                Toggle(localizedAppText("ride_map.share_include_route"), isOn: $includeRoute)
-                    .font(.headline)
-                    .tint(RideMapHorizonColors.warmApricotFill)
-                    .padding(.vertical, 6)
-                    .accessibilityIdentifier("ride-map.share.include-route")
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(localizedAppText("ride_map.share_include_route"), isOn: $includeRoute)
+                        .font(.headline)
+                        .tint(RideMapHorizonColors.warmApricotFill)
+                        .padding(.vertical, 6)
+                        .disabled(sharedRoute.geoJson == nil)
+                        .accessibilityIdentifier("ride-map.share.include-route")
+                    Picker(localizedAppText("ride_map.share_radius"), selection: $radiusM) {
+                        ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
+                            Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(radius)
+                        }
+                    }
+                    .accessibilityIdentifier("ride-map.share.radius")
+                    if includeRoute, sharedRoute.geoJson != nil {
+                        if pointsTruncated {
+                            Text(localizedAppText("ride_map.share_simplified"))
+                                .font(.footnote)
+                                .foregroundStyle(palette.mutedInk)
+                        }
+                        ShareRoutePreview(points: sharedRoute.points)
+                            .frame(height: 136)
+                            .accessibilityLabel(localizedAppText("ride_map.share_preview"))
+                            .accessibilityIdentifier("ride-map.share.route-preview")
+                    } else if includeRoute {
+                        Text(localizedAppText("ride_map.share_route_unavailable"))
+                            .font(.footnote)
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                }
             }
 
             Text(localizedAppText("ride_map.share_privacy_notice"))
@@ -729,7 +783,7 @@ private struct RideMapShareReviewSheet: View {
                 .accessibilityIdentifier("ride-map.share.privacy-notice")
 
             VStack(spacing: 12) {
-                ShareLink(item: shareItem(hasRoute && includeRoute)) {
+                ShareLink(item: shareItem(hasRoute && includeRoute && sharedRoute.geoJson != nil, radiusM)) {
                     Label(localizedAppText("ride_map.share"), systemImage: "square.and.arrow.up")
                         .font(.headline.weight(.bold))
                         .foregroundStyle(RideMapHorizonColors.warmApricotInk)
@@ -763,6 +817,7 @@ private struct RideMapShareReviewSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.canvas.ignoresSafeArea())
         .foregroundStyle(palette.ink)
+        .onAppear { radiusM = initialRadiusM }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride-map.share-review")
     }
@@ -812,5 +867,44 @@ private struct RideMapShareReviewSheet: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(spokenValue ?? value)
+    }
+}
+
+private struct ShareRoutePreview: View {
+    let points: [MobileShareRoutePointDto]
+
+    var body: some View {
+        Canvas { context, size in
+            guard points.count >= 2 else { return }
+            let longitudes = points.map(\.longitudeDegrees)
+            let latitudes = points.map(\.latitudeDegrees)
+            guard let minLongitude = longitudes.min(), let maxLongitude = longitudes.max(),
+                let minLatitude = latitudes.min(), let maxLatitude = latitudes.max()
+            else { return }
+            let longitudeSpan = max(maxLongitude - minLongitude, 0.000_001)
+            let latitudeSpan = max(maxLatitude - minLatitude, 0.000_001)
+            let scale = min((size.width - 28) / longitudeSpan, (size.height - 28) / latitudeSpan)
+            let originX = (size.width - longitudeSpan * scale) / 2
+            let originY = (size.height - latitudeSpan * scale) / 2
+            var path = Path()
+            for (index, point) in points.enumerated() {
+                let position = CGPoint(
+                    x: originX + (point.longitudeDegrees - minLongitude) * scale,
+                    y: size.height - originY - (point.latitudeDegrees - minLatitude) * scale
+                )
+                if index == 0 || !point.connectedToPrevious {
+                    path.move(to: position)
+                } else {
+                    path.addLine(to: position)
+                }
+            }
+            context.stroke(
+                path,
+                with: .color(RideMapHorizonColors.warmApricotFill),
+                style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
+            )
+        }
+        .padding(10)
+        .background(RideHorizonTheme.elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

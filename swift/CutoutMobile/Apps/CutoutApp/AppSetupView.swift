@@ -22,6 +22,7 @@ struct AppSetupView: View {
         case music
         case captures
         case rideDisplay
+        case sharePrivacy
         #if os(iOS)
             case watch
         #endif
@@ -96,6 +97,10 @@ struct AppSetupView: View {
                         Label(pevLocalizedText("music.settings.title"), systemImage: "music.note")
                     }
                     .accessibilityIdentifier("setup.music")
+                    NavigationLink(value: Destination.sharePrivacy) {
+                        Label(localizedAppText("setup.share_privacy"), systemImage: "location.slash")
+                    }
+                    .accessibilityIdentifier("setup.share-privacy")
                     #if os(iOS)
                         NavigationLink(value: Destination.watch) {
                             Label("Apple Watch", systemImage: "applewatch")
@@ -198,6 +203,9 @@ struct AppSetupView: View {
             .toolbar { doneToolbar }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
+                case .sharePrivacy:
+                    ShareRoutePrivacySettingsView()
+                        .toolbar { doneToolbar }
                 case .rideDisplay:
                     let targetIdentity = model.effectiveRideDisplayDeviceIdentity
                     RideDisplaySettingsView(

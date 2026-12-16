@@ -3169,6 +3169,24 @@
         }
       }
     },
+    "setup.share_privacy": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Route privacy"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Privacidad de rutas"}}
+      }
+    },
+    "setup.share_privacy.radius": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Trim near route endpoints"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ocultar cerca del inicio y el final"}}
+      }
+    },
+    "setup.share_privacy.explanation": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Shared routes hide points within this distance of the ride start and finish. You can change it for each share."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Las rutas compartidas ocultan los puntos cercanos al inicio y al final del recorrido. Puedes cambiar la distancia cada vez que compartas."}}
+      }
+    },
     "setup.support": {
       "localizations": {
         "en": {
@@ -11353,7 +11371,7 @@
     "ride_video.headroom": {"comment":"Power headroom gauge toggle.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Power headroom"}},"es":{"stringUnit":{"state":"translated","value":"Margen de potencia"}}}},
     "ride_video.battery": {"comment":"Battery percentage gauge toggle.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Battery"}},"es":{"stringUnit":{"state":"translated","value":"Batería"}}}},
     "ride_video.route": {"comment":"Opt-in mini route map toggle.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Mini route map"}},"es":{"stringUnit":{"state":"translated","value":"Minimapa de ruta"}}}},
-    "ride_video.location_notice": {"comment":"Disclosure before including precise ride location in a shared video.","localizations":{"en":{"stringUnit":{"state":"translated","value":"The video will show your recorded route. Share it only with people you trust."}},"es":{"stringUnit":{"state":"translated","value":"El video mostrará la ruta registrada. Compártelo solo con personas de confianza."}}}},
+    "ride_video.location_notice": {"comment":"Disclosure before including the endpoint-trimmed route in an exported video.","localizations":{"en":{"stringUnit":{"state":"translated","value":"The video shows the route after trimming near the start and finish. Review the mini map before sharing."}},"es":{"stringUnit":{"state":"translated","value":"El video muestra la ruta tras ocultar los extremos. Revisa el minimapa antes de compartirlo."}}}},
     "ride_video.privacy": {"comment":"Local-only export privacy statement for recaps and selected clips.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Exports are created on this device. Selected clips keep their picture and are silent; location and other source metadata are removed. Nothing is shared until you choose Share."}},"es":{"stringUnit":{"state":"translated","value":"Las exportaciones se crean en este dispositivo. Los clips conservan la imagen y quedan sin sonido; se eliminan la ubicación y otros metadatos de origen. No se comparte nada hasta que elijas Compartir."}}}},
     "ride_video.create": {"comment":"Start local video export.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Create video"}},"es":{"stringUnit":{"state":"translated","value":"Crear video"}}}},
     "ride_video.share": {"comment":"Share generated local ride video.","localizations":{"en":{"stringUnit":{"state":"translated","value":"Share video"}},"es":{"stringUnit":{"state":"translated","value":"Compartir video"}}}},
@@ -21352,12 +21370,42 @@
         }
       }
     },
+    "ride_map.share_radius": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Trim endpoint radius"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Distancia para ocultar los extremos"}}
+      }
+    },
+    "ride_map.share_preview": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Preview of the route included in the share"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Vista previa de la ruta que se compartirá"}}
+      }
+    },
+    "ride_map.share_simplified": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Simplified route preview"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Vista previa simplificada de la ruta"}}
+      }
+    },
+    "ride_map.share_route_unavailable": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No connected route remains at this distance. Choose a shorter radius to include a route."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No queda una ruta conectada con esta distancia. Elige una distancia menor para incluirla."}}
+      }
+    },
     "ride_map.share_privacy_notice": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Routes can reveal where you live or work. Listening history stays private."
+            "value": "Included routes hide points near the start and finish. Listening history stays private."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las rutas incluidas ocultan puntos cerca del inicio y el final. El historial de escucha permanece privado."
           }
         }
       }

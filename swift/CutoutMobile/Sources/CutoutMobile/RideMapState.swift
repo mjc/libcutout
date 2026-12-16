@@ -509,7 +509,9 @@ public struct MobileRideMapRouteProjection: Equatable, Hashable, Sendable {
             canonicalStartSequence: canonicalStartSequence,
             canonicalEndSequence: canonicalEndSequence,
             canonicalStartVisible: canonicalStartVisible,
-            canonicalEndVisible: canonicalEndVisible
+            canonicalEndVisible: canonicalEndVisible,
+            sourcePointCount: sourcePointCount,
+            candidatePointCount: candidatePointCount
         )
     }
 
@@ -536,6 +538,8 @@ public enum MobileRideMapRoutePresence: Equatable, Hashable, Sendable {
 /// The Rust projection owns which points are the route endpoints. Swift only decides whether
 /// to annotate a displayed point when its canonical sequence matches this metadata.
 public struct MobileRideMapRouteEndpointMetadata: Equatable, Hashable, Sendable {
+    public let sourcePointCount: UInt64
+    public let candidatePointCount: UInt64
     public let canonicalStartSequence: UInt64?
     public let canonicalEndSequence: UInt64?
     public let canonicalStartVisible: Bool
@@ -545,8 +549,12 @@ public struct MobileRideMapRouteEndpointMetadata: Equatable, Hashable, Sendable 
         canonicalStartSequence: UInt64? = nil,
         canonicalEndSequence: UInt64? = nil,
         canonicalStartVisible: Bool = false,
-        canonicalEndVisible: Bool = false
+        canonicalEndVisible: Bool = false,
+        sourcePointCount: UInt64 = 0,
+        candidatePointCount: UInt64 = 0
     ) {
+        self.sourcePointCount = sourcePointCount
+        self.candidatePointCount = candidatePointCount
         self.canonicalStartSequence = canonicalStartSequence
         self.canonicalEndSequence = canonicalEndSequence
         self.canonicalStartVisible = canonicalStartVisible && canonicalStartSequence != nil

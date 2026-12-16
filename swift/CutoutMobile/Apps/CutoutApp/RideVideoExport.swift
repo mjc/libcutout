@@ -19,7 +19,7 @@ struct RideVideoExportOptions: Equatable {
 struct RideVideoExportFrame: View {
     let cursor: MobileRideDetailCursorDto?
     let options: RideVideoExportOptions
-    let points: [MobileRideMapRouteDisplayPoint]
+    let points: [MobileShareRoutePointDto]
     var sourceFrame: CGImage? = nil
 
     var body: some View {
@@ -103,14 +103,21 @@ struct RideVideoExportFrame: View {
                 }
             }
             context.stroke(
-                path, with: .color(.cyan), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-            if let cursor, !cursor.inGap, let latitudeE7 = cursor.latitudeE7, let longitudeE7 = cursor.longitudeE7 {
+                path,
+                with: .color(RideMapHorizonColors.warmApricotFill),
+                style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
+            )
+            if ShareRoutePrivacySettings.cursorIsRetained(cursor, by: points),
+                let cursor,
+                let latitudeE7 = cursor.latitudeE7,
+                let longitudeE7 = cursor.longitudeE7
+            {
                 let marker = CGPoint(
                     x: originX + (Double(longitudeE7) / 10_000_000 - minX) * scale,
                     y: size.height - originY - (Double(latitudeE7) / 10_000_000 - minY) * scale)
                 let rect = CGRect(x: marker.x - 9, y: marker.y - 9, width: 18, height: 18)
                 context.fill(Path(ellipseIn: rect), with: .color(.white))
-                context.stroke(Path(ellipseIn: rect), with: .color(.cyan), lineWidth: 4)
+                context.stroke(Path(ellipseIn: rect), with: .color(RideMapHorizonColors.warmApricotFill), lineWidth: 4)
             }
         }
         .padding(16)
@@ -123,7 +130,7 @@ enum RideVideoExporter {
     static func render(
         handle: MobileRideDetailTimelineHandle,
         options: RideVideoExportOptions,
-        points: [MobileRideMapRouteDisplayPoint],
+        points: [MobileShareRoutePointDto],
         isCancelled: @escaping @MainActor () -> Bool
     ) async throws -> URL {
         let count = Int(handle.videoFrameCount())
@@ -177,7 +184,7 @@ enum RideVideoExporter {
         handle: MobileRideDetailTimelineHandle,
         rideOffsetMs: Int64,
         options: RideVideoExportOptions,
-        points: [MobileRideMapRouteDisplayPoint],
+        points: [MobileShareRoutePointDto],
         isCancelled: @escaping @MainActor () -> Bool
     ) async throws -> URL {
         guard options.hasTelemetry else { throw ExportError.noFrames }
@@ -287,7 +294,11 @@ struct RideVideoExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     let handle: MobileRideDetailTimelineHandle
     let routePoints: [MobileRideMapRouteDisplayPoint]
+    let routeIsComplete: Bool
+    let routeIsSimplified: Bool
+    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var configuredRadiusM = 200
     @State private var options = RideVideoExportOptions()
+    @State private var routeRadiusM = ShareRoutePrivacySettings.defaultRadius
     @State private var exportTask: Task<Void, Never>?
     @State private var outputURL: URL?
     @State private var failure: String?
@@ -352,8 +363,23 @@ struct RideVideoExportSheet: View {
                     Toggle(localizedAppText("ride_video.headroom"), isOn: $options.headroom)
                     Toggle(localizedAppText("ride_video.battery"), isOn: $options.battery)
                     Toggle(localizedAppText("ride_video.route"), isOn: $options.route)
+                        .disabled(!routeIsComplete)
                     if options.route {
+                        Picker(localizedAppText("ride_map.share_radius"), selection: $routeRadiusM) {
+                            ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
+                                Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(radius)
+                            }
+                        }
+                        .accessibilityIdentifier("ride-video.route-radius")
                         Text(localizedAppText("ride_video.location_notice"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if routeIsSimplified {
+                            Text(localizedAppText("ride_map.share_simplified"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !routeIsComplete {
+                        Text(localizedAppText("ride_map.share_route_unavailable"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -408,6 +434,9 @@ struct RideVideoExportSheet: View {
             cancelExport()
             previewTask?.cancel()
         }
+        .onAppear {
+            routeRadiusM = ShareRoutePrivacySettings.validRadius(UInt32(clamping: configuredRadiusM))
+        }
         .fileImporter(isPresented: $showingClipPicker, allowedContentTypes: [.movie], allowsMultipleSelection: false) {
             result in
             guard case .success(let urls) = result, let url = urls.first else { return }
@@ -427,6 +456,10 @@ struct RideVideoExportSheet: View {
             cancelExport()
             refreshClipPreview()
         }
+        .onChange(of: routeRadiusM) { _, _ in
+            cancelExport()
+            refreshClipPreview()
+        }
     }
 
     private func startExport() {
@@ -442,7 +475,9 @@ struct RideVideoExportSheet: View {
                 let rendered = try await RideVideoExporter.render(
                     handle: handle,
                     options: options,
-                    points: routePoints,
+                    points: options.route
+                        ? ShareRoutePrivacySettings.project(routePoints, radiusM: routeRadiusM).points
+                        : [],
                     isCancelled: { Task.isCancelled }
                 )
                 guard generation == exportGeneration, !Task.isCancelled else {
@@ -488,7 +523,10 @@ struct RideVideoExportSheet: View {
                 guard relativeUs.isNumeric else { throw RideVideoExporter.ExportError.frameRender }
                 let cursor = handle.videoFrame(presentationUs: UInt64(max(0, relativeUs.value)), rideOffsetMs: offset)
                 let frame = RideVideoExportFrame(
-                    cursor: cursor, options: previewOptions, points: previewOptions.route ? routePoints : [],
+                    cursor: cursor, options: previewOptions,
+                    points: previewOptions.route
+                        ? ShareRoutePrivacySettings.project(routePoints, radiusM: routeRadiusM).points
+                        : [],
                     sourceFrame: cgImage)
                 let renderer = ImageRenderer(content: frame)
                 renderer.scale = 0.25
@@ -509,7 +547,11 @@ struct RideVideoExportSheet: View {
             do {
                 let rendered = try await RideVideoExporter.renderSelectedClip(
                     sourceURL: selectedClipURL, handle: handle, rideOffsetMs: clipOffsetMs,
-                    options: options, points: routePoints, isCancelled: { Task.isCancelled })
+                    options: options,
+                    points: options.route
+                        ? ShareRoutePrivacySettings.project(routePoints, radiusM: routeRadiusM).points
+                        : [],
+                    isCancelled: { Task.isCancelled })
                 guard generation == exportGeneration, !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: rendered)
                     return
