@@ -2696,9 +2696,8 @@ mod tests {
     #[test]
     fn schema_66_migrates_rider_battery_preferences_without_losing_garage_rows() {
         let mut connection = Connection::open_in_memory().unwrap();
-        connection
-            .execute_batch(super::super::garage::SCHEMA)
-            .unwrap();
+        initialize_current_schema(&connection).unwrap();
+        super::super::garage::ensure_schema(&connection).unwrap();
         connection
             .execute(
                 "INSERT INTO garage_vehicles (
@@ -2706,6 +2705,9 @@ mod tests {
              ) VALUES ('wheel-a', 'Wheel', 'electric_unicycle', 1)",
                 [],
             )
+            .unwrap();
+        connection
+            .execute_batch("DROP TABLE garage_battery_packs;")
             .unwrap();
         connection
             .pragma_update(None, "application_id", APPLICATION_ID)
