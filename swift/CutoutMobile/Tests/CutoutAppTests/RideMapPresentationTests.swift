@@ -60,7 +60,13 @@ final class RideMapPresentationTests: XCTestCase {
         XCTAssertLessThanOrEqual(max(image.width, image.height), 1600)
         XCTAssertLessThanOrEqual(normalized.count, 1_048_576)
         XCTAssertNil(properties[kCGImagePropertyGPSDictionary])
-        XCTAssertNil(properties[kCGImagePropertyExifDictionary])
+        // ImageIO generates new pixel dimensions and a color space for the resized JPEG.
+        let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        let derivedKeys: Set<CFString> = [
+            kCGImagePropertyExifPixelXDimension, kCGImagePropertyExifPixelYDimension, kCGImagePropertyExifColorSpace,
+        ]
+        XCTAssertTrue(Set(exif.keys).isSubset(of: derivedKeys))
+        XCTAssertNil(exif[kCGImagePropertyExifDateTimeOriginal])
         XCTAssertNil(properties[kCGImagePropertyTIFFDictionary])
         XCTAssertTrue(
             properties[kCGImagePropertyOrientation] == nil || properties[kCGImagePropertyOrientation] as? Int == 1)

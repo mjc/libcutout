@@ -144,15 +144,18 @@ final class RideVideoExportTests: XCTestCase {
         XCTAssertFalse(metadata.contains { $0.commonKey == .commonKeyLocation })
         let videoTrack = try XCTUnwrap(tracks.first)
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)
+        // Compressed samples include decode-order dependencies and edit markers. Check displayed images.
+        let output = AVAssetReaderTrackOutput(
+            track: videoTrack,
+            outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         let provider = reader.outputProvider(for: output)
         try reader.start()
         var times: [Double] = []
         while let sample = try await provider.next() {
+            XCTAssertTrue(sample.withUnsafeSampleBuffer { CMSampleBufferGetImageBuffer($0) != nil })
             times.append(sample.presentationTimeStamp.seconds)
         }
         guard times.count == 3 else { return XCTFail("Expected three presentation times, got \(times)") }
-        times.sort()
         XCTAssertEqual(times[0], 0, accuracy: 0.03)
         XCTAssertEqual(times[1], 0.2, accuracy: 0.03)
         XCTAssertEqual(times[2], 0.9, accuracy: 0.03)
