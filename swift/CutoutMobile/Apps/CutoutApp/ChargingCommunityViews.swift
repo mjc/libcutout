@@ -241,7 +241,7 @@ struct ChargingSyncIssuesView: View {
             List {
                 if let error = resolutionError ?? model.blockedOperationsError {
                     Text(localizedAppText(ChargingSpotPresentation.loadErrorKey(error)))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(RideHorizonTheme.coral)
                 }
                 if model.blockedChargingOperations.isEmpty {
                     Text(localizedAppText("charging.sync.no_issues"))
@@ -263,7 +263,7 @@ struct ChargingSyncIssuesView: View {
 
                             Text(localizedAppText(issue.action.messageKey))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
 
                             if issue.action.editsFields, let input = issue.input {
                                 ChargingConflictComparisonView(
@@ -298,8 +298,10 @@ struct ChargingSyncIssuesView: View {
                     }
                     .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                     .listRowSeparator(.hidden)
+                    .listRowBackground(RideHorizonTheme.canvas)
                 }
             }
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
             .listRowBackground(RideHorizonTheme.canvas)

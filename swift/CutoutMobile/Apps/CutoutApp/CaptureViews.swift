@@ -199,6 +199,9 @@ struct CaptureRecordingScreen: View {
 
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(RideHorizonTheme.canvas)
+        .tint(RideHorizonTheme.peach)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 if canFinish {
@@ -208,11 +211,11 @@ struct CaptureRecordingScreen: View {
                     )
                     .accessibilityIdentifier("capture.stop")
                 } else {
-                    Text(localizedAppText("captures.automatic_hint")).foregroundStyle(.secondary)
+                    Text(localizedAppText("captures.automatic_hint")).foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 Text(localizedAppText("captures.leave_hint"))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
             .padding(18)
             .background(RideHorizonTheme.canvas)

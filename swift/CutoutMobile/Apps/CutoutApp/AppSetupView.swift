@@ -849,89 +849,123 @@ struct CommunityAccountView: View {
                     title: localizedAppText("setup.account.section"),
                     subtitle: "Community"
                 )
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-            Section(localizedAppText("setup.account.section")) {
-                switch accountDeletion.state {
-                case .loading:
-                    LabeledContent(localizedAppText("setup.account.status")) {
-                        ProgressView()
+                .padding(.horizontal, -20)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HorizonSectionLabel(localizedAppText("setup.account.section"))
+                    switch accountDeletion.state {
+                    case .loading:
+                        HorizonFlatRow(title: localizedAppText("setup.account.status")) {
+                            EmptyView()
+                        } trailing: {
+                            ProgressView().tint(RideHorizonTheme.peach)
+                        }
+                    case .noAccount:
+                        HorizonInfoBox(localizedAppText("setup.account.no_account"))
+                    case .active:
+                        HorizonInfoBox(localizedAppText("setup.account.active"))
+                        if let error = accountDeletion.lastError {
+                            Text(error).font(.footnote).foregroundStyle(RideHorizonTheme.coral)
+                        }
+                    case .registrationUncertain:
+                        HorizonInfoBox(localizedAppText("setup.account.registration_uncertain"))
+                    case .deleting:
+                        HorizonFlatRow(title: localizedAppText("setup.account.deleting")) {
+                            EmptyView()
+                        } trailing: {
+                            ProgressView().tint(RideHorizonTheme.peach)
+                        }
+                    case .deletionPending:
+                        Text(localizedAppText("setup.account.retry_description"))
+                            .font(.subheadline)
+                            .foregroundStyle(RideHorizonTheme.coral)
+                        if let error = accountDeletion.lastError {
+                            Text(error).font(.footnote).foregroundStyle(RideHorizonTheme.coral)
+                        }
+                        Button {
+                            submitAccountDeletion()
+                        } label: {
+                            Text(localizedAppText("setup.account.retry"))
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.coral)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(
+                                    RideHorizonTheme.secondaryButtonFill,
+                                    in: RoundedRectangle(cornerRadius: 14)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("setup.account.retry")
+                    case .deleted:
+                        HorizonFlatRow(title: localizedAppText("setup.account.deleted")) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(RideHorizonTheme.mint)
+                        } trailing: {
+                            EmptyView()
+                        }
+                        .accessibilityIdentifier("setup.account.deleted")
+                    case .failed:
+                        Text(localizedAppText("setup.account.load_failed"))
+                            .font(.subheadline)
+                            .foregroundStyle(RideHorizonTheme.coral)
+                        if let error = accountDeletion.lastError {
+                            Text(error).font(.footnote).foregroundStyle(RideHorizonTheme.coral)
+                        }
+                        HorizonSecondaryButton(localizedAppText("setup.account.reload")) {
+                            Task { await accountDeletion.refresh() }
+                        }
+                        .accessibilityIdentifier("setup.account.reload")
                     }
-                case .noAccount:
-                    Text(localizedAppText("setup.account.no_account"))
-                        .foregroundStyle(.secondary)
-                case .active:
-                    Text(localizedAppText("setup.account.active"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    if let error = accountDeletion.lastError {
-                        Text(error).font(.footnote).foregroundStyle(.red)
+
+                    if accountDeletion.state == .active {
+                        Button {
+                            confirmsAccountDeletion = true
+                        } label: {
+                            Text(localizedAppText("setup.account.delete"))
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.coral)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(
+                                    RideHorizonTheme.secondaryButtonFill,
+                                    in: RoundedRectangle(cornerRadius: 14)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("setup.account.delete")
                     }
-                case .registrationUncertain:
-                    Text(localizedAppText("setup.account.registration_uncertain"))
-                        .foregroundStyle(.secondary)
-                case .deleting:
-                    LabeledContent(localizedAppText("setup.account.deleting")) {
-                        ProgressView()
-                    }
-                case .deletionPending:
-                    Text(localizedAppText("setup.account.retry_description"))
-                        .foregroundStyle(.red)
-                    if let error = accountDeletion.lastError {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-                    Button(localizedAppText("setup.account.retry"), role: .destructive) {
-                        submitAccountDeletion()
-                    }
-                    .accessibilityIdentifier("setup.account.retry")
-                case .deleted:
-                    Label(
-                        localizedAppText("setup.account.deleted"),
-                        systemImage: "checkmark.circle.fill"
-                    )
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("setup.account.deleted")
-                case .failed:
-                    Text(localizedAppText("setup.account.load_failed"))
-                        .foregroundStyle(.red)
-                    if let error = accountDeletion.lastError {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-                    Button(localizedAppText("setup.account.reload")) {
-                        Task { await accountDeletion.refresh() }
-                    }
-                    .accessibilityIdentifier("setup.account.reload")
                 }
 
-                if accountDeletion.state == .active {
-                    Button(localizedAppText("setup.account.delete"), role: .destructive) {
-                        confirmsAccountDeletion = true
-                    }
-                    .accessibilityIdentifier("setup.account.delete")
-                }
-            }
-
-            Section(localizedAppText("charging.sync.review")) {
-                Button {
-                    showsSyncIssues = true
-                } label: {
-                    LabeledContent {
-                        Text("\(charging.blockedChargingOperations.count)")
-                            .foregroundStyle(
-                                charging.blockedChargingOperations.isEmpty
-                                    ? RideHorizonTheme.mutedInk : RideHorizonTheme.peach
-                            )
+                VStack(alignment: .leading, spacing: 6) {
+                    HorizonSectionLabel(localizedAppText("charging.sync.review"))
+                    Button {
+                        showsSyncIssues = true
                     } label: {
-                        Label(localizedAppText("charging.sync.review"), systemImage: "arrow.triangle.2.circlepath")
+                        HorizonFlatRow(title: localizedAppText("charging.sync.review")) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .foregroundStyle(RideHorizonTheme.peach)
+                        } trailing: {
+                            HStack(spacing: 6) {
+                                Text("\(charging.blockedChargingOperations.count)")
+                                    .foregroundStyle(
+                                        charging.blockedChargingOperations.isEmpty
+                                            ? RideHorizonTheme.mutedInk : RideHorizonTheme.peach
+                                    )
+                                    .monospacedDigit()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                            }
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("more.account.sync-issues")
                 }
-                .accessibilityIdentifier("more.account.sync-issues")
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(RideHorizonTheme.canvas)
+        .horizonScreenCanvas()
+        .tint(RideHorizonTheme.peach)
 
         #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
@@ -945,23 +979,32 @@ struct CommunityAccountView: View {
         }
         .sheet(isPresented: $confirmsAccountDeletion) {
             NavigationStack {
-                List {
-                    Section {
-                        Text(localizedAppText("setup.account.confirm_message"))
-                        Text(localizedAppText("setup.account.before_delete"))
-                    }
-                    Section {
-                        Text(localizedAppText("setup.account.local_data"))
-                        Text(localizedAppText("setup.account.retention"))
-                    }
-                    Section {
-                        Button(localizedAppText("setup.account.confirm_delete"), role: .destructive) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HorizonInfoBox(localizedAppText("setup.account.confirm_message"))
+                        HorizonInfoBox(localizedAppText("setup.account.before_delete"))
+                        HorizonInfoBox(localizedAppText("setup.account.local_data"))
+                        HorizonInfoBox(localizedAppText("setup.account.retention"))
+                        Button {
                             confirmsAccountDeletion = false
                             submitAccountDeletion()
+                        } label: {
+                            Text(localizedAppText("setup.account.confirm_delete"))
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(RideHorizonTheme.coral)
+                                .frame(maxWidth: .infinity, minHeight: 54)
+                                .background(
+                                    RideHorizonTheme.secondaryButtonFill,
+                                    in: RoundedRectangle(cornerRadius: 14)
+                                )
                         }
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("setup.account.confirm-delete")
                     }
+                    .padding(20)
                 }
+                .horizonScreenCanvas()
+                .tint(RideHorizonTheme.peach)
                 .navigationTitle(localizedAppText("setup.account.confirm_title"))
                 .accessibilityIdentifier("setup.account.confirmation")
                 .toolbar {
@@ -991,30 +1034,48 @@ struct PrivacySupportView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        List {
-            Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
                 HorizonScreenHeader(
                     style: .detail(onBack: { dismiss() }),
                     title: localizedAppText("more.help.title"),
                     subtitle: "Cutout"
                 )
-                Link(destination: URL(string: "https://cutout.lol/privacy-policy")!) {
-                    Label(localizedAppText("setup.privacy_policy"), systemImage: "hand.raised")
-                }
-                .accessibilityIdentifier("setup.privacy-policy")
+                .padding(.horizontal, -20)
 
-                Link(destination: URL(string: "https://cutout.lol/support")!) {
-                    Label(localizedAppText("setup.support"), systemImage: "envelope")
+                VStack(spacing: 0) {
+                    Link(destination: URL(string: "https://cutout.lol/privacy-policy")!) {
+                        HorizonFlatRow(title: localizedAppText("setup.privacy_policy")) {
+                            Image(systemName: "hand.raised")
+                                .foregroundStyle(RideHorizonTheme.peach)
+                        } trailing: {
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                        }
+                    }
+                    .accessibilityIdentifier("setup.privacy-policy")
+
+                    Link(destination: URL(string: "https://cutout.lol/support")!) {
+                        HorizonFlatRow(title: localizedAppText("setup.support")) {
+                            Image(systemName: "envelope")
+                                .foregroundStyle(RideHorizonTheme.peach)
+                        } trailing: {
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                        }
+                    }
+                    .accessibilityIdentifier("setup.support")
                 }
-                .accessibilityIdentifier("setup.support")
-                Text(localizedAppText("more.help.privacy_summary"))
-                    .font(.footnote)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
+
+                HorizonInfoBox(localizedAppText("more.help.privacy_summary"))
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 28)
         }
         .horizonScreenCanvas()
+        .tint(RideHorizonTheme.peach)
         #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
         #endif

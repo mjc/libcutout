@@ -430,9 +430,6 @@ public struct MusicExpandedPlayer: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(RideHorizonTheme.canvas)
             .navigationTitle(pevLocalizedText("music.expand"))
             .navigationDestination(isPresented: $showsSettings) {
                 if let settingsDestination {
@@ -569,6 +566,9 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                             }
                         }
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(RideHorizonTheme.canvas)
                     .navigationTitle(pevLocalizedText("music.expand"))
                 } else {
                     List {
