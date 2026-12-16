@@ -40,6 +40,8 @@ output{min-width:5ch;font-variant-numeric:tabular-nums}
 .watch{isolation:isolate}
 .watch svg{position:relative;overflow:visible;font-variant-numeric:tabular-nums}
 .watch text{letter-spacing:-.3px}
+.readout text{filter:drop-shadow(0 1px 2px #160d2c73)}
+.readout text:last-child{paint-order:stroke;stroke:#160d2c42;stroke-width:2px}
 .night{opacity:.48}
 .disconnected{filter:saturate(.1);opacity:.65}
 .rider{animation:travel 4s linear infinite}
@@ -111,14 +113,6 @@ function chart(data,c,y=140,h=40){
   return line('M15 '+y+'h180','#343438',1)+`<polygon points="15,${y} ${points} 195,${y}" fill="${c}" opacity=".11"/>`+line('M'+points,c,2.5)
 }
 const pulse=[15,16,29,50,48,64,62,77,54,49,53,54,70,74,64,41,39,62,81,77,85,69,62,66]
-function ride(head='38%',label='PWM',speed='24',unit='mph',tone=blue){
-  return dot(25,21,4,red)+text(35,27,'32:18',17,white,'start')+text(185,27,'10:09',16,white,'end')+
-    arc(105,120,73,Number(speed)/40*100,gold,9)+
-    mid(138,speed,80,white,'middle',700)+mid(161,unit,17,gold)+
-    line('M105 181v43','#333338',1)+
-    text(55,205,head,27,tone)+text(55,224,label+' margin',13,gray)+
-    text(155,205,'76%',27,green)+text(155,224,'Battery',14,gray)
-}
 function metricDetail(title,value,c,extra,graph){
   return header(title,c)+mid(92,value,48,c)+graph+rows(extra,181,34)
 }
@@ -183,7 +177,7 @@ function mountainScene(s, mode, preset) {
     return `<path transform="translate(${x} ${153+Math.min(x,210-x)*.3}) scale(${height/26})" d="M0 -26L-4 -15H-2L-6 -10H-3L-8 -3H-5L-9 2H9L5 -3H8L3 -10H6L2 -15H4Z" fill="#111124"/>`
   })
   const road = 'M58 196 C191 176 141 178 98 174 S82 168 115 166 S113 162 126 158'
-  const amount = charging ? s.charge : 100
+  const amount = mode==='offline' ? 0 : charging ? s.charge : 100
   const path = (stroke,width,attr='') => `<path d="${road}" stroke="${stroke}" stroke-width="${width}" fill="none" stroke-linecap="round" pathLength="100" ${attr}/>`
   const lit = `stroke-dasharray="${amount} 101"`
   const color = charging ? green : trail
@@ -228,6 +222,8 @@ function wristPair(left, label, tone, battery) {
     text(58,213,left,23,tone) + text(58,230,label,12,gray) +
     text(152,213,battery,23,green) + text(152,230,'Battery',12,gray)
 }
+// The secondary galleries keep fixed fixtures when the Horizon controls are hidden.
+const sample = {metric:false, dim:false, signal:'live', sky:'Auto', charge:68}
 function wristScene(s, mode, preset) {
   const quiet = mode==='night' || s.dim
   const offline = ['stale','lost'].includes(s.signal)
@@ -236,7 +232,7 @@ function wristScene(s, mode, preset) {
   const alert = ['warning','critical'].includes(s.signal) && recording && !quiet
   const tone = s.signal==='critical' ? red : amber
   const time = text(182,26,'10:09',15,quiet?gray:white,'end')
-  const scene = mountainScene(s,quiet?'night':mode,preset)
+  const scene = mountainScene(s,quiet?'night':offline?'offline':mode,preset)
   if (offline) {
     return `<g class="disconnected">${scene}</g>`+time+
       mid(94,'—',56,gray) + mid(118,s.signal==='lost'?'iPhone offline':'Data delayed',17,white) +
@@ -244,12 +240,12 @@ function wristScene(s, mode, preset) {
   }
   const title = recording ? dot(28,21,3.6,quiet?gray:red) + text(37,26,quiet?'Ride':'32:18',15,quiet?gray:white,'start') :
     text(24,26,charging?'Charge':'Board',15,charging?green:gold,'start')
-  if (quiet) return `<g class="night">${scene}</g>` + time + title +
-    mid(91,recording?'32:18':charging?'Charge':'Board',recording?51:36,'#c9d4e4') +
+  if (quiet) return `<g class="night">${scene}</g>` + (recording ? time : "") + title +
+    mid(91,recording?'32:18':'10:09',51,'#c9d4e4') +
     mid(114,recording?'Ride time':'CutOut',15,'#98a8c2') + mid(217,'Raise your wrist',14,'#98a8c2')
   let hero, pair
   if (charging) {
-    const arc = 'M32 100 A77 77 0 0 1 178 100'
+    const arc = 'M23 101 A88 88 0 0 1 187 101'
     hero = line(arc,'#ffffff30',3.5) +
       (s.charge ? `<path d="${arc}" pathLength="100" stroke-dasharray="${s.charge} 101" stroke="${green}" stroke-width="3.5" fill="none" stroke-linecap="round"/>` : '') +
       mid(98,s.charge+'%',s.charge===100?42:50) + mid(119,s.charge===100?'Battery full':'Charging',15)
@@ -258,16 +254,18 @@ function wristScene(s, mode, preset) {
     hero = mid(87,'Parked',41)+mid(111,'No contact',15)
     pair = wristPair('0 W','Power',white,'65%')
   } else {
-    const mph = {ride:24,balance:0,drive:22}[mode]
+    const mph = {ride:24,balance:0,drive:22,duty:20,partial:24}[mode]
     hero = mid(95,Math.round(mph*(s.metric?1.609344:1)),76,white,'middle',690) +
       mid(116,(s.metric?'km/h':'mph') + (mode==='balance'?' · Balancing':''),16)
     pair = mode==='drive' ? wristPair('872 W','Power',gold,'73%') :
-      wristPair(mode==='ride'?'38%':'43%',mode==='ride'?'PWM margin':'Duty margin',blue,mode==='ride'?'76%':'65%')
+      mode==='partial' ? wristPair('—','PWM margin',gray,'76%') :
+      mode==='ride' ? wristPair('38%','PWM margin',blue,'76%') :
+      wristPair(mode==='duty'?'42%':'43%','Duty margin',blue,mode==='duty'?'76%':'65%')
   }
   const pads = mode==='balance'?wristPads(s):parked?wristPads({left:0,right:0,contact:'none'}):''
   const badge = alert ? (s.signal==='critical'?'Controller hot':'Controller warm') : s.signal==='recovered'?'Back online':''
   const tint = alert ? `<rect x="2" y="2" width="206" height="244" rx="46" fill="${tone}" fill-opacity=".11" stroke="${tone}" stroke-width="4"/>` : ''
-  return `<g class="${s.signal==='recovered'?'restored':''}">${scene}${pads}</g>` + time + title + hero + pair + tint +
+  return `<g class="${s.signal==='recovered'?'restored':''}">${scene}${pads}</g>` + time + title + '<g class="readout">' + hero + '</g>' + pair + tint +
     (badge ? rect(30,127,150,26,13,alert?tone:'#10101eed') + mid(145,badge,14,alert?'#211522':white) : '')
 }
 group('Horizon')
@@ -279,18 +277,18 @@ add('Drive','Skateboard · power and battery',s=>wristScene(s,'drive','Alpine'))
 add('Parked','Simulated Refloat dismount',s=>wristScene(s,'parked','Amber'))
 
 group('Ride')
-add('Live ride','PWM headroom · EUC',s=>wristScene(s,'ride','Sunset'))
+add('Live ride','PWM headroom · EUC',wristScene(sample,'ride','Sunset'))
 add('Headroom','Margin before full duty',metricDetail('PWM','38%',blue,[['Duty','62%'],['Lowest','21%',blue]],bars(114,38,blue)+mid(146,'PWM headroom',15,gray)))
 add('Battery','Vehicle pack',metricDetail('Battery','76%',green,[['Voltage','94.8 V'],['Current','9.2 A']],bars(113,76,green)+mid(146,'Remaining',15,gray)))
 add('Ride time','Recording on iPhone',metricDetail('Recording','32:18',gold,[['Distance','8.4 mi'],['Avg speed','15.6 mph']],chart(pulse,gold)))
 add('Power','Live draw and temperatures',metricDetail('Power','872 W',blue,[['Motor','54°C'],['Controller','43°C']],chart(pulse.slice().reverse(),blue)))
-add('Duty headroom','VESC · metric units',ride('42%','Duty','32','km/h'))
+add('Duty headroom','VESC · metric units',wristScene({...sample,metric:true},'duty','Dawn'))
 group('Connect')
 add('First launch','Pair through CutOut on iPhone',status('phone','Set up CutOut','Open CutOut on','your iPhone.','Check again'))
 add('No vehicle','Phone connected',status('link','No vehicle','Connect a vehicle','on your iPhone.','Check again',blue))
 add('Connecting','Waiting for a live reading',status('signal','Connecting','Waiting for data','from your VESC.','Retry',blue))
 add('Ready','Connected before a ride',status('check','VESC connected','Battery 76%','No active recording','View gauges',green))
-add('Charging','EUC · reported charge level',s=>wristScene(s,'charge','Dusk'))
+add('Charging','EUC · reported charge level',wristScene(sample,'charge','Dusk'))
 add('Ride saved','Confirmed by iPhone',header('Ride saved',green)+mid(83,'8.4 mi',42)+rows([['Duration','32:18'],['Average','15.6 mph'],['Top speed','26 mph']],121,30)+mid(218,'View on iPhone',15,green))
 group('Alerts')
 add('Low margin','Critical · repeated haptic',alertScreen('PWM headroom','8%','Below 10%',red))
@@ -303,7 +301,7 @@ group('Signal')
 add('Stale data','Hide readings until refreshed',status('clock','Data delayed','Last update','12 seconds ago','Retry',amber))
 add('Phone offline','Watch lost contact',status('phone','iPhone offline','Bring your iPhone','closer to reconnect.','Retry',amber))
 add('Vehicle offline','Phone is still reachable',status('signal','Vehicle offline','Reconnect the VESC','on your iPhone.','Retry',amber))
-add('Partial data','No headroom reading',ride('—','PWM','24','mph',gray))
+add('Partial data','No headroom reading',wristScene(sample,'partial','Sunset'))
 add('No battery data','Voltage only',header('Battery')+mid(95,'—',45,gray)+mid(126,'Charge unavailable',16,gray)+rows([['Voltage','94.8 V'],['Current','9.2 A']],175,36))
 add('Reconnected','Live readings restored',status('check','Back online','Receiving live data','from your VESC.','View ride',green))
 group('Settings')
@@ -315,7 +313,7 @@ add('Sound enabled','Haptics and audio',header('Alerts')+toggle(67,'Haptics',tru
 add('Alert limits','Example settings from iPhone',header('Limits')+rows([['PWM','&lt;10%',red],['Battery','&lt;20%',amber],['Speed','&gt;25 mph'],['Controller','&gt;80°C']],65,36)+mid(215,'Edit on iPhone',15,gray))
 add('Permission','Notifications disabled',status('warning','Alerts are off','Allow notifications','for CutOut in Settings.','Check again',amber))
 add('Test alert','Preview with sound enabled',header('Test alert',blue)+badge('signal',blue)+mid(123,'Sound + haptics',18)+mid(150,'This is a test.',16,gray)+pill('Done',blue))
-add('Quiet display','Dimmed ride view',s=>wristScene(s,'night','Night'))
+add('Quiet display','Dimmed ride view',wristScene(sample,'night','Night'))
 group('Faces')
 ;(() => {
   // Only the accessory belongs to CutOut. Clocks and dates show placement on a system face.
@@ -445,11 +443,12 @@ function watchSVG(face,i,s) {
     <g clip-path="url(#screen)">${content}</g></g></svg>`
   return svg.replaceAll('id="','id="'+prefix).replaceAll('url(#','url(#'+prefix)
 }
+const slug = title=>title.toLowerCase().replaceAll(' ','-')
 function route() {
   const [name,index] = location.hash.slice(1).split('/')
   const match = groups.findIndex(g=>g.name.toLowerCase()===name)
   page = match<0 ? 0 : match
-  focusIndex = groups[page].screens.findIndex(f=>f.title.toLowerCase()===index)
+  focusIndex = groups[page].screens.findIndex(f=>slug(f.title)===index)
   if(focusIndex===-1)focusIndex=null
   draw()
 }
@@ -482,7 +481,7 @@ function select(i,index=null,focusTarget=null){
   page=i
   focusIndex=index
   const group=groups[page]
-  const fragment=group.name.toLowerCase()+(index===null?'':'/'+group.screens[index].title.toLowerCase())
+  const fragment=group.name.toLowerCase()+(index===null?'':'/'+slug(group.screens[index].title))
   try { history.replaceState(null,'','#'+fragment) } catch {}
   draw()
   if(focusTarget){
@@ -522,13 +521,14 @@ function draw(){
   else footer.replaceChildren(button('←',()=>select((page+groups.length-1)%groups.length,null,{kind:'footer',index:0})),document.createTextNode('Tap a watch to enlarge · '+(page+1)+' / '+groups.length),button('→',()=>select((page+1)%groups.length,null,{kind:'footer',index:1})))
 }
 document.addEventListener('keydown',e=>{
-  if(e.target.matches('input, select'))return
+  if(e.target.matches('input, select') && e.key!=='Escape')return
   const focusedNav=[...nav.querySelectorAll('button')].indexOf(document.activeElement)
   const focusedFooter=[...footer.querySelectorAll('button')].indexOf(document.activeElement)
   const focusedWatch=[...gallery.querySelectorAll('.watch')].indexOf(document.activeElement)
   if(e.key==='Escape')select(page,null,focusIndex===null?{kind:'footer',index:1}:{kind:'watch',index:focusIndex})
   const dir={ArrowLeft:-1,ArrowRight:1}[e.key]
   if(dir){
+    e.preventDefault()
     const next=(page+dir+groups.length)%groups.length
     if(focusIndex!==null)step(dir)
     else if(focusedNav>=0)select(next,null,{kind:'nav',index:next})
