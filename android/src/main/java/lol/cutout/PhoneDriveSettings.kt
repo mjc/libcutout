@@ -35,7 +35,7 @@ internal class PhoneDriveSettings(
             setBackgroundColor(HorizonChromeColors.CANVAS)
             addView(chrome.buildHeader(context, context.getString(R.string.tune_phone_control),
                 context.getString(if (preview) R.string.drive_preview else R.string.drive_board),
-                HorizonHeaderStyle.DETAIL, onBack = { dismiss() }))
+                HorizonHeaderStyle.DETAIL, onBack = { dismiss() }), LinearLayout.LayoutParams(-1, -2))
         }
         body.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(20))
         column.addView(body)
@@ -87,6 +87,7 @@ internal class PhoneDriveSettings(
         status.visibility = View.GONE
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         body.addView(status)
+        body.addView(ui.space(12))
 
         fun submit(activate: Boolean) {
             if (busy) return
@@ -154,6 +155,7 @@ internal class PhoneDriveSettings(
             addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(label)).apply {
                 labelFor = field.id
             })
+            field.minimumHeight = (48 * resources.displayMetrics.density).toInt()
             addView(field)
         }
     }

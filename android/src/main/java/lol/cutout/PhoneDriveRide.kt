@@ -169,9 +169,10 @@ internal class PhoneDriveRide(
                 ride.setPhoneDriveButtons(true)
                 ride.layoutParams = LayoutParams(-1, -1).apply { bottomMargin = height }
             } else {
+                ride.revealPhoneDriveArt()
                 ride.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
-            controls = DrivePads(context, buttons, ::pulse).also {
+            controls = DrivePads(context, ride, buttons, ::pulse).also {
                 addView(it, LayoutParams(-1, height, Gravity.BOTTOM))
             }
         }
@@ -294,10 +295,12 @@ internal class PhoneDriveRide(
 
 private class DrivePads(
     context: Context,
+    private val ride: RideDashboardView,
     private val buttons: Boolean,
     pulse: (MobilePhoneDriveActionDto) -> Unit,
 ) : LinearLayout(context) {
     private val ui = CutoutUi(context)
+    private val ridges = if (buttons) null else PhoneDriveRidges(context) { invalidate() }
     private val brake = pad(MobilePhoneDriveActionDto.BRAKE, pulse)
     private val throttle = pad(MobilePhoneDriveActionDto.THROTTLE, pulse)
 
@@ -321,8 +324,18 @@ private class DrivePads(
             gravity = Gravity.CENTER
             isFocusable = true
             setOnClickListener { pulse(action) }
-            if (!buttons) setShadowLayer(8f, 0f, 1f, Color.BLACK)
+            if (buttons) setAutoSizeTextTypeUniformWithConfiguration(11, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         }
+
+    override fun dispatchDraw(canvas: android.graphics.Canvas) {
+        ridges?.draw(canvas, width, minOf(ride.phoneDriveArtHeight, height))
+        super.dispatchDraw(canvas)
+    }
+
+    override fun onDetachedFromWindow() {
+        ridges?.feedback(null)
+        super.onDetachedFromWindow()
+    }
 
     fun region(x: Float, y: Float): MobilePhoneDriveActionDto? {
         if (y < brake.top || y >= brake.bottom) return null
@@ -344,15 +357,16 @@ private class DrivePads(
             val accent = HorizonChromeColors.PEACH
             if (buttons) {
                 val icon = if (throttle) "↑" else "="
-                view.text = "$icon\n$label\n$hint"
+                view.text = android.text.SpannableString("$icon\n$label\n$hint").apply {
+                    setSpan(android.text.style.RelativeSizeSpan(.7f), length - hint.length, length, 0)
+                }
                 view.setTextColor(if (throttle) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
                 view.background = HorizonScreenChrome.roundedDrawable(context,
                     if (throttle) accent else HorizonChromeColors.SECONDARY_BUTTON_FILL,
                     if (held) Color.WHITE else Color.TRANSPARENT, 20f, 3f)
             } else {
-                view.text = description
-                view.setTextColor(if (held) accent else HorizonChromeColors.INK)
-                view.setBackgroundColor(if (!held) Color.TRANSPARENT else if (throttle) 0x33FFAC76 else 0x3394E2D0)
+                ridges?.feedback(pressed)
+                invalidate()
             }
         }
         update(brake, false, pressed == MobilePhoneDriveActionDto.BRAKE)

@@ -1070,6 +1070,11 @@ struct HorizonPortraitLayout: Sendable {
 
 /// Deterministic cached sunset backdrop for the Horizon cockpit face.
 public struct RideHorizonBackdrop: View, Equatable {
+    /// Align full-screen input feedback with the bottom of the painted landscape.
+    public static func portraitScenicHeight(visibleHeight: CGFloat) -> CGFloat {
+        HorizonPortraitLayout(visibleHeight: visibleHeight).scenicHeight
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var isStale: Bool
     public var scene: MobileHorizonScenePreferencesDto

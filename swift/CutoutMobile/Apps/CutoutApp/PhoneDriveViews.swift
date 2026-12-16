@@ -38,7 +38,7 @@ struct PhoneDriveRideSurface<Content: View>: View {
     private var rideAccent: Color { RideHorizonTheme.peach }
     private var rideControlFill: Color { RideHorizonTheme.peach }
     private var rideControlInk: Color { RideHorizonTheme.bannerInk }
-    private var rideMuted: Color { RideHorizonTheme.mutedInk }
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     init(model: PhoneDriveModel, @ViewBuilder content: () -> Content) {
         self.model = model
@@ -58,10 +58,6 @@ struct PhoneDriveRideSurface<Content: View>: View {
                     buttonsPanel(height: min(200, max(110, height * 0.31)))
                         .padding(.horizontal, 24)
                         .padding(.bottom, 24)
-                } else if model.snapshot.mode == .area {
-                    areaStatus
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 12)
                 }
             }
             .frame(width: geometry.size.width, height: height)
@@ -70,7 +66,17 @@ struct PhoneDriveRideSurface<Content: View>: View {
                     PhoneDriveTouchSurface(
                         model: model, mode: .area, acceptsInput: model.capturesInput
                     )
-                    .background { areaFeedback }
+                    .background(alignment: .top) {
+                        let landscape =
+                            verticalSizeClass == .compact
+                            || (verticalSizeClass == nil && geometry.size.width > height)
+                        let scenicHeight =
+                            landscape ? height : RideHorizonBackdrop.portraitScenicHeight(visibleHeight: height)
+                        PhoneDriveRidges(braking: isPressed(.brake), accelerating: isPressed(.throttle))
+                            .frame(height: min(scenicHeight, height))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     .accessibilityElement()
                     .accessibilityLabel(localizedAppText("phone_control.area_hint"))
                     .accessibilityValue(model.feedbackText)
@@ -173,21 +179,6 @@ struct PhoneDriveRideSurface<Content: View>: View {
         .accessibilityIdentifier(throttle ? "phone-control.throttle" : "phone-control.brake")
     }
 
-    private var areaStatus: some View {
-        VStack(spacing: 6) {
-            Text(localizedAppText("phone_control.area_hint"))
-                .font(.caption)
-                .foregroundStyle(rideMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.45)
-            if case .pressed = model.snapshot.phase {
-                Text(model.feedbackText)
-                    .font(.caption.weight(.semibold))
-                    .accessibilityIdentifier("phone-control.feedback")
-            }
-        }
-    }
-
     private func pulse(_ action: MobilePhoneDriveActionDto) {
         guard model.capturesInput, let generation = model.snapshot.generation else { return }
         #if os(iOS)
@@ -198,19 +189,91 @@ struct PhoneDriveRideSurface<Content: View>: View {
         #endif
     }
 
-    private var areaFeedback: some View {
-        HStack(spacing: 0) {
-            rideAccent.opacity(isPressed(.brake) ? 0.12 : 0)
-            rideAccent.opacity(isPressed(.throttle) ? 0.12 : 0)
-        }
-        .allowsHitTesting(false)
-    }
-
     private func isPressed(_ action: MobilePhoneDriveActionDto) -> Bool {
         if case .pressed(let held) = model.snapshot.phase { return held == action }
         return false
     }
 
+}
+
+/// The painted banks are feedback only. PhoneDriveTouchSurface owns both full-height regions.
+private struct PhoneDriveRidges: View {
+    let braking: Bool
+    let accelerating: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            let scale = min(geometry.size.width / 390, geometry.size.height / 390)
+            HStack(spacing: 0) {
+                ridge(right: false, active: braking)
+                Spacer(minLength: 0)
+                ridge(right: true, active: accelerating)
+            }
+            .frame(width: max(390, geometry.size.width / max(scale, 0.01)), height: 470, alignment: .bottom)
+            .scaleEffect(scale, anchor: .bottom)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func ridge(right: Bool, active: Bool) -> some View {
+        let accent =
+            right
+            ? Color(red: 1, green: 172 / 255, blue: 118 / 255)
+            : Color(red: 148 / 255, green: 226 / 255, blue: 208 / 255)
+        let crest = Path { path in
+            path.move(to: CGPoint(x: -2, y: 354))
+            path.addCurve(
+                to: CGPoint(x: 99, y: 395), control1: CGPoint(x: 45, y: 360), control2: CGPoint(x: 62, y: 382))
+            path.addCurve(
+                to: CGPoint(x: 190, y: 468), control1: CGPoint(x: 136, y: 408), control2: CGPoint(x: 149, y: 421))
+        }
+        var bank = crest
+        bank.addLine(to: CGPoint(x: -2, y: 468))
+        bank.closeSubpath()
+        let contours = Path { path in
+            path.move(to: CGPoint(x: -2, y: 367))
+            path.addQuadCurve(to: CGPoint(x: 83, y: 395), control: CGPoint(x: 52, y: 374))
+            path.move(to: CGPoint(x: -2, y: 374))
+            path.addQuadCurve(to: CGPoint(x: 54, y: 389), control: CGPoint(x: 32, y: 378))
+        }
+        let ink = active ? RideHorizonTheme.ink : accent
+        return ZStack(alignment: .topLeading) {
+            bank.fill(RideHorizonTheme.canvas)
+            ZStack {
+                bank.fill(
+                    LinearGradient(
+                        colors: [accent.opacity(0.84), accent.opacity(0)],
+                        startPoint: UnitPoint(x: 0, y: 354 / 470), endPoint: UnitPoint(x: 0, y: 454 / 470)
+                    ))
+                crest.stroke(accent.opacity(0.18), lineWidth: 13)
+                contours.stroke(accent.opacity(0.65), lineWidth: 1)
+            }
+            .opacity(active ? 1 : 0.24)
+            .animation(active && !reduceMotion ? .easeOut(duration: 0.11) : nil, value: active)
+            crest.stroke(ink, lineWidth: active ? 3 : 1.5)
+        }
+        .frame(width: 195, height: 470)
+        .scaleEffect(x: right ? -1 : 1, y: 1)
+        .overlay(alignment: right ? .bottomTrailing : .bottomLeading) {
+            VStack(alignment: right ? .trailing : .leading, spacing: 2) {
+                Image(systemName: right ? "arrow.up" : "equal")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(accent)
+                Text(localizedAppText(right ? "phone_control.throttle" : "phone_control.brake"))
+                    .font(.system(size: 20, weight: .bold))
+                Text(localizedAppText(active ? "phone_control.held" : "phone_control.hold"))
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .foregroundStyle(ink)
+            .frame(maxWidth: 118, alignment: right ? .trailing : .leading)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 13)
+        }
+    }
 }
 
 struct PhoneDriveSettingsSheet: View {

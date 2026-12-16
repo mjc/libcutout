@@ -231,6 +231,12 @@ class RideDashboardView(
     }
 
     private var phoneDriveButtons = false
+    internal val phoneDriveArtHeight: Int get() = horizonHeroContainer?.height ?: height
+
+    internal fun revealPhoneDriveArt() {
+        val scroll = horizonHeroContainer?.parent?.parent as? ScrollView ?: return
+        scroll.scrollTo(0, 0)
+    }
 
     internal fun setPhoneDriveButtons(visible: Boolean) {
         if (visible == phoneDriveButtons) return
