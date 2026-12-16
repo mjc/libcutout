@@ -699,7 +699,13 @@ class RideDashboardView(
         )
         val distanceIsMetric = useMetricUnits
         val efficiencyText = when (efficiencyProjection?.status) {
-            MobileRideEfficiencyStatusDto.LEARNING -> context.getString(R.string.ride_efficiency_learning)
+            MobileRideEfficiencyStatusDto.LEARNING -> {
+                val tenths = if (distanceIsMetric) efficiencyProjection.whPerKmTenths else efficiencyProjection.whPerMileTenths
+                tenths?.let {
+                    val unit = context.getString(if (distanceIsMetric) R.string.ride_efficiency_wh_per_km else R.string.ride_efficiency_wh_per_mile)
+                    context.getString(R.string.ride_efficiency_value, "≈${format(it.toDouble() / 10.0, 1)}", unit)
+                } ?: context.getString(R.string.ride_efficiency_unavailable)
+            }
             MobileRideEfficiencyStatusDto.RECOVERING -> context.getString(R.string.ride_efficiency_recovering)
             MobileRideEfficiencyStatusDto.UNAVAILABLE, null -> context.getString(R.string.ride_efficiency_unavailable)
             MobileRideEfficiencyStatusDto.READY -> {
@@ -712,7 +718,10 @@ class RideDashboardView(
         }
         val rangeEligible = (liveSnapshot?.packCapacityWh ?: 0U) > 0U && freshBatteryEvidence
         val rangeText = when (efficiencyProjection?.status.takeIf { rangeEligible }) {
-            MobileRideEfficiencyStatusDto.LEARNING -> context.getString(R.string.ride_efficiency_learning)
+            MobileRideEfficiencyStatusDto.LEARNING -> efficiencyProjection?.estimatedRangeMeters?.let {
+                val distance = RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
+                context.getString(R.string.ride_range_approximation, distance)
+            } ?: context.getString(R.string.ride_efficiency_unavailable)
             MobileRideEfficiencyStatusDto.READY -> efficiencyProjection?.estimatedRangeMeters?.let {
                 val distance = RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
                 context.getString(R.string.ride_range_approximation, distance)
@@ -2125,7 +2134,7 @@ class RideDashboardView(
         val magnitude = kotlin.math.abs(milliwatts).toDouble()
         val sign = if (milliwatts < 0) "−" else ""
         return if (magnitude >= 1_000_000.0) {
-            "$sign${format(magnitude / 1_000_000.0, 1)} kW"
+            "$sign${format(magnitude / 1_000_000.0, 2)} kW"
         } else if (magnitude >= 1000.0) {
             "$sign${format(magnitude / 1000.0, 0)} W"
         } else {

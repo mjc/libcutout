@@ -157,7 +157,7 @@ class LocalRideCockpitTest {
             assertTrue(ride.contentDescription.toString().contains(CutoutUi(context).label("vesc.stop.switch_full")))
             val healthyHeadroom = children(tagged<View>(ride, "euc.ride.headroom"))
                 .filterIsInstance<TextView>().first { it.text.toString() == "100%" }
-            assertEquals(HorizonTokens.PEACH, healthyHeadroom.currentTextColor)
+            assertEquals(HorizonTokens.INK, healthyHeadroom.currentTextColor)
 
             ride.render(refloat(
                 RideOperatingState.RIDING, 5_000, 0, MobileVescRideStopReasonDto.SWITCH_FULL,
