@@ -100,6 +100,43 @@ final class BatteryCapacitySessionTests: XCTestCase {
         )
     }
 
+    func testPauseAndNetRecoveryDoNotInventRangeAcrossSessions() {
+        let tracker = MobileRideEfficiencyTrackerHandle()
+        recordSteadyRide(on: tracker, capacityWh: 900)
+        let ride = tracker.projection(nowMs: 30_000, isStale: false)
+        XCTAssertEqual(ride.estimatedRangeMeters, 22_500)
+
+        tracker.pause()
+        XCTAssertEqual(tracker.projection(nowMs: 31_000, isStale: false).status, .unavailable)
+
+        func recordRegen(at time: UInt64) {
+            tracker.recordSample(
+                timestampMs: time, powerMw: -720_000, speedMmPerS: 10_000,
+                batteryPercent: 50, packCapacityWh: 900, batteryObservedAtMs: time
+            )
+        }
+
+        // The first point after the pause starts a new interval even for a short gap.
+        recordRegen(at: 32_000)
+        XCTAssertEqual(tracker.projection(nowMs: 32_000, isStale: false).whPerKmTenths, 200)
+        for second in 33...62 { recordRegen(at: UInt64(second * 1_000)) }
+        let balanced = tracker.projection(nowMs: 62_000, isStale: false)
+        XCTAssertEqual(balanced.status, .ready)
+        XCTAssertEqual(balanced.whPerMileTenths, 0)
+        XCTAssertNil(balanced.estimatedRangeMeters)
+
+        recordRegen(at: 63_000)
+        let recovering = tracker.projection(nowMs: 63_000, isStale: false)
+        XCTAssertEqual(recovering.status, .recovering)
+        XCTAssertNil(recovering.estimatedRangeMeters)
+
+        // A second vehicle can have the same rating and a different session clock.
+        tracker.reset()
+        XCTAssertEqual(tracker.projection(nowMs: 0, isStale: false).status, .unavailable)
+        recordSteadyRide(on: tracker, capacityWh: 900)
+        XCTAssertEqual(tracker.projection(nowMs: 30_000, isStale: false).estimatedRangeMeters, 22_500)
+    }
+
     private func recordSteadyRide(
         on tracker: MobileRideEfficiencyTrackerHandle,
         capacityWh: UInt32?
