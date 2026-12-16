@@ -1,6 +1,7 @@
 package lol.cutout
 
 import android.content.Context
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -17,6 +18,9 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
     private val title get() = header.titleView
     private val subtitle get() = header.subtitleView
     private val metrics = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val controllerHeading = HorizonScreenChrome.buildSectionLabel(context, "Controller").apply {
+        isAccessibilityHeading = true
+    }
     private val unavailableInfo = HorizonScreenChrome.buildInfoBox(
         context,
         "Connect to a VESC controller to view live diagnostics.",
@@ -34,50 +38,86 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
         page.addView(header)
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
+            setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0)
         }
         page.addView(content)
-        content.addView(unavailableInfo, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
+        content.addView(unavailableInfo, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = ui.dp(8)
+            bottomMargin = ui.dp(12)
+        })
         listOf(listOf("duty", "headroom"), listOf("board", "controller")).forEach { keys ->
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            }
             keys.forEachIndexed { index, key ->
+                val valueColor = when (key) {
+                    "headroom" -> HorizonChromeColors.MINT
+                    "board" -> HorizonChromeColors.INK
+                    else -> HorizonChromeColors.PEACH
+                }
                 val tile = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
-                    addView(TextView(context).apply { text = ui.label("vesc.debug.metric.$key"); textSize = 14f; setTextColor(HorizonChromeColors.MUTED_INK) })
+                    setPadding(0, ui.dp(12), 0, ui.dp(12))
+                    addView(TextView(context).apply {
+                        text = ui.label("vesc.debug.metric.$key")
+                        textSize = 13f
+                        setTextColor(HorizonChromeColors.MUTED_INK)
+                        includeFontPadding = false
+                    })
                 }
                 metricValues[key] = TextView(context).apply {
-                    text = "—"; textSize = 22f; setTextColor(HorizonChromeColors.PEACH)
+                    text = "—"
+                    textSize = 24f
+                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    setTextColor(valueColor)
+                    includeFontPadding = false
                     tag = "vesc.debug.metric.$key"
-                    tile.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+                    tile.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
                 }
                 metricDetails[key] = TextView(context).apply {
-                    textSize = 12f; setTextColor(HorizonChromeColors.MUTED_INK)
-                    tile.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+                    textSize = 12f
+                    setTextColor(HorizonChromeColors.MUTED_INK)
+                    includeFontPadding = false
+                    tile.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(4) })
                 }
-                row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = ui.dp(12) })
+                row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = ui.dp(16) })
             }
             metrics.addView(row, LinearLayout.LayoutParams(-1, -2))
-            metrics.addView(HorizonScreenChrome.buildDivider(context))
         }
         content.addView(metrics)
+        content.addView(controllerHeading)
         listOf("session", "protocol", "state", "notifications", "pack_voltage", "battery_current", "motor_current", "footpad").forEach { key ->
+            val valueColor = when (key) {
+                "session", "state", "footpad" -> HorizonChromeColors.MINT
+                else -> HorizonChromeColors.PEACH
+            }
             val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = ui.dp(48)
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = ui.dp(50)
+                setPadding(0, ui.dp(11), 0, ui.dp(11))
+                setBackgroundColor(HorizonChromeColors.CANVAS)
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             }
             row.addView(TextView(context).apply {
-                text = ui.label("vesc.debug.row.$key"); textSize = 15f
-                setTextColor(HorizonChromeColors.MUTED_INK)
+                text = ui.label("vesc.debug.row.$key")
+                textSize = 15.5f
+                setTextColor(HorizonChromeColors.INK)
+                includeFontPadding = false
             }, LinearLayout.LayoutParams(0, -2, 1f))
             val value = TextView(context).apply {
-                text = "—"; textSize = 16f; setTextColor(HorizonChromeColors.PEACH)
-                tag = "vesc.debug.row.$key"; gravity = Gravity.END
+                text = "—"
+                textSize = 15.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(valueColor)
+                includeFontPadding = false
+                tag = "vesc.debug.row.$key"
+                gravity = Gravity.END
             }
             row.addView(value, LinearLayout.LayoutParams(0, -2, 1f))
             rows[key] = row to value
             content.addView(row)
-            content.addView(HorizonScreenChrome.buildDivider(context))
         }
         render(BlePresentation())
     }
@@ -99,6 +139,7 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
         title.text = session?.identity?.model?.takeIf(String::isNotBlank) ?: ui.label("vesc.debug.title")
         subtitle.text = phase
         metrics.visibility = if (snapshot == null) View.GONE else View.VISIBLE
+        controllerHeading.visibility = if (snapshot == null) View.GONE else View.VISIBLE
         unavailableInfo.visibility = if (snapshot == null) View.VISIBLE else View.GONE
         rows.forEach { (key, row) -> row.first.visibility = if (key == "session" || snapshot != null) View.VISIBLE else View.GONE }
         row("session", phase)

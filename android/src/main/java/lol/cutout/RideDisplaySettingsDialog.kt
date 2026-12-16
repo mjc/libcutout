@@ -2,6 +2,7 @@ package lol.cutout
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Typeface
@@ -13,26 +14,26 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
-import android.widget.Spinner
-import android.widget.ArrayAdapter
 import android.widget.TextView
+import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
-import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
-import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
-import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
 import uniffi.cutout_mobile_ffi.mobileAllRideTelemetryTiles
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
 
 /**
  * Native dialog for configuring per-vehicle Ride cockpit face style,
- * alarm headroom threshold, session strip, and telemetry tile order.
+ * Horizon scene, alarm headroom threshold, session strip, and telemetry tile order.
  */
 object RideDisplaySettingsDialog {
     fun show(
@@ -62,6 +63,12 @@ object RideDisplaySettingsDialog {
         val container: LinearLayout,
         val titleView: TextView,
         val descriptionView: TextView,
+        val checkView: ImageView,
+    )
+
+    private class ChipBinding(
+        val container: LinearLayout,
+        val labelView: TextView,
     )
 
     private class HorizonPreviewSwatch(context: Context) : View(context) {
@@ -121,16 +128,22 @@ object RideDisplaySettingsDialog {
         private var originalScenePreferences = sceneDraft
         private var previewSwatch: HorizonPreviewSwatch? = null
         private var previewSpeed: TextView? = null
-        private lateinit var seasonPicker: Spinner
-        private lateinit var skyPicker: Spinner
+        private var activeDialog: AlertDialog? = null
 
         private val root = ui.column().apply {
-            setPadding(ui.dp(20), ui.dp(14), ui.dp(20), ui.dp(14))
+            setBackgroundColor(HorizonChromeColors.CANVAS)
+            setPadding(0, 0, 0, ui.dp(12))
         }
-        private val statusMessage = ui.text("", 13f, color = ui.highContrastCaution).apply {
+        private val body = ui.column().apply {
+            setBackgroundColor(HorizonChromeColors.CANVAS)
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(8))
+        }
+        private val statusMessage = HorizonScreenChrome.buildInfoBox(context, "").apply {
+            setTextColor(HorizonTokens.AMBER)
             visibility = View.GONE
-            setPadding(0, 0, 0, ui.dp(8))
         }
+        private val seasonChips = linkedMapOf<MobileHorizonSeasonDto, ChipBinding>()
+        private val skyChips = linkedMapOf<MobileHorizonSkyTimeDto, ChipBinding>()
         private val faceRows = linkedMapOf<MobileRideFaceStyleDto, FaceRowBinding>()
         private val alarmValueLabel: TextView
         private val alarmSeekBar: SeekBar
@@ -143,7 +156,18 @@ object RideDisplaySettingsDialog {
         private var saveButton: Button? = null
 
         init {
-            root.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.ride_display_settings), "${vehicleKind.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }} · Horizon", HorizonHeaderStyle.DETAIL))
+            val vehicleSubtitle = "${vehicleKind.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }} · Horizon"
+            root.addView(
+                HorizonScreenChrome.buildHeader(
+                    context,
+                    context.getString(R.string.ride_display_settings),
+                    vehicleSubtitle,
+                    HorizonHeaderStyle.DETAIL,
+                    onBack = { activeDialog?.dismiss() },
+                ),
+            )
+            root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
             val horizonPreview = FrameLayout(context).apply {
                 background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 16f)
                 clipToOutline = true
@@ -155,37 +179,30 @@ object RideDisplaySettingsDialog {
                 previewSwatch = HorizonPreviewSwatch(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
                 previewSpeed = ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK).apply {
                     setShadowLayer(ui.dp(4).toFloat(), 0f, ui.dp(1).toFloat(), 0x990A0710.toInt())
-                }.also { addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-                    leftMargin = ui.dp(14); topMargin = ui.dp(12)
-                }) }
+                }.also {
+                    addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                        leftMargin = ui.dp(14)
+                        topMargin = ui.dp(12)
+                    })
+                }
             }
-            root.addView(horizonPreview, LinearLayout.LayoutParams(-1, ui.dp(155)).apply { bottomMargin = ui.dp(14) })
-            root.addView(ui.text("Season", 13f, true, ui.muted))
-            seasonPicker = scenePicker(MobileHorizonSeasonDto.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { index ->
-                sceneDraft = MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.entries[index], sceneDraft.skyTime)
-                previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
-                previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
-            }.apply { tag = "ride.display.horizon.season"; contentDescription = "Season" }
-            root.addView(seasonPicker, LinearLayout.LayoutParams(-1, ui.dp(48)))
-            root.addView(ui.text("Sky", 13f, true, ui.muted))
-            skyPicker = scenePicker(MobileHorizonSkyTimeDto.entries.map { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { index ->
-                sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, MobileHorizonSkyTimeDto.entries[index])
-                previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
-                previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
-            }.apply { tag = "ride.display.horizon.sky_time"; contentDescription = "Sky time" }
-            root.addView(skyPicker, LinearLayout.LayoutParams(-1, ui.dp(48)))
-            root.addView(statusMessage)
+            body.addView(horizonPreview, LinearLayout.LayoutParams(-1, ui.dp(152)).apply { bottomMargin = ui.dp(8) })
 
-            root.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
-            root.addView(ui.space(6))
+            body.addView(statusMessage, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
+
+            body.addView(buildSeasonRow(), LinearLayout.LayoutParams(-1, -2))
+            body.addView(buildSkyRow(), LinearLayout.LayoutParams(-1, -2))
+
+            body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
             MobileRideFaceStyleDto.entries.forEach { face ->
                 val label = faceLabel(face)
                 val description = faceDescription(face)
                 val swatch = HorizonPreviewSwatch(context)
-                val titleView = ui.text(label, 15f, true, ui.foreground)
-                val descriptionView = ui.text(description, 12.5f, false, ui.muted).apply {
+                val titleView = ui.text(label, 15.5f, true, HorizonChromeColors.INK)
+                val descriptionView = ui.text(description, 12.5f, false, HorizonChromeColors.MUTED_INK).apply {
                     maxLines = 2
                 }
+                val checkView = ui.icon(CutoutSymbol.CHECK, HorizonChromeColors.PEACH, 20)
                 val textCol = ui.column().apply {
                     addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                     addView(
@@ -197,8 +214,10 @@ object RideDisplaySettingsDialog {
                 }
                 val row = ui.row().apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(ui.dp(10), ui.dp(8), ui.dp(12), ui.dp(8))
-                    minimumHeight = ui.dp(56)
+                    setPadding(0, ui.dp(10), 0, ui.dp(10))
+                    minimumHeight = ui.dp(58)
+                    setBackgroundColor(HorizonChromeColors.CANVAS)
+                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                     tag = "ride.display.face.${face.name.lowercase()}"
                     contentDescription = "$label, $description"
                     isClickable = true
@@ -214,32 +233,32 @@ object RideDisplaySettingsDialog {
                         draft = draft.copy(faceStyle = face)
                         refreshUi()
                     }
-                    addView(swatch, LinearLayout.LayoutParams(ui.dp(52), ui.dp(40)).apply { marginEnd = ui.dp(12) })
+                    addView(swatch, LinearLayout.LayoutParams(ui.dp(52), ui.dp(38)).apply { marginEnd = ui.dp(12) })
                     addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(checkView, LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply { marginStart = ui.dp(10) })
                 }
-                faceRows[face] = FaceRowBinding(row, titleView, descriptionView)
-                root.addView(
-                    row,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = ui.dp(6)
-                    },
-                )
+                faceRows[face] = FaceRowBinding(row, titleView, descriptionView, checkView)
+                body.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
 
-            root.addView(ui.space(8))
+            val alarmSection = ui.column().apply {
+                setPadding(0, ui.dp(16), 0, ui.dp(12))
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            }
             val alarmHeader = ui.row()
             alarmHeader.addView(
                 ui.text(ui.label("ride_display_alarm_headroom"), 14f, true, HorizonChromeColors.PEACH),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
             alarmValueLabel = ui.text("", 15f, true, HorizonChromeColors.PEACH).also(alarmHeader::addView)
-            root.addView(alarmHeader)
+            alarmSection.addView(alarmHeader)
             alarmSeekBar = SeekBar(context).apply {
                 max = 45
                 tag = "ride.display.alarm_seekbar"
                 contentDescription = context.getString(R.string.ride_display_alarm_headroom)
-                progressTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
-                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
+                progressTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
+                progressBackgroundTintList = ColorStateList.valueOf(HorizonTokens.TRACK)
+                thumbTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (binding || !readyToEdit || saving) return
@@ -251,129 +270,252 @@ object RideDisplaySettingsDialog {
                     override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
                 })
             }
-            root.addView(
+            alarmSection.addView(
                 alarmSeekBar,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = ui.dp(4)
-                    bottomMargin = ui.dp(8)
-                },
-            )
-
-            sessionStripSwitch = Switch(context).apply {
-                text = context.getString(R.string.ride_display_session_strip)
-                textSize = 15f
-                setTextColor(ui.foreground)
-                minHeight = ui.dp(44)
-                tag = "ride.display.session_strip"
-                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
-                trackTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.DIVIDER),
-                )
-                setOnCheckedChangeListener { _, checked ->
-                    if (!binding && readyToEdit && !saving) {
-                        draft = draft.copy(showSessionStrip = checked)
-                    }
-                }
-            }
-            root.addView(
-                sessionStripSwitch,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            estimatedRangeSwitch = Switch(context).apply {
-                text = context.getString(R.string.ride_display_estimated_range)
-                textSize = 15f
-                setTextColor(ui.foreground)
-                minHeight = ui.dp(44)
-                tag = "ride.display.estimated_range"
-                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
-                trackTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.DIVIDER),
-                )
-                setOnCheckedChangeListener { _, checked ->
-                    if (!binding && readyToEdit && !saving) {
-                        draft = draft.copy(showEstimatedRange = checked)
-                    }
-                }
-            }
-            root.addView(
-                estimatedRangeSwitch,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            metricUnitsSwitch = Switch(context).apply {
-                text = context.getString(R.string.ride_display_metric_units)
-                textSize = 15f
-                setTextColor(ui.foreground)
-                minHeight = ui.dp(44)
-                tag = "ride.display.metric_units"
-                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
-                trackTintList = android.content.res.ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.DIVIDER),
-                )
-                setOnCheckedChangeListener { _, checked ->
-                    if (!binding && readyToEdit && !saving) {
-                        draft = draft.copy(useMetricUnits = checked)
-                        refreshPreviewSpeed()
-                    }
-                }
-            }
-            root.addView(
-                metricUnitsSwitch,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            root.addView(HorizonScreenChrome.buildDivider(context))
-
-            root.addView(ui.space(10))
-            root.addView(ui.text(context.getString(R.string.ride_display_tiles), 14f, true, ui.muted))
-            root.addView(ui.space(4))
-            root.addView(
-                tilesContainer,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-
-            retryButton = ui.action(context.getString(R.string.garage_retry), false, ::startLoad).apply {
-                tag = "ride.display.retry"
-                visibility = View.GONE
-            }
-            root.addView(
-                retryButton,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = ui.dp(8)
                 },
             )
+            body.addView(alarmSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-            root.addView(ui.space(12))
-            resetButton = ui.action(context.getString(R.string.ride_display_reset_defaults), false, ::resetToDefaults).apply {
-                tag = "ride.display.reset"
+            sessionStripSwitch = horizonToggle(
+                context.getString(R.string.ride_display_session_strip),
+                "ride.display.session_strip",
+            ) { checked ->
+                if (!binding && readyToEdit && !saving) {
+                    draft = draft.copy(showSessionStrip = checked)
+                }
             }
-            root.addView(
-                resetButton,
+            body.addView(sessionStripSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            estimatedRangeSwitch = horizonToggle(
+                context.getString(R.string.ride_display_estimated_range),
+                "ride.display.estimated_range",
+            ) { checked ->
+                if (!binding && readyToEdit && !saving) {
+                    draft = draft.copy(showEstimatedRange = checked)
+                }
+            }
+            body.addView(estimatedRangeSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            metricUnitsSwitch = horizonToggle(
+                context.getString(R.string.ride_display_metric_units),
+                "ride.display.metric_units",
+            ) { checked ->
+                if (!binding && readyToEdit && !saving) {
+                    draft = draft.copy(useMetricUnits = checked)
+                    refreshPreviewSpeed()
+                }
+            }
+            body.addView(metricUnitsSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_tiles)))
+            body.addView(
+                tilesContainer,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+
+            retryButton = horizonSecondaryButton(context.getString(R.string.garage_retry), "ride.display.retry", ::startLoad).apply {
+                visibility = View.GONE
+            }
+            body.addView(
+                retryButton,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(12)
+                },
+            )
+
+            resetButton = horizonSecondaryButton(
+                context.getString(R.string.ride_display_reset_defaults),
+                "ride.display.reset",
+                ::resetToDefaults,
+            )
+            body.addView(
+                resetButton,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(14)
+                },
             )
         }
 
+        private fun buildSeasonRow(): LinearLayout {
+            val section = ui.column().apply {
+                setPadding(0, ui.dp(10), 0, ui.dp(12))
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            }
+            section.addView(ui.text("Season", 13.5f, true, HorizonChromeColors.PEACH))
+            section.addView(ui.space(8))
+            val strip = ui.row().apply {
+                tag = "ride.display.horizon.season"
+                contentDescription = "Season"
+            }
+            MobileHorizonSeasonDto.entries.forEachIndexed { index, season ->
+                val label = season.name.lowercase().replaceFirstChar(Char::uppercase)
+                val chip = buildPaletteChip(label, seasonAccent(season)) {
+                    if (!readyToEdit || !sceneReady || saving) return@buildPaletteChip
+                    sceneDraft = MobileHorizonScenePreferencesDto(season, sceneDraft.skyTime)
+                    previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
+                    previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
+                    refreshUi()
+                }
+                seasonChips[season] = chip
+                strip.addView(
+                    chip.container,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (index > 0) marginStart = ui.dp(8)
+                    },
+                )
+            }
+            val scroller = HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(strip)
+            }
+            section.addView(scroller, LinearLayout.LayoutParams(-1, -2))
+            return section
+        }
+
+        private fun buildSkyRow(): LinearLayout {
+            val section = ui.column().apply {
+                setPadding(0, ui.dp(10), 0, ui.dp(12))
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            }
+            section.addView(ui.text("Sky", 13.5f, true, HorizonChromeColors.PEACH))
+            section.addView(ui.space(8))
+            val strip = ui.row().apply {
+                tag = "ride.display.horizon.sky_time"
+                contentDescription = "Sky time"
+            }
+            MobileHorizonSkyTimeDto.entries.forEachIndexed { index, sky ->
+                val label = sky.name.lowercase().replaceFirstChar(Char::uppercase)
+                val chip = buildPaletteChip(label, skyAccent(sky)) {
+                    if (!readyToEdit || !sceneReady || saving) return@buildPaletteChip
+                    sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, sky)
+                    previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
+                    previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
+                    refreshUi()
+                }
+                skyChips[sky] = chip
+                strip.addView(
+                    chip.container,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (index > 0) marginStart = ui.dp(8)
+                    },
+                )
+            }
+            val scroller = HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(strip)
+            }
+            section.addView(scroller, LinearLayout.LayoutParams(-1, -2))
+            return section
+        }
+
+        private fun buildPaletteChip(label: String, swatchColor: Int, onClick: () -> Unit): ChipBinding {
+            val dot = View(context).apply {
+                background = HorizonScreenChrome.roundedDrawable(context, swatchColor, radiusDp = 5f)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val textView = ui.text(label, 13.5f, true, HorizonChromeColors.INK)
+            val container = ui.row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = ui.dp(38)
+                setPadding(ui.dp(12), ui.dp(8), ui.dp(14), ui.dp(8))
+                isClickable = true
+                isFocusable = true
+                contentDescription = label
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = Button::class.java.name
+                    }
+                }
+                addView(dot, LinearLayout.LayoutParams(ui.dp(10), ui.dp(10)).apply { marginEnd = ui.dp(7) })
+                addView(textView)
+                setOnClickListener { onClick() }
+            }
+            return ChipBinding(container, textView)
+        }
+
+        private fun horizonToggle(label: String, tagValue: String, onChanged: (Boolean) -> Unit): Switch =
+            Switch(context).apply {
+                text = label
+                textSize = 15.5f
+                setTextColor(HorizonChromeColors.INK)
+                minHeight = ui.dp(52)
+                minimumHeight = ui.dp(52)
+                setPadding(0, ui.dp(10), 0, ui.dp(10))
+                tag = tagValue
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                thumbTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HorizonChromeColors.BANNER_INK, HorizonChromeColors.INK),
+                )
+                trackTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_OFF),
+                )
+                setOnCheckedChangeListener { _, checked -> onChanged(checked) }
+            }
+
+        private fun horizonSecondaryButton(label: String, tagValue: String, onClick: () -> Unit): Button =
+            Button(context).apply {
+                text = label
+                tag = tagValue
+                textSize = 15.5f
+                isAllCaps = false
+                includeFontPadding = false
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                setTextColor(HorizonChromeColors.INK)
+                minHeight = ui.dp(48)
+                minimumHeight = ui.dp(48)
+                setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
+                elevation = 0f
+                stateListAnimator = null
+                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 14f)
+                setOnClickListener { onClick() }
+            }
+
         fun show(): AlertDialog {
             refreshUi()
-            val scroll = ScrollView(context).apply { addView(root) }
+            val scroll = ScrollView(context).apply {
+                setBackgroundColor(HorizonChromeColors.CANVAS)
+                addView(root)
+            }
             val dialog = AlertDialog.Builder(context)
-                .setTitle(R.string.ride_display_settings)
                 .setView(scroll)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.ride_display_save, null)
                 .create()
+            activeDialog = dialog
 
             dialog.setOnDismissListener { dismissed = true }
             dialog.setOnShowListener {
-                dialog.window?.setBackgroundDrawable(ui.rounded(20, HorizonChromeColors.CANVAS, outlined = false))
-                dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(HorizonChromeColors.MUTED_INK)
+                dialog.window?.setBackgroundDrawable(
+                    HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 20f),
+                )
+                val negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
                 val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                positive?.setTextColor(HorizonChromeColors.PEACH)
+                (positive?.parent as? View)?.setBackgroundColor(HorizonChromeColors.CANVAS)
+                ((positive?.parent as? View)?.parent as? View)?.setBackgroundColor(HorizonChromeColors.CANVAS)
+                negative?.apply {
+                    isAllCaps = false
+                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    setTextColor(HorizonChromeColors.INK)
+                    background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 12f)
+                    setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
+                    (layoutParams as? ViewGroup.MarginLayoutParams)?.marginEnd = ui.dp(8)
+                }
+                positive?.apply {
+                    isAllCaps = false
+                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    setTextColor(HorizonChromeColors.BANNER_INK)
+                    background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.PEACH, 12f)
+                    setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(10))
+                    tag = "ride.display.save"
+                    isEnabled = readyToEdit && sceneReady && !saving
+                    setOnClickListener { save(dialog) }
+                }
                 saveButton = positive
-                positive.tag = "ride.display.save"
-                positive.isEnabled = readyToEdit && !saving
-                positive.setOnClickListener { save(dialog) }
             }
             dialog.show()
 
@@ -384,26 +526,12 @@ object RideDisplaySettingsDialog {
             return dialog
         }
 
-        private fun scenePicker(labels: List<String>, selected: (Int) -> Unit) = Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, labels)
-            setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    if (!binding && position >= 0) selected(position)
-                }
-            })
-        }
-
         private fun startLoadScene() {
             app.rides.withDatabase({ db -> db.horizonScenePreferences(normalizedIdentity) }) { result ->
                 if (dismissed) return@withDatabase
                 result.onSuccess { loaded ->
                     sceneDraft = loaded
                     originalScenePreferences = loaded
-                    binding = true
-                    seasonPicker.setSelection(loaded.season.ordinal)
-                    skyPicker.setSelection(loaded.skyTime.ordinal)
-                    binding = false
                     previewSwatch?.setScene(loaded.season, loaded.skyTime)
                     previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
                     sceneReady = true
@@ -503,16 +631,39 @@ object RideDisplaySettingsDialog {
         private fun refreshUi() {
             binding = true
             val interactive = readyToEdit && sceneReady && !saving
+            seasonChips.forEach { (season, chip) ->
+                val selected = season == sceneDraft.season
+                chip.container.isSelected = selected
+                chip.container.isEnabled = interactive
+                chip.container.alpha = if (interactive) 1f else 0.45f
+                chip.container.background = HorizonScreenChrome.clickableBackground(
+                    context,
+                    if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                    18f,
+                )
+                chip.labelView.setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+            }
+            skyChips.forEach { (sky, chip) ->
+                val selected = sky == sceneDraft.skyTime
+                chip.container.isSelected = selected
+                chip.container.isEnabled = interactive
+                chip.container.alpha = if (interactive) 1f else 0.45f
+                chip.container.background = HorizonScreenChrome.clickableBackground(
+                    context,
+                    if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                    18f,
+                )
+                chip.labelView.setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+            }
             faceRows.forEach { (face, row) ->
                 val selected = face == draft.faceStyle
                 row.container.isSelected = selected
                 row.container.isEnabled = interactive
                 row.container.alpha = if (interactive) 1f else 0.45f
-                row.container.background = ui.rounded(12, if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INFO_CARD_FILL, !selected)
-                val titleInk = if (selected) cockpitContrastInk(HorizonChromeColors.PEACH) else ui.foreground
-                val detailInk = if (selected) cockpitColorWithAlpha(titleInk, 0.8f) else ui.muted
-                row.titleView.setTextColor(titleInk)
-                row.descriptionView.setTextColor(detailInk)
+                row.container.background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
+                row.titleView.setTextColor(if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INK)
+                row.descriptionView.setTextColor(HorizonChromeColors.MUTED_INK)
+                row.checkView.visibility = if (selected) View.VISIBLE else View.INVISIBLE
             }
             val alarmPct = ((draft.alarmHeadroomPermille.toInt() + 5) / 10).coerceIn(5, 50)
             alarmValueLabel.text = context.getString(R.string.ride_display_alarm_headroom_value, alarmPct)
@@ -525,9 +676,8 @@ object RideDisplaySettingsDialog {
             metricUnitsSwitch.isChecked = draft.useMetricUnits
             metricUnitsSwitch.isEnabled = interactive
             refreshPreviewSpeed()
-            seasonPicker.isEnabled = interactive
-            skyPicker.isEnabled = interactive
             saveButton?.isEnabled = interactive
+            saveButton?.alpha = if (interactive) 1f else 0.45f
             resetButton.isEnabled = !saving && (readyToEdit || loadFailed)
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE
             rebuildTileRows()
@@ -543,17 +693,25 @@ object RideDisplaySettingsDialog {
             tilesContainer.removeAllViews()
             val allTiles = mobileAllRideTelemetryTiles()
             val orderedTiles = draft.tiles + allTiles.filterNot { it in draft.tiles }
+            val checkTint = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.MUTED_INK),
+            )
             orderedTiles.forEach { tile ->
                 val enabled = tile in draft.tiles
                 val activeIndex = draft.tiles.indexOf(tile)
                 val label = cockpitTileLabel(context, ui, tile)
                 val row = ui.row().apply {
-                    setPadding(0, ui.dp(4), 0, ui.dp(4))
+                    minimumHeight = ui.dp(50)
+                    setPadding(0, ui.dp(6), 0, ui.dp(6))
+                    setBackgroundColor(HorizonChromeColors.CANVAS)
+                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                 }
                 val check = CheckBox(context).apply {
                     text = label
                     textSize = 15f
-                    setTextColor(ui.foreground)
+                    setTextColor(HorizonChromeColors.INK)
+                    buttonTintList = checkTint
                     isChecked = enabled
                     isEnabled = readyToEdit && !saving
                     tag = "ride.display.tile.${tile.name.lowercase()}"
@@ -594,14 +752,32 @@ object RideDisplaySettingsDialog {
                         isEnabled = readyToEdit && !saving && activeIndex in 0 until draft.tiles.lastIndex
                         alpha = if (isEnabled) 1f else 0.35f
                     }
-                    row.addView(up, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)).apply { marginEnd = ui.dp(4) })
-                    row.addView(down, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)))
+                    row.addView(up, LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)).apply { marginEnd = ui.dp(6) })
+                    row.addView(down, LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)))
                 }
                 tilesContainer.addView(
                     row,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
             }
+        }
+
+        private fun seasonAccent(season: MobileHorizonSeasonDto): Int = when (season) {
+            MobileHorizonSeasonDto.SPRING -> 0xFFFFADCA.toInt()
+            MobileHorizonSeasonDto.SUMMER -> HorizonChromeColors.PEACH
+            MobileHorizonSeasonDto.AUTUMN -> 0xFFFFC066.toInt()
+            MobileHorizonSeasonDto.WINTER -> 0xFFA4E4FF.toInt()
+        }
+
+        private fun skyAccent(sky: MobileHorizonSkyTimeDto): Int = when (sky) {
+            MobileHorizonSkyTimeDto.DAWN -> 0xFFE69CA7.toInt()
+            MobileHorizonSkyTimeDto.SUNRISE -> 0xFFFFAC66.toInt()
+            MobileHorizonSkyTimeDto.MORNING -> 0xFFA9DEF1.toInt()
+            MobileHorizonSkyTimeDto.NOON -> 0xFF7DD4F9.toInt()
+            MobileHorizonSkyTimeDto.AFTERNOON -> 0xFFFFCD78.toInt()
+            MobileHorizonSkyTimeDto.SUNSET -> 0xFFFF966E.toInt()
+            MobileHorizonSkyTimeDto.DUSK -> 0xFFA2539C.toInt()
+            MobileHorizonSkyTimeDto.NIGHT -> 0xFF3D7399.toInt()
         }
 
         private fun faceLabel(face: MobileRideFaceStyleDto): String = when (face) {
@@ -611,7 +787,6 @@ object RideDisplaySettingsDialog {
         private fun faceDescription(face: MobileRideFaceStyleDto): String = when (face) {
             MobileRideFaceStyleDto.HORIZON -> context.getString(R.string.ride_face_horizon_description)
         }
-
     }
 
     private fun smallOrderButton(ui: CutoutUi, label: String, accessibility: String, onClick: () -> Unit): Button =
@@ -621,8 +796,8 @@ object RideDisplaySettingsDialog {
             isAllCaps = false
             includeFontPadding = false
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(ui.foreground)
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 12f)
+            setTextColor(HorizonChromeColors.INK)
+            background = HorizonScreenChrome.clickableBackground(ui.context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 10f)
             contentDescription = accessibility
             minWidth = 0
             minimumWidth = 0
@@ -634,5 +809,6 @@ object RideDisplaySettingsDialog {
             setOnClickListener { onClick() }
         }
 
+    private const val SWITCH_TRACK_OFF = 0xFF50495C.toInt()
     const val DEFAULT_DEVICE_IDENTITY = "default"
 }

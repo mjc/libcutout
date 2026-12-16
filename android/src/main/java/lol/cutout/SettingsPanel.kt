@@ -3,6 +3,7 @@ package lol.cutout
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.text.Editable
@@ -103,20 +104,21 @@ class SettingsPanel(
     private val rootView = ui.column()
     private val subpageView = ui.column().apply { visibility = View.GONE }
 
-    private val garageButton = ui.action("", primary = false) {
+    private val garageButton = horizonButton("", primary = false, minHeightDp = 44) {
         onOpenGarage?.invoke()
     }.apply {
         tag = "settings.open-garage"
         contentDescription = context.getString(R.string.garage_section_title)
         text = "⌂"
         textSize = 22f
+        setTextColor(HorizonChromeColors.INK)
         gravity = Gravity.CENTER
         minWidth = ui.dp(44)
         minimumWidth = ui.dp(44)
         minHeight = ui.dp(44)
         minimumHeight = ui.dp(44)
         setPadding(0, 0, 0, 0)
-        background = HorizonScreenChrome.clickableBackground(context, 0x88302431.toInt(), 24f)
+        background = HorizonScreenChrome.clickableBackground(context, 0x9414111D.toInt(), 22f)
         visibility = if (onOpenGarage != null) View.VISIBLE else View.GONE
     }
     private val horizonHeader by lazy {
@@ -127,7 +129,7 @@ class SettingsPanel(
     private val searchContainer = ui.row().apply {
         tag = "settings.search-bar-container"
         background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
-        setPadding(ui.dp(12), ui.dp(4), ui.dp(8), ui.dp(4))
+        setPadding(ui.dp(14), ui.dp(2), ui.dp(6), ui.dp(2))
         visibility = View.GONE
     }
     private val searchInput = EditText(context).apply {
@@ -135,31 +137,46 @@ class SettingsPanel(
         hint = resolveString(context, "tune_search_settings", "Search settings")
         contentDescription = hint
         textSize = 16f
-        setTextColor(ui.foreground)
-        setHintTextColor(ui.muted)
+        setTextColor(HorizonChromeColors.INK)
+        setHintTextColor(HorizonChromeColors.MUTED_INK)
         background = null
         setSingleLine(true)
         minHeight = ui.dp(44)
     }
-    private val searchClearButton = ui.action("×") {
-        clearSearchQuery()
-    }.apply {
+    private val searchClearButton = Button(context).apply {
+        text = "×"
+        textSize = 20f
+        isAllCaps = false
+        includeFontPadding = false
+        setTextColor(HorizonChromeColors.MUTED_INK)
         tag = "settings.search.inline-clear"
         contentDescription = resolveString(context, "tune_clear_search", "Clear search")
         visibility = View.GONE
         minWidth = ui.dp(40)
+        minimumWidth = ui.dp(40)
+        minHeight = ui.dp(40)
+        minimumHeight = ui.dp(40)
+        setPadding(0, 0, 0, 0)
+        elevation = 0f
+        stateListAnimator = null
+        background = HorizonScreenChrome.clickableBackground(context, Color.TRANSPARENT, 20f)
+        setOnClickListener { clearSearchQuery() }
     }
     private var suppressSearchWatcher = false
 
     private val spotlightSection = ui.column().apply { tag = "settings.spotlight" }
     private val packRowContainer = ui.column().apply { visibility = View.GONE }
-    private val packSubtitleView = ui.text("", 13f, color = ui.muted).apply {
+    private val packSubtitleView = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK).apply {
         tag = "settings.open-pack.subtitle"
     }
     private val vehicleSetup = ui.column()
-    private val chooseVehicleKind = ui.action(ui.label("device.type.choose")) {
-        onOpenVehicleType?.invoke() ?: onChooseVehicleKind()
-    }.apply { tag = "settings.choose-vehicle-kind" }
+    private val chooseVehicleKind = horizonNavRow(
+        title = ui.label("device.type.choose"),
+        subtitleView = null,
+        symbol = CutoutSymbol.GEAR,
+        tagValue = "settings.choose-vehicle-kind",
+        onClick = { onOpenVehicleType?.invoke() ?: onChooseVehicleKind() },
+    )
     private val drivetrainRow = ui.column().apply { visibility = View.GONE }
     private val drivetrain = DrivetrainPanel(context, loadDrivetrain, saveDrivetrain)
     private val phoneControlRow = ui.column().apply { visibility = View.GONE }
@@ -167,7 +184,7 @@ class SettingsPanel(
     private val groupShortcutsSection = ui.column().apply { tag = "settings.group-shortcuts" }
     private val catalog = ui.column()
     private val actionsSection = ui.column()
-    private val emptyMessage = ui.text(ui.label("controls.empty"), 15f, color = ui.muted)
+    private val emptyMessage = HorizonScreenChrome.buildInfoBox(context, ui.label("controls.empty"))
     private val emptyControllerCard = HorizonScreenChrome.buildInfoBox(
         context,
         resolveString(context, "tune_no_controller_settings", "No controller settings available. You can still change phone alarms and the Ride display."),
@@ -230,11 +247,15 @@ class SettingsPanel(
     init {
         setBackgroundColor(HorizonChromeColors.CANVAS)
         clipToPadding = false
-        page.setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(32))
+        page.setPadding(0, 0, 0, ui.dp(32))
 
         horizonHeader.subtitleView.tag = "settings.vehicle-subtitle"
         rootView.addView(horizonHeader)
-        rootView.addView(ui.space(8))
+
+        val rootContent = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
+        }
+        rootView.addView(rootContent, LinearLayout.LayoutParams(-1, -2))
 
         searchContainer.addView(searchInput, LinearLayout.LayoutParams(0, -2, 1f))
         searchContainer.addView(searchClearButton, LinearLayout.LayoutParams(-2, -2))
@@ -251,10 +272,9 @@ class SettingsPanel(
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
-        rootView.addView(searchContainer, LinearLayout.LayoutParams(-1, -2))
-        rootView.addView(ui.space(14))
+        rootContent.addView(searchContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(10) })
 
-        rootView.addView(spotlightSection)
+        rootContent.addView(spotlightSection)
 
         val packRow = horizonNavRow(
             title = resolveString(context, "tune_battery_pack", "Battery pack"),
@@ -265,7 +285,7 @@ class SettingsPanel(
         )
         packRowContainer.setBackgroundColor(HorizonChromeColors.CANVAS)
         packRowContainer.addView(packRow)
-        rootView.addView(packRowContainer, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
+        rootContent.addView(packRowContainer, LinearLayout.LayoutParams(-1, -2))
 
         val dtRow = horizonNavRow(
             title = ui.label("vesc.drivetrain.title"),
@@ -277,11 +297,14 @@ class SettingsPanel(
         drivetrainRow.setBackgroundColor(HorizonChromeColors.CANVAS)
         drivetrainRow.addView(dtRow)
 
-        vehicleSetup.addView(chooseVehicleKind, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
-        vehicleSetup.addView(drivetrainRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
-        vehicleSetup.addView(drivetrain, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
+        vehicleSetup.addView(chooseVehicleKind, LinearLayout.LayoutParams(-1, -2))
+        vehicleSetup.addView(drivetrainRow, LinearLayout.LayoutParams(-1, -2))
+        vehicleSetup.addView(drivetrain, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = ui.dp(8)
+            bottomMargin = ui.dp(8)
+        })
         vehicleSetup.visibility = View.GONE
-        rootView.addView(vehicleSetup)
+        rootContent.addView(vehicleSetup)
 
         val phoneCtrl = horizonNavRow(
             title = resolveString(context, "tune_phone_control", "Phone control"),
@@ -292,7 +315,7 @@ class SettingsPanel(
         )
         phoneControlRow.setBackgroundColor(HorizonChromeColors.CANVAS)
         phoneControlRow.addView(phoneCtrl)
-        rootView.addView(phoneControlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
+        rootContent.addView(phoneControlRow, LinearLayout.LayoutParams(-1, -2))
 
         val debugRow = horizonNavRow(
             title = ui.label("vesc.debug.title"),
@@ -303,15 +326,15 @@ class SettingsPanel(
         )
         vescDebugRow.setBackgroundColor(HorizonChromeColors.CANVAS)
         vescDebugRow.addView(debugRow)
-        rootView.addView(vescDebugRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(12) })
+        rootContent.addView(vescDebugRow, LinearLayout.LayoutParams(-1, -2))
 
-        rootView.addView(groupShortcutsSection)
-        rootView.addView(catalog)
-        rootView.addView(ui.space(16))
-        rootView.addView(actionsSection)
+        rootContent.addView(groupShortcutsSection)
+        rootContent.addView(catalog)
+        rootContent.addView(ui.space(8))
+        rootContent.addView(actionsSection)
 
         buildOnThisPhoneSection()
-        rootView.addView(onThisPhoneSection)
+        rootContent.addView(onThisPhoneSection)
 
         page.addView(rootView, LayoutParams(-1, -2))
         page.addView(subpageView, LayoutParams(-1, -2))
@@ -321,18 +344,14 @@ class SettingsPanel(
     }
 
     private fun buildOnThisPhoneSection() {
-        onThisPhoneSection.addView(ui.space(8))
         onThisPhoneSection.addView(
-            ui.text(
+            HorizonScreenChrome.buildSectionLabel(
+                context,
                 resolveString(context, "tune_on_this_phone", "On this phone"),
-                14f,
-                true,
-                HorizonChromeColors.PEACH,
             ).apply { isAccessibilityHeading = true },
         )
-        onThisPhoneSection.addView(ui.space(10))
-        val card = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
-        card.addView(
+        val list = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
+        list.addView(
             horizonNavRow(
                 title = context.getString(R.string.phone_alarm_title),
                 subtitleView = phoneAlarmsSubtitle,
@@ -341,8 +360,7 @@ class SettingsPanel(
                 onClick = onOpenPhoneAlarms,
             ),
         )
-        card.addView(ui.divider())
-        card.addView(
+        list.addView(
             horizonNavRow(
                 title = context.getString(R.string.ride_display_settings),
                 subtitleView = rideDisplaySubtitle,
@@ -351,7 +369,6 @@ class SettingsPanel(
                 onClick = onOpenRideDisplay,
             ),
         )
-        batterySetupRow.addView(ui.divider())
         batterySetupRow.addView(horizonNavRow(
             title = ui.label("battery.setup.title"),
             subtitleView = batterySetupSubtitle,
@@ -365,8 +382,8 @@ class SettingsPanel(
                 }
             },
         ))
-        card.addView(batterySetupRow)
-        onThisPhoneSection.addView(card, LinearLayout.LayoutParams(-1, -2))
+        list.addView(batterySetupRow)
+        onThisPhoneSection.addView(list, LinearLayout.LayoutParams(-1, -2))
     }
 
     /** Handles Android Back across Review -> Edit -> Group -> Root (and Drivetrain review). */
@@ -704,12 +721,11 @@ class SettingsPanel(
         if (spotlight != null) {
             val row = SettingRow(spotlight)
             rows[spotlight.id] = row
-            val card = ui.column().apply {
+            val holder = ui.column().apply {
                 setBackgroundColor(HorizonChromeColors.CANVAS)
-                setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4))
                 addView(row.root)
             }
-            spotlightSection.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(4) })
+            spotlightSection.addView(holder, LinearLayout.LayoutParams(-1, -2))
         }
 
         rebuildGroupShortcuts(descriptors)
@@ -718,45 +734,38 @@ class SettingsPanel(
         groups.forEach { group ->
             val section = remaining.filter { it.group == group }
             if (section.isNotEmpty()) {
-                val title = ui.text(ui.label(groupKey(group)), 17f, true).apply {
+                val title = HorizonScreenChrome.buildSectionLabel(context, ui.label(groupKey(group))).apply {
                     isAccessibilityHeading = true
                     tag = "settings.group-header.${group.name.lowercase()}"
                 }
-                val card = ui.column().apply {
+                val list = ui.column().apply {
                     tag = "settings.group-card.${group.name.lowercase()}"
                     setBackgroundColor(HorizonChromeColors.CANVAS)
                     setPadding(0, 0, 0, 0)
                 }
-                section.forEachIndexed { index, descriptor ->
-                    if (index > 0) card.addView(ui.divider())
+                section.forEach { descriptor ->
                     val row = SettingRow(descriptor)
                     rows[descriptor.id] = row
-                    card.addView(row.root)
+                    list.addView(row.root)
                 }
                 catalog.addView(title)
-                catalog.addView(ui.space(2))
-                catalog.addView(card)
-                catalog.addView(ui.space(10))
+                catalog.addView(list)
             }
         }
 
         if (actions.isNotEmpty()) {
-            actionsSection.addView(ui.text(ui.label("controls.actions"), 17f, true).apply {
+            actionsSection.addView(HorizonScreenChrome.buildSectionLabel(context, ui.label("controls.actions")).apply {
                 isAccessibilityHeading = true
             })
-            actionsSection.addView(ui.space(12))
-            val card = ui.column().apply {
+            val list = ui.column().apply {
                 setBackgroundColor(HorizonChromeColors.CANVAS)
-                setPadding(ui.dp(16), ui.dp(4), ui.dp(16), ui.dp(4))
             }
-            actions.forEachIndexed { index, descriptor ->
-                if (index > 0) card.addView(ui.divider())
+            actions.forEach { descriptor ->
                 val row = ActionRow(descriptor)
                 actionRows[descriptor.id] = row
-                card.addView(row.root)
+                list.addView(row.root)
             }
-            actionsSection.addView(card)
-            actionsSection.addView(ui.space(20))
+            actionsSection.addView(list)
         }
 
         applyFilterToCurrentView()
@@ -794,10 +803,9 @@ class SettingsPanel(
         }
 
         if (shortcuts.isEmpty()) return
-        val card = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
+        val list = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         shortcuts.forEachIndexed { index, (title, filterGroups) ->
-            if (index > 0) card.addView(ui.divider())
-            card.addView(horizonNavRow(
+            list.addView(horizonNavRow(
                 title = title,
                 subtitleView = null,
                 symbol = CutoutSymbol.SETTINGS,
@@ -805,7 +813,7 @@ class SettingsPanel(
                 onClick = { openGroupRoute(title, filterGroups) },
             ))
         }
-        groupShortcutsSection.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(18) })
+        groupShortcutsSection.addView(list, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
     }
 
     private fun openGroupRoute(title: String, filterGroups: Set<MobileSettingGroupDto>) {
@@ -905,20 +913,22 @@ class SettingsPanel(
         if (searching && !anyMatch && currentDescriptors.isNotEmpty()) {
             val emptySearch = ui.column().apply {
                 tag = "settings.search.empty"
-                background = ui.rounded(18)
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                 setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
                 addView(ui.text(
                     resolveString(context, "tune_search_no_matches", "No settings match \"%1\$s\".").let { pattern ->
                         if (pattern.contains("%1\$s")) String.format(pattern, query) else "No settings match \"$query\"."
                     },
-                    15f,
-                    color = ui.muted,
+                    14.5f,
+                    color = HorizonChromeColors.MUTED_INK,
                 ))
-                addView(ui.space(10))
-                addView(ui.action(
+                addView(ui.space(12))
+                addView(HorizonScreenChrome.buildPrimaryButton(
+                    context,
                     resolveString(context, "tune_clear_search", "Clear search"),
-                    primary = true,
-                ) { clearSearchQuery() }.apply { tag = "settings.search.clear" })
+                    "settings.search.clear",
+                    minHeightDp = 48,
+                ) { clearSearchQuery() })
             }
             catalog.addView(emptySearch, 0)
         }
@@ -938,7 +948,12 @@ class SettingsPanel(
             TuneRoute.BatterySetup -> {
                 batterySetupPanel.bind(currentBatteryToken, lastBatterySetup)
                 batterySetupPanel.openForCurrentVehicle()
-                subpageView.addView(batterySetupPanel, LayoutParams(-1, -2))
+                (batterySetupPanel.parent as? ViewGroup)?.removeView(batterySetupPanel)
+                val wrapper = ui.column().apply {
+                    setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
+                    addView(batterySetupPanel, LinearLayout.LayoutParams(-1, -2))
+                }
+                subpageView.addView(wrapper, LayoutParams(-1, -2))
             }
         }
     }
@@ -954,25 +969,35 @@ class SettingsPanel(
             } else {
                 resolveString(context, "tune_waiting_for_data", "Waiting for data")
             }
-            valueView.setTextColor(if (hasCurrent) ui.foreground else HorizonChromeColors.PEACH)
+            valueView.setTextColor(HorizonChromeColors.PEACH)
         }
     }
 
     private fun renderGroupSubpage(groupRoute: TuneRoute.Group) {
-        subpageView.addView(ui.action("‹ ${context.getString(R.string.back)}") {
-            handleBack()
-        }.apply { tag = "settings.group.back" })
-        subpageView.addView(HorizonScreenChrome.buildHeader(context, groupRoute.title, headerSubtitle.text.toString(), HorizonHeaderStyle.DETAIL))
-        subpageView.addView(ui.space(12))
+        subpageView.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                groupRoute.title,
+                headerSubtitle.text.toString(),
+                HorizonHeaderStyle.DETAIL,
+                onBack = { handleBack() },
+            ),
+        )
+        val content = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
+        }
+        subpageView.addView(content, LinearLayout.LayoutParams(-1, -2))
 
         val subSearch = EditText(context).apply {
             tag = "settings.group.search"
             hint = resolveString(context, "tune_search_settings", "Search settings")
             setText(searchQuery)
-            setTextColor(ui.foreground)
-            setHintTextColor(ui.muted)
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
-            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            textSize = 16f
+            setTextColor(HorizonChromeColors.INK)
+            setHintTextColor(HorizonChromeColors.MUTED_INK)
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
+            setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11))
+            minHeight = ui.dp(46)
             setSingleLine(true)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -993,10 +1018,10 @@ class SettingsPanel(
                 override fun afterTextChanged(s: Editable?) = Unit
             })
         }
-        subpageView.addView(subSearch, LinearLayout.LayoutParams(-1, -2))
-        subpageView.addView(ui.space(12))
+        content.addView(subSearch, LinearLayout.LayoutParams(-1, -2))
+        content.addView(ui.space(10))
         val listHolder = ui.column().apply { tag = "settings.group.list" }
-        subpageView.addView(listHolder, LinearLayout.LayoutParams(-1, -2))
+        content.addView(listHolder, LinearLayout.LayoutParams(-1, -2))
         populateGroupList(groupRoute)
     }
 
@@ -1007,45 +1032,54 @@ class SettingsPanel(
             it.group in groupRoute.filterGroups && matchesSearch(it, searchQuery)
         }
         if (matching.isEmpty()) {
-            val emptyCard = ui.column().apply {
-                background = ui.rounded(18)
+            val emptyBox = ui.column().apply {
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                 setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
-                addView(ui.text(resolveString(context, "tune_search_no_matches_simple", "No matching settings."), 15f, color = ui.muted))
+                addView(ui.text(resolveString(context, "tune_search_no_matches_simple", "No matching settings."), 14.5f, color = HorizonChromeColors.MUTED_INK))
                 if (searchQuery.isNotBlank()) {
-                    addView(ui.space(10))
-                    addView(ui.action(resolveString(context, "tune_clear_search", "Clear search"), primary = true) {
+                    addView(ui.space(12))
+                    addView(HorizonScreenChrome.buildPrimaryButton(
+                        context,
+                        resolveString(context, "tune_clear_search", "Clear search"),
+                        "settings.group.clear-search",
+                        minHeightDp = 48,
+                    ) {
                         clearSearchQuery()
                         subpageView.findViewWithTag<EditText>("settings.group.search")?.setText("")
                         populateGroupList(groupRoute)
-                    }.apply { tag = "settings.group.clear-search" })
+                    })
                 }
             }
-            listHolder.addView(emptyCard)
+            listHolder.addView(emptyBox)
             return
         }
-        val card = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
-        matching.forEachIndexed { index, descriptor ->
-            if (index > 0) card.addView(ui.divider())
+        val list = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
+        matching.forEach { descriptor ->
             val row = rows[descriptor.id]
             val currentText = row?.currentSummaryText() ?: context.getString(R.string.setting_unknown)
-            val subtitle = "${ui.label(groupKey(descriptor.group))} · $currentText"
             val item = ui.row().apply {
                 tag = "settings.group.item.${descriptor.id}"
                 minimumHeight = ui.dp(56)
-                setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+                setPadding(0, ui.dp(12), 0, ui.dp(12))
+                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                 isClickable = true
                 isFocusable = true
                 val texts = ui.column().apply {
-                    addView(ui.text(ui.label(descriptor.labelKey), 17f, true))
-                    addView(ui.text(subtitle, 13f, color = ui.muted))
+                    addView(ui.text(ui.label(descriptor.labelKey), 16f, true, HorizonChromeColors.INK))
+                    addView(ui.space(2))
+                    addView(ui.text(ui.label(groupKey(descriptor.group)), 13f, color = HorizonChromeColors.MUTED_INK))
                 }
                 addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+                addView(ui.text(currentText, 14.5f, true, HorizonChromeColors.PEACH).apply {
+                    setPadding(ui.dp(8), 0, ui.dp(8), 0)
+                })
+                addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
                 setOnClickListener { openSettingEdit(descriptor.id) }
             }
-            card.addView(item)
+            list.addView(item)
         }
-        listHolder.addView(card)
+        listHolder.addView(list)
     }
 
     private fun renderSettingEditSubpage(editRoute: TuneRoute.SettingEdit) {
@@ -1056,18 +1090,29 @@ class SettingsPanel(
             showCurrentRoute()
             return
         }
-        subpageView.addView(ui.action("‹ ${context.getString(R.string.back)}") {
-            handleBack()
-        }.apply { tag = "settings.detail.back" })
-        subpageView.addView(HorizonScreenChrome.buildHeader(context, ui.label(descriptor.labelKey), vehicleKindLabel(lastIdentity).orEmpty(), HorizonHeaderStyle.DETAIL))
-        subpageView.addView(ui.space(16))
+        val detailSubtitle = listOfNotNull(vehicleKindLabel(lastIdentity), ui.label(groupKey(descriptor.group))).joinToString(" · ")
+        subpageView.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                ui.label(descriptor.labelKey),
+                detailSubtitle,
+                HorizonHeaderStyle.DETAIL,
+                onBack = { handleBack() },
+            ),
+        )
+        val content = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(10), ui.dp(20), 0)
+        }
+        subpageView.addView(content, LinearLayout.LayoutParams(-1, -2))
 
-        val currentCard = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         val currentRow = ui.row().apply {
+            minimumHeight = ui.dp(50)
+            setPadding(0, ui.dp(12), 0, ui.dp(12))
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
             addView(ui.text(
                 resolveString(context, "tune_current_value", "Current value"),
-                15f,
-                color = ui.foreground,
+                15.5f,
+                color = HorizonChromeColors.INK,
             ), LinearLayout.LayoutParams(0, -2, 1f))
             val currentValText = if (row.currentSnapshot()?.current == null) {
                 resolveString(context, "tune_waiting_for_data", "Waiting for data")
@@ -1081,26 +1126,38 @@ class SettingsPanel(
                 HorizonChromeColors.PEACH,
             ).apply { tag = "settings.detail.current-value" })
         }
-        currentCard.addView(currentRow)
+        content.addView(currentRow, LinearLayout.LayoutParams(-1, -2))
 
         val requested = row.currentSnapshot()?.requested?.takeIf {
             val st = row.currentSnapshot()?.status
             st == MobileSettingStatusDto.WAITING_FOR_CONFIRMATION || st == MobileSettingStatusDto.SENT_WITHOUT_CONFIRMATION
         }
         if (requested != null) {
-            currentCard.addView(ui.space(8))
-            currentCard.addView(ui.row().apply {
-                addView(ui.text(ui.label("settings.value.requested"), 14f, color = ui.muted), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(ui.text(row.formatValue(requested), 15f, true))
-            })
+            content.addView(ui.row().apply {
+                minimumHeight = ui.dp(46)
+                setPadding(0, ui.dp(10), 0, ui.dp(10))
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                addView(ui.text(ui.label("settings.value.requested"), 14.5f, color = HorizonChromeColors.MUTED_INK), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(ui.text(row.formatValue(requested), 15.5f, true, HorizonChromeColors.PEACH))
+            }, LinearLayout.LayoutParams(-1, -2))
         }
-        subpageView.addView(currentCard, LinearLayout.LayoutParams(-1, -2))
-        subpageView.addView(ui.space(14))
+        content.addView(ui.space(16))
 
         val canEdit = row.isInteractableNow() && descriptor.access == MobileSettingAccessDto.WRITABLE
         when (val shape = descriptor.control) {
             is MobileSettingControlDto.ReadOnly -> {
-                subpageView.addView(ui.text(context.getString(R.string.read_only), 14f, color = ui.muted))
+                content.addView(ui.row().apply {
+                    minimumHeight = ui.dp(50)
+                    setPadding(0, ui.dp(12), 0, ui.dp(12))
+                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                    addView(ui.text("Access", 15.5f, color = HorizonChromeColors.INK), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(ui.text(context.getString(R.string.read_only), 15.5f, true, HorizonChromeColors.PEACH))
+                }, LinearLayout.LayoutParams(-1, -2))
+                content.addView(ui.space(12))
+                content.addView(
+                    HorizonScreenChrome.buildInfoBox(context, "This field is read only for this configuration."),
+                    LinearLayout.LayoutParams(-1, -2),
+                )
             }
             is MobileSettingControlDto.Number -> {
                 val unitSuffix = unitSuffix(shape.unit).trim()
@@ -1111,13 +1168,13 @@ class SettingsPanel(
                         if (pattern.contains("%1\$s")) String.format(pattern, unitSuffix) else "New value ($unitSuffix)"
                     }
                 }
-                subpageView.addView(ui.text(newLabel, 14f, true))
-                subpageView.addView(ui.space(6))
+                content.addView(ui.text(newLabel, 14f, true, HorizonChromeColors.MUTED_INK))
+                content.addView(ui.space(6))
                 val editBox = EditText(context).apply {
                     tag = "settings.detail.editor"
                     textSize = 18f
-                    setTextColor(ui.foreground)
-                    setHintTextColor(ui.muted)
+                    setTextColor(HorizonChromeColors.INK)
+                    setHintTextColor(HorizonChromeColors.MUTED_INK)
                     background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
                     setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
@@ -1139,43 +1196,47 @@ class SettingsPanel(
                         override fun afterTextChanged(s: Editable?) = Unit
                     })
                 }
-                subpageView.addView(editBox, LinearLayout.LayoutParams(-1, -2).apply { minimumHeight = ui.dp(48) })
-                subpageView.addView(ui.space(6))
-                subpageView.addView(ui.text(
+                content.addView(editBox, LinearLayout.LayoutParams(-1, -2).apply { minimumHeight = ui.dp(48) })
+                content.addView(ui.space(6))
+                content.addView(ui.text(
                     "${formatQuantity(shape.minimum, shape)} – ${formatQuantity(shape.maximum, shape)}",
                     13f,
-                    color = ui.muted,
+                    color = HorizonChromeColors.MUTED_INK,
                 ))
             }
             is MobileSettingControlDto.Choices -> {
                 val writableChoices = shape.choices.filter { it.writable }
-                val card = ui.column().apply { background = ui.rounded(18) }
+                val list = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
                 val selectedChoiceId = ((row.currentDraft() ?: row.currentSnapshot()?.current) as? MobileSettingValueDto.Choice)?.id
-                writableChoices.forEachIndexed { index, choice ->
-                    if (index > 0) card.addView(ui.divider())
+                writableChoices.forEach { choice ->
                     val picked = choice.id == selectedChoiceId
                     val item = ui.row().apply {
                         tag = "settings.detail.choice.${choice.id}"
-                        minimumHeight = ui.dp(48)
-                        setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
+                        minimumHeight = ui.dp(52)
+                        setPadding(0, ui.dp(12), 0, ui.dp(12))
+                        background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
+                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                         isClickable = canEdit
                         isEnabled = canEdit
-                        addView(ui.text(choiceLabel(choice), 16f, picked), LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(
+                            ui.text(choiceLabel(choice), 16f, picked, if (picked) HorizonChromeColors.PEACH else HorizonChromeColors.INK),
+                            LinearLayout.LayoutParams(0, -2, 1f),
+                        )
                         if (picked) addView(ui.icon(CutoutSymbol.CHECK, HorizonChromeColors.PEACH, 18))
                         setOnClickListener {
                             row.setDraftFromDetail(MobileSettingValueDto.Choice(choice.id), invalid = false)
                             renderSubpage()
                         }
                     }
-                    card.addView(item)
+                    list.addView(item)
                 }
-                subpageView.addView(card, LinearLayout.LayoutParams(-1, -2))
+                content.addView(list, LinearLayout.LayoutParams(-1, -2))
             }
             is MobileSettingControlDto.Boolean -> {
                 val activeVal = ((row.currentDraft() ?: row.currentSnapshot()?.current) as? MobileSettingValueDto.Boolean)?.value
                 val buttons = ui.row()
                 listOf(false to "settings.choice.off", true to "controls.on").forEachIndexed { index, (value, key) ->
-                    val btn = ui.action(ui.label(key), primary = activeVal == value) {
+                    val btn = horizonButton(ui.label(key), primary = activeVal == value, minHeightDp = 48) {
                         row.setDraftFromDetail(MobileSettingValueDto.Boolean(value), invalid = false)
                         renderSubpage()
                     }.apply {
@@ -1187,28 +1248,32 @@ class SettingsPanel(
                         LinearLayout.LayoutParams(0, -2, 1f).apply { if (index == 0) marginEnd = ui.dp(8) },
                     )
                 }
-                subpageView.addView(buttons, LinearLayout.LayoutParams(-1, -2))
+                content.addView(buttons, LinearLayout.LayoutParams(-1, -2))
             }
         }
 
-        descriptor.helpKey?.let {
-            subpageView.addView(ui.space(10))
-            subpageView.addView(ui.text(ui.label(it), 13f, color = ui.muted))
-        }
-        descriptor.valueSemanticsKey?.let {
-            subpageView.addView(ui.space(6))
-            subpageView.addView(ui.text(ui.label(it), 13f, color = ui.muted))
+        val notes = listOfNotNull(
+            descriptor.helpKey?.let(ui::label),
+            descriptor.valueSemanticsKey?.let(ui::label),
+            effectLabel(descriptor.applyEffect),
+        ).filter(String::isNotBlank)
+        if (notes.isNotEmpty()) {
+            content.addView(ui.space(12))
+            content.addView(
+                HorizonScreenChrome.buildInfoBox(context, notes.joinToString("\n\n")),
+                LinearLayout.LayoutParams(-1, -2),
+            )
         }
 
         val errorView = ui.text("", 14f, color = ui.red).apply {
             tag = "settings.detail.error"
             visibility = View.GONE
         }
-        subpageView.addView(errorView)
-        subpageView.addView(ui.space(16))
+        content.addView(errorView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        content.addView(ui.space(16))
 
         if (descriptor.access == MobileSettingAccessDto.WRITABLE && descriptor.control !is MobileSettingControlDto.ReadOnly) {
-            subpageView.addView(
+            content.addView(
                 HorizonScreenChrome.buildPrimaryButton(
                     context,
                     resolveString(context, "tune_review_change", "Review change"),
@@ -1224,19 +1289,18 @@ class SettingsPanel(
                     route = TuneRoute.SettingReview(descriptor.id, draft, renderedToken, editRoute.returnRoute)
                     renderSubpage()
                 }.apply {
-                    tag = "settings.detail.review"
                     isEnabled = canEdit
                 },
                 LinearLayout.LayoutParams(-1, -2),
             )
-            subpageView.addView(ui.space(8))
+            content.addView(ui.space(8))
         }
-        subpageView.addView(
+        content.addView(
             HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), "settings.detail.cancel") {
                 row.discardDraftFromDetail()
                 route = editRoute.returnRoute
                 showCurrentRouteAndRestoreScroll()
-            }.apply { tag = "settings.detail.cancel" },
+            },
             LinearLayout.LayoutParams(-1, -2),
         )
     }
@@ -1249,89 +1313,113 @@ class SettingsPanel(
             showCurrentRoute()
             return
         }
-        subpageView.addView(ui.action("‹ ${context.getString(R.string.back)}") {
-            handleBack()
-        }.apply { tag = "settings.review.back" })
-        subpageView.addView(ui.space(10))
-        subpageView.addView(ui.title(resolveString(context, "tune_review_change", "Review change")))
         val vehiclePart = vehicleKindLabel(lastIdentity)
         val groupPart = ui.label(groupKey(descriptor.group))
-        subpageView.addView(ui.text(listOfNotNull(vehiclePart, groupPart).joinToString(" · "), 14f, color = ui.muted))
-        subpageView.addView(ui.space(16))
-
-        val summaryCard = ui.column().apply {
-            background = ui.rounded(18)
-            setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+        subpageView.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                resolveString(context, "tune_review_change", "Review change"),
+                listOfNotNull(vehiclePart, groupPart).joinToString(" · "),
+                HorizonHeaderStyle.DETAIL,
+                onBack = { handleBack() },
+            ),
+        )
+        val content = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(10), ui.dp(20), 0)
         }
-        summaryCard.addView(ui.row().apply {
-            addView(ui.text(ui.label(descriptor.labelKey), 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
+        subpageView.addView(content, LinearLayout.LayoutParams(-1, -2))
+
+        val summaryRow = ui.row().apply {
+            minimumHeight = ui.dp(54)
+            setPadding(0, ui.dp(12), 0, ui.dp(12))
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            addView(ui.text(ui.label(descriptor.labelKey), 16f, true, HorizonChromeColors.INK), LinearLayout.LayoutParams(0, -2, 1f))
             addView(ui.text(row.formatValue(reviewRoute.draft), 16f, true, HorizonChromeColors.PEACH).apply {
                 tag = "settings.review.proposed-value"
             })
-        })
-        subpageView.addView(summaryCard, LinearLayout.LayoutParams(-1, -2))
-        subpageView.addView(ui.space(12))
-
-        val noteCard = ui.column().apply {
-            background = ui.rounded(14)
-            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-            addView(ui.text(
-                resolveString(context, "tune_review_preview_note", "Preview only. No command has been sent."),
-                14f,
-                color = ui.muted,
-            ))
-            effectLabel(descriptor.applyEffect)?.let {
-                addView(ui.space(6))
-                addView(ui.text(it, 13f, color = ui.muted))
-            }
         }
-        subpageView.addView(noteCard, LinearLayout.LayoutParams(-1, -2))
+        content.addView(summaryRow, LinearLayout.LayoutParams(-1, -2))
+        content.addView(ui.space(14))
+
+        val reviewNotes = listOfNotNull(
+            resolveString(context, "tune_review_preview_note", "Preview only. No command has been sent."),
+            effectLabel(descriptor.applyEffect),
+        ).joinToString("\n\n")
+        content.addView(HorizonScreenChrome.buildInfoBox(context, reviewNotes), LinearLayout.LayoutParams(-1, -2))
 
         val errorView = ui.text("", 14f, color = ui.red).apply {
             tag = "settings.review.error"
             visibility = View.GONE
         }
-        subpageView.addView(errorView)
-        subpageView.addView(ui.space(16))
+        content.addView(errorView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        content.addView(ui.space(16))
 
-        subpageView.addView(
-            ui.action(
+        content.addView(
+            HorizonScreenChrome.buildPrimaryButton(
+                context,
                 resolveString(context, "tune_send_change", "Send change"),
-                primary = true,
+                "settings.review.confirm",
             ) {
                 if (reviewRoute.attempt == null || reviewRoute.attempt != renderedToken || !row.isInteractableNow()) {
                     errorView.text = context.getString(R.string.settings_stale_attempt)
                     errorView.visibility = View.VISIBLE
-                    return@action
+                    return@buildPrimaryButton
                 }
                 row.submitFromReview(reviewRoute.attempt, reviewRoute.draft)
                 route = reviewRoute.returnRoute
                 showCurrentRouteAndRestoreScroll()
-            }.apply { tag = "settings.review.confirm" },
+            },
             LinearLayout.LayoutParams(-1, -2),
         )
-        subpageView.addView(ui.space(8))
-        subpageView.addView(
-            ui.action(
+        content.addView(ui.space(8))
+        content.addView(
+            HorizonScreenChrome.buildSecondaryButton(
+                context,
                 resolveString(context, "tune_edit_value", "Edit value"),
+                "settings.review.edit",
             ) {
                 route = TuneRoute.SettingEdit(reviewRoute.id, reviewRoute.returnRoute)
                 renderSubpage()
-            }.apply { tag = "settings.review.edit" },
+            },
             LinearLayout.LayoutParams(-1, -2),
         )
-        subpageView.addView(ui.space(8))
-        subpageView.addView(
-            ui.action(
+        content.addView(ui.space(8))
+        content.addView(
+            HorizonScreenChrome.buildSecondaryButton(
+                context,
                 resolveString(context, "tune_discard_draft", "Discard draft"),
+                "settings.review.discard",
             ) {
                 row.discardDraftFromDetail()
                 route = reviewRoute.returnRoute
                 showCurrentRouteAndRestoreScroll()
-            }.apply { tag = "settings.review.discard" },
+            },
             LinearLayout.LayoutParams(-1, -2),
         )
     }
+
+    private fun horizonButton(title: String, primary: Boolean, minHeightDp: Int = 44, onClick: () -> Unit): Button =
+        Button(context).apply {
+            text = title
+            textSize = 15f
+            isAllCaps = false
+            includeFontPadding = false
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(if (primary) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+            minHeight = ui.dp(minHeightDp)
+            minimumHeight = ui.dp(minHeightDp)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8))
+            elevation = 0f
+            stateListAnimator = null
+            background = HorizonScreenChrome.clickableBackground(
+                context,
+                if (primary) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                12f,
+            )
+            setOnClickListener { onClick() }
+        }
 
     private fun horizonNavRow(
         title: String,
@@ -1341,20 +1429,21 @@ class SettingsPanel(
         onClick: () -> Unit,
     ): LinearLayout = ui.row().apply {
         tag = tagValue
-        minimumHeight = ui.dp(58)
-        setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+        minimumHeight = ui.dp(56)
+        setPadding(0, ui.dp(12), 0, ui.dp(12))
         background = RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f), null)
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         addView(ui.icon(symbol, HorizonChromeColors.PEACH, 22))
         val textCol = ui.column().apply {
             setPadding(ui.dp(12), 0, ui.dp(8), 0)
-            addView(ui.text(title, 17f, true))
+            addView(ui.text(title, 16f, true, HorizonChromeColors.INK))
             if (subtitleView != null) {
                 addView(ui.space(2))
                 addView(subtitleView)
             }
         }
         addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+        addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
         isClickable = true
         isFocusable = true
         contentDescription = title
@@ -1371,10 +1460,15 @@ class SettingsPanel(
         val root = ui.column().apply {
             tag = "settings.action.${descriptor.id.name.lowercase()}"
             setPadding(0, ui.dp(12), 0, ui.dp(12))
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         }
-        private val button = ui.action(ui.label(descriptor.labelKey)) { invoke() }
-        private val help = ui.text(ui.label(descriptor.helpKey), 14f, color = ui.muted)
-        private val feedback = ui.text("", 14f, color = ui.muted)
+        private val button = horizonButton(ui.label(descriptor.labelKey), primary = false, minHeightDp = 48) { invoke() }
+        private val help = ui.text(ui.label(descriptor.helpKey), 13.5f, color = HorizonChromeColors.MUTED_INK).apply {
+            setPadding(0, ui.dp(6), 0, 0)
+        }
+        private val feedback = ui.text("", 13.5f, color = HorizonChromeColors.MUTED_INK).apply {
+            setPadding(0, ui.dp(4), 0, 0)
+        }
         private var state: MobileDeviceActionSnapshotDto? = null
         private var token: MobileConnectionAttemptTokenDto? = null
         private var interactable = false
@@ -1488,9 +1582,15 @@ class SettingsPanel(
         val root = ui.column().apply {
             tag = descriptor.id
             setPadding(0, ui.dp(12), 0, ui.dp(12))
+            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         }
-        private val title = ui.text(ui.label(descriptor.labelKey), 17f, true)
-        private val summary = ui.text("", 14f, color = ui.muted)
+        private val title = ui.text(ui.label(descriptor.labelKey), 16f, true, HorizonChromeColors.INK)
+        private val summary = ui.text(
+            "",
+            if (descriptor.control is MobileSettingControlDto.ReadOnly) 15f else 13.5f,
+            bold = descriptor.control is MobileSettingControlDto.ReadOnly,
+            color = if (descriptor.control is MobileSettingControlDto.ReadOnly) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK,
+        )
         private val controls = ui.column()
         private val help = descriptor.helpKey?.let { ui.text(ui.label(it), 14f, color = ui.muted) }
         private val semantics = descriptor.valueSemanticsKey?.let { ui.text(ui.label(it), 14f, color = ui.muted) }
@@ -1635,15 +1735,18 @@ class SettingsPanel(
             when (val shape = control) {
                 is MobileSettingControlDto.Boolean -> Unit
                 is MobileSettingControlDto.Choices -> {
-                    val buttons = ui.row().apply { gravity = Gravity.END }
-                    val review = ui.action(resolveString(context, "tune_review_change", "Review change")) {
+                    val buttons = ui.row().apply {
+                        gravity = Gravity.END
+                        setPadding(0, ui.dp(8), 0, 0)
+                    }
+                    val review = horizonButton(resolveString(context, "tune_review_change", "Review change"), primary = false, minHeightDp = 42) {
                         openSettingEdit(descriptor.id)
                     }.apply {
                         tag = "settings.open-detail.${descriptor.id}"
                     }
                     reviewButton = review
                     buttons.addView(review, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
-                    val apply = ui.action(ui.label("controls.apply"), primary = true) {
+                    val apply = horizonButton(ui.label("controls.apply"), primary = true, minHeightDp = 42) {
                         draft?.let { send(it) }
                     }.apply {
                         tag = "settings.apply.${descriptor.id}"
@@ -1659,8 +1762,9 @@ class SettingsPanel(
         }
 
         private fun createChoiceButton() = TextView(context).apply {
-            textSize = 17f
-            setTextColor(ui.foreground)
+            textSize = 15.5f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(HorizonChromeColors.PEACH)
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setPadding(ui.dp(8), 0, 0, 0)
             minHeight = ui.dp(44)
@@ -1688,7 +1792,7 @@ class SettingsPanel(
         }
 
         private fun booleanButton(value: Boolean, into: LinearLayout) {
-            val button = ui.action(ui.label(if (value) "controls.on" else "settings.choice.off")) {
+            val button = horizonButton(ui.label(if (value) "controls.on" else "settings.choice.off"), primary = false, minHeightDp = 34) {
                 send(MobileSettingValueDto.Boolean(value))
             }.apply {
                 tag = value
@@ -1699,10 +1803,7 @@ class SettingsPanel(
                 minimumHeight = ui.dp(34)
                 minHeight = ui.dp(34)
                 setPadding(ui.dp(14), 0, ui.dp(14), 0)
-                background = RippleDrawable(
-                    ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                    HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, radiusDp = 22f), null,
-                )
+                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 12f)
             }
             button.layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(34)).apply {
                 marginStart = ui.dp(4)
@@ -1711,10 +1812,10 @@ class SettingsPanel(
             into.addView(button)
         }
 
-        private fun stepperSegment(symbol: String) = ui.text(symbol, 22f, true).apply {
+        private fun stepperSegment(symbol: String) = ui.text(symbol, 20f, true, HorizonChromeColors.INK).apply {
             gravity = Gravity.CENTER
             minWidth = ui.dp(44)
-            minimumHeight = ui.dp(44)
+            minimumHeight = ui.dp(42)
             isClickable = true
             isFocusable = true
             setOnClickListener { }
@@ -1728,16 +1829,17 @@ class SettingsPanel(
         }
 
         private fun createNumberEditor(shape: MobileSettingControlDto.Number) = EditText(context).apply {
-            textSize = 17f
-            setTextColor(ui.foreground)
-            setHintTextColor(ui.muted)
+            textSize = 16f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(HorizonChromeColors.PEACH)
+            setHintTextColor(HorizonChromeColors.MUTED_INK)
             hint = "—"
             setSelectAllOnFocus(false)
-            background = null
+            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 10f, 1f)
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             minimumWidth = ui.dp(64)
             minHeight = ui.dp(40)
-            setPadding(0, 0, 0, 0)
+            setPadding(ui.dp(8), 0, ui.dp(8), 0)
             tag = "settings.editor.${descriptor.id}"
             contentDescription = "${ui.label(descriptor.labelKey)}: —"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
@@ -1763,12 +1865,12 @@ class SettingsPanel(
         }
 
         private fun buildNumber(shape: MobileSettingControlDto.Number) {
-            val line = ui.row()
+            val line = ui.row().apply { setPadding(0, ui.dp(6), 0, 0) }
             val slider = SeekBar(context).apply {
                 tag = "settings.slider.${descriptor.id}"
                 contentDescription = ui.label(descriptor.labelKey)
                 progressTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
-                progressBackgroundTintList = ColorStateList.valueOf(ui.stroke)
+                progressBackgroundTintList = ColorStateList.valueOf(HorizonTokens.TRACK)
                 thumbTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 max = sliderMaximum(shape)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -1789,12 +1891,12 @@ class SettingsPanel(
                 })
             }
             numericSlider = slider
-            line.addView(slider, LinearLayout.LayoutParams(0, ui.dp(48), 1f))
+            line.addView(slider, LinearLayout.LayoutParams(0, ui.dp(46), 1f))
 
             val stepper = ui.row().apply {
-                background = ui.rounded(28, HorizonTokens.TRACK, outlined = false)
-                setPadding(ui.dp(4), 0, ui.dp(4), 0)
-                minimumHeight = ui.dp(44)
+                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, radiusDp = 12f)
+                setPadding(ui.dp(2), 0, ui.dp(2), 0)
+                minimumHeight = ui.dp(42)
             }
             val decrement = stepperSegment("−").apply {
                 contentDescription = context.getString(R.string.setting_decrease, ui.label(descriptor.labelKey), "")
@@ -1806,30 +1908,33 @@ class SettingsPanel(
                 setOnClickListener { step(shape, true) }
             }
             incrementButton = increment
-            stepper.addView(decrement, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-            stepper.addView(ui.divider().apply {
-                layoutParams = LinearLayout.LayoutParams(ui.dp(1), ui.dp(26))
+            stepper.addView(decrement, LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)))
+            stepper.addView(HorizonScreenChrome.buildDivider(context).apply {
+                layoutParams = LinearLayout.LayoutParams(ui.dp(1), ui.dp(24))
             })
-            stepper.addView(increment, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-            line.addView(stepper, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(44)))
+            stepper.addView(increment, LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)))
+            line.addView(stepper, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(42)).apply { marginStart = ui.dp(8) })
             controls.addView(line)
 
-            val buttons = ui.row().apply { gravity = Gravity.END }
+            val buttons = ui.row().apply {
+                gravity = Gravity.END
+                setPadding(0, ui.dp(8), 0, 0)
+            }
             if (shape.canDisable) {
-                buttons.addView(ui.action(ui.label("settings.choice.off")) {
+                buttons.addView(horizonButton(ui.label("settings.choice.off"), primary = false, minHeightDp = 42) {
                     edit(MobileSettingValueDto.Disabled)
                 }.apply {
                     contentDescription = formatLabel("controls.disable.accessibility", ui.label(descriptor.labelKey))
-                })
+                }, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
             }
-            val review = ui.action(resolveString(context, "tune_review_change", "Review change")) {
+            val review = horizonButton(resolveString(context, "tune_review_change", "Review change"), primary = false, minHeightDp = 42) {
                 openSettingEdit(descriptor.id)
             }.apply {
                 tag = "settings.open-detail.${descriptor.id}"
             }
             reviewButton = review
             buttons.addView(review, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
-            val apply = ui.action(ui.label("controls.apply"), primary = true) {
+            val apply = horizonButton(ui.label("controls.apply"), primary = true, minHeightDp = 42) {
                 draft?.let { send(it) }
             }.apply {
                 tag = "settings.apply.${descriptor.id}"
@@ -2113,9 +2218,10 @@ class SettingsPanel(
                 val isSelected = (selected as? MobileSettingValueDto.Boolean)?.value == value
                 child.alpha = 1f
                 child.isSelected = isSelected
-                child.background = RippleDrawable(
-                    ColorStateList.valueOf(if (ui.dark) 0x33FFFFFF else 0x22000000),
-                    ui.rounded(10, if (isSelected) HorizonChromeColors.PEACH else HorizonChromeColors.SEGMENTED_TRACK, false), null,
+                child.background = HorizonScreenChrome.clickableBackground(
+                    context,
+                    if (isSelected) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                    12f,
                 )
                 child.setTextColor(if (isSelected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
                 val selectionState = when {

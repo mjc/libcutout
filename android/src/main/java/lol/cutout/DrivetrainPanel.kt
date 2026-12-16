@@ -44,7 +44,7 @@ class DrivetrainPanel(
         tag = "vesc.drivetrain.review-screen"
         visibility = View.GONE
     }
-    private val subtitle = ui.text("", 14f, color = ui.muted).apply {
+    private val subtitle = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK).apply {
         tag = "vesc.drivetrain.subtitle"
     }
     private val diameter = field("wheel-diameter", "wheel_diameter", decimal = true)
@@ -59,21 +59,20 @@ class DrivetrainPanel(
         tag = "vesc.drivetrain.error"
         visibility = View.GONE
     }
-    private val retry = ui.action(ui.label("vesc.drivetrain.retry_load")) { reload() }.apply {
-        tag = "vesc.drivetrain.retry-load"
+    private val retry = translucentSecondaryButton(ui.label("vesc.drivetrain.retry_load"), "vesc.drivetrain.retry-load") {
+        reload()
+    }.apply {
         visibility = View.GONE
     }
-    private val reviewButton = HorizonScreenChrome.buildPrimaryButton(context, resolveString(context, "vesc_drivetrain_review_changes", "Review changes"), "vesc.drivetrain.review") { beginReview() }.apply {
-        tag = "vesc.drivetrain.review"
+    private val reviewButton = HorizonScreenChrome.buildPrimaryButton(
+        context,
+        resolveString(context, "vesc_drivetrain_review_changes", "Review changes"),
+        "vesc.drivetrain.review",
+    ) { beginReview() }.apply {
         isEnabled = false
     }
-    private val cancelButton = HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), "vesc.drivetrain.cancel") {
+    private val cancelButton = translucentSecondaryButton(context.getString(R.string.cancel), "vesc.drivetrain.cancel") {
         cancelEdits()
-    }.apply {
-        tag = "vesc.drivetrain.cancel"
-    }
-    private val horizonHeader by lazy {
-        HorizonScreenChrome.buildHeader(context, ui.label("vesc.drivetrain.title"), "", HorizonHeaderStyle.DETAIL)
     }
 
     private val reviewDiameterValue = ui.text("", 16f, true, HorizonChromeColors.PEACH).apply {
@@ -88,19 +87,21 @@ class DrivetrainPanel(
         tag = "vesc.drivetrain.review.reduction"
         gravity = Gravity.END
     }
-    private val saveButton = HorizonScreenChrome.buildPrimaryButton(context, ui.label("vesc.drivetrain.save"), "vesc.drivetrain.save") { submit() }.apply {
-        tag = "vesc.drivetrain.save"
+    private val saveButton = HorizonScreenChrome.buildPrimaryButton(context, ui.label("vesc.drivetrain.save"), "vesc.drivetrain.save") {
+        submit()
+    }.apply {
         isEnabled = false
     }
-    private val editValuesButton = HorizonScreenChrome.buildSecondaryButton(context, resolveString(context, "vesc_drivetrain_edit_values", "Edit values"), "vesc.drivetrain.edit") { exitReview() }.apply {
-        tag = "vesc.drivetrain.edit"
-    }
+    private val editValuesButton = translucentSecondaryButton(
+        resolveString(context, "vesc_drivetrain_edit_values", "Edit values"),
+        "vesc.drivetrain.edit",
+    ) { exitReview() }
 
     init {
         orientation = VERTICAL
         tag = "vesc.drivetrain.editor"
-        background = null
-        setPadding(0, 0, 0, 0)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        setPadding(0, ui.dp(8), 0, ui.dp(12))
 
         buildEditStep()
         buildReviewStep()
@@ -111,19 +112,34 @@ class DrivetrainPanel(
         updateEnabled()
     }
 
+    private fun buildFlatHeader(titleText: String, subtitleView: TextView): LinearLayout = ui.column().apply {
+        setPadding(0, ui.dp(6), 0, ui.dp(12))
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        addView(ui.text(titleText, 24f, true, HorizonChromeColors.INK).apply {
+            isAccessibilityHeading = true
+        })
+        addView(ui.space(4))
+        addView(subtitleView)
+    }
+
+    private fun translucentSecondaryButton(label: String, tagValue: String, onClick: () -> Unit): TextView =
+        HorizonScreenChrome.buildSecondaryButton(context, label, tagValue, minHeightDp = 50, onClick = onClick).apply {
+            background = HorizonScreenChrome.clickableBackground(context, TRANSLUCENT_SECONDARY_FILL, 14f)
+            setTextColor(HorizonChromeColors.INK)
+        }
+
     private fun buildEditStep() {
-        editContainer.addView(horizonHeader)
-        editContainer.addView(subtitle)
+        editContainer.addView(buildFlatHeader(ui.label("vesc.drivetrain.title"), subtitle), LayoutParams(-1, -2))
         for ((editor, key) in listOf(
             diameter to "wheel_diameter",
             poles to "motor_pole_pairs",
             reduction to "reduction",
         )) {
             editContainer.addView(ui.space(14))
-            editContainer.addView(ui.text(ui.label("vesc.drivetrain.$key"), 15f, true))
+            editContainer.addView(ui.text(ui.label("vesc.drivetrain.$key"), 14f, true, HorizonChromeColors.MUTED_INK))
             editContainer.addView(ui.space(6))
             editor.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
-            editor.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+            editor.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11))
             editContainer.addView(editor, LayoutParams(-1, -2))
         }
         editContainer.addView(ui.space(14))
@@ -131,7 +147,7 @@ class DrivetrainPanel(
         editContainer.addView(noteCard, LayoutParams(-1, -2))
         editContainer.addView(ui.space(8))
         editContainer.addView(feedback, LayoutParams(-1, -2))
-        editContainer.addView(retry, LayoutParams(-1, -2))
+        editContainer.addView(retry, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
         editContainer.addView(ui.space(14))
         editContainer.addView(reviewButton, LayoutParams(-1, -2))
         editContainer.addView(ui.space(8))
@@ -139,18 +155,25 @@ class DrivetrainPanel(
     }
 
     private fun buildReviewStep() {
-        reviewContainer.addView(HorizonScreenChrome.buildHeader(context, resolveString(context, "vesc_drivetrain_review_changes", "Review changes"), ui.label("vesc.drivetrain.title"), HorizonHeaderStyle.DETAIL))
-        reviewContainer.addView(ui.space(12))
+        reviewContainer.addView(
+            buildFlatHeader(
+                resolveString(context, "vesc_drivetrain_review_changes", "Review changes"),
+                ui.text(ui.label("vesc.drivetrain.title"), 14f, color = HorizonChromeColors.MUTED_INK),
+            ),
+            LayoutParams(-1, -2),
+        )
+        reviewContainer.addView(ui.space(4))
         val items = listOf(
             ui.label("vesc.drivetrain.wheel_diameter") to reviewDiameterValue,
             ui.label("vesc.drivetrain.motor_pole_pairs") to reviewPolesValue,
             ui.label("vesc.drivetrain.reduction") to reviewReductionValue,
         )
-        items.forEachIndexed { index, (label, valueView) ->
-            if (index > 0) reviewContainer.addView(HorizonScreenChrome.buildDivider(context))
+        items.forEach { (label, valueView) ->
             val row = ui.row().apply {
+                minimumHeight = ui.dp(50)
                 setPadding(0, ui.dp(12), 0, ui.dp(12))
-                addView(ui.text(label, 15f), LayoutParams(0, -2, 1f))
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                addView(ui.text(label, 15.5f, color = HorizonChromeColors.INK), LayoutParams(0, -2, 1f))
                 addView(valueView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
             }
             reviewContainer.addView(row, LayoutParams(-1, -2))
@@ -442,7 +465,9 @@ class DrivetrainPanel(
         tag = "vesc.drivetrain.$id"
         contentDescription = ui.label("vesc.drivetrain.$key")
         textSize = 17f
-        setTextColor(ui.foreground)
+        setTextColor(HorizonChromeColors.INK)
+        setHintTextColor(HorizonChromeColors.MUTED_INK)
+        hint = "—"
         setSingleLine(true)
         minHeight = ui.dp(48)
         if (decimal) keyListener = DecimalKeyListener() else inputType = InputType.TYPE_CLASS_NUMBER
@@ -496,6 +521,10 @@ class DrivetrainPanel(
     private fun resolveString(context: Context, name: String, fallback: String): String {
         val id = context.resources.getIdentifier(name, "string", context.packageName)
         return if (id != 0) context.getString(id) else fallback
+    }
+
+    private companion object {
+        const val TRANSLUCENT_SECONDARY_FILL = 0x22FFF5E8
     }
 }
 
