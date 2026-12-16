@@ -756,6 +756,9 @@ class LocalGarageAndRideAnalyticsTest {
                 }
                 controller.select(longRide)
                 assertTrue(awaitWithMainLooper(longDetailLoaded, 10, TimeUnit.SECONDS))
+                val longPhotos = tagged<View>(panel, "ride_photo_section")
+                panel.render()
+                assertTrue(longPhotos === tagged<View>(panel, "ride_photo_section"))
                 val longTimeline = checkNotNull(controller.state.detailTimeline)
                 assertTrue("Expected bounded timeline <= 600 points, got ${longTimeline.points.size}", longTimeline.points.size <= 600)
                 assertTrue(
@@ -775,6 +778,9 @@ class LocalGarageAndRideAnalyticsTest {
                 }
                 controller.select(legacyRide)
                 assertTrue(awaitWithMainLooper(legacyDetailLoaded, 10, TimeUnit.SECONDS))
+                assertTrue(longPhotos !== tagged<View>(panel, "ride_photo_section"))
+                tagged<View>(panel, "ride_photo_add")
+                tagged<View>(panel, "ride_video_import_button")
                 assertEquals(
                     "Legacy delayed-first-fix ride should align originWallClockMs to first fix",
                     firstFixWallMs,

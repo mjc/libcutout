@@ -54,7 +54,6 @@ import uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Rust-backed ride history list and selected ride detail. */
 class RideHistoryPanel(
@@ -135,6 +134,7 @@ class RideHistoryPanel(
     private var musicForgetError: String? = null
     private var fittedRouteRideIdentity: ByteArray? = null
     private var activeDetailRideId: ByteArray? = null
+    private var photoSection: RidePhotoSection? = null
     private var lastSelectedRideKey: String? = null
     private var savedListScrollY = 0
     private var pendingRestoreScrollY: Int? = null
@@ -428,7 +428,9 @@ class RideHistoryPanel(
             renderDetail(selected, state)
         } else {
             cancelRideVideoExport()
+            clearRidePhotos()
             val returningFromDetail = activeDetailRideId != null
+            activeDetailRideId = null
             if (returningFromDetail) {
                 pendingRestoreScrollY = savedListScrollY
                 pendingFocusRideKey = lastSelectedRideKey
@@ -442,9 +444,15 @@ class RideHistoryPanel(
         }
     }
 
+    private fun clearRidePhotos() {
+        photoSection?.dispose()
+        photoSection = null
+    }
+
     /** Consume system Back only while a ride detail is open. */
     fun handleBack(): Boolean {
         if (controller.state.selected == null) return false
+        clearRidePhotos()
         cancelRideVideoExport()
         pendingRestoreScrollY = savedListScrollY
         pendingFocusRideKey = lastSelectedRideKey
@@ -456,6 +464,7 @@ class RideHistoryPanel(
     }
 
     fun dispose() {
+        clearRidePhotos()
         cancelRideVideoExport()
         searchRunnable?.let(::removeCallbacks)
         searchRunnable = null
@@ -728,7 +737,10 @@ class RideHistoryPanel(
 
     private fun renderDetail(ride: MobileRideRecordDto, state: RideHistoryState) {
         val isNewDetail = activeDetailRideId?.contentEquals(ride.id.bytes) != true
-        if (isNewDetail) cancelRideVideoExport()
+        if (isNewDetail) {
+            clearRidePhotos()
+            cancelRideVideoExport()
+        }
         val preservedCursorElapsedMs = if (!isNewDetail) {
             activeTimelineView?.currentCursor()?.cursorElapsedMs
         } else {
@@ -768,14 +780,15 @@ class RideHistoryPanel(
         val importVideo = ui.action(context.getString(R.string.ride_video_align_import)) {
             detailTimeline?.let { timeline ->
                 (context as? MainActivity)?.pickRideMedia("video/*") { uri ->
-                    if (uri != null) showImportedRideVideo(timeline, uri)
+                    if (uri != null && activeDetailRideId?.contentEquals(ride.id.bytes) == true) {
+                        showImportedRideVideo(timeline, uri)
+                    }
                 }
             }
         }.apply {
             tag = "ride_video_import_button"
             isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty() && detailTimeline.totalDurationMs > 0uL
         }
-        detailTopBar.addView(importVideo, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)))
         detailContainer.addView(detailTopBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val summaryCard = ui.column().apply {
@@ -812,6 +825,13 @@ class RideHistoryPanel(
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) },
         )
         detailContainer.addView(summaryCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+
+        val photos = photoSection ?: RidePhotoSection(context, ride.id, controller::photoDatabase) { callback ->
+            val activity = context as? MainActivity
+            if (activity == null) callback(null) else activity.pickRideMedia("image/*", callback)
+        }.also { photoSection = it }
+        detailContainer.addView(photos, spaced())
+        detailContainer.addView(importVideo, spaced())
 
         val layerSwitcher = RideMapLayerSwitcherView(context).apply {
             setSelectedMode(state.mapLayerMode)
@@ -980,9 +1000,10 @@ class RideHistoryPanel(
         val samplePosition = SeekBar(context).apply { max = 1000; contentDescription = context.getString(R.string.ride_video_sample_position) }
         val previewHandle = MobileRideDetailTimelineHandle(timeline, emptyList())
         val previewGauges = RideVideoGauges(speed = true, headroom = true, battery = true, route = false)
-        val previewDismissed = AtomicBoolean(false)
-        val previewWorkers = AtomicInteger(0)
-        val previewRunning = AtomicBoolean(false)
+        var previewRunning = false
+        var refreshRequested = false
+        var dismissed = false
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val content = ui.column().apply {
             setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8))
             addView(ui.text(context.getString(R.string.ride_video_alignment_note), 14f, false, HorizonChromeColors.MUTED_INK))
@@ -993,15 +1014,15 @@ class RideHistoryPanel(
         }
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.ride_video_align_import)
-            .setView(content)
+            .setView(ScrollView(context).apply { addView(content) })
             .setNegativeButton(R.string.cancel, null)
             .setNeutralButton(R.string.ride_video_preview, null)
             .setPositiveButton(R.string.ride_video_generate, null)
             .create()
         rideVideoDialog = dialog
         dialog.setOnDismissListener {
-            previewDismissed.set(true)
-            if (previewWorkers.get() == 0) previewHandle.close()
+            dismissed = true
+            if (!previewRunning) previewHandle.close()
             if (rideVideoDialog === dialog) rideVideoDialog = null
         }
         dialog.setOnShowListener {
@@ -1012,33 +1033,47 @@ class RideHistoryPanel(
                 return value
             }
             fun previewFrame() {
-                val offsetMs = offset.text.toString().trim().toLongOrNull()
-                if (offsetMs == null) {
-                    offset.error = context.getString(R.string.ride_video_offset_invalid)
+                if (dismissed || !dialog.isShowing) return
+                val offsetMs = selectedOffset() ?: return
+                if (previewRunning) {
+                    refreshRequested = true
                     return
                 }
-                if (!previewRunning.compareAndSet(false, true)) return
-                previewWorkers.incrementAndGet()
+                previewRunning = true
                 val position = samplePosition.progress
-                val worker = Thread({
-                    try {
-                        val renderer = RideVideoExport(context)
-                        val bitmap = try {
-                            renderer.previewAligned(uri, position, offsetMs, previewHandle, previewGauges)
-                        } catch (_: Exception) { null }
-                        preview.post {
-                            if (dialog.isShowing && bitmap != null) {
-                                (preview.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.recycle()
-                                preview.setImageBitmap(bitmap)
-                            } else bitmap?.recycle()
+                Thread({
+                    val bitmap = try {
+                        RideVideoExport(context).previewAligned(uri, position, offsetMs, previewHandle, previewGauges)
+                    } catch (_: Exception) { null }
+                    mainHandler.post {
+                        previewRunning = false
+                        if (dismissed) {
+                            bitmap?.recycle()
+                            previewHandle.close()
+                        } else if (refreshRequested) {
+                            refreshRequested = false
+                            bitmap?.recycle()
+                            previewFrame()
+                        } else if (dialog.isShowing && position == samplePosition.progress &&
+                            offsetMs == offset.text.toString().trim().toLongOrNull()
+                        ) {
+                            preview.setImageBitmap(bitmap)
+                            if (bitmap == null) {
+                                android.widget.Toast.makeText(context, R.string.ride_video_failed, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            bitmap?.recycle()
                         }
-                    } finally {
-                        previewRunning.set(false)
-                        if (previewWorkers.decrementAndGet() == 0 && previewDismissed.get()) previewHandle.close()
                     }
-                }, "ride-video-preview").apply { isDaemon = true }
-                worker.start()
+                }, "ride-video-preview").apply { isDaemon = true }.start()
             }
+            offset.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    preview.setImageDrawable(null)
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { previewFrame() }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val offsetMs = selectedOffset() ?: return@setOnClickListener
@@ -1047,7 +1082,7 @@ class RideHistoryPanel(
             }
             samplePosition.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
-                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStartTrackingTouch(seekBar: SeekBar?) { preview.setImageDrawable(null) }
                 override fun onStopTrackingTouch(seekBar: SeekBar?) { previewFrame() }
             })
             previewFrame()

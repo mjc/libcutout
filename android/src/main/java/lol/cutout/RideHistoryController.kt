@@ -114,6 +114,8 @@ internal fun buildThumbnailInputPointsFromTimeline(
 
 /** Rust-backed bounded ride-history queries. Stale asynchronous page and detail results are ignored. */
 class RideHistoryController(private val runtime: RideMapRuntime, private val now: () -> Long = System::currentTimeMillis) {
+    internal fun photoDatabase() = runtime.databaseForNativeOwner()
+
     var state = RideHistoryState()
         private set
     var searchText = ""
