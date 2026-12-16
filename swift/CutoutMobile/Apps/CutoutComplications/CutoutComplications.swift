@@ -56,6 +56,16 @@ private enum Instrument: String, CaseIterable {
     }
 }
 
+private enum WatchHorizonPalette {
+    static let canvas = Color(red: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x19 / 255.0)
+    static let card = Color(red: 0x19 / 255.0, green: 0x19 / 255.0, blue: 0x1B / 255.0)
+    static let gold = Color(red: 0xFF / 255.0, green: 0xAC / 255.0, blue: 0x76 / 255.0)
+    static let blue = Color(red: 0x91 / 255.0, green: 0xD9 / 255.0, blue: 0xFF / 255.0)
+    static let green = Color(red: 0x69 / 255.0, green: 0xE7 / 255.0, blue: 0xD0 / 255.0)
+    static let gray = Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0)
+    static let white = Color(red: 0xFF / 255.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0)
+}
+
 private struct ComplicationView: View {
     @Environment(\.widgetFamily) private var family
     let entry: RideEntry
@@ -69,25 +79,31 @@ private struct ComplicationView: View {
                     Text("CutOut \(instrument.value(frame))")
                 case .accessoryCorner:
                     Text(instrument.value(frame)).widgetCurvesContent()
+                        .foregroundStyle(accentColor)
                         .widgetLabel { Text(instrument.rawValue) }
                 case .accessoryCircular:
                     VStack(spacing: 0) {
                         Text(instrument.value(frame)).bold()
+                            .foregroundStyle(accentColor)
                         Text(instrument.rawValue).font(.caption2)
+                            .foregroundStyle(WatchHorizonPalette.gray)
                     }.widgetAccentable()
                 default:
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text("CutOut").foregroundStyle(.yellow)
+                            Text("CutOut").foregroundStyle(WatchHorizonPalette.gold)
                             Spacer()
-                            Text(frame.sent, style: .time)
+                            Text(frame.sent, style: .time).foregroundStyle(WatchHorizonPalette.gray)
                         }
                         HStack {
                             Text(Instrument.speed.value(frame)).bold()
+                                .foregroundStyle(WatchHorizonPalette.white)
                             Spacer()
-                            Text(Instrument.battery.value(frame)).foregroundStyle(.green)
+                            Text(Instrument.battery.value(frame))
+                                .foregroundStyle(WatchHorizonPalette.green)
                         }
-                        Text("\(frame.marginName) margin \(Instrument.margin.value(frame))").foregroundStyle(.cyan)
+                        Text("\(frame.marginName) margin \(Instrument.margin.value(frame))")
+                            .foregroundStyle(WatchHorizonPalette.blue)
                     }
                 }
             } else if let frame = entry.observed {
@@ -96,40 +112,60 @@ private struct ComplicationView: View {
                     Text("Last \(instrument.value(frame))")
                 case .accessoryCorner:
                     Text(instrument.value(frame)).widgetCurvesContent()
+                        .foregroundStyle(accentColor)
                         .widgetLabel { Text("Last \(instrument.rawValue)") }
                 case .accessoryCircular:
                     VStack(spacing: 0) {
                         Text(instrument.value(frame)).bold()
+                            .foregroundStyle(accentColor)
                         Text("Last").font(.caption2)
+                            .foregroundStyle(WatchHorizonPalette.gray)
                     }.widgetAccentable()
                 default:
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text("CutOut").foregroundStyle(.yellow)
+                            Text("CutOut").foregroundStyle(WatchHorizonPalette.gold)
                             Spacer()
-                            Text(frame.sent, style: .relative)
+                            Text(frame.sent, style: .relative).foregroundStyle(WatchHorizonPalette.gray)
                         }
-                        Text("Last observed").font(.caption).foregroundStyle(.secondary)
+                        Text("Last observed").font(.caption).foregroundStyle(WatchHorizonPalette.gray)
                         HStack {
                             Text(Instrument.speed.value(frame)).bold()
+                                .foregroundStyle(WatchHorizonPalette.white)
                             Spacer()
-                            Text(Instrument.battery.value(frame)).foregroundStyle(.green)
+                            Text(Instrument.battery.value(frame))
+                                .foregroundStyle(WatchHorizonPalette.green)
                         }
-                        Text("\(frame.marginName) margin \(Instrument.margin.value(frame))").foregroundStyle(.cyan)
+                        Text("\(frame.marginName) margin \(Instrument.margin.value(frame))")
+                            .foregroundStyle(WatchHorizonPalette.blue)
                     }
                 }
             } else if family == .accessoryRectangular {
-                VStack(alignment: .leading) {
-                    Text("CutOut").foregroundStyle(.yellow)
-                    Text("No recent data")
-                    if let last = entry.snapshot { Text(last.sent, style: .time).foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("CutOut").foregroundStyle(WatchHorizonPalette.gold)
+                    Text("No recent data").foregroundStyle(WatchHorizonPalette.white)
+                    if let last = entry.snapshot {
+                        Text(last.sent, style: .time).foregroundStyle(WatchHorizonPalette.gray)
+                    }
                 }
             } else {
                 Label("CutOut —", systemImage: "bolt.slash")
+                    .foregroundStyle(WatchHorizonPalette.gray)
             }
         }
         .lineLimit(1).minimumScaleFactor(0.5)
-        .containerBackground(.black, for: .widget)
+        .containerBackground(
+            family == .accessoryRectangular ? WatchHorizonPalette.card : WatchHorizonPalette.canvas,
+            for: .widget
+        )
+    }
+
+    private var accentColor: Color {
+        switch instrument {
+        case .battery: WatchHorizonPalette.green
+        case .margin: WatchHorizonPalette.blue
+        case .speed, .time: WatchHorizonPalette.gold
+        }
     }
 }
 

@@ -1,7 +1,9 @@
 package lol.cutout.wear;
 
+import androidx.wear.protolayout.ColorBuilders;
 import androidx.wear.protolayout.DimensionBuilders;
 import androidx.wear.protolayout.LayoutElementBuilders;
+import androidx.wear.protolayout.ModifiersBuilders;
 import androidx.wear.protolayout.TimelineBuilders;
 import androidx.wear.tiles.RequestBuilders;
 import androidx.wear.protolayout.ResourceBuilders;
@@ -31,10 +33,12 @@ public final class RideTileService extends TileService {
         return Futures.immediateFuture(new ResourceBuilders.Resources.Builder().setVersion("1").build());
     }
 
-    private static LayoutElementBuilders.Text text(String value, float size) {
+    private static LayoutElementBuilders.Text text(String value, float size, int argbColor) {
         return new LayoutElementBuilders.Text.Builder().setText(value)
                 .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
-                        .setSize(DimensionBuilders.sp(size)).build())
+                        .setSize(DimensionBuilders.sp(size))
+                        .setColor(ColorBuilders.argb(argbColor))
+                        .build())
                 .build();
     }
 
@@ -53,16 +57,35 @@ public final class RideTileService extends TileService {
     }
 
     private static LayoutElementBuilders.Layout lastObservedLayout(WearRideState state) {
+        final int canvas = 0xFF121019;
+        final int gold = 0xFFFFAC76;
+        final int green = 0xFF69E7D0;
+        final int blue = 0xFF91D9FF;
+        final int white = 0xFFFFF6EC;
+        final int gray = 0xFFC4BCCF;
         String status = state.getPublishedAtEpochMs() > 0L
                 ? "LAST OBSERVED " + android.text.format.DateFormat.format("HH:mm", state.getPublishedAtEpochMs())
                 : state.getConnected() ? "WAITING FOR DATA" : "DISCONNECTED";
-        LayoutElementBuilders.Column root = new LayoutElementBuilders.Column.Builder()
-                .addContent(text(status, 12f))
-                .addContent(text(state.speedText() + " mph", 28f))
+        LayoutElementBuilders.Column column = new LayoutElementBuilders.Column.Builder()
+                .addContent(text("CutOut", 14f, gold))
+                .addContent(text(status, 11f, gray))
+                .addContent(text(state.speedText() + " mph", 28f, white))
                 .addContent(text("Battery " + (state.getBatteryPercent() == null
-                        ? "--" : state.getBatteryPercent() + "%"), 14f))
+                        ? "--" : state.getBatteryPercent() + "%"), 14f, green))
                 .addContent(text("Margin " + (state.getHeadroomPermille() == null
-                        ? "--" : (state.getHeadroomPermille() / 10) + "%"), 14f))
+                        ? "--" : (state.getHeadroomPermille() / 10) + "%"), 14f, blue))
+                .build();
+        LayoutElementBuilders.Box root = new LayoutElementBuilders.Box.Builder()
+                .setWidth(DimensionBuilders.expand())
+                .setHeight(DimensionBuilders.expand())
+                .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                .setModifiers(new ModifiersBuilders.Modifiers.Builder()
+                        .setBackground(new ModifiersBuilders.Background.Builder()
+                                .setColor(ColorBuilders.argb(canvas))
+                                .build())
+                        .build())
+                .addContent(column)
                 .build();
         return new LayoutElementBuilders.Layout.Builder().setRoot(root).build();
     }
