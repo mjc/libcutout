@@ -1,5 +1,8 @@
 //! Application-owned device session orchestration over the protocol state owner.
 
+mod battery_setup;
+pub use battery_setup::*;
+
 #[cfg(feature = "test-support")]
 use cutout_core::SettingCompletionStrategy;
 use cutout_core::{
@@ -61,6 +64,7 @@ pub struct RideSessionRecovery {
 #[derive(Debug, Default)]
 pub struct ApplicationDeviceSession {
     protocol: DeviceConnectionSession,
+    battery: InstalledBattery,
 }
 
 impl ApplicationDeviceSession {
@@ -200,6 +204,7 @@ impl ApplicationDeviceSession {
 
     /// Replaces the selected connection attempt and its protocol-owned state.
     pub fn begin_attempt(&mut self, platform_identifier: String, at: MonotonicTimestamp) {
+        self.battery = InstalledBattery::default();
         self.protocol.begin_attempt(platform_identifier, at);
     }
     /// Admits a Rust-approved retry and returns its new attempt identity.
@@ -208,10 +213,13 @@ impl ApplicationDeviceSession {
         retry: cutout_core::ConnectionRetryToken,
         at: MonotonicTimestamp,
     ) -> Option<ConnectionAttemptToken> {
-        self.protocol.admit_retry(retry, at)
+        let token = self.protocol.admit_retry(retry, at)?;
+        self.battery = InstalledBattery::default();
+        Some(token)
     }
     /// Invalidates the current connection and decoder.
     pub fn disconnect(&mut self) {
+        self.battery = InstalledBattery::default();
         self.protocol.disconnect();
     }
     /// Records loss of the matching physical link.
@@ -237,7 +245,13 @@ impl ApplicationDeviceSession {
         token: &ConnectionAttemptToken,
         input: &cutout_core::SessionInputDto,
     ) -> Option<DeviceConnectionStep> {
-        self.protocol.ingest(token, input)
+        let mut step = self.protocol.ingest(token, input)?;
+        self.battery.observe_motion(input, &step);
+        if self.battery.has_selection() {
+            self.evaluate_installed_battery(token);
+            step.pack_energy = self.ride_pack_energy();
+        }
+        Some(step)
     }
     /// Configures a VESC board profile for the matching pending attempt.
     pub fn configure_vesc_board_profile(
@@ -385,7 +399,7 @@ impl ApplicationDeviceSession {
     /// Rated pack energy for this verified connection, if resolved.
     #[must_use]
     pub fn ride_pack_energy(&self) -> Option<cutout_core::Energy> {
-        self.protocol.ride_pack_energy()
+        self.selected_energy()
     }
 
     /// Read-only controller setup for this verified connection attempt.

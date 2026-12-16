@@ -2402,6 +2402,260 @@ mod tests {
         (handle, token, frame)
     }
 
+    fn battery_frame(
+        handle: &CutoutSessionStateHandle,
+        token: &MobileConnectionAttemptTokenDto,
+        speed: i16,
+        at: u64,
+    ) -> MobileDeviceSessionStepDto {
+        let mut frame = veteran_frame_with_model_id(43);
+        frame[6..8].copy_from_slice(&speed.to_be_bytes());
+        handle
+            .ingest_device_session(
+                token.clone(),
+                MobileSessionInputDto {
+                    service: Vec::new(),
+                    kind: crate::MobileSessionInputKindDto::Notification,
+                    monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: at },
+                    max_write_len: None,
+                    channel: cutout_protocols::VETERAN_DATA_CHANNEL.as_bytes().to_vec(),
+                    bytes: frame,
+                },
+            )
+            .unwrap()
+    }
+
+    fn connect_battery(
+        handle: &CutoutSessionStateHandle,
+        id: &str,
+    ) -> MobileConnectionAttemptTokenDto {
+        let token = handle
+            .begin_connection_attempt(id.to_owned(), 0)
+            .token
+            .unwrap();
+        handle.connection_link_established(token.clone());
+        handle.observe_connection_notification(token.clone(), veteran_frame_with_model_id(43));
+        handle.resolve_device_session(token.clone(), true, 1);
+        handle
+            .ingest_device_session(
+                token.clone(),
+                MobileSessionInputDto {
+                    service: Vec::new(),
+                    kind: crate::MobileSessionInputKindDto::LinkUp,
+                    monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: 1 },
+                    max_write_len: None,
+                    channel: Vec::new(),
+                    bytes: Vec::new(),
+                },
+            )
+            .unwrap();
+        battery_frame(handle, &token, 0, 100);
+        token
+    }
+
+    fn battery_draft(revision: u64) -> crate::MobileBatteryDraftDto {
+        crate::MobileBatteryDraftDto {
+            expected_revision: revision,
+            watt_hours: String::new(),
+            amp_hours: "10,5".to_owned(),
+            nominal_volts: "74".to_owned(),
+            variant_id: None,
+            confirm_conflict: false,
+        }
+    }
+
+    #[test]
+    fn battery_setup_reconnect_replacement_and_same_model_isolation() {
+        use crate::MobileBatterySetupError as Error;
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!("battery-{}.sqlite", uuid::Uuid::new_v4()));
+        let open = || crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let db = open();
+        for id in ["wheel-a", "wheel-b"] {
+            db.upsert_garage_vehicle(crate::MobileGarageVehicleUpsertDto {
+                platform_identifier: id.to_owned(),
+                display_name: "Aero".to_owned(),
+                nickname: None,
+                vehicle_kind: MobileVehicleKindDto::ElectricUnicycle,
+                last_connected_at_ms: 1,
+                last_battery_percent: None,
+                last_voltage_mv: None,
+                last_odometer_mm: None,
+                battery_observed_at_ms: None,
+            })
+            .unwrap();
+        }
+        let handle = CutoutSessionStateHandle::with_database(db.clone());
+        let token = connect_battery(&handle, "wheel-a");
+        let initial = handle
+            .restore_connection_battery_setup(token.clone())
+            .unwrap();
+        assert_eq!(initial.capacity_wh, Some(1110));
+        assert!(initial.can_edit);
+        let saved = handle
+            .save_connection_battery_setup(token.clone(), battery_draft(0))
+            .unwrap();
+        assert_eq!(saved.capacity_wh, Some(777));
+        assert_eq!(saved.automatic_wh, Some(1110));
+        assert_eq!(
+            handle
+                .connection_telemetry_snapshot(token.clone())
+                .unwrap()
+                .pack_capacity_wh,
+            Some(777)
+        );
+        assert_eq!(
+            battery_frame(&handle, &token, -100, 150)
+                .telemetry
+                .pack_capacity_wh,
+            Some(777)
+        );
+        assert_eq!(
+            handle.reset_connection_battery_setup(token.clone(), saved.revision),
+            Err(Error::Moving)
+        );
+        battery_frame(&handle, &token, 0, 200);
+        assert_eq!(
+            handle.save_connection_battery_setup(token.clone(), battery_draft(0)),
+            Err(Error::Stale)
+        );
+        let replaced = handle
+            .save_connection_battery_setup(token.clone(), battery_draft(saved.revision))
+            .unwrap();
+        assert!(replaced.pack_revision > saved.pack_revision);
+        let other = connect_battery(&handle, "wheel-b");
+        assert_eq!(
+            handle
+                .restore_connection_battery_setup(other.clone())
+                .unwrap()
+                .capacity_wh,
+            Some(1110)
+        );
+        assert_eq!(
+            handle.restore_connection_battery_setup(token.clone()),
+            Err(Error::Stale)
+        );
+        assert_eq!(
+            handle.reset_connection_battery_setup(token, replaced.revision),
+            Err(Error::Stale)
+        );
+        assert_eq!(
+            handle.connection_battery_setup(other).unwrap().saved_wh,
+            None
+        );
+        db.shutdown().unwrap();
+        let reopened = open();
+        let next = CutoutSessionStateHandle::with_database(reopened.clone());
+        let attempt = connect_battery(&next, "wheel-a");
+        assert_eq!(
+            next.restore_connection_battery_setup(attempt.clone())
+                .unwrap(),
+            replaced
+        );
+        let reset = next
+            .reset_connection_battery_setup(attempt.clone(), replaced.revision)
+            .unwrap();
+        assert_eq!(reset.saved_wh, None);
+        assert_eq!(
+            battery_frame(&next, &attempt, 0, 201)
+                .telemetry
+                .pack_capacity_wh,
+            Some(1110)
+        );
+        reopened.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn battery_setup_without_vesc_geometry_uses_fresh_zero_motor_speed() {
+        let handle = CutoutSessionStateHandle::new_demo_in_memory();
+        let token = absent_vesc_application(&handle, "unconfigured");
+        let can_edit = || {
+            handle
+                .connection_battery_setup(token.clone())
+                .unwrap()
+                .can_edit
+        };
+        assert!(!can_edit());
+        let stopped = || MobileSessionInputDto {
+            service: Vec::new(),
+            kind: crate::MobileSessionInputKindDto::Notification,
+            monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: 3001 },
+            max_write_len: None,
+            channel: cutout_protocols::VESC_NOTIFY_CHANNEL.as_bytes().to_vec(),
+            bytes: vec![2, 9, 50, 0, 0, 0, 128, 0, 0, 0, 0, 16, 181, 3],
+        };
+        handle
+            .ingest_device_session(token.clone(), stopped())
+            .unwrap();
+        assert!(can_edit());
+        let result = handle
+            .save_connection_battery_setup(token.clone(), battery_draft(0))
+            .unwrap();
+        assert_eq!(result.capacity_wh, Some(777));
+        let tick = MobileSessionInputDto {
+            service: Vec::new(),
+            kind: crate::MobileSessionInputKindDto::Tick,
+            monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: 6002 },
+            max_write_len: None,
+            channel: Vec::new(),
+            bytes: Vec::new(),
+        };
+        handle.ingest_device_session(token.clone(), tick).unwrap();
+        assert!(!can_edit());
+        let mut next = stopped();
+        next.monotonic_ms.milliseconds = 6003;
+        handle.ingest_device_session(token.clone(), next).unwrap();
+        assert!(can_edit());
+        let step = drivetrain_erpm(&handle, token.clone(), false, 6004);
+        assert_eq!(step.telemetry.pack_capacity_wh, Some(777));
+        assert!(!can_edit());
+    }
+
+    #[test]
+    fn battery_setup_accepts_only_catalog_variants_and_one_input_basis() {
+        use crate::MobileBatterySetupError as Error;
+        let handle = CutoutSessionStateHandle::new_demo_in_memory();
+        let token = connect_battery(&handle, "demo");
+        let mut draft = battery_draft(0);
+        draft.watt_hours = "800".to_owned();
+        assert_eq!(
+            handle.save_connection_battery_setup(token.clone(), draft.clone()),
+            Err(Error::InvalidInput)
+        );
+        draft.amp_hours.clear();
+        draft.nominal_volts.clear();
+        let saved = handle
+            .save_connection_battery_setup(token.clone(), draft.clone())
+            .unwrap();
+        assert_eq!(saved.capacity_wh, Some(800));
+        draft.expected_revision = saved.revision;
+        draft.watt_hours.clear();
+        draft.variant_id = Some("unrelated".to_owned());
+        assert_eq!(
+            handle.save_connection_battery_setup(token.clone(), draft.clone()),
+            Err(Error::InvalidInput)
+        );
+        draft.variant_id = Some(saved.candidates.first().unwrap().id.clone());
+        let chosen = handle
+            .save_connection_battery_setup(token.clone(), draft.clone())
+            .unwrap();
+        assert_eq!(chosen.selected_variant_id, draft.variant_id);
+        assert_eq!(
+            chosen.source,
+            crate::MobileBatteryCapacitySourceDto::Variant
+        );
+        let real = CutoutSessionStateHandle::new();
+        let same = connect_battery(&real, "demo");
+        assert_eq!(
+            real.save_connection_battery_setup(same.clone(), battery_draft(0)),
+            Err(Error::Storage)
+        );
+        assert_eq!(real.connection_battery_setup(same).unwrap().saved_wh, None);
+    }
+
     #[test]
     fn rated_capacity_reaches_live_and_reloaded_telemetry_only_for_the_same_attempt() {
         let (handle, token, frame) = connected_capture_session();

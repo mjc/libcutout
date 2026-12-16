@@ -3,6 +3,8 @@
 //! Concrete `UniFFI` mobile binding surface for Cutout.
 
 mod android_tls;
+mod battery_setup;
+pub use battery_setup::*;
 mod charging;
 pub use charging::*;
 #[cfg(unix)]
@@ -2094,6 +2096,7 @@ pub struct CutoutSessionStateHandle {
 
 #[derive(Debug, Default)]
 pub(crate) struct DemoInMemoryPersistence {
+    battery_packs: std::collections::BTreeMap<String, persistence::GarageBatteryPackSnapshot>,
     pub(crate) vehicle_kinds: std::collections::BTreeMap<String, cutout_core::VehicleKind>,
     pub(crate) vesc_drivetrains: std::collections::BTreeMap<
         (String, cutout_core::VescDrivetrainTarget),
@@ -8237,7 +8240,9 @@ pub enum MobileRideDatabaseError {
 )]
 fn map_ride_database_error(error: persistence::StorageError) -> MobileRideDatabaseError {
     match error {
-        persistence::StorageError::ChargingInvalidInput
+        persistence::StorageError::BatteryPackInvalidInput
+        | persistence::StorageError::BatteryPackRevisionConflict { .. }
+        | persistence::StorageError::ChargingInvalidInput
         | persistence::StorageError::ChargingConflict
         | persistence::StorageError::ChargingNotOwned
         | persistence::StorageError::CommunityAccountUnavailable
