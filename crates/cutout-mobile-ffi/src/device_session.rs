@@ -3159,7 +3159,7 @@ mod tests {
         assert_eq!(identity.model, None);
         let setup = handle.connection_battery_setup(token).unwrap();
         assert_eq!(setup.capacity_wh, None);
-        assert!(setup.candidates.is_empty());
+        assert_eq!(setup.candidates, []);
     }
 
     #[test]
