@@ -420,7 +420,7 @@ final class RideCockpitTests: XCTestCase {
         )
         XCTAssertEqual(reloaded, saved)
 
-        let enabledDeviceID = "device-range-enabled-(UUID().uuidString)"
+        let enabledDeviceID = "device-range-enabled-\(UUID().uuidString)"
         let enabledPreferences = MobileRideDisplayPreferencesDto(
             faceStyle: .horizon,
             palette: .trailPine,
@@ -439,6 +439,10 @@ final class RideCockpitTests: XCTestCase {
             vehicleKind: .electricUnicycle
         )
         XCTAssertTrue(enabledReloaded.showEstimatedRange)
+        XCTAssertEqual(
+            try database.rideDisplayPreferences(deviceIdentity: deviceID, vehicleKind: .electricUnicycle),
+            saved
+        )
 
         let tracker = MobileRideCockpitTracker()
         tracker.observeValues(

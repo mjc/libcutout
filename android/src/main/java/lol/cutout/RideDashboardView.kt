@@ -736,6 +736,12 @@ class RideDashboardView(
         } else null
         val staleWarning = if (isStaleTelemetry) context.getString(R.string.ride_cockpit_telemetry_lost) else null
         val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning ?: demoWarning
+        val showRange = displayPreferences.showEstimatedRange && when (liveSnapshot?.vescWarning) {
+            MobileVescRideWarningDto.MOSFET_TEMPERATURE,
+            MobileVescRideWarningDto.MOTOR_TEMPERATURE,
+            MobileVescRideWarningDto.TEMPERATURE_PUSHBACK -> false
+            else -> true
+        }
 
         details = buildList {
             add(RideDetailReading(context.getString(R.string.speed), "$speed ${RideMetricFormatting.speedUnit(context)}"))
@@ -745,15 +751,14 @@ class RideDashboardView(
                     if (efficiencyIsStale) context.getString(R.string.ride_efficiency_stale) else efficiencyText,
                 ),
             )
-            if (displayPreferences.showEstimatedRange) {
+            if (showRange) {
                 add(
                     RideDetailReading(
                         context.getString(R.string.ride_horizon_estimated_range),
                         if (efficiencyIsStale) context.getString(R.string.ride_efficiency_stale) else rangeText,
                     ),
                 )
-            }
-            if (!displayPreferences.showEstimatedRange) {
+            } else {
                 add(RideDetailReading(context.getString(R.string.temperature), fallbackTemperatureText))
             }
             if (liveTelemetryFresh && (displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC)) {
@@ -833,7 +838,7 @@ class RideDashboardView(
                     is MobileRiderDashboardMetricDescriptorDto.Power ->
                         if (displayKind != DisplayKind.STANDARD_VESC) add(RideDetailReading(context.getString(R.string.power), powerText))
                     is MobileRiderDashboardMetricDescriptorDto.Thermal ->
-                        if (displayKind != DisplayKind.STANDARD_VESC && displayPreferences.showEstimatedRange) {
+                        if (displayKind != DisplayKind.STANDARD_VESC && showRange) {
                             add(RideDetailReading(context.getString(R.string.temperature), thermalText))
                         }
                     is MobileRiderDashboardMetricDescriptorDto.LimpHomeRange -> Unit
@@ -874,8 +879,8 @@ class RideDashboardView(
             bannerWarning = bannerWarning,
             thermalReadback = thermal,
             efficiencyText = efficiencyText,
-            rangeText = rangeText,
-            fallbackTemperatureText = fallbackTemperatureText,
+            showRange = showRange,
+            finalMetricText = if (showRange) rangeText else fallbackTemperatureText,
         )
 
         refreshOpenDetailsDialog()
@@ -1903,8 +1908,8 @@ class RideDashboardView(
         bannerWarning: String?,
         thermalReadback: MobileRiderThermalReadbackDto?,
         efficiencyText: String,
-        rangeText: String,
-        fallbackTemperatureText: String,
+        showRange: Boolean,
+        finalMetricText: String,
     ) {
         horizonAnimationStale = !telemetryFresh
         syncHorizonAnimator()
@@ -2017,11 +2022,10 @@ class RideDashboardView(
         setHorizonQuantity(horizonTripValueView, resolveHorizonTripText(snapshot, demoState, telemetryFresh))
         setHorizonQuantity(horizonPowerValueView, if (telemetryFresh) powerText else unavailable)
         setHorizonQuantity(horizonEfficiencyValueView, efficiencyText)
-        val showRange = displayPreferences.showEstimatedRange
         horizonRangeLabelView?.setText(
             if (showRange) R.string.ride_horizon_estimated_range else R.string.ride_display_range_fallback_temperature,
         )
-        setHorizonQuantity(horizonRangeValueView, if (showRange) rangeText else fallbackTemperatureText)
+        setHorizonQuantity(horizonRangeValueView, finalMetricText)
         horizonTempValueView?.visibility = if (horizonDriveMode) GONE else VISIBLE
 
         if (horizonDriveMode) {
