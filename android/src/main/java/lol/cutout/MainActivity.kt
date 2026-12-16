@@ -938,6 +938,7 @@ class MainActivity : Activity() {
             R.string.more_privacy_support -> addPanel(id, PrivacySupportPanel(this, ::navigateBack) { url ->
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             })
+            R.string.ride_share_privacy -> addPanel(id, RideRoutePrivacyPanel(this, ::navigateBack))
             R.string.music -> {
                 val panel = MusicPanel(
                     this,
@@ -1261,6 +1262,14 @@ class MainActivity : Activity() {
                 onClick = { showPage(R.string.setup_account_section) },
             ),
             MoreListRowSpec(
+                tag = "more.route_privacy",
+                titleRes = R.string.ride_share_privacy_title,
+                subtitleRes = R.string.ride_share_privacy_summary,
+                symbol = CutoutSymbol.INFO,
+                keywords = listOf("route", "share", "privacy", "home", "work", "location"),
+                onClick = { showPage(R.string.ride_share_privacy) },
+            ),
+            MoreListRowSpec(
                 tag = "more.privacy_support",
                 titleRes = R.string.more_privacy_support,
                 subtitleRes = R.string.more_privacy_support_summary,
@@ -1529,7 +1538,7 @@ class MainActivity : Activity() {
             R.string.watches_title, R.string.phone_alarm_title, R.string.camera, R.string.lighting,
             R.string.pack, R.string.music, R.string.music_settings, R.string.music_soundcloud_brand,
             R.string.vesc_debug, R.string.captures, R.string.more_permissions,
-            R.string.setup_account_section, R.string.more_privacy_support,
+            R.string.setup_account_section, R.string.more_privacy_support, R.string.ride_share_privacy,
         )
     }
 }

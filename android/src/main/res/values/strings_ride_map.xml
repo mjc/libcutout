@@ -95,4 +95,18 @@
     <string name="ride_detail_share_include_route">Include route</string>
     <string name="ride_detail_share_route_warning">Routes can reveal where you live or work. Listening history stays private.</string>
     <string name="ride_detail_share_return">Return to ride</string>
+    <string name="ride_share_privacy_title">Route sharing</string>
+    <string name="ride_share_privacy">Route sharing settings</string>
+    <string name="ride_share_privacy_summary">Set the default distance removed from shared route ends.</string>
+    <string name="ride_share_privacy_description">Shared routes leave out the selected distance at each ride endpoint. You can choose a different distance each time you share.</string>
+    <string name="ride_share_privacy_radius">Trim %1$d m from each end</string>
+    <string name="ride_share_privacy_default_note">Route coordinates stay on this phone until you choose to share. The saved ride keeps its full route.</string>
+    <string name="ride_share_route_preview">Route after trimming</string>
+    <string name="ride_share_route_preview_points">%1$d route points will be shared.</string>
+    <string name="ride_share_simplified_preview_points">Simplified route preview · %1$d points</string>
+    <string name="ride_share_simplified_notice">Simplified route preview. Some recorded points are omitted.</string>
+    <string name="ride_share_route_unavailable">No shareable route remains at this distance. You can share the ride summary without route coordinates.</string>
+    <string name="ride_share_route_missing">This ride has no matching route available. You can share the summary without route coordinates.</string>
+    <string name="ride_share_route_file">Shared route</string>
+    <string name="ride_share_route_failed">The trimmed route could not be prepared. No route was shared.</string>
 </resources>

@@ -1,0 +1,20 @@
+<resources>
+    <string name="ride_detail_share_subtitle">Revisa qué verán los demás.</string>
+    <string name="ride_detail_share_include_route">Incluir ruta</string>
+    <string name="ride_detail_share_route_warning">La ruta puede revelar dónde vives o trabajas. El historial de escucha permanece privado.</string>
+    <string name="ride_detail_share_return">Volver al recorrido</string>
+    <string name="ride_share_privacy_title">Compartir ruta</string>
+    <string name="ride_share_privacy">Privacidad al compartir rutas</string>
+    <string name="ride_share_privacy_summary">Elige la distancia que se recorta en los extremos de las rutas compartidas.</string>
+    <string name="ride_share_privacy_description">Las rutas compartidas omiten la distancia seleccionada en cada extremo del recorrido. Puedes elegir otra distancia cada vez que compartas.</string>
+    <string name="ride_share_privacy_radius">Recortar %1$d m de cada extremo</string>
+    <string name="ride_share_privacy_default_note">Las coordenadas de la ruta permanecen en este teléfono hasta que decidas compartirlas. El recorrido guardado conserva la ruta completa.</string>
+    <string name="ride_share_route_preview">Ruta después del recorte</string>
+    <string name="ride_share_route_preview_points">Se compartirán %1$d puntos de la ruta.</string>
+    <string name="ride_share_simplified_preview_points">Vista previa simplificada · %1$d puntos</string>
+    <string name="ride_share_simplified_notice">Vista previa simplificada de la ruta. Se omiten algunos puntos registrados.</string>
+    <string name="ride_share_route_unavailable">No queda una ruta para compartir con esta distancia. Puedes compartir el resumen sin coordenadas.</string>
+    <string name="ride_share_route_missing">Este recorrido no tiene una ruta coincidente disponible. Puedes compartir el resumen sin coordenadas.</string>
+    <string name="ride_share_route_file">Ruta compartida</string>
+    <string name="ride_share_route_failed">No se pudo preparar la ruta recortada. No se compartió ninguna ruta.</string>
+</resources>

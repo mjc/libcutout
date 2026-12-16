@@ -3,6 +3,7 @@ package lol.cutout
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.ClipData
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
@@ -23,6 +24,7 @@ import android.widget.SeekBar
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -40,6 +42,7 @@ import uniffi.cutout_mobile_ffi.MobileRideHistoryRecordCandidateDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePresenceDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import uniffi.cutout_mobile_ffi.MobileRideMovingTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedIntensityTierDto
@@ -771,7 +774,7 @@ class RideHistoryPanel(
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val videoExport = ui.action(context.getString(R.string.ride_video_export)) {
-            detailTimeline?.let(::showRideVideoExport)
+            detailTimeline?.let { timeline -> showRideVideoExport(timeline, route?.takeIf { routeMatchesRide }) }
         }.apply {
             tag = "ride_video_export"
             isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty() && detailTimeline.totalDurationMs > 0uL
@@ -926,7 +929,7 @@ class RideHistoryPanel(
                 textColor = apricotInk,
                 borderColor = apricotBorder,
                 minHeightDp = 56,
-            ) { showShareRideDialog(ride, detailAggregates) }.apply { tag = "ride_detail_share_button" },
+            ) { showShareRideDialog(ride, detailAggregates, route?.takeIf { routeMatchesRide }) }.apply { tag = "ride_detail_share_button" },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) },
         )
         detailContainer.addView(
@@ -945,17 +948,78 @@ class RideHistoryPanel(
         }
     }
 
-    private fun showRideVideoExport(timeline: uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto) {
+    private fun showRideVideoExport(
+        timeline: uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto,
+        route: MobileRideMapRouteProjectionDto?,
+    ) {
         val speed = CheckBox(context).apply { text = context.getString(R.string.ride_video_speed); isChecked = true }
         val headroom = CheckBox(context).apply { text = context.getString(R.string.ride_video_headroom); isChecked = true }
         val battery = CheckBox(context).apply { text = context.getString(R.string.ride_video_battery); isChecked = true }
-        val route = CheckBox(context).apply { text = context.getString(R.string.ride_video_route); isChecked = false }
+        val includeRoute = CheckBox(context).apply {
+            text = context.getString(R.string.ride_video_route)
+            isChecked = false
+            isEnabled = route?.hasCompleteRouteScope() == true
+            tag = "ride_video_include_route"
+        }
+        val routePreferences = RideRoutePrivacyPreferences(context)
+        val routePoints = route?.shareRoutePoints().orEmpty()
+        val radiusPicker = Spinner(context).apply {
+            tag = "ride_video_route_radius"
+            adapter = android.widget.ArrayAdapter(
+                context,
+                android.R.layout.simple_spinner_dropdown_item,
+                routePreferences.radiiMeters.map { context.getString(R.string.ride_share_privacy_radius, it) },
+            )
+            setSelection(routePreferences.radiiMeters.indexOf(routePreferences.defaultRadiusMeters).coerceAtLeast(0))
+            visibility = View.GONE
+        }
+        val routePreview = RideRoutePreviewView(context).apply { tag = "ride_video_route_preview"; visibility = View.GONE }
+        val routePreviewStatus = ui.text("", 13f, false, HorizonChromeColors.MUTED_INK).apply {
+            tag = "ride_video_route_preview_status"
+            visibility = View.GONE
+        }
+        var trimmedRoute: uniffi.cutout_mobile_ffi.MobileSharedRideRouteDto? = null
+        fun updateRoutePreview() {
+            val routeCanBeShared = route?.hasCompleteRouteScope() == true
+            radiusPicker.visibility = if (includeRoute.isChecked && routeCanBeShared) View.VISIBLE else View.GONE
+            routePreview.visibility = if (includeRoute.isChecked && routeCanBeShared) View.VISIBLE else View.GONE
+            routePreviewStatus.visibility = if (includeRoute.isChecked) View.VISIBLE else View.GONE
+            if (!includeRoute.isChecked) {
+                trimmedRoute = null
+                return
+            }
+            if (!routeCanBeShared || routePoints.isEmpty()) {
+                trimmedRoute = null
+                routePreview.setRoute(emptyList())
+                routePreviewStatus.text = context.getString(R.string.ride_share_route_missing)
+                return
+            }
+            val radius = routePreferences.radiiMeters.getOrNull(radiusPicker.selectedItemPosition)
+                ?: routePreferences.defaultRadiusMeters
+            trimmedRoute = try { trimShareRoute(routePoints, radius) } catch (_: Exception) { null }
+            routePreview.setRoute(trimmedRoute?.points.orEmpty())
+            routePreviewStatus.text = if (trimmedRoute?.geoJson == null) {
+                context.getString(R.string.ride_share_route_unavailable)
+            } else if (route?.isSimplifiedRoutePreview() == true) {
+                context.getString(R.string.ride_share_simplified_preview_points, trimmedRoute?.points?.size ?: 0)
+            } else {
+                context.getString(R.string.ride_share_route_preview_points, trimmedRoute?.points?.size ?: 0)
+            }
+        }
+        includeRoute.setOnCheckedChangeListener { _, _ -> updateRoutePreview() }
+        radiusPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = updateRoutePreview()
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = updateRoutePreview()
+        }
         val options = ui.column().apply {
             setPadding(ui.dp(20), ui.dp(4), ui.dp(20), 0)
             addView(speed)
             addView(headroom)
             addView(battery)
-            addView(route)
+            addView(includeRoute)
+            addView(radiusPicker, LinearLayout.LayoutParams(-1, ui.dp(52)))
+            addView(routePreview, LinearLayout.LayoutParams(-1, ui.dp(144)))
+            addView(routePreviewStatus, LinearLayout.LayoutParams(-1, -2))
             addView(ui.text(context.getString(R.string.ride_video_duration_note), 13f, false, HorizonChromeColors.MUTED_INK))
             addView(ui.text(context.getString(R.string.ride_video_route_privacy), 13f, false, HorizonChromeColors.MUTED_INK))
         }
@@ -969,13 +1033,14 @@ class RideHistoryPanel(
                 dialog.setOnDismissListener { if (rideVideoDialog === dialog) rideVideoDialog = null }
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val gauges = RideVideoGauges(speed.isChecked, headroom.isChecked, battery.isChecked, route.isChecked)
+                        val gauges = RideVideoGauges(speed.isChecked, headroom.isChecked, battery.isChecked, includeRoute.isChecked)
                         if (!gauges.hasTelemetry) {
                             speed.error = context.getString(R.string.ride_video_choose_gauge)
                             return@setOnClickListener
                         }
                         dialog.dismiss()
-                        generateRideVideo(timeline, gauges)
+                        val sharedRoute = trimmedRoute?.takeIf { it.geoJson != null }?.points.orEmpty()
+                        generateRideVideo(timeline, gauges, sharedRoute = sharedRoute)
                     }
                 }
                 dialog.show()
@@ -1095,6 +1160,7 @@ class RideHistoryPanel(
         gauges: RideVideoGauges,
         sourceUri: Uri? = null,
         offsetMs: Long = 0,
+        sharedRoute: List<uniffi.cutout_mobile_ffi.MobileShareRoutePointDto> = emptyList(),
     ) {
         cancelRideVideoExport()
         val handle = MobileRideDetailTimelineHandle(timeline, emptyList())
@@ -1137,9 +1203,9 @@ class RideHistoryPanel(
             }
         }
         if (sourceUri == null) {
-            exporter.generate(handle, timeline, gauges, canceled, onProgress, onComplete)
+            exporter.generate(handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
         } else {
-            exporter.generateImported(sourceUri, offsetMs, handle, timeline, gauges, canceled, onProgress, onComplete)
+            exporter.generateImported(sourceUri, offsetMs, handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
         }
     }
 
@@ -1153,6 +1219,7 @@ class RideHistoryPanel(
     private fun showShareRideDialog(
         ride: MobileRideRecordDto,
         aggregates: uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto?,
+        route: MobileRideMapRouteProjectionDto?,
     ) {
         val body = ui.column().apply {
             setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(8))
@@ -1184,8 +1251,75 @@ class RideHistoryPanel(
             setTextColor(HorizonChromeColors.INK)
             isChecked = false
             minimumHeight = ui.dp(48)
+            isEnabled = route?.hasCompleteRouteScope() == true
         }
         body.addView(includeRouteSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+
+        val routePrivacy = RideRoutePrivacyPreferences(context)
+        val routePoints = route?.shareRoutePoints().orEmpty()
+        val radiusPicker = Spinner(context).apply {
+            tag = "ride_detail_share_radius"
+            val radii = routePrivacy.radiiMeters
+            adapter = android.widget.ArrayAdapter(
+                context,
+                android.R.layout.simple_spinner_dropdown_item,
+                radii.map { context.getString(R.string.ride_share_privacy_radius, it) },
+            )
+            setSelection(radii.indexOf(routePrivacy.defaultRadiusMeters).coerceAtLeast(0))
+            visibility = View.GONE
+        }
+        body.addView(radiusPicker, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(52)).apply { topMargin = ui.dp(8) })
+
+        val routePreview = RideRoutePreviewView(context).apply {
+            tag = "ride_detail_share_route_preview"
+            visibility = View.GONE
+        }
+        body.addView(routePreview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(144)).apply { topMargin = ui.dp(8) })
+        val routePreviewStatus = ui.text("", 13f, false, HorizonChromeColors.MUTED_INK).apply {
+            tag = "ride_detail_share_route_preview_status"
+            visibility = View.GONE
+        }
+        body.addView(routePreviewStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+
+        var trimmedRoute: uniffi.cutout_mobile_ffi.MobileSharedRideRouteDto? = null
+        fun updateRoutePreview() {
+            val showing = includeRouteSwitch.isChecked
+            val routeCanBeShared = route?.hasCompleteRouteScope() == true
+            radiusPicker.visibility = if (showing && routeCanBeShared) View.VISIBLE else View.GONE
+            routePreview.visibility = if (showing && routeCanBeShared) View.VISIBLE else View.GONE
+            routePreviewStatus.visibility = if (showing) View.VISIBLE else View.GONE
+            if (!showing) {
+                trimmedRoute = null
+                return
+            }
+            if (!routeCanBeShared || routePoints.isEmpty()) {
+                trimmedRoute = null
+                routePreview.setRoute(emptyList())
+                routePreviewStatus.text = context.getString(R.string.ride_share_route_missing)
+                return
+            }
+            val radius = routePrivacy.radiiMeters.getOrNull(radiusPicker.selectedItemPosition)
+                ?: routePrivacy.defaultRadiusMeters
+            trimmedRoute = try {
+                trimShareRoute(routePoints, radius)
+            } catch (_: Exception) {
+                null
+            }
+            val points = trimmedRoute?.points.orEmpty()
+            routePreview.setRoute(points)
+            routePreviewStatus.text = if (trimmedRoute?.geoJson == null) {
+                context.getString(R.string.ride_share_route_unavailable)
+            } else if (route?.isSimplifiedRoutePreview() == true) {
+                context.getString(R.string.ride_share_simplified_preview_points, points.size)
+            } else {
+                context.getString(R.string.ride_share_route_preview_points, points.size)
+            }
+        }
+        includeRouteSwitch.setOnCheckedChangeListener { _, _ -> updateRoutePreview() }
+        radiusPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = updateRoutePreview()
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = updateRoutePreview()
+        }
 
         val warningBox = ui.column().apply {
             background = ui.rounded(14, HorizonChromeColors.ELEVATED_SURFACE, outlined = true)
@@ -1196,13 +1330,7 @@ class RideHistoryPanel(
 
         val dialog = AlertDialog.Builder(context)
             .setView(body)
-            .setPositiveButton(R.string.ride_map_share) { _, _ ->
-                if (includeRouteSwitch.isChecked) {
-                    export(ride)
-                } else {
-                    shareSummary(ride, aggregates)
-                }
-            }
+            .setPositiveButton(R.string.ride_map_share) { _, _ -> shareSummary(ride, aggregates) }
             .setNegativeButton(R.string.ride_detail_share_return, null)
             .create()
         dialog.setOnShowListener {
@@ -1214,6 +1342,16 @@ class RideHistoryPanel(
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
                 isAllCaps = false
                 setTextColor(HorizonChromeColors.INK)
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                val preview = if (includeRouteSwitch.isChecked) trimmedRoute else null
+                val geoJson = preview?.geoJson
+                dialog.dismiss()
+                if (preview != null && geoJson != null) {
+                    shareTrimmedRoute(ride, aggregates, geoJson, route?.isSimplifiedRoutePreview() == true)
+                } else {
+                    shareSummary(ride, aggregates)
+                }
             }
         }
         dialog.show()
@@ -1233,6 +1371,35 @@ class RideHistoryPanel(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, summary)
         }, context.getString(R.string.ride_map_share)))
+    }
+
+    private fun shareTrimmedRoute(
+        ride: MobileRideRecordDto,
+        aggregates: uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto?,
+        geoJson: String,
+        simplified: Boolean,
+    ) {
+        try {
+            val climbPart = aggregates?.elevationGainMm?.let {
+                " · ${context.getString(R.string.live_map_climb)} ${formatElevationFeet(it)}"
+            }.orEmpty()
+            val simplifiedLabel = if (simplified) "\n${context.getString(R.string.ride_share_simplified_notice)}" else ""
+            val summary = context.getString(R.string.ride_map_detail) + "\n" + distance(ride) + " · " +
+                context.getString(R.string.ride_map_elapsed_time, elapsed(ride)) + " · " +
+                context.getString(R.string.ride_map_moving_time, moving(ride)) + climbPart + simplifiedLabel
+            val directory = File(context.cacheDir, "ride-exports").apply { mkdirs() }.canonicalFile
+            val file = File(directory, "route-${UUID.randomUUID()}.geojson").apply { writeText(geoJson) }.canonicalFile
+            require(file.parentFile == directory && file.isFile)
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
+            val send = Intent(Intent.ACTION_SEND).setType("application/geo+json")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .putExtra(Intent.EXTRA_TEXT, summary)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .apply { clipData = ClipData.newRawUri(context.getString(R.string.ride_share_route_file), uri) }
+            context.startActivity(Intent.createChooser(send, context.getString(R.string.ride_map_share)))
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(context, R.string.ride_share_route_failed, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun renderMusic(ride: MobileRideRecordDto, state: RideHistoryState): List<MobileRideDetailListeningEventInputDto> {

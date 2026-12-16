@@ -21,6 +21,7 @@ import androidx.core.content.FileProvider
 import uniffi.cutout_mobile_ffi.MobileRideDetailCursorDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
+import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
 import java.io.File
 import java.util.UUID
@@ -58,6 +59,22 @@ internal fun rideVideoRouteSegments(samples: List<RideVideoRouteSample>): List<L
     return segments.filter { it.size > 1 }
 }
 
+internal fun rideVideoShareRouteSegments(points: List<MobileShareRoutePointDto>): List<List<Pair<Double, Double>>> =
+    rideVideoRouteSegments(points.map { RideVideoRouteSample(it.latitudeDegrees, it.longitudeDegrees, it.connectedToPrevious) })
+
+internal fun rideVideoCursorMatchesRetainedPoint(
+    latitudeE7: Int,
+    longitudeE7: Int,
+    routeSegments: List<List<Pair<Double, Double>>>,
+): Boolean {
+    val latitudeDegrees = latitudeE7.toDouble() / 10_000_000.0
+    val longitudeDegrees = longitudeE7.toDouble() / 10_000_000.0
+    return routeSegments.flatten().any { retained ->
+        kotlin.math.abs(retained.first - latitudeDegrees) <= 0.00000005 &&
+            kotlin.math.abs(retained.second - longitudeDegrees) <= 0.00000005
+    }
+}
+
 internal fun rideVideoBoundedPresentationTimes(timesUs: List<Long>, maximum: Int): List<Long> {
     require(maximum > 0)
     // MediaExtractor can return B-frames in decode order. Align and write in display order.
@@ -83,13 +100,18 @@ internal class RideVideoExport(private val context: Context) {
         gauges: RideVideoGauges,
         canceled: AtomicBoolean,
         onProgress: (Int) -> Unit,
+        sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
         onComplete: (File?) -> Unit,
     ) {
         Thread({
             val output = File(context.cacheDir, "ride-exports/${UUID.randomUUID()}.mp4")
             try {
                 output.parentFile?.mkdirs()
-                encode(handle, timeline, gauges, canceled, output, progress = { percent -> main.post { onProgress(percent) } })
+                encode(
+                    handle, timeline, gauges, canceled, output,
+                    progress = { percent -> main.post { onProgress(percent) } },
+                    sharedRoute = sharedRoute,
+                )
                 if (canceled.get()) {
                     output.delete()
                     main.post { onComplete(null) }
@@ -130,6 +152,7 @@ internal class RideVideoExport(private val context: Context) {
         offsetMs: Long,
         handle: MobileRideDetailTimelineHandle,
         gauges: RideVideoGauges,
+        sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
     ): Bitmap? {
         val times = videoPresentationTimes(uri)
         if (times.isEmpty()) return null
@@ -142,7 +165,7 @@ internal class RideVideoExport(private val context: Context) {
             drawSourceFrame(canvas, paint, source)
             val cursor = handle.videoFrame(rideVideoRelativePresentationUs(times.first(), timestampUs).toULong(), offsetMs)
             if (cursor != null) {
-                drawFrame(canvas, paint, cursor, emptyList(), gauges.copy(route = false), sourceBackground = true)
+                drawFrame(canvas, paint, cursor, rideVideoShareRouteSegments(sharedRoute), gauges, sourceBackground = true)
             } else {
                 drawTelemetryGap(canvas, paint)
             }
@@ -163,13 +186,14 @@ internal class RideVideoExport(private val context: Context) {
         gauges: RideVideoGauges,
         canceled: AtomicBoolean,
         onProgress: (Int) -> Unit,
+        sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
         onComplete: (File?) -> Unit,
     ) {
         Thread({
             val output = File(context.cacheDir, "ride-exports/${UUID.randomUUID()}.mp4")
             try {
                 output.parentFile?.mkdirs()
-                encodeImported(uri, offsetMs, handle, timeline, gauges, canceled, output) { percent ->
+                encodeImported(uri, offsetMs, handle, timeline, gauges, canceled, output, sharedRoute) { percent ->
                     main.post { onProgress(percent) }
                 }
                 if (canceled.get()) {
@@ -193,6 +217,7 @@ internal class RideVideoExport(private val context: Context) {
         gauges: RideVideoGauges,
         canceled: AtomicBoolean,
         output: File,
+        sharedRoute: List<MobileShareRoutePointDto>,
         progress: (Int) -> Unit,
     ) {
         val frameTimes = videoPresentationTimes(uri)
@@ -203,7 +228,8 @@ internal class RideVideoExport(private val context: Context) {
             retriever.setDataSource(context, uri)
             val sourceSize = sourceFrameSize(retriever)
             val presentationTimes = frameTimes.map { rideVideoRelativePresentationUs(firstFrameUs, it) }
-            encode(handle, timeline, gauges, canceled, output, progress, presentationTimes) { index, canvas, paint ->
+            val routeSegments = rideVideoShareRouteSegments(sharedRoute)
+            encode(handle, timeline, gauges, canceled, output, progress, presentationTimes, sharedRoute) { index, canvas, paint ->
                 val frameUs = frameTimes[index]
                 val source = checkNotNull(decodedFrame(retriever, frameUs, sourceSize)) {
                     "Could not decode selected video frame"
@@ -216,7 +242,7 @@ internal class RideVideoExport(private val context: Context) {
                 val relativeUs = presentationTimes[index]
                 val cursor = handle.videoFrame(relativeUs.toULong(), offsetMs)
                 if (cursor != null) {
-                    drawFrame(canvas, paint, cursor, emptyList(), gauges.copy(route = false), sourceBackground = true)
+                    drawFrame(canvas, paint, cursor, routeSegments, gauges, sourceBackground = true)
                 } else {
                     drawTelemetryGap(canvas, paint)
                 }
@@ -282,6 +308,7 @@ internal class RideVideoExport(private val context: Context) {
         output: File,
         progress: (Int) -> Unit,
         presentationTimes: List<Long>? = null,
+        sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
         customDraw: ((Int, Canvas, Paint) -> Unit)? = null,
     ) {
         val frameCount = presentationTimes?.size ?: handle.videoFrameCount().toInt()
@@ -356,13 +383,7 @@ internal class RideVideoExport(private val context: Context) {
             val pixels = IntArray(WIDTH * HEIGHT)
             val canvas = Canvas(bitmap)
             val canvasPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val routeSegments = if (gauges.route) {
-                rideVideoRouteSegments(timeline.points.map { point ->
-                    RideVideoRouteSample(
-                        point.latitudeE7.toDouble(), point.longitudeE7.toDouble(), point.connectedToPrevious,
-                    )
-                })
-            } else {
+            val routeSegments = if (gauges.route) rideVideoShareRouteSegments(sharedRoute) else {
                 emptyList()
             }
             for (frame in 0 until frameCount) {
@@ -498,7 +519,7 @@ internal class RideVideoExport(private val context: Context) {
         val maxLat = routePoints.maxOf { it.first }
         val minLon = routePoints.minOf { it.second }
         val maxLon = routePoints.maxOf { it.second }
-        val span = maxOf(maxLat - minLat, maxLon - minLon).coerceAtLeast(1.0)
+        val span = maxOf(maxLat - minLat, maxLon - minLon).coerceAtLeast(0.0000001)
         val path = Path()
         routeSegments.forEach { segment ->
             segment.forEachIndexed { index, point ->
@@ -513,8 +534,17 @@ internal class RideVideoExport(private val context: Context) {
         canvas.drawPath(path, paint)
         paint.style = Paint.Style.FILL
         if (cursor.inGap) return
-        val current = cursor.latitudeE7?.let { lat -> cursor.longitudeE7?.let { lon -> lat.toDouble() to lon.toDouble() } }
-        current?.let { point ->
+        val latitudeE7 = cursor.latitudeE7
+        val longitudeE7 = cursor.longitudeE7
+        val current = latitudeE7?.let { latitude ->
+            longitudeE7?.let { longitude ->
+                latitude.toDouble() / 10_000_000.0 to longitude.toDouble() / 10_000_000.0
+            }
+        }
+        current?.takeIf {
+            latitudeE7 != null && longitudeE7 != null &&
+                rideVideoCursorMatchesRetainedPoint(latitudeE7, longitudeE7, routeSegments)
+        }?.let { point ->
             val x = 460f + ((point.second - minLon) / span * 150f).toFloat()
             val y = 1070f - ((point.first - minLat) / span * 150f).toFloat()
             paint.color = 0xFFFFD166.toInt()
