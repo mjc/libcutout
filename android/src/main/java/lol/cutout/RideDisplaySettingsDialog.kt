@@ -136,6 +136,7 @@ object RideDisplaySettingsDialog {
         private val alarmSeekBar: SeekBar
         private val sessionStripSwitch: Switch
         private val estimatedRangeSwitch: Switch
+        private val metricUnitsSwitch: Switch
         private val tilesContainer = ui.column()
         private val retryButton: Button
         private val resetButton: Button
@@ -298,6 +299,28 @@ object RideDisplaySettingsDialog {
             }
             root.addView(
                 estimatedRangeSwitch,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            metricUnitsSwitch = Switch(context).apply {
+                text = context.getString(R.string.ride_display_metric_units)
+                textSize = 15f
+                setTextColor(ui.foreground)
+                minHeight = ui.dp(44)
+                tag = "ride.display.metric_units"
+                thumbTintList = android.content.res.ColorStateList.valueOf(HorizonChromeColors.PEACH)
+                trackTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.DIVIDER),
+                )
+                setOnCheckedChangeListener { _, checked ->
+                    if (!binding && readyToEdit && !saving) {
+                        draft = draft.copy(useMetricUnits = checked)
+                        refreshPreviewSpeed()
+                    }
+                }
+            }
+            root.addView(
+                metricUnitsSwitch,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             root.addView(HorizonScreenChrome.buildDivider(context))
@@ -499,6 +522,9 @@ object RideDisplaySettingsDialog {
             sessionStripSwitch.isEnabled = interactive
             estimatedRangeSwitch.isChecked = draft.showEstimatedRange
             estimatedRangeSwitch.isEnabled = interactive
+            metricUnitsSwitch.isChecked = draft.useMetricUnits
+            metricUnitsSwitch.isEnabled = interactive
+            refreshPreviewSpeed()
             seasonPicker.isEnabled = interactive
             skyPicker.isEnabled = interactive
             saveButton?.isEnabled = interactive
@@ -506,6 +532,11 @@ object RideDisplaySettingsDialog {
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE
             rebuildTileRows()
             binding = false
+        }
+
+        private fun refreshPreviewSpeed() {
+            val unit = RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)
+            previewSpeed?.text = "${RideMetricFormatting.rideSpeed(12_700L, draft.useMetricUnits)} $unit"
         }
 
         private fun rebuildTileRows() {

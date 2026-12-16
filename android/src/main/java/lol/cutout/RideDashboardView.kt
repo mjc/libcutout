@@ -85,7 +85,6 @@ import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidge
 import uniffi.cutout_mobile_ffi.mobileRideShowsFootpadStop
 import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
-import uniffi.cutout_mobile_ffi.rideSpeedDisplay
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -652,8 +651,10 @@ class RideDashboardView(
                 .firstOrNull()?.value
         } else null
 
-        val speedQuantity = liveSnapshot?.speed?.takeIf { speedFresh }?.let { rideSpeedDisplay(it.value.value.toLong()) }
-        val speed = speedQuantity?.text ?: "—"
+        val useMetricUnits = displayPreferences.useMetricUnits
+        val rideSpeedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
+        val speedMmPerSecond = liveSnapshot?.speed?.takeIf { speedFresh }?.value?.value?.toLong()
+        val speed = speedMmPerSecond?.let { RideMetricFormatting.rideSpeed(it, useMetricUnits) } ?: "—"
         val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
             ?: context.getString(R.string.unavailable)
         val freshBatteryEvidence = preferredBatteryReading?.value?.value?.toInt()?.let { percent ->
@@ -696,7 +697,7 @@ class RideDashboardView(
             nowMs,
             !liveTelemetryFresh || !efficiencyInputsFresh,
         )
-        val distanceIsMetric = RideMetricFormatting.speedUnit(context).startsWith("km", ignoreCase = true)
+        val distanceIsMetric = useMetricUnits
         val efficiencyText = when (efficiencyProjection?.status) {
             MobileRideEfficiencyStatusDto.LEARNING -> context.getString(R.string.ride_efficiency_learning)
             MobileRideEfficiencyStatusDto.RECOVERING -> context.getString(R.string.ride_efficiency_recovering)
@@ -713,7 +714,7 @@ class RideDashboardView(
         val rangeText = when (efficiencyProjection?.status.takeIf { rangeEligible }) {
             MobileRideEfficiencyStatusDto.LEARNING -> context.getString(R.string.ride_efficiency_learning)
             MobileRideEfficiencyStatusDto.READY -> efficiencyProjection?.estimatedRangeMeters?.let {
-                val distance = RideMetricFormatting.distance(context, it.toDouble())
+                val distance = RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
                 context.getString(R.string.ride_range_approximation, distance)
             } ?: context.getString(R.string.ride_efficiency_unavailable)
             MobileRideEfficiencyStatusDto.RECOVERING,
@@ -744,7 +745,7 @@ class RideDashboardView(
         }
 
         details = buildList {
-            add(RideDetailReading(context.getString(R.string.speed), "$speed ${RideMetricFormatting.speedUnit(context)}"))
+            add(RideDetailReading(context.getString(R.string.speed), "$speed $rideSpeedUnit"))
             add(
                 RideDetailReading(
                     context.getString(R.string.ride_horizon_efficiency),
@@ -903,7 +904,7 @@ class RideDashboardView(
         sessionStripView?.let { strip ->
             if (displayPreferences.showSessionStrip) {
                 val peaks = cockpitTracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
-                strip.update(effectivePalette(), recordingTripText(), peaks, RideMetricFormatting.speedUnit(context))
+                strip.update(effectivePalette(), recordingTripText(), peaks, displayPreferences.useMetricUnits)
             }
         }
         val current = latestPresentation
@@ -937,12 +938,12 @@ class RideDashboardView(
         val activeDemo = demoState
         if (activeDemo != null) {
             if (activeDemo.inDropout) return context.getString(R.string.unavailable)
-            return RideMetricFormatting.distance(context, activeDemo.frame.tripDistanceMm.toDouble() / 1_000.0)
+            return RideMetricFormatting.rideDistance(context, activeDemo.frame.tripDistanceMm, displayPreferences.useMetricUnits)
         }
         val snapshot = recordingForThisVehicle()
         val statistics = snapshot?.liveActivityStatistics
         return if (snapshot != null && snapshot.summary.pointCount > 0UL && statistics != null) {
-            RideMetricFormatting.distance(context, statistics.distanceMillimetres.toDouble() / 1000)
+            RideMetricFormatting.rideDistance(context, statistics.distanceMillimetres, displayPreferences.useMetricUnits)
         } else {
             context.getString(R.string.unavailable)
         }
@@ -1886,7 +1887,7 @@ class RideDashboardView(
     }
 
     private fun boardDistanceText(reading: DistanceReading?): String =
-        reading?.value?.value?.let { RideMetricFormatting.distance(context, it.toDouble() / 1_000.0) }
+        reading?.value?.value?.let { RideMetricFormatting.rideDistance(context, it, displayPreferences.useMetricUnits) }
             ?: context.getString(R.string.unavailable)
 
     private fun updateSurface(
@@ -1982,6 +1983,7 @@ class RideDashboardView(
         if (previousLevel != currentHorizonAlertLevel) onHorizonChromeChanged?.invoke()
 
         speedView?.text = speed
+        horizonUnitView?.text = RideMetricFormatting.rideSpeedUnit(context, displayPreferences.useMetricUnits)
         speedView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
         horizonUnitView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
         headingLogoView?.setImageDrawable(HorizonLogoDrawable(if (horizonBackdropDrawable?.sceneInk() == 0xFF102238.toInt()) 0xFF102238.toInt() else horizonBackdropDrawable?.sceneAccent() ?: HorizonTokens.PEACH))
@@ -2063,7 +2065,7 @@ class RideDashboardView(
         sessionStripView?.let { strip ->
             if (displayPreferences.showSessionStrip) {
                 strip.visibility = VISIBLE
-                strip.update(palette, recordingTripText(), sessionPeaks, RideMetricFormatting.speedUnit(context))
+                strip.update(palette, recordingTripText(), sessionPeaks, displayPreferences.useMetricUnits)
             } else {
                 strip.visibility = GONE
             }
@@ -2086,12 +2088,12 @@ class RideDashboardView(
         val recording = recordingForThisVehicle()
         val stats = recording?.liveActivityStatistics
         if (recording != null && recording.summary.pointCount > 0UL && stats != null) {
-            val recorded = RideMetricFormatting.distance(context, stats.distanceMillimetres.toDouble() / 1_000.0)
+            val recorded = RideMetricFormatting.rideDistance(context, stats.distanceMillimetres, displayPreferences.useMetricUnits)
             lastKnownHorizonTripText = recorded
             return recorded
         }
         if (activeDemo != null) {
-            val demoTrip = RideMetricFormatting.distance(context, activeDemo.frame.tripDistanceMm.toDouble() / 1_000.0)
+            val demoTrip = RideMetricFormatting.rideDistance(context, activeDemo.frame.tripDistanceMm, displayPreferences.useMetricUnits)
             lastKnownHorizonTripText = demoTrip
             return demoTrip
         }
@@ -2193,7 +2195,7 @@ class RideDashboardView(
                     phoneSpeedReadback
                         ?.takeIf { it.freshness == MobilePhoneLocationFreshnessDto.FRESH }
                         ?.snapshot?.gpsSpeed?.value?.value?.let {
-                            "${RideMetricFormatting.speed(it.toLong())} ${RideMetricFormatting.speedUnit(context)}"
+                            "${RideMetricFormatting.rideSpeed(it.toLong(), displayPreferences.useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, displayPreferences.useMetricUnits)}"
                         } ?: unavailable
                 }
             MobileRideTelemetryTileKindDto.CELL_SPREAD ->

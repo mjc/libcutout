@@ -1727,13 +1727,13 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
         palette: RideCockpitPalette,
         rideDistanceText: String,
         peaks: MobileRideSessionPeaksDto,
-        speedUnit: String,
+        useMetricUnits: Boolean,
     ) {
         background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 14f)
         dividers.forEach { it.setBackgroundColor(palette.stroke) }
         val unavailable = context.getString(R.string.unavailable)
         val maxSpeedText = peaks.maxSpeedMmPerS?.let {
-            "${RideMetricFormatting.speed(it.toLong())} $speedUnit"
+            "${RideMetricFormatting.rideSpeed(it.toLong(), useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)}"
         } ?: unavailable
         val peakPwmText = peaks.peakPwmPermille?.let {
             "${ridePermillePercentLabel(it.toLong()).text}%"

@@ -625,6 +625,7 @@ class LocalRideCockpitTest {
                 ),
                 showSessionStrip = true,
                 showEstimatedRange = true,
+                useMetricUnits = false,
                 alarmHeadroomPermille = 250u,
             )
             ride.applyDisplayPreferences(customPrefs)
@@ -649,6 +650,14 @@ class LocalRideCockpitTest {
             assertEquals("2.5°", tagged<TextView>(deck, "ride.metric.tile.pitch").text.toString())
             assertEquals("-1.2°", tagged<TextView>(deck, "ride.metric.tile.roll").text.toString())
             assertTrue(tagged<TextView>(deck, "ride.metric.tile.gps_speed").text.toString().startsWith("20.0"))
+
+            ride.applyDisplayPreferences(customPrefs.copy(useMetricUnits = true))
+            ride.render(presentation)
+            layoutView(ride, 1080, 2200)
+            assertEquals("km/h", tagged<TextView>(ride, "ride.hero.speed.unit").text.toString())
+            assertTrue(tagged<TextView>(ride, "ride.hero.speed").text.toString().startsWith("48.3"))
+            assertTrue(tagged<TextView>(deck, "ride.metric.tile.gps_speed").text.toString().startsWith("32.2"))
+            assertEquals("km", tagged<TextView>(ride, "ride.horizon.metric.trip.unit").text.toString())
 
             val warningBanner = tagged<View>(ride, "ride.cockpit.warning")
             assertEquals(View.VISIBLE, warningBanner.visibility)
@@ -692,6 +701,7 @@ class LocalRideCockpitTest {
             ),
             showSessionStrip = false,
             showEstimatedRange = false,
+            useMetricUnits = true,
             alarmHeadroomPermille = 300u,
         )
 
@@ -741,6 +751,8 @@ class LocalRideCockpitTest {
             tagged<SeekBar>(decor, "ride.display.alarm_seekbar").progress = 10 // 15% = 150 permille
             tagged<Switch>(decor, "ride.display.session_strip").isChecked = true
             tagged<Switch>(decor, "ride.display.estimated_range").isChecked = true
+            assertTrue(tagged<Switch>(decor, "ride.display.metric_units").isChecked)
+            tagged<Switch>(decor, "ride.display.metric_units").isChecked = false
             val motorTempCheck = tagged<CheckBox>(decor, "ride.display.tile.motor_temperature")
             motorTempCheck.isChecked = true
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
@@ -755,6 +767,7 @@ class LocalRideCockpitTest {
                 alarmHeadroomPermille = 150u,
                 showSessionStrip = true,
                 showEstimatedRange = true,
+                useMetricUnits = false,
                 tiles = custom.tiles + MobileRideTelemetryTileKindDto.MOTOR_TEMPERATURE,
             )
             check(savedFromDialog == expectedAfterSave) {
@@ -1137,6 +1150,7 @@ class LocalRideCockpitTest {
             tiles = listOf(MobileRideTelemetryTileKindDto.PACK_VOLTAGE),
             showSessionStrip = false,
             showEstimatedRange = false,
+            useMetricUnits = false,
             alarmHeadroomPermille = 320u,
         )
         val prefsB = MobileRideDisplayPreferencesDto(
@@ -1145,6 +1159,7 @@ class LocalRideCockpitTest {
             tiles = listOf(MobileRideTelemetryTileKindDto.MOTOR_CURRENT, MobileRideTelemetryTileKindDto.PITCH),
             showSessionStrip = true,
             showEstimatedRange = true,
+            useMetricUnits = false,
             alarmHeadroomPermille = 180u,
         )
         val defaultSaved = MobileRideDisplayPreferencesDto(
@@ -1153,6 +1168,7 @@ class LocalRideCockpitTest {
             tiles = listOf(MobileRideTelemetryTileKindDto.POWER),
             showSessionStrip = true,
             showEstimatedRange = true,
+            useMetricUnits = false,
             alarmHeadroomPermille = 220u,
         )
 

@@ -5,6 +5,7 @@
     <string name="ride_vesc_default_title">VESC</string>
     <string name="range">Range</string>
     <string name="distance_unit">mi</string>
+    <string name="distance_unit_metric">km</string>
     <string name="ride_horizon_efficiency">Efficiency</string>
     <string name="ride_horizon_estimated_range">Est. range</string>
     <string name="ride_efficiency_learning">Learning…</string>
@@ -14,6 +15,7 @@
     <string name="ride_efficiency_wh_per_mile">Wh/mi</string>
     <string name="ride_efficiency_wh_per_km">Wh/km</string>
     <string name="ride_efficiency_value">%1$s %2$s</string>
+    <string name="ride_display_metric_units">Use metric units (km/h, km)</string>
     <string name="ride_range_approximation">≈%1$s</string>
     <string name="done">Done</string>
 </resources>
