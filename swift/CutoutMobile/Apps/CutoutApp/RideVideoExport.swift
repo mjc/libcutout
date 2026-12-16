@@ -9,6 +9,8 @@ struct RideVideoExportOptions: Equatable {
     var headroom = true
     var battery = true
     var route = false
+
+    var hasTelemetry: Bool { speed || headroom || battery }
 }
 
 @MainActor
@@ -84,8 +86,8 @@ struct RideVideoExportFrame: View {
             var started = false
             for (index, point) in points.enumerated() {
                 let p = CGPoint(
-                    x: originX + 18 + (coordinates[index].x - minX) * scale,
-                    y: size.height - originY - 18 - (coordinates[index].y - minY) * scale)
+                    x: originX + (coordinates[index].x - minX) * scale,
+                    y: size.height - originY - (coordinates[index].y - minY) * scale)
                 if index == 0 || !point.connectedToPrevious {
                     path.move(to: p)
                     started = true
@@ -97,8 +99,8 @@ struct RideVideoExportFrame: View {
                 path, with: .color(.cyan), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
             if let cursor, !cursor.inGap, let latitudeE7 = cursor.latitudeE7, let longitudeE7 = cursor.longitudeE7 {
                 let marker = CGPoint(
-                    x: originX + 18 + (Double(longitudeE7) / 10_000_000 - minX) * scale,
-                    y: size.height - originY - 18 - (Double(latitudeE7) / 10_000_000 - minY) * scale)
+                    x: originX + (Double(longitudeE7) / 10_000_000 - minX) * scale,
+                    y: size.height - originY - (Double(latitudeE7) / 10_000_000 - minY) * scale)
                 let rect = CGRect(x: marker.x - 9, y: marker.y - 9, width: 18, height: 18)
                 context.fill(Path(ellipseIn: rect), with: .color(.white))
                 context.stroke(Path(ellipseIn: rect), with: .color(.cyan), lineWidth: 4)
@@ -117,8 +119,8 @@ enum RideVideoExporter {
         points: [MobileRideMapRouteDisplayPoint],
         isCancelled: @escaping @MainActor () -> Bool
     ) async throws -> URL {
-        let count = min(Int(handle.videoFrameCount()), 450)
-        guard count > 0 else { throw ExportError.noFrames }
+        let count = Int(handle.videoFrameCount())
+        guard count > 0, options.hasTelemetry else { throw ExportError.noFrames }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ride-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let settings: [String: Any] = [
@@ -134,7 +136,10 @@ enum RideVideoExporter {
                 kCVPixelBufferCGImageCompatibilityKey as String: true,
                 kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
             ])
-        guard writer.canAdd(input) else { throw ExportError.writerUnavailable }
+        guard writer.canAdd(input) else {
+            try? FileManager.default.removeItem(at: url)
+            throw ExportError.writerUnavailable
+        }
         writer.add(input)
         guard writer.startWriting() else {
             try? FileManager.default.removeItem(at: url)
@@ -165,7 +170,7 @@ enum RideVideoExporter {
                 await Task.yield()
             }
             input.markAsFinished()
-            try await writer.finishWriting()
+            await writer.finishWriting()
             try Task.checkCancellation()
             guard !isCancelled() else { throw CancellationError() }
             guard writer.status == .completed else { throw writer.error ?? ExportError.finish }
@@ -211,7 +216,7 @@ struct RideVideoExportSheet: View {
     @State private var failure: String?
     @State private var exportGeneration = UUID()
 
-    private var frameCount: Int { min(Int(handle.videoFrameCount()), 450) }
+    private var frameCount: Int { Int(handle.videoFrameCount()) }
     private var durationText: String { RideUnits.durationText(milliseconds: UInt64(frameCount * 1000 / 15)) }
 
     var body: some View {
@@ -253,7 +258,7 @@ struct RideVideoExportSheet: View {
                                 }
                             }
                         }
-                        .disabled(frameCount == 0)
+                        .disabled(frameCount == 0 || !options.hasTelemetry)
                         .accessibilityIdentifier("ride-video.create")
                     }
                 }
@@ -270,15 +275,14 @@ struct RideVideoExportSheet: View {
         }
         .onDisappear { cancelExport() }
         .onChange(of: options) { _, _ in
-            if let outputURL { try? FileManager.default.removeItem(at: outputURL) }
-            outputURL = nil
+            cancelExport()
+            failure = nil
         }
     }
 
     private func startExport() {
-        if let exportTask {
-            exportTask.cancel()
-            self.exportTask = nil
+        if exportTask != nil {
+            cancelExport()
             return
         }
         failure = nil

@@ -7,6 +7,17 @@ import XCTest
 
 @MainActor
 final class RideVideoExportTests: XCTestCase {
+    func testLocationRequiresOptInAndCannotReplaceAllTelemetry() {
+        var options = RideVideoExportOptions()
+        XCTAssertFalse(options.route)
+        XCTAssertTrue(options.hasTelemetry)
+        options.route = true
+        options.speed = false
+        options.headroom = false
+        options.battery = false
+        XCTAssertFalse(options.hasTelemetry)
+    }
+
     func testCreatesSilentVideoOnlyClipFromRideTimeline() async throws {
         let timeline = mobileBuildRideDetailTimeline(samples: [
             MobileRideDetailSampleInputDto(
@@ -42,7 +53,8 @@ final class RideVideoExportTests: XCTestCase {
         let videoTracks = tracks.filter { $0.mediaType == .video }
         XCTAssertEqual(videoTracks.count, 1)
         XCTAssertTrue(tracks.allSatisfy { $0.mediaType == .video })
-        let size = try await videoTracks[0].load(.naturalSize)
+        let track = try XCTUnwrap(videoTracks.first)
+        let size = try await track.load(.naturalSize)
         XCTAssertEqual(size, CGSize(width: 720, height: 1280))
         let duration = try await asset.load(.duration)
         XCTAssertEqual(duration.seconds, 2, accuracy: 0.1)
