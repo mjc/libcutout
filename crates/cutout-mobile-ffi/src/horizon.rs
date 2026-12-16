@@ -95,6 +95,7 @@ pub enum MobileRideEfficiencyStatusDto {
     Learning,
     Ready,
     Unavailable,
+    Recovering,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
@@ -112,6 +113,7 @@ impl From<RideEfficiencyProjection> for MobileRideEfficiencyProjectionDto {
                 RideEfficiencyStatus::Learning => MobileRideEfficiencyStatusDto::Learning,
                 RideEfficiencyStatus::Ready => MobileRideEfficiencyStatusDto::Ready,
                 RideEfficiencyStatus::Unavailable => MobileRideEfficiencyStatusDto::Unavailable,
+                RideEfficiencyStatus::Recovering => MobileRideEfficiencyStatusDto::Recovering,
             },
             wh_per_km_tenths: v.wh_per_km_tenths,
             wh_per_mile_tenths: v.wh_per_mile_tenths,
@@ -163,6 +165,14 @@ impl MobileRideEfficiencyTrackerHandle {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .projection(now_ms, is_stale)
             .into()
+    }
+
+    /// Breaks integration across charging or unavailable telemetry.
+    pub fn pause(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pause();
     }
 
     /// Clears the rolling estimate for a new ride session.
@@ -551,6 +561,37 @@ mod tests {
             )
             .mode,
             MobileHorizonFootpadRidgeModeDto::Unavailable
+        );
+    }
+
+    #[test]
+    fn efficiency_pause_prevents_integration_across_unusable_inputs() {
+        let tracker = MobileRideEfficiencyTrackerHandle::new();
+        let ride = |at, watts| {
+            tracker.record_sample(at, watts, 50_000, Some(50), Some(900), Some(at));
+        };
+        ride(0, 3_600_000);
+        ride(5_000, 3_600_000);
+        let before = tracker.projection(5_000, false);
+        assert_eq!(before.wh_per_km_tenths, Some(200));
+        tracker.pause();
+        ride(5_000, -7_200_000);
+        assert_eq!(
+            tracker.projection(5_100, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        ride(6_000, -7_200_000);
+        assert_eq!(tracker.projection(6_000, false), before);
+        ride(11_000, -7_200_000);
+        assert_eq!(
+            tracker.projection(11_000, false).status,
+            MobileRideEfficiencyStatusDto::Recovering
+        );
+        tracker.reset();
+        ride(0, 3_600_000);
+        assert_eq!(
+            tracker.projection(0, false).status,
+            MobileRideEfficiencyStatusDto::Learning
         );
     }
 

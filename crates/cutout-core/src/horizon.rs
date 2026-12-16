@@ -1,5 +1,7 @@
 //! Portable Horizon Ride projections and scene preferences.
 
+use std::collections::VecDeque;
+
 use crate::{FootpadContactState, FootpadTelemetry, VehicleKind};
 
 /// The Horizon Balance presentation is used by self-balancing wheel vehicles.
@@ -93,6 +95,8 @@ pub enum RideEfficiencyStatus {
     Ready,
     /// Required telemetry is unavailable or stale.
     Unavailable,
+    /// The vehicle has returned more energy than it has drawn over the window.
+    Recovering,
 }
 
 /// Efficiency and remaining range estimate.
@@ -108,13 +112,29 @@ pub struct RideEfficiencyProjection {
     pub estimated_range_meters: Option<u32>,
 }
 
-/// Stateful rolling electrical-energy and distance accumulator.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Recent moving intervals grouped by the second in which each interval ends.
+/// The window spans two minutes of monotonic time, including gaps and stops.
+/// Both endpoints must be moving and no more than five seconds apart.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RideEfficiencyTracker {
-    energy_milliwatt_milliseconds: i128,
-    distance_millimetres: u64,
+    window: VecDeque<MovingSecond>,
     previous: Option<EfficiencySample>,
     last_known_capacity_wh: Option<u32>,
+    paused: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct MovingSecond {
+    second: u64,
+    // Store twice each trapezoidal integral, so short samples lose no precision.
+    twice_energy_mw_ms: i128,
+    twice_distance_um: u64,
+}
+
+impl MovingSecond {
+    fn expired(self, now_ms: u64) -> bool {
+        (now_ms / 1_000).saturating_sub(self.second) >= WINDOW_SECONDS
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -130,6 +150,7 @@ struct EfficiencySample {
 pub const RIDE_EFFICIENCY_MIN_DISTANCE_MM: u64 = 250_000;
 /// Gaps longer than this are ignored so reconnect silence is not counted as riding.
 pub const RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS: u64 = 5_000;
+const WINDOW_SECONDS: u64 = 120;
 const MILLIMETRES_PER_MILE: u128 = 1_609_344;
 
 impl RideEfficiencyTracker {
@@ -137,16 +158,21 @@ impl RideEfficiencyTracker {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            energy_milliwatt_milliseconds: 0,
-            distance_millimetres: 0,
+            window: VecDeque::new(),
             previous: None,
             last_known_capacity_wh: None,
+            paused: false,
         }
     }
 
     /// Clears accumulated energy, distance, and the prior sample.
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    /// Withholds readings and prevents integration across a charging or missing-data interval.
+    pub fn pause(&mut self) {
+        self.paused = true;
     }
 
     /// Integrates a sample whose battery reading was taken at the same time.
@@ -176,10 +202,10 @@ impl RideEfficiencyTracker {
         battery: Option<(u8, u64)>,
         pack_capacity_wh: Option<u32>,
     ) {
-        if self
-            .previous
-            .is_some_and(|sample| timestamp_ms < sample.timestamp_ms)
-        {
+        if self.previous.is_some_and(|sample| {
+            timestamp_ms < sample.timestamp_ms
+                || (self.paused && timestamp_ms == sample.timestamp_ms)
+        }) {
             return;
         }
         let pack_capacity_wh = pack_capacity_wh.filter(|wh| *wh > 0);
@@ -201,26 +227,43 @@ impl RideEfficiencyTracker {
             battery: battery.filter(|&(percent, at)| percent <= 100 && at <= timestamp_ms),
             pack_capacity_wh,
         };
+        while self
+            .window
+            .front()
+            .is_some_and(|bucket| bucket.expired(timestamp_ms))
+        {
+            self.window.pop_front();
+        }
+        let was_paused = std::mem::take(&mut self.paused);
         let Some(previous) = self.previous.replace(current) else {
             return;
         };
         let elapsed = timestamp_ms.saturating_sub(previous.timestamp_ms);
-        if elapsed == 0
+        if was_paused
+            || elapsed == 0
             || elapsed > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
-            || speed_mm_s > 100_000
-            || previous.speed_mm_s > 100_000
+            || !(1..=100_000).contains(&speed_mm_s)
+            || !(1..=100_000).contains(&previous.speed_mm_s)
         {
             return;
         }
-        // Trapezoidal integration. Signed power includes regenerative contribution.
-        let mean_power = i128::midpoint(i128::from(previous.power_mw), i128::from(power_mw));
-        self.energy_milliwatt_milliseconds = self
-            .energy_milliwatt_milliseconds
-            .saturating_add(mean_power.saturating_mul(i128::from(elapsed)));
-        let mean_speed = u64::midpoint(u64::from(previous.speed_mm_s), u64::from(speed_mm_s));
-        self.distance_millimetres = self
-            .distance_millimetres
-            .saturating_add(mean_speed.saturating_mul(elapsed) / 1000);
+        let second = timestamp_ms / 1_000;
+        let energy = (i128::from(previous.power_mw) + i128::from(power_mw)) * i128::from(elapsed);
+        let distance = (u64::from(previous.speed_mm_s) + u64::from(speed_mm_s)) * elapsed;
+        if let Some(bucket) = self
+            .window
+            .back_mut()
+            .filter(|bucket| bucket.second == second)
+        {
+            bucket.twice_energy_mw_ms += energy;
+            bucket.twice_distance_um += distance;
+        } else {
+            self.window.push_back(MovingSecond {
+                second,
+                twice_energy_mw_ms: energy,
+                twice_distance_um: distance,
+            });
+        }
     }
 
     /// Returns the current efficiency projection, rejecting stale samples.
@@ -229,26 +272,34 @@ impl RideEfficiencyTracker {
         let Some(sample) = self.previous else {
             return unavailable_efficiency();
         };
-        if is_stale
-            || now_ms.saturating_sub(sample.timestamp_ms) > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
+        if self.paused
+            || is_stale
+            || sample.speed_mm_s > 100_000
+            || now_ms
+                .checked_sub(sample.timestamp_ms)
+                .is_none_or(|age| age > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS)
         {
             return unavailable_efficiency();
         }
-        let energy_mwh = self.energy_milliwatt_milliseconds / 3_600_000;
-        if energy_mwh <= 0 || self.distance_millimetres < RIDE_EFFICIENCY_MIN_DISTANCE_MM {
+        let mut energy = 0_i128;
+        let mut distance = 0_u64;
+        for bucket in self.window.iter().filter(|bucket| !bucket.expired(now_ms)) {
+            energy += bucket.twice_energy_mw_ms;
+            distance += bucket.twice_distance_um;
+        }
+        let distance_mm = distance / 2_000;
+        if distance_mm >= RIDE_EFFICIENCY_MIN_DISTANCE_MM && energy < 0 {
             return RideEfficiencyProjection {
-                status: RideEfficiencyStatus::Learning,
-                wh_per_km_tenths: None,
-                wh_per_mile_tenths: None,
-                estimated_range_meters: None,
+                status: RideEfficiencyStatus::Recovering,
+                ..unavailable_efficiency()
             };
         }
         let battery_percent = sample.battery.and_then(|(percent, at)| {
             (now_ms.checked_sub(at)? <= RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS).then_some(percent)
         });
         estimate_ride_efficiency(
-            u64::try_from(energy_mwh).unwrap_or(u64::MAX),
-            self.distance_millimetres,
+            u64::try_from(energy.max(0) / 7_200_000).unwrap_or(u64::MAX),
+            distance_mm,
             battery_percent,
             sample.pack_capacity_wh,
             false,
@@ -277,7 +328,7 @@ pub fn estimate_ride_efficiency(
     if is_stale {
         return unavailable_efficiency();
     }
-    if distance_millimetres < RIDE_EFFICIENCY_MIN_DISTANCE_MM || energy_milliwatt_hours == 0 {
+    if distance_millimetres < RIDE_EFFICIENCY_MIN_DISTANCE_MM {
         return RideEfficiencyProjection {
             status: RideEfficiencyStatus::Learning,
             wh_per_km_tenths: None,
@@ -302,7 +353,8 @@ pub fn estimate_ride_efficiency(
     };
     // The estimate uses raw consumption so display rounding cannot affect distance.
     let range = remaining_wh
-        .map(|wh| u32::try_from(u128::from(wh) * distance / energy).unwrap_or(u32::MAX));
+        .and_then(|wh| (u128::from(wh) * distance).checked_div(energy))
+        .and_then(|metres| u32::try_from(metres).ok());
     RideEfficiencyProjection {
         status: RideEfficiencyStatus::Ready,
         wh_per_km_tenths: Some(km_tenths),
@@ -593,6 +645,93 @@ mod tests {
             estimate_ride_efficiency(50_000, 0, None, None, false).status,
             RideEfficiencyStatus::Learning
         );
+    }
+
+    #[test]
+    fn rolling_efficiency_expires_old_load_and_ignores_stopped_power() {
+        let mut tracker = RideEfficiencyTracker::new();
+        for t in 0..=30 {
+            tracker.record_sample(t * 1_000, 720_000, 10_000, Some(50), Some(900));
+        }
+        let before = tracker.projection(30_000, false);
+        for t in 31..=40 {
+            tracker.record_sample(t * 1_000, 1_000_000, 0, Some(50), Some(900));
+        }
+        assert_eq!(tracker.projection(40_000, false), before);
+        for t in 41..=161 {
+            tracker.record_sample(t * 1_000, 360_000, 10_000, Some(50), Some(900));
+        }
+        let recent = tracker.projection(161_000, false);
+        assert_eq!(recent.wh_per_km_tenths, Some(100));
+        assert_eq!(recent.estimated_range_meters, Some(45_000));
+        tracker.record_sample(300_000, 360_000, 10_000, Some(50), Some(900));
+        assert_eq!(
+            tracker.projection(300_000, false).status,
+            RideEfficiencyStatus::Learning
+        );
+    }
+
+    #[test]
+    fn rolling_efficiency_measures_zero_without_predicting_distance() {
+        let mut tracker = RideEfficiencyTracker::new();
+        for t in [0, 700, 3_500, 5_000] {
+            tracker.record_sample(t, 0, 50_000, Some(50), Some(900));
+        }
+        let coast = tracker.projection(5_000, false);
+        assert_eq!(coast.status, RideEfficiencyStatus::Ready);
+        assert_eq!(coast.wh_per_mile_tenths, Some(0));
+        assert_eq!(coast.wh_per_km_tenths, Some(0));
+        assert_eq!(coast.estimated_range_meters, None);
+    }
+
+    #[test]
+    fn rolling_efficiency_credits_regeneration_and_withholds_range_during_net_recovery() {
+        let mut tracker = RideEfficiencyTracker::new();
+        for time in [0, 1_250, 4_400, 5_000] {
+            tracker.record_sample(time, 3_600_000, 50_000, Some(50), Some(900));
+        }
+        // 5 Wh over 250 m, then 250 m with equal draw and regeneration.
+        tracker.record_sample(10_000, -3_600_000, 50_000, Some(50), Some(900));
+        let mixed = tracker.projection(10_000, false);
+        assert_eq!(mixed.wh_per_km_tenths, Some(100));
+        assert_eq!(mixed.estimated_range_meters, Some(45_000));
+        tracker.record_sample(15_000, -3_600_000, 50_000, Some(50), Some(900));
+        let balanced = tracker.projection(15_000, false);
+        assert_eq!(balanced.wh_per_km_tenths, Some(0));
+        assert_eq!(balanced.estimated_range_meters, None);
+        tracker.record_sample(16_000, -3_600_000, 50_000, Some(50), Some(900));
+        let recovery = tracker.projection(16_000, false);
+        assert_eq!(recovery.status, RideEfficiencyStatus::Recovering);
+        assert_eq!(recovery.wh_per_km_tenths, None);
+        assert_eq!(recovery.estimated_range_meters, None);
+    }
+
+    #[test]
+    fn rolling_efficiency_bounds_history_and_rejects_bad_timing() {
+        let mut tracker = RideEfficiencyTracker::new();
+        for time in (0..=240_000).step_by(25) {
+            tracker.record_sample(time, 720_000, 10_000, Some(50), Some(900));
+        }
+        assert_eq!(tracker.window.len(), 120);
+        let ready = tracker.projection(240_000, false);
+        assert_eq!(ready.wh_per_km_tenths, Some(200));
+        assert_eq!(
+            tracker.projection(239_999, false).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        assert_eq!(
+            tracker.projection(245_001, false).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        tracker.record_sample(246_000, 3_600_000, 50_000, Some(50), Some(900));
+        assert_eq!(tracker.projection(246_000, false), ready);
+        tracker.record_sample(247_000, 3_600_000, 100_001, Some(50), Some(900));
+        assert_eq!(
+            tracker.projection(247_000, false).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        tracker.record_sample(248_000, 720_000, 10_000, Some(50), Some(900));
+        assert_eq!(tracker.projection(248_000, false), ready);
     }
 
     #[test]
