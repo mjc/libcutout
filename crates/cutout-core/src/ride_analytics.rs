@@ -696,12 +696,12 @@ pub fn project_ride_video_frame(
         return None;
     }
 
-    let presentation_ms = i128::from(presentation_us / 1_000);
-    let ride_elapsed_ms = presentation_ms.checked_add(i128::from(ride_offset_ms))?;
-    if ride_elapsed_ms < 0 || ride_elapsed_ms > i128::from(timeline.total_duration_ms) {
+    // Check bounds before rounding. A frame just beyond the ride must stay blank.
+    let ride_us = i128::from(presentation_us) + i128::from(ride_offset_ms) * 1_000;
+    if ride_us < 0 || ride_us > i128::from(timeline.total_duration_ms) * 1_000 {
         return None;
     }
-    let cursor_elapsed_ms = u64::try_from(ride_elapsed_ms).ok()?;
+    let cursor_elapsed_ms = u64::try_from(ride_us / 1_000).ok()?;
     Some(project_ride_detail_cursor(timeline, &[], cursor_elapsed_ms))
 }
 
@@ -2357,6 +2357,7 @@ mod tests {
     fn video_frame_projection_enforces_exact_bounds_and_rejects_invalid_inputs() {
         let timeline = video_test_timeline();
         assert!(project_ride_video_frame(&timeline, 8_019_000, 0).is_some());
+        assert!(project_ride_video_frame(&timeline, 8_019_001, 0).is_none());
         assert!(project_ride_video_frame(&timeline, 8_020_000, 0).is_none());
         assert!(project_ride_video_frame(&timeline, 0, i64::MAX).is_none());
         assert!(project_ride_video_frame(&timeline, u64::MAX, i64::MIN).is_none());
