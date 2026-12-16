@@ -293,12 +293,18 @@ struct VescRideScreenView: View {
             useMetricUnits: preferences.useMetricUnits,
             now: now
         )
-        let batteryPercent = (liveSnapshot?.batteryLevelReported ?? liveSnapshot?.batteryLevelEstimated).map {
-            Int($0.value)
-        }
+        let batteryPercent =
+            (liveSnapshot?.batteryLevelReported
+            ?? liveSnapshot?.batteryLevelEstimated
+            ?? telemetry?.batteryLevelReported
+            ?? telemetry?.batteryLevelEstimated).map {
+                Int($0.value)
+            }
         let batteryEstimated =
             liveSnapshot?.batteryLevelReported == nil
-            && liveSnapshot?.batteryLevelEstimated != nil
+            && telemetry?.batteryLevelReported == nil
+            && (liveSnapshot?.batteryLevelEstimated != nil
+                || telemetry?.batteryLevelEstimated != nil)
         let packVoltageText = liveSnapshot?.batteryVoltage.map {
             RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
         }
@@ -316,7 +322,7 @@ struct VescRideScreenView: View {
             phase == .live && !speedReadout.isAvailable
             && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
         let controllerContext = liveSnapshot?.controllerTemperature.map {
-            "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))"
+            "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
         }
         let additionalTiles = readings.filter {
             $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature

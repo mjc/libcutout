@@ -47,7 +47,22 @@ public enum RideHorizonSceneColors {
             }.joined()
     }
 
-    public static func resolve(_ scene: MobileHorizonScenePreferencesDto, isStale: Bool = false) -> Palette {
+    private struct ResolvedHexPalette: Sendable {
+        let sky: [String]
+        let hills: [String]
+        let accent: String
+        let trailHighlight: String
+        let tint: String
+        let ink: String
+        let leaves: [String]?
+        let stars: Int
+        let celestial: (x: CGFloat, y: CGFloat, radius: CGFloat)
+        let isDay: Bool
+        let isNight: Bool
+        let isOriginal: Bool
+    }
+
+    private static func resolveHex(_ scene: MobileHorizonScenePreferencesDto) -> ResolvedHexPalette {
         let skyData: ([String], [String], Int, (CGFloat, CGFloat, CGFloat))
         switch scene.skyTime {
         case .dawn:
@@ -91,12 +106,22 @@ public enum RideHorizonSceneColors {
                 ["#34557e", "#243862", "#19254b", "#121932", "#101527"], 180, (286, 242, 32)
             )
         }
-        let land: ([String], String, String)
+        let land: ([String], String, String, [String]?)
         switch scene.season {
-        case .spring: land = (["#ecc3d5", "#92657c", "#624052", "#3b2b46", "#26182e"], "#ffadca", "#ffafce")
-        case .summer: land = (["#95cebf", "#429e8b", "#1d736c", "#115253", "#122e38"], "#ffad83", "#ffdc89")
-        case .autumn: land = (["#ffb946", "#d67022", "#993916", "#622021", "#301a27"], "#ffc066", "#ffb95d")
-        case .winter: land = (["#d0ebff", "#90b7de", "#537eaf", "#2b507e", "#172c51"], "#a4e4ff", "#8bddff")
+        case .spring:
+            land = (
+                ["#ecc3d5", "#92657c", "#624052", "#3b2b46", "#26182e"], "#ffadca", "#ffafce",
+                ["#ffdfeb", "#f9a5c1", "#c45e88", "#963e69"]
+            )
+        case .summer:
+            land = (["#95cebf", "#429e8b", "#1d736c", "#115253", "#122e38"], "#ffad83", "#ffdc89", nil)
+        case .autumn:
+            land = (
+                ["#ffb946", "#d67022", "#993916", "#622021", "#301a27"], "#ffc066", "#ffb95d",
+                ["#ffd876", "#ff972a", "#e84919", "#a32217"]
+            )
+        case .winter:
+            land = (["#d0ebff", "#90b7de", "#537eaf", "#2b507e", "#172c51"], "#a4e4ff", "#8bddff", nil)
         }
         let day = skyData.2 == 0
         let night = scene.skyTime == .night
@@ -107,14 +132,51 @@ public enum RideHorizonSceneColors {
         }
         if !day { sky[2] = blend(sky[2], "#191035", 0.24) }
         let hills = zip(skyData.1, land.0).map { blend($0.0, $0.1, weight) }
+        return ResolvedHexPalette(
+            sky: sky,
+            hills: hills,
+            accent: land.1,
+            trailHighlight: blend(land.1, "#ffffff", 0.2),
+            tint: land.2,
+            ink: day ? "#102238" : "#fff5e8",
+            leaves: land.3,
+            stars: skyData.2,
+            celestial: (skyData.3.0, skyData.3.1, skyData.3.2),
+            isDay: day,
+            isNight: night,
+            isOriginal: original
+        )
+    }
+
+    public static func resolve(_ scene: MobileHorizonScenePreferencesDto, isStale: Bool = false) -> Palette {
+        let hex = resolveHex(scene)
         let sat = isStale ? 0.18 : 1.0
         return Palette(
-            sky: sky.map { color(hex: $0, saturation: sat) }, hills: hills.map { color(hex: $0, saturation: sat) },
-            accent: color(hex: land.1, saturation: sat),
-            trailHighlight: color(hex: blend(land.1, "#ffffff", 0.2), saturation: sat),
-            tint: color(hex: land.2, saturation: sat),
-            ink: color(hex: day ? "#102238" : "#fff5e8", saturation: sat), stars: skyData.2,
-            celestial: (skyData.3.0, skyData.3.1, skyData.3.2), isDay: day, isNight: night, isOriginal: original)
+            sky: hex.sky.map { color(hex: $0, saturation: sat) },
+            hills: hex.hills.map { color(hex: $0, saturation: sat) },
+            accent: color(hex: hex.accent, saturation: sat),
+            trailHighlight: color(hex: hex.trailHighlight, saturation: sat),
+            tint: color(hex: hex.tint, saturation: sat),
+            ink: color(hex: hex.ink, saturation: sat),
+            stars: hex.stars,
+            celestial: hex.celestial,
+            isDay: hex.isDay,
+            isNight: hex.isNight,
+            isOriginal: hex.isOriginal
+        )
+    }
+
+    static func resolveCanopyLeaves(_ scene: MobileHorizonScenePreferencesDto, isStale: Bool = false) -> [Color] {
+        let hex = resolveHex(scene)
+        guard let rawLeaves = hex.leaves else { return [] }
+        let sat = isStale ? 0.18 : 1.0
+        let blendAmount = hex.isNight ? 0.53 : 0.06
+        return rawLeaves.map { color(hex: blend($0, hex.hills[4], blendAmount), saturation: sat) }
+    }
+
+    static func resolveAutumnParticleLeaves(isStale: Bool = false) -> [Color] {
+        let sat = isStale ? 0.18 : 1.0
+        return ["#ffd876", "#ff972a", "#e84919"].map { color(hex: $0, saturation: sat) }
     }
 }
 
@@ -210,7 +272,8 @@ public enum RideHorizonTheme {
     )
 }
 
-/// Precomputed deterministic geometry for the Horizon sunset backdrop in 390x470 reference coordinates.
+/// Precomputed deterministic geometry for the Horizon backdrop in 390x470 reference coordinates,
+/// matching `docs/mockups/ride-cockpit/horizon-drive.html`.
 struct HorizonArtworkGeometry: Sendable {
     struct Star: Sendable {
         let x: Double
@@ -219,11 +282,46 @@ struct HorizonArtworkGeometry: Sendable {
         let opacity: Double
     }
 
+    struct DayCloud: Sendable {
+        let x: Double
+        let y: Double
+        let scale: Double
+    }
+
+    struct Bird: Sendable {
+        let x: Double
+        let y: Double
+        let scale: Double
+    }
+
     struct CloudStreak: Sendable {
         let x: Double
         let y: Double
         let width: Double
         let height: Double
+    }
+
+    struct CanopyDot: Sendable {
+        let x: Double
+        let y: Double
+        let rx: Double
+        let ry: Double
+        let level: Int
+    }
+
+    enum EvergreenShade: Sendable {
+        case hill3
+        case hill4
+        case deepNavy
+        case darkSlate
+    }
+
+    struct EvergreenTree: Sendable {
+        let x: Double
+        let y: Double
+        let scale: Double
+        let mirrored: Bool
+        let shade: EvergreenShade
     }
 
     struct ForegroundDot: Sendable {
@@ -238,6 +336,60 @@ struct HorizonArtworkGeometry: Sendable {
         let y: Double
     }
 
+    struct SeasonalParticle: Sendable {
+        let x: Double
+        let y: Double
+        let delay: Double
+        let duration: Double
+        let radius: Double
+        let colorIndex: Int
+    }
+
+    private struct SceneKey: Hashable, Sendable {
+        let seasonIndex: Int
+        let skyTimeIndex: Int
+
+        init(_ scene: MobileHorizonScenePreferencesDto) {
+            switch scene.season {
+            case .spring: seasonIndex = 0
+            case .summer: seasonIndex = 1
+            case .autumn: seasonIndex = 2
+            case .winter: seasonIndex = 3
+            }
+            switch scene.skyTime {
+            case .dawn: skyTimeIndex = 0
+            case .sunrise: skyTimeIndex = 1
+            case .morning: skyTimeIndex = 2
+            case .noon: skyTimeIndex = 3
+            case .afternoon: skyTimeIndex = 4
+            case .sunset: skyTimeIndex = 5
+            case .dusk: skyTimeIndex = 6
+            case .night: skyTimeIndex = 7
+            }
+        }
+    }
+
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [SceneKey: HorizonArtworkGeometry] = [:]
+
+        func geometry(for scene: MobileHorizonScenePreferencesDto) -> HorizonArtworkGeometry {
+            let key = SceneKey(scene)
+            lock.lock()
+            if let existing = storage[key] {
+                lock.unlock()
+                return existing
+            }
+            lock.unlock()
+
+            let created = HorizonArtworkGeometry(scene: scene)
+            lock.lock()
+            storage[key] = created
+            lock.unlock()
+            return created
+        }
+    }
+
     static let referenceWidth: Double = 390
     static let referenceHeight: Double = 470
     static let skyHeight: Double = 358
@@ -247,51 +399,352 @@ struct HorizonArtworkGeometry: Sendable {
     static let haloRadius: Double = 176
     static let trailEndpoint = CGPoint(x: 81, y: 448)
 
-    static let shared = HorizonArtworkGeometry()
+    static let shared = HorizonArtworkGeometry(scene: .init(season: .summer, skyTime: .sunset))
+    private static let cache = Cache()
+
+    static func forScene(_ scene: MobileHorizonScenePreferencesDto) -> HorizonArtworkGeometry {
+        if scene.season == .summer && scene.skyTime == .sunset {
+            return shared
+        }
+        return cache.geometry(for: scene)
+    }
+
+    static let cloudPuffPath: Path = {
+        // M0 0Q6 -7 23 -6Q32 -19 43 -15Q54 -40 79 -22Q89 -23 97 -11Q118 -12 121 -6Q132 -6 144 0Z
+        var path = Path()
+        path.move(to: CGPoint(x: 0, y: 0))
+        path.addQuadCurve(to: CGPoint(x: 23, y: -6), control: CGPoint(x: 6, y: -7))
+        path.addQuadCurve(to: CGPoint(x: 43, y: -15), control: CGPoint(x: 32, y: -19))
+        path.addQuadCurve(to: CGPoint(x: 79, y: -22), control: CGPoint(x: 54, y: -40))
+        path.addQuadCurve(to: CGPoint(x: 97, y: -11), control: CGPoint(x: 89, y: -23))
+        path.addQuadCurve(to: CGPoint(x: 121, y: -6), control: CGPoint(x: 118, y: -12))
+        path.addQuadCurve(to: CGPoint(x: 144, y: 0), control: CGPoint(x: 132, y: -6))
+        path.closeSubpath()
+        return path
+    }()
+
+    static let birdPath: Path = {
+        // M-7 -2Q-2 -3 0 2Q3 -3 8 -2
+        var path = Path()
+        path.move(to: CGPoint(x: -7, y: -2))
+        path.addQuadCurve(to: CGPoint(x: 0, y: 2), control: CGPoint(x: -2, y: -3))
+        path.addQuadCurve(to: CGPoint(x: 8, y: -2), control: CGPoint(x: 3, y: -3))
+        return path
+    }()
+
+    static let auroraPrimaryPath: Path = {
+        // M-15 75 Q70 52 146 115 T404 38 L402 156 C310 172 267 218 194 205 S98 98 -15 164Z
+        var path = Path()
+        path.move(to: CGPoint(x: -15, y: 75))
+        path.addQuadCurve(to: CGPoint(x: 146, y: 115), control: CGPoint(x: 70, y: 52))
+        path.addQuadCurve(to: CGPoint(x: 404, y: 38), control: CGPoint(x: 222, y: 178))
+        path.addLine(to: CGPoint(x: 402, y: 156))
+        path.addCurve(
+            to: CGPoint(x: 194, y: 205),
+            control1: CGPoint(x: 310, y: 172),
+            control2: CGPoint(x: 267, y: 218)
+        )
+        path.addCurve(
+            to: CGPoint(x: -15, y: 164),
+            control1: CGPoint(x: 121, y: 192),
+            control2: CGPoint(x: 98, y: 98)
+        )
+        path.closeSubpath()
+        return path
+    }()
+
+    static let auroraSecondaryPath: Path = {
+        // M-10 114 C119 50 141 255 400 126 L400 194 Q279 267 154 208 T-10 213Z
+        var path = Path()
+        path.move(to: CGPoint(x: -10, y: 114))
+        path.addCurve(
+            to: CGPoint(x: 400, y: 126),
+            control1: CGPoint(x: 119, y: 50),
+            control2: CGPoint(x: 141, y: 255)
+        )
+        path.addLine(to: CGPoint(x: 400, y: 194))
+        path.addQuadCurve(to: CGPoint(x: 154, y: 208), control: CGPoint(x: 279, y: 267))
+        path.addQuadCurve(to: CGPoint(x: -10, y: 213), control: CGPoint(x: 29, y: 149))
+        path.closeSubpath()
+        return path
+    }()
+
+    static let snowyPeaksBasePath: Path = {
+        // M-8 325L89 245L125 283L145 268L208 333L300 272L321 290L361 244L405 292V360H-8Z
+        buildClosedSubpaths([
+            [
+                (-8, 325), (89, 245), (125, 283), (145, 268), (208, 333),
+                (300, 272), (321, 290), (361, 244), (405, 292), (405, 360), (-8, 360),
+            ]
+        ])
+    }()
+
+    static let snowyPeaksShadowPath: Path = {
+        // M89 245L120 326L173 329L145 268L125 283ZM300 272L334 340L389 317L361 244L321 290Z
+        buildClosedSubpaths([
+            [(89, 245), (120, 326), (173, 329), (145, 268), (125, 283)],
+            [(300, 272), (334, 340), (389, 317), (361, 244), (321, 290)],
+        ])
+    }()
+
+    static let snowyPeaksHighlightPath: Path = {
+        // M42 284L89 245L125 283L100 271L106 284L82 260L78 279L73 270Z
+        // M125 283L145 268L176 300L145 281L137 293L139 281Z
+        // M272 291L300 272L321 290L296 282L292 292L288 286Z
+        // M321 290L361 244L392 278L365 259L358 278L354 264Z
+        buildClosedSubpaths([
+            [(42, 284), (89, 245), (125, 283), (100, 271), (106, 284), (82, 260), (78, 279), (73, 270)],
+            [(125, 283), (145, 268), (176, 300), (145, 281), (137, 293), (139, 281)],
+            [(272, 291), (300, 272), (321, 290), (296, 282), (292, 292), (288, 286)],
+            [(321, 290), (361, 244), (392, 278), (365, 259), (358, 278), (354, 264)],
+        ])
+    }()
+
+    static let canopyRightTransform = CGAffineTransform(translationX: 390, y: 0)
+        .scaledBy(x: -0.79, y: 0.9)
+        .translatedBy(x: 0, y: 48)
+
+    static let canopyBranchLeftPath: Path = {
+        // M-8 453Q23 390 10 362L-5 350L-5 340L13 357Q15 336 34 312L23 342Q65 337 93 310Q76 335 47 343L54 344L84 347L39 347Q10 364 45 370L80 359L45 375L26 374L15 446Z
+        var path = Path()
+        path.move(to: CGPoint(x: -8, y: 453))
+        path.addQuadCurve(to: CGPoint(x: 10, y: 362), control: CGPoint(x: 23, y: 390))
+        path.addLine(to: CGPoint(x: -5, y: 350))
+        path.addLine(to: CGPoint(x: -5, y: 340))
+        path.addLine(to: CGPoint(x: 13, y: 357))
+        path.addQuadCurve(to: CGPoint(x: 34, y: 312), control: CGPoint(x: 15, y: 336))
+        path.addLine(to: CGPoint(x: 23, y: 342))
+        path.addQuadCurve(to: CGPoint(x: 93, y: 310), control: CGPoint(x: 65, y: 337))
+        path.addQuadCurve(to: CGPoint(x: 47, y: 343), control: CGPoint(x: 76, y: 335))
+        path.addLine(to: CGPoint(x: 54, y: 344))
+        path.addLine(to: CGPoint(x: 84, y: 347))
+        path.addLine(to: CGPoint(x: 39, y: 347))
+        path.addQuadCurve(to: CGPoint(x: 45, y: 370), control: CGPoint(x: 10, y: 364))
+        path.addLine(to: CGPoint(x: 80, y: 359))
+        path.addLine(to: CGPoint(x: 45, y: 375))
+        path.addLine(to: CGPoint(x: 26, y: 374))
+        path.addLine(to: CGPoint(x: 15, y: 446))
+        path.closeSubpath()
+        return path
+    }()
+
+    static let canopyBranchRightPath: Path = canopyBranchLeftPath.applying(canopyRightTransform)
+
+    static let evergreenPinePath: Path = {
+        // M0 -104L-8 -82L-4 -83L-14 -64L-8 -66L-19 -48L-11 -50L-24 -31L-14 -34L-29 -10L-3 -15L-2 0H2L3 -15L29 -10L14 -34L24 -31L11 -50L19 -48L8 -66L14 -64L4 -83L8 -82Z
+        buildClosedSubpaths([
+            [
+                (0, -104), (-8, -82), (-4, -83), (-14, -64), (-8, -66), (-19, -48),
+                (-11, -50), (-24, -31), (-14, -34), (-29, -10), (-3, -15), (-2, 0),
+                (2, 0), (3, -15), (29, -10), (14, -34), (24, -31), (11, -50),
+                (19, -48), (8, -66), (14, -64), (4, -83), (8, -82),
+            ]
+        ])
+    }()
+
+    static let evergreenFrostPath: Path = {
+        // M0 -104L-8 -82L-2 -87L2 -84L3 -89L8 -82Z
+        // M-5 -80L-14 -64L-3 -70L2 -67L4 -72L14 -64L8 -76L1 -77Z
+        // M-10 -62L-19 -48L-5 -54L0 -52L4 -56L19 -48L12 -58L4 -58Z
+        // M-14 -46L-24 -31L-5 -39L2 -36L7 -42L24 -31L16 -42L6 -43Z
+        // M-18 -28L-29 -10L-9 -20L-1 -17L9 -22L29 -10L18 -25L6 -26Z
+        buildClosedSubpaths([
+            [(0, -104), (-8, -82), (-2, -87), (2, -84), (3, -89), (8, -82)],
+            [(-5, -80), (-14, -64), (-3, -70), (2, -67), (4, -72), (14, -64), (8, -76), (1, -77)],
+            [(-10, -62), (-19, -48), (-5, -54), (0, -52), (4, -56), (19, -48), (12, -58), (4, -58)],
+            [(-14, -46), (-24, -31), (-5, -39), (2, -36), (7, -42), (24, -31), (16, -42), (6, -43)],
+            [(-18, -28), (-29, -10), (-9, -20), (-1, -17), (9, -22), (29, -10), (18, -25), (6, -26)],
+        ])
+    }()
+
+    static let springPetalPath: Path = {
+        // M-4 1Q0 -5 4 -2Q4 2 -4 1
+        var path = Path()
+        path.move(to: CGPoint(x: -4, y: 1))
+        path.addQuadCurve(to: CGPoint(x: 4, y: -2), control: CGPoint(x: 0, y: -5))
+        path.addQuadCurve(to: CGPoint(x: -4, y: 1), control: CGPoint(x: 4, y: 2))
+        path.closeSubpath()
+        return path
+    }()
+
+    static let autumnLeafPath: Path = {
+        // M-4 0L-3 -2L-1 -1L0 -5L2 -2L4 -3L3 0L5 1L0 3Z
+        buildClosedSubpaths([
+            [(-4, 0), (-3, -2), (-1, -1), (0, -5), (2, -2), (4, -3), (3, 0), (5, 1), (0, 3)]
+        ])
+    }()
+
+    private static let sharedTrailGlowPath: Path = {
+        var glow = Path()
+        glow.move(to: CGPoint(x: 248, y: 347))
+        glow.addCurve(
+            to: CGPoint(x: 206, y: 367),
+            control1: CGPoint(x: 192, y: 357),
+            control2: CGPoint(x: 323, y: 357)
+        )
+        glow.addCurve(
+            to: CGPoint(x: 164, y: 390),
+            control1: CGPoint(x: 89, y: 377),
+            control2: CGPoint(x: 85, y: 384)
+        )
+        glow.addCurve(
+            to: CGPoint(x: 81, y: 446),
+            control1: CGPoint(x: 243, y: 396),
+            control2: CGPoint(x: 310, y: 408)
+        )
+        return glow
+    }()
+
+    private static let sharedTrailFillPath: Path = {
+        var fill = Path()
+        fill.move(to: CGPoint(x: 248, y: 347))
+        fill.addCurve(
+            to: CGPoint(x: 206, y: 367),
+            control1: CGPoint(x: 192, y: 357),
+            control2: CGPoint(x: 323, y: 357)
+        )
+        fill.addCurve(
+            to: CGPoint(x: 164, y: 390),
+            control1: CGPoint(x: 89, y: 377),
+            control2: CGPoint(x: 85, y: 384)
+        )
+        fill.addCurve(
+            to: CGPoint(x: 94, y: 448),
+            control1: CGPoint(x: 243, y: 396),
+            control2: CGPoint(x: 310, y: 408)
+        )
+        fill.addLine(to: CGPoint(x: 80, y: 451))
+        fill.addCurve(
+            to: CGPoint(x: 158, y: 393),
+            control1: CGPoint(x: 310, y: 410),
+            control2: CGPoint(x: 215, y: 398)
+        )
+        fill.addCurve(
+            to: CGPoint(x: 205, y: 366),
+            control1: CGPoint(x: 101, y: 388),
+            control2: CGPoint(x: 86, y: 376)
+        )
+        fill.addCurve(
+            to: CGPoint(x: 248, y: 347),
+            control1: CGPoint(x: 324, y: 356),
+            control2: CGPoint(x: 191, y: 357)
+        )
+        fill.closeSubpath()
+        return fill
+    }()
+
+    private static func buildClosedSubpaths(_ subpaths: [[(Double, Double)]]) -> Path {
+        var path = Path()
+        for points in subpaths {
+            guard let first = points.first else { continue }
+            path.move(to: CGPoint(x: first.0, y: first.1))
+            for point in points.dropFirst() {
+                path.addLine(to: CGPoint(x: point.0, y: point.1))
+            }
+            path.closeSubpath()
+        }
+        return path
+    }
 
     let stars: [Star]
+    let dayClouds: [DayCloud]
+    let birds: [Bird]
     let cloudStreaks: [CloudStreak]
     let ridgePaths: [Path]
+    let canopyLeftDots: [CanopyDot]
+    let canopyRightDots: [CanopyDot]
+    let evergreenTrees: [EvergreenTree]
     let foregroundDots: [ForegroundDot]
+    let particles: [SeasonalParticle]
     let fireflies: [Firefly]
     let trailGlowPath: Path
     let trailFillPath: Path
 
-    private init() {
+    private init(scene: MobileHorizonScenePreferencesDto) {
+        let starCount: Int
+        switch scene.skyTime {
+        case .dawn: starCount = 84
+        case .sunrise: starCount = 18
+        case .morning, .noon, .afternoon: starCount = 0
+        case .sunset: starCount = 61
+        case .dusk: starCount = 112
+        case .night: starCount = 180
+        }
+        let isDay = starCount == 0
+        let isNight = scene.skyTime == .night
+        let isOriginal = scene.season == .summer && scene.skyTime == .sunset
+        let hasLeaves = scene.season == .spring || scene.season == .autumn
+
         var seed: Int64 = 177
         func nextRandom() -> Double {
             seed = (seed * 16807) % 2_147_483_647
             return Double(seed) / 2_147_483_647.0
         }
 
+        // 1. lighting(): stars
         var builtStars: [Star] = []
-        builtStars.reserveCapacity(61)
-        for _ in 0..<61 {
+        builtStars.reserveCapacity(starCount)
+        let starMaxY = isNight ? 310.0 : 225.0
+        let starRadiusSpan = isNight ? 1.0 : 0.66
+        let starOpacitySpan = isNight ? 0.84 : 0.5
+        for _ in 0..<starCount {
             builtStars.append(
                 Star(
                     x: nextRandom() * 390.0,
-                    y: nextRandom() * 225.0,
-                    radius: 0.35 + nextRandom() * 0.66,
-                    opacity: 0.1 + nextRandom() * 0.5
+                    y: nextRandom() * starMaxY,
+                    radius: 0.35 + nextRandom() * starRadiusSpan,
+                    opacity: 0.1 + nextRandom() * starOpacitySpan
                 )
             )
         }
         self.stars = builtStars
 
-        var builtClouds: [CloudStreak] = []
-        builtClouds.reserveCapacity(13)
-        for _ in 0..<13 {
-            builtClouds.append(
-                CloudStreak(
-                    x: nextRandom() * 350.0,
-                    y: 236.0 + nextRandom() * 81.0,
-                    width: 32.0 + nextRandom() * 98.0,
-                    height: 0.45 + nextRandom() * 1.4
+        // 2. lighting(): daytime clouds + birds, or twilight cloud streaks
+        var builtDayClouds: [DayCloud] = []
+        var builtBirds: [Bird] = []
+        var builtStreaks: [CloudStreak] = []
+        if isDay {
+            let shift: Double =
+                scene.skyTime == .morning ? 65.0 : scene.skyTime == .afternoon ? -80.0 : 0.0
+            builtDayClouds.reserveCapacity(6)
+            for i in 0..<6 {
+                builtDayClouds.append(
+                    DayCloud(
+                        x: -93.0 + Double(i) * 81.0 + shift,
+                        y: 235.0 + nextRandom() * 55.0,
+                        scale: 0.46 + nextRandom() * 0.76
+                    )
                 )
-            )
+            }
+            let birdStartX: Double = scene.skyTime == .morning ? 256.0 : 91.0
+            builtBirds.reserveCapacity(5)
+            for i in 0..<5 {
+                builtBirds.append(
+                    Bird(
+                        x: birdStartX + Double(i) * 13.0,
+                        y: 245.0 + Double(abs(2 - i)) * 5.0 + nextRandom() * 5.0,
+                        scale: 0.52 + nextRandom() * 0.64
+                    )
+                )
+            }
+        } else if !isNight {
+            builtStreaks.reserveCapacity(13)
+            for _ in 0..<13 {
+                builtStreaks.append(
+                    CloudStreak(
+                        x: nextRandom() * 350.0,
+                        y: 236.0 + nextRandom() * 81.0,
+                        width: 32.0 + nextRandom() * 98.0,
+                        height: 0.45 + nextRandom() * 1.4
+                    )
+                )
+            }
         }
-        self.cloudStreaks = builtClouds
+        self.dayClouds = builtDayClouds
+        self.birds = builtBirds
+        self.cloudStreaks = builtStreaks
 
+        // 3. Five mountain ridges
         func buildRidge(_ points: [(Double, Double)], roughness: Double) -> Path {
             var path = Path()
             path.move(to: CGPoint(x: -2, y: 470))
@@ -353,88 +806,242 @@ struct HorizonArtworkGeometry: Sendable {
             ),
         ]
 
+        // 4. Seasonal edge framing: canopy (Spring/Autumn) or evergreens (non-original Summer/Winter)
+        var builtCanopyLeft: [CanopyDot] = []
+        var builtCanopyRight: [CanopyDot] = []
+        var builtEvergreens: [EvergreenTree] = []
+        if !isOriginal {
+            if hasLeaves {
+                let isSpring = scene.season == .spring
+                let clusters: [(Double, Double, Double)] = [
+                    (10, 348, 1.25),
+                    (33, 315, 1.1),
+                    (68, 328, 0.77),
+                    (89, 311, 0.56),
+                    (53, 366, 0.69),
+                    (80, 354, 0.44),
+                ]
+                builtCanopyLeft.reserveCapacity(clusters.count * 65)
+                builtCanopyRight.reserveCapacity(clusters.count * 65)
+                for side in 0..<2 {
+                    let mirrored = side == 1
+                    for (cx, cy, size) in clusters {
+                        for _ in 0..<45 {
+                            let angle = nextRandom() * Double.pi * 2.0
+                            let radial = sqrt(nextRandom())
+                            let u = radial * cos(angle) * 23.0
+                            let v = radial * sin(angle) * 16.0
+                            let level = max(0, min(3, Int(floor((v + 16.0) / 10.0 + nextRandom() * 0.8))))
+                            let radius = (isSpring ? 3.4 : 4.5) + nextRandom() * 3.8
+                            let px = cx + u * size
+                            let py = cy + v * size
+                            let r = radius * size
+                            let dot =
+                                mirrored
+                                ? CanopyDot(
+                                    x: 390.0 - 0.79 * px,
+                                    y: 0.9 * (py + 48.0),
+                                    rx: r * 0.79,
+                                    ry: r * 0.9,
+                                    level: level
+                                )
+                                : CanopyDot(x: px, y: py, rx: r, ry: r, level: level)
+                            if mirrored {
+                                builtCanopyRight.append(dot)
+                            } else {
+                                builtCanopyLeft.append(dot)
+                            }
+                        }
+                        for _ in 0..<20 {
+                            let u = nextRandom() * 46.0 - 23.0
+                            let v = nextRandom() * 22.0 - 15.0
+                            let radius = nextRandom() * 1.5 + 0.8
+                            let px = cx + u * size
+                            let py = cy + v * size
+                            let r = radius * size
+                            let dot =
+                                mirrored
+                                ? CanopyDot(
+                                    x: 390.0 - 0.79 * px,
+                                    y: 0.9 * (py + 48.0),
+                                    rx: r * 0.79,
+                                    ry: r * 0.9,
+                                    level: 0
+                                )
+                                : CanopyDot(x: px, y: py, rx: r, ry: r, level: 0)
+                            if mirrored {
+                                builtCanopyRight.append(dot)
+                            } else {
+                                builtCanopyLeft.append(dot)
+                            }
+                        }
+                    }
+                }
+            } else {
+                builtEvergreens.reserveCapacity(30)
+                for side in 0..<2 {
+                    let mirrored = side == 1
+                    for j in 0..<12 {
+                        builtEvergreens.append(
+                            EvergreenTree(
+                                x: Double(j * 8),
+                                y: 377.0 + nextRandom() * 15.0,
+                                scale: 0.15 + nextRandom() * 0.35,
+                                mirrored: mirrored,
+                                shade: .hill3
+                            )
+                        )
+                    }
+                    builtEvergreens.append(
+                        EvergreenTree(x: 49, y: 404, scale: 0.68, mirrored: mirrored, shade: .hill4)
+                    )
+                    builtEvergreens.append(
+                        EvergreenTree(
+                            x: 11, y: 426, scale: mirrored ? 1.24 : 1.04, mirrored: mirrored, shade: .deepNavy
+                        )
+                    )
+                    builtEvergreens.append(
+                        EvergreenTree(x: 73, y: 399, scale: 0.39, mirrored: mirrored, shade: .darkSlate)
+                    )
+                }
+            }
+        }
+        self.canopyLeftDots = builtCanopyLeft
+        self.canopyRightDots = builtCanopyRight
+        self.evergreenTrees = builtEvergreens
+
+        // 5. Valley foreground dots (non-day only)
         var builtDots: [ForegroundDot] = []
-        builtDots.reserveCapacity(55)
-        for _ in 0..<55 {
-            let x = nextRandom() * 390.0
-            let y = 360.0 + nextRandom() * 15.0 - abs(x - 180.0) * 0.095
-            builtDots.append(
-                ForegroundDot(
-                    x: x,
-                    y: y,
-                    radius: 0.35 + nextRandom() * 0.85,
-                    opacity: 0.32 + nextRandom() * 0.64
+        if !isDay {
+            builtDots.reserveCapacity(55)
+            for _ in 0..<55 {
+                let x = nextRandom() * 390.0
+                let y = 360.0 + nextRandom() * 15.0 - abs(x - 180.0) * 0.095
+                builtDots.append(
+                    ForegroundDot(
+                        x: x,
+                        y: y,
+                        radius: 0.35 + nextRandom() * 0.85,
+                        opacity: 0.32 + nextRandom() * 0.64
+                    )
                 )
-            )
+            }
         }
         self.foregroundDots = builtDots
 
-        var builtFireflies: [Firefly] = []
-        builtFireflies.reserveCapacity(18)
-        for _ in 0..<18 {
-            builtFireflies.append(
-                Firefly(
-                    x: nextRandom() * 420.0 - 35.0,
-                    y: 365.0 + nextRandom() * 84.0
+        // 6. particlesForSeason()
+        let isSummer = scene.season == .summer
+        let isWinter = scene.season == .winter
+        let particleCount = isWinter ? 56 : isSummer ? 18 : 23
+        var builtParticles: [SeasonalParticle] = []
+        builtParticles.reserveCapacity(particleCount)
+        for i in 0..<particleCount {
+            let rawX = nextRandom() * 420.0 - 35.0
+            let rawY =
+                isSummer
+                ? 365.0 + nextRandom() * 84.0
+                : isWinter ? 276.0 + nextRandom() * 40.0 : 300.0 + nextRandom() * 17.0
+            let delay = (nextRandom() * 12.0 * 100.0).rounded() / 100.0
+            let duration = ((4.0 + nextRandom() * 6.0) * 100.0).rounded() / 100.0
+            let radius = isWinter ? (0.6 + nextRandom() * 1.4) : 0.0
+            builtParticles.append(
+                SeasonalParticle(
+                    x: floor(rawX + 0.5),
+                    y: floor(rawY + 0.5),
+                    delay: delay,
+                    duration: duration,
+                    radius: radius,
+                    colorIndex: i % 3
                 )
             )
         }
-        self.fireflies = builtFireflies
+        self.particles = builtParticles
+        self.fireflies = isSummer ? builtParticles.map { Firefly(x: $0.x, y: $0.y) } : []
+        self.trailGlowPath = Self.sharedTrailGlowPath
+        self.trailFillPath = Self.sharedTrailFillPath
+    }
+}
 
-        var glow = Path()
-        glow.move(to: CGPoint(x: 248, y: 347))
-        glow.addCurve(
-            to: CGPoint(x: 206, y: 367),
-            control1: CGPoint(x: 192, y: 357),
-            control2: CGPoint(x: 323, y: 357)
-        )
-        glow.addCurve(
-            to: CGPoint(x: 164, y: 390),
-            control1: CGPoint(x: 89, y: 377),
-            control2: CGPoint(x: 85, y: 384)
-        )
-        glow.addCurve(
-            to: CGPoint(x: 81, y: 446),
-            control1: CGPoint(x: 243, y: 396),
-            control2: CGPoint(x: 310, y: 408)
-        )
-        self.trailGlowPath = glow
+private enum HorizonMotion {
+    static func positiveMod(_ value: Double, _ period: Double) -> Double {
+        let remainder = value.truncatingRemainder(dividingBy: period)
+        return remainder < 0 ? remainder + period : remainder
+    }
 
-        var fill = Path()
-        fill.move(to: CGPoint(x: 248, y: 347))
-        fill.addCurve(
-            to: CGPoint(x: 206, y: 367),
-            control1: CGPoint(x: 192, y: 357),
-            control2: CGPoint(x: 323, y: 357)
-        )
-        fill.addCurve(
-            to: CGPoint(x: 164, y: 390),
-            control1: CGPoint(x: 89, y: 377),
-            control2: CGPoint(x: 85, y: 384)
-        )
-        fill.addCurve(
-            to: CGPoint(x: 94, y: 448),
-            control1: CGPoint(x: 243, y: 396),
-            control2: CGPoint(x: 310, y: 408)
-        )
-        fill.addLine(to: CGPoint(x: 80, y: 451))
-        fill.addCurve(
-            to: CGPoint(x: 158, y: 393),
-            control1: CGPoint(x: 310, y: 410),
-            control2: CGPoint(x: 215, y: 398)
-        )
-        fill.addCurve(
-            to: CGPoint(x: 205, y: 366),
-            control1: CGPoint(x: 101, y: 388),
-            control2: CGPoint(x: 86, y: 376)
-        )
-        fill.addCurve(
-            to: CGPoint(x: 248, y: 347),
-            control1: CGPoint(x: 324, y: 356),
-            control2: CGPoint(x: 191, y: 357)
-        )
-        fill.closeSubpath()
-        self.trailFillPath = fill
+    /// CSS `ease-in-out` (`cubic-bezier(0.42, 0, 0.58, 1)`).
+    static func easeInOut(_ x: Double) -> Double {
+        let clamped = max(0.0, min(1.0, x))
+        var t = clamped
+        for _ in 0..<5 {
+            let inv = 1.0 - t
+            let bx = 3.0 * inv * inv * t * 0.42 + 3.0 * inv * t * t * 0.58 + t * t * t
+            let dbx = 3.0 * inv * inv * 0.42 + 6.0 * inv * t * (0.58 - 0.42) + 3.0 * t * t * (1.0 - 0.58)
+            if abs(dbx) < 1e-6 { break }
+            t = max(0.0, min(1.0, t - (bx - clamped) / dbx))
+        }
+        let inv = 1.0 - t
+        return 3.0 * inv * t * t + t * t * t
+    }
+
+    static func alternateEased(_ time: Double, duration: Double) -> Double {
+        let cycle = positiveMod(time, duration * 2.0) / duration
+        let triangle = cycle <= 1.0 ? cycle : 2.0 - cycle
+        return easeInOut(triangle)
+    }
+
+    static func fallState(
+        phase: Double,
+        delay: Double,
+        duration: Double
+    ) -> (dx: Double, dy: Double, angleRad: Double, opacity: Double) {
+        let p = positiveMod(phase + delay, duration) / duration
+        let opacity: Double
+        if p < 0.17 {
+            opacity = 0.95 * (p / 0.17)
+        } else if p < 0.70 {
+            opacity = 0.95 + (0.83 - 0.95) * ((p - 0.17) / (0.70 - 0.17))
+        } else {
+            opacity = 0.83 * ((1.0 - p) / 0.30)
+        }
+
+        let dx: Double
+        let dy: Double
+        let degrees: Double
+        if p < 0.42 {
+            let u = p / 0.42
+            dx = 19.0 * u
+            dy = 61.0 * u
+            degrees = 145.0 * u
+        } else if p < 0.70 {
+            let u = (p - 0.42) / (0.70 - 0.42)
+            dx = 19.0 + (9.0 - 19.0) * u
+            dy = 61.0 + (99.0 - 61.0) * u
+            degrees = 145.0 + (247.0 - 145.0) * u
+        } else {
+            let u = (p - 0.70) / 0.30
+            dx = 9.0 + (41.0 - 9.0) * u
+            dy = 99.0 + (148.0 - 99.0) * u
+            degrees = 247.0 + (385.0 - 247.0) * u
+        }
+        return (dx, dy, degrees * Double.pi / 180.0, opacity)
+    }
+
+    static func flickerState(
+        phase: Double,
+        delay: Double,
+        duration: Double
+    ) -> (dx: Double, dy: Double, opacity: Double) {
+        let p = positiveMod(phase + delay, duration) / duration
+        if p < 0.35 {
+            let e = easeInOut(p / 0.35)
+            return (8.0 * e, -11.0 * e, e)
+        } else if p < 0.75 {
+            let e = easeInOut((p - 0.35) / 0.40)
+            return (8.0 + (-7.0 - 8.0) * e, -11.0 + (-25.0 - (-11.0)) * e, 1.0 + (0.44 - 1.0) * e)
+        } else {
+            let e = easeInOut((p - 0.75) / 0.25)
+            return (-7.0 * (1.0 - e), -25.0 * (1.0 - e), 0.44 * (1.0 - e))
+        }
     }
 }
 
@@ -484,23 +1091,33 @@ public struct RideHorizonBackdrop: View, Equatable {
 
     @ViewBuilder
     public var body: some View {
-        if reduceMotion || isStale || animationPhase != nil {
-            backdropCanvas(phase: 0.0)
+        if reduceMotion {
+            backdropCanvas(phase: 0.0, isReducedMotion: true)
+                .accessibilityHidden(true)
+        } else if isStale {
+            backdropCanvas(phase: 0.0, isReducedMotion: false)
+                .accessibilityHidden(true)
+        } else if let animationPhase {
+            backdropCanvas(phase: animationPhase, isReducedMotion: false)
                 .accessibilityHidden(true)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                backdropCanvas(phase: timeline.date.timeIntervalSinceReferenceDate)
+                backdropCanvas(
+                    phase: timeline.date.timeIntervalSinceReferenceDate,
+                    isReducedMotion: false
+                )
             }
             .accessibilityHidden(true)
         }
     }
 
-    private func backdropCanvas(phase: Double) -> some View {
+    private func backdropCanvas(phase: Double, isReducedMotion: Bool) -> some View {
         Canvas(rendersAsynchronously: false) { context, size in
             guard size.width > 0, size.height > 0 else { return }
 
-            let geometry = HorizonArtworkGeometry.shared
+            let geometry = HorizonArtworkGeometry.forScene(scene)
             let palette = RideHorizonSceneColors.resolve(scene, isStale: isStale)
+            let sat = isStale ? 0.18 : 1.0
             let scaleX = size.width / HorizonArtworkGeometry.referenceWidth
             let ridgeScaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
             let uniformScale = min(scaleX, ridgeScaleY)
@@ -513,214 +1130,10 @@ public struct RideHorizonBackdrop: View, Equatable {
                 CGPoint(x: point.x * scaleX, y: mapY(point.y))
             }
 
-            func refRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-                CGRect(x: x * scaleX, y: mapY(Double(y + h)), width: w * scaleX, height: h * ridgeScaleY)
-            }
-            func ellipse(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> Path {
-                let center = mapPoint(CGPoint(x: x, y: y))
-                let r = radius * uniformScale
-                return Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-            }
-            func polygon(_ points: [CGPoint]) -> Path {
-                var path = Path()
-                guard let first = points.first else { return path }
-                path.move(to: mapPoint(first))
-                for point in points.dropFirst() { path.addLine(to: mapPoint(point)) }
-                path.closeSubpath()
-                return path
-            }
-            func seeded(_ seed: inout UInt64) -> Double {
-                seed = (seed &* 16807) % 2_147_483_647
-                return Double(seed) / 2_147_483_647
+            func hexColor(_ hex: String, opacity: Double = 1.0) -> Color {
+                RideHorizonSceneColors.color(hex: hex, saturation: sat).opacity(opacity)
             }
 
-            context.fill(
-                Path(CGRect(origin: .zero, size: size)),
-                with: .color(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255)))
-
-            let skyRect = CGRect(x: 0, y: 0, width: size.width, height: max(1, mapY(358)))
-            context.fill(
-                Path(skyRect),
-                with: .linearGradient(
-                    Gradient(
-                        stops: zip(palette.sky, [0.0, 0.25, 0.61, 0.82, 1.0]).map {
-                            .init(color: $0.0, location: $0.1)
-                        }),
-                    startPoint: CGPoint(x: 0, y: 0),
-                    endPoint: CGPoint(x: 0, y: skyRect.maxY)
-                )
-            )
-
-            if palette.isNight && scene.season == .winter {
-                let auroraColors = [
-                    Color(red: 0x63 / 255, green: 1, blue: 0xee / 255).opacity(0),
-                    Color(red: 0x58 / 255, green: 1, blue: 0xd9 / 255).opacity(0.58),
-                    Color(red: 0xb2 / 255, green: 1, blue: 0xe3 / 255).opacity(0.58),
-                ]
-                let aurora = Gradient(colors: auroraColors)
-                var first = Path()
-                first.move(to: mapPoint(CGPoint(x: -15, y: 75)))
-                first.addQuadCurve(to: mapPoint(CGPoint(x: 146, y: 115)), control: mapPoint(CGPoint(x: 70, y: 52)))
-                first.addQuadCurve(to: mapPoint(CGPoint(x: 404, y: 38)), control: mapPoint(CGPoint(x: 270, y: 178)))
-                first.addLine(to: mapPoint(CGPoint(x: 402, y: 156)))
-                first.addCurve(
-                    to: mapPoint(CGPoint(x: 194, y: 205)), control1: mapPoint(CGPoint(x: 310, y: 172)),
-                    control2: mapPoint(CGPoint(x: 267, y: 218)))
-                first.addQuadCurve(to: mapPoint(CGPoint(x: -15, y: 164)), control: mapPoint(CGPoint(x: 98, y: 98)))
-                first.closeSubpath()
-                var second = Path()
-                second.move(to: mapPoint(CGPoint(x: -10, y: 114)))
-                second.addCurve(
-                    to: mapPoint(CGPoint(x: 400, y: 126)), control1: mapPoint(CGPoint(x: 119, y: 50)),
-                    control2: mapPoint(CGPoint(x: 141, y: 255)))
-                second.addLine(to: mapPoint(CGPoint(x: 400, y: 194)))
-                second.addQuadCurve(
-                    to: mapPoint(CGPoint(x: 154, y: 208)), control: mapPoint(CGPoint(x: 279, y: 267)))
-                second.addQuadCurve(
-                    to: mapPoint(CGPoint(x: -10, y: 213)), control: mapPoint(CGPoint(x: 40, y: 180)))
-                second.closeSubpath()
-                context.drawLayer { layer in
-                    layer.opacity = 0.6 + 0.3 * sin(2 * .pi * phase / 6)
-                    layer.addFilter(.blur(radius: 13 * uniformScale))
-                    layer.fill(
-                        first,
-                        with: .linearGradient(
-                            aurora, startPoint: mapPoint(CGPoint(x: 0, y: 75)),
-                            endPoint: mapPoint(CGPoint(x: 0, y: 205))))
-                    layer.fill(
-                        second,
-                        with: .linearGradient(
-                            aurora, startPoint: mapPoint(CGPoint(x: 0, y: 114)),
-                            endPoint: mapPoint(CGPoint(x: 0, y: 213))))
-                }
-            }
-
-            let (cx, cy, celestialRadius) = palette.celestial
-            let celestialCenter = mapPoint(CGPoint(x: cx, y: cy + (palette.isOriginal ? 11 : 0)))
-            let haloCenter = celestialCenter
-            let haloRadius = (palette.isOriginal ? 176 : celestialRadius * 3.1) * uniformScale
-            let haloRect = CGRect(
-                x: haloCenter.x - haloRadius,
-                y: haloCenter.y - haloRadius,
-                width: haloRadius * 2,
-                height: haloRadius * 2
-            )
-            let haloColors =
-                (palette.isNight || scene.skyTime == .dawn || scene.skyTime == .dusk)
-                ? [Color(red: 0x98 / 255, green: 0xc9 / 255, blue: 1).opacity(0.43), Color.clear]
-                : palette.isDay
-                    ? [Color(red: 1, green: 1, blue: 0xed / 255).opacity(0.87), Color.clear]
-                    : [
-                        Color(red: 1, green: 0xe9 / 255, blue: 0x97 / 255).opacity(0.87),
-                        Color(red: 0xff / 255, green: 0x93 / 255, blue: 0x45 / 255).opacity(0),
-                    ]
-            context.fill(
-                Path(ellipseIn: haloRect),
-                with: .radialGradient(
-                    Gradient(colors: haloColors),
-                    center: haloCenter,
-                    startRadius: 0,
-                    endRadius: haloRadius
-                )
-            )
-
-            var randomSeed: UInt64 = 177
-            let starMaxY = palette.isNight ? 310.0 : 225.0
-            for starIndex in 0..<palette.stars {
-                let x = seeded(&randomSeed) * 390
-                let y = seeded(&randomSeed) * starMaxY
-                let radius = 0.35 + seeded(&randomSeed) * (palette.isNight ? 1.0 : 0.66)
-                let opacity = 0.39 + 0.61 * (0.5 + 0.5 * sin(2 * .pi * phase / 4 + Double(starIndex)))
-                let r = max(0.35, radius * uniformScale)
-                let rect = CGRect(
-                    x: x * scaleX - r,
-                    y: mapY(y) - r,
-                    width: r * 2,
-                    height: r * 2
-                )
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .color(
-                        Color.white.opacity(opacity))
-                )
-            }
-
-            let isCrescent = scene.skyTime == .dawn || scene.skyTime == .dusk
-            if isCrescent {
-                var moon = Path()
-                let r = celestialRadius * uniformScale
-                moon.move(to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - r))
-                moon.addArc(
-                    center: celestialCenter, radius: r, startAngle: .degrees(-90), endAngle: .degrees(180),
-                    clockwise: false)
-                moon.addQuadCurve(
-                    to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - r),
-                    control: CGPoint(x: celestialCenter.x + r * 0.4, y: celestialCenter.y + r * 0.15))
-                if scene.skyTime == .dawn {
-                    moon = moon.applying(
-                        CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * celestialCenter.x, ty: 0))
-                }
-                context.fill(moon, with: .color(Color(red: 0xff / 255, green: 0xf7 / 255, blue: 0xdf / 255)))
-            } else {
-                let radius = celestialRadius * uniformScale
-                let rect = CGRect(
-                    x: celestialCenter.x - radius, y: celestialCenter.y - radius, width: radius * 2,
-                    height: radius * 2)
-                let colors: [Color] =
-                    palette.isNight
-                    ? [
-                        .white, Color(red: 0xd4 / 255, green: 0xed / 255, blue: 1),
-                        Color(red: 0xb5 / 255, green: 0xd6 / 255, blue: 1),
-                    ]
-                    : palette.isDay
-                        ? [.white, Color(red: 1, green: 0xfd / 255, blue: 0xe5 / 255)] : RideHorizonTheme.sunColors
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .linearGradient(
-                        Gradient(colors: colors), startPoint: CGPoint(x: rect.midX, y: rect.minY),
-                        endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
-            }
-
-            if palette.isDay {
-                let drift = CGFloat(16 * sin(2 * .pi * phase / 14))
-                for i in 0..<6 {
-                    let x =
-                        CGFloat(-93 + i * 81)
-                        + (scene.skyTime == .morning ? 65 : scene.skyTime == .afternoon ? -80 : 0) + drift
-                    let y = CGFloat(235 + (i * 37 % 55))
-                    for (dx, dy, rx, ry) in [(0, 0, 28, 10), (18, -7, 24, 14), (42, -2, 35, 11), (65, 0, 25, 8)] {
-                        context.fill(
-                            ellipse(x + CGFloat(dx), y + CGFloat(dy), CGFloat(max(rx, ry))),
-                            with: .color(Color.white.opacity(0.77)))
-                    }
-                }
-                for i in 0..<5 {
-                    var bird = Path()
-                    let x = CGFloat((scene.skyTime == .morning ? 256 : 91) + i * 13)
-                    let y = CGFloat(245 + abs(2 - i) * 5)
-                    bird.move(to: mapPoint(CGPoint(x: x - 7, y: y - 2)))
-                    bird.addQuadCurve(
-                        to: mapPoint(CGPoint(x: x, y: y + 2)), control: mapPoint(CGPoint(x: x - 2, y: y - 3)))
-                    bird.addQuadCurve(
-                        to: mapPoint(CGPoint(x: x + 8, y: y - 2)), control: mapPoint(CGPoint(x: x + 3, y: y - 3)))
-                    context.stroke(
-                        bird, with: .color(Color(red: 0x29 / 255, green: 0x41 / 255, blue: 0x5a / 255)),
-                        lineWidth: 1.4 * scaleX)
-                }
-            } else if !palette.isNight {
-                for i in 0..<13 {
-                    let x = CGFloat(Int(seeded(&randomSeed) * 350))
-                    let y = CGFloat(236 + Int(seeded(&randomSeed) * 81))
-                    let w = CGFloat(32 + Int(seeded(&randomSeed) * 98))
-                    let h = CGFloat(0.45 + seeded(&randomSeed) * 1.4)
-                    let driftX = CGFloat(16 * sin(2 * .pi * phase / 14 + Double(i)))
-                    context.fill(
-                        Path(roundedRect: refRect(x + driftX, y, w, h), cornerRadius: 1),
-                        with: .color(Color(red: 1, green: 0xf1 / 255, blue: 0xbe / 255).opacity(0.28)))
-                }
-            }
-
-            // Transform for mountain ridges and foreground trail mapped cleanly to the bottom of the scenic band.
             let ridgeTransform = CGAffineTransform(
                 a: scaleX,
                 b: 0,
@@ -730,247 +1143,349 @@ public struct RideHorizonBackdrop: View, Equatable {
                 ty: size.height - HorizonArtworkGeometry.referenceHeight * ridgeScaleY
             )
 
-            for (index, color) in palette.hills.prefix(4).enumerated() {
-                let transformed = geometry.ridgePaths[index].applying(ridgeTransform)
-                context.fill(transformed, with: .color(color))
+            // Base canvas fill (#121019).
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .color(RideHorizonTheme.canvas)
+            )
+
+            // Sky gradient (day uses evenly spaced stops; non-day uses [0, 0.25, 0.61, 0.82, 1]).
+            let skyLocations = palette.isDay ? [0.0, 0.25, 0.5, 0.75, 1.0] : [0.0, 0.25, 0.61, 0.82, 1.0]
+            let skyRect = CGRect(x: 0, y: 0, width: size.width, height: max(1, mapY(358)))
+            context.fill(
+                Path(skyRect),
+                with: .linearGradient(
+                    Gradient(stops: zip(palette.sky, skyLocations).map { .init(color: $0.0, location: $0.1) }),
+                    startPoint: CGPoint(x: 0, y: 0),
+                    endPoint: CGPoint(x: 0, y: skyRect.maxY)
+                )
+            )
+
+            // Celestial halo.
+            let (cx, cy, celestialRadius) = palette.celestial
+            let isCrescent = scene.skyTime == .dawn || scene.skyTime == .dusk
+            let isMoon = isCrescent || palette.isNight
+            let haloCenter = mapPoint(CGPoint(x: cx, y: cy + (palette.isOriginal ? 11 : 0)))
+            let haloRadius = (palette.isOriginal ? 176 : celestialRadius * 3.1) * uniformScale
+            let haloRect = CGRect(
+                x: haloCenter.x - haloRadius,
+                y: haloCenter.y - haloRadius,
+                width: haloRadius * 2,
+                height: haloRadius * 2
+            )
+            let haloInnerHex = isMoon ? "#98c9ff" : palette.isDay ? "#ffffed" : "#ffe997"
+            let haloOuterHex = isMoon ? "#89a9ff" : palette.isDay ? "#fffbe0" : "#ff9345"
+            context.fill(
+                Path(ellipseIn: haloRect),
+                with: .radialGradient(
+                    Gradient(colors: [
+                        hexColor(haloInnerHex, opacity: isMoon ? 0.43 : 0.87),
+                        hexColor(haloOuterHex, opacity: 0.0),
+                    ]),
+                    center: haloCenter,
+                    startRadius: 0,
+                    endRadius: haloRadius
+                )
+            )
+
+            // Winter Night dual aurora ribbons with staggered -3s veil motion.
+            if palette.isNight && scene.season == .winter {
+                let auroraGradient = Gradient(colors: [
+                    hexColor("#63ffee", opacity: 0.0),
+                    hexColor("#58ffd9", opacity: Double(0x94) / 255.0),
+                    hexColor("#b2ffe3", opacity: Double(0x93) / 255.0),
+                ])
+                let ribbons: [(Path, Double, Double)] = [
+                    (HorizonArtworkGeometry.auroraPrimaryPath, 0.64, 0.0),
+                    (HorizonArtworkGeometry.auroraSecondaryPath, 0.45, 3.0),
+                ]
+                for (ribbonPath, baseOpacity, delayOffset) in ribbons {
+                    let ribbonTransform: CGAffineTransform
+                    let ribbonOpacity: Double
+                    if isReducedMotion {
+                        ribbonTransform = ridgeTransform
+                        ribbonOpacity = baseOpacity
+                    } else {
+                        let e = HorizonMotion.alternateEased(phase + delayOffset, duration: 6.0)
+                        let tx = -8.0 + 11.0 * e
+                        let ty = -5.0 + 15.0 * e
+                        let skewRad = (-2.0 + 4.0 * e) * Double.pi / 180.0
+                        let veil = CGAffineTransform(
+                            a: 1, b: tan(skewRad), c: 0, d: 1, tx: tx, ty: ty
+                        )
+                        ribbonTransform = veil.concatenating(ridgeTransform)
+                        ribbonOpacity = baseOpacity * (0.32 + 0.55 * e)
+                    }
+                    let transformed = ribbonPath.applying(ribbonTransform)
+                    let bounds = transformed.boundingRect
+                    context.drawLayer { layer in
+                        layer.opacity = ribbonOpacity
+                        layer.addFilter(.blur(radius: 5.0 * uniformScale))
+                        layer.fill(
+                            transformed,
+                            with: .linearGradient(
+                                auroraGradient,
+                                startPoint: CGPoint(x: bounds.midX, y: bounds.minY),
+                                endPoint: CGPoint(x: bounds.midX, y: bounds.maxY)
+                            )
+                        )
+                    }
+                }
             }
 
+            // Starfield with .starlight group twinkle.
+            if !geometry.stars.isEmpty {
+                let twinkleOpacity =
+                    isReducedMotion ? 1.0 : (0.39 + 0.61 * HorizonMotion.alternateEased(phase, duration: 4.0))
+                for star in geometry.stars {
+                    let r = max(0.35, star.radius * uniformScale)
+                    let rect = CGRect(
+                        x: star.x * scaleX - r,
+                        y: mapY(star.y) - r,
+                        width: r * 2,
+                        height: r * 2
+                    )
+                    context.fill(
+                        Path(ellipseIn: rect),
+                        with: .color(Color.white.opacity(star.opacity * twinkleOpacity))
+                    )
+                }
+            }
+
+            // Celestial body: Dawn/Dusk crescent moon or full sun/moon disc at exact (cx, cy).
+            let celestialCenter = mapPoint(CGPoint(x: cx, y: cy))
+            let celestialR = celestialRadius * uniformScale
+            if isCrescent {
+                var moon = Path()
+                moon.move(to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - celestialR))
+                moon.addArc(
+                    center: celestialCenter,
+                    radius: celestialR,
+                    startAngle: .degrees(-90),
+                    endAngle: .degrees(180),
+                    clockwise: false
+                )
+                moon.addQuadCurve(
+                    to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - celestialR),
+                    control: CGPoint(
+                        x: celestialCenter.x + celestialR * 0.4,
+                        y: celestialCenter.y + celestialR * 0.15
+                    )
+                )
+                moon.closeSubpath()
+                if scene.skyTime == .dawn {
+                    moon = moon.applying(
+                        CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * celestialCenter.x, ty: 0)
+                    )
+                }
+                context.fill(moon, with: .color(hexColor("#fff7df")))
+            } else {
+                let rect = CGRect(
+                    x: celestialCenter.x - celestialR,
+                    y: celestialCenter.y - celestialR,
+                    width: celestialR * 2,
+                    height: celestialR * 2
+                )
+                let discColors: [Color] =
+                    isMoon
+                    ? [hexColor("#ffffff"), hexColor("#d4edff"), hexColor("#b5d6ff")]
+                    : palette.isDay
+                        ? [hexColor("#ffffff"), hexColor("#fffde5")]
+                        : [hexColor("#fffecd"), hexColor("#ffe5a1"), hexColor("#ffa36a")]
+                context.fill(
+                    Path(ellipseIn: rect),
+                    with: .linearGradient(
+                        Gradient(colors: discColors),
+                        startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                        endPoint: CGPoint(x: rect.midX, y: rect.maxY)
+                    )
+                )
+            }
+
+            // Daytime clouds + birds, or twilight cloud streaks with .sky-drift motion.
+            let skyDriftX =
+                isReducedMotion ? 0.0 : (-15.0 + 35.0 * HorizonMotion.alternateEased(phase, duration: 14.0))
+            if palette.isDay {
+                let cloudFill = hexColor("#fffefa", opacity: 0.77)
+                for cloud in geometry.dayClouds {
+                    let cloudTransform = CGAffineTransform(translationX: cloud.x + skyDriftX, y: cloud.y)
+                        .scaledBy(x: cloud.scale, y: cloud.scale)
+                        .concatenating(ridgeTransform)
+                    context.fill(HorizonArtworkGeometry.cloudPuffPath.applying(cloudTransform), with: .color(cloudFill))
+                }
+                let birdStroke = hexColor("#29415a")
+                for bird in geometry.birds {
+                    let birdTransform = CGAffineTransform(translationX: bird.x, y: bird.y)
+                        .scaledBy(x: bird.scale, y: bird.scale)
+                        .concatenating(ridgeTransform)
+                    context.stroke(
+                        HorizonArtworkGeometry.birdPath.applying(birdTransform),
+                        with: .color(birdStroke),
+                        style: StrokeStyle(lineWidth: 1.4 * bird.scale * uniformScale)
+                    )
+                }
+            } else if !palette.isNight {
+                let streakFill = hexColor("#fff1be", opacity: 0.28)
+                let cornerRadius = 1.0 * uniformScale
+                for streak in geometry.cloudStreaks {
+                    let rect = CGRect(
+                        x: (streak.x + skyDriftX) * scaleX,
+                        y: mapY(streak.y),
+                        width: streak.width * scaleX,
+                        height: streak.height * ridgeScaleY
+                    )
+                    context.fill(Path(roundedRect: rect, cornerRadius: cornerRadius), with: .color(streakFill))
+                }
+            }
+
+            // Ridge 0 (most distant).
+            context.fill(geometry.ridgePaths[0].applying(ridgeTransform), with: .color(palette.hills[0]))
+
+            // Winter snowy alpine peaks between Ridge 0 and Ridge 1.
             if scene.season == .winter {
-                let snow =
-                    palette.isNight
-                    ? Color(red: 0x90 / 255, green: 0xb2 / 255, blue: 0xda / 255)
-                    : Color(red: 0xf4 / 255, green: 0xf8 / 255, blue: 1)
+                let snowHighlight = hexColor(palette.isNight ? "#90b2da" : "#f4f8ff")
                 context.fill(
-                    polygon([
-                        CGPoint(x: -8, y: 325), CGPoint(x: 89, y: 245), CGPoint(x: 125, y: 283),
-                        CGPoint(x: 145, y: 268), CGPoint(x: 208, y: 333), CGPoint(x: 300, y: 272),
-                        CGPoint(x: 321, y: 290), CGPoint(x: 361, y: 244), CGPoint(x: 405, y: 292),
-                        CGPoint(x: 405, y: 360), CGPoint(x: -8, y: 360),
-                    ]), with: .color(palette.hills[0]))
+                    HorizonArtworkGeometry.snowyPeaksBasePath.applying(ridgeTransform),
+                    with: .color(palette.hills[0])
+                )
                 context.fill(
-                    polygon([
-                        CGPoint(x: 42, y: 284), CGPoint(x: 89, y: 245), CGPoint(x: 125, y: 283),
-                        CGPoint(x: 100, y: 271), CGPoint(x: 106, y: 284), CGPoint(x: 82, y: 260),
-                        CGPoint(x: 78, y: 279), CGPoint(x: 73, y: 270), CGPoint(x: 125, y: 283),
-                        CGPoint(x: 145, y: 268), CGPoint(x: 176, y: 300), CGPoint(x: 145, y: 281),
-                        CGPoint(x: 137, y: 293), CGPoint(x: 139, y: 281), CGPoint(x: 272, y: 291),
-                        CGPoint(x: 300, y: 272), CGPoint(x: 321, y: 290), CGPoint(x: 296, y: 282),
-                        CGPoint(x: 292, y: 292), CGPoint(x: 288, y: 286), CGPoint(x: 321, y: 290),
-                        CGPoint(x: 361, y: 244), CGPoint(x: 392, y: 278), CGPoint(x: 365, y: 259),
-                        CGPoint(x: 358, y: 278), CGPoint(x: 354, y: 264),
-                    ]), with: .color(snow))
+                    HorizonArtworkGeometry.snowyPeaksShadowPath.applying(ridgeTransform),
+                    with: .color(palette.hills[1])
+                )
+                context.fill(
+                    HorizonArtworkGeometry.snowyPeaksHighlightPath.applying(ridgeTransform),
+                    with: .color(snowHighlight)
+                )
             }
 
+            // Ridges 1..3.
+            for index in 1..<4 {
+                context.fill(geometry.ridgePaths[index].applying(ridgeTransform), with: .color(palette.hills[index]))
+            }
+
+            // Ridge 4 (foreground slope with vertical fade into #121019).
             let nearRidge = geometry.ridgePaths[4].applying(ridgeTransform)
             let nearBounds = nearRidge.boundingRect
             context.fill(
                 nearRidge,
                 with: .linearGradient(
-                    Gradient(colors: [
-                        palette.hills[4], Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255),
-                    ]),
+                    Gradient(colors: [palette.hills[4], RideHorizonTheme.canvas]),
                     startPoint: CGPoint(x: nearBounds.midX, y: nearBounds.minY),
-                    endPoint: CGPoint(x: nearBounds.midX, y: size.height)
+                    endPoint: CGPoint(x: nearBounds.midX, y: nearBounds.maxY)
                 )
             )
 
-            // Seasonal edge framing: flowering branches in spring/autumn, evergreens otherwise.
+            // Seasonal edge framing: Spring/Autumn canopy or non-original Summer/Winter evergreens.
             if !palette.isOriginal {
-                let branchColor = Color(red: 0x21 / 255, green: 0x16 / 255, blue: 0x2a / 255)
-                for side in 0..<2 {
-                    var branch = Path()
-                    branch.move(to: mapPoint(CGPoint(x: side == 0 ? -8 : 398, y: 453)))
-                    branch.addQuadCurve(
-                        to: mapPoint(CGPoint(x: side == 0 ? 13 : 377, y: 357)),
-                        control: mapPoint(CGPoint(x: side == 0 ? 23 : 367, y: 390)))
-                    branch.addQuadCurve(
-                        to: mapPoint(CGPoint(x: side == 0 ? 34 : 356, y: 312)),
-                        control: mapPoint(CGPoint(x: side == 0 ? 15 : 375, y: 336)))
-                    context.stroke(
-                        branch, with: .color(branchColor),
-                        style: StrokeStyle(lineWidth: 15 * scaleX, lineCap: .round))
-                    if scene.season == .spring || scene.season == .autumn {
-                        let shades =
-                            scene.season == .spring
-                            ? ["#ffdfeb", "#f9a5c1", "#c45e88", "#963e69"]
-                            : ["#ffd876", "#ff972a", "#e84919", "#a32217"]
-                        for i in 0..<38 {
-                            let x = CGFloat(8 + (i * 19 % 82))
-                            let y = CGFloat(310 + (i * 29 % 67))
-                            let r = CGFloat(2 + i % 4)
-                            context.fill(
-                                ellipse(side == 0 ? x : 390 - x, y, r),
-                                with: .color(RideHorizonSceneColors.color(hex: shades[i % 4])))
-                        }
-                    } else {
-                        for i in 0..<8 {
-                            let x = CGFloat(8 + i * 9)
-                            let y = CGFloat(377 + i % 3 * 12)
-                            var pine = Path()
-                            pine.move(to: mapPoint(CGPoint(x: x, y: y - 40)))
-                            pine.addLine(to: mapPoint(CGPoint(x: x - 13, y: y)))
-                            pine.addLine(to: mapPoint(CGPoint(x: x + 13, y: y)))
-                            pine.closeSubpath()
-                            context.fill(pine, with: .color(palette.hills[3]))
-                            if scene.season == .winter {
-                                context.stroke(
-                                    pine,
-                                    with: .color(
-                                        palette.isNight
-                                            ? Color(red: 0x75 / 255, green: 0x9b / 255, blue: 0xbb / 255)
-                                            : Color(red: 0xd9 / 255, green: 0xef / 255, blue: 1)),
-                                    lineWidth: 1.3 * scaleX)
-                            }
+                if scene.season == .spring || scene.season == .autumn {
+                    let branchFill = hexColor("#21162a")
+                    let canopyLeaves = RideHorizonSceneColors.resolveCanopyLeaves(scene, isStale: isStale)
+
+                    func drawCanopySide(branch: Path, dots: [HorizonArtworkGeometry.CanopyDot]) {
+                        context.fill(branch.applying(ridgeTransform), with: .color(branchFill))
+                        for dot in dots {
+                            let center = mapPoint(CGPoint(x: dot.x, y: dot.y))
+                            let rx = dot.rx * scaleX
+                            let ry = dot.ry * ridgeScaleY
+                            let rect = CGRect(x: center.x - rx, y: center.y - ry, width: rx * 2, height: ry * 2)
+                            context.fill(Path(ellipseIn: rect), with: .color(canopyLeaves[dot.level]))
                         }
                     }
-                }
-            }
 
-            // Foreground fireflies and seasonal particles share the deterministic reference distribution.
-            for (index, dot) in geometry.foregroundDots.enumerated() where !palette.isDay {
-                let drift = (phase * (scene.season == .winter ? 2.0 : 0.4) + Double(index * 7)).truncatingRemainder(
-                    dividingBy: 390)
-                let x = (dot.x + drift).truncatingRemainder(dividingBy: 390)
-                let r = max(0.35, dot.radius * uniformScale)
-                let rect = CGRect(
-                    x: x * scaleX - r,
-                    y: mapY(dot.y) - r,
-                    width: r * 2,
-                    height: r * 2
-                )
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .color(
-                        (scene.season == .winter ? Color.white : RideHorizonTheme.foregroundDot).opacity(
-                            dot.opacity))
-                )
-            }
-
-            // Seasonal particles are deterministic and stop moving with Reduce Motion.
-            for (index, firefly) in geometry.fireflies.enumerated()
-            where scene.season == .summer {
-                let duration = 4.0 + Double(index % 7)
-                let u = 2 * Double.pi * (phase + Double(index) * 0.73) / duration
-                let opacity = 0.05 + 0.95 * (0.5 + 0.5 * sin(u))
-                let cx = (firefly.x + 8 * sin(u)) * scaleX
-                let cy = mapY(firefly.y - 14 * sin(u / 2))
-                let glowR = 4.5 * uniformScale
-                let coreR = 1.4 * uniformScale
-                let center = CGPoint(x: cx, y: cy)
-                context.fill(
-                    Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR, width: glowR * 2, height: glowR * 2)),
-                    with: .radialGradient(
-                        Gradient(colors: [
-                            RideHorizonTheme.fireflyGlow.opacity(opacity),
-                            RideHorizonTheme.fireflyGlow.opacity(0.0),
-                        ]),
-                        center: center,
-                        startRadius: 0,
-                        endRadius: glowR
+                    drawCanopySide(
+                        branch: HorizonArtworkGeometry.canopyBranchLeftPath,
+                        dots: geometry.canopyLeftDots
                     )
-                )
-                context.fill(
-                    Path(ellipseIn: CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)),
-                    with: .color(RideHorizonTheme.fireflyCore.opacity(opacity))
-                )
-            }
-            if scene.season != .summer {
-                let particleCount = scene.season == .winter ? 55 : 23
-                for (index, particle) in geometry.foregroundDots.enumerated().prefix(particleCount) {
-                    let duration = 4.0 + Double(index % 7)
-                    let progress = (phase / duration + Double(index) * 0.31).truncatingRemainder(dividingBy: 1)
-                    let fall = CGFloat(progress * 148)
-                    let point = CGPoint(
-                        x: (particle.x + 19 * sin(2 * .pi * progress)) * scaleX,
-                        y: mapY(particle.y) + fall * ridgeScaleY - CGFloat(index % 5) * 4)
-                    let radius = max(1.1, particle.radius * uniformScale * (scene.season == .winter ? 1.25 : 1.8))
-                    let color: Color =
-                        scene.season == .winter
-                        ? .white
-                        : (scene.season == .autumn
-                            ? Color(red: 0.94, green: 0.55, blue: 0.25) : Color(red: 1, green: 0.72, blue: 0.76))
-                    var particlePath = Path()
-                    if scene.season == .spring {
-                        particlePath.move(to: CGPoint(x: point.x - radius, y: point.y))
-                        particlePath.addQuadCurve(
-                            to: CGPoint(x: point.x + radius, y: point.y),
-                            control: CGPoint(x: point.x, y: point.y - radius * 1.8))
-                        particlePath.addQuadCurve(
-                            to: CGPoint(x: point.x - radius, y: point.y),
-                            control: CGPoint(x: point.x, y: point.y + radius * 0.8))
-                    } else if scene.season == .autumn {
-                        particlePath.move(to: CGPoint(x: point.x, y: point.y - radius))
-                        particlePath.addQuadCurve(
-                            to: CGPoint(x: point.x + radius, y: point.y + radius),
-                            control: CGPoint(x: point.x + radius * 1.5, y: point.y - radius * 0.5))
-                        particlePath.addQuadCurve(
-                            to: CGPoint(x: point.x - radius, y: point.y + radius),
-                            control: CGPoint(x: point.x - radius * 1.5, y: point.y + radius * 1.4))
-                        particlePath.closeSubpath()
-                    } else {
-                        particlePath = Path(
-                            ellipseIn: CGRect(
-                                x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+                    drawCanopySide(
+                        branch: HorizonArtworkGeometry.canopyBranchRightPath,
+                        dots: geometry.canopyRightDots
+                    )
+                } else {
+                    let isWinter = scene.season == .winter
+                    let frostColor = hexColor(palette.isNight ? "#759bbb" : "#d9efff")
+                    let deepNavy = hexColor("#111b28")
+                    let darkSlate = hexColor("#121625")
+
+                    for tree in geometry.evergreenTrees {
+                        let shadeColor: Color
+                        switch tree.shade {
+                        case .hill3: shadeColor = palette.hills[3]
+                        case .hill4: shadeColor = palette.hills[4]
+                        case .deepNavy: shadeColor = deepNavy
+                        case .darkSlate: shadeColor = darkSlate
+                        }
+                        let baseTransform =
+                            tree.mirrored
+                            ? CGAffineTransform(translationX: 390, y: 0).scaledBy(x: -1, y: 1)
+                            : .identity
+                        let treeTransform =
+                            baseTransform
+                            .translatedBy(x: tree.x, y: tree.y)
+                            .scaledBy(x: tree.scale, y: tree.scale)
+                            .concatenating(ridgeTransform)
+                        context.fill(
+                            HorizonArtworkGeometry.evergreenPinePath.applying(treeTransform),
+                            with: .color(shadeColor)
+                        )
+                        if isWinter {
+                            context.fill(
+                                HorizonArtworkGeometry.evergreenFrostPath.applying(treeTransform),
+                                with: .color(frostColor)
+                            )
+                        }
                     }
-                    if scene.season == .autumn {
-                        let tumble = CGAffineTransform(translationX: point.x, y: point.y)
-                            .rotated(by: CGFloat(progress * 2 * .pi))
-                            .translatedBy(x: -point.x, y: -point.y)
-                        particlePath = particlePath.applying(tumble)
-                    }
-                    context.fill(particlePath, with: .color(color.opacity(0.58)))
                 }
             }
 
-            // Seasonal S-shaped road trail.
+            // Valley foreground dots (non-day only).
+            if !palette.isDay {
+                for dot in geometry.foregroundDots {
+                    let r = max(0.35, dot.radius * uniformScale)
+                    let rect = CGRect(
+                        x: dot.x * scaleX - r,
+                        y: mapY(dot.y) - r,
+                        width: r * 2,
+                        height: r * 2
+                    )
+                    context.fill(
+                        Path(ellipseIn: rect),
+                        with: .color(hexColor("#ffc597", opacity: dot.opacity))
+                    )
+                }
+            }
+
+            // Road trail glow + filled ribbon + glowing endpoint.
             let glowPath = geometry.trailGlowPath.applying(ridgeTransform)
+            let trailGlowColor = palette.isOriginal ? hexColor("#ff805c", opacity: 0.65) : palette.accent.opacity(0.65)
             context.drawLayer { layerContext in
                 layerContext.addFilter(.blur(radius: 5.0 * uniformScale))
                 layerContext.stroke(
                     glowPath,
-                    with: .color(palette.accent.opacity(0.65 + 0.12 * sin(phase * 1.2))),
+                    with: .color(trailGlowColor),
                     style: StrokeStyle(lineWidth: 6.0 * uniformScale, lineCap: .round, lineJoin: .round)
                 )
             }
-            let travelerCycle = phase.truncatingRemainder(dividingBy: 7) / 7
-            let travelerProgress = travelerCycle * 0.93
-            let travelerLength = 0.07
-            let traveler = geometry.trailGlowPath.trimmedPath(
-                from: travelerProgress, to: min(1, travelerProgress + travelerLength)
-            ).applying(ridgeTransform)
-            let travelerOpacity = min(1, travelerCycle * 10, (1 - travelerCycle) * 7)
-            context.drawLayer { layer in
-                layer.addFilter(.blur(radius: 3.5 * uniformScale))
-                layer.stroke(
-                    traveler,
-                    with: .color(Color(red: 1, green: 0xfc / 255, blue: 0xe8 / 255).opacity(0.8 * travelerOpacity)),
-                    style: StrokeStyle(lineWidth: 6.4 * uniformScale, lineCap: .round))
-            }
-            context.stroke(
-                traveler, with: .color(Color(red: 1, green: 0xfc / 255, blue: 0xe8 / 255).opacity(travelerOpacity)),
-                style: StrokeStyle(lineWidth: 3.2 * uniformScale, lineCap: .round))
 
             let fillPath = geometry.trailFillPath.applying(ridgeTransform)
             let trailBounds = fillPath.boundingRect
+            let trailColors: [Color] =
+                palette.isOriginal
+                ? [hexColor("#fff1bf"), hexColor("#ffad79"), hexColor("#f76a58")]
+                : [hexColor("#fff6dc"), palette.accent, palette.trailHighlight]
             context.fill(
                 fillPath,
                 with: .linearGradient(
-                    Gradient(
-                        colors: palette.isOriginal
-                            ? RideHorizonTheme.trailColors
-                            : [
-                                Color(red: 1, green: 0xf6 / 255, blue: 0xdc / 255), palette.accent,
-                                palette.trailHighlight,
-                            ]),
+                    Gradient(colors: trailColors),
                     startPoint: CGPoint(x: trailBounds.midX, y: trailBounds.minY),
                     endPoint: CGPoint(x: trailBounds.midX, y: trailBounds.maxY)
                 )
             )
 
-            // Glowing endpoint dot.
             let endpoint = mapPoint(HorizonArtworkGeometry.trailEndpoint)
             let outerRadius = 11.0 * uniformScale
             let innerRadius = 5.0 * uniformScale
+            let endpointOuterColor =
+                palette.isOriginal ? hexColor("#fa7753", opacity: 0.25) : palette.accent.opacity(0.25)
             context.fill(
                 Path(
                     ellipseIn: CGRect(
@@ -980,7 +1495,7 @@ public struct RideHorizonBackdrop: View, Equatable {
                         height: outerRadius * 2
                     )
                 ),
-                with: .color(palette.accent.opacity(0.25))
+                with: .color(endpointOuterColor)
             )
             context.fill(
                 Path(
@@ -991,49 +1506,133 @@ public struct RideHorizonBackdrop: View, Equatable {
                         height: innerRadius * 2
                     )
                 ),
-                with: .color(palette.ink)
+                with: .color(hexColor("#fff5e8"))
             )
-        }
-    }
 
-    private var skyColors: [Color] {
-        switch scene.skyTime {
-        case .dawn:
-            [
-                Color(red: 0.12, green: 0.10, blue: 0.24), Color(red: 0.44, green: 0.26, blue: 0.43),
-                Color(red: 0.91, green: 0.48, blue: 0.38),
-            ]
-        case .sunrise:
-            [
-                Color(red: 0.22, green: 0.20, blue: 0.40), Color(red: 0.74, green: 0.38, blue: 0.40),
-                Color(red: 1.0, green: 0.68, blue: 0.40),
-            ]
-        case .morning:
-            [
-                Color(red: 0.24, green: 0.48, blue: 0.66), Color(red: 0.48, green: 0.68, blue: 0.76),
-                Color(red: 0.95, green: 0.76, blue: 0.57),
-            ]
-        case .noon:
-            [
-                Color(red: 0.19, green: 0.43, blue: 0.68), Color(red: 0.44, green: 0.66, blue: 0.79),
-                Color(red: 0.97, green: 0.85, blue: 0.65),
-            ]
-        case .afternoon:
-            [
-                Color(red: 0.26, green: 0.35, blue: 0.61), Color(red: 0.66, green: 0.43, blue: 0.52),
-                Color(red: 0.98, green: 0.66, blue: 0.39),
-            ]
-        case .sunset: RideHorizonTheme.skyStops.map(\.color)
-        case .dusk:
-            [
-                Color(red: 0.08, green: 0.09, blue: 0.23), Color(red: 0.26, green: 0.19, blue: 0.43),
-                Color(red: 0.61, green: 0.30, blue: 0.48),
-            ]
-        case .night:
-            [
-                Color(red: 0.025, green: 0.04, blue: 0.12), Color(red: 0.07, green: 0.11, blue: 0.25),
-                Color(red: 0.17, green: 0.20, blue: 0.34),
-            ]
+            // particlesForSeason(): Summer fireflies, Winter snow, Spring petals, Autumn maple leaves.
+            switch scene.season {
+            case .summer:
+                for particle in geometry.particles {
+                    let motion =
+                        isReducedMotion
+                        ? (dx: 0.0, dy: 0.0, opacity: 1.0)
+                        : HorizonMotion.flickerState(
+                            phase: phase, delay: particle.delay, duration: particle.duration
+                        )
+                    guard motion.opacity > 0.001 else { continue }
+                    let center = mapPoint(CGPoint(x: particle.x + motion.dx, y: particle.y + motion.dy))
+                    let haloR = 4.0 * uniformScale
+                    let coreR = 1.25 * uniformScale
+                    context.fill(
+                        Path(
+                            ellipseIn: CGRect(
+                                x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2
+                            )
+                        ),
+                        with: .color(hexColor("#ffe680", opacity: 0.2 * motion.opacity))
+                    )
+                    context.fill(
+                        Path(
+                            ellipseIn: CGRect(
+                                x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2
+                            )
+                        ),
+                        with: .color(hexColor("#fff0a6", opacity: motion.opacity))
+                    )
+                }
+            case .winter:
+                for particle in geometry.particles {
+                    let motion =
+                        isReducedMotion
+                        ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
+                        : HorizonMotion.fallState(
+                            phase: phase, delay: particle.delay, duration: particle.duration
+                        )
+                    guard motion.opacity > 0.001 else { continue }
+                    let center = mapPoint(CGPoint(x: particle.x + motion.dx, y: particle.y + motion.dy))
+                    let r = particle.radius * uniformScale
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+                        with: .color(hexColor("#f6fcff", opacity: motion.opacity))
+                    )
+                }
+            case .spring:
+                for particle in geometry.particles {
+                    let motion =
+                        isReducedMotion
+                        ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
+                        : HorizonMotion.fallState(
+                            phase: phase, delay: particle.delay, duration: particle.duration
+                        )
+                    guard motion.opacity > 0.001 else { continue }
+                    let petalTransform = CGAffineTransform(
+                        translationX: particle.x + motion.dx,
+                        y: particle.y + motion.dy
+                    )
+                    .rotated(by: motion.angleRad)
+                    .concatenating(ridgeTransform)
+                    context.fill(
+                        HorizonArtworkGeometry.springPetalPath.applying(petalTransform),
+                        with: .color(hexColor("#ffcee6", opacity: motion.opacity))
+                    )
+                }
+            case .autumn:
+                let autumnLeaves = RideHorizonSceneColors.resolveAutumnParticleLeaves(isStale: isStale)
+                for particle in geometry.particles {
+                    let motion =
+                        isReducedMotion
+                        ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
+                        : HorizonMotion.fallState(
+                            phase: phase, delay: particle.delay, duration: particle.duration
+                        )
+                    guard motion.opacity > 0.001 else { continue }
+                    let leafTransform = CGAffineTransform(
+                        translationX: particle.x + motion.dx,
+                        y: particle.y + motion.dy
+                    )
+                    .rotated(by: motion.angleRad)
+                    .concatenating(ridgeTransform)
+                    context.fill(
+                        HorizonArtworkGeometry.autumnLeafPath.applying(leafTransform),
+                        with: .color(autumnLeaves[particle.colorIndex].opacity(motion.opacity))
+                    )
+                }
+            }
+
+            // Road traveler pulse (.traveler: 7s linear, stroke-dasharray 5 95, dashoffset -95 -> 5).
+            if !isReducedMotion {
+                let p = HorizonMotion.positiveMod(phase, 7.0) / 7.0
+                let dashOffset = -95.0 + 100.0 * p
+                let trimStart = max(0.0, -dashOffset / 100.0)
+                let trimEnd = min(1.0, (-dashOffset + 5.0) / 100.0)
+                let travelerOpacity: Double
+                if p < 0.10 {
+                    travelerOpacity = 0.92 * (p / 0.10)
+                } else if p <= 0.85 {
+                    travelerOpacity = 0.92
+                } else {
+                    travelerOpacity = 0.92 * ((1.0 - p) / 0.15)
+                }
+                if trimEnd > trimStart && travelerOpacity > 0.001 {
+                    let traveler = geometry.trailGlowPath
+                        .trimmedPath(from: trimStart, to: trimEnd)
+                        .applying(ridgeTransform)
+                    context.stroke(
+                        traveler,
+                        with: .color(hexColor("#fffce8", opacity: travelerOpacity)),
+                        style: StrokeStyle(lineWidth: 2.6 * uniformScale, lineCap: .round)
+                    )
+                }
+            }
+
+            // Bottom seam clip matching rect(0, 469, 390, 32, "#121019").
+            let seamTop = mapY(469)
+            if seamTop < size.height {
+                context.fill(
+                    Path(CGRect(x: 0, y: seamTop, width: size.width, height: size.height - seamTop)),
+                    with: .color(RideHorizonTheme.canvas)
+                )
+            }
         }
     }
 }
@@ -1260,11 +1859,11 @@ enum RideHorizonStatusState: Equatable {
 
     var headroomColor: Color {
         switch self {
-        case .healthy: RideHorizonTheme.peach
-        case .caution: RideHorizonTheme.amber
-        case .alarm: RideHorizonTheme.coral
-        case .stale: RideHorizonTheme.mutedInk
-        case .unavailable: RideHorizonTheme.mutedInk
+        case .healthy: Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0)
+        case .caution: Color(red: 1.0, green: 0xBD / 255.0, blue: 0x60 / 255.0)
+        case .alarm: Color(red: 1.0, green: 0x76 / 255.0, blue: 0x6B / 255.0)
+        case .stale: Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0)
+        case .unavailable: Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0)
         }
     }
 
@@ -1356,11 +1955,28 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
 private struct HorizonPowerFlowInstrument: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let projection: MobileHorizonPowerFlowDto
+    let isStale: Bool
     let compact: Bool
+    let labelRowHeight: CGFloat
+    let valueRowHeight: CGFloat
 
-    private var color: Color {
-        projection.state == .regen || projection.state == .charging
-            ? Color(red: 0x7B / 255, green: 0xE4 / 255, blue: 0xC3 / 255) : RideHorizonTheme.peach
+    private static let ivory = Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0)
+    private static let muted = Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0)
+    private static let peach = Color(red: 1.0, green: 0xAC / 255.0, blue: 0x76 / 255.0)
+    private static let aqua = Color(red: 0x69 / 255.0, green: 0xE7 / 255.0, blue: 0xD0 / 255.0)
+    private static let trackBase = Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0)
+
+    private var activeColor: Color {
+        switch projection.state {
+        case .draw:
+            guard let mw = projection.powerMilliwatts, mw != 0 else { return Self.ivory }
+            return Self.peach
+        case .regen:
+            guard let mw = projection.powerMilliwatts, mw != 0 else { return Self.ivory }
+            return Self.aqua
+        case .coasting, .idle, .charging, .unavailable:
+            return Self.ivory
+        }
     }
 
     private var title: String {
@@ -1369,69 +1985,153 @@ private struct HorizonPowerFlowInstrument: View {
         case .coasting: "Coasting"
         case .regen: "← Regen"
         case .charging: "Charging"
-        case .idle: "Idle"
+        case .idle:
+            (projection.powerMilliwatts ?? 0) == 0 ? "Stopped" : "Idle draw"
         case .unavailable: "Power"
         }
     }
 
-    private var value: String {
-        guard let mw = projection.powerMilliwatts else { return "—" }
-        let absValue = RideUnits.powerText(milliwatts: abs(mw), fractionDigits: abs(mw) >= 1_000_000 ? 1 : 2)
-        guard mw < 0 else { return absValue }
-        return "−\(absValue)"
+    private var formattedPower: (number: String, unit: String) {
+        guard projection.state != .unavailable, let mw = projection.powerMilliwatts else {
+            return ("—", "")
+        }
+        let absMw = abs(mw)
+        let prefix = mw < 0 ? "−" : ""
+        if absMw >= 1_000_000 {
+            let kw = Double(absMw) / 1_000_000.0
+            return ("\(prefix)\(String(format: "%.2f", kw))", "kW")
+        } else {
+            let watts = Int((Double(absMw) / 1_000.0).rounded())
+            return ("\(prefix)\(watts)", "W")
+        }
+    }
+
+    private var accessibilityPowerText: String {
+        let formatted = formattedPower
+        return formatted.unit.isEmpty ? formatted.number : "\(formatted.number) \(formatted.unit)"
+    }
+
+    private var showsStatusCaptionInsteadOfTrack: Bool {
+        projection.state == .unavailable || projection.state == .charging
+    }
+
+    private var statusCaption: String {
+        if projection.state == .charging {
+            return "External power"
+        }
+        return isStale ? "Signal lost" : "Flow unavailable"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 4 : 6) {
-            Text(title).font(compact ? .caption.weight(.medium) : .system(size: 16, weight: .medium)).foregroundStyle(
-                color
-            ).lineLimit(1)
-            Text(value).font(.system(size: compact ? 34 : 48, weight: .semibold)).monospacedDigit().foregroundStyle(
-                color
-            ).lineLimit(1).minimumScaleFactor(0.55)
-            TimelineView(
-                .animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || projection.state == .unavailable)
-            ) { timeline in
-                GeometryReader { proxy in
-                    let width = max(0, proxy.size.width)
-                    let center = width / 2
-                    let amount = width * min(1, Double(projection.normalizedMagnitudePermille) / 1000) / 2
-                    let tint =
-                        projection.state == .regen || projection.state == .charging
-                        ? Color(red: 0x69 / 255, green: 0xe7 / 255, blue: 0xd0 / 255)
-                        : Color(red: 0xff / 255, green: 0xac / 255, blue: 0x76 / 255)
-                    let direction: CGFloat = projection.state == .regen ? -1 : 1
-                    let endX = center + direction * amount
-                    ZStack {
-                        Capsule().fill(Color(red: 0x40 / 255, green: 0x39 / 255, blue: 0x4c / 255))
-                        if projection.state == .draw || projection.state == .regen || projection.state == .charging {
-                            Capsule().fill(tint).frame(width: amount).position(
-                                x: center + direction * amount / 2, y: proxy.size.height / 2)
-                            Capsule().fill(Color.white.opacity(0.44)).frame(width: max(5, amount * 0.18), height: 2)
-                                .position(
-                                    x: center + direction
-                                        * CGFloat(
-                                            timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(
-                                                dividingBy: max(1, Double(amount)))), y: proxy.size.height / 2)
-                        }
-                        Rectangle().fill(Color.white).frame(width: 1, height: 9).position(
-                            x: center, y: proxy.size.height / 2)
-                        if amount > 0 {
-                            Circle().fill(tint.opacity(0.22)).frame(width: 24, height: 24).position(
-                                x: endX, y: proxy.size.height / 2)
-                            Circle().fill(Color(red: 0xff / 255, green: 0xf6 / 255, blue: 0xec / 255)).frame(
-                                width: 10, height: 10
-                            )
-                            .overlay(Circle().stroke(tint, lineWidth: 2)).position(x: endX, y: proxy.size.height / 2)
+        let formatted = formattedPower
+        let numSize: CGFloat = compact ? 36 : 47
+        let unitSize: CGFloat = compact ? 17 : 22
+        let numberText = Text(formatted.number)
+            .font(.system(size: numSize, weight: .semibold))
+            .monospacedDigit()
+            .tracking(-numSize * 0.045)
+        let unitText = Text(" \(formatted.unit)")
+            .font(.system(size: unitSize, weight: .medium))
+            .tracking(-0.2)
+        let valueText: Text =
+            formatted.unit.isEmpty
+            ? numberText
+            : Text("\(numberText)\(unitText)")
+
+        VStack(alignment: .leading, spacing: compact ? 3 : 4) {
+            Text(title)
+                .font(compact ? .system(size: 14, weight: .semibold) : .system(size: 17, weight: .semibold))
+                .tracking(-0.3)
+                .foregroundStyle(activeColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(height: labelRowHeight, alignment: .leading)
+
+            valueText
+                .foregroundStyle(activeColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .contentTransition(.identity)
+                .frame(height: valueRowHeight, alignment: .bottomLeading)
+
+            if showsStatusCaptionInsteadOfTrack {
+                Text(statusCaption)
+                    .font(.system(size: compact ? 12 : 14, weight: .medium))
+                    .foregroundStyle(Self.muted)
+                    .lineLimit(1)
+                    .frame(height: 18, alignment: .leading)
+                    .padding(.top, 2)
+            } else {
+                TimelineView(
+                    .animation(
+                        minimumInterval: 1.0 / 30.0,
+                        paused: reduceMotion || projection.state == .unavailable
+                            || projection.normalizedMagnitudePermille == 0
+                    )
+                ) { timeline in
+                    GeometryReader { proxy in
+                        let width = max(0, proxy.size.width)
+                        let center = width / 2
+                        let midY = proxy.size.height / 2
+                        let maxHalf = max(0, center - 2)
+                        let fraction = min(1.0, Double(projection.normalizedMagnitudePermille) / 1_000.0)
+                        let amount = maxHalf * CGFloat(fraction)
+                        let isFlowing = (projection.state == .draw || projection.state == .regen) && amount > 0.5
+                        let tint = projection.state == .regen ? Self.aqua : Self.peach
+                        let direction: CGFloat = projection.state == .regen ? -1 : 1
+                        let endX = center + direction * amount
+
+                        ZStack {
+                            Capsule()
+                                .fill(Self.trackBase)
+                                .frame(height: 8)
+
+                            if isFlowing {
+                                Capsule()
+                                    .fill(tint)
+                                    .frame(width: amount, height: 8)
+                                    .position(x: center + direction * amount / 2, y: midY)
+
+                                if !reduceMotion {
+                                    let phase =
+                                        timeline.date.timeIntervalSinceReferenceDate
+                                        .truncatingRemainder(dividingBy: 1.7) / 1.7
+                                    let pulseScale = 0.05 + 0.95 * CGFloat(phase)
+                                    let pulseOpacity = phase < 0.30 ? phase / 0.30 : (1.0 - phase) / 0.70
+                                    let pulseWidth = max(2, amount * pulseScale)
+                                    Capsule()
+                                        .fill(Self.ivory.opacity(pulseOpacity))
+                                        .frame(width: pulseWidth, height: 3)
+                                        .position(x: center + direction * pulseWidth / 2, y: midY)
+                                }
+                            }
+
+                            Rectangle()
+                                .fill(Self.ivory)
+                                .frame(width: 2, height: 18)
+                                .position(x: center, y: midY)
+
+                            if isFlowing {
+                                Circle()
+                                    .fill(tint.opacity(0.22))
+                                    .frame(width: 24, height: 24)
+                                    .position(x: endX, y: midY)
+                                Circle()
+                                    .fill(Self.ivory)
+                                    .frame(width: 10, height: 10)
+                                    .overlay(Circle().stroke(tint, lineWidth: 2))
+                                    .position(x: endX, y: midY)
+                            }
                         }
                     }
-                    .clipShape(Capsule())
                 }
+                .frame(height: 18)
+                .padding(.top, 2)
             }
-            .frame(height: 6)
-            .accessibilityLabel("Power flow")
-            .accessibilityValue("\(title), \(value)")
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(accessibilityPowerText)
     }
 }
 
@@ -1653,7 +2353,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let footer: Footer
     let hasFooter: Bool
 
-    @State private var showsMoreReadings = false
+    private static let horizonIvory = Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0)
+    private static let horizonMuted = Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0)
+    private static let horizonHairline = Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0)
+    private static let contextPillFill = Color(red: 0x19 / 255.0, green: 0x15 / 255.0, blue: 0x24 / 255.0).opacity(0.88)
 
     public init(
         heroSpeed: RideCockpitHeroSpeed,
@@ -1767,13 +2470,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
     }
 
-    private var hasExtraReadings: Bool {
-        !additionalTiles.isEmpty
-            || showSessionStrip
-            || packVoltageText != nil
-            || cellSpreadMillivolts != nil
-    }
-
     public var body: some View {
         GeometryReader { geometry in
             let bounds = geometry.frame(in: .global)
@@ -1817,7 +2513,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let speedPointSize: CGFloat =
             dynamicTypeSize.isAccessibilitySize
             ? 56
-            : (compact ? min(108, width * 0.29) : min(149, width * 0.382))
+            : (compact ? min(116, width * 0.30) : min(132, max(116, width * 0.335)))
 
         let content = VStack(spacing: 0) {
             scenicHeaderSection(
@@ -1831,17 +2527,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 primaryInstrumentPair(compact: compact)
 
                 Rectangle()
-                    .fill(RideHorizonTheme.divider)
+                    .fill(Self.horizonHairline)
                     .frame(height: 1)
                     .accessibilityHidden(true)
-                    .padding(.top, compact ? 8 : 29)
+                    .padding(.top, compact ? 10 : 20)
 
                 secondaryMetricsRow(compact: compact)
-                    .padding(.top, compact ? 8 : 18)
-
-                if hasExtraReadings && showsMoreReadings {
-                    moreReadingsExpandedContent
-                }
+                    .padding(.top, compact ? 10 : 16)
 
                 if hasFooter {
                     footer
@@ -1879,15 +2571,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     primaryInstrumentPair(compact: true)
 
                     Rectangle()
-                        .fill(RideHorizonTheme.divider)
+                        .fill(Self.horizonHairline)
                         .frame(height: 1)
                         .accessibilityHidden(true)
 
                     secondaryMetricsRow(compact: true)
-
-                    if hasExtraReadings && showsMoreReadings {
-                        moreReadingsExpandedContent
-                    }
 
                     if hasFooter {
                         footer
@@ -1908,7 +2596,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         compact: Bool,
         includesTopBar: Bool
     ) -> some View {
-        let bannerTop = (scenicHeight * (240.0 / 470.0)).rounded()
+        let bannerTop = (scenicHeight * (244.0 / 470.0)).rounded()
         return ZStack(alignment: .top) {
             ZStack {
                 RideHorizonBackdrop(isStale: effectivelyStale, scene: scenePreferences)
@@ -1936,62 +2624,68 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             }
             .frame(height: max(120, bannerTop - (compact ? 4 : 6)), alignment: .top)
 
-            if let banner = statusState.bannerSpec {
-                RideHorizonStatusBanner(
-                    text: banner.text,
-                    fill: banner.fill,
-                    compact: compact
-                )
-                .accessibilityIdentifier(banner.identifier)
-                .padding(.top, bannerTop)
+            VStack(spacing: 8) {
+                if let banner = statusState.bannerSpec {
+                    RideHorizonStatusBanner(
+                        text: banner.text,
+                        fill: banner.fill,
+                        compact: compact
+                    )
+                    .accessibilityIdentifier(banner.identifier)
+                } else if let vehicleContext, !vehicleContext.isEmpty, !effectivelyStale {
+                    Text(vehicleContext)
+                        .font(.system(size: compact ? 14 : 16, weight: .semibold))
+                        .tracking(-0.3)
+                        .foregroundStyle(Self.horizonIvory)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: compact ? 30 : 34)
+                        .background(Self.contextPillFill, in: Capsule())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+
+                if let speedActionTitle, let onSpeedAction {
+                    Button(speedActionTitle, action: onSpeedAction)
+                        .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                        .foregroundStyle(Self.horizonIvory)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(RideHorizonTheme.elevatedSurface.opacity(0.92), in: Capsule())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("vesc.drivetrain.open")
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, bannerTop)
         }
         .frame(height: scenicHeight)
         .clipped()
     }
 
     private func speedHeroReadout(pointSize: CGFloat, compact: Bool) -> some View {
-        VStack(spacing: 0) {
+        let heroInk = RideHorizonSceneColors.resolve(scenePreferences).ink
+        return VStack(spacing: 0) {
             Text(heroSpeed.isUnavailableOrStale || heroSpeed.valueText == "--" ? "—" : heroSpeed.valueText)
                 .font(.system(size: pointSize, weight: .semibold))
                 .monospacedDigit()
-                .tracking(-pointSize * 0.06)
-                .foregroundStyle(RideHorizonSceneColors.resolve(scenePreferences).ink)
+                .tracking(-pointSize * 0.05)
+                .foregroundStyle(heroInk)
                 .lineLimit(1)
-                .minimumScaleFactor(0.45)
+                .minimumScaleFactor(0.65)
                 .allowsTightening(true)
                 .contentTransition(.identity)
                 .padding(.horizontal, 12)
-                .padding(.vertical, compact ? -8 : -14)
+                .padding(.vertical, compact ? -10 : -16)
 
             Text(heroSpeed.unitText)
-                .font(.system(size: compact ? 17 : 22, weight: .semibold))
-                .foregroundStyle(RideHorizonSceneColors.resolve(scenePreferences).ink)
+                .font(.system(size: compact ? 18 : 23, weight: .semibold))
+                .tracking(-0.3)
+                .foregroundStyle(heroInk)
                 .shadow(
-                    color: Color(red: 0x16 / 255.0, green: 0x10 / 255.0, blue: 0x23 / 255.0).opacity(0.8), radius: 3,
+                    color: Color(red: 0x16 / 255.0, green: 0x10 / 255.0, blue: 0x23 / 255.0).opacity(0.6), radius: 3,
                     y: 1
                 )
                 .lineLimit(1)
-
-            if let vehicleContext, !effectivelyStale {
-                Text(vehicleContext)
-                    .font(.system(size: compact ? 10 : 11, weight: .medium))
-                    .foregroundStyle(RideHorizonTheme.ink.opacity(0.86))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.35), in: Capsule())
-                    .lineLimit(1)
-            }
-            if let speedActionTitle, let onSpeedAction {
-                Button(speedActionTitle, action: onSpeedAction)
-                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
-                    .foregroundStyle(RideHorizonTheme.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(RideHorizonTheme.elevatedSurface.opacity(0.92), in: Capsule())
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("vesc.drivetrain.open")
-            }
         }
         .frame(maxWidth: .infinity)
         .transaction { $0.animation = nil }
@@ -2001,33 +2695,98 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .accessibilityIdentifier("ride.hero.speed")
     }
 
-    private func headroomBatteryPair(compact: Bool) -> some View {
-        let headroomPercentText =
-            activeHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
-            ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+    private func batteryColumnView(
+        compact: Bool,
+        labelRowHeight: CGFloat,
+        valueRowHeight: CGFloat
+    ) -> some View {
         let activeBattery = isStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
         let batteryPercentText =
             activeBattery.map { "\(RideUnits.percentText($0))%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
-
         let valuePointSize: CGFloat =
-            dynamicTypeSize.isAccessibilitySize ? 32 : (compact ? 40 : 54)
+            dynamicTypeSize.isAccessibilitySize ? 32 : (compact ? 40 : 51)
+        let batteryLabelText =
+            (isBatteryEstimated && activeBattery != nil)
+            ? "\(pevLocalizedText("ride.cockpit.estimated")) \(pevLocalizedText("ride.cockpit.battery.label").lowercased())"
+            : pevLocalizedText("ride.cockpit.battery.label")
+        let batteryAccessibilityValue = buildBatteryAccessibilityValue(activeBattery: activeBattery)
+
+        let column = VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
+            Text(batteryLabelText)
+                .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(height: labelRowHeight, alignment: .trailing)
+
+            Text(batteryPercentText)
+                .font(.system(size: valuePointSize, weight: .semibold))
+                .monospacedDigit()
+                .tracking(-valuePointSize * 0.045)
+                .foregroundStyle(Self.horizonIvory)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .contentTransition(.identity)
+                .frame(height: valueRowHeight, alignment: .bottomTrailing)
+
+            RideHorizonBatteryTrack(batteryPercent: activeBattery)
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .contentShape(Rectangle())
+        .transaction { $0.animation = nil }
+
+        return Group {
+            if let onOpenReadings {
+                Button(action: onOpenReadings) {
+                    column
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(pevLocalizedText("ride.cockpit.battery.label"))
+                .accessibilityValue(batteryAccessibilityValue)
+                .accessibilityHint(pevLocalizedText("ride.readings.open"))
+                .accessibilityIdentifier(batteryAccessibilityIdentifier)
+            } else {
+                column
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(pevLocalizedText("ride.cockpit.battery.label"))
+                    .accessibilityValue(batteryAccessibilityValue)
+                    .accessibilityIdentifier(batteryAccessibilityIdentifier)
+            }
+        }
+    }
+
+    private func headroomBatteryPair(compact: Bool) -> some View {
+        let headroomPercentText =
+            activeHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
+            ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let valuePointSize: CGFloat =
+            dynamicTypeSize.isAccessibilitySize ? 32 : (compact ? 40 : 51)
+        let labelRowHeight: CGFloat = compact ? 18 : 22
+        let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
 
         let headroomColumn = VStack(alignment: .leading, spacing: compact ? 3 : 4) {
             Text(headroomLabel)
-                .font(compact ? .caption.weight(.medium) : .system(size: 16, weight: .medium))
-                .foregroundStyle(RideHorizonTheme.mutedInk)
+                .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
+                .frame(height: labelRowHeight, alignment: .leading)
 
             Text(headroomPercentText)
                 .font(.system(size: valuePointSize, weight: .semibold))
                 .monospacedDigit()
-                .tracking(-valuePointSize * 0.048)
+                .tracking(-valuePointSize * 0.045)
                 .foregroundStyle(headroomState.headroomColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .contentTransition(.identity)
+                .frame(height: valueRowHeight, alignment: .bottomLeading)
 
             RideHorizonHeadroomTrack(
                 headroomPermille: activeHeadroomPermille,
@@ -2040,38 +2799,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .contentShape(Rectangle())
         .transaction { $0.animation = nil }
 
-        let batteryAccessibilityValue = buildBatteryAccessibilityValue(activeBattery: activeBattery)
-        let batteryColumn = VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
-            HStack(spacing: 4) {
-                if isBatteryEstimated && activeBattery != nil {
-                    Text(pevLocalizedText("ride.cockpit.estimated"))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                        .lineLimit(1)
-                }
-                Text(pevLocalizedText("ride.cockpit.battery.label"))
-                    .font(compact ? .caption.weight(.medium) : .system(size: 16, weight: .medium))
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .lineLimit(1)
-            }
-
-            Text(batteryPercentText)
-                .font(.system(size: valuePointSize, weight: .semibold))
-                .monospacedDigit()
-                .tracking(-valuePointSize * 0.048)
-                .foregroundStyle(RideHorizonTheme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .contentTransition(.identity)
-
-            RideHorizonBatteryTrack(batteryPercent: activeBattery)
-                .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .contentShape(Rectangle())
-        .transaction { $0.animation = nil }
-
-        return HStack(alignment: .top, spacing: compact ? 24 : 38) {
+        return HStack(alignment: .top, spacing: compact ? 20 : 28) {
             if let onOpenReadings {
                 Button(action: onOpenReadings) {
                     headroomColumn
@@ -2083,58 +2811,50 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 .accessibilityValue(headroomAccessibilityValue)
                 .accessibilityHint(pevLocalizedText("ride.readings.open"))
                 .accessibilityIdentifier(headroomAccessibilityIdentifier)
-
-                Button(action: onOpenReadings) {
-                    batteryColumn
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(pevLocalizedText("ride.cockpit.battery.label"))
-                .accessibilityValue(batteryAccessibilityValue)
-                .accessibilityHint(pevLocalizedText("ride.readings.open"))
-                .accessibilityIdentifier(batteryAccessibilityIdentifier)
             } else {
                 headroomColumn
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(headroomLabel)
                     .accessibilityValue(headroomAccessibilityValue)
                     .accessibilityIdentifier(headroomAccessibilityIdentifier)
-
-                batteryColumn
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(pevLocalizedText("ride.cockpit.battery.label"))
-                    .accessibilityValue(batteryAccessibilityValue)
-                    .accessibilityIdentifier(batteryAccessibilityIdentifier)
             }
+
+            batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
         }
     }
 
     @ViewBuilder
     private func primaryInstrumentPair(compact: Bool) -> some View {
         if mobileHorizonRideMode(vehicleKind: vehicleKind) == .drive {
-            HStack(alignment: .top, spacing: 18) {
-                HorizonPowerFlowInstrument(
-                    projection: mobileProjectHorizonPowerFlow(
-                        powerMilliwatts: effectivelyStale ? nil : powerMilliwatts,
-                        speedMmPerS: effectivelyStale ? nil : speedMmPerS,
-                        isCharging: isCharging,
-                        isStale: effectivelyStale
-                    ), compact: compact
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
-                    Text(isBatteryEstimated ? "Est. Battery" : "Battery")
-                        .font(compact ? .caption.weight(.medium) : .system(size: 16, weight: .medium))
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                    Text(
-                        isStale ? "—" : batteryPercent.map { "\(RideUnits.percentText(max(0, min(100, $0))))%" } ?? "—"
-                    )
-                    .font(.system(size: compact ? 40 : 54, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(RideHorizonTheme.ink).lineLimit(1).minimumScaleFactor(0.6)
-                    RideHorizonBatteryTrack(batteryPercent: isStale ? nil : batteryPercent)
+            let labelRowHeight: CGFloat = compact ? 18 : 22
+            let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+            let powerColumn = HorizonPowerFlowInstrument(
+                projection: mobileProjectHorizonPowerFlow(
+                    powerMilliwatts: effectivelyStale ? nil : powerMilliwatts,
+                    speedMmPerS: effectivelyStale ? nil : speedMmPerS,
+                    isCharging: isCharging,
+                    isStale: effectivelyStale
+                ),
+                isStale: effectivelyStale,
+                compact: compact,
+                labelRowHeight: labelRowHeight,
+                valueRowHeight: valueRowHeight
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+
+            HStack(alignment: .top, spacing: compact ? 18 : 24) {
+                if let onOpenReadings {
+                    Button(action: onOpenReadings) {
+                        powerColumn
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(pevLocalizedText("ride.readings.open"))
+                } else {
+                    powerColumn
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+
+                batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
             }
         } else {
             headroomBatteryPair(compact: compact)
@@ -2164,8 +2884,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     private func secondaryMetricsRow(compact: Bool) -> some View {
         let balance = mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
-        let efficiency = efficiencyMetric(compact: compact, distanceUnit: distanceUnit)
-        let range = rangeMetric(compact: compact, distanceUnit: distanceUnit)
+        let efficiency = efficiencyMetric(distanceUnit: distanceUnit)
+        let range = rangeMetric(distanceUnit: distanceUnit)
         let lastMetric = RideHorizonSummaryMetric.rangeSlot(
             range: range,
             temperature: temperatureMetric,
@@ -2178,220 +2898,175 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             balance
             ? Array(repeating: .center, count: metrics.count)
             : [.leading, .center, .trailing]
-        let row = GeometryReader { geometry in
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
-                    let alignment: Alignment =
-                        alignments[index] == .leading
-                        ? .leading : alignments[index] == .trailing ? .trailing : .center
-                    secondaryMetricColumn(metric, alignment: alignments[index], compact: compact)
-                        .frame(width: geometry.size.width / CGFloat(metrics.count), alignment: alignment)
+
+        let row = HStack(alignment: .top, spacing: balance ? 6 : 8) {
+            ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
+                if balance {
+                    balanceMetricColumn(metric, compact: compact)
+                        .accessibilityIdentifier("ride.horizon.metric.\(index)")
+                } else {
+                    driveMetricColumn(metric, alignment: alignments[index], compact: compact)
                         .accessibilityIdentifier("ride.horizon.metric.\(index)")
                 }
             }
         }
-        // Three centered lines for Balance and three aligned value groups for Drive.
-        .frame(height: 68)
         .frame(maxWidth: .infinity, alignment: .leading)
+
         return Group {
-            if hasExtraReadings {
+            if let onOpenReadings {
                 row
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                        showsMoreReadings.toggle()
-                    }
-                    .accessibilityAction(named: pevLocalizedText("ride.horizon.more_readings")) {
-                        showsMoreReadings.toggle()
-                    }
+                    .onTapGesture(perform: onOpenReadings)
+                    .accessibilityAction(named: pevLocalizedText("ride.readings.open"), onOpenReadings)
             } else {
                 row
             }
         }
     }
 
-    private func efficiencyMetric(compact: Bool, distanceUnit: String) -> RideHorizonSummaryMetric {
+    private func efficiencyMetric(distanceUnit: String) -> RideHorizonSummaryMetric {
         let projection = efficiencyProjection
         let value: String
         let accessible: String
         var unit = ""
-        if effectivelyStale {
+        if effectivelyStale || projection == nil || projection?.status == .unavailable {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.unavailable")
-        } else if projection?.status == .learning {
-            value = pevLocalizedText("ride.horizon.learning")
-            accessible = pevLocalizedText("ride.horizon.learning")
         } else if projection?.status == .recovering {
-            value = pevLocalizedText("ride.horizon.recovering")
+            value = "—"
             accessible = pevLocalizedText("ride.horizon.recovering")
-        } else if projection?.status == .unavailable || projection == nil {
-            value = "—"
-            accessible = pevLocalizedText("ride.horizon.unavailable")
-        } else if useMetricUnits, let tenths = projection?.whPerKmTenths {
-            value = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
-            unit = "Wh/km"
-            accessible = "\(value) \(pevLocalizedText("ride.horizon.efficiency.wh_per_kilometer"))"
-        } else if !useMetricUnits, let tenths = projection?.whPerMileTenths {
-            value = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
-            unit = "Wh/mi"
-            accessible = "\(value) \(pevLocalizedText("ride.horizon.efficiency.wh_per_mile"))"
         } else {
-            value = "—"
-            accessible = pevLocalizedText("ride.horizon.unavailable")
+            let isLearning = projection?.status == .learning
+            let tenths = useMetricUnits ? projection?.whPerKmTenths : projection?.whPerMileTenths
+            if let tenths {
+                let formatted = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
+                value = isLearning ? "≈\(formatted)" : formatted
+                unit = "Wh/\(distanceUnit)"
+                let spokenUnit =
+                    useMetricUnits
+                    ? pevLocalizedText("ride.horizon.efficiency.wh_per_kilometer")
+                    : pevLocalizedText("ride.horizon.efficiency.wh_per_mile")
+                accessible =
+                    isLearning
+                    ? pevLocalizedText("ride.horizon.range.approximately", formatted, spokenUnit)
+                    : "\(formatted) \(spokenUnit)"
+            } else {
+                value = "—"
+                accessible = pevLocalizedText("ride.horizon.unavailable")
+            }
         }
         return RideHorizonSummaryMetric(
-            label: pevLocalizedText("ride.horizon.efficiency"), value: value,
+            label: pevLocalizedText("ride.horizon.efficiency"),
+            value: value,
             unit: unit,
             accessibilityValue: accessible
         )
     }
 
-    private func rangeMetric(compact: Bool, distanceUnit: String) -> RideHorizonSummaryMetric {
+    private func rangeMetric(distanceUnit: String) -> RideHorizonSummaryMetric {
         let value: String
         let accessible: String
         var showsEstimatedRange = false
-        if effectivelyStale || efficiencyProjection?.status == .unavailable || efficiencyProjection == nil {
-            value = "—"
-            accessible = pevLocalizedText("ride.horizon.unavailable")
-        } else if efficiencyProjection?.status == .recovering {
-            value = "—"
-            accessible = pevLocalizedText("ride.horizon.unavailable")
-        } else if efficiencyProjection?.status == .learning {
-            if rangeLearningEligible {
-                value = pevLocalizedText("ride.horizon.learning")
-                accessible = pevLocalizedText("ride.horizon.learning")
-            } else {
-                value = "—"
-                accessible = pevLocalizedText("ride.horizon.unavailable")
-            }
-        } else if rangeLearningEligible,
-            let meters = efficiencyProjection?.estimatedRangeMeters
+        if effectivelyStale || efficiencyProjection == nil || efficiencyProjection?.status == .unavailable
+            || efficiencyProjection?.status == .recovering
         {
-            let distanceMillimetres = Int64(clamping: meters).multipliedReportingOverflow(by: 1_000)
-            let safeMillimetres = distanceMillimetres.overflow ? Int64.max : distanceMillimetres.partialValue
-            let distance = RideUnits.distanceText(
-                millimeters: safeMillimetres, useMetricUnits: useMetricUnits
-            )
-            value = pevLocalizedText("ride.horizon.range.approximate_value", distance)
+            value = "—"
+            accessible = pevLocalizedText("ride.horizon.unavailable")
+        } else if rangeLearningEligible, let meters = efficiencyProjection?.estimatedRangeMeters {
+            let distanceValue = useMetricUnits ? Double(meters) / 1_000.0 : Double(meters) / 1_609.344
+            let rounded = String(Int(distanceValue.rounded()))
+            value = pevLocalizedText("ride.horizon.range.approximate_value", rounded)
             showsEstimatedRange = true
             let spokenUnit =
                 useMetricUnits
                 ? pevLocalizedText("ride.horizon.range.kilometers")
                 : pevLocalizedText("ride.horizon.range.miles")
-            accessible = pevLocalizedText("ride.horizon.range.approximately", distance, spokenUnit)
+            accessible = pevLocalizedText("ride.horizon.range.approximately", rounded, spokenUnit)
         } else {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.unavailable")
         }
         return RideHorizonSummaryMetric(
-            label: pevLocalizedText("ride.horizon.range"), value: value,
+            label: pevLocalizedText("ride.horizon.range"),
+            value: value,
             unit: showsEstimatedRange ? distanceUnit : "",
-            accessibilityValue: accessible)
+            accessibilityValue: accessible
+        )
     }
 
-    private func secondaryMetricColumn(
-        _ metric: RideHorizonSummaryMetric,
-        alignment: HorizontalAlignment,
-        compact: Bool
-    ) -> some View {
-        VStack(alignment: alignment, spacing: compact ? 2 : 3) {
+    private func balanceMetricColumn(_ metric: RideHorizonSummaryMetric, compact: Bool) -> some View {
+        VStack(alignment: .center, spacing: compact ? 2 : 3) {
             Text(metric.label)
-                .font(compact ? .caption.weight(.medium) : .system(size: 14, weight: .medium))
-                .foregroundStyle(RideHorizonTheme.mutedInk)
+                .font(compact ? .system(size: 12, weight: .medium) : .system(size: 15, weight: .medium))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
 
             Text(metric.value)
-                .font(.system(size: compact ? 22 : 26, weight: .semibold))
+                .font(.system(size: compact ? 22 : 28, weight: .semibold))
                 .monospacedDigit()
                 .tracking(-1.0)
-                .foregroundStyle(RideHorizonTheme.ink)
+                .foregroundStyle(Self.horizonIvory)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.75)
+
             if !metric.unit.isEmpty {
                 Text(metric.unit)
-                    .font(compact ? .caption.weight(.medium) : .system(size: 13, weight: .medium))
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .font(compact ? .system(size: 12, weight: .medium) : .system(size: 14, weight: .medium))
+                    .tracking(-0.2)
+                    .foregroundStyle(Self.horizonMuted)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             } else {
-                Color.clear.frame(height: compact ? 15 : 16)
+                Color.clear.frame(height: compact ? 15 : 17)
             }
         }
-        .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(metric.label)
         .accessibilityValue(metric.accessibilityValue)
     }
 
-    private var moreReadingsExpandedContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !isStale && (packVoltageText != nil || cellSpreadMillivolts != nil) {
-                HStack(spacing: 12) {
-                    if let packVoltageText {
-                        Label {
-                            Text("\(packVoltageText) \(RideUnits.voltageUnit)")
-                                .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(RideHorizonTheme.ink)
-                        } icon: {
-                            Text(RideCockpitTelemetryFormatter.shortTitle(for: .packVoltage))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                        }
-                    }
-                    if let cellSpreadMillivolts {
-                        Label {
-                            Text("\(cellSpreadMillivolts) mV")
-                                .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(RideHorizonTheme.ink)
-                        } icon: {
-                            Text(RideCockpitTelemetryFormatter.shortTitle(for: .cellSpread))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(RideHorizonTheme.cardSurface)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(RideHorizonTheme.divider, lineWidth: 1)
-                        )
-                )
+    private func driveMetricColumn(
+        _ metric: RideHorizonSummaryMetric,
+        alignment: HorizontalAlignment,
+        compact: Bool
+    ) -> some View {
+        let frameAlignment: Alignment =
+            alignment == .leading ? .leading : alignment == .trailing ? .trailing : .center
+        let valueSize: CGFloat = compact ? 22 : 28
+        let unitSize: CGFloat = compact ? 12 : 14
+        let numberText = Text(metric.value)
+            .font(.system(size: valueSize, weight: .semibold))
+            .monospacedDigit()
+            .tracking(-valueSize * 0.045)
+            .foregroundStyle(Self.horizonIvory)
+        let unitText = Text(" \(metric.unit)")
+            .font(.system(size: unitSize, weight: .medium))
+            .tracking(-0.2)
+            .foregroundStyle(Self.horizonMuted)
+        let inlineValue: Text =
+            metric.unit.isEmpty
+            ? numberText
+            : Text("\(numberText)\(unitText)")
 
-            }
+        return VStack(alignment: alignment, spacing: compact ? 3 : 5) {
+            Text(metric.label)
+                .font(compact ? .system(size: 12, weight: .medium) : .system(size: 15, weight: .medium))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
-            if !additionalTiles.isEmpty {
-                let deck = RideCockpitTileDeck(
-                    readings: additionalTiles,
-                    palette: RideHorizonTheme.cockpitPalette,
-                    compact: true,
-                    tileMinHeight: 34
-                )
-                if let tilesAccessibilityIdentifier {
-                    deck.accessibilityIdentifier(tilesAccessibilityIdentifier)
-                } else {
-                    deck
-                }
-            }
-
-            if showSessionStrip {
-                let strip = RideCockpitSessionStrip(
-                    rideDistanceMillimetres: rideDistanceMillimetres,
-                    sessionPeaks: sessionPeaks,
-                    palette: RideHorizonTheme.cockpitPalette,
-                    compact: true,
-                    useMetricUnits: useMetricUnits
-                )
-                if let sessionStripAccessibilityIdentifier {
-                    strip.accessibilityIdentifier(sessionStripAccessibilityIdentifier)
-                } else {
-                    strip
-                }
-            }
+            inlineValue
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
+        .frame(maxWidth: .infinity, alignment: frameAlignment)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(metric.label)
+        .accessibilityValue(metric.accessibilityValue)
     }
 }
 
@@ -2525,11 +3200,14 @@ public struct RideHorizonTopBar: View {
     }
 }
 
-/// Horizon headroom track (`#413648` track, fill, and `#ff6657` vertical alarm threshold tick).
+/// Horizon headroom track (`#40394C` track, fill, and `#FF7464` vertical alarm threshold tick).
 struct RideHorizonHeadroomTrack: View {
     let headroomPermille: Int?
     let alarmThresholdPermille: UInt16
     let fillColor: Color
+
+    private static let trackBase = Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0)
+    private static let alarmMarker = Color(red: 1.0, green: 0x74 / 255.0, blue: 0x64 / 255.0)
 
     var body: some View {
         GeometryReader { proxy in
@@ -2539,50 +3217,52 @@ struct RideHorizonHeadroomTrack: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(RideHorizonTheme.barTrack)
-                    .frame(height: 6)
+                    .fill(Self.trackBase)
+                    .frame(height: 8)
 
                 if let headroomPermille {
                     let fraction = max(0.0, min(1.0, Double(headroomPermille) / 1_000.0))
                     Capsule()
                         .fill(fillColor)
-                        .frame(width: max(0, width * fraction), height: 6)
+                        .frame(width: max(0, width * fraction), height: 8)
                 }
 
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(RideHorizonTheme.alarmTick)
-                    .frame(width: 2, height: 14)
+                    .fill(Self.alarmMarker)
+                    .frame(width: 2, height: 18)
                     .position(x: tickX, y: proxy.size.height / 2)
             }
         }
-        .frame(height: 14)
+        .frame(height: 18)
         .accessibilityHidden(true)
     }
 }
 
-/// Horizon battery track (`#413648` track with `#fff5e8` fill).
+/// Horizon battery track (`#40394C` track with `#FFF6EC` ivory fill).
 struct RideHorizonBatteryTrack: View {
     let batteryPercent: Int?
+
+    private static let trackBase = Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0)
+    private static let ivory = Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0)
 
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(RideHorizonTheme.barTrack)
-                    .frame(height: 6)
-                    .offset(y: 4)
+                    .fill(Self.trackBase)
+                    .frame(height: 8)
 
                 if let batteryPercent {
                     let fraction = max(0.0, min(1.0, Double(max(0, min(100, batteryPercent))) / 100.0))
                     Capsule()
-                        .fill(RideHorizonTheme.ink)
-                        .frame(width: max(0, width * fraction), height: 6)
-                        .offset(y: 4)
+                        .fill(Self.ivory)
+                        .frame(width: max(0, width * fraction), height: 8)
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .center)
         }
-        .frame(height: 14)
+        .frame(height: 18)
         .accessibilityHidden(true)
     }
 }

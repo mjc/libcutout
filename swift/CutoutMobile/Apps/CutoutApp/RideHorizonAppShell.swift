@@ -27,7 +27,7 @@ struct PevAppShell<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PevDashboardHeader(
+            HorizonScreenHeader(
                 sectionTitle: sectionTitle,
                 stacksAtAccessibilitySizes: !isRideScreen
             ) {
@@ -58,7 +58,7 @@ struct PevAppShell<Content: View>: View {
                     .accessibilityLabel(localizedAppText("ride.action.disconnect"))
                     .accessibilityIdentifier("dashboard.disconnect")
                 } else {
-                    PevDashboardBrand()
+                    HorizonBrandMark()
                 }
             }
             .frame(minHeight: 44)
@@ -73,7 +73,7 @@ struct PevAppShell<Content: View>: View {
     }
 }
 
-struct PevDashboardHeader<LeadingAccessory: View>: View {
+private struct HorizonScreenHeader<LeadingAccessory: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -119,15 +119,15 @@ struct PevDashboardHeader<LeadingAccessory: View>: View {
     }
 }
 
-extension PevDashboardHeader where LeadingAccessory == PevDashboardBrand {
-    init(sectionTitle: String) {
+extension HorizonScreenHeader where LeadingAccessory == HorizonBrandMark {
+    fileprivate init(sectionTitle: String) {
         self.init(sectionTitle: sectionTitle) {
-            PevDashboardBrand()
+            HorizonBrandMark()
         }
     }
 }
 
-struct PevDashboardBrand: View {
+private struct HorizonBrandMark: View {
     var body: some View {
         Text("CutOut")
             .font(.headline.weight(.bold))

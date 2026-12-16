@@ -164,27 +164,50 @@
 
         public var body: some View {
             NavigationStack {
-                Form {
-                    Section("App Remote only") {
-                        Text(probe.status)
-                        if !probe.title.isEmpty {
-                            Text(probe.title).font(.headline)
-                            Text(probe.artist)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HorizonSectionLabel("App Remote only")
+                            Text(probe.status)
+                                .font(.body)
+                                .foregroundStyle(RideHorizonTheme.ink)
+                            if !probe.title.isEmpty {
+                                Text(probe.title)
+                                    .font(.headline)
+                                    .foregroundStyle(RideHorizonTheme.ink)
+                                Text(probe.artist)
+                                    .font(.subheadline)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                            }
+                            if let errorCode = probe.errorCode {
+                                Text(errorCode)
+                                    .font(.caption)
+                                    .foregroundStyle(RideHorizonTheme.coral)
+                            }
                         }
-                        if let errorCode = probe.errorCode { Text(errorCode).font(.caption) }
-                    }
-                    Section {
-                        if probe.isConnected {
-                            Button(probe.isPaused ? "Play" : "Pause") { probe.togglePlayback() }
-                        } else {
-                            Button("Resume in Spotify") { probe.resumeInSpotify() }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14))
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            if probe.isConnected {
+                                HorizonPrimaryButton(probe.isPaused ? "Play" : "Pause") {
+                                    probe.togglePlayback()
+                                }
+                            } else {
+                                HorizonPrimaryButton("Resume in Spotify") {
+                                    probe.resumeInSpotify()
+                                }
+                            }
+                            HorizonInfoBox(
+                                "Resume in Spotify opens Spotify and starts playback. This check makes no Web API requests and does not save account or ride data."
+                            )
                         }
-                    } footer: {
-                        Text(
-                            "Resume in Spotify opens Spotify and starts playback. This check makes no Web API requests and does not save account or ride data."
-                        )
                     }
+                    .padding(20)
                 }
+                .scrollContentBackground(.hidden)
+                .horizonScreenCanvas()
                 .navigationTitle("Local Spotify check")
             }
             .onAppear { probe.setActive(scenePhase == .active) }
