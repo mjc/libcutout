@@ -7,6 +7,35 @@ import lol.cutout.smoke.checkNativeGattQueue
 import lol.cutout.smoke.checkProductionSessionReplay
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.openRideDatabase
+
+private fun checkRangePreference(path: String) {
+    val kind = MobileVehicleKindDto.ELECTRIC_UNICYCLE
+    openRideDatabase(path).use { database ->
+        try {
+            val defaults = database.rideDisplayPreferences("wheel-a", kind)
+            check(defaults.showEstimatedRange)
+            val hidden = defaults.copy(showEstimatedRange = false)
+            check(database.saveRideDisplayPreferences("wheel-a", hidden) == hidden)
+            val visible = defaults.copy(showSessionStrip = false)
+            check(database.saveRideDisplayPreferences("wheel-b", visible) == visible)
+        } finally {
+            database.shutdown()
+        }
+    }
+    openRideDatabase(path).use { database ->
+        try {
+            val first = database.rideDisplayPreferences("wheel-a", kind)
+            val second = database.rideDisplayPreferences("wheel-b", kind)
+            check(!first.showEstimatedRange && first.showSessionStrip)
+            check(second.showEstimatedRange && !second.showSessionStrip)
+            check(database.rideDisplayPreferences("wheel-a", kind) == first)
+        } finally {
+            database.shutdown()
+        }
+    }
+}
 
 private fun checkRollingEfficiency() {
     MobileRideEfficiencyTrackerHandle().use { tracker ->
@@ -41,6 +70,8 @@ private fun checkRollingEfficiency() {
 fun main() {
     val storage = Files.createTempDirectory("cutout-kotlin-smoke-").toFile()
     try {
+        checkRangePreference(storage.resolve("range.sqlite").path)
+        println("PASS independent vehicle range settings after reopen")
         checkRollingEfficiency()
         println("PASS rolling efficiency, capacity, pause and recovery")
         checkSessionAndCameraBoundary(storage)
