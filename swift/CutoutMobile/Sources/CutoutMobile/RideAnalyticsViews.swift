@@ -602,6 +602,7 @@ public struct RideDetailSyncedTimelineView: View {
         VStack(alignment: .leading, spacing: 8) {
             readoutBar(readout: resolvedReadout)
             replayControls
+                .disabled(effectiveDurationMs == 0)
             chartCanvas(cursor: activeCursor)
             scrubberSlider
             Text("Drag to follow the ride.")
@@ -616,10 +617,10 @@ public struct RideDetailSyncedTimelineView: View {
         .onAppear {
             ensureReplayClock()
         }
-        .onChange(of: timeline.totalDurationMs) { _, _ in
-            replayClock?.pause(nowMs: monotonicNowMs())
+        .onChange(of: effectiveDurationMs) { _, duration in
+            pauseReplay(updateCursor: false)
             replayClock = nil
-            replayPlaying = false
+            cursorElapsedMs = min(cursorElapsedMs, duration)
             ensureReplayClock()
         }
         .onChange(of: cursorElapsedMs) { _, elapsed in
@@ -640,7 +641,7 @@ public struct RideDetailSyncedTimelineView: View {
             guard replayPlaying else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 100))
-                guard !Task.isCancelled, let replayClock else { return }
+                guard !Task.isCancelled, replayPlaying, let replayClock else { return }
                 let state = replayClock.tick(nowMs: monotonicNowMs())
                 lastClockPublishedElapsedMs = state.elapsedMs
                 cursorElapsedMs = state.elapsedMs
@@ -689,6 +690,7 @@ public struct RideDetailSyncedTimelineView: View {
                 Text(rateTitle(replayRate)).frame(minWidth: 52, minHeight: 44)
             }
             .accessibilityLabel(pevLocalizedText("ride_analytics.replay.rate"))
+            .accessibilityValue(rateTitle(replayRate))
             .accessibilityIdentifier("ride-detail.replay.rate")
 
         }

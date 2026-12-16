@@ -40,8 +40,14 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
 
         let songCursor = projection.cursorAt(elapsedMs: clock.seek(elapsedMs: 7_000, nowMs: 300).elapsedMs)
         XCTAssertEqual(songCursor.activeListeningEventIndex, 0)
-        XCTAssertEqual(songCursor.segmentId, 1)
-        XCTAssertEqual(clock.pause(nowMs: 400).elapsedMs, 7_000)
+        XCTAssertTrue(songCursor.inGap)
+        XCTAssertNil(songCursor.segmentId)
+        XCTAssertNil(songCursor.speedMmPerS)
+        XCTAssertEqual(clock.pause(nowMs: 400).elapsedMs, 7_100)
+        XCTAssertEqual(clock.tick(nowMs: 900).elapsedMs, 7_100)
+        let recovered = projection.cursorAt(elapsedMs: clock.seek(elapsedMs: 10_000, nowMs: 900).elapsedMs)
+        XCTAssertEqual(recovered.segmentId, 1)
+        XCTAssertEqual(recovered.speedMmPerS, 6_000)
     }
 
     func testWeeklySeriesChartFiltersRidesAndRenders() throws {
