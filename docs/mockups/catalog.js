@@ -10,6 +10,7 @@ const demoCatalog = {
     ["Ride", "Compare vehicles, try the footpads or play a ride to watch power flow.", [
       ["Balance and Drive","ride-cockpit/horizon-drive.html#compare"],
       ["All six vehicles","ride-cockpit/horizon-drive.html#vehicles"],
+      ["Skateboard controls","ride-cockpit/horizon-app.html#app/skateboard"],
       ["Pressure","ride-cockpit/horizon-drive.html#pressure"],
       ["Footpads","ride-cockpit/horizon-drive.html#pads"],
       ["Power flow","ride-cockpit/horizon-drive.html#power"],
@@ -23,6 +24,7 @@ const demoCatalog = {
       ["Map","ride-cockpit/horizon-app.html#app/map"],
       ["Charging","ride-cockpit/horizon-app.html#app/charging"],
       ["Tune","ride-cockpit/horizon-app.html#app/tune"],
+      ["Skateboard settings","ride-cockpit/horizon-app.html#app/screen-remote"],
       ["Battery capacity","ride-cockpit/horizon-app.html#app/battery"],
       ["Pack","ride-cockpit/horizon-app.html#app/pack"],
       ["Drivetrain","ride-cockpit/horizon-app.html#app/drivetrain"],

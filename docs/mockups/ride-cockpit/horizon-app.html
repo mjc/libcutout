@@ -727,6 +727,82 @@
       }
     }
     /* End Ride motion */
+    .phone .rideArt .dock.controlDock {
+      background: #14111e;
+      border-top: 1px solid var(--hair);
+    }
+    .phone .rideArt .dock.controlDock button,
+    .phone .rideArt .dock.controlDock:after { opacity: 1 }
+    .phone .controlDock .gear {
+      align-content: center;
+      color: var(--accent);
+      min-height: 13cqw;
+    }
+    .phone .controlDock .gear svg { width: 6cqw; height: 6cqw }
+    .phone .limits { display: flex; gap: 4cqw; margin: 4cqw 0 0 }
+    .phone .limits label { flex: 1; min-width: 0; font-size: 3.8cqw }
+    .phone .controls {
+      position: absolute;
+      inset: 74.8% 0 11.3%;
+      display: flex;
+      padding: 3cqw 6cqw;
+      gap: 3cqw;
+      background: #14111e;
+      border-block: 1px solid var(--hair);
+    }
+    .phone [data-hold] {
+      flex: 1;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      gap: 0.6cqw;
+      font-size: 6.4cqw;
+      font-weight: 700;
+      letter-spacing: -.22cqw;
+      line-height: 1.1;
+      border-radius: 5cqw;
+      background: #342c41;
+      color: #fff6ec;
+      touch-action: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .phone [data-hold] svg { height: 5.4cqw; width: 5.4cqw }
+    .phone [data-hold] small { color: inherit; font-size: 3.6cqw; font-weight: 500; letter-spacing: normal }
+    .phone [data-hold="Throttle"] { background: #ffac76; color: #29182a }
+    .phone [data-hold][aria-pressed="true"] { outline: .75cqw solid #ffac76; outline-offset: .65cqw; opacity: 1 }
+    .phone .areaControls {
+      inset: 0 0 11.3%;
+      gap: 0;
+      padding: 0;
+      border: none;
+      background: none;
+    }
+    .phone .areaControls [data-hold] {
+      background: transparent;
+      color: transparent;
+      padding: 0;
+      border-radius: 0;
+      align-content: end;
+    }
+    .phone .areaControls [data-hold] span {
+      font-size: 3.9cqw;
+      letter-spacing: normal;
+      position: absolute;
+      bottom: 39.5%;
+      padding: 1cqw;
+      color: #fff6ec;
+      text-shadow: 0 1px 4px #121019, 0 0 8px #121019;
+      pointer-events: none;
+    }
+    .phone .areaControls [aria-pressed="true"] {
+      background: linear-gradient(90deg, #94e2d040, transparent);
+      outline: none;
+    }
+    .phone .areaControls [data-hold="Throttle"][aria-pressed="true"] {
+      background: linear-gradient(-90deg, #ffac7655, transparent);
+    }
+    .phone .areaControls [aria-pressed="true"] span { color: #ffac76; font-weight: 750 }
     .phone .rideArt > svg {
       letter-spacing: normal;
     }
@@ -3531,6 +3607,7 @@
         Map: ["map", "history", "detail"],
         Charging: ["charging", "spot", "editor"],
         Tune: ["tune", "deck", "board", "scooter", "ebike", "emoto"],
+        Skateboard: ["driveOff", "driveButtons", "driveArea"],
         Battery: ["batterySetup", "batteryKnown", "batteryReview"],
         Pack: ["pack", "cells", "cell"],
         Drivetrain: ["drive", "kind", "review"],
@@ -3602,6 +3679,9 @@
         drive: "Drivetrain",
         kind: "Vehicle type",
         remote: "Phone control",
+        driveOff: "Ride · Skateboard",
+        driveButtons: "Ride · Skateboard buttons",
+        driveArea: "Ride · Skateboard screen area",
         debug: "VESC debug",
         more: "More",
         lights: "Lighting",
@@ -3711,6 +3791,7 @@
         header(title, sub, action, root) + `<div class="pad">${content}</div>`;
       function dock(s) {
         if (s.preview) return btn("back", "Close preview", "returnPreview");
+        const gear = s.id === "ride" && s.canControl;
         const tabs = s.offline ? ["devices", "map", "more"] : ["ride", "map", "tune", "more"];
         const active = [
           "map",
@@ -3739,19 +3820,18 @@
                 "pack",
                 "cells",
                 "cell",
-                "remote",
                 "debug",
                 "review",
                 "display",
               ].includes(s.id) && !s.offline
             ? "tune"
-            : ["devices", "ride", "scan", "permission"].includes(s.id)
+            : ["devices", "ride", "remote", "scan", "permission"].includes(s.id)
               ? s.offline
                 ? "devices"
                 : "ride"
               : "more";
         return (
-          '<div class="dock">' +
+          (gear ? '<div class="dock controlDock">' : '<div class="dock">') +
           tabs
             .map((id) =>
               btn(
@@ -3762,6 +3842,7 @@
               ),
             )
             .join("") +
+          (gear ? btn("remote", controlGear, "gear", 'aria-label="Phone control settings"') : "") +
           "</div>"
         );
       }
@@ -4206,8 +4287,7 @@
           ? row("drive", "tune", "Drivetrain") +
             row("kind", "edit", "Vehicle type") +
             (descriptors.some((d) => d.group === "Battery") ? group("Battery", "pack") : "") +
-            group("Limits", "bell") +
-            (j === 2 && s.profile.kind === "Skateboard" ? row("remote", "screen") : "")
+            group("Limits", "bell")
           : j === 5
             ? note(
                 "No controller settings available. You can still change phone alarms and the Ride display.",
@@ -6822,6 +6902,107 @@
         phone.querySelector(focus)?.focus({ preventScroll: true });
       }
 
+      const controlGear =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">' +
+        '<circle cx="12" cy="12" r="3.4"/><path d="M10 2h4l.7 2.6 2.1 1.2 2.6-.7 2 3.6-1.9 1.9V13l1.9 2-2 3.6-2.6-.7-2.1 1.3L14 22h-4l-.7-2.8-2.1-1.3-2.6.7-2-3.6 1.9-2v-2.4L2.6 8.7l2-3.6 2.6.7 2.1-1.2Z"/></svg>';
+
+      function controlSettings(s, name) {
+        if (!s.canControl) return page("Phone control", name, note("Phone control is unavailable for this vehicle."));
+        const { mode, brake, throttle } = s.control;
+        const limit = (key, label, value) =>
+          '<label>' + label + ' (A)<input inputmode="decimal" data-limit="' + key + '" value="' + escapeText(value).replaceAll('"', "&quot;") + '"></label>';
+        return page(
+          "Phone control",
+          name + " · Preview only",
+          "<h3>Input mode</h3>" +
+            segment([["mode-off", "Disabled"], ["mode-buttons", "Buttons"], ["mode-area", "Screen area"]], "mode-" + mode) +
+            (mode === "off"
+              ? note("Choose how to hold Brake and Throttle on Ride. This preview sends no commands.")
+              : note(mode === "buttons" ? "Hold a button to preview input. Lift to release." : "Hold the left side to brake or the right side for throttle. Lift before switching sides.")) +
+            '<div class="limits">' + limit("brake", "Brake", brake) + limit("throttle", "Throttle", throttle) + "</div>" +
+            '<p role="alert" class="reportError"></p>' +
+            (mode === "off" ? "" : cta("activateControl", "Activate preview")) +
+            cta("saveControl", mode === "off" ? "Done" : "Save without activating", mode !== "off") +
+            note("Phone and remote inputs can override each other. The controller timeout and battery limits affect release and braking."),
+        );
+      }
+
+      function controlOverlay(s) {
+        if (!s.activeControl) return "";
+        const area = s.control.mode === "area";
+        const hold = (label, path) => {
+          const icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" fill="none"/></svg>';
+          const body = area ? "<span>Hold · " + label + "</span>" : icon + label + "<small>Hold</small>";
+          return '<button data-hold="' + label + '" aria-label="Hold ' + label + '" aria-pressed="false">' + body + "</button>";
+        };
+        return (
+          '<div class="controls' + (area ? ' areaControls' : '') + '">' +
+          hold("Brake", "M5 8h14M5 16h14") + hold("Throttle", "M12 21V3m-8 8 8-8 8 8") + "</div>"
+        );
+      }
+
+      // Only paint the current contact. The browser never writes to a controller.
+      let held = null;
+      const contacts = new Set();
+      function releaseControl() {
+        if (!held) return;
+        const { button } = held;
+        button.setAttribute("aria-pressed", "false");
+        const caption = button.querySelector("small,span");
+        caption.textContent = caption.tagName === "SPAN" ? "Hold · " + button.dataset.hold : "Hold";
+        held = null;
+      }
+      function holdControl(button, id) {
+        held = { button, id };
+        button.setAttribute("aria-pressed", "true");
+        const caption = button.querySelector("small,span");
+        caption.textContent = caption.tagName === "SPAN" ? button.dataset.hold + " · Held" : "Held";
+      }
+      document.addEventListener("pointerdown", (e) => {
+        contacts.add(e.pointerId);
+        if (contacts.size > 1 || held) return releaseControl();
+        const button = e.target.closest("[data-hold]");
+        if (!button || e.button !== 0) return;
+        button.setPointerCapture(e.pointerId);
+        holdControl(button, e.pointerId);
+      });
+      document.addEventListener("pointermove", (e) => {
+        if (!held || held.id !== e.pointerId) return;
+        const target = document.elementFromPoint(e.clientX, e.clientY);
+        if (!held.button.contains(target)) releaseControl();
+      });
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        document.addEventListener(type, (e) => {
+          if (type !== "lostpointercapture") contacts.delete(e.pointerId);
+          if (held?.id === e.pointerId) releaseControl();
+        }, true);
+      }
+      document.addEventListener("keydown", (e) => {
+        if (!e.target.matches("[data-hold]") || ![" ", "Enter"].includes(e.key)) return;
+        e.preventDefault();
+        if (e.repeat || contacts.size) return;
+        if (held) return releaseControl();
+        holdControl(e.target, e.key);
+      });
+      document.addEventListener("keyup", (e) => {
+        if (held?.id === e.key) releaseControl();
+      });
+      document.addEventListener("focusout", (e) => {
+        if (held?.button === e.target) releaseControl();
+      });
+      for (const type of ["blur", "pagehide", "resize"]) {
+        window.addEventListener(type, () => {
+          contacts.clear();
+          releaseControl();
+        });
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          contacts.clear();
+          releaseControl();
+        }
+      });
+
       function content(s) {
         const { id } = s,
           j = ["vehicle", "remove"].includes(id) ? s.managed : s.vehicleIndex,
@@ -7001,12 +7182,23 @@
                 cta("back", "Keep vehicle") +
                 cta("forget", "Remove from Garage", true),
             );
-          case "ride":
-            return `${horizonRide.rideSvg(
-              { ...s.instrument, name, pads: s.instrument.pads && s.vehicleIndex === 1 },
-              s.alarm && s.instrument.balance ? "low" : "ride",
+          case "ride": {
+            const svg = horizonRide.rideSvg(
+              {
+                ...s.instrument,
+                name,
+                pads: s.instrument.pads && s.vehicleIndex === 1,
+              },
+              s.parked && s.canControl ? "park" : s.alarm && s.instrument.balance ? "low" : "ride",
               s.profile.Indicator || 20,
-            )}${s.preview ? "" : btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${s.preview ? "" : btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}`;
+            );
+            if (s.preview) return svg;
+            const art = svg + controlOverlay(s);
+            if (s.activeControl && s.control.mode === "area") return art;
+            return art +
+              btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"') +
+              btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"');
+          }
           case "map": {
             const live = s.recording === "Recording",
               idle = s.recording === "Ready";
@@ -7275,14 +7467,7 @@
                 note("This choice stays with this vehicle. It does not change the controller."),
             );
           case "remote":
-            return page(
-              "Phone control",
-              name,
-              note("Controls are unavailable while the board is moving.") +
-                pair("Drive", "Disarmed") +
-                pair("Input", "Inactive") +
-                cta("ride", "Return to Ride"),
-            );
+            return controlSettings(s, name);
           case "debug":
             return page(
               "VESC debug",
@@ -7599,7 +7784,7 @@
         record: "choose",
         drive: "deck",
         kind: "deck",
-        remote: "deck",
+        remote: "ride",
         display: "tune",
         media: "camera",
         account: "more",
@@ -7608,7 +7793,9 @@
         demo: "devices",
       };
       function model(id) {
-        const index = ["review", "drive", "kind", "remote"].includes(id)
+        const mode = id === "driveButtons" ? "buttons" : id === "driveArea" ? "area" : "off";
+        const parked = mode !== "off" || id === "driveOff";
+        const index = parked || ["review", "drive", "kind", "remote"].includes(id)
           ? 2
           : id === "debug"
             ? 1
@@ -7619,7 +7806,15 @@
         ];
         const example = ["reviewBug", "pendingBug"].includes(id);
         return {
-          id,
+          id: parked ? "ride" : id,
+          parked,
+          // Only this fixture has a verified VESC skateboard connection without a balance app.
+          get canControl() {
+            return !this.offline && !this.demo && this.vehicleIndex === 2 && this.profile.kind === "Skateboard";
+          },
+          control: { mode, brake: "3", throttle: "3" },
+          savedControl: { mode, brake: "3", throttle: "3" },
+          activeControl: mode !== "off",
           invitation: invitationModel(id),
           contributor: contributorModel(id),
           social: socialModel(id),
@@ -7687,8 +7882,12 @@
           phone = slot.querySelector(".phone");
         let s = model(id);
         function render(restore = 0) {
-          chooser.value = s.id;
+          if (held && phone.contains(held.button)) releaseControl();
           const ride = s.id === "ride";
+          if (!ride || !s.canControl || s.preview) s.activeControl = false;
+          chooser.value = ride && s.canControl && !s.preview
+            ? s.activeControl ? (s.control.mode === "area" ? "driveArea" : "driveButtons") : "driveOff"
+            : s.id;
           phone.innerHTML = scopeSvg(
             ride
               ? `<div class="rideArt">${content(s)}${dock(s)}</div>`
@@ -7716,6 +7915,11 @@
           updateLedPreview(phone, s.led);
           if (ride) {
             const svg = phone.querySelector(".rideArt > svg");
+            if (s.activeControl && s.control.mode === "buttons") {
+              for (const el of svg.querySelectorAll(".instruments text")) {
+                if (Number(el.getAttribute("y")) > 609) el.remove();
+              }
+            }
             svg.setAttribute("aria-hidden", "false");
             svg.setAttribute("role", "img");
             const readings = Array.from(svg.querySelectorAll("text"), (el) => el.textContent);
@@ -7723,6 +7927,8 @@
           }
         }
         function open(target, top = 0, replace = false) {
+          if (target === "remote") s.control = { ...s.savedControl };
+          if (target !== "ride" || s.id !== "remote") s.activeControl = false;
           if (target === "back") {
             s.preview = false;
             const last = s.stack.pop();
@@ -7766,7 +7972,32 @@
         phone.onclick = (e) => {
           const button = e.target.closest("button");
           if (!button) return;
+          if (button.hasAttribute("data-hold") || (s.id === "ride" && button.dataset.to === "ride")) return;
           let to = button.dataset.to;
+          if (s.id === "remote" && s.canControl) {
+            if (to.startsWith("mode-")) {
+              s.control.mode = to.slice(5);
+              render(phone.querySelector(".scroll").scrollTop);
+              phone.querySelector('[data-to="' + to + '"]').focus({ preventScroll: true });
+              return;
+            }
+            if (to === "activateControl" || to === "saveControl") {
+              const invalid = Array.from(phone.querySelectorAll("[data-limit]")).find(({ value }) =>
+                !/^[0-9]+(?:[.][0-9]{1,3})?$/.test(value.trim()) || +value <= 0 || +value > 500,
+              );
+              if (invalid) {
+                phone.querySelector("[role=alert]").textContent = "Enter 0.001 to 500 A with up to three decimal places.";
+                invalid.focus();
+                return;
+              }
+              s.savedControl = { ...s.control };
+              if (to === "saveControl") return open("back");
+              s.stack = [];
+              s.parked = true;
+              s.activeControl = s.control.mode !== "off";
+              return open("ride");
+            }
+          }
           if (to?.startsWith("bat-")) return batteryAction(s, to.slice(4), phone, open, render);
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
           if (to?.startsWith("led-")) return ledAction(s, phone, button, open, render, top);
@@ -7829,6 +8060,8 @@
           if (to === "ride" && (button.dataset.vehicle || s.id === "vehicle")) {
             const next = Number(button.dataset.vehicle ?? s.managed);
             s.vehicleIndex = next;
+            s.parked = false;
+            s.activeControl = false;
             s.demo = s.id === "demo";
             if (s.demo) s.offline = false;
             s.lamp = "";
@@ -8046,6 +8279,11 @@
           open(to, 0, replace);
         };
         phone.oninput = ({ target: el }) => {
+          if (el.dataset.limit) {
+            s.control[el.dataset.limit] = el.value;
+            phone.querySelector("[role=alert]").textContent = "";
+            return;
+          }
           if (el.dataset.bat) {
             s.profile.battery[el.dataset.bat] = el.value;
             return;
@@ -8115,6 +8353,7 @@
         };
         const zoom = slot.querySelector(".zoom");
         zoom.onclick = () => {
+          releaseControl();
           const large = slot.classList.toggle("large");
           slot.parentElement.classList.toggle("zoomed", large);
           zoom.setAttribute("aria-pressed", String(large));
@@ -8130,6 +8369,7 @@
       }
       let refresh = [];
       function start(key) {
+        releaseControl();
         if (["setup", "screen-setup"].includes(key)) key = "more";
         if (["auto", "screen-auto"].includes(key)) key = "devices";
         if (key === "vehicle") key = "pack";

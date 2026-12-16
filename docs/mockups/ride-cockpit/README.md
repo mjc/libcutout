@@ -2,6 +2,18 @@
 
 Open the [interactive library](../index.html) on `main` and follow the [screen ownership guide](../README.md). Use [Horizon Ride](horizon-drive.html#vehicles) for live instruments and the [Horizon app](horizon-app.html#app) for phone interactions. Screenshots and downloads are review snapshots. All readings are simulated.
 
+## Skateboard phone control
+
+Open [Skateboard controls](horizon-app.html#app/skateboard) to compare the same parked board with input disabled, two buttons and a split touch area. On a narrow screen, use the screen menu to switch examples. [Phone control settings](horizon-app.html#app/screen-remote) opens the settings directly.
+
+- On the first phone, tap the gear beside **More**. Choose **Buttons**, enter the separate brake and throttle currents and select **Activate preview**. Hold **Brake** on the left or **Throttle** on the right. Lift to release.
+- Choose **Screen area** in the gear menu and activate the preview. The left and right halves include the header and instruments. Crossing the middle or touching with another finger cancels the hold. Lift all fingers before trying again. The bottom bar stays available for navigation.
+- Open the gear again to disable input or save settings without activating. Leaving Ride cancels the preview. Returning to Ride requires explicit activation. Each example keeps its own settings until reset.
+
+The preview only shows input feedback. It never sends commands or simulates a braking distance. The gear represents a verified VESC skateboard connection with no balance application. Use Rust’s phone drive availability for actual connections. Selecting a vehicle type alone cannot enable the controls.
+
+Run `node docs/mockups/ride-cockpit/check-skateboard.cjs` with Chrome and Playwright to check the library route, all six vehicle layouts, current validation, activation, holds and cancellation.
+
 ## External lighting
 
 Open [Lighting](horizon-app.html#app/lighting) or choose **More → Lighting**. Choose **Effects** from the Mode row, tap the pattern name and search by name or ID. Changing the collection leaves the current effect in place. Choose **Color** to compare the swatches and an exact RGB value, or **Music** to try controller microphone sensitivity. All changes stay in that phone's demo session.
