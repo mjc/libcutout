@@ -89,7 +89,7 @@ internal class RideVideoExport(private val context: Context) {
             val output = File(context.cacheDir, "ride-exports/${UUID.randomUUID()}.mp4")
             try {
                 output.parentFile?.mkdirs()
-                encode(handle, timeline, gauges, canceled, output) { percent -> main.post { onProgress(percent) } }
+                encode(handle, timeline, gauges, canceled, output, progress = { percent -> main.post { onProgress(percent) } })
                 if (canceled.get()) {
                     output.delete()
                     main.post { onComplete(null) }
