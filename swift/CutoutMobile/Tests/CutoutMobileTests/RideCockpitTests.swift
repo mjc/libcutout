@@ -411,6 +411,26 @@ final class RideCockpitTests: XCTestCase {
         )
         XCTAssertEqual(reloaded, saved)
 
+        let enabledDeviceID = "device-range-enabled-(UUID().uuidString)"
+        let enabledPreferences = MobileRideDisplayPreferencesDto(
+            faceStyle: .horizon,
+            palette: .trailPine,
+            tiles: [],
+            showSessionStrip: true,
+            showEstimatedRange: true,
+            alarmHeadroomPermille: 200
+        )
+        let enabledSaved = try database.saveRideDisplayPreferences(
+            deviceIdentity: enabledDeviceID,
+            preferences: enabledPreferences
+        )
+        XCTAssertTrue(enabledSaved.showEstimatedRange)
+        let enabledReloaded = try database.rideDisplayPreferences(
+            deviceIdentity: enabledDeviceID,
+            vehicleKind: .electricUnicycle
+        )
+        XCTAssertTrue(enabledReloaded.showEstimatedRange)
+
         let tracker = MobileRideCockpitTracker()
         tracker.observeValues(
             values: MobileRideCockpitValuesDto(
