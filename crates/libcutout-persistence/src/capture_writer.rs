@@ -1608,7 +1608,8 @@ fn write_database_capture_stream(
                         &mut material,
                         state,
                         capture,
-                    )?;
+                    )
+                    .inspect_err(|error| state.fail(error.clone()))?;
                 }
                 message => match capture_writer_action(message, records, &mut material)? {
                     CaptureWriterAction::Suppressed => {}
@@ -3460,6 +3461,87 @@ mod tests {
             writer.monitor().status().last_error.as_deref(),
             Some("test durable flush failed")
         );
+    }
+
+    #[test]
+    fn database_batch_failure_is_recorded_before_pending_flush_disconnect() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("ride.sqlite");
+        let database = RideDatabase::open(&database_path).unwrap();
+        let observer = rusqlite::Connection::open(&database_path).unwrap();
+        observer
+            .execute_batch(
+                "CREATE TRIGGER deny_capture_record_append BEFORE INSERT ON live_capture_events
+                 BEGIN SELECT RAISE(ABORT, 'injected denied record append'); END;",
+            )
+            .unwrap();
+
+        let metadata = CaptureMetadata {
+            advertised_services: vec![],
+            gatt_fingerprints: vec![],
+            resolved_identity: None,
+            annotations: vec![],
+        };
+        let mut header = capture_header(
+            WallClockUnixTimestamp::new(1_700_000_000_000),
+            "test",
+            None,
+            &metadata,
+        )
+        .unwrap();
+        let capture = DatabaseCapture {
+            database: database.clone(),
+            id: LiveCaptureId::new(),
+            policy: CaptureRecordingPolicy::EveryObservation,
+        };
+        let records = CaptureRecordPool::new(1);
+        records.records.lock().unwrap().push_back((
+            PevcapRecord::link_up(cutout_core::MonotonicTimestamp::new(1), None),
+            CaptureRecordAdmission::EveryObservation,
+        ));
+        let state = CaptureWriterState::default();
+        let (sender, receiver) = sync_channel(2);
+        let (flush_reply, flush_result) = sync_channel(1);
+        assert_eq!(
+            try_send_message(&sender, &state, CaptureWriterMessage::Record),
+            CaptureWriteOutcome::Accepted
+        );
+        assert_eq!(
+            try_send_message(
+                &sender,
+                &state,
+                CaptureWriterMessage::Barrier(CaptureBarrier::Flush, flush_reply),
+            ),
+            CaptureWriteOutcome::Accepted
+        );
+
+        let result = write_database_capture_stream(
+            &directory.path().join("capture.jsonl"),
+            &mut header,
+            &receiver,
+            &records,
+            &state,
+            &capture,
+        );
+
+        let error = result.unwrap_err();
+        assert!(error.contains("injected denied record append"), "{error}");
+        let status = state.status();
+        assert!(status.failed, "the worker state must be fatal on return");
+        assert_eq!(status.last_error.as_deref(), Some(error.as_str()));
+        assert!(
+            matches!(
+                flush_result.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ),
+            "the read-ahead flush barrier is dropped when the failed worker returns"
+        );
+        assert_eq!(
+            state.status().last_error.as_deref(),
+            Some(error.as_str()),
+            "the barrier's later disconnect cannot replace the first SQLite cause"
+        );
+        database.shutdown().unwrap();
     }
 
     #[test]
