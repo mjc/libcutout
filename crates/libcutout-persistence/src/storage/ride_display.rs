@@ -28,6 +28,12 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
         [],
         |row| row.get(0),
     )?;
+    if !has_range_visibility {
+        connection.execute_batch(
+            "ALTER TABLE ride_display_preferences
+             ADD COLUMN show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1));",
+        )?;
+    }
     let table_sql: Option<String> = connection
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
@@ -40,17 +46,7 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
             || sql.contains("'fused'")
             || sql.contains("show_envelope_ribbon")
     }) {
-        let range_columns = if has_range_visibility {
-            "show_session_strip, alarm_headroom_permille, show_estimated_range"
-        } else {
-            "show_session_strip, alarm_headroom_permille"
-        };
-        let range_values = if has_range_visibility {
-            "show_session_strip, alarm_headroom_permille, show_estimated_range"
-        } else {
-            "show_session_strip, alarm_headroom_permille"
-        };
-        connection.execute_batch(&format!(
+        connection.execute_batch(
             "DROP TABLE IF EXISTS ride_display_preferences_migrated;
              CREATE TABLE ride_display_preferences_migrated (
                  device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
@@ -62,17 +58,11 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
                  show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1))
              );
              INSERT INTO ride_display_preferences_migrated
-                 (device_identity, face_style, palette, tiles_csv, {range_columns})
-             SELECT device_identity, 'horizon', palette, tiles_csv, {range_values}
+                 (device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range)
+             SELECT device_identity, 'horizon', palette, tiles_csv, show_session_strip, alarm_headroom_permille, show_estimated_range
                FROM ride_display_preferences;
              DROP TABLE ride_display_preferences;
-             ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;"
-        ))?;
-    }
-    if !has_range_visibility {
-        connection.execute_batch(
-            "ALTER TABLE ride_display_preferences
-             ADD COLUMN show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1));",
+             ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;",
         )?;
     }
     Ok(())
