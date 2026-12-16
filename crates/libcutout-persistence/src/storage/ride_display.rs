@@ -12,7 +12,8 @@ pub(super) const SCHEMA: &str = "
         palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
         tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
         show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
-        alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
+        alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500),
+        show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1))
     );
     CREATE TABLE IF NOT EXISTS horizon_scene_preferences (
         device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
@@ -22,6 +23,11 @@ pub(super) const SCHEMA: &str = "
 
 pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(), StorageError> {
     connection.execute_batch(SCHEMA)?;
+    let has_range_visibility: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('ride_display_preferences') WHERE name = 'show_estimated_range')",
+        [],
+        |row| row.get(0),
+    )?;
     let table_sql: Option<String> = connection
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
@@ -34,7 +40,17 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
             || sql.contains("'fused'")
             || sql.contains("show_envelope_ribbon")
     }) {
-        connection.execute_batch(
+        let range_columns = if has_range_visibility {
+            "show_session_strip, alarm_headroom_permille, show_estimated_range"
+        } else {
+            "show_session_strip, alarm_headroom_permille"
+        };
+        let range_values = if has_range_visibility {
+            "show_session_strip, alarm_headroom_permille, show_estimated_range"
+        } else {
+            "show_session_strip, alarm_headroom_permille"
+        };
+        connection.execute_batch(&format!(
             "DROP TABLE IF EXISTS ride_display_preferences_migrated;
              CREATE TABLE ride_display_preferences_migrated (
                  device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
@@ -42,14 +58,21 @@ pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(
                  palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
                  tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
                  show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
-                 alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500)
+                 alarm_headroom_permille INTEGER NOT NULL CHECK (alarm_headroom_permille BETWEEN 50 AND 500),
+                 show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1))
              );
              INSERT INTO ride_display_preferences_migrated
-                 (device_identity, face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille)
-             SELECT device_identity, 'horizon', palette, tiles_csv, show_session_strip, alarm_headroom_permille
+                 (device_identity, face_style, palette, tiles_csv, {range_columns})
+             SELECT device_identity, 'horizon', palette, tiles_csv, {range_values}
                FROM ride_display_preferences;
              DROP TABLE ride_display_preferences;
-             ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;",
+             ALTER TABLE ride_display_preferences_migrated RENAME TO ride_display_preferences;"
+        ))?;
+    }
+    if !has_range_visibility {
+        connection.execute_batch(
+            "ALTER TABLE ride_display_preferences
+             ADD COLUMN show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1));",
         )?;
     }
     Ok(())
@@ -82,6 +105,12 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
         ("show_session_strip".to_owned(), "INTEGER".to_owned(), 1, 0),
         (
             "alarm_headroom_permille".to_owned(),
+            "INTEGER".to_owned(),
+            1,
+            0,
+        ),
+        (
+            "show_estimated_range".to_owned(),
             "INTEGER".to_owned(),
             1,
             0,
@@ -235,6 +264,7 @@ struct StoredRideDisplayRow {
     palette: String,
     tiles_csv: String,
     show_session_strip: i64,
+    show_estimated_range: i64,
     alarm_headroom_permille: i64,
 }
 
@@ -244,7 +274,7 @@ fn query_device_row(
 ) -> Result<Option<StoredRideDisplayRow>, StorageError> {
     connection
         .query_row(
-            "SELECT face_style, palette, tiles_csv, show_session_strip, alarm_headroom_permille
+            "SELECT face_style, palette, tiles_csv, show_session_strip, show_estimated_range, alarm_headroom_permille
                FROM ride_display_preferences
               WHERE device_identity = ?1",
             [device_identity],
@@ -254,7 +284,8 @@ fn query_device_row(
                     palette: row.get(1)?,
                     tiles_csv: row.get(2)?,
                     show_session_strip: row.get(3)?,
-                    alarm_headroom_permille: row.get(4)?,
+                    show_estimated_range: row.get(4)?,
+                    alarm_headroom_permille: row.get(5)?,
                 })
             },
         )
@@ -296,6 +327,10 @@ fn load_for_device(
     })?;
     let show_session_strip =
         decode_flag("ride display show_session_strip", row.show_session_strip)?;
+    let show_estimated_range = decode_flag(
+        "ride display show_estimated_range",
+        row.show_estimated_range,
+    )?;
     let alarm_headroom_permille = u16::try_from(row.alarm_headroom_permille).map_err(|_| {
         StorageError::InvalidStoredValue {
             field: "ride display alarm headroom",
@@ -316,6 +351,7 @@ fn load_for_device(
         palette,
         tiles,
         show_session_strip,
+        show_estimated_range,
         alarm_headroom_permille,
     })
 }
@@ -330,13 +366,14 @@ fn save_for_device(
     let affected_rows = connection.execute(
         "INSERT INTO ride_display_preferences
              (device_identity, face_style, palette, tiles_csv,
-              show_session_strip, alarm_headroom_permille)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+              show_session_strip, show_estimated_range, alarm_headroom_permille)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(device_identity) DO UPDATE SET
              face_style = excluded.face_style,
              palette = excluded.palette,
              tiles_csv = excluded.tiles_csv,
              show_session_strip = excluded.show_session_strip,
+             show_estimated_range = excluded.show_estimated_range,
              alarm_headroom_permille = excluded.alarm_headroom_permille",
         rusqlite::params![
             device_identity,
@@ -344,6 +381,7 @@ fn save_for_device(
             normalized.palette.storage_key(),
             tiles_csv,
             i64::from(normalized.show_session_strip),
+            i64::from(normalized.show_estimated_range),
             i64::from(normalized.alarm_headroom_permille),
         ],
     )?;
