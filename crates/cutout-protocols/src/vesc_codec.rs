@@ -2647,6 +2647,40 @@ mod tests {
     }
 
     #[test]
+    fn battery_configuration_key_uses_only_confirmed_chemistry_series_and_capacity() {
+        let frame = motor_config_frame(30, 1.0, 0.280, 20);
+        let VescReadOnlyReply::MotorConfig(config) =
+            VescReadOnlyCodec::decode_reply(&frame).expect("valid motor config")
+        else {
+            panic!("expected motor config");
+        };
+        assert_eq!(
+            config
+                .configuration()
+                .battery_configuration_key()
+                .as_deref(),
+            Some("vesc:li-ion:20s:6000mah")
+        );
+
+        let missing_capacity = motor_config_frame_with_layout(
+            VESC_MCCONF_SIGNATURE,
+            VESC_MCCONF_SETUP_OFFSET,
+            30,
+            1.0,
+            0.280,
+            0,
+            20,
+            0.0,
+        );
+        let VescReadOnlyReply::MotorConfig(config) =
+            VescReadOnlyCodec::decode_reply(&missing_capacity).expect("valid motor config")
+        else {
+            panic!("expected motor config");
+        };
+        assert_eq!(config.configuration().battery_configuration_key(), None);
+    }
+
+    #[test]
     fn short_motor_setup_config_still_requires_usable_speed_geometry() {
         for (motor_poles, gear_ratio, diameter) in [
             (0, 1.0, 0.280),
