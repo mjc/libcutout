@@ -201,7 +201,9 @@ struct BatteryCapacitySetupView: View {
                 }
             }
             .navigationTitle(localizedAppText("battery.setup.title"))
-            .navigationBarTitleDisplayMode(.inline)
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(localizedAppText("common.cancel")) { dismiss() }
