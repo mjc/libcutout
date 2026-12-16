@@ -129,7 +129,7 @@ final class BatteryCapacitySessionTests: XCTestCase {
         )
         _ = state.observeConnectionGatt(token: token, fingerprints: [fingerprint])
 
-        let frame = jbdSummaryFrame()
+        let frame = jbdSummaryFrame(seriesCount: 14)
         _ = state.observeConnectionNotificationOnChannel(
             token: token, channel: notify, service: service, bytes: frame
         )
@@ -153,6 +153,21 @@ final class BatteryCapacitySessionTests: XCTestCase {
 
         XCTAssertEqual(bms.topology.seriesGroupCount, 14)
         XCTAssertNil(TelemetrySnapshot(step.telemetry).packCapacityWh)
+
+        // A later valid JBD basic-info response replaces the prior topology evidence
+        // within this same standalone BMS session. It still cannot imply vehicle pack Wh.
+        let changedFrame = jbdSummaryFrame(seriesCount: 16)
+        let changedStep = try XCTUnwrap(
+            state.ingestDeviceSession(
+                token: token,
+                input: MobileSessionInputDto(
+                    kind: .notification, monotonicMs: .init(milliseconds: 140), maxWriteLen: nil,
+                    channel: notify, bytes: changedFrame, service: service
+                )))
+        let changedBmsDTO = try XCTUnwrap(
+            changedStep.result.outputs.compactMap(\.bmsSnapshot).last)
+        XCTAssertEqual(BmsSnapshot(changedBmsDTO).topology.seriesGroupCount, 16)
+        XCTAssertNil(TelemetrySnapshot(changedStep.telemetry).packCapacityWh)
     }
 
     /// The Aero path uses the captured live frame from the protocol tests. Other IDs use
@@ -206,7 +221,7 @@ final class BatteryCapacitySessionTests: XCTestCase {
     }
 }
 
-private func jbdSummaryFrame() -> Data {
+private func jbdSummaryFrame(seriesCount: UInt8) -> Data {
     var frame = [UInt8](repeating: 0, count: 34)
     frame[0] = 0xdd
     frame[1] = 0x03
@@ -214,7 +229,7 @@ private func jbdSummaryFrame() -> Data {
     frame[4] = UInt8(5_040 >> 8)
     frame[5] = UInt8(truncatingIfNeeded: 5_040)
     frame[23] = 85
-    frame[25] = 14
+    frame[25] = seriesCount
     let sum = frame[2..<31].reduce(0) { $0 + Int($1) }
     let checksum = UInt16(truncatingIfNeeded: (0x1_0000 - sum) & 0xffff)
     frame[31] = UInt8(checksum >> 8)
