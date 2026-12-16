@@ -188,6 +188,7 @@ class SettingsPanel(
         route = TuneRoute.Root
         showCurrentRouteAndRestoreScroll()
     }
+    private var currentBatteryToken: MobileConnectionAttemptTokenDto? = null
 
     private var route: TuneRoute = TuneRoute.Root
     private var searchQuery: String = ""
@@ -356,7 +357,7 @@ class SettingsPanel(
             symbol = CutoutSymbol.PACK,
             tagValue = "tune.open-battery-setup",
             onClick = {
-                if (renderedToken != null) {
+                if (currentBatteryToken != null) {
                     route = TuneRoute.BatterySetup
                     showCurrentRoute()
                     post { scrollTo(0, 0) }
@@ -385,8 +386,7 @@ class SettingsPanel(
                 return true
             }
             TuneRoute.BatterySetup -> {
-                route = TuneRoute.Root
-                showCurrentRouteAndRestoreScroll()
+                batterySetupPanel.cancelDraftAndClose()
                 return true
             }
             TuneRoute.Root -> return drivetrain.handleBack()
@@ -406,6 +406,7 @@ class SettingsPanel(
         this.rideDisplaySummary = rideDisplaySummary?.takeIf(String::isNotBlank)
         this.phoneControlAvailability = phoneControlAvailability
         lastBatterySetup = presentation.batterySetup
+        currentBatteryToken = presentation.session?.connection?.token
         batterySetupPanel.bind(
             presentation.session?.connection?.token,
             presentation.batterySetup,
@@ -638,10 +639,14 @@ class SettingsPanel(
     private var lastBatterySetup: MobileBatterySetupDto? = null
 
     private fun batterySetupSummary(setup: MobileBatterySetupDto?): String = when {
-        setup == null -> ui.label("battery.setup.unavailable")
-        setup.needsReview -> ui.label("battery.setup.review")
+        setup == null -> batteryLabel("battery.setup.unavailable", "Unavailable")
+        setup.needsReview -> batteryLabel("battery.setup.review", "Check battery")
         setup.capacityWh != null -> "${setup.capacityWh} Wh"
-        else -> ui.label("battery.setup.edit")
+        else -> batteryLabel("battery.setup.set_capacity", "Set capacity")
+    }
+
+    private fun batteryLabel(key: String, fallback: String): String = ui.label(key).let {
+        if (it == context.getString(R.string.setting_unknown)) fallback else it
     }
 
     private fun spotlightDescriptor(descriptors: List<MobileSettingDescriptorDto>): MobileSettingDescriptorDto? =
@@ -921,7 +926,7 @@ class SettingsPanel(
             is TuneRoute.SettingEdit -> renderSettingEditSubpage(current)
             is TuneRoute.SettingReview -> renderSettingReviewSubpage(current)
             TuneRoute.BatterySetup -> {
-                batterySetupPanel.bind(renderedToken, lastBatterySetup)
+                batterySetupPanel.bind(currentBatteryToken, lastBatterySetup)
                 subpageView.addView(batterySetupPanel, LayoutParams(-1, -2))
             }
         }

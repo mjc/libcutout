@@ -55,7 +55,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
                 source = MobileBatteryCapacitySourceDto.UNKNOWN,
                 capacityWh = null,
                 savedWh = null,
-                automaticWh = 1110u,
+                automaticWh = null,
                 seriesCells = 24u.toUShort(),
                 candidates = listOf(MobileBatteryVariantDto("falcon-900", "Falcon 900 Wh", 900u, 24u.toUShort())),
                 needsReview = false,

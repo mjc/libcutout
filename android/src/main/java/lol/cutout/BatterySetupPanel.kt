@@ -3,7 +3,6 @@ package lol.cutout
 import android.content.Context
 import android.text.InputType
 import android.view.View
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -28,16 +27,11 @@ class BatterySetupPanel(
     private var errorText: String? = null
     private var confirmConflict = false
     private var inputMode = "variant"
+    private var editing = false
 
     private val wattHours = edit("watt-hours")
     private val ampHours = edit("amp-hours")
     private val nominalVolts = edit("nominal-volts")
-    private val conflictCheck = CheckBox(context).apply {
-        tag = "battery.setup.confirm-conflict"
-        text = label("battery.setup.conflict.confirm", "I confirmed the installed battery")
-        setTextColor(ui.foreground)
-        setOnCheckedChangeListener { _, checked -> confirmConflict = checked }
-    }
     private val status = ui.text("", 14f, color = ui.red).apply {
         tag = "battery.setup.status"
         visibility = View.GONE
@@ -48,18 +42,30 @@ class BatterySetupPanel(
     private val resetButton = HorizonScreenChrome.buildSecondaryButton(
         context, label("battery.setup.reset", "Use automatic capacity"), "battery.setup.reset",
     ) { resetToAutomatic() }
+    private val editButton = HorizonScreenChrome.buildSecondaryButton(
+        context, label("battery.setup.edit", "Edit capacity"), "battery.setup.edit",
+    ) { beginEdit(replace = false) }
+    private val replaceButton = HorizonScreenChrome.buildSecondaryButton(
+        context, label("battery.setup.replace", "Replace battery"), "battery.setup.replace",
+    ) { beginEdit(replace = true) }
     private val cancelButton = HorizonScreenChrome.buildSecondaryButton(
         context, context.getString(R.string.cancel), "battery.setup.cancel",
-    ) { onClose() }
+    ) { cancelEdit() }
     private val values = ui.column().apply { tag = "battery.setup.values" }
+    private val actions = ui.row().apply { tag = "battery.setup.actions" }
+    private val form = ui.column().apply { tag = "battery.setup.form" }
+    private val modeRow = ui.row().apply { tag = "battery.setup.mode-choice" }
+    private val whEntry = ui.column().apply { tag = "battery.setup.entry.wh" }
+    private val ahEntry = ui.column().apply { tag = "battery.setup.entry.ah-voltage" }
     private val variants = ui.column().apply { tag = "battery.setup.variants" }
+    private val variantTitle = ui.text(label("battery.setup.variants", "Pack configuration"), 15f, true)
     private val seriesValue = ui.text("", 15f, color = ui.muted).apply { tag = "battery.setup.series-value" }
     private val modeButtons = linkedMapOf<String, View>()
 
     init {
         orientation = VERTICAL
         tag = "battery.setup.editor"
-        addView(ui.action("‹ ${context.getString(R.string.back)}") { onClose() }.apply {
+        addView(ui.action("‹ ${context.getString(R.string.back)}") { cancelDraftAndClose() }.apply {
             tag = "battery.setup.back"
             contentDescription = context.getString(R.string.back)
         })
@@ -67,39 +73,18 @@ class BatterySetupPanel(
         addView(ui.text(label("battery.setup.current", "Current battery"), 18f, true))
         addView(ui.text(label("battery.setup.source", "Battery source"), 14f, color = ui.muted))
         addView(values)
-        addView(ui.space(8))
-        addView(HorizonScreenChrome.buildSecondaryButton(context, label("battery.setup.edit", "Edit capacity"), "battery.setup.edit") {
-            inputMode = if (setup?.candidates?.isNotEmpty() == true) "variant" else "wh"
-            if (inputMode == "wh") setup?.savedWh?.let { wattHours.setText(it.toString()) }
-            render()
-        })
-        addView(ui.space(14))
-        addView(ui.text(label("battery.setup.capacity", "Battery capacity"), 18f, true))
-        addView(ui.space(10))
-        addModeButton("variant", label("battery.setup.mode.variant", "Pack variant"))
-        addModeButton("wh", label("battery.setup.mode.wh", "Enter Wh"))
-        addModeButton("ah_voltage", label("battery.setup.mode.ah_voltage", "Enter Ah and voltage"))
-        addView(ui.space(8))
-        addField(label("battery.setup.watt_hours", "Capacity (Wh)"), wattHours)
-        addField(label("battery.setup.amp_hours", "Capacity (Ah)"), ampHours)
-        addField(label("battery.setup.nominal_voltage", "Nominal voltage (V)"), nominalVolts)
-        addView(ui.text(label("battery.setup.custom_hint", "Use the installed battery label when available."), 13f, color = ui.muted))
-        addView(ui.text(label("battery.setup.nominal_voltage.help", "Enter pack nominal voltage, not full-charge voltage."), 13f, color = ui.muted))
-        addView(ui.space(16))
+        actions.addView(editButton, LayoutParams(0, -2, 1f))
+        actions.addView(replaceButton, LayoutParams(0, -2, 1f))
+        addView(actions, LayoutParams(-1, -2))
+        addView(resetButton, LayoutParams(-1, -2))
+        addView(resetButton, LayoutParams(-1, -2))
         addView(ui.space(14))
         addView(ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true))
         addView(seriesValue)
         addView(ui.space(14))
-        addView(ui.text(label("battery.setup.variants", "Pack configuration"), 15f, true))
-        addView(variants)
-        addView(conflictCheck)
+        addView(form)
+        buildForm()
         addView(status)
-        addView(ui.space(14))
-        addView(saveButton, LayoutParams(-1, -2))
-        addView(ui.space(8))
-        addView(resetButton, LayoutParams(-1, -2))
-        addView(ui.space(8))
-        addView(cancelButton, LayoutParams(-1, -2))
     }
 
     fun bind(nextToken: MobileConnectionAttemptTokenDto?, nextSetup: MobileBatterySetupDto?) {
@@ -109,42 +94,100 @@ class BatterySetupPanel(
             selectedVariant = null
             busy = false
             errorText = null
-            clearInputs()
+            editing = false
+            inputMode = "wh"
+            clearDraft()
         }
         val changed = setup != nextSetup
         setup = nextSetup
         if (changed) {
             if (selectedVariant == null) selectedVariant = nextSetup?.selectedVariantId
-            if (inputMode == "variant" && nextSetup?.candidates.isNullOrEmpty()) inputMode = "wh"
+            if (nextSetup?.candidates.isNullOrEmpty() && inputMode == "variant") inputMode = "wh"
+            if (nextSetup != null && !nextSetup.canEdit) editing = false
+            else if (nextSetup != null && (nextSetup.needsReview || (nextSetup.capacityWh == null && nextSetup.automaticWh == null))) {
+                editing = true
+                inputMode = if (nextSetup.candidates.isNotEmpty()) "variant" else "wh"
+            }
             render()
         }
+    }
+
+    private fun beginEdit(replace: Boolean) {
+        val current = setup ?: return
+        if (!current.canEdit || busy) return
+        editing = true
+        errorText = null
+        confirmConflict = false
+        selectedVariant = null
+        wattHours.setText("")
+        ampHours.setText("")
+        nominalVolts.setText("")
+        if (!replace) {
+            inputMode = "wh"
+            (current.capacityWh ?: current.savedWh ?: current.automaticWh)?.let { wattHours.setText(it.toString()) }
+        } else {
+            inputMode = if (current.candidates.isNotEmpty()) "variant" else "wh"
+        }
+        render()
+    }
+
+    private fun cancelEdit() {
+        editing = false
+        clearDraft()
+        errorText = null
+        render()
+    }
+
+    fun cancelDraftAndClose() {
+        cancelEdit()
+        onClose()
+    }
+
+    private fun clearDraft() {
+        wattHours.setText("")
+        ampHours.setText("")
+        nominalVolts.setText("")
+        selectedVariant = setup?.selectedVariantId
+        confirmConflict = false
     }
 
     private fun render() {
         val current = setup
         val available = token != null && current != null && current.canEdit && !busy
-        saveButton.isEnabled = available && (inputMode != "variant" || selectedVariant != null)
-        resetButton.isEnabled = available && current?.savedWh != null
-        wattHours.isEnabled = available
-        ampHours.isEnabled = available
-        nominalVolts.isEnabled = available
-        conflictCheck.visibility = if (current?.needsReview == true) View.VISIBLE else View.GONE
-        conflictCheck.isEnabled = available
+        val known = current?.capacityWh != null || current?.automaticWh != null || current?.savedWh != null
+        actions.visibility = if (known && !editing) View.VISIBLE else View.GONE
+        editButton.isEnabled = available
+        replaceButton.isEnabled = available
         seriesValue.text = current?.seriesCells?.let { "${it}S" }
             ?: label("battery.setup.unavailable", "Not available")
-        wattHours.visibility = if (inputMode == "wh") View.VISIBLE else View.GONE
-        ampHours.visibility = if (inputMode == "ah_voltage") View.VISIBLE else View.GONE
-        nominalVolts.visibility = if (inputMode == "ah_voltage") View.VISIBLE else View.GONE
-        variants.visibility = if (inputMode == "variant") View.VISIBLE else View.GONE
+        form.visibility = if (editing) View.VISIBLE else View.GONE
+        whEntry.visibility = if (inputMode == "wh") View.VISIBLE else View.GONE
+        ahEntry.visibility = if (inputMode == "ah_voltage") View.VISIBLE else View.GONE
+        variants.visibility = if (inputMode == "variant" && current?.candidates?.isNotEmpty() == true) View.VISIBLE else View.GONE
+        variantTitle.visibility = variants.visibility
         modeButtons.forEach { (mode, button) ->
+            button.visibility = if (mode == "variant" && current?.candidates.isNullOrEmpty()) View.GONE else View.VISIBLE
             button.isSelected = mode == inputMode
             button.alpha = if (mode == inputMode) 1f else 0.72f
             button.isEnabled = available
         }
-        saveButton.text = label(
-            if (current?.savedWh != null) "battery.setup.replace" else "battery.setup.save",
-            if (current?.savedWh != null) "Replace capacity" else "Save capacity",
-        )
+        wattHours.isEnabled = available
+        ampHours.isEnabled = available
+        nominalVolts.isEnabled = available
+        val confirm = current?.needsReview == true
+        saveButton.text = if (confirm) label("battery.setup.conflict.confirm_action", "Confirm battery")
+            else label("battery.setup.save", "Save battery capacity")
+        saveButton.isEnabled = available && (inputMode != "variant" || selectedVariant != null)
+        resetButton.visibility = if (!editing && current?.savedWh != null) View.VISIBLE else View.GONE
+        resetButton.isEnabled = available
+        cancelButton.visibility = if (editing) View.VISIBLE else View.GONE
+        status.text = when {
+            !errorText.isNullOrBlank() -> errorText.orEmpty()
+            token == null || current == null -> label("battery.setup.unavailable", "Unavailable")
+            !current.canEdit -> label("battery.setup.error.moving", "Stop the vehicle before changing battery capacity.")
+            else -> ""
+        }
+        status.visibility = if (status.text.isBlank()) View.GONE else View.VISIBLE
 
         values.removeAllViews()
         val sourceLabel = when (current?.source?.name?.lowercase(Locale.ROOT)) {
@@ -155,18 +198,19 @@ class BatterySetupPanel(
             else -> label("battery.setup.source.unknown", "Unknown")
         }
         values.addView(ui.text(sourceLabel, 14f, color = ui.muted))
-        current?.capacityWh?.let { values.addView(ui.text("${it} Wh", 16f, true, HorizonChromeColors.PEACH)) }
+        (current?.capacityWh ?: current?.savedWh ?: current?.automaticWh)?.let {
+            values.addView(ui.text("${it} Wh", 16f, true, HorizonChromeColors.PEACH))
+        }
         if (current?.needsReview == true) {
-            values.addView(ui.text(label("battery.setup.conflict.explanation", "The saved battery does not match the live BMS series report. Confirm the installed pack before saving."), 14f, color = ui.yellow))
+            findViewWithTag<TextView>("battery.setup.conflict-explanation")?.visibility = View.VISIBLE
             current.savedWh?.let { values.addView(ui.text("${label("battery.setup.current", "Saved")}: ${it} Wh", 14f, color = ui.muted)) }
             current.confirmedSeriesCells?.let { values.addView(ui.text("${label("battery.setup.confirmed_series", "Confirmed pack series")}: ${it}S", 14f, color = ui.muted)) }
+        } else {
+            findViewWithTag<TextView>("battery.setup.conflict-explanation")?.visibility = View.GONE
         }
 
         variants.removeAllViews()
         val options = if (inputMode == "variant") current?.candidates.orEmpty() else emptyList()
-        if (inputMode == "variant" && options.isEmpty()) variants.addView(ui.text(
-            label("battery.setup.no_variants", "No stock variants are listed for this vehicle."), 13f, color = ui.muted,
-        ))
         options.forEach { candidate ->
             val chosen = candidate.id == selectedVariant ||
                 (selectedVariant == null && candidate.id == current?.selectedVariantId)
@@ -179,16 +223,6 @@ class BatterySetupPanel(
                 render()
             }.apply { isEnabled = available; alpha = if (chosen) 1f else 0.85f })
         }
-        status.text = errorText.orEmpty()
-        status.visibility = if (errorText.isNullOrBlank()) View.GONE else View.VISIBLE
-        status.text = when {
-            !errorText.isNullOrBlank() -> errorText.orEmpty()
-            token == null || current == null -> label("battery.setup.unavailable", "Unavailable")
-            !current.canEdit -> label("battery.setup.read_only", "Battery capacity is read-only for this connection.")
-            else -> ""
-        }
-        status.visibility = if (status.text.isBlank()) View.GONE else View.VISIBLE
-        saveButton.isEnabled = available && (inputMode != "variant" || selectedVariant != null)
     }
 
     private fun submit(variantId: String? = null) {
@@ -196,6 +230,7 @@ class BatterySetupPanel(
         val currentToken = token ?: return
         if (!current.canEdit || busy) return
         errorText = null
+        confirmConflict = current.needsReview
         busy = true
         render()
         val draft = MobileBatteryDraftDto(
@@ -210,7 +245,7 @@ class BatterySetupPanel(
             if (token != currentToken) return@save
             busy = false
             result.fold(
-                onSuccess = { setup = it; selectedVariant = it.selectedVariantId; confirmConflict = false; conflictCheck.isChecked = false },
+            onSuccess = { setup = it; selectedVariant = it.selectedVariantId; confirmConflict = false; editing = false; clearDraft() },
                 onFailure = { errorText = errorLabel(it) },
             )
             render()
@@ -228,7 +263,7 @@ class BatterySetupPanel(
             if (token != currentToken) return@reset
             busy = false
             result.fold(
-                onSuccess = { setup = it; clearInputs(); selectedVariant = null },
+                onSuccess = { setup = it; editing = false; clearDraft() },
                 onFailure = { errorText = errorLabel(it) },
             )
             render()
@@ -260,11 +295,46 @@ class BatterySetupPanel(
         }
     }
 
-    private fun addField(title: String, editor: EditText) {
-        addView(ui.space(8))
-        addView(ui.text(title, 14f, true))
-        addView(ui.space(5))
-        addView(editor, LayoutParams(-1, -2))
+    private fun buildForm() {
+        form.addView(ui.text(label("battery.setup.capacity", "Battery capacity"), 18f, true))
+        form.addView(ui.space(10))
+        form.addView(ui.text(label("battery.setup.conflict.explanation", "Saved battery details differ from current device evidence. Check the installed battery."), 14f, color = ui.yellow).apply {
+            tag = "battery.setup.conflict-explanation"
+            visibility = View.GONE
+        })
+        form.addView(ui.text(label("battery.setup.entry_method", "Enter battery as"), 14f, color = ui.muted))
+        form.addView(modeRow)
+        addModeButton("variant", label("battery.setup.mode.variant", "Variant"))
+        addModeButton("wh", label("battery.setup.mode.wh", "Watt-hours"))
+        addModeButton("ah_voltage", label("battery.setup.mode.ah_voltage", "Ah × nominal V"))
+
+        val whHint = ui.text(label("battery.setup.custom_hint", "Use the label on the installed battery when available."), 13f, color = ui.muted)
+        whEntry.addView(ui.text(label("battery.setup.watt_hours", "Capacity (Wh)"), 14f, true))
+        whEntry.addView(ui.space(5))
+        whEntry.addView(wattHours, LayoutParams(-1, -2))
+        whEntry.addView(ui.space(6))
+        whEntry.addView(whHint)
+        form.addView(whEntry)
+
+        addFieldInto(ahEntry, label("battery.setup.amp_hours", "Capacity (Ah)"), ampHours)
+        addFieldInto(ahEntry, label("battery.setup.nominal_voltage", "Nominal voltage (V)"), nominalVolts)
+        ahEntry.addView(ui.text(label("battery.setup.nominal_voltage.help", "Use nominal voltage for the complete battery pack."), 13f, color = ui.muted))
+        form.addView(ahEntry)
+
+        form.addView(variantTitle)
+        form.addView(ui.space(6))
+        form.addView(variants)
+        form.addView(ui.space(14))
+        form.addView(saveButton, LayoutParams(-1, -2))
+        form.addView(ui.space(8))
+        form.addView(cancelButton, LayoutParams(-1, -2))
+    }
+
+    private fun addFieldInto(container: LinearLayout, title: String, editor: EditText) {
+        container.addView(ui.space(8))
+        container.addView(ui.text(title, 14f, true))
+        container.addView(ui.space(5))
+        container.addView(editor, LayoutParams(-1, -2))
     }
 
     private fun addModeButton(mode: String, title: String) {
@@ -274,16 +344,7 @@ class BatterySetupPanel(
             render()
         }
         modeButtons[mode] = button
-        addView(button, LayoutParams(-1, -2))
-        addView(ui.space(6))
-    }
-
-    private fun clearInputs() {
-        wattHours.setText("")
-        ampHours.setText("")
-        nominalVolts.setText("")
-        confirmConflict = false
-        conflictCheck.isChecked = false
+        modeRow.addView(button, LayoutParams(0, -2, 1f))
     }
 
     private fun label(key: String, fallback: String): String {
