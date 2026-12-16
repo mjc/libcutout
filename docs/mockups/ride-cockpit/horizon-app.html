@@ -709,6 +709,27 @@
       background: #483849;
       color: #fff1dd;
     }
+    /* Begin Ride motion from sync-ride.py */
+    .flow {
+      animation: flow 1.7s ease-in-out infinite;
+    }
+    @keyframes flow {
+      0% {
+        transform: scaleX(0.05);
+        opacity: 0;
+      }
+      30% {
+        opacity: 1;
+      }
+      100% {
+        transform: scaleX(1);
+        opacity: 0;
+      }
+    }
+    /* End Ride motion */
+    .phone .rideArt > svg {
+      letter-spacing: normal;
+    }
     .phone .rideArt > svg,
     .phone .graphic {
       width: 100%;
@@ -2984,6 +3005,436 @@
       $("note").textContent = "Simulated ride · " + note;
     }
     window.addEventListener("hashchange", fromLink);
+    // Begin Ride renderer from sync-ride.py
+    const horizonRide = (() => {
+      const metric = false;
+      function warningLight(id, state) {
+        if (!state) return "";
+        const tint = state === 2 ? "#ff3626" : "#ff9f16";
+        const strength = state === 2 ? 0.52 : 0.38;
+        const falloff = [strength, 0.1, 0, 0, 0.1, strength];
+        function light(axis, dir, positions) {
+          const name = id + axis;
+          const stops = falloff
+            .map(
+              (alpha, i) =>
+                '<stop offset="' +
+                positions[i] +
+                '" stop-color="' +
+                tint +
+                '" stop-opacity="' +
+                alpha +
+                '"/>',
+            )
+            .join("");
+          return (
+            '<defs><linearGradient id="' +
+            name +
+            '" ' +
+            dir +
+            ">" +
+            stops +
+            "</linearGradient></defs>" +
+            rect(0, 0, 390, 814, "url(#" + name + ")")
+          );
+        }
+        return (
+          rect(0, 0, 390, 814, tint, 0, 'opacity="' + (state === 2 ? 0.105 : 0.055) + '"') +
+          light("sides", 'x2="1" y2="0"', [0, 0.08, 0.24, 0.76, 0.92, 1]) +
+          light("ends", 'x2="0" y2="1"', [0, 0.05, 0.17, 0.83, 0.95, 1])
+        );
+      }
+      function warningEdge(state, alertColor) {
+        if (!state) return "";
+        const width = state === 2 ? 5 : 2.5;
+        return rect(
+          width / 2,
+          width / 2,
+          390 - width,
+          814 - width,
+          "none",
+          29 - width / 2,
+          'stroke="' + alertColor + '" stroke-width="' + width + '" pointer-events="none"',
+        );
+      }
+      const ivory = "#fff6ec",
+        muted = "#c4bccf",
+        peach = "#ffac76",
+        aqua = "#69e7d0",
+        base = "#40394c";
+      const vehicles = {
+        euc: {
+          name: "EUC",
+          balance: true,
+          mph: 26.4,
+          battery: 78,
+          room: 58,
+          range: 38,
+          watts: 1420,
+          wh: 29.6,
+          context: "Controller  41°C",
+        },
+        wheel: {
+          name: "Onewheel",
+          balance: true,
+          mph: 16.8,
+          battery: 65,
+          room: 43,
+          range: 14,
+          watts: 680,
+          wh: 18.4,
+          pads: true,
+        },
+        skate: {
+          name: "Skateboard",
+          mph: 21.6,
+          battery: 73,
+          wh: 24,
+          range: 18,
+          watts: 2840,
+          context: "Remote  86%",
+        },
+        scooter: {
+          name: "Scooter",
+          mph: 18.2,
+          battery: 62,
+          wh: 33,
+          range: 21,
+          watts: 930,
+          context: "Sport mode",
+        },
+        bike: {
+          name: "E-bike",
+          mph: 15.6,
+          battery: 81,
+          wh: 14,
+          range: 42,
+          watts: 380,
+          context: "Assist  2 / 5",
+        },
+        moto: {
+          name: "E-moto",
+          mph: 34.7,
+          battery: 57,
+          wh: 71,
+          range: 31,
+          watts: 4630,
+          context: "Motor  62°C",
+        },
+      };
+      function formatWatts(watts) {
+        if (watts === null) return ["—", ""];
+        return Math.abs(watts) >= 1000
+          ? [(watts / 1000).toFixed(2).replace("-", "−"), "kW"]
+          : [String(watts).replace("-", "−"), "W"];
+      }
+      function label(x, y, text, size = 16, color = muted, align = "start", weight = 520) {
+        return txt(x, y, text, size, color, weight, align, -0.3);
+      }
+      function value(x, y, num, unit, color = ivory, size = 45, align = "start") {
+        return txt(
+          x,
+          y,
+          num +
+            (unit
+              ? '<tspan font-size="' +
+                Math.round(size * 0.48) +
+                '" font-weight="560" letter-spacing="-.2"> ' +
+                unit +
+                "</tspan>"
+              : ""),
+          size,
+          color,
+          620,
+          align,
+          -size * 0.045,
+        );
+      }
+      function tile(x, title, num, unit, align = "start") {
+        return label(x, 647, title, 15, muted, align) + value(x, 687, num, unit, ivory, 29, align);
+      }
+      function badge(message, warning) {
+        const width = Math.min(358, Math.max(122, message.length * 9 + 42));
+        return (
+          rect(195 - width / 2, 244, width, 34, warning || "#191524", 17, warning ? "" : 'opacity=".88"') +
+          label(195, 267, message, 16, warning ? "#241520" : ivory, "middle", 640)
+        );
+      }
+      // This scale is illustrative. It shows signed power, never a percentage of available torque.
+      function flowTrack(watts) {
+        const rail = rect(24, 573, 166, 8, base, 4) + line(107, 568, 107, 586, ivory, 2);
+        if (!watts) return rail;
+        const sign = Math.sign(watts),
+          col = sign > 0 ? peach : aqua;
+        const end = 107 + sign * Math.min(81, 81 * Math.sqrt(Math.abs(watts) / 5000));
+        return (
+          rail +
+          rect(Math.min(end, 107), 573, Math.abs(end - 107), 8, col, 4) +
+          '<g transform="translate(107 577)"><g class="flow">' +
+          line(0, 0, end - 107, 0, ivory, 3, 'stroke-linecap="round"') +
+          "</g></g>" +
+          dot(end, 577, 12, col, 'opacity=".22"') +
+          dot(end, 577, 5, ivory, 'stroke="' + col + '" stroke-width="2"')
+        );
+      }
+      function bar(x, pct, col) {
+        return rect(x, 573, 150, 8, base, 4) + (pct === null ? "" : rect(x, 573, 1.5 * pct, 8, col, 4));
+      }
+      // Illustrative Refloat signal range for the viewer only. Contact is a separate decoded input.
+      const sampleMaxMv = 3300;
+      const padExamples = {
+        light: { contact: "both", mv: [660, 660] },
+        medium: { contact: "both", mv: [1810, 1810] },
+        firm: { contact: "both", mv: [3130, 3130] },
+        ride: { contact: "both", mv: [2880, 1680] },
+        custom: { contact: "both", mv: [2880, 1680] },
+        left: { contact: "left", mv: [2650, 240] },
+        right: { contact: "right", mv: [120, 3010] },
+        clear: { contact: "none", mv: [0, 0] },
+        digital: { contact: "both", mv: [null, null] },
+        stale: { contact: "unknown", mv: [null, null] },
+      };
+      const contactNames = {
+        both: "Both active",
+        left: "Left only",
+        right: "Right only",
+        none: "No contact",
+        unknown: "Pads unavailable",
+      };
+      function contactRidges(sample, tint) {
+        const { contact, mv } = sample;
+        function ridge(side, index) {
+          const active = contact === "both" || contact === side;
+          const unknown = contact === "unknown";
+          const amount = mv[index] === null ? null : Math.max(0, Math.min(1, mv[index] / sampleMaxMv));
+          const id = "sensor" + side;
+          const curve = "M0 382 Q32 390 65 414 C98 438 134 441 183 464";
+          const bank = curve + " L184 471 H-4 Z";
+          // Grow the lit portion along the ridge. Its end stays visible even without color.
+          const extent = (max) =>
+            `pathLength="100" stroke-dasharray="${max * amount} 100" stroke-linecap="round"`;
+          const light = "url(#" + id + ")";
+          const glow =
+            amount > 0
+              ? "<defs>" +
+                grad(id, ["#ef603e", tint, "#fff5cc"], `x2="${amount}" y2="0"`, [0, 0.6, 1]) +
+                "</defs>" +
+                path(
+                  curve, "none", light, 12 + 18 * amount,
+                  extent(100) + ' filter="url(#glow)" opacity="' + (0.2 + 0.55 * amount) + '"',
+                ) +
+                path(curve, "none", light, 3 + 8 * amount, extent(100) + ' opacity="' + (0.65 + 0.35 * amount) + '"') +
+                seq(3, (i) =>
+                  group(
+                    "translate(0 " + (10 + i * 7) + ")",
+                    path(
+                      curve,
+                      "none",
+                      light,
+                      2,
+                      extent(90 - 9 * i) + ' opacity="' + (0.8 * amount) / (1 + i) + '"',
+                    ),
+                  ),
+                )
+              : "";
+          const layer =
+            path(bank, "#151220") +
+            path(curve, "none", "#71667a", 1.5, unknown ? 'stroke-dasharray="4 6"' : "") +
+            glow;
+          const x = index === 0 ? 35 : 355;
+          return (
+            group(index === 0 ? "translate(0 0)" : "translate(390 0) scale(-1 1)", layer) +
+            dot(
+              x,
+              436,
+              16,
+              active ? ivory : "#181622",
+              'stroke="' +
+                (active ? ivory : muted) +
+                '" stroke-width="2"' +
+                (unknown ? ' stroke-dasharray="3 4"' : ""),
+            ) +
+            label(
+              x,
+              442,
+              unknown ? "?" : index === 0 ? "L" : "R",
+              17,
+              active ? "#211522" : ivory,
+              "middle",
+              750,
+            )
+          );
+        }
+        return (
+          '<g class="pads">' +
+          ridge("left", 0) +
+          ridge("right", 1) +
+          '<g paint-order="stroke" stroke="#151220" stroke-width="5" stroke-linejoin="round">' +
+          label(195, 432, contactNames[contact], 16, ivory, "middle", 630) +
+          "</g>" +
+          "</g>"
+        );
+      }
+      function balanceRow(v, power, unit, distance, mult) {
+        const data = [
+          ["Trip", (14.8 * mult).toFixed(1), distance],
+          ["Power", power, unit],
+          ["Efficiency", (v.wh / mult).toFixed(1), "Wh/" + distance],
+          ["Est. range", Math.round(v.range * mult), distance],
+        ];
+        return data
+          .map(([title, num, u], i) => {
+            const x = [53, 143, 239, 332][i];
+            return (
+              label(x, 638, title, 15, muted, "middle") +
+              value(x, 674, num, "", ivory, 29, "middle") +
+              label(x, 697, u, 15, muted, "middle")
+            );
+          })
+          .join("");
+      }
+
+      function instruments(v, mode, watts, speed, marker) {
+        const lost = mode === "lost",
+          balance = !!v.balance,
+          charging = mode === "charge",
+          unknown = mode === "unknown",
+          off = lost || unknown;
+        const warn = ["hot", "limited", "low"].includes(mode),
+          room = mode === "low" ? 16 : v.room;
+        const col = mode === "hot" ? "#ff766b" : warn ? "#ffbd60" : ivory;
+        const power = off ? null : watts;
+        const flow = off
+          ? "Power"
+          : charging
+            ? "Charging"
+            : power < 0
+              ? "← Regen"
+              : power === 0
+                ? speed === 0
+                  ? "Stopped"
+                  : "Coasting"
+                : speed === 0
+                  ? "Idle draw"
+                  : "Power →";
+        const active = off || power === 0 ? ivory : charging ? ivory : power < 0 ? aqua : peach;
+        const [num, unit] = formatWatts(power);
+        const pair = balance
+          ? label(24, 493, "PWM headroom") +
+            value(23, 550, room + "%", "", col, 51) +
+            bar(24, room, col) +
+            line(24 + 1.5 * marker, 568, 24 + 1.5 * marker, 586, "#ff7464", 2)
+          : label(24, 493, flow, 17, active, "start", 620) +
+            value(23, 550, num, unit, active, 47) +
+            (off || charging
+              ? label(24, 582, charging ? "External power" : lost ? "Signal lost" : "Flow unavailable", 14)
+              : flowTrack(power));
+        const distance = metric ? "km" : "mi",
+          mult = metric ? 1.609344 : 1;
+        const amount = lost ? null : v.battery;
+        const bottomLeft = tile(24, "Trip", (14.8 * mult).toFixed(1), distance);
+        const middle = tile(
+          141,
+          "Efficiency",
+          lost || mode === "learning" ? "—" : (v.wh / mult).toFixed(1),
+          lost || mode === "learning" ? "" : "Wh/" + distance,
+        );
+        const right =
+          mode === "hot"
+            ? tile(366, "Motor", "89", "°C", "end")
+            : mode === "learning"
+              ? tile(366, "Est. range", "Learning", "", "end")
+              : lost || unknown
+                ? tile(366, "Est. range", "—", "", "end")
+                : tile(366, "Est. range", Math.round(v.range * mult), distance, "end");
+        return (
+          pair +
+          label(366, 493, "Battery", 16, muted, "end") +
+          value(366, 550, amount === null ? "—" : amount + "%", "", ivory, 51, "end") +
+          bar(216, amount, ivory) +
+          line(24, 609, 366, 609, base) +
+          (balance ? balanceRow(v, num, unit, distance, mult) : bottomLeft + middle + right)
+        );
+      }
+      function rideSvg(v, mode, marker = 20) {
+        const p = sceneColors(season, time);
+        const lost = mode === "lost",
+          stopped = ["charge", "idle", "park", "clear"].includes(mode);
+        const watts =
+          {
+            left: 42,
+            right: 42,
+            clear: 0,
+            regen: -640,
+            coast: 0,
+            park: 0,
+            charge: 350,
+            idle: 18,
+            limited: 440,
+            hot: 1750,
+          }[mode] ?? v.watts;
+        const speed = stopped
+          ? 0
+          : ["left", "right"].includes(mode)
+            ? 1.3
+            : mode === "regen"
+              ? 17.2
+              : mode === "coast"
+                ? 20.1
+                : v.mph;
+        const warning = {
+          hot: "Motor hot · 89°C",
+          limited: "Power limited",
+          low: "Low headroom",
+          lost: "Telemetry lost",
+        }[mode];
+        const edge = mode === "hot" ? "#ff776d" : warning && !lost ? "#ffc063" : "";
+        const header =
+          logo(23, 24, p.day ? p.ink : p.accent) +
+          label(62, 44, v.name, 19, p.ink, "start", 670) +
+          icon(4, 292, 24, p.ink, 1.08) +
+          icon(5, 344, 24, p.ink, 1.08);
+        const context =
+          warning || (mode === "unknown" ? "" : mode === "charge" ? "Charger connected" : v.context);
+        const body =
+          "<g " +
+          (lost ? 'style="filter:saturate(.18)"' : "") +
+          ">" +
+          landscape(season, time, p) +
+          (v.pads ? contactRidges(padExamples[mode] ?? padExamples.ride, p.accent) : "") +
+          "</g>" +
+          header +
+          txt(
+            190,
+            191,
+            lost ? "—" : (speed * (metric ? 1.609344 : 1)).toFixed(1),
+            139,
+            p.ink,
+            620,
+            "middle",
+            -9,
+            'class="speed"',
+          ) +
+          label(195, 223, metric ? "km/h" : "mph", 23, p.ink, "middle", 650) +
+          (context ? badge(context, edge) : "") +
+          '<g class="instruments">' +
+          instruments(v, mode, watts, speed, marker) +
+          "</g>" +
+          tabs(p.accent, muted);
+        const severity = mode === "hot" ? 2 : edge ? 1 : 0;
+        return (
+          '<svg aria-hidden="true" viewBox="0 0 390 814" ' +
+          (lost ? 'data-stop=""' : "") +
+          ">" +
+          body +
+          warningLight("alert", severity) +
+          warningEdge(severity, edge) +
+          "</svg>"
+        );
+      }
+      return { vehicles, rideSvg };
+    })();
+    // End Ride renderer
     // Horizon app study. Each column is a separate simulated navigation stack.
     const horizonApp = (() => {
       const app = $("app");
@@ -3791,9 +4242,16 @@
               "Phone alarms",
               s.profile["Phone-generated alarms"] === false
                 ? "Off"
-                : s.profile.duty + "% duty · " + (100 - s.profile.duty) + "% headroom",
+                : s.instrument.balance
+                  ? s.profile.duty + "% duty · " + (100 - s.profile.duty) + "% headroom"
+                  : "On",
             ) +
-            row("display", "screen", "Ride display", "Horizon · " + (s.profile.Indicator || 20) + "% marker"),
+            row(
+              "display",
+              "screen",
+              "Ride display",
+              s.instrument.balance ? "Horizon · " + (s.profile.Indicator || 20) + "% marker" : "Horizon · Power flow",
+            ),
           round("garage", "garage", "Switch vehicle"),
           true,
         );
@@ -6544,12 +7002,11 @@
                 cta("forget", "Remove from Garage", true),
             );
           case "ride":
-            return `${horizon(time, s.profile.Indicator || 20)
-              .replace("NOSFET Aero", () => name)
-              .replace(
-                "PWM headroom",
-                s.board ? "Headroom" : "PWM headroom",
-              )}${s.preview ? "" : btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${s.preview ? "" : btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}`;
+            return `${horizonRide.rideSvg(
+              { ...s.instrument, name, pads: s.instrument.pads && s.vehicleIndex === 1 },
+              s.alarm && s.instrument.balance ? "low" : "ride",
+              s.profile.Indicator || 20,
+            )}${s.preview ? "" : btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"')}${s.preview ? "" : btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"')}`;
           case "map": {
             const live = s.recording === "Recording",
               idle = s.recording === "Ready";
@@ -6686,11 +7143,13 @@
               "Phone alarms",
               name,
               check("Phone-generated alarms", true) +
-                intro("PWM alarm threshold") +
-                `<div class="big"><output>${s.profile.duty}%</output></div><input data-duty aria-label="PWM duty" type="range" min="1" max="100" value="${s.profile.duty}"><p class="equivalent">${100 - s.profile.duty}% headroom remaining</p>` +
+                (s.instrument.balance
+                  ? intro("PWM alarm threshold") +
+                    `<div class="big"><output>${s.profile.duty}%</output></div><input data-duty aria-label="PWM duty" type="range" min="1" max="100" value="${s.profile.duty}"><p class="equivalent">${100 - s.profile.duty}% headroom remaining</p>`
+                  : "") +
                 note("The phone uses ride data. Vehicle warnings are configured separately.") +
                 row("access", "bell", "Notifications", "Alerts and sound allowed") +
-                cta("ride", "Preview alarm"),
+                (s.instrument.balance ? cta("ride", "Preview alarm") : ""),
             );
           case "pack":
             return page(
@@ -6940,10 +7399,12 @@
             return page(
               "Ride display",
               name + " · Horizon",
-              `<div style="height:38cqw;position:relative;isolation:isolate;overflow:hidden;border-radius:4cqw">${sky()}<div class="big" style="padding:3cqw">28.4 mph</div></div>` +
+              `<div style="height:38cqw;position:relative;isolation:isolate;overflow:hidden;border-radius:4cqw">${sky()}<div class="big" style="padding:3cqw">${s.instrument.mph.toFixed(1)} mph</div></div>` +
                 check("Show session strip", true) +
-                intro("Headroom indicator · <output>" + (s.profile.Indicator || 20) + "%</output>") +
-                `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">` +
+                (s.instrument.balance
+                  ? intro("Headroom indicator · <output>" + (s.profile.Indicator || 20) + "%</output>") +
+                    `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">`
+                  : note("Power flow shows when you draw power, coast or regenerate.")) +
                 cta("ride", "Preview Ride"),
             );
           case "access":
@@ -7177,6 +7638,9 @@
           managed: index,
           vehicleIndex: index,
           last: index,
+          get instrument() {
+            return Object.values(horizonRide.vehicles).find((v) => v.name === this.profile.kind);
+          },
           get board() {
             return [1, 2, 4, 6].includes(this.vehicleIndex);
           },
@@ -7225,11 +7689,6 @@
         function render(restore = 0) {
           chooser.value = s.id;
           const ride = s.id === "ride";
-          if (ride) {
-            state = s.alarm ? 2 : 0;
-            rangeIndex = 3;
-            draw();
-          }
           phone.innerHTML = scopeSvg(
             ride
               ? `<div class="rideArt">${content(s)}${dock(s)}</div>`
@@ -7256,13 +7715,11 @@
           if (s.id === "detail") scrub(phone, s);
           updateLedPreview(phone, s.led);
           if (ride) {
-            phone.querySelector("svg").setAttribute("aria-hidden", "false");
-            phone
-              .querySelector("svg")
-              .setAttribute(
-                "aria-label",
-                `${vehicles[s.vehicleIndex]}, ${speed} miles per hour, ${room} percent headroom, ${bat} percent battery`,
-              );
+            const svg = phone.querySelector(".rideArt > svg");
+            svg.setAttribute("aria-hidden", "false");
+            svg.setAttribute("role", "img");
+            const readings = Array.from(svg.querySelectorAll("text"), (el) => el.textContent);
+            svg.setAttribute("aria-label", readings.slice(0, -4).join(", "));
           }
         }
         function open(target, top = 0, replace = false) {

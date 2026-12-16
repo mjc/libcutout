@@ -35,7 +35,7 @@ Riders, messages, positions, source checks, reputation and network changes are s
 
 ## Horizon Ride by vehicle type
 
-Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and eight screen sheets](horizon-drive.zip). This study updates the Ride instrument in the earlier app walkthrough. Select a phone to enlarge it. Select it again to return to the comparison.
+Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and eight screen sheets](horizon-drive.zip). The walkthrough embeds the same instruments. After editing the renderer or power animation here, run `python3 docs/mockups/ride-cockpit/sync-ride.py` and verify the six [Tune → Ride](horizon-app.html#app/tune) examples. Select a phone to enlarge it. Select it again to return to the comparison.
 
 - [All six vehicles](horizon-drive.html#vehicles) shows Balance for EUC and Onewheel, and Drive for skateboard, scooter, e-bike and e-moto. The connected vehicle determines the layout automatically.
 - [Pressure](horizon-drive.html#pressure) compares light, medium and firm pressure with both pads active. As the signal rises, the light grows longer, wider and brighter along each ridge toward the center. The examples illustrate relative sensor strength. Measuring force would require calibration.
@@ -50,7 +50,7 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 Open [the interactive app](horizon-app.html#app) or [download the offline walkthrough and 24 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
 
-**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-app.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. The walkthrough and both offline editions include 71 app views and 53 Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-app.html#app/screen-cameraOffline).
+**Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-app.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. Use the screen menu for individual app and Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-app.html#app/screen-cameraOffline).
 
 - On [Devices](horizon-app.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
 - In [Garage](horizon-app.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.
