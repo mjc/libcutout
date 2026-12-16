@@ -46,6 +46,8 @@ mod capture_batch;
 pub use capture_batch::*;
 mod battery_current;
 pub use battery_current::*;
+mod battery_pack;
+pub use battery_pack::*;
 mod controller_battery;
 pub use controller_battery::*;
 mod battery_page;

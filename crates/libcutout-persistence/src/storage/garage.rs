@@ -1,8 +1,8 @@
 //! Durable multi-vehicle garage snapshots with preserved user nicknames and observation ages.
 
 use super::{Reply, RideDatabase, StorageError, normalize_stored_text};
-use cutout_core::VehicleKind;
-use rusqlite::{Connection, params};
+use cutout_core::{BatteryPackDraft, BatteryPackSelection, SeriesCount, VehicleKind};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS garage_vehicles (
@@ -19,8 +19,33 @@ pub(super) const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS garage_vehicles_recent
         ON garage_vehicles(last_connected_at_ms DESC, platform_identifier ASC);";
 
+pub(super) const BATTERY_PACK_SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS garage_battery_packs (
+        platform_identifier TEXT PRIMARY KEY NOT NULL CHECK (length(platform_identifier) BETWEEN 1 AND 512),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        selection_kind TEXT CHECK (selection_kind IS NULL OR selection_kind IN ('stock_variant', 'direct_wh', 'ah_nominal_voltage')),
+        variant_key TEXT,
+        advertised_wh INTEGER CHECK (advertised_wh IS NULL OR advertised_wh > 0),
+        milli_watt_hours INTEGER CHECK (milli_watt_hours IS NULL OR milli_watt_hours > 0),
+        milli_amp_hours INTEGER CHECK (milli_amp_hours IS NULL OR milli_amp_hours > 0),
+        nominal_voltage_mv INTEGER CHECK (nominal_voltage_mv IS NULL OR nominal_voltage_mv > 0),
+        confirmed_series_cells INTEGER CHECK (confirmed_series_cells IS NULL OR confirmed_series_cells BETWEEN 1 AND 255),
+        configuration_key TEXT CHECK (configuration_key IS NULL OR length(configuration_key) BETWEEN 1 AND 256),
+        CHECK (
+            (selection_kind IS NULL AND variant_key IS NULL AND advertised_wh IS NULL
+                AND milli_watt_hours IS NULL AND milli_amp_hours IS NULL AND nominal_voltage_mv IS NULL)
+            OR (selection_kind = 'stock_variant' AND variant_key IS NOT NULL AND advertised_wh IS NOT NULL
+                AND milli_watt_hours IS NULL AND milli_amp_hours IS NULL AND nominal_voltage_mv IS NULL)
+            OR (selection_kind = 'direct_wh' AND variant_key IS NULL AND advertised_wh IS NULL
+                AND milli_watt_hours IS NOT NULL AND milli_amp_hours IS NULL AND nominal_voltage_mv IS NULL)
+            OR (selection_kind = 'ah_nominal_voltage' AND variant_key IS NULL AND advertised_wh IS NULL
+                AND milli_watt_hours IS NULL AND milli_amp_hours IS NOT NULL AND nominal_voltage_mv IS NOT NULL)
+        )
+    );";
+
 pub(super) fn ensure_schema(connection: &Connection) -> Result<(), StorageError> {
     connection.execute_batch(SCHEMA)?;
+    connection.execute_batch(BATTERY_PACK_SCHEMA)?;
     Ok(())
 }
 
@@ -65,7 +90,43 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
     if columns != expected {
         return Err(StorageError::InvalidDatabaseIdentity);
     }
+    let battery_columns = table_columns(connection, "garage_battery_packs")?;
+    let expected_battery_columns = [
+        ("platform_identifier", "TEXT", 1, 1),
+        ("revision", "INTEGER", 1, 0),
+        ("selection_kind", "TEXT", 0, 0),
+        ("variant_key", "TEXT", 0, 0),
+        ("advertised_wh", "INTEGER", 0, 0),
+        ("milli_watt_hours", "INTEGER", 0, 0),
+        ("milli_amp_hours", "INTEGER", 0, 0),
+        ("nominal_voltage_mv", "INTEGER", 0, 0),
+        ("confirmed_series_cells", "INTEGER", 0, 0),
+        ("configuration_key", "TEXT", 0, 0),
+    ];
+    if battery_columns
+        != expected_battery_columns.map(|(a, b, c, d)| (a.to_owned(), b.to_owned(), c, d))
+    {
+        return Err(StorageError::InvalidDatabaseIdentity);
+    }
     Ok(())
+}
+
+fn table_columns(
+    connection: &Connection,
+    table: &str,
+) -> Result<Vec<(String, String, i64, i64)>, StorageError> {
+    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(columns)
 }
 
 /// Persisted snapshot for one previously connected vehicle in the user's garage.
@@ -91,6 +152,17 @@ pub struct GarageVehicleRecord {
     pub battery_observed_at_ms: Option<u64>,
 }
 
+/// Persisted rider-confirmed battery choice for one stable Garage vehicle identity.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GarageBatteryPackSnapshot {
+    /// Stable platform-local Garage identifier.
+    pub platform_identifier: String,
+    /// Monotonically increasing revision, including clear operations.
+    pub revision: u64,
+    /// Rider-confirmed installed pack; None means use automatic lookup.
+    pub draft: Option<BatteryPackDraft>,
+}
+
 pub(super) enum Command {
     Upsert {
         record: GarageVehicleRecord,
@@ -107,6 +179,16 @@ pub(super) enum Command {
     Remove {
         platform_identifier: String,
         reply: Reply<()>,
+    },
+    GetBatteryPack {
+        platform_identifier: String,
+        reply: Reply<Option<GarageBatteryPackSnapshot>>,
+    },
+    SetBatteryPack {
+        platform_identifier: String,
+        expected_revision: u64,
+        draft: Option<BatteryPackDraft>,
+        reply: Reply<GarageBatteryPackSnapshot>,
     },
 }
 
@@ -181,6 +263,72 @@ impl RideDatabase {
             })
         })
     }
+
+    /// Loads a rider-confirmed pack snapshot for a Garage vehicle.
+    ///
+    /// A never-edited vehicle returns None; its initial revision is zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] for an unknown Garage identity or a typed SQLite error.
+    pub fn get_garage_battery_pack(
+        &self,
+        platform_identifier: &str,
+    ) -> Result<Option<GarageBatteryPackSnapshot>, StorageError> {
+        let platform_identifier =
+            normalize_stored_text(platform_identifier, "platform identifier")?;
+        self.request(move |reply| {
+            super::Command::Garage(Command::GetBatteryPack {
+                platform_identifier,
+                reply,
+            })
+        })
+    }
+
+    /// Saves a rider-confirmed pack or clears to automatic lookup using compare-and-set.
+    ///
+    /// Pass revision zero for a vehicle without a stored choice. Clear retains a tombstone
+    /// revision so stale asynchronous saves cannot restore an older pack selection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] when the Garage identity is absent,
+    /// [`StorageError::BatteryPackRevisionConflict`] when the expected revision is stale,
+    /// or a typed validation/SQLite error.
+    pub fn compare_and_set_garage_battery_pack(
+        &self,
+        platform_identifier: &str,
+        expected_revision: u64,
+        draft: Option<BatteryPackDraft>,
+    ) -> Result<GarageBatteryPackSnapshot, StorageError> {
+        let platform_identifier =
+            normalize_stored_text(platform_identifier, "platform identifier")?;
+        let draft = normalize_draft(draft)?;
+        i64::try_from(expected_revision).map_err(|_| StorageError::BatteryPackInvalidInput)?;
+        self.request(move |reply| {
+            super::Command::Garage(Command::SetBatteryPack {
+                platform_identifier,
+                expected_revision,
+                draft,
+                reply,
+            })
+        })
+    }
+
+    /// Clears a rider-confirmed pack selection and advances the Garage revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::NotFound`] when the Garage identity is absent,
+    /// [`StorageError::BatteryPackRevisionConflict`] when the expected revision is stale,
+    /// or a typed validation/SQLite error.
+    pub fn clear_garage_battery_pack(
+        &self,
+        platform_identifier: &str,
+        expected_revision: u64,
+    ) -> Result<GarageBatteryPackSnapshot, StorageError> {
+        self.compare_and_set_garage_battery_pack(platform_identifier, expected_revision, None)
+    }
 }
 
 pub(super) fn dispatch(connection: &Connection, command: Command) {
@@ -206,16 +354,356 @@ pub(super) fn dispatch(connection: &Connection, command: Command) {
             platform_identifier,
             reply,
         } => {
-            let result = connection
-                .execute(
+            let result = (|| {
+                let transaction = connection.unchecked_transaction()?;
+                transaction.execute(
+                    "DELETE FROM garage_battery_packs WHERE platform_identifier = ?1",
+                    [&platform_identifier],
+                )?;
+                let removed = transaction.execute(
                     "DELETE FROM garage_vehicles WHERE platform_identifier = ?1",
                     [platform_identifier],
-                )
-                .map(|_| ())
-                .map_err(Into::into);
+                )?;
+                transaction.commit()?;
+                if removed == 0 {
+                    Err(StorageError::NotFound)
+                } else {
+                    Ok(())
+                }
+            })();
             let _ = reply.send(result);
         }
+        Command::GetBatteryPack {
+            platform_identifier,
+            reply,
+        } => {
+            let _ = reply.send(get_battery_pack(connection, &platform_identifier));
+        }
+        Command::SetBatteryPack {
+            platform_identifier,
+            expected_revision,
+            draft,
+            reply,
+        } => {
+            let _ = reply.send(set_battery_pack(
+                connection,
+                &platform_identifier,
+                expected_revision,
+                draft.as_ref(),
+            ));
+        }
     }
+}
+
+fn normalize_draft(
+    draft: Option<BatteryPackDraft>,
+) -> Result<Option<BatteryPackDraft>, StorageError> {
+    let Some(draft) = draft else {
+        return Ok(None);
+    };
+    let selection = match draft.selection() {
+        BatteryPackSelection::StockVariant {
+            variant_key,
+            advertised_wh,
+        } => BatteryPackSelection::StockVariant {
+            variant_key: normalize_stored_text(variant_key, "battery variant key")?,
+            advertised_wh: *advertised_wh,
+        },
+        BatteryPackSelection::DirectWattHours { milli_watt_hours } => {
+            BatteryPackSelection::DirectWattHours {
+                milli_watt_hours: *milli_watt_hours,
+            }
+        }
+        BatteryPackSelection::AmpHoursAtNominalVoltage {
+            milli_amp_hours,
+            nominal_voltage_millivolts,
+        } => BatteryPackSelection::AmpHoursAtNominalVoltage {
+            milli_amp_hours: *milli_amp_hours,
+            nominal_voltage_millivolts: *nominal_voltage_millivolts,
+        },
+    };
+    let configuration_key = draft
+        .configuration_key()
+        .map(|key| normalize_stored_text(key, "battery configuration key"))
+        .transpose()?;
+    BatteryPackDraft::new(selection, draft.confirmed_series_cells(), configuration_key)
+        .map(Some)
+        .map_err(|_| StorageError::BatteryPackInvalidInput)
+}
+
+fn get_battery_pack(
+    connection: &Connection,
+    platform_identifier: &str,
+) -> Result<Option<GarageBatteryPackSnapshot>, StorageError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM garage_vehicles WHERE platform_identifier = ?1)",
+        [platform_identifier],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(StorageError::NotFound);
+    }
+    let row = connection
+        .query_row(
+            "SELECT revision, selection_kind, variant_key, advertised_wh, milli_watt_hours,
+                    milli_amp_hours, nominal_voltage_mv, confirmed_series_cells, configuration_key
+             FROM garage_battery_packs WHERE platform_identifier = ?1",
+            [platform_identifier],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                ))
+            },
+        )
+        .optional()?;
+    row.map(|row| snapshot_from_row(platform_identifier, row))
+        .transpose()
+}
+
+type BatteryPackRow = (
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+);
+
+fn snapshot_from_row(
+    platform_identifier: &str,
+    row: BatteryPackRow,
+) -> Result<GarageBatteryPackSnapshot, StorageError> {
+    let (
+        revision,
+        kind,
+        variant_key,
+        advertised_wh,
+        milli_watt_hours,
+        milli_amp_hours,
+        nominal_voltage_mv,
+        series_cells,
+        configuration_key,
+    ) = row;
+    let revision = u64::try_from(revision).map_err(|_| StorageError::InvalidDatabaseIdentity)?;
+    let draft = match kind.as_deref() {
+        None => {
+            if variant_key.is_some()
+                || advertised_wh.is_some()
+                || milli_watt_hours.is_some()
+                || milli_amp_hours.is_some()
+                || nominal_voltage_mv.is_some()
+            {
+                return Err(StorageError::InvalidDatabaseIdentity);
+            }
+            None
+        }
+        Some("stock_variant") => Some(
+            BatteryPackDraft::new(
+                BatteryPackSelection::StockVariant {
+                    variant_key: variant_key.ok_or(StorageError::InvalidDatabaseIdentity)?,
+                    advertised_wh: stored_u32(advertised_wh)?,
+                },
+                stored_series(series_cells)?,
+                configuration_key,
+            )
+            .map_err(|_| StorageError::InvalidDatabaseIdentity)?,
+        ),
+        Some("direct_wh") => Some(
+            BatteryPackDraft::new(
+                BatteryPackSelection::DirectWattHours {
+                    milli_watt_hours: stored_u64(milli_watt_hours)?,
+                },
+                stored_series(series_cells)?,
+                configuration_key,
+            )
+            .map_err(|_| StorageError::InvalidDatabaseIdentity)?,
+        ),
+        Some("ah_nominal_voltage") => Some(
+            BatteryPackDraft::new(
+                BatteryPackSelection::AmpHoursAtNominalVoltage {
+                    milli_amp_hours: stored_u32(milli_amp_hours)?,
+                    nominal_voltage_millivolts: stored_u32(nominal_voltage_mv)?,
+                },
+                stored_series(series_cells)?,
+                configuration_key,
+            )
+            .map_err(|_| StorageError::InvalidDatabaseIdentity)?,
+        ),
+        Some(_) => return Err(StorageError::InvalidDatabaseIdentity),
+    };
+    Ok(GarageBatteryPackSnapshot {
+        platform_identifier: platform_identifier.to_owned(),
+        revision,
+        draft,
+    })
+}
+
+fn stored_u32(value: Option<i64>) -> Result<u32, StorageError> {
+    value
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or(StorageError::InvalidDatabaseIdentity)
+}
+
+fn stored_u64(value: Option<i64>) -> Result<u64, StorageError> {
+    value
+        .and_then(|value| u64::try_from(value).ok())
+        .filter(|value| *value > 0)
+        .ok_or(StorageError::InvalidDatabaseIdentity)
+}
+
+fn stored_series(value: Option<i64>) -> Result<Option<SeriesCount>, StorageError> {
+    value
+        .map(|value| {
+            u8::try_from(value)
+                .ok()
+                .filter(|value| *value > 0)
+                .map(SeriesCount::new)
+                .ok_or(StorageError::InvalidDatabaseIdentity)
+        })
+        .transpose()
+}
+
+fn set_battery_pack(
+    connection: &Connection,
+    platform_identifier: &str,
+    expected_revision: u64,
+    draft: Option<&BatteryPackDraft>,
+) -> Result<GarageBatteryPackSnapshot, StorageError> {
+    let transaction = connection.unchecked_transaction()?;
+    let exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM garage_vehicles WHERE platform_identifier = ?1)",
+        [platform_identifier],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(StorageError::NotFound);
+    }
+    let actual_revision = transaction
+        .query_row(
+            "SELECT revision FROM garage_battery_packs WHERE platform_identifier = ?1",
+            [platform_identifier],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|_| StorageError::InvalidDatabaseIdentity)?
+        .unwrap_or(0);
+    if actual_revision != expected_revision {
+        return Err(StorageError::BatteryPackRevisionConflict {
+            expected: expected_revision,
+            actual: actual_revision,
+        });
+    }
+    let next_revision = actual_revision
+        .checked_add(1)
+        .ok_or(StorageError::BatteryPackInvalidInput)?;
+    let next_revision_sql =
+        i64::try_from(next_revision).map_err(|_| StorageError::BatteryPackInvalidInput)?;
+    let (
+        kind,
+        variant_key,
+        advertised_wh,
+        milli_watt_hours,
+        milli_amp_hours,
+        nominal_voltage_mv,
+        confirmed_series_cells,
+        configuration_key,
+    ) = match draft.map(BatteryPackDraft::selection) {
+        None => (None, None, None, None, None, None, None, None),
+        Some(BatteryPackSelection::StockVariant {
+            variant_key,
+            advertised_wh,
+        }) => (
+            Some("stock_variant"),
+            Some(variant_key.as_str()),
+            Some(i64::from(*advertised_wh)),
+            None,
+            None,
+            None,
+            draft
+                .and_then(BatteryPackDraft::confirmed_series_cells)
+                .map(|value| i64::from(value.get())),
+            draft.and_then(BatteryPackDraft::configuration_key),
+        ),
+        Some(BatteryPackSelection::DirectWattHours { milli_watt_hours }) => (
+            Some("direct_wh"),
+            None,
+            None,
+            Some(
+                i64::try_from(*milli_watt_hours)
+                    .map_err(|_| StorageError::BatteryPackInvalidInput)?,
+            ),
+            None,
+            None,
+            draft
+                .and_then(BatteryPackDraft::confirmed_series_cells)
+                .map(|value| i64::from(value.get())),
+            draft.and_then(BatteryPackDraft::configuration_key),
+        ),
+        Some(BatteryPackSelection::AmpHoursAtNominalVoltage {
+            milli_amp_hours,
+            nominal_voltage_millivolts,
+        }) => (
+            Some("ah_nominal_voltage"),
+            None,
+            None,
+            None,
+            Some(i64::from(*milli_amp_hours)),
+            Some(i64::from(*nominal_voltage_millivolts)),
+            draft
+                .and_then(BatteryPackDraft::confirmed_series_cells)
+                .map(|value| i64::from(value.get())),
+            draft.and_then(BatteryPackDraft::configuration_key),
+        ),
+    };
+    transaction.execute(
+        "INSERT INTO garage_battery_packs (
+             platform_identifier, revision, selection_kind, variant_key, advertised_wh,
+             milli_watt_hours, milli_amp_hours, nominal_voltage_mv, confirmed_series_cells,
+             configuration_key
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(platform_identifier) DO UPDATE SET
+             revision = excluded.revision,
+             selection_kind = excluded.selection_kind,
+             variant_key = excluded.variant_key,
+             advertised_wh = excluded.advertised_wh,
+             milli_watt_hours = excluded.milli_watt_hours,
+             milli_amp_hours = excluded.milli_amp_hours,
+             nominal_voltage_mv = excluded.nominal_voltage_mv,
+             confirmed_series_cells = excluded.confirmed_series_cells,
+             configuration_key = excluded.configuration_key",
+        params![
+            platform_identifier,
+            next_revision_sql,
+            kind,
+            variant_key,
+            advertised_wh,
+            milli_watt_hours,
+            milli_amp_hours,
+            nominal_voltage_mv,
+            confirmed_series_cells,
+            configuration_key,
+        ],
+    )?;
+    transaction.commit()?;
+    Ok(GarageBatteryPackSnapshot {
+        platform_identifier: platform_identifier.to_owned(),
+        revision: next_revision,
+        draft: draft.cloned(),
+    })
 }
 
 fn normalize_optional_nickname(nickname: Option<&str>) -> Result<Option<String>, StorageError> {

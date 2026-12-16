@@ -632,6 +632,26 @@ impl VescMotorConfig {
 }
 
 impl VescMotorConfiguration {
+    /// Stable battery-configuration identity based on verified chemistry, series and Ah facts.
+    #[must_use]
+    pub fn battery_configuration_key(&self) -> Option<String> {
+        let chemistry = match self.battery_type {
+            VescBatteryType::LiIon => "li-ion",
+            VescBatteryType::LiIron => "lifepo4",
+            VescBatteryType::LeadAcid => "lead-acid",
+            VescBatteryType::Other(_) => return None,
+        };
+        let series = self.series_cells.filter(|series| series.get() > 0)?;
+        let capacity = self
+            .configured_capacity
+            .filter(|capacity| capacity.as_milliamp_hours() > 0)?;
+        Some(format!(
+            "vesc:{chemistry}:{}s:{}mah",
+            series.get(),
+            capacity.as_milliamp_hours()
+        ))
+    }
+
     /// Whether voltage telemetry is plausible for these configured battery facts.
     #[must_use]
     pub fn voltage_is_plausible(self, pack_voltage: Voltage) -> bool {

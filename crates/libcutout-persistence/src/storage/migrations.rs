@@ -1,7 +1,7 @@
 use super::{MapPointId, SpatialRowId, StorageError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 66;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 67;
 const ARCHIVE_REPAIR_SCHEMA_VERSION: i64 = 61;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
@@ -89,6 +89,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
             migrate_v65_to_current(connection)?;
         }
         65 => migrate_v65_to_current(connection)?,
+        66 => migrate_v66_to_current(connection)?,
         CURRENT_SCHEMA_VERSION => {}
         _ => return Err(StorageError::InvalidDatabaseIdentity),
     }
@@ -2517,6 +2518,15 @@ fn migrate_v65_to_current(connection: &mut Connection) -> Result<(), StorageErro
     Ok(())
 }
 
+fn migrate_v66_to_current(connection: &mut Connection) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute_batch(super::garage::BATTERY_PACK_SCHEMA)?;
+    super::garage::verify_schema(&transaction)?;
+    transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+    transaction.commit()?;
+    Ok(())
+}
+
 /// Replaces the 512 MiB capture checks with the submission ceiling.
 ///
 /// Only the small session and capture-header tables are rebuilt. Event and chunk
@@ -2682,6 +2692,44 @@ fn requeue_legacy_archives(connection: &Connection) -> Result<(), StorageError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_66_migrates_rider_battery_preferences_without_losing_garage_rows() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(super::super::garage::SCHEMA)
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO garage_vehicles (
+                 platform_identifier, display_name, vehicle_kind, last_connected_at_ms
+             ) VALUES ('wheel-a', 'Wheel', 'electric_unicycle', 1)",
+                [],
+            )
+            .unwrap();
+        connection
+            .pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        connection.pragma_update(None, "user_version", 66).unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        assert_eq!(
+            connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        assert_eq!(
+            connection.query_row(
+                "SELECT display_name FROM garage_vehicles WHERE platform_identifier = 'wheel-a'",
+                [],
+                |row| row.get::<_, String>(0),
+            ).unwrap(),
+            "Wheel"
+        );
+        assert!(super::super::garage::verify_schema(&connection).is_ok());
+    }
 
     #[test]
     fn schema_v64_reopens_at_the_current_capture_limit() {

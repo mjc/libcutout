@@ -973,6 +973,14 @@ impl DeviceConnectionSession {
         self.vesc_motor_configuration_for_verified_attempt()
     }
 
+    /// Returns series count reported by the current verified BMS or controller connection.
+    #[must_use]
+    pub fn reported_series_cells(&self) -> Option<cutout_core::SeriesCount> {
+        (self.state.connection.snapshot().readiness == ConnectionReadiness::Verified)
+            .then_some(self.reported_series_cells)
+            .flatten()
+    }
+
     fn vesc_motor_configuration_for_verified_attempt(
         &self,
     ) -> Option<crate::VescMotorConfiguration> {

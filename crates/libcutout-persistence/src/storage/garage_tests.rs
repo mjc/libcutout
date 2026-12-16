@@ -1,5 +1,5 @@
 use crate::{GarageVehicleRecord, RideDatabase, StorageError};
-use cutout_core::VehicleKind;
+use cutout_core::{BatteryPackDraft, BatteryPackSelection, SeriesCount, VehicleKind};
 use tempfile::tempdir;
 
 #[test]
@@ -97,6 +97,97 @@ fn garage_vehicles_upsert_preserves_optional_fields_and_orders_most_recent_first
     assert_eq!(persisted[0].platform_identifier, "wheel-b");
     assert_eq!(persisted[0].nickname.as_deref(), Some("Trail"));
     reopened.shutdown().unwrap();
+}
+
+#[test]
+fn rider_battery_pack_is_isolated_persisted_and_revision_guarded() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("garage-batteries.sqlite");
+    let first = garage_vehicle("vehicle-a", VehicleKind::ElectricUnicycle);
+    let second = garage_vehicle("vehicle-b", VehicleKind::Onewheel);
+    let draft = BatteryPackDraft::new(
+        BatteryPackSelection::AmpHoursAtNominalVoltage {
+            milli_amp_hours: 10_500,
+            nominal_voltage_millivolts: 74_000,
+        },
+        Some(SeriesCount::new(20)),
+        Some("vesc:li-ion:20s:10500mah".to_owned()),
+    )
+    .unwrap();
+
+    let database = RideDatabase::open(&db_path).unwrap();
+    database.upsert_garage_vehicle(first).unwrap();
+    database.upsert_garage_vehicle(second).unwrap();
+    assert_eq!(database.get_garage_battery_pack("vehicle-a").unwrap(), None);
+
+    let saved = database
+        .compare_and_set_garage_battery_pack("vehicle-a", 0, Some(draft.clone()))
+        .unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(saved.draft, Some(draft.clone()));
+    assert_eq!(
+        database.get_garage_battery_pack("vehicle-b").unwrap(),
+        None,
+        "same model/name must not share an installed-pack choice"
+    );
+    assert!(matches!(
+        database.compare_and_set_garage_battery_pack("vehicle-a", 0, Some(draft.clone())),
+        Err(StorageError::BatteryPackRevisionConflict {
+            expected: 0,
+            actual: 1
+        })
+    ));
+    database.shutdown().unwrap();
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    assert_eq!(
+        reopened.get_garage_battery_pack("vehicle-a").unwrap(),
+        Some(saved)
+    );
+    let cleared = reopened.clear_garage_battery_pack("vehicle-a", 1).unwrap();
+    assert_eq!(cleared.revision, 2);
+    assert_eq!(cleared.draft, None);
+    assert!(matches!(
+        reopened.compare_and_set_garage_battery_pack("vehicle-a", 1, Some(draft)),
+        Err(StorageError::BatteryPackRevisionConflict {
+            expected: 1,
+            actual: 2
+        })
+    ));
+    reopened.remove_garage_vehicle("vehicle-a").unwrap();
+    assert!(matches!(
+        reopened.get_garage_battery_pack("vehicle-a"),
+        Err(StorageError::NotFound)
+    ));
+    reopened.shutdown().unwrap();
+}
+
+#[test]
+fn rider_battery_pack_rejects_invalid_identity_and_unknown_garage() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let database = RideDatabase::open(&dir.path().join("garage-battery-invalid.sqlite")).unwrap();
+    assert!(matches!(
+        database.compare_and_set_garage_battery_pack("missing", 0, None),
+        Err(StorageError::NotFound)
+    ));
+    assert!(database.get_garage_battery_pack(" ").is_err());
+    database.shutdown().unwrap();
+}
+
+fn garage_vehicle(platform_identifier: &str, vehicle_kind: VehicleKind) -> GarageVehicleRecord {
+    GarageVehicleRecord {
+        platform_identifier: platform_identifier.to_owned(),
+        display_name: "same display name".to_owned(),
+        nickname: None,
+        vehicle_kind,
+        last_connected_at_ms: 1,
+        last_battery_percent: None,
+        last_voltage_mv: None,
+        last_odometer_mm: None,
+        battery_observed_at_ms: None,
+    }
 }
 
 #[test]

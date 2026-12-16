@@ -70,7 +70,7 @@ pub(super) mod bms_voltage;
 mod device_drivetrain;
 mod device_vehicle;
 mod garage;
-pub use garage::GarageVehicleRecord;
+pub use garage::{GarageBatteryPackSnapshot, GarageVehicleRecord};
 mod migrations;
 mod normalization;
 #[cfg(test)]
@@ -1692,6 +1692,17 @@ pub enum StorageError {
     /// A charging field or server snapshot is outside its supported contract.
     #[error("invalid charging input")]
     ChargingInvalidInput,
+    /// A rider battery selection is invalid or outside supported bounds.
+    #[error("invalid battery pack selection")]
+    BatteryPackInvalidInput,
+    /// A battery-pack write was based on an old Garage revision.
+    #[error("battery pack changed (expected revision {expected}, actual {actual})")]
+    BatteryPackRevisionConflict {
+        /// Revision supplied by the caller.
+        expected: u64,
+        /// Current persisted revision.
+        actual: u64,
+    },
     /// Charging revisions, state or operation identities do not match.
     #[error("charging state changed")]
     ChargingConflict,
