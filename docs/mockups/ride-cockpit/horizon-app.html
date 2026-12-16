@@ -780,29 +780,28 @@
     }
     .phone .areaControls [data-hold] {
       background: transparent;
-      color: transparent;
       padding: 0;
       border-radius: 0;
-      align-content: end;
+      position: relative;
+      color: #94e2d0;
     }
-    .phone .areaControls [data-hold] span {
-      font-size: 3.9cqw;
-      letter-spacing: normal;
+    .phone .areaControls [data-hold="Throttle"] { color: #ffac76 }
+    .phone .areaControls [data-hold] svg {
       position: absolute;
-      bottom: 39.5%;
-      padding: 1cqw;
-      color: #fff6ec;
-      text-shadow: 0 1px 4px #121019, 0 0 8px #121019;
+      inset: 0 0 auto;
+      width: 100%;
+      height: auto;
       pointer-events: none;
     }
-    .phone .areaControls [aria-pressed="true"] {
-      background: linear-gradient(90deg, #94e2d040, transparent);
-      outline: none;
+    .phone .areaControls .ridgeLight { opacity: .24 }
+    .phone .areaControls .crest { stroke-width: 1.5 }
+    .phone .areaControls [aria-pressed="true"] { outline: none }
+    .phone .areaControls [aria-pressed="true"] .ridgeLight { opacity: 1 }
+    .phone .areaControls [aria-pressed="true"] .crest { stroke-width: 3; stroke: #fff6ec }
+    .phone .areaControls [aria-pressed="true"] text { fill: #fff6ec }
+    @media (prefers-reduced-motion: no-preference) {
+      .phone .areaControls [aria-pressed="true"] .ridgeLight { transition: opacity 110ms ease-out }
     }
-    .phone .areaControls [data-hold="Throttle"][aria-pressed="true"] {
-      background: linear-gradient(-90deg, #ffac7655, transparent);
-    }
-    .phone .areaControls [aria-pressed="true"] span { color: #ffac76; font-weight: 750 }
     .phone .rideArt > svg {
       letter-spacing: normal;
     }
@@ -6927,12 +6926,41 @@
         );
       }
 
+      function driveRidge(label, icon) {
+        const right = label === "Throttle";
+        const crest = "M-2 354 C45 360 62 382 99 395 S149 421 190 468";
+        return `<svg aria-hidden="true" viewBox="0 0 195 470">
+          <defs>
+            <linearGradient id="bank${label}" x2="0" y2="1">
+              <stop stop-color="currentColor" stop-opacity=".84"/>
+              <stop offset=".88" stop-color="currentColor" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g transform="${right ? 'translate(195 0) scale(-1 1)' : ''}">
+            <path d="${crest} H-2Z" fill="#121019"/>
+            <g class="ridgeLight">
+              <path d="${crest} H-2Z" fill="url(#bank${label})"/>
+              <path d="${crest}" stroke="currentColor" stroke-width="13" opacity=".18" fill="none"/>
+              <path d="M-2 367 Q52 374 83 395 M-2 374 Q32 378 54 389" stroke="currentColor" opacity=".65" fill="none"/>
+            </g>
+            <path class="crest" d="${crest}" stroke="currentColor" fill="none"/>
+          </g>
+          <g transform="translate(${right ? 153 : 18} 393)">
+            <path d="${icon}" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" fill="none"/>
+          </g>
+          <text x="${right ? 173 : 22}" text-anchor="${right ? 'end' : 'start'}" fill="currentColor" letter-spacing="0">
+            <tspan y="435" font-size="20">${label}</tspan>
+            <tspan x="${right ? 173 : 22}" y="454" font-size="14" font-weight="500">Hold</tspan>
+          </text>
+        </svg>`;
+      }
+
       function controlOverlay(s) {
         if (!s.activeControl) return "";
         const area = s.control.mode === "area";
         const hold = (label, path) => {
           const icon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" fill="none"/></svg>';
-          const body = area ? "<span>Hold · " + label + "</span>" : icon + label + "<small>Hold</small>";
+          const body = area ? driveRidge(label, path) : icon + label + "<small>Hold</small>";
           return '<button data-hold="' + label + '" aria-label="Hold ' + label + '" aria-pressed="false">' + body + "</button>";
         };
         return (
@@ -6948,15 +6976,15 @@
         if (!held) return;
         const { button } = held;
         button.setAttribute("aria-pressed", "false");
-        const caption = button.querySelector("small,span");
-        caption.textContent = caption.tagName === "SPAN" ? "Hold · " + button.dataset.hold : "Hold";
+        const caption = button.querySelector("small,tspan:last-child");
+        caption.textContent = "Hold";
         held = null;
       }
       function holdControl(button, id) {
         held = { button, id };
         button.setAttribute("aria-pressed", "true");
-        const caption = button.querySelector("small,span");
-        caption.textContent = caption.tagName === "SPAN" ? button.dataset.hold + " · Held" : "Held";
+        const caption = button.querySelector("small,tspan:last-child");
+        caption.textContent = "Held";
       }
       document.addEventListener("pointerdown", (e) => {
         contacts.add(e.pointerId);
