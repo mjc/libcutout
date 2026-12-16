@@ -523,7 +523,7 @@ struct RideMapHistoryPhotosSection: View {
     @State private var alertMessage: String?
     @State private var isLoading = true
     @State private var isSaving = false
-    @State private var limitCount = Int(mobileRidePhotoLimits().count)
+    private let limitCount = Int(mobileRidePhotoLimits().count)
     private let maximumBytes = Int(mobileRidePhotoLimits().bytesPerPhoto)
 
     var body: some View {
@@ -565,6 +565,7 @@ struct RideMapHistoryPhotosSection: View {
                                     Label(localizedAppText("ride_photo.remove"), systemImage: "trash")
                                         .labelStyle(.iconOnly)
                                 }
+                                .disabled(isSaving)
                                 .accessibilityLabel(localizedAppText("ride_photo.remove"))
                             }
                         }
@@ -643,18 +644,11 @@ struct RideMapHistoryPhotosSection: View {
         }
     }
 
-    @ViewBuilder
-    private func photoImage(_ data: Data) -> some View {
-        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+    private func photoImage(_ data: Data) -> Image {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        {
-            Image(decorative: image, scale: 1)
-        } else {
-            Image(systemName: "photo")
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(RideHorizonTheme.mutedInk)
-        }
+        else { return Image(systemName: "photo") }
+        return Image(decorative: image, scale: 1)
     }
 
     private func reload(for requestedRideID: String) async {
@@ -667,7 +661,6 @@ struct RideMapHistoryPhotosSection: View {
             }.value
             guard requestedRideID == rideID else { return }
             photos = result.map { RideMapHistoryPhoto(id: $0.id, jpeg: $0.jpeg) }
-            limitCount = Int(mobileRidePhotoLimits().count)
             isLoading = false
         } catch {
             guard requestedRideID == rideID else { return }
