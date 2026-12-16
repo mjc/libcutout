@@ -39,6 +39,7 @@ import lol.cutout.nextGarageSnapshotState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -423,9 +424,25 @@ class LocalGarageAndRideAnalyticsTest {
             assertTrue(playPause.performClick())
             ShadowSystemClock.advanceBy(Duration.ofMillis(500))
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertTrue("Selected 2x replay should continue the shared cursor", checkNotNull(timelineView.currentCursor()).cursorElapsedMs > pausedAt)
+            assertEquals(pausedAt + 1_000uL, timelineView.currentCursor()?.cursorElapsedMs)
             seekBar.progress = 2_000
             assertEquals("Seeking during replay pauses and updates the same cursor", 2_000uL, timelineView.currentCursor()?.cursorElapsedMs)
+            assertTrue(playPause.performClick())
+            // Stop between scheduled callbacks. Keep the actual position, not the previous frame.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(35))
+            timelineView.onVisibilityAggregated(false)
+            assertEquals(2_070uL, timelineView.currentCursor()?.cursorElapsedMs)
+            timelineView.onVisibilityAggregated(true)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(2_070uL, timelineView.currentCursor()?.cursorElapsedMs)
+            assertTrue(playPause.performClick())
+            timelineView.setTimeline(mobileBuildRideDetailTimeline(emptyList()))
+            assertFalse(playPause.isEnabled)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(0uL, timelineView.currentCursor()?.cursorElapsedMs)
+            assertNull(timelineView.currentCursor()?.activeListeningEventIndex)
         } finally {
             activityController.pause().stop().destroy()
         }
