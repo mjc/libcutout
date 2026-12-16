@@ -9552,7 +9552,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
             XCTAssertLessThanOrEqual(button.frame.maxY, phoneApp.buttons["dashboard.nav.ride"].frame.minY)
         }
         XCTAssertLessThan(brake.frame.midX, throttle.frame.midX)
-        XCTAssertGreaterThan(brake.frame.minY, phoneElement("vesc.ride.tripDistance").frame.maxY)
+        XCTAssertGreaterThan(brake.frame.minY, phoneElement("ride.horizon.metric.0").frame.maxY)
         let beforeHold = try phoneReceiptBaseline()
         throttle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.4)
         let hold = try awaitPhoneReceipts(["pressed:throttle", "idle"], after: beforeHold)
@@ -9602,7 +9602,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         XCTAssertFalse(phoneApp.buttons["phone-control.throttle"].exists)
         let header = phoneElement("dashboard.top.navigation")
         XCTAssertLessThanOrEqual(area.frame.minY, header.frame.minY + 1)
-        XCTAssertGreaterThanOrEqual(area.frame.maxY, phoneElement("vesc.ride.tripDistance").frame.maxY)
+        XCTAssertGreaterThanOrEqual(area.frame.maxY, phoneElement("ride.horizon.metric.0").frame.maxY)
         XCTAssertLessThanOrEqual(area.frame.maxY, phoneApp.buttons["dashboard.nav.ride"].frame.minY + 1)
         let gear = phoneApp.buttons["ride.phone-control.settings"]
         XCTAssertTrue(gear.isHittable)
@@ -9760,7 +9760,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
         let area = phoneElement("phone-control.area")
         XCTAssertTrue(area.waitForExistence(timeout: 5), phoneApp.debugDescription)
         let header = phoneElement("dashboard.top.navigation")
-        let lowerReading = phoneElement("vesc.ride.tripDistance")
+        let lowerReading = phoneElement("ride.horizon.metric.0")
         let player = phoneElement("music.compact-player")
         let dockItem = phoneApp.buttons["dashboard.nav.ride"]
         XCTAssertTrue(header.exists)
@@ -9918,7 +9918,7 @@ final class PhoneDriveSimulatorUITests: XCTestCase {
             numericSpeed, 10, "Expected multi-digit populated Ride speed; got: \(speedValue)")
         XCTAssertFalse(phoneApp.buttons["vesc.drivetrain.open"].exists)
         XCTAssertFalse(energy.frame.isEmpty)
-        let trip = phoneElement("vesc.ride.tripDistance")
+        let trip = phoneElement("ride.horizon.metric.0")
         XCTAssertTrue(trip.exists)
         XCTAssertLessThanOrEqual(energy.frame.maxY, trip.frame.minY + 1)
 
